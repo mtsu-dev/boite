@@ -13,10 +13,20 @@ by itself.
    a machine (or container) with less than 12 GB of memory, or Whistle on
    Windows ARM64.
 3. To use an API instead, pick API under Engine, choose Groq or OpenRouter,
-   paste your key and press Save keys.
+   paste your key and press Save keys. Boite sends nothing to check a key:
+   the status line says the key is checked at the first dictation. If the
+   provider refuses it then, the line and the key say so and dictation is not
+   ready until you save another key. A key longer than 512 characters or with
+   a space in it is refused under the key fields, with the reason.
 
 The owner of the machine chooses the engine and keys. A paired phone dictates
-through the same machine but cannot change its setup.
+through the same machine but cannot change its setup: its Voice page says
+whether dictation is ready and, when it is not, to set it up on the computer.
+If the settings cannot be read, the page says so with Retry.
+
+Engine, Provider and the model lists are radio groups: Tab reaches the chosen
+one and the arrow keys move to the others. On the model lists the arrows only
+move, so that an arrow never starts a download.
 
 ## Dictate
 
@@ -43,7 +53,8 @@ through the same machine but cannot change its setup.
 | Retention | None: Boite keeps no audio or transcript | The provider's own policy |
 
 With both API keys saved, Fall back to the other provider retries on the
-other one when the first fails. Local never falls back to an API.
+other one when the first fails. The switch turns on only once both keys are
+saved, and removing either key turns it off. Local never falls back to an API.
 
 ### Local models
 
@@ -58,7 +69,10 @@ Whisper Large v3 Turbo, Base and Small stay under Advanced for setups that
 already use them.
 
 - One model is in use at a time. Picking one that is not downloaded downloads
-  it first. Each model has its own remove button.
+  it first: it shows as the pick, marked Downloading, until it lands. The
+  size counts the engine too when it comes with the model. Cancel stops the download and keeps nothing of it, even when the
+  last bytes came in just before the click. Each model has its own remove button, which asks before it
+  deletes the download.
 - Add from a link takes an https link to a whisper.cpp ggml model, such as
   one on Hugging Face.
 - Advanced takes a Whisper executable and a Model file of your own. A model
@@ -71,7 +85,8 @@ already use them.
 Leave Language empty to detect the language. A two-letter code such as `en`
 or `fr` fixes it. Parakeet v3 always detects the language and ignores this
 setting. Cohere Transcribe cannot detect the language: when Language is
-empty, it uses the language Boite is shown in.
+empty, it uses the language Boite is shown in. A code that names no
+language, such as `zz`, is refused under the field.
 
 ## Microphone access
 
@@ -79,7 +94,10 @@ empty, it uses the language Boite is shown in.
   on your local network does not work: open the machine through its HTTPS
   address, as when you set up a phone.
 - The Linux desktop app cannot dictate, since its webview does not grant
-  the microphone. Open Boite in a browser to dictate there.
+  the microphone: its microphone button and Test microphone stay off. You can
+  still set up dictation there; it works when you open Boite in a browser or
+  on a paired phone, and the line at the top says it is ready for them. Add a
+  phone, beside the note, opens Settings, Machines and updates.
 - Boite asks for permission only when you press Dictate or Test microphone.
   If you denied it, allow it in your browser or system settings, then try
   again.

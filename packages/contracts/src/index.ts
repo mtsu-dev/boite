@@ -60,6 +60,7 @@ import type { TerminalsRpcEvents, TerminalsRpcMethods } from './terminals';
 import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared-projects';
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
 import type { ThreadFolderRpcMethods } from './thread-folder';
+import type { ThreadSnoozeRpcMethods } from './thread-snooze';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -82,6 +83,7 @@ export * from './plugin-source';
 export * from './projects';
 export * from './threads';
 export * from './thread-folder';
+export * from './thread-snooze';
 export * from './rewind';
 export * from './thread-moves';
 export * from './owner-thread';
@@ -175,6 +177,7 @@ export interface RpcMethods extends
   ProjectsRpcMethods,
   ThreadsRpcMethods,
   ThreadFolderRpcMethods,
+  ThreadSnoozeRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,
@@ -281,7 +284,7 @@ export {
   type BuildKind, type ExperimentId, type ExperimentalSetting, type FeatureStage, type FinishedExperimentId, type SettingExperimentId,
 } from './experiments.ts';
 export {
-  AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES,
+  AGENT_DAILY_BUDGET, AGENT_NAME_MAX, AGENT_NOTIFY, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES,
   AGENT_PROJECTS_MAX, AGENT_SETTING_KEYS, AGENT_STATUSES, AGENT_WATCH_MINUTES, isAgentPicture, type AgentNotify,
   agentModelRoute, agentSettingAnswerText, agentSettingProposal, agentSettingValue, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingChoice, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading,

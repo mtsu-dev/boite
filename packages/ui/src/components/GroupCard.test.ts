@@ -401,3 +401,142 @@ test('back from Windows settings, a network now marked private is read again and
   expect(call).toHaveBeenCalledWith('firewall.status', {});
   expect(reach()!.textContent).toContain('192.168.1.20:8777');
 });
+
+test('a link Join cannot read is refused under its field, in plain words, once, and the field is emptied', async () => {
+  const first = await machine('first', 'First');
+  draw(first);
+  await settle();
+  type('group-join-input', 'https://first.test/?grant=abc');
+  one<HTMLButtonElement>('group-join')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('group-join-error')?.textContent).toBe(strings.group.joinInvalid); });
+  // Said here only: the store's error, which a toast would repeat, stays empty.
+  expect(first.error).toBeFalsy();
+  expect(one<HTMLInputElement>('group-join-input')!.value).toBe('');
+  expect(one('group-join-input')!.getAttribute('aria-invalid')).toBe('true');
+  type('group-join-input', 'x');
+  expect(one('group-join-error')).toBeNull();
+});
+
+test('an emptied group name is refused on Enter with a reason, and leaving the field keeps the old name', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-rename-start')!.click();
+  await settle();
+  type('group-rename', '  ');
+  one('group-rename')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle();
+  expect(one('group-rename')).not.toBeNull();
+  expect(one('group-rename-empty')!.textContent).toBe(strings.group.nameEmpty);
+  expect(one('group-rename')!.getAttribute('aria-invalid')).toBe('true');
+  one('group-rename')!.dispatchEvent(new FocusEvent('blur'));
+  await settle();
+  expect(one('group-rename')).toBeNull();
+  expect(first.group?.name).toBe('Home');
+});
+
+test('Enter closes the rename field at once: the header shows the new name while the group takes it', async () => {
+  const first = await grouped();
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  const rename = first.renameGroup.bind(first);
+  vi.spyOn(first, 'renameGroup').mockImplementation(async (next) => { await held; return rename(next); });
+  one<HTMLButtonElement>('group-rename-start')!.click();
+  await settle();
+  type('group-rename', 'Studio');
+  one('group-rename')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle();
+  expect(one('group-rename')).toBeNull();
+  expect(one('group-rename-start')!.textContent).toBe('Studio');
+  answer();
+  await vi.waitFor(() => { flushSync(); expect(first.group?.name).toBe('Studio'); });
+  expect(one('group-rename-start')!.textContent).toBe('Studio');
+  expect(first.renameGroup).toHaveBeenCalledTimes(1);
+});
+
+test('a name long enough to fill the field says so, and the header reads it on its own side', async () => {
+  await grouped();
+  expect(one('group-rename-start')!.getAttribute('dir')).toBe('auto');
+  one<HTMLButtonElement>('group-rename-start')!.click();
+  await settle();
+  expect(one('group-rename')!.getAttribute('dir')).toBe('auto');
+  type('group-rename', 'x'.repeat(79));
+  expect(one('group-rename-full')).toBeNull();
+  type('group-rename', 'x'.repeat(80));
+  expect(one('group-rename-full')!.textContent).toBe(fill(strings.machines.nameMax, { count: '80' }));
+  expect(one<HTMLInputElement>('group-rename')!.maxLength).toBe(80);
+});
+
+test('the link Add a device made, pasted under Join on the same machine, says it is this machine\'s own; a new link clears it', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  type('group-join-input', first.deviceInvite!.url);
+  one<HTMLButtonElement>('group-join')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('group-join-error')?.textContent).toBe(strings.group.joinOwn); });
+  // Closing the link starts over: the refusal of the last attempt goes with it.
+  one<HTMLButtonElement>('add-device-close')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).toBeNull(); });
+  expect(one('group-join-error')).toBeNull();
+
+  type('group-join-input', 'https://first.test/?grant=abc');
+  one<HTMLButtonElement>('group-join')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('group-join-error')).not.toBeNull(); });
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  expect(one('group-join-error')).toBeNull();
+});
+
+test('a second Add a device keeps the link already shown, copied or scanned', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  const shown = first.deviceInvite!.url;
+  const call = vi.spyOn(first.client!, 'call');
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await settle();
+  expect(first.deviceInvite!.url).toBe(shown);
+  expect(call.mock.calls.some(([method]) => method === 'group.addDevice')).toBe(false);
+});
+
+test('a device added on this computer says so in lower case, inside the sentence', async () => {
+  const first = await grouped();
+  workspace.machines = [{ id: first.machineId!, label: strings.machines.local, store: first }];
+  await enroll(first, 'local-phone-key');
+  await vi.waitFor(() => { flushSync(); expect(one('group-device')).not.toBeNull(); });
+  const added = one('group-device')!.querySelector('time')!.textContent!;
+  expect(added).toContain(` on ${strings.group.thisComputer}`);
+  expect(added).not.toContain(strings.machines.local);
+});
+
+test('closing the link brings back a group header the page had scrolled past, and leaves one in view where it is', async () => {
+  await grouped();
+  const card = one('group-card')!;
+  const scrolled = vi.fn();
+  card.scrollIntoView = scrolled;
+  for (const top of [-120, 40]) {
+    one<HTMLButtonElement>('group-add-device')!.click();
+    await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ top, bottom: top + 300, left: 0, right: 600, width: 600, height: 300, x: 0, y: top, toJSON: () => ({}) });
+    one<HTMLButtonElement>('add-device-close')!.click();
+    await vi.waitFor(() => { flushSync(); expect(one('add-device')).toBeNull(); });
+    await settle();
+  }
+  expect(scrolled.mock.calls).toEqual([[{ block: 'start' }]]);
+});
+
+test('closing the link of Add a device cancels it: a machine pasting it afterwards is refused', async () => {
+  const first = await grouped();
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  const url = first.deviceInvite!.url;
+  const call = vi.spyOn(first.client!, 'call');
+  one<HTMLButtonElement>('add-device-close')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).toBeNull(); });
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith('group.cancelDevice', { url }));
+  await settle();
+  const second = await machine('second', 'Second');
+  const refusals: unknown[] = [];
+  expect(await second.joinGroup(url, (error) => refusals.push(error))).toBe(false);
+  expect(String(refusals[0])).toContain('already used');
+  expect(first.error).toBeNull();
+  expect(members()).toEqual(['core-first']);
+});

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { ThreadActivity } from '@boite/contracts';
 import { Core } from '../src/core.ts';
-import { ActivityStore } from '../src/activity.ts';
+import { ActivityStore, GOAL_TURNS_WITHOUT_CLAIM } from '../src/activity.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoThread, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -115,6 +115,38 @@ test('goal continues across turns, reports tasks and stops only on completion', 
   expect(thread.messages.filter(message => message.role === 'user').map(message => message.parts.filter(part => part.type === 'image').length)).toEqual([1, 0]);
 });
 
+test('a goal whose agent never claims pauses itself after a fixed number of turns, and a resume gives it as many again', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  let count = 0;
+  restore = setDriver('echo', {
+    protocol: 'echo',
+    startTurn(ctx) {
+      count++;
+      const id = ctx.emit.startMessage('assistant');
+      ctx.emit.part(id, 0, { type: 'text', text: 'Still working.' });
+      ctx.emit.complete(id, 'complete');
+      return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: 'goal-session', usage: null }) };
+    },
+  });
+  const ended: string[] = [];
+  h.core.activity.onGoal(event => { ended.push(event.outcome); });
+  await client.call('threads.activity.set', { threadId, goal: { objective: 'Never claims' } });
+  await waitFor(() => h.core.activity.get(threadId).goal?.status === 'paused', 20_000);
+  await waitFor(() => h.core.threads.get(threadId).status === 'idle');
+  const turns = h.core.activity.get(threadId).goal!.iterations;
+  expect(count).toBe(GOAL_TURNS_WITHOUT_CLAIM);
+  expect(turns).toBe(GOAL_TURNS_WITHOUT_CLAIM);
+  expect(h.core.activity.get(threadId).goal?.error).toBe(`Paused after ${GOAL_TURNS_WITHOUT_CLAIM} turns without a completion claim. Resume to continue.`);
+  expect(ended).toEqual(['stopped']);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  expect(count).toBe(turns);
+  await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'resume' });
+  await waitFor(() => count > turns && h.core.threads.get(threadId).status === 'idle');
+  expect(h.core.activity.get(threadId).goal).toMatchObject({ status: 'active', error: null });
+  await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'pause' });
+}, 40_000);
+
 test('a goal waits for the subagents it started instead of starting turn after turn', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
@@ -209,6 +241,8 @@ test('counted loops run consecutive iterations, retain each result and stop at t
     count++;
     received.push(ctx.attachments);
     expect(ctx.prompt).toContain(`Iteration ${count}.`);
+    // The cadence stays in the transcript, not in what the agent is asked to do.
+    expect(ctx.prompt.endsWith('\nsay pong')).toBe(true);
     const id = ctx.emit.startMessage('assistant');
     ctx.emit.part(id, 0, { type: 'text', text: `pong ${count}` });
     ctx.emit.complete(id, 'complete');
@@ -219,6 +253,8 @@ test('counted loops run consecutive iterations, retain each result and stop at t
   const loop = h.core.activity.get(threadId).loop!;
   expect(count).toBe(2);
   expect(received).toEqual([[image], []]);
+  // Recorded as the command that started it: the transcript keeps the count, and /undo puts back one that runs.
+  expect(h.core.threads.get(threadId).messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/loop 2x say pong', '/loop 2x say pong']);
   expect(loop.nextRunAt).toBeNull();
   expect(loop.history?.map(run => [run.iteration, run.status, run.summary])).toEqual([[1, 'done', 'pong 1'], [2, 'done', 'pong 2']]);
   expect(await thrown(client.call('threads.activity.control', { threadId, kind: 'loop', action: 'resume' }))).toThrow('finished');
@@ -226,6 +262,31 @@ test('counted loops run consecutive iterations, retain each result and stop at t
   expect(await thrown(client.call('threads.activity.control', { threadId, kind: 'loop', action: 'pause' }))).toThrow('complete');
   expect(h.core.activity.get(threadId).loop?.status).toBe('complete');
   await Bun.sleep(400);
+  expect(count).toBe(2);
+});
+
+// After /undo of a finished loop's last iteration the bar still read 2 of 2, complete.
+test('an undo of a loop iteration takes it off the loop, and putting it back returns it', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  let count = 0;
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    const id = ctx.emit.startMessage('assistant');
+    ctx.emit.part(id, 0, { type: 'text', text: `probe ${++count}` });
+    ctx.emit.complete(id, 'complete');
+    return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: null, usage: null }) };
+  } });
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'echo probe', intervalMs: 0, maxIterations: 2 } });
+  await waitFor(() => h.core.activity.get(threadId).loop?.status === 'complete' && h.core.threads.get(threadId).status === 'idle');
+  const last = h.core.threads.get(threadId).messages.filter(m => m.role === 'user').at(-1)!;
+  await client.call('threads.rewind', { threadId, messageId: last.id, keep: true });
+  await waitFor(() => h.core.activity.get(threadId).loop?.iterations === 1);
+  let loop = h.core.activity.get(threadId).loop!;
+  expect([loop.status, loop.nextRunAt, loop.history?.map(run => run.iteration)]).toEqual(['paused', null, [1]]);
+  await client.call('threads.unrewind', { threadId, messageId: last.id });
+  await waitFor(() => h.core.activity.get(threadId).loop?.iterations === 2);
+  loop = h.core.activity.get(threadId).loop!;
+  expect([loop.status, loop.history?.map(run => [run.iteration, run.summary])]).toEqual(['complete', [[1, 'probe 1'], [2, 'probe 2']]]);
   expect(count).toBe(2);
 });
 
@@ -261,6 +322,36 @@ test('loop repeats, Escape pauses it while idle, resume runs again, remove clear
   expect(h.core.activity.get(threadId).loop).toBeNull();
 });
 
+test('removing a loop stops the iteration it is running, and only that turn', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  const stops: string[] = [];
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    let end!: (value: { status: 'stopped'; sessionId: null; usage: null }) => void;
+    return { stop() { stops.push(ctx.prompt); end({ status: 'stopped', sessionId: null, usage: null }); }, done: new Promise(resolve => { end = resolve; }) };
+  } });
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'check', intervalMs: 1000 } });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await waitFor(() => h.core.threads.get(threadId).status !== 'running');
+  expect(stops).toHaveLength(1);
+  expect(h.core.activity.get(threadId).loop).toBeNull();
+  // A turn the user started is not the loop's: removing a loop again leaves it running.
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'check', intervalMs: 60_000 } });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('turns.stop', { threadId });
+  await waitFor(() => h.core.threads.get(threadId).status !== 'running');
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await client.call('turns.start', { threadId, prompt: 'mine' });
+  await waitFor(() => h.core.threads.get(threadId).status === 'running');
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'later', intervalMs: 60_000 } });
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await Bun.sleep(50);
+  expect(h.core.threads.get(threadId).status).toBe('running');
+  expect(stops).toHaveLength(2);
+  await client.call('turns.stop', { threadId });
+});
+
 test('an archive that rolls back keeps the loop running', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
@@ -282,6 +373,20 @@ test('errors pause both modes and preserve the reported error', async () => {
   await waitFor(() => h.core.activity.get(threadId).goal?.status === 'paused');
   expect(h.core.activity.get(threadId).loop?.status).toBe('paused');
   expect(h.core.activity.get(threadId).goal?.error).toBe('agent failed');
+});
+
+test('a turn the shutdown cuts pauses the goal as a restart, not with the shutdown refusal', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  Object.defineProperty(h.core, 'stopping', { configurable: true, get: () => true });
+  restore = setDriver('echo', { protocol: 'echo', startTurn() { return { stop() {}, done: Promise.resolve({ status: 'error', error: 'the core is stopping; reconnect before sending another prompt', sessionId: null, usage: null }) }; } });
+  try {
+    await client.call('threads.activity.set', { threadId, goal: { objective: 'finish' } });
+    await waitFor(() => h.core.activity.get(threadId).goal?.status === 'paused');
+    expect(h.core.activity.get(threadId).goal?.error).toBe('Core restarted. Resume to continue.');
+  } finally {
+    delete (h.core as unknown as Record<string, unknown>).stopping;
+  }
 });
 
 test('restart preserves tasks and pauses persisted active work', async () => {

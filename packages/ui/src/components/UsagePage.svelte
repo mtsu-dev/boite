@@ -1,6 +1,7 @@
 <script module lang="ts">
   import type { UsageHistory, UsageHistoryProject, UsageHistoryThread } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
+  import type { UsageMetric, UsageRange } from '../lib/usage';
 
   type Answer = Omit<UsageHistory, 'threads' | 'projects'> & { threads: UsageHistoryThread[]; projects?: UsageHistoryProject[] };
   /**
@@ -24,6 +25,10 @@
     const kept = answers.get(store)?.get(key);
     return kept?.edges[0] === firstEdge ? kept : undefined;
   }
+
+  /** The range, measure and filters picked, kept with the answers: Usage opens again where it was left. */
+  type UsageChoices = { range: UsageRange; metric: UsageMetric; breakdown: 'model' | 'day'; provider: string | null; scope: string | null; project: unknown };
+  const usageChoices = new WeakMap<Store, UsageChoices>();
 </script>
 
 <script lang="ts">
@@ -52,10 +57,9 @@
     totalTokens,
     USAGE_METRICS,
     USAGE_RANGES,
-    type UsageMetric,
-    type UsageRange,
     type UsageTotals
   } from '../lib/usage';
+  import { REFRESH_SHOWN_MS } from '../lib/quota-reader.svelte';
   import InfoTip from './InfoTip.svelte';
   import SettingsPageHeader from './SettingsPageHeader.svelte';
   import Menu from './Menu.svelte';
@@ -63,7 +67,7 @@
   import UsageChart from './UsageChart.svelte';
   import UsageThreadPage from './UsageThreadPage.svelte';
 
-  let { store, showTitle = true }: { store: Store; showTitle?: boolean } = $props();
+  let { store, showTitle = true, onopenthread }: { store: Store; showTitle?: boolean; onopenthread?: () => void } = $props();
 
   type MachineThread = UsageHistoryThread & { machine: Machine };
   type MachineProject = UsageHistoryProject & { machine: Machine };
@@ -72,14 +76,15 @@
   const ALL = '\u0000all';
   const PROJECTS_SHOWN = 6;
 
-  let range = $state<UsageRange>(30);
-  let metric = $state<UsageMetric>('tokens');
-  let breakdown = $state<'model' | 'day'>('model');
-  let provider = $state<string | null>(null);
+  const kept = untrack(() => usageChoices.get(store));
+  let range = $state<UsageRange>(kept?.range ?? 30);
+  let metric = $state<UsageMetric>(kept?.metric ?? 'tokens');
+  let breakdown = $state<'model' | 'day'>(kept?.breakdown ?? 'model');
+  let provider = $state<string | null>(kept?.provider ?? null);
   /** `ALL` reads every connected machine, the default; null follows the machine the window is on. */
-  let scope = $state<string | null>(ALL);
+  let scope = $state<string | null>(kept ? kept.scope : ALL);
   /** One project of one machine: its machine alone is read, with the project's filter. */
-  let project = $state.raw<ProjectChoice | null>(null);
+  let project = $state.raw<ProjectChoice | null>((kept?.project as ProjectChoice | null | undefined) ?? null);
   /** A thread's own page, opened from the ranking. */
   let detail = $state.raw<{ machine: Machine; threadId: string } | null>(null);
   let refreshes = $state(0);
@@ -215,9 +220,12 @@
   }
 
   // Another machine's providers are not this one's. The whole workspace stays the whole workspace.
+  let shownStore = untrack(() => store);
   $effect(() => {
-    void store;
+    const next = store;
     untrack(() => {
+      if (next === shownStore) return;
+      shownStore = next;
       if (scope === ALL) return;
       provider = null; scope = null; project = null; detail = null; historicalProviders = [];
       clear();
@@ -248,12 +256,36 @@
     return () => { timers.forEach((timer) => clearTimeout(timer)); offs.forEach((off) => off()); };
   });
 
-  function refresh() {
+  $effect(() => {
+    usageChoices.set(store, { range, metric, breakdown, provider, scope, project });
+  });
+
+  /** A machine back after its connection dropped is read again: a read that failed while it was away does not stay. */
+  let connected = $derived(sources.every((source) => source.store.connection === 'ready'));
+  let wasConnected = untrack(() => connected);
+  $effect(() => {
+    const now = connected;
+    untrack(() => {
+      if (now && !wasConnected) refresh(false);
+      wasConnected = now;
+    });
+  });
+
+  /** A refresh asked by hand turns its icon at least once, however fast the read answers. */
+  let held = $state(false);
+  let hold: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(hold));
+
+  function refresh(byHand = true) {
     refreshes += 1;
+    if (!byHand) return;
+    clearTimeout(hold);
+    held = true;
+    hold = setTimeout(() => { held = false; }, REFRESH_SHOWN_MS);
   }
 
   /** Wider than a phone, the band carries the page's title, so the refresh stands in the band's actions. */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const inBand = $derived(!narrow.current);
   $effect(() => {
     if (!inBand) return;
@@ -294,9 +326,13 @@
   let active = $derived(view?.series.filter((serie) => view!.bySeries[serie.key]!.turns > 0) ?? []);
   let names = $derived(new Map(providers.map((provider) => [provider.id, provider.name])));
   let modelNames = $derived(new Map(providers.flatMap((entry) => entry.models.map((model) => [`${entry.id}\u0000${model.id}`, model.name] as const))));
+  /** The providers that ran a turn in the range lead the menu: the ones on the chart are picked at once. */
+  let used = $derived(new Set(history?.rows.filter((row) => row.turns > 0).map((row) => row.providerId) ?? []));
   let providerItems = $derived([
     { id: '', label: strings.usage.allProviders, active: provider === null },
-    ...seriesFor(providerIds).series.filter((serie) => serie.key.trim()).map((serie) => ({ id: serie.key, label: providerName(serie.key), active: provider === serie.key }))
+    ...seriesFor(providerIds).series.filter((serie) => serie.key.trim())
+      .sort((a, b) => Number(used.has(b.key)) - Number(used.has(a.key)))
+      .map((serie) => ({ id: serie.key, label: providerName(serie.key), active: provider === serie.key }))
   ]);
   let machineItems = $derived([
     { id: ALL, label: strings.usage.allMachines, active: all },
@@ -340,6 +376,8 @@
   }
 
   function openThread(machine: Machine, threadId: string) {
+    // A phone leaves its list for the conversation, as every page that opens a thread does.
+    onopenthread?.();
     // A thread of another machine opens through the workspace, which makes that machine the active one.
     if (machine.store === store) void store.open(threadId);
     else void workspace.select(machine.store, threadId);
@@ -351,6 +389,8 @@
   }
 
   function money(totals: UsageTotals): string {
+    // No turn yet is no cost so far, not a price that is missing.
+    if (totals.turns === 0) return strings.usage.noCostYet;
     return totals.priced === 0 ? strings.usage.noPrice : formatMetric('cost', totals.usage.costUsdEquivalent ?? 0);
   }
 
@@ -366,6 +406,15 @@
   /** The singular or plural form of a line for this count; `{count}` is the count, formatted. */
   function counts(forms: { one: string; many: string }, count: number, values: Record<string, string>): string {
     return fill(count === 1 ? forms.one : forms.many, { count: formatMetric('turns', count), ...values });
+  }
+
+  /** The line under the total: each fact once, the price left out where the total already is the price. */
+  function summary(totals: UsageTotals): string {
+    if (totals.turns === 0) return strings.usage.summaryEmpty;
+    const values = { tokens: formatMetric('tokens', totalTokens(totals.usage)), cost: money(totals) };
+    if (totals.reported === 0) return counts(strings.usage.summaryMissing, totals.turns, values);
+    if (metric === 'cost') return counts(strings.usage.summaryTokens, totals.turns, values);
+    return counts(totals.priced === 0 ? strings.usage.summaryNoPrice : strings.usage.summary, totals.turns, values);
   }
 
   /** A provider's line in plain words: what was counted over the range, then what the measure misses. */
@@ -416,8 +465,8 @@
 {/snippet}
 
 {#snippet refreshButton()}
-  <button type="button" class="quiet icon refresh" aria-label={strings.usage.refresh} title={strings.usage.refresh} data-testid="usage-refresh" onclick={refresh}>
-    <RefreshCw size={15} strokeWidth={1.75} class={loading ? 'spinning' : ''} />
+  <button type="button" class="quiet icon refresh" aria-label={strings.usage.refresh} title={strings.usage.refresh} data-testid="usage-refresh" aria-busy={loading || held} onclick={() => refresh()}>
+    <RefreshCw size={15} strokeWidth={1.75} class={loading || held ? 'spinning' : ''} />
   </button>
 {/snippet}
 
@@ -439,7 +488,7 @@
     </div>
     <div class="segmented" role="group" aria-label={strings.usage.metric}>
       {#each USAGE_METRICS as option (option)}
-        <button type="button" class:on={metric === option} aria-pressed={metric === option} data-testid="usage-metric-{option}" onclick={() => { metric = option; }}>
+        <button type="button" class:on={metric === option} aria-pressed={metric === option} data-testid="usage-metric-{option}" title={option === 'cost' ? strings.usage.costHint : undefined} onclick={() => { metric = option; }}>
           <span class="ui-label">{strings.usage.metrics[option]}</span>
         </button>
       {/each}
@@ -482,6 +531,9 @@
   {#each failures as failure (failure)}
     <p class="failure" role="alert">{fill(strings.usage.failed, { error: failure })}</p>
   {/each}
+  {#if failures.length > 0}
+    <button type="button" class="ghost small retry" data-testid="usage-retry" disabled={loading} onclick={() => refresh()}><span class="ui-label">{strings.common.retry}</span></button>
+  {/if}
   {#if offline.length > 0}
     <p class="failure" role="status" data-testid="usage-offline">{fill(strings.usage.machinesOffline, { machines: offline.map((machine) => machine.label).join(', ') })}</p>
   {/if}
@@ -497,14 +549,16 @@
             <button type="button" class="quiet icon" aria-label={strings.usage.clearProject} title={strings.usage.clearProject} data-testid="usage-project-clear" onclick={() => { project = null; }}><X size={14} /></button>
           </div>
         {/if}
+        {#if provider !== null}
+          <div class="scope">
+            <span class="scope-name provider"><ProviderLogo providerId={provider} size={14} /><span>{providerName(provider)}</span></span>
+            <button type="button" class="quiet icon" aria-label={strings.usage.clearProvider} title={strings.usage.clearProvider} data-testid="usage-provider-clear" onclick={() => { provider = null; }}><X size={14} /></button>
+          </div>
+        {/if}
         <div class="hero">
           <span class="section-label">{fill(strings.usage.totalOf[metric], { days: String(range) })}</span>
           <strong data-testid="usage-total">{valueOf(view.total)}</strong>
-          <small>{@render pairs(fill(view.total.turns > 0 && view.total.reported === 0 ? strings.usage.summaryMissing : view.total.priced === 0 ? strings.usage.summaryNoPrice : strings.usage.summary, {
-            turns: formatMetric('turns', view.total.turns),
-            tokens: formatMetric('tokens', totalTokens(view.total.usage)),
-            cost: money(view.total)
-          }))}</small>
+          <small data-testid="usage-summary">{@render pairs(summary(view.total))}</small>
           {#if gap(view.total) > 0 && metric !== 'turns'}
             <small class="coverage" data-testid="usage-coverage"><span data-testid={metric === 'cost' ? 'usage-partial-cost' : undefined}>{counts(strings.usage.gapsTotal[metric], gap(view.total), {})}</span></small>
           {/if}
@@ -567,15 +621,16 @@
           </ol>
         </SettingsSection>
 
-        {#if project === null && rankedProjects.length > 0}
+        {#if project === null && projectList.length > 0}
           <SettingsSection id="settings-usage-projects" title={strings.usage.projects}>
+            {#if rankedProjects.length === 0}<p class="muted">{strings.usage.noRankedProjects}</p>{/if}
             <ol class="projects" data-testid="usage-projects">
               {#each projectsOpen ? rankedProjects : rankedProjects.slice(0, PROJECTS_SHOWN) as entry (projectKey(entry.machine, entry.projectId))}
                 <li>
                   <button type="button" class="ghost project" data-removed={entry.removed || undefined} onclick={() => chooseProject(entry)}>
                     <span class="title">
                       <span class="name">{projectName(entry)}{#if entry.removed}<span class="tag">{strings.usage.removed}</span>{/if}</span>
-                      <small>{fill(strings.usage.threadTurns, { turns: formatMetric('turns', entry.turns) })}{#if all} · {entry.machine.label}{/if}</small>
+                      <small>{fill(entry.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', entry.turns) })}{#if all} · {entry.machine.label}{/if}</small>
                     </span>
                     <span class="amount">
                       <span class="value">{formatMetric(metric, entry.value)}</span>
@@ -656,7 +711,7 @@
     {#if first}<span class="badge">{strings.usage.top}</span>{/if}
     <span class="name">{thread.title || strings.usage.untitled}</span>
     <small>
-      {fill(strings.usage.threadTurns, { turns: formatMetric('turns', thread.turns) })}{#if all} · {thread.machine.label}{/if}
+      {fill(thread.turns === 1 ? strings.usage.threadTurnsOne : strings.usage.threadTurns, { turns: formatMetric('turns', thread.turns) })}{#if all} · {thread.machine.label}{/if}
       {#if thread.archived}<span class="tag">{strings.usage.archived}</span>{/if}
     </small>
   </span>
@@ -676,6 +731,7 @@
   .filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
   .refresh :global(.spinning) { animation: spin 900ms linear infinite var(--loops); }
   .failure { max-width: var(--settings-width); margin: 0 0 12px; color: var(--color-danger); font-size: var(--text-sm); }
+  .retry { margin: -4px 0 12px; }
   .body { max-width: var(--settings-width); transition: opacity var(--dur-2) var(--ease-out-quint); }
   .body.stale { opacity: 0.6; }
 
@@ -747,7 +803,7 @@
   .badge { justify-self: start; margin-bottom: 2px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .more { margin-top: 8px; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* Each group of options takes the row, its options sharing it evenly, as on Appearance. */
     .filters .segmented { flex: 1 1 100%; }
     .segmented button { flex: 1; min-width: 0; }

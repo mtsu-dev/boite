@@ -3,6 +3,9 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { threadBusy } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { clockTime } from '../lib/format';
+import { setLocaleSetting } from '../lib/i18n.svelte';
+import { strings } from '../lib/strings';
 import { workspace, type Machine } from '../lib/workspace.svelte';
 import DelegationSurface from './DelegationSurface.svelte';
 
@@ -38,13 +41,37 @@ async function close(shown: Awaited<ReturnType<typeof show>>): Promise<void> {
   shown.store.detach(); shown.client.close(); document.body.innerHTML = ''; window.localStorage.clear();
 }
 
+test('a conversation whose only helpers are a council says its members answer in the salon, and opens it', async () => {
+  const client = new FakeClient({ delayMs: 0, councilDemo: true });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-council');
+  store.panel.open('agents');
+  const shown = { client, store, component: {} };
+  await render(shown);
+  try {
+    await settle();
+    expect(document.querySelector('[data-testid=delegation-empty]')).not.toBeNull();
+    expect(document.querySelector('[data-testid=delegation-council]')!.textContent).toContain('answer in its salon');
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-council-open]')!.click();
+    flushSync();
+    expect(store.panel.active?.kind).toBe('council');
+  } finally {
+    await close(shown);
+  }
+});
+
 test('a conversation that handed nothing out shows a title and one sentence on how subagents start', async () => {
   const shown = await show({ delayMs: 0 });
   try {
     expect(document.querySelectorAll('[data-testid=delegation-member], [data-testid=delegation-run]')).toHaveLength(0);
     expect(document.querySelectorAll('textarea, details')).toHaveLength(0);
     expect([...document.querySelectorAll('p')].map(p => p.dataset.testid)).toEqual(['delegation-empty']);
-    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('Ask the agent to split the work');
+    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).toContain('run a workflow');
+    // One empty state: the head adds no "None yet" over the sentence, and no click a phone cannot make.
+    expect(document.querySelector('[data-testid=delegation-head]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-empty]')!.textContent).not.toContain('click');
     expect(document.querySelector('[data-testid=delegation-stop-all]')).toBeNull();
     // The owner's settings stay one icon away, closed.
     expect(document.querySelector('[data-testid=delegation-settings]')).toBeNull();
@@ -89,6 +116,11 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     expect(interrupted.querySelector('.outcome')!.textContent).toBe('Interrupted');
     expect(interrupted.querySelector('[data-testid=delegation-member-wait]')!.textContent).toBe('release build ended without reporting back: the agent was stopped');
     expect(document.querySelectorAll('[data-testid=delegation-resume]')).toHaveLength(1);
+    // The head counts the interrupted one as stopped, as its row says, never among the done.
+    const ended = ids('delegation-finished').length;
+    const head = document.querySelector('[data-testid=delegation-head]')!.textContent!;
+    expect(head).toContain('1 stopped');
+    expect(head).toContain(`${ended - 1} done`);
     // A row leads with the model's mark and name; the task it was given is not repeated there.
     const done = document.querySelector<HTMLElement>('[data-agent-id=t-team-done]')!;
     expect(done.querySelector('[data-logo]')!.getAttribute('data-logo')).toBe('codex');
@@ -101,6 +133,9 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     expect(rows).toHaveLength(1);
     expect(rows[0]!.textContent).toContain('Review the parser');
     expect(rows[0]!.textContent).toContain('1 of 5 done');
+    // Runs of one plan share a name: each row says when it started, and its title carries the run id.
+    expect(rows[0]!.textContent).toContain(`started ${clockTime(run.createdAt)}`);
+    expect(rows[0]!.title).toContain(run.id);
     expect(document.querySelectorAll('textarea, [data-testid=coordination-panel]')).toHaveLength(0);
 
     rows[0]!.click();
@@ -142,16 +177,27 @@ test('one list holds the workflow runs and the subagents, and a run opens its gr
     await unmount(shown.component);
     await render(shown);
     expect(document.querySelectorAll('[data-testid=delegation-run]')).toHaveLength(1);
+    // A paused run waits for a resume: the head counts it apart from the work going on.
+    expect(document.querySelector('[data-testid=delegation-head]')!.textContent).toContain('1 paused');
+    // One stopped reads in the singular, in French too.
+    await setLocaleSetting('fr');
+    flushSync();
+    const french = document.querySelector('[data-testid=delegation-head]')!.textContent!;
+    expect(french).toContain('1 arrêté');
+    expect(french).not.toContain('1 arrêtés');
+    expect(french).toContain('1 en pause');
   } finally {
+    await setLocaleSetting('en');
     await close(shown);
   }
 });
 
-test('a subagent and a step run by one subagent open in the chat, not in the panel', async () => {
+test('a subagent opens in the chat, and a step run by one subagent shows its task and answer before its conversation', async () => {
   const shown = await show({ delayMs: 0, delegationDemo: true });
   const { store } = shown;
   try {
-    document.querySelector<HTMLButtonElement>('[data-agent-id=t-team-done]')!.click();
+    // The whole row is the button: its time, at the right edge, opens the child as its title does.
+    document.querySelector<HTMLElement>('[data-agent-id=t-team-done] [data-testid=agent-elapsed]')!.click();
     await settle();
     expect(store.openThread?.id).toBe('t-team-done');
     expect(store.openThread?.parentThreadId).toBe('t-trace');
@@ -165,8 +211,153 @@ test('a subagent and a step run by one subagent open in the chat, not in the pan
     await render(shown);
     document.querySelector<HTMLButtonElement>(`[data-testid=workflow-node][data-node-id=${single.id}]`)!.click();
     await settle();
+    // The step's own detail first: what it was asked, what it answered, in plain words.
+    expect(store.openThread?.id).toBe('t-trace');
+    expect(document.querySelector('[data-testid=workflow-detail]')?.getAttribute('data-node-id')).toBe(single.id);
+    expect(document.querySelector('[data-testid=workflow-task]')?.textContent).toBe(single.instances[0]!.task ?? run.plan.steps.find(step => step.id === single.id)!.task);
+    expect(document.querySelector('[data-testid=workflow-result], [data-testid=workflow-output]')?.textContent).toBeTruthy();
+    // Its conversation is one click further.
+    document.querySelector<HTMLButtonElement>('[data-testid=workflow-open-thread]')!.click();
+    await settle();
     expect(store.openThread?.id).toBe(single.instances[0]!.threadId);
-    expect(document.querySelector('[data-testid=workflow-detail]')).toBeNull();
+  } finally {
+    await close(shown);
+  }
+});
+
+/** The demo team's list, whatever run an earlier test left open in the panel's saved state. */
+async function teamShown() {
+  const shown = await show({ delayMs: 0, delegationDemo: true });
+  shown.store.showTeam();
+  await render(shown);
+  return shown;
+}
+
+test('a subagent\'s tab lists none of its parent\'s team, and holds none of the team\'s controls', async () => {
+  const shown = await teamShown();
+  const { store } = shown;
+  try {
+    expect(document.querySelectorAll('[data-testid=delegation-member]').length).toBeGreaterThan(1);
+    await store.open('t-team-done');
+    await settle();
+    expect(store.delegation?.rootThreadId).toBe('t-trace');
+    expect(document.querySelectorAll('[data-testid=delegation-member]')).toHaveLength(0);
+    expect(document.querySelector('[data-testid=delegation-stop-all]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-settings-toggle]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-state]')).toBeNull();
+  } finally {
+    await close(shown);
+  }
+});
+
+test('ended children sit under Ended with their result named, and turning delegation off keeps them listed', async () => {
+  const shown = await teamShown();
+  try {
+    const head = document.querySelector('[data-testid=delegation-finished] .group-head')!.textContent!;
+    expect(head).toMatch(/^Ended\d+$/);
+    const result = document.querySelector('[data-agent-id=t-team-done] [data-testid=delegation-member-result]')!;
+    expect(result.querySelector('.result-label')!.textContent).toBe('Result');
+    // The level beside the model says what it is.
+    const effort = document.querySelector<HTMLElement>('[data-testid=delegation-member] .route .effort')!;
+    expect(effort.title).toBe(`Reasoning level: ${effort.textContent}`);
+    const listed = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member]')].map(row => row.dataset.agentId).sort();
+    const before = listed();
+    // The settings sit above the list while the gear is on: switched off, every child stays listed under them.
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    document.querySelector<HTMLInputElement>('[data-testid=delegation-settings] input[role=switch]')!.click();
+    await settle();
+    expect(shown.store.delegation!.config.enabled).toBe(false);
+    expect(document.querySelector('[data-testid=delegation-settings]')).not.toBeNull();
+    expect(listed()).toEqual(before);
+    expect(document.querySelector('[data-testid=delegation-empty]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    expect(document.querySelector('[data-testid=delegation-state]')!.textContent).toBe('Off');
+    // Off stops the ones at work: they move under Ended, none leaves the list.
+    expect(listed()).toEqual(before);
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(document.querySelector('[data-testid=delegation-finished] .group-head')!.textContent).toMatch(/^Plus en cours\d+$/);
+  } finally {
+    await setLocaleSetting('en');
+    await close(shown);
+  }
+});
+
+test('a long list takes a filter on titles, the head still counting them all', async () => {
+  const shown = await teamShown();
+  try {
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member], [data-testid=delegation-run]')];
+    // Five rows read at a glance; a sixth brings the field.
+    expect(rows()).toHaveLength(5);
+    expect(document.querySelector('[data-testid=delegation-filter]')).toBeNull();
+    await shown.client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect the project', title: 'Inspect the project', requestId: 'sixth' });
+    await shown.store.loadDelegation('t-trace');
+    await settle();
+    expect(rows()).toHaveLength(6);
+    const head = document.querySelector('[data-testid=delegation-head]')!.textContent;
+    const field = document.querySelector<HTMLInputElement>('[data-testid=delegation-filter]')!;
+    expect(field.placeholder).toBe('Filter by title');
+    field.value = 'PANEL copy';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(rows().map(row => row.dataset.agentId)).toEqual(['t-team-done']);
+    expect(document.querySelector('[data-testid=delegation-finished] .count')!.textContent).toBe('1');
+    expect(document.querySelector('[data-testid=delegation-head]')!.textContent).toBe(head);
+    field.value = 'nothing like it';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(rows()).toHaveLength(0);
+    expect(document.querySelector('[data-testid=delegation-no-match]')!.textContent).toBe('No subagent or run matches the filter.');
+  } finally {
+    await close(shown);
+  }
+});
+
+test('Resume subagents continues the team through the core\'s resume, and a new model opens in view', async () => {
+  const shown = await show({ delayMs: 0 });
+  const { client, store } = shown;
+  const calls: string[] = [];
+  const call = client.call.bind(client);
+  client.call = ((method: string, params: never) => { calls.push(method); return call(method as never, params); }) as typeof client.call;
+  const scrolled: Element[] = [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-add-profile]')!.click();
+    await settle();
+    const rows = document.querySelectorAll('[data-testid=delegation-profile]');
+    expect(rows.length).toBeGreaterThan(0);
+    expect(scrolled).toEqual([rows[rows.length - 1]]);
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-pause]')!.click();
+    await settle();
+    expect(store.delegation!.config.paused).toBe(true);
+    calls.length = 0;
+    document.querySelector<HTMLButtonElement>('[data-testid=delegation-pause]')!.click();
+    await settle();
+    // The button lifts the pause through the same call as boite delegate resume, which also continues the stopped children.
+    expect(calls).toContain('delegation.resume');
+    expect(calls).not.toContain('delegation.configure');
+    expect(store.delegation!.config.paused).toBe(false);
+  } finally {
+    Element.prototype.scrollIntoView = scroll;
+    await close(shown);
+  }
+});
+
+test('a paired device that stopped the team reads where to resume it, the owner\'s settings staying off its screen', async () => {
+  const shown = await show({ delayMs: 0, principal: 'session', delegationDemo: true });
+  const { store } = shown;
+  try {
+    expect(document.querySelector('[data-testid=delegation-guest-paused]')).toBeNull();
+    await store.stopDelegatedAgent();
+    await settle();
+    expect(store.delegation!.config.paused).toBe(true);
+    expect(document.querySelector('[data-testid=delegation-settings-toggle]')).toBeNull();
+    expect(document.querySelector('[data-testid=delegation-guest-paused]')!.textContent).toBe(strings.delegation.resumeOnComputer);
   } finally {
     await close(shown);
   }

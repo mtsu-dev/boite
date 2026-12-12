@@ -11,17 +11,17 @@ test('the theme setting stamps the light palette and remembers the choice', asyn
   await waitFor(() => document.querySelector('[data-testid=settings-tab-appearance]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-appearance]').click();
   await waitFor(() => document.querySelector('[data-testid=theme-light]') !== null);
-  expect(query('[data-testid=theme-system]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-system]').getAttribute('aria-checked')).toBe('true');
 
   query<HTMLButtonElement>('[data-testid=theme-light]').click();
   await waitFor(() => document.documentElement.dataset.theme === 'light');
   expect(window.localStorage.getItem('boite.theme')).toBe('light');
-  expect(query('[data-testid=theme-light]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-light]').getAttribute('aria-checked')).toBe('true');
 
   query<HTMLButtonElement>('[data-testid=theme-dark]').click();
   await waitFor(() => document.documentElement.dataset.theme === undefined);
   expect(window.localStorage.getItem('boite.theme')).toBe('dark');
-  expect(query('[data-testid=theme-dark]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=theme-dark]').getAttribute('aria-checked')).toBe('true');
 
   // The store is one module-level singleton: leave the next test on the chat,
   // through the settings column's title, which leads back to the threads as the bots column's does.
@@ -60,6 +60,8 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
   await waitFor(() => document.querySelector('[data-testid=settings-tab-keyboard]') !== null);
   query<HTMLButtonElement>('[data-testid=settings-tab-keyboard]').click();
   await waitFor(() => document.querySelector('[data-testid=keyboard-page]') !== null);
+  // The shortcuts are the machine's file, read by the app, never an agent's setting.
+  expect(query('[data-testid=settings-scope]').textContent?.trim()).toMatch(/^Shortcuts saved on /);
   const keyOf = (id: string) =>
     query(`[data-testid=keybinding-row][data-command=${id}] [data-testid=keybinding-key]`).textContent?.trim();
   expect(keyOf('theme-light')).toBe('Ctrl+Shift+L');
@@ -107,6 +109,9 @@ test('a shortcut is recorded from the keys pressed, a taken one asks first, and 
   query<HTMLButtonElement>(`${row('pin')} [data-testid=keybinding-reset]`).click();
   await waitFor(() => store.bindings.pin.text === null && !store.bindings.pin.custom);
   query<HTMLButtonElement>('[data-testid=keybindings-reset-all]').click();
+  // Reset all asks first.
+  await waitFor(() => document.querySelector('[data-testid=keybindings-reset-all-confirm]') !== null);
+  query<HTMLButtonElement>('[data-testid=keybindings-reset-all-confirm]').click();
   await waitFor(() => store.bindings.palette.text === 'mod+k' && store.bindings['theme-light'].text === null);
   expect(document.querySelector('[data-testid=keybindings-reset-all]')).toBeNull();
 
@@ -168,15 +173,12 @@ test('the wheel zoom has no chord, records one from a turn of the wheel, and the
     expect(turn({ ctrlKey: true }).defaultPrevented).toBe(true);
     await waitFor(() => localStorage.getItem('boite.zoom') === '1.1');
 
-    // Cleared, the wheel is the page's again; reset leaves it with no chord too.
+    // Cleared, the wheel is the page's again: no chord is its default, so it is no longer a change to reset.
     query<HTMLButtonElement>(`${row} [data-testid=keybinding-clear]`).click();
-    await waitFor(() => store.bindings['zoom-wheel'].custom && store.bindings['zoom-wheel'].text === null);
+    await waitFor(() => !store.bindings['zoom-wheel'].custom && store.bindings['zoom-wheel'].text === null);
     expect(keyOf()).toBe('Not set');
+    expect(document.querySelector(`${row} [data-testid=keybinding-reset]`)).toBeNull();
     press({ key: 'Control', ctrlKey: true });
-    expect(turn({ ctrlKey: true }).defaultPrevented).toBe(false);
-    query<HTMLButtonElement>(`${row} [data-testid=keybinding-reset]`).click();
-    await waitFor(() => !store.bindings['zoom-wheel'].custom);
-    expect(keyOf()).toBe('Not set');
     expect(turn({ ctrlKey: true }).defaultPrevented).toBe(false);
     expect(localStorage.getItem('boite.zoom')).toBe('1.1');
   } finally {
@@ -203,7 +205,7 @@ test('the checklist model sits with how agents answer on General, with no experi
   // One card per topic: how the list groups, what a conversation shows, what reaches you, in that order.
   const topics = [...document.querySelectorAll<HTMLElement>('[data-testid^=settings-card-]')];
   expect(topics.map((card) => [card.id, card.querySelector('h2 .ui-label')?.textContent])).toEqual([
-    ['settings-thread-list', 'Thread list'], ['settings-conversations', 'In the conversation'], ['settings-notifications', 'Notifications']
+    ['settings-thread-list', 'Conversation list'], ['settings-conversations', 'In the conversation'], ['settings-notifications', 'Notifications']
   ]);
   expect(query('#settings-thread-list [data-testid=setting-group-working-threads]')).toBeTruthy();
   expect(query('#settings-conversations [data-testid=chat-expand-diffs]')).toBeTruthy();
@@ -272,9 +274,9 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Browser profiles')));
   // A setting inside a card is found by its own label: the retention of done threads sits in the deleted conversations card.
-  field.value = 'delete done threads';
+  field.value = 'delete done conversations';
   field.dispatchEvent(new Event('input', { bubbles: true }));
-  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done threads after')));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Delete done conversations after')));
   // The Discord rich presence is found in General by its switch's words, no longer under Experiments.
   field.value = 'show in discord';
   field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -284,16 +286,55 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   field.value = 'background compaction';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Background compaction')));
+  // A broad word lists every match, past the first dozen, from more than one page.
+  field.value = 'e';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelectorAll('[data-testid=settings-search-result]').length > 12);
+  expect(new Set([...document.querySelectorAll('[data-testid=settings-search-result] .trail')].map((trail) => trail.textContent?.split(' ')[0])).size).toBeGreaterThan(1);
   field.value = 'font';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(() => document.querySelector('[data-testid=settings-search-results]') !== null);
   expect(document.querySelector('[data-testid=settings-crumb]')).toBeNull();
   field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await waitFor(() => store.settingsTab === 'appearance');
+  // The page opens at the card that holds the setting and lights it, as a link from a conversation does.
+  await waitFor(() => document.getElementById(`settings-${store.settingsSection?.id}`)?.classList.contains('settings-flash') === true);
   await waitFor(() => document.querySelector('[data-testid=settings-search-results]') === null);
   expect(field.value).toBe('');
   expect(query('[data-testid=settings-tab-appearance]').getAttribute('aria-current')).toBe('page');
 
+  query<HTMLButtonElement>('[data-testid=settings-back]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
+test('the search lists the window material only where the Appearance page shows its row', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  // Off Windows the shell offers no material, so the page has no row and the search no result leading to it.
+  field.value = 'window material';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Window material'))).toBe(false);
+  // The word that opens the page itself still finds Appearance.
+  field.value = 'accent';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes('Accent')));
+  query<HTMLButtonElement>('[data-testid=settings-back]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
+test('the search lists Main machine only where the Machines page draws it: in a browser with more than one machine', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  const found = (label: string) => [...document.querySelectorAll('[data-testid=settings-search-result] .label')].some((result) => result.textContent === label);
+  // One machine: the page has no main machine to pick, and the search no result leading to nothing.
+  field.value = 'machine';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => found('Add a device'));
+  expect(found('Main machine')).toBe(false);
   query<HTMLButtonElement>('[data-testid=settings-back]').click();
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
 });
@@ -311,4 +352,20 @@ test('Voice is a peer of General in the App family on a desktop: its nav entry o
   expect(query('[data-testid=settings-tab-general]').getAttribute('aria-current')).toBeNull();
   query<HTMLButtonElement>('[data-testid=settings-back]').click();
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+});
+
+test('Escape in the search empties it first, then leaves Settings for the threads', async ({ app: _app }) => {
+  query<HTMLButtonElement>('[data-testid=nav-settings]').click();
+  await waitFor(() => document.querySelector('[data-testid=settings-search]') !== null);
+  const field = query<HTMLInputElement>('[data-testid=settings-search]');
+  field.value = 'font';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results]') !== null);
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => field.value === '');
+  expect(store.page).toBe('settings');
+
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings]') === null);
+  expect(store.page).toBe('chat');
 });

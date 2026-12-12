@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import { type RpcMethodName } from '@boite/contracts';
 import { store } from '../lib/store.svelte';
 import { projectMenu } from '../lib/project-menu';
+import { strings } from '../lib/strings';
 import { mountOnFake, query, showMobileThreads, test, type, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -44,7 +45,9 @@ test('browser Add project keeps refused paths and Escape returns to its button',
   try {
     await type(field, 'D:\\missing-project');
     query<HTMLButtonElement>('[data-testid=project-add]').click();
-    await waitFor(() => store.error === 'folder not found');
+    await waitFor(() => document.querySelector('[data-testid=project-picker] [role=alert]')?.textContent === 'folder not found');
+    // Said once, in the form: no toast repeats it.
+    expect(store.error).toBeNull();
     expect(field.value).toBe('D:\\missing-project');
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await waitFor(() => document.querySelector('[data-testid=add-project-form]') === null);
@@ -67,13 +70,16 @@ test('a paired device adds a project through the same form, and its core checks 
   // Boite's own data folder is never a device's project: the core says why, and the path stays.
   await type(field, 'C:\\Users\\you\\AppData\\Local\\boite2\\logs');
   query<HTMLButtonElement>('[data-testid=project-add]').click();
-  await waitFor(() => store.error?.includes('a paired device does not add boite\'s data folder') === true);
+  const alert = () => document.querySelector('[data-testid=project-picker] [role=alert]')?.textContent;
+  await waitFor(() => alert() === strings.connection.folderRefused['device-kept']);
   expect(field.value).toBe('C:\\Users\\you\\AppData\\Local\\boite2\\logs');
   expect(store.projects).toHaveLength(before);
   // Nor the home folder, which holds every login of the machine.
+  await type(field, 'D:\\work');
+  await waitFor(() => alert() === undefined);
   await type(field, 'C:\\Users\\you');
   query<HTMLButtonElement>('[data-testid=project-add]').click();
-  await waitFor(() => store.error?.includes('a paired device does not add the home folder') === true);
+  await waitFor(() => alert() === strings.connection.folderRefused['device-kept']);
   expect(store.projects).toHaveLength(before);
 
   await type(field, 'D:\\work\\from-the-phone');

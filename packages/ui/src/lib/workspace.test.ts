@@ -1,5 +1,6 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { listedName, machineHealth, machineName, PRIMARY_PATIENCE_MS, SETTLE_WAIT_MS, Workspace, workspace as app } from './workspace.svelte';
+import { isolated } from './bidi';
 import { reveal } from './reveal';
 import { primaryMachine } from './workspace-boot';
 import { Store, store as primary } from './store.svelte';
@@ -86,8 +87,26 @@ test('"This computer" is never what a device that reaches another machine calls 
   expect(listedName({ id: 'https://studio.tail.test', label: 'This computer', store: remote })).toBe('studio');
   // A name the user gave stays, and a core that says nothing keeps the label it has.
   expect(machineName({ id: 'https://studio.tail.test', label: 'Desk', store: remote })).toBe('Desk');
+  // A phone that paired through the address lists the machine under it until named: the machine's name is shown.
+  const paired = { ...remote, endpointUrl: 'http://127.0.0.1:7337' } as unknown as Store;
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: '127.0.0.1:7337', store: paired })).toBe('studio');
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: 'studio (127.0.0.1:7337)', store: paired })).toBe('studio (127.0.0.1:7337)');
   const silent = { ...remote, core: null } as unknown as Store;
   expect(machineName({ id: 'local', label: 'This computer', store: silent })).toBe('This computer');
+  // Out of reach at launch, the phone still names it as it last answered, from the copy it kept.
+  const away = { ...paired, connection: 'connecting', core: null, startupProjectIdentity: { hostname: 'studio', dataDir: '/d', channel: 'stable' } } as unknown as Store;
+  expect(machineName({ id: 'http://127.0.0.1:7337', label: '127.0.0.1:7337', store: away })).toBe('studio');
+});
+
+test('a default name with no name of its own to give reads in the app\'s language', async () => {
+  const silent = { connection: 'ready', localCore: false, endpointUrl: 'http://10.0.0.2:41000', core: null } as unknown as Store;
+  await setLocaleSetting('fr');
+  try {
+    expect(machineName({ id: 'http://10.0.0.2:41000', label: 'This computer', store: silent })).toBe('Cet ordinateur');
+    expect(machineName({ id: 'http://10.0.0.2:41000', label: 'Desk', store: silent })).toBe('Desk');
+  } finally {
+    await setLocaleSetting('en');
+  }
 });
 
 test('restoring a remote selection also connects the shell local core', async () => {
@@ -1499,12 +1518,12 @@ test('thread links prefer their owner and preserve explicit machine identity', a
   await w.openThreadLink(a, id, 'm2', other);
   expect(w.active).toBe(b);
   expect(b.openThread?.id).toBe(id);
-  expect(a.error).toBe('No connected machine has this thread.');
+  expect(a.error).toBe('No connected machine has this conversation.');
   a.error = null;
   await w.select(a, id);
   await w.openThreadLink(a, id, null, 'thr_nowhere0000000000');
   expect(w.active).toBe(a);
-  expect(a.error).toBe('No connected machine has this thread.');
+  expect(a.error).toBe('No connected machine has this conversation.');
   // `here` is the reader's machine only, even when another one lists the id.
   await w.openThreadLink(a, id, 'here', other);
   expect(w.active).toBe(a);
@@ -1544,7 +1563,7 @@ test.each([
   });
   await w.openThreadLink(a, id, 'far-pc', contact.threadId);
   expect(retry.mock.calls).toEqual(same ? [[far]] : [[far], [other]]);
-  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
+  expect(a.error).toBe('Connect to this machine in Settings to open its conversation.');
 });
 
 test.each([
@@ -1597,7 +1616,7 @@ test.each([
   expect(select).not.toHaveBeenCalled();
   expect(w.active).toBe(a);
   expect(retry.mock.calls).toEqual(woke ? [] : [[remote.coreId]]);
-  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
+  expect(a.error).toBe('Connect to this machine in Settings to open its conversation.');
 });
 
 test('an unconnected core never opens a coincident local thread id', async () => {
@@ -1608,7 +1627,7 @@ test('an unconnected core never opens a coincident local thread id', async () =>
   await w.openAgentThread(a, { coreId: (await a.coordinationIdentity()).coreId, threadId: id }, { coreId: 'not-connected', threadId: id });
   expect(open).not.toHaveBeenCalled();
   expect(w.active).toBe(a);
-  expect(a.error).toBe('Connect to this machine in Settings to open its thread.');
+  expect(a.error).toBe('Connect to this machine in Settings to open its conversation.');
 });
 
 test.each(['draft', 'thread'] as const)('a delayed agent link cannot replace a later %s opened directly on the Store', async (next) => {
@@ -1841,4 +1860,9 @@ test('network signals every 2.5 seconds leave a handshake that takes 3 seconds t
     client.close();
     vi.useRealTimers();
   }
+});
+
+test('a right-to-left machine name is isolated, so the tag after it stays after it; a Latin one is left as it is', () => {
+  expect(isolated('תחנה')).toBe('⁨תחנה⁩');
+  expect(isolated('studio')).toBe('studio');
 });

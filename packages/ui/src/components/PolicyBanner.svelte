@@ -75,7 +75,7 @@
   li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
   li code { font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; }
   li span { min-width: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted-foreground); overflow-wrap: anywhere; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     ul { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   }
 </style>

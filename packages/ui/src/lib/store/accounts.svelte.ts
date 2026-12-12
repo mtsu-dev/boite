@@ -12,6 +12,7 @@ import type {
   SubscriptionProxyQuotas
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { errorText } from '../errors';
 import { preferCurrentProviders } from '../provider-setup';
 import { strings } from '../strings';
 import type { LoginState } from '../store.svelte';
@@ -250,8 +251,11 @@ export class Accounts {
   }
 
   /** Start the provider's login for this account; the rest arrives as `account.login`. */
-  loginAccount(accountId: string): Promise<void> {
-    return this.ctx.command('accounts.login', { accountId });
+  /** False when the sign-in did not start (its command missing, the core refusing): the error is shown. */
+  async loginAccount(accountId: string): Promise<boolean> {
+    let started = false;
+    await this.ctx.command('accounts.login', { accountId }, () => { started = true; });
+    return started;
   }
 
   /** One line into the running login, for a CLI that asks for a code to paste. */
@@ -394,7 +398,7 @@ export class Accounts {
     } catch (error) {
       const data = error instanceof RpcFailure ? error.data : null;
       const field = typeof data === 'object' && data !== null && typeof (data as { field?: unknown }).field === 'string' ? (data as { field: string }).field : null;
-      return { ok: false, field, message: error instanceof Error ? error.message : String(error) };
+      return { ok: false, field, message: errorText(error) };
     }
   }
 

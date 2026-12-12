@@ -7,22 +7,25 @@ you keep writing while the agent works.
 ## Read the context meter
 
 The ring at the right of the message bar fills as the conversation grows.
-It stays clickable before the first measurement and below 70% used. From 70%,
-it also shows the percentage of context left. Hover it, focus it or tap it to
+It stays clickable before the first measurement, on a new conversation too,
+and below 70% used. From 70%,
+it also shows the percentage of context left. Hover it, tap it, or press Enter or Space on it to
 see the exact counts:
 
-- Used, and the tokens available before the model's limit, or before
-  auto-compaction when you set a token limit.
+- The share used, and the tokens available before the model's limit, or before
+  auto-compaction when you set a token limit. Past that limit, the line says by
+  how many tokens.
 - Input, Cached input and Output, when the agent reports that breakdown.
-- Compactions and Messages sent in this conversation.
+- Compactions and Messages sent in this conversation. Messages sent counts what
+  you sent: not compactions, nor the repeats of a loop or a goal.
 
 The numbers come from the agent itself: Boite never estimates them. The ring
-stays empty until the agent sends a first measurement. After a compaction, on
+stays empty, a plain outline, until the agent sends a first measurement. After a compaction, on
 every agent, the ring drops at once to what the agent reports is left. An agent
-that reports nothing yet leaves the ring empty, its outline broken in four, saying the
+that reports nothing yet leaves the ring empty, its hover text saying the
 new size is not measured yet, until its next answer measures it. When Claude uses
 a server tool such as its advisor, the meter shows what the main model saw on
-its last pass. On a Claude thread, `/clear` empties it at once, and What the agent sees opens the system
+its last pass. On a Claude conversation, `/clear` empties it at once, and What the agent sees opens the system
 prompt and tool definitions of the last request, with an estimated size.
 
 ## Compact the conversation
@@ -31,12 +34,13 @@ Compaction replaces the history with a summary, so the next turn starts
 smaller. A compaction can count as usage.
 
 1. Open the context meter.
-2. Press Compact context.
+2. Press Compact context. The line under it says what it does.
 
 The button is off while a turn runs and before the first message. An agent
 with no compaction of its own, such as Antigravity, is asked for a summary
 instead: its next turn starts from that summary and the messages after it. Stop cancels it. A compaction shows in
-the chat with the token counts before and after. When the conversation is still
+the chat as a Compact context note, then a line with the token counts before and after. It is not a message of
+yours: `/undo` passes over it. When the conversation is still
 too short to summarize, or was just summarized, a line says so and nothing changes.
 
 ### Automatic compaction
@@ -59,8 +63,8 @@ agent keeps its own behaviour.
   Before the prompt cache expires does not depend on the limit, only on its
   own smallest context and shortest cache.
 - Compaction defaults by agent type keeps separate settings for
-  Conversations, Subagents and Mochis. Each uses Common until you pick Customize
-  this type.
+  Conversations, Subagents and Mochis. Each uses Common until you turn on its
+  Customize switch, such as Customize Subagents.
 - Claude summary instructions replaces the summary prompt of Claude.
   `/compact` followed by your own instructions wins over it.
 - Automatic compactions wait while a goal or a loop is active.
@@ -108,9 +112,9 @@ Claude Code stops a turn when three compactions in a row refilled the context
 to its limit within three turns ("Autocompact is thrashing"). What every
 request carries is then too big for a summary to shrink, most often an
 instruction file such as `AGENTS.md` or `CLAUDE.md`. The error names each one
-over 40,000 bytes in the thread's folder and its parents. Boite does not
+over 40,000 bytes in the conversation's folder and its parents. Boite does not
 resume such a turn by itself, since a resume fails the same way. Shrink the
-named files, or raise the token limit, then write to the thread.
+named files, or raise the token limit, then write to the conversation.
 
 ## Queue a message while the agent works
 
@@ -121,7 +125,9 @@ named files, or raise the token limit, then write to the thread.
    the tools in progress to finish, then starts a new turn in the same
    conversation. When the current turn needs to finish first, the message
    goes out at its end.
-3. To change it, press Up in the empty box or click it.
+3. To change it, press Up in the empty box or click it. The box shows
+   Editing a queued message above it; Escape puts the message back in the
+   queue unchanged, without stopping the turn.
 4. To send it now, press Send now or Enter in the empty box. This stops the
    current turn.
 
@@ -138,12 +144,18 @@ and go out in order once it is back.
 - `/loop 2 <prompt>` runs the prompt twice, from 1 to 1000 times.
 - `/loop 5m <prompt>` repeats it 5 minutes after each finished turn. Use `s`,
   `m` or `h`, from one second to 24 hours. A loop needs a count or an
-  interval.
+  interval. Each of its turns shows as the command with that count or
+  interval, such as `/loop 2x <prompt>`.
 
 Both work with every agent and keep running when you switch conversations or
-close the app. The bar above the box can pause, resume or remove them. After a
-restart of Boite, press resume to continue. Archiving the conversation pauses
-them.
+close the app. The bar above the box can pause, resume or remove them;
+removing one also stops the turn it is running.
+While a turn of a loop runs, the bar's Stop the turn and pause the loop
+button is its one stop; Escape does the same. After a
+restart of Boite, press resume to continue: the turn the restart cut does not
+go on by itself. Archiving the conversation pauses
+them. Undoing a loop's turns takes them off its count: a finished loop waits
+paused, ready to resume, and putting the turns back returns them.
 
 In a Claude conversation, a job Claude schedules for itself keeps it running
 after the turn until the job is over or removed. Stop or archiving the
@@ -164,7 +176,9 @@ while the agent keeps working, even while it waits for input.
 
 Edit a message you sent to replace it and everything after it. Boite also
 restores the files the removed turns changed, unless something else edited
-them since or another agent still works in the folder. File backups cover the
+them since or another agent still works in the folder. The line above the box
+says so while you edit, and a Files restored notice counts the files that came
+back once you send. File backups cover the
 newest 50 turns of a conversation, and are deleted once it has been archived
 or marked Done for more than seven days.
 
@@ -177,6 +191,19 @@ as it is, and a "Files left as they are" notice names it.
 Claude Code, Codex and pi can resume their saved sessions when the edit keeps
 a completed turn with its session history. Other edits carry the retained
 conversation into a new session.
+
+To take back only the last exchange, type `/undo` in the empty box once the
+agent has finished and nothing is queued. Boite removes your last message and
+everything after it, restores the files those turns changed as an edit does,
+and puts the message back in the box: Send runs it again, and clearing the box
+leaves it out. With nothing to take back, `/undo` says so and sends nothing to
+the agent; so does `/redo`.
+
+Changed your mind? Until you send another message, Boite keeps what `/undo`
+removed. Click **Put back** on the notice that follows, or type `/redo`, to put
+back the same answer and the files as it left them; the message leaves the
+box again. If you edited one of those files since, Boite names it and changes
+nothing. A restart of Boite also ends the way back.
 
 ## Going further
 

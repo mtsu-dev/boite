@@ -3,19 +3,20 @@
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Search, UsersRound, VenetianMask } from '@lucide/svelte';
+  import { Bot, ChevronDown, Ellipsis, FolderInput, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, MessagesSquare, Pause, Search, TextSearch, UsersRound, VenetianMask } from '@lucide/svelte';
   import { focusOnMount } from '../lib/actions';
+  import { focusComposer } from '../lib/focus';
   import { needsAnAI } from '../lib/first-run';
   import { contextMenu } from '../lib/context-menu.svelte';
   import { pendingLine } from '../lib/thread-move.svelte';
   import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
-  import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
+  import { closeCoordination, coordinationRequest, openCoordination } from '../lib/coordination-request.svelte';
   import type { MenuItem } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
   import { work } from '../lib/work-prefs.svelte';
   import type { Store } from '../lib/store.svelte';
   import type { ThreadSummary } from '@boite/contracts';
-  import { projectName } from '../lib/format';
+  import { projectName, threadTitle } from '../lib/format';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import Menu from './Menu.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
@@ -33,7 +34,7 @@
   import { threadWait } from '../lib/background';
   let { store }: { store: Store } = $props();
   let thread = $derived(store.openThread);
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const wait = $derived(store.connection === 'ready' ? threadWait(thread, store) : null);
   /** Under a phone's title: where the conversation lives, its machine once there are two. */
   let place = $derived.by(() => {
@@ -104,17 +105,22 @@
 
   let titleButton = $state<HTMLButtonElement | undefined>(undefined);
 
-  /** Enter and Escape give the keyboard back to the title, never to the page, where Escape stops the turn. */
+  /**
+   * Enter gives the keyboard back to the title, Escape to the message box: on
+   * the title, the next Space reopened the rename and the words typed after it
+   * became the title. Never to the page, where Escape stops the turn.
+   */
   async function onRenameKey(event: KeyboardEvent) {
+    const cancelled = event.key === 'Escape';
     if (event.key === 'Enter') {
       event.preventDefault();
       void commitRename();
-    } else if (event.key === 'Escape') {
+    } else if (cancelled) {
       rename?.cancel();
       rename = null;
     } else return;
     await tick();
-    titleButton?.focus({ preventScroll: true });
+    if (!cancelled || !focusComposer()) titleButton?.focus({ preventScroll: true });
   }
 
   /** The agent this thread was entrusted to, if any. */
@@ -150,8 +156,21 @@
     ];
   });
 
-  /** The view's own tool, first on the menu. A phone has no Ctrl+F: this row is its way to the find bar. */
-  let tools = $derived.by((): MenuItem[] => thread ? [{ id: 'find', preload: 'find', label: strings.palette.find, glyph: Search }] : []);
+  /** Its subagents paused (Subagents > Settings or Stop all): the header says so, and opens the tab that resumes them. */
+  let teamPaused = $derived(!!thread && store.delegation?.rootThreadId === thread.id && store.delegation.config.enabled && store.delegation.config.paused);
+  /** Its Linked threads paused: the same chip, which opens the dialog that resumes them. */
+  // A pause Stop or a restart left lifts with the next message: it says something only once the thread has linked threads.
+  let coordinationPaused = $derived(!!thread && store.coordination?.self.threadId === thread.id && store.coordination.config.mode !== 'off' && store.coordination.config.paused
+    && (!store.coordination.autoPaused || store.coordination.messages.length > 0));
+
+  /** The view's own tool, first on the menu. A phone has no Ctrl+F or Ctrl+K: these rows are its way to the find bar and the palette. */
+  /** A thread that handed work out also opens its Subagents tab from here, as from the button beside Stop. */
+  let handedOut = $derived(!!thread && (store.threads.some(row => row.parentThreadId === thread.id) || store.workflowsOf(thread.id).length > 0));
+  let tools = $derived.by((): MenuItem[] => thread ? [
+    { id: 'find', preload: 'find', label: strings.palette.find, glyph: Search },
+    ...(mobile.current ? [{ id: 'palette', preload: 'palette', label: strings.palette.searchAll, glyph: TextSearch }] : []),
+    ...(handedOut ? [{ id: 'subagents', label: strings.delegation.showTeam, glyph: UsersRound }] : [])
+  ] : []);
   /**
    * One menu on a desktop and a phone: find, then the frequent actions, then
    * the named group, which opens in place (`Menu.svelte`): its bot, its title,
@@ -171,6 +190,8 @@
     else if (action === 'thread-branch' && open.branch) void store.copy(open.branch);
     else if (action === 'thread-pr' && pullRequest) void openExternal(pullRequest.url);
     else if (action.startsWith('watch:')) void store.unwatchPullRequest(open.id, action.slice('watch:'.length));
+    else if (action === 'subagents') store.showTeam();
+    else if (action === 'palette') store.paletteOpen = true;
     else if (action === 'find') {
       store.findOpen = true;
       store.findRequest += 1;
@@ -183,6 +204,9 @@
     if (!store.openThread) return;
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(toolItems, pick);
+      // Another row with rows of its own (Hide until later) swaps them in the same way.
+      const rows = desktopItems.find(item => item.id === action && item.submenu)?.items;
+      if (rows) return contextMenu.follow(rows, pick);
       if (action === 'back') return contextMenu.follow(desktopItems, pick);
       titleAction(action);
     };
@@ -222,7 +246,7 @@
           <span class="title team" data-testid="thread-title" title={thread.title}><UsersRound size={15} strokeWidth={1.75} /><span class="ui-label">{thread.title}</span></span>
         {:else if thread.councilId}
           <!-- A council's salon runs no agent either: its title is the council's, and it has no thread action. -->
-          <span class="title team" data-testid="thread-title" title={thread.title}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{thread.title}</span></span>
+          <span class="title team" data-testid="thread-title" title={threadTitle(thread)}><MessagesSquare size={15} strokeWidth={1.75} /><span class="ui-label">{threadTitle(thread)}</span></span>
         {:else}
           <button
             type="button"
@@ -240,7 +264,8 @@
             <span class="title-lines" class:waiting={wait !== null}>
               <span class="title-text ui-label">{thread.title}</span>
               {#if wait}<WaitLine {wait} />{/if}
-              {#if place}<span class="title-place ui-label" data-testid="thread-place">{#if place.project}<span class="place-project">{place.project}</span>{/if}{#if place.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
+              <!-- A subagent's line names its parent where another's names its project: the desktop's "parent / child". -->
+              {#if place || parentTitle}<span class="title-place ui-label" data-testid="thread-place">{#if parentTitle}<span class="place-project" data-testid="thread-place-parent">{parentTitle}</span>{:else if place?.project}<span class="place-project">{place.project}</span>{/if}{#if place?.machine}<MachinePlace host={place.machine} />{/if}</span>{/if}
             </span>
           {/if}
           <!-- A small chevron exposes thread actions on the desktop. -->
@@ -270,7 +295,7 @@
         {@const on = store.draft?.incognito === true}
         <button
           type="button"
-          class="ghost trace"
+          class="ghost trace worded"
           class:on
           title={on ? strings.drafts.incognitoStop : strings.drafts.incognitoStart}
           aria-label={strings.drafts.incognito}
@@ -286,6 +311,19 @@
           <VenetianMask size={13} strokeWidth={1.75} />
           <span class="label">{strings.drafts.incognito}</span>
         </span>
+      {/if}
+
+      {#if teamPaused}
+        <button type="button" class="ui-chip paused" title={strings.delegation.headerPaused} aria-label={strings.delegation.headerPaused} data-testid="thread-paused" onclick={() => store.showTeam()}>
+          <Pause size={13} strokeWidth={1.75} />
+          <span class="label">{strings.delegation.paused}</span>
+        </button>
+      {/if}
+      {#if thread && coordinationPaused}
+        <button type="button" class="ui-chip paused" title={strings.coordination.headerPaused} aria-label={strings.coordination.headerPaused} data-testid="thread-coordination-paused" onclick={() => openCoordination(store, thread.id)}>
+          <Pause size={13} strokeWidth={1.75} />
+          <span class="label">{strings.delegation.paused}</span>
+        </button>
       {/if}
 
       {#if thread?.contextMode}
@@ -318,7 +356,8 @@
 
 <style>
   .thread-header { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 100%; }
-  .header-wait { min-width: 0; max-width: 32%; }
+  /* What the thread waits on keeps its words ("1 subagent 4m 19s"); the crumb and the title give way first. */
+  .header-wait { flex: none; min-width: 0; max-width: 32%; }
   .title {
     height: var(--control);
     padding: 0 6px;
@@ -357,6 +396,12 @@
     flex: none;
     padding: 0 10px 0 8px;
   }
+  /* Incognito on is a filled chip, under the pointer too: the hover's fill alone looked the same as on. */
+  button.trace.on, button.trace.on:hover {
+    background: var(--color-foreground);
+    border-color: var(--color-foreground);
+    color: var(--color-on-foreground);
+  }
   /* The parent's title, muted, then a slash: the subagent's own title reads last, in full weight. */
   .crumb {
     flex: 0 1 auto;
@@ -372,7 +417,7 @@
   .crumb:hover { color: var(--color-foreground); }
   .crumb-sep { flex: none; margin: 0 -4px; color: var(--color-subtle); }
   .crumb-sep + .title { margin-left: 0; }
-  .incognito { gap: 4px; flex: none; }
+  .incognito, .paused { gap: 4px; flex: none; }
   .context-chip { display: contents; }
 
   .on {
@@ -397,18 +442,22 @@
   .title-menu { display: flex; flex: none; }
   /* After the title and its menu, in meta: the machine reads as where it runs, and gives way before the title does. */
   .title-menu :global(.trigger) { min-width: 32px; min-height: 32px; justify-content: center; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The title is what tells one conversation from another: the buttons give
        up their words for it, and keep a finger-sized square. */
     .thread-header { gap: 4px; }
     .pending { flex: none; min-width: var(--touch-target); justify-content: center; }
     .pending-text { display: none; }
     .trace { padding: 0; min-width: var(--touch-target); justify-content: center; }
-    .trace .label, .incognito .label, .context-chip :global(.label) { display: none; }
+    .trace .label, .incognito .label, .paused .label, .context-chip :global(.label) { display: none; }
+    /* A draft's header has no title to make room for: Incognito keeps its word, which no finger can hover for. */
+    .trace.worded { padding: 0 10px; gap: 6px; }
+    .trace.worded .label { display: inline; }
     .context-chip :global(.ui-chip) { min-width: var(--touch-target); justify-content: center; }
     /* The header's one menu holds these on a phone. */
     .watch-chip { display: none; }
-    .rename { width: 100%; }
+    /* The row's room, never more: the panel door and the chips after it stay clear of the field. */
+    .rename { flex: 1 1 auto; width: auto; min-width: 0; }
     /* The thread's title button gives way to its menu; a team's name has no menu and stays. */
     .title:not(.team) { display: none; }
     .title.team { max-width: none; }

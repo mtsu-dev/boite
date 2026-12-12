@@ -16,7 +16,12 @@ export interface LiveInputHandlers {
   cut?(): void;
   /** A copy that could not be written, with the reason. */
   failed?(reason: string): void;
+  /** The keyboard went to the view, or came back to the app. */
+  armed?(on: boolean): void;
 }
+
+/** Two Escapes this close together give the keyboard back to the app; one alone goes to the view. */
+export const ESCAPE_TWICE_MS = 600;
 
 const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
@@ -57,12 +62,23 @@ export async function writeClipboardLater(text: Promise<string>): Promise<boolea
 export interface LiveInput { arm(): void; readonly armed: boolean; destroy(): void }
 
 export function liveInput(screen: () => Element | null | undefined, handlers: LiveInputHandlers): LiveInput {
-  let armed = false;
+  let armed = false, escapeAt = -Infinity;
+  const arm = (on: boolean) => { if (armed !== on) { armed = on; escapeAt = -Infinity; handlers.armed?.(on); } };
   const mine = (event: Event) => armed && !editable(event.target);
-  const pointer = (event: Event) => { armed = event.target instanceof Node && !!screen()?.contains(event.target); };
-  const focus = (event: Event) => { if (editable(event.target)) armed = false; };
+  const pointer = (event: Event) => { arm(event.target instanceof Node && !!screen()?.contains(event.target)); };
+  const focus = (event: Event) => { if (editable(event.target)) arm(false); };
   const key = (event: KeyboardEvent) => {
     if (!mine(event) || event.isComposing) return;
+    const escape = event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (escape && performance.now() - escapeAt < ESCAPE_TWICE_MS) {
+      // The way out for a keyboard: Tab then moves on from the view's own control.
+      event.preventDefault(); event.stopPropagation();
+      arm(false);
+      const view = screen();
+      if (view && !view.contains(document.activeElement)) view.querySelector<HTMLElement>('button:not(:disabled), [tabindex]')?.focus();
+      return;
+    }
+    escapeAt = escape ? performance.now() : -Infinity;
     if (handlers.key(event)) { event.preventDefault(); event.stopPropagation(); }
   };
   const paste = (event: ClipboardEvent) => {
@@ -85,7 +101,7 @@ export function liveInput(screen: () => Element | null | undefined, handlers: Li
   document.addEventListener('copy', copy);
   document.addEventListener('cut', copy);
   return {
-    arm() { armed = true; },
+    arm() { arm(true); },
     get armed() { return armed; },
     destroy() {
       armed = false;

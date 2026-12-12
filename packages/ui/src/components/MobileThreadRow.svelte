@@ -18,9 +18,10 @@
   import ThreadState from './ThreadState.svelte';
   import { wordFit } from '../lib/word-fit';
   import { threadState } from '../lib/thread-state';
-  import { feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedKind, type FeedVerb } from '../lib/activity-feed';
+  import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedKind, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk } from '../lib/feed-row';
   import { ago, exactTime } from '../lib/format';
+  import { snoozeBack } from '../lib/snooze';
   import DecisionActions from './DecisionActions.svelte';
   import ActivityKind from './ActivityKind.svelte';
   import ClampText from './ClampText.svelte';
@@ -41,8 +42,8 @@
    * does as the composer titles it; a command it asks to run reads in full in a mono block under them.
    * Its machine out of reach, "Offline" is said once: on the place line, unless the card above says it (`placed`). A sub-agent with the same ask is a line of its own (`helpers`), one
    * event per row, as on the desktop; `verb` names what a Needs you row asks: the decision pair after the content,
-   * right-aligned as on the desktop (DecisionActions.svelte), Deny or Skip outlined and settled here, then the verb
-   * solid; Review, when the command is too long to read here, outlined alone.
+   * right-aligned as on the desktop (DecisionActions.svelte), Deny or Skip outlined and settled here, Always allow
+   * outlined, then the verb solid, Allow once settled here too; Review, when the command is too long to read here, outlined alone.
    * `onverb` opens what the verb is for, the row itself unless a sub-agent asks.
    * In the lists the row menu has no button of its own: a long press opens it, a slide left shows pin and archive,
    * and its trigger stays for the keyboard, drawn only while focused. An Activity card shows it at its kind line's
@@ -67,6 +68,8 @@
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
   const place = $derived(placeName(where, bot, thread.projectId !== null));
+  /** The mochi under the title, unless the title already names it, as its own conversation's does. */
+  const named = $derived(bot && bot.name !== thread.title ? bot : null);
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
@@ -79,20 +82,24 @@
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(out && !placed && !where?.host?.away && form !== 'work');
-  const listLine = $derived(reason === undefined && (!!bot || !!where || chip || !!branch || pullRequest !== null));
+  /** Under Hidden until later: when the row comes back. */
+  const snoozed = $derived(reason === undefined && !thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
+  const listLine = $derived(reason === undefined && (!!named || !!where || chip || !!branch || pullRequest !== null || snoozed !== null));
   /** Activity: what the thread asks, in words, a question whole; nothing when its reason only names the place line's project. */
   const ask = $derived(reason === undefined ? null : feedQuestion(owner, thread.id) ?? feedAsk(owner, thread.id, { reason, place: where?.project }));
   /** Activity: the whole command the thread asks to run, read before Allow. */
   const operation = $derived(reason === undefined ? null : feedOperation(owner, thread.id));
   const long = $derived(!!operation && (operation.split('\n').length > 6 || operation.length > 480));
-  const action = $derived<FeedVerb | null>(verb === 'allow' && long ? 'review' : verb);
+  /** Allow once approves here, the row's own request only; one too long to read, or not held here, is reviewed in its thread. */
+  const action = $derived<FeedVerb | null>(verb === 'allow' && (long || reason === undefined || !feedAllow(owner, thread.id, 'allow')) ? 'review' : verb);
   /** The pair's other half, for the row's own request only: a sub-agent's is settled in its thread. */
   const secondary = $derived(reason === undefined ? null : feedSecondary(owner, thread.id, action));
+  const allow = $derived(reason === undefined ? null : feedAllow(owner, thread.id, action));
   let settling = $state(false);
-  async function settle() {
-    if (!secondary || settling) return;
+  async function settle(run = secondary?.run) {
+    if (!run || settling) return;
     settling = true;
-    try { await secondary.run(); } finally { settling = false; }
+    try { await run(); } finally { settling = false; }
   }
   let menu = $state<HTMLElement>();
   /** A long press, or Android's own, opens the row's menu where its hidden trigger stands. */
@@ -107,10 +114,10 @@
 {#snippet placeLine(since?: number)}
   <span class="meta" data-testid="mobile-row-meta">
     <span class="where" data-testid="mobile-row-where" title={where?.text}>
-      {#if bot}<ThreadBot {bot} attention={kind === 'waiting'} />{/if}
+      {#if named}<ThreadBot bot={named} attention={kind === 'waiting'} />{/if}
       {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
       {#if where?.host}<MachinePlace host={where.host} />{/if}
-      <ThreadRowDetails offline={chip} {pullRequest} {branch} />
+      <ThreadRowDetails offline={chip} {snoozed} {pullRequest} {branch} />
     </span>
     {#if since !== undefined}<time class="since ui-label" title={exactTime(since)}>{ago(since, now)}</time>{/if}
   </span>
@@ -158,7 +165,8 @@
       <div class="verbs">
         <DecisionActions>
           {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
-          <button type="button" class={action === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={action} onclick={onverb}>{feedVerbLabel(action)}</button>
+          {#if allow}<button type="button" class="secondary" data-testid="thread-verb-always" title={strings.chat.alwaysAllowKey} disabled={settling} onclick={() => void settle(() => allow(true))}>{strings.chat.alwaysAllow}</button>{/if}
+          <button type="button" class={action === 'review' ? 'secondary' : 'primary'} data-testid="thread-verb" data-verb={action} disabled={allow !== null && settling} onclick={(event) => { if (allow) void settle(allow); else onverb(event); }}>{feedVerbLabel(action)}</button>
         </DecisionActions>
       </div>
     {/if}

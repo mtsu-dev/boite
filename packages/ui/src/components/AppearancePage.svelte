@@ -3,13 +3,14 @@
   import SettingField from './SettingField.svelte';
   import SettingsSection from './SettingsSection.svelte';
   import { errorText } from '../lib/errors';
+  import { stepChoice } from '../lib/focus';
   import { Minus, Plus } from '@lucide/svelte';
   import { onMount, untrack } from 'svelte';
   import { FONT_KEY, FONTS, MONO_KEY, MONOS, readFont, readMono, setFont, setMono, type Font, type Mono } from '../lib/fonts';
   import { percent } from '../lib/format';
   import { currentZoom, inShell, setZoom, stepZoom, subscribeZoom, wantedZoom, ZOOM_DEFAULT, ZOOM_STEPS } from '../lib/zoom';
   import { effectiveGlass, hasMaterialChoice, readGlass, setGlass, supportedGlass, type Glass } from '../lib/glass';
-  import { fill, LOCALES, localeSetting, setLocaleSetting, strings, type LocaleSetting } from '../lib/i18n.svelte';
+  import { clockSetting, fill, LOCALES, localeSetting, pickLocaleSetting, setClockSetting, strings, type ClockSetting, type LocaleSetting } from '../lib/i18n.svelte';
   import { readTheme, setTheme, THEME_STORAGE_KEY, type Theme } from '../lib/theme';
   import { COLORS_EVENT } from '../lib/theme-colors';
   import { readChatWidth, setChatWidth, type ChatWidth } from '../lib/chat-width';
@@ -127,9 +128,10 @@
 
   // Follows the language set anywhere (another window, a script); a pick lights at once, before its catalogue loads.
   let locale = $derived<LocaleSetting>(localeSetting());
+  const CLOCKS: readonly ClockSetting[] = ['system', '12', '24'];
   function pickLocale(next: LocaleSetting) {
     locale = next;
-    setLocaleSetting(next);
+    void pickLocaleSetting(next);
   }
 
   let glass = $state<Glass>(untrack(() => readGlass()));
@@ -168,13 +170,24 @@
     <!-- Two to four options show every one of them, in place, on a phone as on a desktop: the value in use is the one lit. -->
     <SettingField title={strings.settings.language} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.language} data-testid="locale-current">
-          <button type="button" class:on={locale === 'system'} aria-pressed={locale === 'system'} data-testid="locale-system" onclick={() => pickLocale('system')}>
+        <div class="segmented" role="radiogroup" aria-label={strings.settings.language} data-testid="locale-current">
+          <button type="button" class:on={locale === 'system'} role="radio" onkeydown={stepChoice} aria-checked={locale === 'system'} tabindex={locale === 'system' ? 0 : -1} data-testid="locale-system" onclick={() => pickLocale('system')}>
             <span class="ui-label">{strings.settings.languageSystem}</span>
           </button>
           {#each LOCALES as id (id)}
-            <button type="button" class:on={locale === id} aria-pressed={locale === id} data-testid="locale-{id}" onclick={() => pickLocale(id)}>
+            <button type="button" class:on={locale === id} role="radio" onkeydown={stepChoice} aria-checked={locale === id} tabindex={locale === id ? 0 : -1} data-testid="locale-{id}" onclick={() => pickLocale(id)}>
               <span class="ui-label">{strings.settings.languageNames[id]}</span>
+            </button>
+          {/each}
+        </div>
+      {/snippet}
+    </SettingField>
+    <SettingField title={strings.settings.clock} field={false}>
+      {#snippet control()}
+        <div class="segmented" role="radiogroup" aria-label={strings.settings.clock} data-testid="clock-current">
+          {#each CLOCKS as id (id)}
+            <button type="button" class:on={clockSetting() === id} role="radio" onkeydown={stepChoice} aria-checked={clockSetting() === id} tabindex={clockSetting() === id ? 0 : -1} data-testid="clock-{id}" onclick={() => setClockSetting(id)}>
+              <span class="ui-label">{strings.settings.clockNames[id]}</span>
             </button>
           {/each}
         </div>
@@ -183,12 +196,12 @@
     <!-- Each theme carries a swatch of its own ground, and the row says what the chosen one does. -->
     <SettingField title={strings.settings.theme} hint={strings.settings.themeResult[theme]} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.theme} data-testid="theme-current">
+        <div class="segmented" role="radiogroup" aria-label={strings.settings.theme} data-testid="theme-current">
           {#each themes as option (option.id)}
             <button
               type="button"
               class:on={theme === option.id}
-              aria-pressed={theme === option.id}
+              role="radio" onkeydown={stepChoice} aria-checked={theme === option.id} tabindex={theme === option.id ? 0 : -1}
               data-testid="theme-{option.id}"
               onclick={() => pickTheme(option.id)}
             >
@@ -203,9 +216,9 @@
     {#if !phone}
     <SettingField title={strings.settings.chatWidth} hint={strings.settings.chatWidthResult[chatWidth]} field={false}>
       {#snippet control()}
-        <div class="segmented" role="group" aria-label={strings.settings.chatWidth}>
+        <div class="segmented" role="radiogroup" aria-label={strings.settings.chatWidth}>
           {#each widths as option (option.id)}
-            <button type="button" class:on={chatWidth === option.id} aria-pressed={chatWidth === option.id} data-testid="chat-width-{option.id}" onclick={() => pickChatWidth(option.id)} onpointerenter={() => { pointedWidth = option.id; }} onpointerleave={() => { pointedWidth = null; }} onfocus={() => { pointedWidth = option.id; }} onblur={() => { pointedWidth = null; }}><span class="glyph width {option.id}" aria-hidden="true"><i></i></span><span class="ui-label">{option.label}</span></button>
+            <button type="button" class:on={chatWidth === option.id} role="radio" onkeydown={stepChoice} aria-checked={chatWidth === option.id} tabindex={chatWidth === option.id ? 0 : -1} data-testid="chat-width-{option.id}" onclick={() => pickChatWidth(option.id)} onpointerenter={() => { pointedWidth = option.id; }} onpointerleave={() => { pointedWidth = null; }} onfocus={() => { pointedWidth = option.id; }} onblur={() => { pointedWidth = null; }}><span class="glyph width {option.id}" aria-hidden="true"><i></i></span><span class="ui-label">{option.label}</span></button>
           {/each}
         </div>
       {/snippet}
@@ -218,12 +231,12 @@
     {#if hasMaterial}
       <SettingField title={strings.settings.material} hint={strings.settings.materialResult[glass]} field={false}>
         {#snippet control()}
-          <div class="segmented" role="group" aria-label={strings.settings.material}>
+          <div class="segmented" role="radiogroup" aria-label={strings.settings.material}>
             {#each materials as option (option.id)}
               <button
                 type="button"
                 class:on={glass === option.id}
-                aria-pressed={glass === option.id}
+                role="radio" onkeydown={stepChoice} aria-checked={glass === option.id} tabindex={glass === option.id ? 0 : -1}
                 data-testid="glass-{option.id}"
                 onclick={() => pickMaterial(option.id)}
               >
@@ -290,7 +303,7 @@
     </div>
     <div class="places">
       {#each groups as group (group.id)}
-        <div class="place" role="group" aria-labelledby="{uid}-place-{group.id}" data-testid="control-group-{group.id}">
+        <div class="place" id="settings-buttons-{group.id}" role="group" aria-labelledby="{uid}-place-{group.id}" data-testid="control-group-{group.id}">
           <span class="place-name" id="{uid}-place-{group.id}">{group.label}</span>
           <div class="chips">
             {#each group.entries as entry (entry.id)}
@@ -370,7 +383,7 @@
   .presets .custom.on {
     background: var(--segment-on); border-color: var(--color-edge); color: var(--color-foreground); box-shadow: var(--shadow-e1);
   }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     :global(.settings .framed) .presets .custom { padding: 0 14px; }
   }
   .places { display: grid; padding: var(--space-1) 0 var(--space-3); }
@@ -402,10 +415,17 @@
   .chip .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip :global(input[role='switch']) { margin-left: 2px; }
   @media (hover: hover) { .chip:not(.on):hover { background: var(--color-hover); color: var(--color-foreground); } }
+  /* A label beside its segments keeps a readable width: where the two no longer fit side by side
+     (the narrowest window, a short landscape phone), the segments wrap under the label instead of
+     squeezing it to a word a line. */
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
+    .page :global(.switch-row:has(> .segmented)) { flex-wrap: wrap; row-gap: var(--space-3); }
+    .page :global(.switch-row:has(> .segmented) > .text) { flex: 1 1 12rem; }
+  }
   /* Scoped under the page so it outranks the shared row, which centres its children.
      On a phone a label sits above its choices: side by side, a French label was
      squeezed to one word a line and ran under the three-option control. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .page :global(.switch-row:has(.segmented)) { flex-direction: column; align-items: stretch; }
     :global(.settings .page) .segmented { display: flex; }
     .page :global(.choice-row:not(.value)) { flex-direction: column; align-items: stretch; gap: var(--space-3); }

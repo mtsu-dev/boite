@@ -27,6 +27,9 @@ test('every missing provider has exactly one next step in its row', async ({ cre
   expect(row('claude')?.querySelector('a')?.getAttribute('href')).toContain('code.claude.com');
   expect(row('claude')?.querySelector('[data-testid="providers-refresh"]')).not.toBeNull();
   expect(document.querySelector('[data-testid=provider-settings] button:disabled')).toBeNull();
+  // On but missing: beside its switch, the row says no list offers it before it is installed.
+  expect(row('antigravity')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
+  expect(row('claude')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
 });
 
 const provider = (patch: Partial<ProviderSummary>): ProviderSummary => ({
@@ -97,6 +100,27 @@ test('checking a signed-out account reports its connection without probing model
   expect(calls.mock.calls.some(([method]) => method === 'providers.probe')).toBe(false);
   expect(calls.mock.calls.some(([method, params]) => method === 'accounts.check' && 'refresh' in params && params.refresh === true)).toBe(true);
 
+});
+
+test('Add another account keeps no account when its sign-in cannot start', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  const before = store.accountsOf('claude').map(entry => entry.id);
+  const original = client.call.bind(client);
+  const calls: string[] = [];
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    calls.push(method);
+    if (method === 'accounts.login') throw new Error('the login command did not start');
+    return original(method, params as never) as never;
+  });
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="account-add"]') as HTMLButtonElement).click();
+  await vi.waitFor(() => expect(calls).toContain('accounts.login'));
+  await vi.waitFor(() => expect(row('claude')!.querySelector('[data-testid="account-add"]')!.hasAttribute('disabled')).toBe(false));
+  expect(store.accountsOf('claude').map(entry => entry.id)).toEqual(before);
+  expect((await original('accounts.list', {})).filter(entry => entry.providerId === 'claude').map(entry => entry.id)).toEqual(before);
 });
 
 test('accounts keep their chosen name and reveal the email on demand', async ({ ready }) => {
@@ -176,6 +200,21 @@ test('Muse recognizes the native Meta pool and restores Sign in when Douane is d
   expect(store.gatewayOf('muse')).toBeNull();
   expect(row('muse')?.textContent).toContain('Not signed in');
 });
+test('a provider still to set up says what it needs, and a ready one no longer does', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  await store.reload();
+  const codex = store.accounts.filter(account => account.providerId === 'codex').map(account => account.id);
+  store.accounts = store.accounts.map(account => codex.includes(account.id) ? { ...account, status: 'unauthenticated' } : account);
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(row('codex')?.textContent).toContain('Not signed in');
+  expect(row('codex')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs a ChatGPT plan or an OpenAI API key.');
+  expect(row('claude')?.textContent).toContain('Ready');
+  expect(row('claude')?.querySelector('[data-testid="provider-needs"]')).toBeNull();
+  // Installed, signed in or not, it is offered already.
+  expect(row('codex')?.querySelector('[data-testid=provider-offered]')).toBeNull();
+  expect(row('claude')?.querySelector('[data-testid=provider-offered]')).toBeNull();
+});
 const group = (id: string) => row(id)?.parentElement?.getAttribute('data-testid');
 
 test('the switch turns a provider off through providers.setEnabled and its row moves to Turned off', async ({ ready }) => {
@@ -237,9 +276,16 @@ test('a local ACP command is added from its form, a refused field is marked, and
 
   field('local-acp-open').click();
   flushSync();
-  expect(field<HTMLButtonElement>('local-acp-save').disabled).toBe(true);
+  // Add provider stays pressable on an empty form and says which field to fill, focused.
+  expect(field<HTMLButtonElement>('local-acp-save').disabled).toBe(false);
+  field('local-acp-save').click();
+  flushSync();
+  expect(field('local-acp-error').textContent).toBe('Fill in Name.');
+  expect(field('local-acp-name').getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(field('local-acp-name'));
   type(field('local-acp-name'), 'Echo');
-  type(field('local-acp-command'), 'my-agent');
+  // A value the webview holds before its input event reached the form still counts: the save below gets past Command.
+  field<HTMLInputElement>('local-acp-command').value = 'my-agent';
   field('local-acp-add-arg').click();
   flushSync();
   type(field('local-acp-arg'), '--profile');
@@ -253,7 +299,7 @@ test('a local ACP command is added from its form, a refused field is marked, and
 
   // A name another provider uses: the core names the field and the form keeps what was typed.
   field('local-acp-save').click();
-  await vi.waitFor(() => expect(document.querySelector('[data-testid="local-acp-error"]')).not.toBeNull());
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="local-acp-error"]')?.textContent ?? '').not.toMatch(/^(Fill in Name\.)?$/));
   expect(field('local-acp-name').getAttribute('aria-invalid')).toBe('true');
   expect(field('local-acp-command').getAttribute('aria-invalid')).toBe('false');
   expect(field<HTMLInputElement>('local-acp-command').value).toBe('my-agent');
@@ -311,4 +357,18 @@ test('every account card lays out the same: name and state first with its sign-i
     if (login) expect(login.closest('.account-line')).not.toBeNull();
   }
   expect(cards[1]!.querySelector('.account-line [data-testid="account-login"]')?.textContent).toContain('Sign in');
+});
+
+test('an agent that runs free models with no account reads ready, with its sign-in beside the row', async ({ createStore }) => {
+  const { store, client } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });
+  store.attach(client);
+  await store.connect();
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  // The OpenCode family row speaks for OpenCode 2, the member that runs.
+  expect(row('opencode')?.getAttribute('data-step')).toBe('ready');
+  expect(row('opencode')?.querySelector('[data-testid=provider-state]')?.textContent?.trim()).toBe('Ready · free models');
+  expect(row('opencode')?.querySelector('[data-testid=provider-sign-in-more]')).not.toBeNull();
+  expect(row('opencode')?.querySelector('[data-testid=provider-sign-in]')).toBeNull();
+  expect(row('opencode')?.querySelector('[data-testid=provider-needs]')).toBeNull();
 });

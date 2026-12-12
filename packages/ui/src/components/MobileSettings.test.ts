@@ -1,4 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { mount, unmount } from 'svelte';
 import App from '../App.svelte';
 import { store } from '../lib/store.svelte';
@@ -7,6 +9,7 @@ import { archiveThread } from '../lib/archive';
 import type { FakeClient } from '../lib/fake-client';
 import { workspace } from '../lib/workspace.svelte';
 import { strings } from '../lib/strings';
+import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
 /** The phone has no General page: the archive it can fill must be reachable from its own settings list. */
 
@@ -106,6 +109,27 @@ test('a thread archived on the phone comes back from its own settings list', asy
   expect(await client.sweepMergedPrArchives()).toBe(0);
 });
 
+test('the phone replays the tour from General, as the desktop does', async () => {
+  phoneWidth();
+  // The composer behind the tour measures itself; jsdom has no observer.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  window.history.replaceState(null, '', '/?fake=1&open=recent');
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  store.booted = false;
+  store.page = 'chat';
+  closeTour();
+  running = mount(App, { target });
+  await waitFor(() => store.booted);
+  store.showSettings('general');
+  await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] [data-testid=settings-tour]') !== null);
+  query<HTMLButtonElement>('[data-testid=settings-tour]').click();
+  await waitFor(() => document.querySelector('[data-testid=onboarding]') !== null);
+  expect(store.page).toBe('chat');
+  expect([...document.querySelectorAll('[data-testid=onboarding] .dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+  closeTour();
+});
+
 test('the phone settings list the desktop\'s families, each page a peer row, General holding the phone\'s pages, Usage and Limits on one screen', async () => {
   phoneWidth();
   // The usage chart and the composer measure themselves; jsdom has no observer.
@@ -140,7 +164,11 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   expect(query('[data-testid=settings-tab-appearance-value]').textContent).toBe(`${strings.settings.themeSystem} · ${strings.settings.languageNames.en}`);
   expect(query('[data-testid=mobile-settings-connection-value]').textContent?.trim()).not.toBe('');
   await waitFor(shown('settings-tab-voice-value'));
-  expect([strings.settings.homeOn, strings.settings.homeOff]).toContain(query('[data-testid=settings-tab-voice-value]').textContent);
+  // Dictation switched on reads On with an engine ready and Not set up without one; Off only follows the switch.
+  expect([strings.settings.homeOn, strings.settings.homeNotSetUp]).toContain(query('[data-testid=settings-tab-voice-value]').textContent);
+  voicePrefs.setEnabled(false);
+  await waitFor(() => query('[data-testid=settings-tab-voice-value]').textContent === strings.settings.homeOff);
+  voicePrefs.setEnabled(true);
   // The rows stand under the desktop's four family heads, Advanced named like the others.
   expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-settings-home] [data-testid=settings-family]')].map(family => [family.dataset.family, family.querySelector('h2')?.textContent ?? null])).toEqual([
     ['app', 'App'], ['agents', 'Agents'], ['connections', 'Connections'], ['advanced', 'Advanced']
@@ -150,6 +178,17 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   // The desktop's search is the home's first row: its results take the families' place, a pick opens the page.
   expect(query('[data-testid=mobile-settings-home]').firstElementChild?.getAttribute('data-testid')).toBe('settings-home');
   const search = query<HTMLInputElement>('[data-testid=mobile-settings-home] [data-testid=settings-search]');
+  // The buttons' card is a desktop's: the phone's search leads nowhere it lacks.
+  search.value = strings.controls.heading;
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector('[data-testid=settings-search-results], [data-testid=settings-search-empty]') !== null);
+  expect([...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes(strings.controls.heading))).toBe(false);
+  // The Display card's own rows are found by name, not only its accent and language.
+  for (const row of [strings.settings.theme, strings.settings.chatWidth, strings.settings.colors.title]) {
+    search.value = row;
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitFor(() => [...document.querySelectorAll('[data-testid=settings-search-result]')].some((result) => result.textContent?.includes(row)));
+  }
   search.value = strings.settings.tabs.appearance;
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await waitFor(shown('settings-search-results'));
@@ -159,6 +198,14 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   await back();
   expect(query<HTMLInputElement>('[data-testid=settings-search]').value).toBe('');
   expect(document.querySelectorAll('[data-testid=mobile-settings-home] [data-testid=settings-family]')).toHaveLength(4);
+  // A setting found deep in a page opens that page at its card, lit up, not at the page's top.
+  const again = query<HTMLInputElement>('[data-testid=mobile-settings-home] [data-testid=settings-search]');
+  again.value = strings.presence.show;
+  again.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(shown('settings-search-results'));
+  query<HTMLButtonElement>('[data-testid=settings-search-result]').click();
+  await waitFor(() => document.querySelector('[data-testid=mobile-settings-general] #settings-discord-presence')?.classList.contains('settings-flash') === true);
+  await back();
   expect(query('[data-testid=settings]').dataset.detail).toBeUndefined();
   await open('settings-tab-general', general);
   expect(rows('mobile-settings-general')).toEqual([
@@ -287,4 +334,35 @@ test('on a phone too, a page of one machine is picked above it without moving th
   store.showSettings('general', 'thread-retention');
   await waitFor(() => document.querySelector('[data-testid=done-retention-days]') !== null);
   expect(query('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]').textContent).toContain(remote.label);
+});
+
+test('on a phone, Usage under its tabs scrolls in one place: the page leaves the scrolling to the screen', async () => {
+  phoneWidth();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  // The rules as they ship: every page scrolls on its own, and the phone's detail scrolls too.
+  const page = readFileSync(resolve('src/styles/settings.css'), 'utf8').match(/^\.page \{[^}]*\}/m)![0];
+  const phone = readFileSync(resolve('src/components/MobileSettings.svelte'), 'utf8').match(/<style>([\s\S]*)<\/style>/)![1]!
+    .split('\n').filter(line => line.includes('.detail')).join('\n').replace(/:global\(([^()]*(?:\([^()]*\))?[^()]*)\)/g, '$1');
+  const style = document.createElement('style');
+  style.textContent = `${page}\n${phone}`;
+  document.head.append(style);
+  try {
+    window.history.replaceState(null, '', '/?fake=1');
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    store.booted = false;
+    store.page = 'chat';
+    closeTour();
+    running = mount(App, { target });
+    await waitFor(() => store.booted);
+    store.showSettings('usage');
+    await waitFor(() => document.querySelector('[data-testid=mobile-settings-detail] > [data-testid=usage-page]') !== null);
+    const detail = getComputedStyle(query('[data-testid=mobile-settings-detail]'));
+    const usage = getComputedStyle(query('[data-testid=usage-page]'));
+    expect(detail.overflowY).toBe('auto');
+    expect(usage.overflow).toBe('visible');
+    expect(usage.height).not.toBe('100%');
+  } finally {
+    style.remove();
+  }
 });

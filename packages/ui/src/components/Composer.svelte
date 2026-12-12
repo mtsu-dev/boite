@@ -4,31 +4,35 @@
   import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
-  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, type ChipCommand } from '../lib/composer-menus';
+  import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, redoableUndo, undoablePrompt, chipCommands, ownSlashCommand } from '../lib/composer-menus';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
   import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
-  import { fitHeight, selfSizing } from '../lib/composer-size';
+  import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
+  import { sendAfterKeys } from '../lib/send-after-keys';
   import { bringsPictures, ResumedImages } from '../lib/resumed-images.svelte';
-  import { editComposerInput, imageRefusalOf, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
+  import { editComposerInput, imageRefusalOf, imageReferencesOnly, removeImageReferences, sameSend, sendShape, sendTarget, touchesImageReference, trackImageSend, type SendShape } from '../lib/composer-images';
   import { checkpoint, editKind, recordEdit, resetHistory, settled } from '../lib/composer-history';
-  import { boxSelection, closeDraftUndo, copySelection, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
+  import { boxSelection, closeDraftUndo, copySelection, nativeInsertion, offerDraftUndo, pasteImages, travel, type EditingHost } from '../lib/composer-editing';
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
   import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
-  import { focusInitial, focusWithin } from '../lib/focus';
+  import { focusInitial, focusWithin, reachField } from '../lib/focus';
   import { touchScreen } from '../lib/device';
   import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
   import { emptyBox, returnPrompt, sendNowAction, sentPrompts, type ComposerState, type SentPrompt } from '../lib/composer-queue';
   import { rankItems, type PaletteItem } from '../lib/palette';
-  import { clearStash, DRAFT_STASH_KEY, readStash, writeStash } from '../lib/prefs';
+  import { answerComposerAsks } from '../lib/composer-ask.svelte';
+  import { DRAFT_STASH_KEY } from '../lib/prefs';
+  import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
+  import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
@@ -43,11 +47,15 @@
   import MentionMenu from './MentionMenu.svelte';
   import SlashMenu from './SlashMenu.svelte';
   import SideAnswer from './SideAnswer.svelte';
+  import ComposerRuns from './ComposerRuns.svelte';
   import { permissionRedirect } from '../lib/permission-redirect.svelte';
   import { ComposerSide } from '../lib/composer-side.svelte';
+  import { ComposerRun, canRun, shellCommandOf } from '../lib/composer-run.svelte';
+  import { probeChoice } from '../lib/composer-probes.svelte';
   import { chipChoice, queuedChoice } from '../lib/composer-choice';
   import { coldAsks, coldBusy, coldSend } from '../lib/cold-resume';
   import { folderTrouble } from '../lib/folder-recovery.svelte';
+  import { latest } from '../lib/latest.svelte';
 
   /**
    * A centred draft drops the bottom padding so its heading and input form one block.
@@ -58,6 +66,7 @@
   const MAX_LINES = 8, sizesItself = selfSizing();
   const side = new ComposerSide();
   $effect(() => { void key; void store.client; return () => side.clear(); });
+  const runs = new ComposerRun(); $effect(() => { void store.client; return () => runs.clear(); }); // Commands typed after `!`: they run on the machine, not through the agent.
   let key = $derived(store.openThread?.id ?? DRAFT_STASH_KEY);
   let mounted = true; $effect(() => () => { mounted = false; }); // Another machine's view replaces this box: its cold send stops (`coldSend`).
   $effect(() => { const left = key; if (left === DRAFT_STASH_KEY) void store.draft?.id; return () => closeDraftUndo(left); }); // A phone's Undo toast ends as the box moves to another draft, new conversations included.
@@ -85,6 +94,7 @@
   let recall = $state<number | null>(null);
   let recallRead = $state<Promise<boolean> | null>(null);
   $effect(() => { if (recall === null) recallRead = null; });
+  const taken = new TakenPrompt(() => ({ store, key, empty: !text && !attachments.length })); // A queued prompt ArrowUp took back: Escape returns it.
   /** The box has the keyboard: one of the two things that open the slash menu. */
   let focused = $state(false);
   /**
@@ -103,12 +113,7 @@
   const mentions = new ComposerMentions();
 
   const inShell = desktopShell();
-  /** The three commands the composer runs itself: each one opens a chip's menu. */
-  const CHIP_COMMANDS: Record<string, ChipCommand> = {
-    model: { testid: 'composer-picker', description: strings.slash.model },
-    effort: { testid: 'composer-effort', description: strings.slash.effort },
-    mode: { testid: 'composer-mode', description: strings.slash.mode }
-  };
+  const CHIP_COMMANDS = chipCommands();
 
   /** The chips follow the open thread, or the remembered choice on a draft; a bot's show its settings. */
   $effect(() => {
@@ -129,19 +134,7 @@
   let sent = $derived(sentPrompts(thread?.messages ?? []));
 
   let provider = $derived(choice ? store.providerOf(choice.providerId) : null);
-  $effect(() => {
-    if (provider?.available && provider.protocol !== 'echo' && choice) {
-      const id = provider.id, accountId = choice.accountId;
-      untrack(() => void store.probeModels(id, accountId));
-    }
-  });
-  // OpenCode names a model's efforts only once a session is on it.
-  $effect(() => {
-    if (provider?.available && provider.protocol === 'acp' && choice?.model) {
-      const id = provider.id, accountId = choice.accountId, model = choice.model;
-      untrack(() => void store.probeModelEffort(id, accountId, model));
-    }
-  });
+  probeChoice(() => store, () => choice);
   // A thread whose machine dropped still takes prompts: they wait in its queue on the device and go out once the machine
   // is back. The core starts a draft's conversation from its queue; an incognito draft is never kept, so it waits for it.
   let offline = $derived(store.connection !== 'ready' && (thread !== null ? !store.draft : !!store.draft && !store.draft.incognito));
@@ -208,7 +201,7 @@
     || (!!thread?.contactHold && !thread.archived));
   /** The turn runs and the round button is Send (an answer, words typed, files to wait for): the turn's Stop goes to
    *  the foot's line, so a finger, which has no Escape, can still end it. */
-  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
+  let stopsTurn = $derived(store.busy && thread?.status !== 'waiting' && thread?.activity?.loop?.status !== 'active' && (!!reply || sendWhenLoaded !== null || (sendable && !stopped && !accountGone)));
 
   // What Send does to the question at the top of the box (composerPlaceholder's `answer`) or to a waiting permission.
   let answer = $derived(reply ? (reply.options.length ? 'options' as const : 'text' as const) : docked && docked.threadId === thread?.id && !docked.async && store.busy ? 'after' as const : null);
@@ -252,7 +245,7 @@
   });
 
   /** Boite's prompt controls follow the agent's own commands. */
-  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(CHIP_COMMANDS, !!thread && !!provider && supportsSideQuestions(provider.protocol)));
+  let boiteItems = $derived.by((): PaletteItem[] => boiteSlashItems(CHIP_COMMANDS, !!thread && !!provider && supportsSideQuestions(provider.protocol), name => store.keyLabel(`composer-${name}` as 'composer-model'), { undo: undoablePrompt(store) !== null, redo: redoableUndo(store) !== null, runs: canRun(store) }));
 
   /** Agent commands first, so a tie goes to the agent's own. */
   let slashItems = $derived(rankItems(slashQuery ?? '', [...agentItems, ...skillItems, ...boiteItems]));
@@ -283,15 +276,15 @@
     return () => { observer.disconnect(); cancelAnimationFrame(resizeFrame); };
   });
 
-  $effect(() => {
-    void slashItems;
-    slashAt = 0;
-  });
+  $effect(() => { void slashItems; slashAt = 0; });
 
   let grown = ''; // Last value measured.
-  function grow() {
+  const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
+  let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
+  /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
+  function grow(added?: unknown) {
     if (!box) return;
-    if (!sizesItself) fitHeight(box, MAX_LINES);
+    if (!sizesItself) (added === true ? growHeight : fitHeight)(box, MAX_LINES);
     grown = box.value; syncInput(); // The height can toggle the scrollbar, and the paint layer's gutter follows it.
   }
 
@@ -317,17 +310,7 @@
     });
   });
 
-  $effect(() => {
-    const element = box;
-    if (!element) return;
-    return store.registerComposerInsertion(key, (start, end, replacement) => {
-      element.focus();
-      element.setSelectionRange(start, end);
-      // Chromium and WebKit keep insertText in the textarea's native undo stack.
-      // Hosts without that editing command still receive the shared draft below.
-      if (typeof document.execCommand === 'function') document.execCommand('insertText', false, replacement);
-    });
-  });
+  $effect(() => { if (box) return store.registerComposerInsertion(key, nativeInsertion(box)); });
 
   /** Typing is the user's own, so it takes the composer out of recall. A box that sizes itself is measured by the observer, but a scrollbar the key brought under the paint layer is read now. */
   function oninput(event: Event) {
@@ -340,7 +323,7 @@
     }
     // A host whose undo could not be cancelled already rewrote the box: the old path keeps its references.
     const nativeUndo = input.inputType === 'historyUndo' || input.inputType === 'historyRedo';
-    const state = stateForInput(); noteTyping(store, key); closeDraftUndo();
+    const state = stateForInput(); noteTyping(store, key); closeDraftUndo(); keys.typed();
     const prior = { text: state.text, attachments: state.attachments.length };
     // Still writing: a send pressed while files were loading waits for the next Send.
     sendWhenLoaded = null;
@@ -355,7 +338,7 @@
     // Typing is proof the box has the keyboard, whatever the focus event did.
     focused = true;
     if (whole === null) track(); else caret = whole;
-    if (!sizesItself) grow(); else if (highlighted) syncInput();
+    if (!sizesItself) grow(grown === prior.text && addedOnly(prior.text, element.value)); else if (highlighted) syncInput();
   }
 
   /** Where the caret is now: read after every key (twice: input and keyup), click and input. An unmoved caret writes nothing. */
@@ -376,7 +359,17 @@
   /** The "+" menu's commands: the slash menu opens on an empty box only, the same way a typed `/` does. */
   function startCommand() {
     put('/');
+    slashFromMenu = true;
     box?.focus();
+  }
+
+  /** The `/` alone in the box is the "+" menu's: Escape on its menu takes it out again, as the menu leaves no word. */
+  let slashFromMenu = false;
+
+  function dismissSlash() {
+    if (slashFromMenu && text === '/') put('');
+    else slashDismissed = true;
+    slashFromMenu = false;
   }
 
   /** Writes a recalled or restored prompt in, caret at its end. One undo step, with whatever else the caller changes. */
@@ -405,19 +398,11 @@
    * instead of inside it, so nothing would redraw.
    */
   function stateForInput() {
-    store.composerStates[key] ??= {
-      text: '',
-      attachments: [],
-      queued: [],
-      sending: false,
-      paused: false
-    };
+    store.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     return store.composerStates[key]!;
   }
 
-  function setText(value: string) {
-    store.editComposerText(key, value);
-  }
+  function setText(value: string) { store.editComposerText(key, value); }
 
   async function submit(nextDraft = false, asked = false) {
     if (stopped || imageWarning !== null || coldBusy(store, key)) return;
@@ -434,11 +419,13 @@
       return;
     }
     const ready = readyToSend(store, stateForInput(), stateForInput, () => [text, previewReferences, choice]); if (!(typeof ready === 'boolean' ? ready : await ready)) return; // Pictures being fitted go once they fit, in the same box (`lib/composer-attachments.ts`); an answer waits in `sendAnswer`.
-    const prompt = text, images = attachments, references = previewReferences;
+    const typed = text, prompt = imageReferencesOnly(text, attachments) ? '' : text, images = attachments, references = previewReferences;
     if (!canSend || !choice) return;
     const inputStore = store, inputKey = key, sendChoice = choice;
     const state = stateForInput();
     if (side.submit(inputStore, inputKey, prompt)) { requestAnimationFrame(grow); return; }
+    if (runs.submit(inputStore, inputKey, prompt)) { if (!state.text) resetHistory(state); recall = null; requestAnimationFrame(grow); return; }
+    const own = ownSlashCommand(prompt, images.length, agentItems); if (own) { put(''); runCommand(inputStore, own, inShell); return; }
     const editedThread = state.editing ? inputStore.openThread : null;
     const edited = state.editing ? await rewindComposerEdit(inputStore, inputKey, state, prompt, images, references) : null; if (edited === false) return;
     // The queue keeps this prompt behind earlier entries; sending resumes a paused queue.
@@ -452,6 +439,8 @@
       // A prompt held behind a failed compaction goes only from its own retry button.
       if (state.queued[0]?.request?.failed !== undefined && state.queued[0].request.failed !== COMPACTION_FAILED) inputStore.retryQueued(inputKey, 0);
       if (!offline && inputStore === store && inputKey === key && permission) void redirect(inputStore, inputKey);
+      // The reader's own prompt takes the end of the conversation, queued or not, wherever the history was scrolled to.
+      if (inputStore === store && inputKey === key) latest.jump?.();
       state.editing = null;
       emptyBox(state);
       resetHistory(state);
@@ -462,16 +451,17 @@
     // A long conversation whose prompt cache expired asks first (`lib/cold-resume.ts`), checked at once so a warm send empties the box before any await.
     const resumed = !asked && !editedThread && inputStore.openThread?.id === inputKey && !prompt.trimStart().startsWith('/') ? inputStore.openThread : null;
     const cold = resumed && coldAsks(inputStore, resumed, sendChoice) ? await coldSend(inputStore, resumed, {
-      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === prompt && state.attachments === images && !state.editing,
+      here: () => mounted && store === inputStore && key === inputKey && inputStore.openThread?.id === inputKey, unchanged: () => state.text === typed && state.attachments === images && !state.editing,
       queue: afterCompaction => inputStore.queuePrompt(inputKey, { text: prompt, attachments: images, afterCompaction, choice: queuedChoice(inputStore, inputStore.openThread, $state.snapshot(sendChoice)), ...(references.length ? { previewReferences: references } : {}) }) && (emptyBox(state), resetHistory(state), recall = null, true) }) : null;
     if (cold === 'send') return void submit(nextDraft, true); // After the question: the queue, the box and the connection are read again, as a fresh send.
     if (cold !== null) { requestAnimationFrame(grow); return; }
     state.sending = true;
-    const finishImageSend = trackImageSend(state, prompt, images);
+    const finishImageSend = trackImageSend(state, typed, images);
     // The box empties and the prompt joins the timeline now; the core's answer only ticks its receipts. A `/goal` writes no message.
     const local = edited ? edited.local : inputStore.stageSend(inputKey, prompt, images, references);
-    // Undo never brings back a prompt that left.
-    if (local) { emptyBox(state); resetHistory(state); recall = null; requestAnimationFrame(grow); }
+    // Undo never brings back a prompt that left. A `/goal` or `/loop` leaves the box too: what is typed meanwhile is a new message.
+    const command = !edited && !local;
+    if (local || command) { emptyBox(state); resetHistory(state); recall = null; requestAnimationFrame(grow); }
     // A rewind's replacement belongs to the captured thread and machine, even after navigation.
     const accepted = await (editedThread
       ? inputStore.send(prompt, inputKey, images, references)
@@ -481,11 +471,11 @@
     finishImageSend(accepted);
     // A command clears only what it went out with. A refused or lost prompt leaves the timeline for the box, or the head of the queue.
     if (accepted && !local) {
-      if (state.text === prompt) state.text = '';
+      if (state.text === typed) state.text = '';
       if (state.attachments === images) state.attachments = [];
       if (state.text === '') resetHistory(state);
       state.paused = false;
-    } else if (!accepted && local) { inputStore.unstageSend(local); returnPrompt(state, prompt, images, references); }
+    } else if (!accepted && (local || command)) { if (local) inputStore.unstageSend(local); returnPrompt(state, typed, images, references); }
     if (accepted) recall = null;
     requestAnimationFrame(grow);
     state.sending = false;
@@ -499,8 +489,8 @@
   function take(files: File[]) {
     if (files.length === 0) return;
     track(); resumed.refresh(bringsPictures(files));
-    const taken = stateForInput();
-    void takeFiles(store, taken, files, imageRefusal, () => { if (sendWhenLoaded?.state === taken) sendWhenLoaded = null; });
+    const into = stateForInput();
+    void takeFiles(store, into, files, imageRefusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
   }
 
   function onpaste(event: ClipboardEvent) {
@@ -527,10 +517,7 @@
     if (refocus) focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'));
   }
 
-  /**
-   * Ctrl+Enter sends in place in an existing thread. From a draft, it sends
-   * and opens the next draft on the same choice.
-   */
+  /** Ctrl+Enter sends in place in an existing thread; from a draft, it sends and opens the next draft on the same choice. */
   function submitAndDraft() {
     void submit(store.draft !== null);
   }
@@ -548,8 +535,7 @@
    * Send now interrupts the active turn before submitting queued prompts. A queue held after a refusal is resumed too.
    */
   function sendQueuedNow() {
-    const state = composer;
-    if (!state || sendNow === null) return;
+    if (!composer || sendNow === null) return;
     void store.sendQueuedNow(key);
   }
 
@@ -568,10 +554,10 @@
     return true;
   }
 
-  /** An idle thread recalls a fully hydrated edit; a running thread recalls words to queue. */
+  /** An idle thread recalls a fully hydrated edit; a running thread recalls words to queue, and a `!` command its line to run again. */
   function recallPrompt(prompt: SentPrompt) {
     const state = stateForInput();
-    const edit = !store.busy && state.queued.length === 0 && thread !== null && (!!thread.agentSessionId || thread.projectId !== null);
+    const edit = thread?.messages.find(message => message.id === prompt.id)?.role !== 'system' && !store.busy && state.queued.length === 0 && thread !== null && (!!thread.agentSessionId || thread.projectId !== null);
     if (edit) {
       const owner = store, inputKey = key, at = recall;
       const message = thread?.messages.find(message => message.id === prompt.id);
@@ -611,7 +597,13 @@
     state.attachments = entry.attachments;
     recall = null;
     restorePrompt(entry.text, entry.previewReferences ?? []);
+    taken.take(at, entry);
     box?.focus({ preventScroll: true });
+  }
+
+  /** Escape on a queued prompt taken back: the box empties and the prompt waits where it was, as it was. */
+  function returnToQueue() {
+    if (taken.giveBack(() => { const state = stateForInput(); checkpoint(state); state.attachments = []; state.previewReferences = []; put(''); })) box?.focus({ preventScroll: true });
   }
 
   /** ArrowDown: one prompt newer, and past the newest the composer is empty again. */
@@ -641,25 +633,11 @@
   }
 
   /** The stash chord sets text aside for this thread; an empty composer takes it back. */
-  function stash() {
-    if (previewReferences.length) { store.error = strings.previewComments.stashUnsupported; return; }
-    const stashKey = store.threadKey(key);
-    if (text.trim().length > 0) {
-      writeStash(stashKey, text);
-      recall = null;
-      // The text set aside is plain text: the next prompt typed is not an edit of a sent one.
-      const state = stateForInput();
-      checkpoint(state);
-      if (state.editing) { state.editing = null; state.attachments = []; }
-      put('');
-      return;
-    }
-    const stashed = readStash(stashKey);
-    if (stashed === null) return;
-    clearStash(stashKey);
-    recall = null;
-    put(stashed);
-  }
+  const stash = composerStash({ store: () => store, key: () => key, text: () => text, references: () => previewReferences.length, forget: () => { recall = null; }, put,
+    // The text set aside is plain text: the next prompt typed is not an edit of a sent one.
+    empty: () => { const state = stateForInput(); checkpoint(state); if (state.editing) { state.editing = null; state.attachments = []; } put(''); } });
+
+  answerComposerAsks(() => store, command => command === 'stash' ? stash() : submitAndDraft());
 
   /** Prompt commands complete the box; other commands execute and close the menu. */
   function pickSlash(item: PaletteItem) {
@@ -701,12 +679,27 @@
       return listKey(event, mentions.items, mentions.at, (index) => (mentions.at = index), () => (mentions.dismissed = true), pickMention);
     }
     if (slashOpen) {
-      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), () => (slashDismissed = true), pickSlash);
+      return listKey(event, slashItems, slashAt, (index) => (slashAt = index), dismissSlash, pickSlash);
     }
     return false;
   }
 
+  /**
+   * A click on an image's name in the box opens its preview and, with a
+   * keyboard, leaves the caret in the box: a click there was often meant for
+   * the box itself, and the keys that follow write in it. A tap keeps the
+   * phone's keyboard shut.
+   */
+  function openImage(attachment: Attachment) {
+    attachmentStrip?.open(attachment);
+    if (!box || touchScreen() || document.activeElement === box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    track();
+  }
+
   function onkeydown(event: KeyboardEvent) {
+    keys.pressed(event.timeStamp);
     if (event.isComposing) return;
     const meta = event.ctrlKey || event.metaKey;
     // Ahead of the modifier return below: the box's undo is the composer's, never the textarea's.
@@ -754,6 +747,10 @@
       if (older()) event.preventDefault();
     } else if (event.key === 'ArrowDown' && !event.shiftKey) {
       if (newer()) event.preventDefault();
+    } else if (event.key === 'Escape' && taken.here && !composer?.editing) {
+      // Ahead of the stop: leaving a queued prompt's edit neither ends the turn nor drops the prompt.
+      event.preventDefault();
+      returnToQueue();
     } else if (event.key === 'Escape' && !reply && !away && (store.busy || thread?.activity?.goal?.status === 'active' || thread?.activity?.loop?.status === 'active')) {
       // Not while the box answers a question: a thread waiting on one opens
       // with the focus there, and an Escape pressed out of habit threw the
@@ -767,7 +764,7 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={() => { viaKeys = false; }} />
+<svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
   if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && attachmentStrip?.closePreview()) {
@@ -779,14 +776,15 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
     event.stopPropagation();
   }}>
     <ComposerDeck {store} {thread} />
-    <ComposerIntent editing={!!composer?.editing} oncancel={cancelEdit} />
+    <ComposerIntent editing={!!composer?.editing} queued={!!taken.here} oncancel={taken.here && !composer?.editing ? returnToQueue : cancelEdit} />
+    <ComposerRuns command={shellCommandOf(text) !== null} owner={store.owner} runs={runs.waiting(thread?.id, thread?.messages ?? [])} onstop={run => runs.stop(store, run)} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
     {#if attachments.length > 0}
@@ -796,7 +794,7 @@
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={previewReferences} {attachments}
       gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}
-      onopenimage={(attachment) => attachmentStrip?.open(attachment)} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
+      onopenimage={openImage} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
       onbeforeinput={(event) => {
         if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') { event.preventDefault(); travel(editing(), event.inputType === 'historyUndo'); return; }
         pendingEdit = boxSelection(box);
@@ -806,7 +804,7 @@
       onfocus={() => { focused = true; track(); }} onblur={() => { track(); focused = false; }} />
 
     <SlashMenu open={slashOpen} items={slashItems} selected={slashAt} onpick={pickSlash} onhover={(index) => (slashAt = index)} />
-    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
+    <MentionMenu open={mentionOpen} items={mentions.items} selected={mentions.at} more={mentions.more} query={mentionQuery} folder={mentionProject !== null} onpick={pickMention} onhover={(index) => (mentions.at = index)} />
 
     <ComposerSpeechPreview status={speechStatus} preview={speechPreview} error={speechError} />
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->
@@ -814,7 +812,7 @@
 
     <ComposerBar bind:this={toolbar} {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
-      onsubmit={() => void submit()}
+      onsubmit={() => keys.send(() => void submit(), pointedAt)}
       onfiles={(files) => void take(files)}
       onpreview={(text, status, error) => { speechPreview = text; speechStatus = status; speechError = error; }}
       ontranscript={(transcript) => {
@@ -873,26 +871,25 @@
 
   /* The gap between the card's blocks (ComposerDeck), and the row form of a question in it (ThreadDecision): height, icon box, type. */
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
-  @media (max-width: 720px) {
-    /* A phone keeps the conversation: the whole card, rows, chips and
-       field, stays under 45% of the screen. The deck gives way first. */
-    .composer-wrap { --dock-row: 30px; }
-    .composer { --composer-cap: 45dvh; border-radius: var(--radius-xl); max-height: var(--composer-cap); }
+  @media (max-width: 720px), (max-height: 720px) {
+    /* A phone, or a short window, keeps the conversation: the whole card, rows,
+       chips and field, stays under 45% of the screen. The deck gives way first. */
+    .composer { --composer-cap: 45dvh; max-height: var(--composer-cap); }
     /* A question keeps its own cap, half the conversation (ThreadDecision), and the field and chips stay whole under it. */
     .composer:has(> :global(.deck > .thread-decision)) { max-height: none; }
     /* So does an image the user enlarged: under the cap it pushed the field and chips off the screen. */
     .composer:has(> :global(.image-preview)) { max-height: none; }
     .composer > :global(*) { flex: none; }
     .composer > :global(.deck) { flex: 0 1 auto; min-height: 0; }
+  }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .composer-wrap { --dock-row: 30px; }
     /* The microphone and send stand at the field's end (ComposerBar): its text, mirror and dictation preview stop short of them. */
-    .composer { --composer-tools: var(--touch-target); }
+    .composer { --composer-tools: var(--touch-target); border-radius: var(--radius-xl); }
     .composer:has(:global(.bar .tools[data-count='2'])) { --composer-tools: calc(var(--touch-target) * 2); }
     .composer :global(.speech-preview) { padding-right: calc(var(--composer-tools) + 8px); }
-    .composer-wrap, .composer-wrap.centered {
-      padding: 8px 12px max(10px, env(safe-area-inset-bottom));
-    }
+    .composer-wrap, .composer-wrap.centered { padding: 8px 12px max(10px, env(safe-area-inset-bottom)); }
     .composer-wrap.stopped { padding-bottom: 0; }
-
     :global(html[data-keyboard='open']) .composer-wrap { padding-bottom: 8px; }
   }
   /* A 390 or 360 px phone gives the card's side margins to the chips' words. */

@@ -15,7 +15,7 @@ afterEach(() => {
 const PLAN = '# Trace tab\n\n1. Read `trace.get`.';
 
 function draw(owner: boolean, call = vi.fn()) {
-  const store = { owner, connection: 'ready', error: null as string | null, client: { call } };
+  const store = { owner, connection: 'ready', error: null as string | null, client: { call }, threads: [] };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: PLAN } });
   flushSync();
   return { card: document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!, store, call };
@@ -54,7 +54,7 @@ test('saving writes the next free plan file at the root of the thread folder', a
 });
 
 test('ticked steps count in the head', () => {
-  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() } };
+  const store = { owner: false, connection: 'ready', error: null, client: { call: vi.fn() }, threads: [] };
   running = mount(PlanCard, { target: document.body, props: { store: store as never, threadId: 't-1', plan: '## Plan\n\n- [x] Read\n- [ ] Write\n- [ ] Test' } });
   flushSync();
   const card = document.body.querySelector<HTMLElement>('[data-testid=plan-card]')!;

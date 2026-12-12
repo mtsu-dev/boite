@@ -19,7 +19,7 @@
   import type { Snippet } from 'svelte';
   import InfoTip from './InfoTip.svelte';
   import Spinner from './Spinner.svelte';
-  let { turn, workedBefore = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
+  let { turn, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
     turn: Turn;
     /** The failure has its own card above (`failureCarded`): the card is its one mark, so the line drops its own. */
     carded?: boolean;
@@ -29,6 +29,13 @@
      * elapsed time adds the turn's own.
      */
     workedBefore?: number;
+    /**
+     * How long, in ms, the running turn already stood on the user's answer, as
+     * its thread's row says (`ThreadSummary.waited`); a closed turn carries its
+     * own (`Turn.waited`). Not the agent's work: its time leaves it out and the
+     * line says it apart.
+     */
+    waited?: number;
     /** How far the core's clock runs ahead of this device's: every time here is the core's. */
     clockOffset?: number;
     progress?: ThreadProgress | null;
@@ -93,14 +100,15 @@
     if (turn.status === 'stopped') return compactOperation ? strings.chat.compactionStopped : strings.chat.stopped;
     return waiting ? strings.notify.needsYou : strings.chat.working;
   });
-  const own = $derived(turn.startedAt === null ? null : Math.max(0, (turn.finishedAt ?? now) - turn.startedAt));
+  const wait = $derived(Math.max(turn.waited ?? 0, waited));
+  const own = $derived(turn.startedAt === null ? null : Math.max(0, (turn.finishedAt ?? now) - turn.startedAt - wait));
   // A compaction reports its own duration; work counts what the user's request worked before this turn.
   const spent = $derived(own === null ? null : own + (compactOperation ? 0 : Math.max(0, workedBefore)));
   /** This turn's own share, shown on hover when the request spans several turns. */
   const ownLabel = $derived(own !== null && spent! - own >= 1000 ? fill(strings.chat.turnOwnTime, { time: elapsed(own) }) : undefined);
   /** A compaction inside a turn counts from when its phase began, which an older core does not send. */
   const compactionSpent = $derived(compactOperation ? spent : observed?.since == null ? null : Math.max(0, now - observed.since));
-  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed : running ? strings.chat.workingFor : strings.chat.workedFor);
+  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed : running ? strings.chat.workingFor : turn.status === 'stopped' ? strings.chat.stoppedAfter : strings.chat.workedFor);
   const usage = $derived(turn.usage);
   const total = $derived(usage === null ? 0 : totalTokens(usage));
   const breakdown = $derived(usage === null ? '' : [
@@ -109,8 +117,9 @@
     fill(strings.chat.cacheTokens, { read: formatTokens(usage.cacheReadTokens), write: formatTokens(usage.cacheWriteTokens) }),
   ].join('\n'));
   const still = $derived(backgroundLabel(background.map((task) => task.kind)));
-  /** A turn over with nothing left running: its time and tokens wait for the pointer. */
-  const settled = $derived((turn.status === 'done' || turn.status === 'stopped') && !still && !compacting);
+  /** A turn over with nothing left running: its time and tokens wait for the pointer. A stop stays on screen, as a failure does:
+      the answer above it is cut short and must not read as complete. */
+  const settled = $derived(turn.status === 'done' && !still && !compacting);
   const quiet = $derived(observed ? Math.max(0, now - observed.at) : 0);
   const activityLabel = $derived(observed ? strings.chat.progress[observed.phase] : null);
   const providerAge = $derived(observed?.providerAt == null ? null : Math.max(0, now - observed.providerAt));
@@ -128,8 +137,10 @@
   const memoryTitle = $derived(memory ? [fold.memory[memory.pass.status], ...(memory.pass.summary && memory.pass.status !== 'running' ? [memory.pass.summary] : [])].join(' · ') : '');
   /** A line that counts steps or carries a memory mark reads at rest: it is what the agent did, not a measurement. */
   const marked = $derived(!!steps || !!memory || compactions.length > 0);
-  const finishedLabel = $derived(turn.finishedAt === null ? '' : fill(turn.status === 'error' ? strings.chat.failedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
-  const tokensLabel = $derived(`${formatTokens(total)} ${strings.units.tokens}`);
+  /** "Stopped after 3m" already says it stopped: the time it did follows alone, not "stopped 05:30" again. */
+  const saidStopped = $derived(turn.status === 'stopped' && !compactOperation && !stale && !starting && spent !== null && !held);
+  const finishedLabel = $derived(turn.finishedAt === null ? '' : saidStopped ? clockTime(turn.finishedAt) : fill(turn.status === 'error' ? strings.chat.failedAt : turn.status === 'stopped' ? strings.chat.stoppedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
+  const tokensLabel = $derived(`${formatTokens(total)} ${total === 1 ? strings.units.tokenOne : strings.units.tokens}`);
   /** Where there is no pointer, a settled line says how long it worked at rest; when it ended and what it spent wait behind one "i". */
   const details = $derived([finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));
 </script>
@@ -155,6 +166,9 @@
         data-testid={stale ? 'turn-last-update' : 'turn-elapsed'}
         title={stale ? exactTime(heard!) : ownLabel}
       >{stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : fill(elapsedLabel, { time: elapsed(spent!) })}</span>
+    {/if}
+    {#if wait >= 1000 && !held && !stale && !compactOperation}
+      {@render metric('turn-waited', fill(strings.chat.waitedForYou, { time: elapsed(wait) }))}
     {/if}
     {#if compactOperation && (turn.status === 'error' || turn.status === 'stopped')}
       {@render metric('compaction-result', label)}

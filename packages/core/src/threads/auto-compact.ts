@@ -22,6 +22,8 @@ export const AUTO_COMPACT = { settleMs: 2_000, cacheMarginMs: 60_000 };
 export const CACHE_KEEPALIVE = { marginMs: 120_000, retryMs: 5_000 };
 /** What the opening message of an automatic compaction is labelled. */
 export const AUTO_COMPACT_LABEL = 'Automatic compaction';
+/** What the opening message of a compaction the user asked for is labelled: Boite's request, not words they typed. */
+export const MANUAL_COMPACT_LABEL = 'Compact context';
 
 /**
  * The `autoCompact` setting at work. A turn that ends well arms one timer for

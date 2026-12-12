@@ -1,10 +1,13 @@
 /*
  * The keybindings file: `<dataDir>/keybindings.json`, a JSON object of command
- * ids to chords (`"new-thread": "mod+shift+n"`) or to null to unbind. The core
+ * ids to chords (`"new-thread": "mod+shift+n"`), to a list of keys each maybe
+ * limited to a context (`["mod+k", {"key": "mod+shift+k", "when": "terminal"}]`),
+ * or to null to unbind. The core
  * reads it at start and again on every change, hands the result to `keybindings.get`
  * and `keybindings.updated`, and refuses each bad entry by name: an unknown
  * command, a chord it cannot parse or that does not fit its command (the wheel
- * on a key's command, a key on the wheel's), a value that is neither a string nor null.
+ * on a key's command, a key on the wheel's), a context it does not know, a
+ * value that is neither a chord, a list nor null (`parseKeybindingEntry`).
  * A file that is not JSON gives one error and no binding at all. The defaults
  * are the UI's, so the file only carries what differs.
  */
@@ -12,8 +15,8 @@
 import { existsSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { join } from 'node:path';
-import { KEYBINDING_COMMANDS, parseChordFor } from '@boite/contracts';
-import type { Keybindings, KeybindingCommand } from '@boite/contracts';
+import { KEYBINDING_COMMANDS, parseKeybindingEntry } from '@boite/contracts';
+import type { KeybindingEntry, Keybindings, KeybindingCommand } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, refused } from './errors.ts';
 
@@ -45,21 +48,12 @@ export function readKeybindings(path: string, text: string | null): Keybindings 
       errors.push(`${KEYBINDINGS_FILE}: "${id}" is not a command Boite has (the Keyboard settings list them)`);
       continue;
     }
-    const command = id as KeybindingCommand;
-    if (value === null) {
-      bindings[command] = null;
+    const entry = parseKeybindingEntry(id as KeybindingCommand, value);
+    if (!entry.ok) {
+      errors.push(`${KEYBINDINGS_FILE}: "${id}": ${entry.reason}`);
       continue;
     }
-    if (typeof value !== 'string') {
-      errors.push(`${KEYBINDINGS_FILE}: "${id}" must be a chord string like mod+shift+k, or null to unbind it`);
-      continue;
-    }
-    const chord = parseChordFor(command, value);
-    if (!chord.ok) {
-      errors.push(`${KEYBINDINGS_FILE}: "${id}": ${chord.reason}`);
-      continue;
-    }
-    bindings[command] = value.trim().toLowerCase();
+    bindings[id as KeybindingCommand] = entry.entry;
   }
   return { path, bindings, errors };
 }
@@ -87,17 +81,15 @@ export class KeybindingStore {
   /**
    * One entry written into the file, the others kept as the user wrote them,
    * unknown ones included: the settings page edits the same file a text editor
-   * does. A chord is checked before anything is written.
+   * does. The entry is checked before anything is written, and written in its
+   * shortest form.
    */
-  set(command: KeybindingCommand, chord: string | null): Keybindings {
+  set(command: KeybindingCommand, chord: KeybindingEntry): Keybindings {
     if (!KNOWN.has(command)) throw invalidParams(`command: "${command}" is not a command Boite has`);
-    if (chord !== null) {
-      if (typeof chord !== 'string') throw invalidParams('chord: expected a chord string like mod+shift+k, or null');
-      const parsed = parseChordFor(command, chord);
-      if (!parsed.ok) throw invalidParams(`chord: ${parsed.reason}`);
-    }
+    const parsed = parseKeybindingEntry(command, chord);
+    if (!parsed.ok) throw invalidParams(`chord: ${parsed.reason}`);
     const entries = this.#entries();
-    entries[command] = chord === null ? null : chord.trim().toLowerCase();
+    entries[command] = parsed.entry;
     return this.#write(entries);
   }
 

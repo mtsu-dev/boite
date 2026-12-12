@@ -29,6 +29,7 @@
   /* A control at a glance: a filled bar on the rows' width, its words centred, the chevron saying which way it goes.
      The fill is the rows' hover ground at rest and their pressed one under the pointer. */
   .fold-more {
+    position: relative;
     display: flex;
     justify-content: center;
     gap: 6px;
@@ -43,6 +44,8 @@
     font-weight: 500;
     transition: background var(--dur-2) var(--ease-out-quint), color var(--dur-2) var(--ease-out-quint), box-shadow var(--dur-2) var(--ease-out-quint);
   }
+  /* Its margins take the click too: a pointer between the last row and the bar is not a dead strip. */
+  .fold-more::before { content: ''; position: absolute; inset: -4px calc(-1 * var(--fold-more-inset, 8px)) -6px; }
   /* Unfolded is not a menu held open: the same fill as folded. */
   .fold-more[aria-expanded='true'] { background: var(--color-hover); }
   .fold-more:hover:not(:disabled) { background: var(--color-active); box-shadow: inset 0 0 0 1px var(--color-edge); color: var(--color-foreground); }

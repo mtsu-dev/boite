@@ -11,6 +11,7 @@ import { separator, type MenuItem } from './menu';
 import { builtinSpare } from './operator';
 import type { Store } from './store.svelte';
 import { fill, strings } from './strings';
+import { undo } from './undo.svelte';
 import { workspace } from './workspace.svelte';
 
 interface AgentMenuOptions {
@@ -45,7 +46,7 @@ export function agentMenuItems(store: Store, agent: AgentProfile, options: Agent
   const rename: MenuItem = { id: 'rename', label: strings.common.rename, glyph: PencilLine };
   const edit: MenuItem = { id: 'edit', label: labels.edit, glyph: Settings2 };
   const fresh = options.conversation ? [newConversationItem()] : [];
-  const merge = owner && mergesBots(store) ? mergeItems(agent, options.merged ?? null) : [];
+  const merge = owner && mergesBots(store) ? mergeItems(agent, options.merged ?? null, agentDirectory(store).snapshot?.profiles ?? []) : [];
   if (options.phone) return owner ? [rename, pin, edit, ...fresh, ...merge, separator('sep-archive'), ...lifecycle] : [];
   // Like "Move to project": a picker opens where the menu stood. A move that waits for the turn's end is cancelled instead.
   const move: MenuItem[] = options.leaving ? [{ id: 'move-cancel', label: strings.threadMove.cancelMove, glyph: X }]
@@ -59,10 +60,12 @@ export function agentMenuItems(store: Store, agent: AgentProfile, options: Agent
 }
 
 /** Merge into one…, beside Move; on a merged mochi, Undo the merge, greyed with the reason while it cannot be undone. */
-function mergeItems(agent: AgentProfile, merged: AgentMergeInfo | null): MenuItem[] {
+/** Merge waits, greyed with its reason, while the machine holds fewer than two mochis it could merge. */
+function mergeItems(agent: AgentProfile, merged: AgentMergeInfo | null, profiles: readonly AgentProfile[]): MenuItem[] {
   if (agent.builtin) return [];
   const words = strings.agents.merge;
-  const items: MenuItem[] = [{ id: 'merge', label: words.menu, glyph: Merge }];
+  const alone = profiles.filter(profile => !profile.builtin && profile.status !== 'archived').length < 2;
+  const items: MenuItem[] = [{ id: 'merge', label: words.menu, glyph: Merge, ...(alone ? { disabled: true, hint: words.needsTwo } : {}) }];
   if (merged) {
     const reason = undoReason(merged);
     items.push({ id: 'merge-undo', label: words.undoMenu, glyph: Undo2, ...(reason ? { disabled: true, hint: reason } : {}) });
@@ -119,7 +122,7 @@ export function pickAgentLifecycle(owner: AgentsView, agent: AgentProfile, actio
     case 'new-session': void startNewConversation(owner, agent, report); return;
     case 'pause': void saveAgent(owner, agent.id, { status: 'paused' }, report); return;
     case 'resume': void saveAgent(owner, agent.id, { status: 'active' }, report); return;
-    case 'archive': void confirmArchive(agent.name, agent.builtin ? strings.agents.builtin.spareBody : undefined).then(sure => sure && saveAgent(owner, agent.id, { status: 'archived' }, report)); return;
+    case 'archive': void archiveAgent(owner, agent, report); return;
     case 'reset': void resetBuiltin(owner, agent); return;
   }
 }
@@ -143,6 +146,29 @@ export async function saveAgent(owner: AgentsView, agentId: string, change: Part
     report.reportError(error, 'minor');
     return false;
   }
+}
+
+let nameAsked: string | null = null;
+
+/** Rename opens a mochi's settings: its Name field takes the keyboard, its text selected, once they show. */
+export function askName(agentId: string): void { nameAsked = agentId; }
+
+/** True once for the mochi Rename was picked on, whose settings now show. */
+export function takeNameAsk(agentId: string): boolean {
+  if (nameAsked !== agentId) return false;
+  nameAsked = null;
+  return true;
+}
+
+/**
+ * Archived once its name is typed, then the Undo toast an archived thread gets brings it back as it was
+ * (a built-in copy goes for good: its group keeps the one it uses).
+ */
+async function archiveAgent(owner: AgentsView, agent: AgentProfile, report: Store): Promise<void> {
+  if (!await confirmArchive(agent.name, agent.builtin ? strings.agents.builtin.spareBody : undefined)) return;
+  const before = agent.status;
+  if (!await saveAgent(owner, agent.id, { status: 'archived' }, report) || agent.builtin) return;
+  undo.offer(fill(strings.sidebar.archivedToast, { title: agent.name }), () => saveAgent(owner, agent.id, { status: before }, report));
 }
 
 /** The bot's menu's and its row's one question before it is archived: its exact name, typed. `body` replaces the usual words. */

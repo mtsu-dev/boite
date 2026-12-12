@@ -17,7 +17,7 @@ import type {
   RpcParams,
   Thread,
   ThreadId,
-  ThreadRewind,
+  ThreadRewind, ThreadUnrewind,
   ThreadSummary,
   Turn,
   TurnId,
@@ -32,7 +32,7 @@ import { AgentState } from './threads/agent-state.ts';
 import { ThreadBranching } from './threads/branching.ts';
 import { CodeCheckpoints } from './threads/code-checkpoints.ts';
 import { ThreadCards } from './threads/cards.ts';
-import { AUTO_COMPACT_LABEL, AutoCompaction } from './threads/auto-compact.ts';
+import { AUTO_COMPACT_LABEL, AutoCompaction, MANUAL_COMPACT_LABEL } from './threads/auto-compact.ts';
 import { BackgroundCompaction } from './threads/background-compact.ts';
 import { SummaryCompaction } from './threads/summary-compact.ts';
 import { compactRefusal } from './threads/compact-refusal.ts';
@@ -470,6 +470,7 @@ export class ThreadStore {
     this.agentState.noteBackground(threadId, []);
     // Nobody answers a card on a thread put away, and no turn should start from one.
     this.cards.clearQuestionsOf(threadId, true, 'archive');
+    this.cards.forgetAlways(threadId);
     for (const pending of [this.deferred.deferredAnswers, this.deferred.consumed, this.deferred.pendingWakes]) pending.delete(threadId);
     void this.#core.terminals.closeThread(threadId);
     // A removal waits for the same stops itself before it hides the family.
@@ -516,7 +517,7 @@ export class ThreadStore {
       throw refused('threadId: delete a conversation from its parent; a mochi\'s thread goes when the mochi is archived', { threadId, field: 'threadId', expected: 'a top-level conversation without agentSessionId' });
     }
     if (this.#removing.has(threadId)) throw refused('threadId: this conversation is already being deleted', { threadId, field: 'threadId', expected: 'a conversation not being deleted' });
-    const family = this.#core.journal.listThreadFamily(threadId);
+    const family = [...this.#core.journal.listThreadFamily(threadId), ...this.#core.council.salonsOf(threadId)];
     for (const thread of family) this.#removing.add(thread.id);
     try {
       // One write hides the family; until it commits, its runs and steps go on.
@@ -584,7 +585,7 @@ export class ThreadStore {
     const refusal = this.compactRefusal(thread);
     if (refusal !== null) throw refused(refusal, { threadId });
     const protocol = this.#core.providers.require(thread.providerId).protocol;
-    return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', ...(automatic ? { display: AUTO_COMPACT_LABEL } : {}) }, { kind: 'compact', automatic }, { expectedSelectionVersion });
+    return this.startTurn(threadId, { prompt: protocol === 'echo' ? '[compact]' : '/compact', display: automatic ? AUTO_COMPACT_LABEL : MANUAL_COMPACT_LABEL }, { kind: 'compact', automatic }, { expectedSelectionVersion });
   }
 
   /** Why this thread's agent cannot compact, or null (`threads/compact-refusal.ts`). */
@@ -593,16 +594,16 @@ export class ThreadStore {
   }
 
   readonly #rewinding = new Set<ThreadId>();
-
   isRewinding(threadId: ThreadId): boolean { return this.#rewinding.has(threadId); }
-
-  /** Edit a sent message: it and everything after it leave the thread (`threads/branching.ts`). */
-  async rewind(threadId: ThreadId, messageId: MessageId, images = false): Promise<ThreadRewind> {
+  /** Edit a sent message: it and everything after it leave the thread; `keep` holds them for `unrewind` (`threads/branching.ts`). */
+  rewind(threadId: ThreadId, messageId: MessageId, images = false, keep = false): Promise<ThreadRewind> { return this.#cutting(threadId, () => this.branching.rewind(threadId, messageId, images, keep)); }
+  /** Put back what the last kept rewind removed (`threads/rewind-hold.ts`). */
+  unrewind(threadId: ThreadId, messageId: MessageId): Promise<ThreadUnrewind> { return this.#cutting(threadId, () => this.branching.unrewind(threadId, messageId)); }
+  async #cutting<T>(threadId: ThreadId, work: () => Promise<T>): Promise<T> {
     this.machineMoves.assertWritable(threadId);
     if (this.isRewinding(threadId)) throw refused('A message edit is already in progress', { threadId });
     this.#rewinding.add(threadId);
-    try { return await this.branching.rewind(threadId, messageId, images); }
-    finally { this.#rewinding.delete(threadId); }
+    try { return await work(); } finally { this.#rewinding.delete(threadId); }
   }
 
   /** A new thread with the history up to and including a message (`threads/branching.ts`). */
@@ -618,7 +619,7 @@ export class ThreadStore {
 
   /** Accepts a turn and queues it (`threads/turn-origin.ts`): `origin` says who starts it and why. */
   startTurn(threadId: ThreadId, input: string | TurnInput, origin: TurnOrigin = USER_ORIGIN, options: StartTurnOptions = {}): Turn {
-    let { prompt, attachments = [], previews: previewReferences = [], display: displayText } = typeof input === 'string' ? { prompt: input } : input;
+    let { prompt, attachments = [], previews: previewReferences = [], display: displayText, council } = typeof input === 'string' ? { prompt: input } : input;
     const { expectedSelectionVersion, persistAdmission, choice: executionChoice, autoGoal } = options;
     const operation = originOperation(origin), automatic = originAutomatic(origin);
     const clientRequestId = origin.requestId;
@@ -699,9 +700,10 @@ export class ThreadStore {
       id: newId('msg_'),
       threadId,
       turnId: turn.id,
-      role: systemOperation(operation) || automatic ? 'system' : 'user',
+      // A compaction opens on Boite's request, by hand too: no bubble the user never typed, nothing for /undo to take back.
+      role: systemOperation(operation) || automatic || operation === 'compact' ? 'system' : 'user',
       parts: [
-        { type: 'text', text: previewPrompt(prompt, previewReferences), ...(previewReferences.length ? { displayText: prompt, previewReferences } : {}), ...(systemOperation(operation) ? { displayText: displayText ?? SYSTEM_LABEL[operation] } : {}), ...(automatic ? { displayText } : {}), ...(activity ? { activity } : {}), ...(moved ? { moved } : {}), ...(startedBy ? { displayText: displayText ?? prompt, startedBy } : {}), ...(sentFrom && !operation ? { sentFrom } : {}), ...(byPlugin ? { byPlugin } : {}) },
+        { type: 'text', text: previewPrompt(prompt, previewReferences), ...(previewReferences.length ? { displayText: prompt, previewReferences } : {}), ...(systemOperation(operation) ? { displayText: displayText ?? SYSTEM_LABEL[operation] } : {}), ...(automatic || operation === 'compact' ? { displayText } : {}), ...(activity ? { activity } : {}), ...(moved ? { moved } : {}), ...(startedBy ? { displayText: displayText ?? prompt, startedBy } : {}), ...(sentFrom && !operation ? { sentFrom } : {}), ...(byPlugin ? { byPlugin } : {}), ...(council ? { council } : {}) },
         ...attachments.map((attachment): MessagePart => attachment.kind === 'file' ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name } : ({
           type: 'image',
           mimeType: attachment.mimeType,
@@ -866,7 +868,7 @@ export class ThreadStore {
   }
 
   /** `by` names who decided in the log: the user, or an agent acting for them. */
-  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny' }, by = 'user'): void {
+  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean }, by = 'user'): void {
     this.cards.answerPermission(params, by);
   }
 

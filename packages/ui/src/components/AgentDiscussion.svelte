@@ -247,5 +247,5 @@
   .state.bad p { margin: 4px 0 0; max-width: 40ch; color: var(--color-muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
   .meta:has(details[open]) { align-items: flex-start; }
   .tally { flex: none; padding: 6px 14px; border-top: 1px solid var(--color-border); color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  @media (max-width: 720px) { .letters { padding-inline: 14px; } .msg { max-width: 90%; } .quote { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .letters { padding-inline: 14px; } .msg { max-width: 90%; } .quote { min-height: var(--touch-target); } }
 </style>

@@ -7,16 +7,19 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 
 | Shortcut | What it does |
 | --- | --- |
-| Ctrl+K | Search threads, messages, projects and commands |
-| Ctrl+N | Start a new thread in the open project |
-| Ctrl+Enter | Send the message, then open a fresh draft with the same choices |
+| Ctrl+K | Search conversations, messages, projects and commands |
+| Ctrl+N | Start a new conversation in the open project |
+| Ctrl+Enter | Send the message, then open a fresh draft with the same choices; Open conversation on the toast goes to the message |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
+| Ctrl+F | Find in this conversation; Enter and Shift+Enter walk the matches |
 | Ctrl+Alt+C | Copy the last answer |
-| Ctrl+Shift+T | Reopen the thread archived last |
-| Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
+| Ctrl+Shift+M | Open the model menu of the message box |
+| Ctrl+Shift+T | Reopen the conversation archived last |
+| F2 | Rename the open conversation (on a row of the sidebar, that row's conversation; on a project's card, that project) |
+| Alt+1 to Alt+9 | Go to the conversation in that row of the sidebar |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
-| Ctrl+, | Settings |
+| Ctrl+, | Settings (pressed in Settings, the page stays) |
+| Escape | Leave Settings for the conversations; words in its search are cleared first |
 | Ctrl+Alt+B | Show or hide the side panel |
 | Ctrl+Shift+J | Open the browser surface |
 | Ctrl+Shift+C | Open the changes surface |
@@ -35,13 +38,28 @@ While a terminal has the keyboard, its own shortcuts come first:
 | Ctrl+W | Close the terminal |
 | Ctrl+Shift+F | Find in the terminal |
 | Ctrl+Shift+H | Recent commands of the shell |
-| Ctrl+Up, Ctrl+Down | Go to the previous or next command |
+| Ctrl+Up, Ctrl+Down | Scroll to the previous or next prompt, where a command was typed |
+| Ctrl+PageDown, Ctrl+PageUp | Next or previous terminal tab |
 
-Pin, rename, archive, Regenerate title, the theme and a few Settings tabs have
-no default shortcut; you can give them one. Alt+1 to Alt+9 follow the
+Pin, archive, Regenerate title, the theme, a few Settings tabs and the
+effort, permissions and Attach files of the message box have no default
+shortcut; you can give them one. The + menu and the / menu of the message box
+print a shortcut at the end of each row that has one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
-characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
-itself.
+characters. In a plain browser tab, the browser keeps Ctrl+W, Ctrl+Shift+T,
+Ctrl+Shift+J and Ctrl+Shift+C for itself: give those commands other keys there,
+or use the desktop app.
+
+Ctrl+K lists the commands too, each with its shortcut. Keyboard shortcuts
+opens Settings, Keyboard, and while the chat shows a message box, its model,
+effort, permissions and Attach files are there. On a phone showing the conversation
+list, the commands of the conversation left open behind it are not offered. The
+Keyboard page is the computer owner's: a paired device does not show it.
+
+Tab moves through the buttons. When Tab or an arrow key lands on a button
+drawn as an icon alone, such as Send or the context meter, its name shows
+beside it, as its tooltip does under the mouse. An
+"i" beside a setting opens its explanation on Enter, not as Tab passes it.
 
 ## Change a shortcut
 
@@ -54,9 +72,30 @@ itself.
 
 - Hold Ctrl, Alt or Win (Cmd on a Mac) with the key. A key alone, or with
   Shift only, is typing and is refused. Function keys work alone.
-- Escape cancels the recording.
-- Back to the default resets one command, Remove the shortcut leaves it with
-  no key, and Reset all resets everything.
+- Escape cancels the recording, and the row says the shortcut did not change.
+- Ctrl+Q and the zoom keys are refused, see below.
+- Back to the default resets one command, Remove the shortcut takes that key
+  away, and Reset all resets everything once you confirm.
+
+### Several shortcuts, and where each works
+
+A command can have more than one shortcut. Click Add another shortcut at the
+end of its row and press the new keys; each shortcut gets its own line, with
+its own Remove the shortcut.
+
+Beside each shortcut, Where it works sets where it applies:
+
+- Everywhere, the default. In a terminal, the terminal's own shortcuts come
+  first.
+- In a terminal: only while a terminal has the keyboard, and there ahead of
+  the shortcuts that work everywhere, the way the terminal's own do.
+- Outside a terminal: everywhere else, so a terminal gets those keys and the
+  program in it receives them.
+
+Two shortcuts may share keys when they never work in the same place, such as
+one in a terminal and one outside it. Ctrl+J, the way out of the terminal,
+always works there. The Terminal section's commands work in a terminal only and
+the wheel's takes one shortcut, so their rows offer no Where it works.
 
 ### Resize the interface with the wheel
 
@@ -82,21 +121,31 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 ```json
 {
   "new-thread": "mod+shift+n",
-  "palette": "mod+p",
+  "palette": ["mod+p", { "key": "mod+shift+p", "when": "terminal" }],
   "sidebar": null
 }
 ```
 
+A list gives a command several shortcuts. A shortcut written as
+`{ "key": ..., "when": "terminal" }` works in a terminal only, and
+`"when": "outside-terminal"` everywhere but there; a plain string works
+everywhere.
+
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
 it cannot read appear under Refused on the Keyboard page, and the others still
-apply. A file that is not valid JSON applies nothing until you fix it.
+apply. An entry on keys another command already has where it would work appears
+there too: that command keeps the keys, and the refused one keeps its other
+shortcuts, or its default when it has none left. A file that is
+not valid JSON applies nothing until you fix it.
 
 ## What you cannot change
 
 - Ctrl+Q, which quits the desktop app when held.
 - The zoom keys of the desktop app: Ctrl+=, Ctrl+- and Ctrl+0. Its wheel is
   yours to set, above.
+
+The Keyboard page and the shortcuts file both refuse these keys.
 - A full-screen program in the terminal still receives its Ctrl-letter keys.
 
 ## Pointer behaviours worth knowing
@@ -106,14 +155,14 @@ apply. A file that is not valid JSON applies nothing until you fix it.
   a desktop, for mouse and pen only, and you can turn it off in Settings,
   Appearance. Phones keep their own scrollbars, and high contrast mode keeps
   the native ones.
-- A thread starts loading when you press its row, before you release the
+- A conversation starts loading when you press its row, before you release the
   button, so it opens faster, most of all on a remote machine. A drag or a
   press you cancel loads nothing. On a slow or data-saving connection, a tap
   waits for its release.
 
 ## Going further
 
-- [Conversations](conversations.md): threads, archiving and titles.
+- [Conversations](conversations.md): conversations, archiving and titles.
 - [Context](context.md): queued messages and stopping a turn.
 - [Terminal](terminal.md): the terminal under the chat.
 - [Panel](panel.md): the surfaces beside the chat.

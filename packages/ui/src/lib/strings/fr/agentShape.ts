@@ -17,7 +17,7 @@ export const fr: Translation = {
     truncated: 'Coupé ici ; le bloc fait {chars} caractères.',
     description: 'description {chars}',
     omitted: '{n} de plus, comptés dans le total',
-    estimate: 'environ {tokens} tokens',
+    estimate: 'environ {tokens} jetons',
     estimateHint: 'Caractères divisés par quatre : une estimation, pas le compte du fournisseur.',
     chars: '{n} car.',
     model: 'Modèle',

@@ -13,6 +13,7 @@ import { TriggerSecrets, WEBHOOK_TRIGGER_ID } from './trigger-secrets.ts';
 import { triggerConfig } from './trigger-validation.ts';
 import { WebhookReaders, webhookBody, webhookDigestMatches, webhookSignature, webhookTokenMatches } from './trigger-webhook.ts';
 import { integer, quoted, text } from './validation.ts';
+import { OWNER_REQUEST } from './runtime.ts';
 
 const WEBHOOK_SUMMARY_CHARS = 1200;
 const WEBHOOK_REPLAY_WINDOW_MS = 15 * 60_000;
@@ -298,7 +299,7 @@ export class AgentTriggers {
       ? { ...SAMPLE_EVENT.pr, events: trigger.source.events }
       : trigger.source.kind === 'file' ? { ...SAMPLE_EVENT.file, paths: [...SAMPLE_EVENT.file.paths] }
         : trigger.source.kind === 'mail' ? { kind: 'mail', mails: [this.#core.workforce.mail.sample()] } : SAMPLE_EVENT.webhook;
-    const result = this.#dispatch(trigger, { event: sample, requestId: 'trigger-test-' + requestId, test: true }, Date.now());
+    const result = this.#dispatch(trigger, { event: sample, requestId: `${OWNER_REQUEST}trigger-test-${requestId}`, test: true }, Date.now());
     this.#records.command('trigger-test', requestId, { triggerId }, () => result);
     return result;
   }

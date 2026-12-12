@@ -1,5 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { startViewport } from './viewport';
+import { PHONE_LAYOUT, startViewport } from './viewport';
 
 const root = document.documentElement;
 let stop: (() => void) | undefined;
@@ -194,4 +196,21 @@ test('late WebKit viewport metrics are picked up after a resize without a second
   expect(root.style.getPropertyValue('--app-top')).toBe('');
   expect(root.style.getPropertyValue('--app-height')).toBe('');
   expect(root.dataset.keyboard).toBeUndefined();
+});
+
+/** Every source the browser gets, tests aside. */
+function sources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return sources(path);
+    return /\.(svelte|css|ts)$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [path] : [];
+  });
+}
+
+test('a phone held sideways keeps the phone layout: no rule or check reads the width alone', () => {
+  const SRC = resolve('src');
+  const widthOnly = /@media \(max-width: 720px\)\s*\{|@media \(min-width: 721px\)\s*\{|['"`]\(max-width: 720px\)['"`]|innerWidth <= 720\b/;
+  const found = sources(SRC).filter((path) => !path.endsWith('viewport.ts') && widthOnly.test(readFileSync(path, 'utf8')));
+  expect(found.map((path) => path.slice(SRC.length + 1))).toEqual([]);
+  expect(PHONE_LAYOUT).toBe('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 });

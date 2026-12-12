@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ChevronDown, RefreshCw } from '@lucide/svelte';
+  import { ChevronDown, RefreshCw, ScanEye } from '@lucide/svelte';
   import type { GitChange, GitDiff, GitStatus, ThreadId } from '@boite/contracts';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
@@ -17,6 +17,7 @@
   import Menu from './Menu.svelte';
   import DiffOptions from './DiffOptions.svelte';
   import { shortPaths } from '../lib/short-paths';
+  import { addRequestFromPanel, mentionKey } from '../lib/composer-mention.svelte';
 
   /**
    * Every changed file as one document: a sticky header per file (its status,
@@ -30,6 +31,8 @@
 
   let status = $state<GitStatus | null>(null);
   let error = $state<string | null>(null);
+  /** Outside a Git repository the list is what the thread's agent changed, read from its own calls. */
+  let own = $state(false);
   let loading = $state(false);
 
   let threadId = $derived(store.openThread?.id ?? null);
@@ -73,17 +76,22 @@
     const clientGeneration = store.clientGeneration;
     loading = true;
     try {
+      // Outside a repository the answer is the agent's own list, marked `own`.
       const answer = await store.gitStatus(id);
       // The thread may have changed, or a newer read gone out, while the call
       // was out: an answer about another working tree must not land in this list.
       if (mine === latest && threadId === id && round === readRound && clientGeneration === store.clientGeneration) {
         status = answer.ok ? answer.value : null;
         error = answer.ok ? null : answer.error;
+        own = answer.ok && answer.value.own === true;
       }
     } finally {
       if (mine === latest) loading = false;
     }
   }
+
+  /** Review asks the agent through the box that writes to this conversation, so only while that box is on screen. */
+  let reviewable = $derived(threadId !== null && (status?.changes.length ?? 0) > 0 && mentionKey(store) === threadId);
 
   /** Under this width a header is a finger's target. */
   const NARROW_MAX = 600;
@@ -117,15 +125,25 @@
   /** A pick in the chip's menu: the tab remembers it, and the document scrolls to its header. */
   function pickPath(path: string): void {
     folded = { ...folded, [path]: false };
+    wanted[path] = true;
     jumped = path;
     panel.update(surface.id, { path });
     void tick().then(() => scrollTo(path));
   }
 
+  /**
+   * Past this many files each diff starts folded, its header alone drawn, the
+   * file asked for excepted: 125 diffs drawn at once made the list slow to scroll.
+   */
+  const FOLD_PAST = 30;
   /** A header folds its file away or opens it again; either way it becomes the file the tab remembers. */
   let folded = $state<Record<string, boolean>>({});
+  const isOpen = (path: string) => !(folded[path] ?? (entries.length > FOLD_PAST && path !== selected));
   function toggle(path: string): void {
-    folded = { ...folded, [path]: !folded[path] };
+    const opening = !isOpen(path);
+    folded = { ...folded, [path]: !opening };
+    // A folded file was never read: it is once opened.
+    if (opening) wanted[path] = true;
     jumped = path;
     if (path !== selected) panel.update(surface.id, { path });
     // A file folded from its stuck header keeps its header in view, not the middle of the next file.
@@ -136,12 +154,12 @@
   }
 
   /** A read diff, with the text pair it is drawn from: one object per answer, so its rows and counts are read once. */
-  type Read = { diff: GitDiff; source: DiffSource | null } | { error: string; source: null };
+  type Read = { diff: GitDiff & { partial?: boolean }; source: DiffSource | null } | { error: string; source: null };
   let diffs = $state.raw<Record<string, Read>>({});
   /** The files whose diff is wanted: seen near the screen. The file asked for always is. */
   let wanted = $state<Record<string, true>>({});
   /** The last read of each file: which round of triggers, with which origin. */
-  const reads = new Map<string, { round: string; from: string | null | undefined; seq: number }>();
+  const reads = new Map<string, { round: string; from: string | null | undefined; own: boolean; seq: number }>();
   let diffSeq = 0;
   /** The thread the diffs on screen belong to. */
   let diffThread: ThreadId | null = null;
@@ -178,6 +196,7 @@
       listed = id;
       status = null;
       error = null;
+      own = false;
     }
     if (id !== null && round !== null) void refresh(id, round);
   });
@@ -210,16 +229,18 @@
     const paths = new Set(Object.keys(wanted));
     if (selected !== null) paths.add(selected);
     const clientGeneration = store.clientGeneration;
+    const agent = own;
     for (const path of paths) {
       const from = originOf(path);
       // A status that lands re-runs this. The read of this round still holds when
       // it went out with the same origin, or with none (the core then asked git
       // itself): only an origin that moved, a rename staged meanwhile, is read again.
       const last = reads.get(path);
-      if (last && last.round === round && (last.from === from || last.from === undefined || from === undefined)) continue;
+      // A list that turned out to be the agent's own reads its diffs from the same source.
+      if (last && last.round === round && last.own === agent && (last.from === from || last.from === undefined || from === undefined)) continue;
       const mine = ++diffSeq;
-      reads.set(path, { round, from, seq: mine });
-      void store.gitDiff(id, path, undefined, from).then((answer) => {
+      reads.set(path, { round, from, own: agent, seq: mine });
+      void store.gitDiff(id, path, undefined, from, agent).then((answer) => {
         if (reads.get(path)?.seq !== mine || threadId !== id || round !== readRound || clientGeneration !== store.clientGeneration) return;
         if (!answer.ok) {
           diffs = { ...diffs, [path]: { error: answer.error, source: null } };
@@ -235,7 +256,7 @@
   /** Near the screen, a file's diff is read. Without an observer only the file asked for is. */
   function near(node: HTMLElement, path: string) {
     if (typeof IntersectionObserver === 'undefined') return {};
-    return onView(node, () => { if (!wanted[path]) wanted[path] = true; }, '600px');
+    return onView(node, () => { if (!wanted[path] && isOpen(path)) wanted[path] = true; }, '600px');
   }
 
   /** The document's scroll; the file asked for is brought to its top once, when it is asked for or first drawn. */
@@ -292,7 +313,18 @@
       <span class="total" data-testid="changes-count">{strings.changes.loading}</span>
     {/if}
     <span class="spacer"></span>
-    {#if status}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={{ name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
+    {#if status && changes.length > 0}<DiffOptions split={codeWidth >= SPLIT_MIN_WIDTH} branch={own ? undefined : { name: status.branch ?? strings.changes.noBranch, title: branchTitle, hint: tracking || undefined }} />{/if}
+    {#if reviewable}
+      <button
+        type="button"
+        class="ghost small review"
+        title={strings.changes.reviewTitle}
+        data-testid="changes-review"
+        onclick={() => { if (threadId !== null) addRequestFromPanel(store, threadId, strings.changes.reviewPrompt, panel); }}
+      >
+        <ScanEye size={13} strokeWidth={1.75} /><span class="ui-label">{strings.changes.review}</span>
+      </button>
+    {/if}
     <button
       type="button"
       class="icon-button refresh"
@@ -311,12 +343,15 @@
   <div class="detail" bind:this={body} bind:clientWidth={codeWidth} onwheel={release} ontouchstart={release} onpointerdown={release} onkeydown={release}>
     {#if error}
       <p class="empty" role="status" data-testid="changes-error">{error}</p>
-    {:else if status && status.changes.length === 0 && entries.length === 0}
-      <EmptyState compact testid="changes-empty" line={strings.changes.clean} />
+    {:else if status && own && entries.length > 0}
+      <p class="notice" data-testid="changes-own">{strings.changes.agentChanges}</p>
+    {/if}
+    {#if !error && status && status.changes.length === 0 && entries.length === 0}
+      <EmptyState compact testid="changes-empty" line={own ? strings.changes.agentClean : strings.changes.clean} />
     {/if}
     {#each entries as { path, change } (path)}
       {@const read = diffs[path]}
-      {@const open = !folded[path]}
+      {@const open = isOpen(path)}
       <section class="file" data-file={path} use:near={path}>
         <PanelListRow
           kind="change"
@@ -356,6 +391,9 @@
           {:else if read.diff.binary}
             <EmptyState compact testid="changes-binary" line={strings.changes.binary} />
           {:else}
+            {#if read.diff.partial}
+              <p class="notice" data-testid="changes-partial">{strings.changes.partial}</p>
+            {/if}
             {#if read.diff.truncated}
               <p class="notice" data-testid="changes-truncated">{strings.changes.truncated}</p>
             {/if}

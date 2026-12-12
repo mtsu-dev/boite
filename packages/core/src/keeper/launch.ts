@@ -1,10 +1,10 @@
 /*
  * Starts the keeper of a data directory so it outlives the core that starts it.
  *
- * Under a systemd user service whose main process is this core, the keeper
- * gets a transient unit of its own: the core unit's `KillMode` sends SIGKILL to
- * everything left in its cgroup when it stops, and a process that only left
- * the core's session would still be in it. The new unit carries the core
+ * Under a systemd user service, whether its main process is this core or the
+ * desktop shell that started it, the keeper gets a transient unit of its own:
+ * the unit's `KillMode` signals everything left in its cgroup when it stops,
+ * and a process that only left the core's session would still be in it. The new unit carries the core
  * unit's memory and CPU limits, so what the keeper starts runs under the same
  * caps it ran under in the core's unit. Anywhere else the keeper starts in a
  * session of its own and its output goes to `<dataDir>/logs/keeper.log`.
@@ -34,16 +34,24 @@ function keeperCommand(dataDir: string, socketPath: string): string[] {
   return [process.execPath, ...(bundle === null ? [] : [bundle]), '--keeper', ...tail];
 }
 
-/** The systemd user unit whose main process is this core, or null. */
-async function ownUserUnit(): Promise<string | null> {
-  if (process.platform !== 'linux' || !process.env['INVOCATION_ID']) return null;
-  let cgroup: string;
-  try { cgroup = readFileSync('/proc/self/cgroup', 'utf8'); } catch { return null; }
+/**
+ * The systemd user service whose cgroup holds this core, from
+ * `/proc/self/cgroup`, or null. Its main process may be the core (a server
+ * unit) or the desktop shell that started it (an app a desktop launches as a
+ * service): stopping either unit ends everything in that cgroup. A system
+ * service is left out, since `systemd-run --user` may have no manager there.
+ */
+export function userServiceOf(cgroup: string): string | null {
   const path = /^0::(\/.*)$/m.exec(cgroup)?.[1] ?? '';
+  if (!/\/user@\d+\.service\//.test(path)) return null;
   const unit = path.split('/').pop() ?? '';
-  if (!/^[A-Za-z0-9_.@-]+\.service$/.test(unit)) return null;
-  const pid = await systemctl(['show', unit, '--property=MainPID', '--value']);
-  return pid !== null && Number(pid) === process.pid ? unit : null;
+  return /^[A-Za-z0-9_.@-]+\.service$/.test(unit) && !/^user@\d+\.service$/.test(unit) ? unit : null;
+}
+
+/** The systemd user service this core runs in, whichever process is its main one, or null. */
+function ownUserUnit(): string | null {
+  if (process.platform !== 'linux') return null;
+  try { return userServiceOf(readFileSync('/proc/self/cgroup', 'utf8')); } catch { return null; }
 }
 
 async function systemctl(args: string[]): Promise<string | null> {
@@ -70,7 +78,7 @@ function keeperUnitName(socketPath: string): string {
 
 export async function launchKeeper(dataDir: string, socketPath: string): Promise<void> {
   const command = keeperCommand(dataDir, socketPath);
-  const unit = await ownUserUnit();
+  const unit = ownUserUnit();
   if (unit !== null) {
     const limits = unitLimits(await systemctl(['show', unit, '--property=MemoryHigh', '--property=MemoryMax', '--property=CPUWeight']) ?? '');
     const child = Bun.spawn({

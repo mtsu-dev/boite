@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, vi } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '../test/fake-client';
 import { machineKey } from '../test/machine-key';
-import { INITIAL_PAGE_BYTES, PROTOCOL_VERSION, resumeAnchor, RpcErrorCode, TRACE_LIMIT, type ProcessRecord, type RpcMethodName, type RpcParams, type Thread, type ThreadStatus, type ThreadSummary } from '@boite/contracts';
+import { INITIAL_PAGE_BYTES, MAX_THREAD_TERMINALS, PROTOCOL_VERSION, resumeAnchor, RpcErrorCode, TRACE_LIMIT, type ProcessRecord, type RpcMethodName, type RpcParams, type Thread, type ThreadStatus, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, droppedFailure, type SocketLike } from './client';
 import { FakeClient } from './fake-client';
 import { setNotificationSender, type Toast } from './notify';
@@ -17,6 +17,7 @@ import { browserBridge } from './browser-bridge';
 import { rightPanel } from './right-panel.svelte';
 import { readStoredEndpoint, storeEndpoint } from './endpoint';
 import { pendingSwitch } from './switch-notice';
+import type { TerminalSession } from './terminal-session.svelte';
 
 test('opening the drawer starts its shell before a view mounts and shares an in-flight start', async ({ store, client }) => {
   await store.open(store.threads[0]!.id);
@@ -44,6 +45,25 @@ test('opening the drawer starts its shell before a view mounts and shares an in-
     await store.closeTerminal(`terminal:${threadId}`);
     expect(store.terminalShown(threadId)).toBe(false);
   } finally { release(); spy.mockRestore(); }
+});
+
+test('showing the drawer again keeps a running shell at the size its screen told it', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const spy = vi.spyOn(client, 'call');
+  const opens = () => spy.mock.calls.filter(([method]) => method === 'terminals.open').map(([, params]) => params as RpcParams<'terminals.open'>);
+  try {
+    store.toggleTerminal();
+    await vi.waitFor(() => expect(opens()).toHaveLength(1));
+    // The screen measured its pane and told the shell 132 by 40.
+    class Screen { size = { cols: 132, rows: 40 }; dispose(): void {} focus(): void {} }
+    store.terminalSession(`terminal:${threadId}`, () => Promise.resolve(null), Screen as unknown as typeof TerminalSession);
+    store.toggleTerminal();
+    store.toggleTerminal();
+    await vi.waitFor(() => expect(opens()).toHaveLength(2));
+    // A shell left at 80 columns wraps its line where the screen does not: the prompt is drawn over.
+    expect(opens()[1]).toMatchObject({ cols: 132, rows: 40 });
+  } finally { spy.mockRestore(); }
 });
 
 test('an older core keeps output arriving before the lazy terminal view attaches', async ({ store, client }) => {
@@ -177,7 +197,7 @@ test('Ctrl+N and Ctrl+D reach the shell when they open nothing there', async ({ 
     expect(store.terminalCommand(first, 'terminal-split-vertical')).toBe(false);
     expect(store.terminalLayout(threadId)!.tabs).toHaveLength(1);
   } finally { spy.mockRestore(); }
-  // A tab of four takes no fifth: Ctrl+D is the shell's end of input again.
+  // A tab of four takes no fifth: the key stays the drawer's, never the shell's end of input, and the toast says why.
   const multi = new Store();
   try {
     multi.attach(client);
@@ -187,9 +207,58 @@ test('Ctrl+N and Ctrl+D reach the shell when they open nothing there', async ({ 
     await vi.waitFor(() => expect(multi.terminalLayout(threadId)).not.toBeNull());
     for (let i = 0; i < 3; i++) expect(multi.terminalCommand(first, 'terminal-split')).toBe(true);
     await vi.waitFor(() => expect(multi.terminalLayout(threadId)!.tabs[0]!.panes).toHaveLength(4));
-    expect(multi.terminalCommand(first, 'terminal-split')).toBe(false);
+    expect(multi.error).toBeNull();
+    expect(multi.terminalCommand(first, 'terminal-split')).toBe(true);
+    expect(multi.error).toBe('A tab holds 4 shells at most. Open a new terminal instead.');
+    expect(multi.terminalLimit(threadId, true)).toBe(multi.error);
+    expect(multi.terminalLimit(threadId, false)).toBeNull();
+    expect(multi.terminalLayout(threadId)!.tabs[0]!.panes).toHaveLength(4);
     expect(multi.terminalCommand(first, 'terminal-new')).toBe(true);
   } finally { multi.detach(); }
+});
+
+test('the next and previous tab keys go round the terminal tabs', async ({ store }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const first = `terminal:${threadId}`;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  expect(store.terminalCommand(first, 'terminal-next-tab')).toBe(false);
+  expect(store.newTerminal(threadId)).toBe(true);
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)!.tabs).toHaveLength(2));
+  const second = store.terminalLayout(threadId)!.active;
+  expect(second).not.toBe(first);
+  expect(store.terminalCommand(second, 'terminal-next-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(first);
+  expect(store.terminalCommand(first, 'terminal-previous-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(second);
+  expect(store.terminalCommand(second, 'terminal-previous-tab')).toBe(true);
+  expect(store.terminalLayout(threadId)!.active).toBe(first);
+});
+
+test('at 16 shells Ctrl+N and Ctrl+D open nothing, end no shell and say the limit', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  const first = `terminal:${threadId}`;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  for (let i = 1; i < MAX_THREAD_TERMINALS; i++) expect(store.newTerminal(threadId)).toBe(true);
+  await vi.waitFor(async () => expect(await client.call('terminals.list', { threadId })).toHaveLength(MAX_THREAD_TERMINALS));
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)!.tabs).toHaveLength(MAX_THREAD_TERMINALS));
+  const active = store.terminalLayout(threadId)!.active;
+  const keys = vi.spyOn(store, 'writeTerminal');
+  for (const command of ['terminal-split', 'terminal-split-vertical', 'terminal-new'] as const) {
+    store.error = null;
+    expect(store.terminalCommand(active, command)).toBe(true);
+    expect(store.error).toBe('This conversation already runs 16 shells. Close one to open another.');
+  }
+  expect(keys).not.toHaveBeenCalled();
+  keys.mockRestore();
+  expect(store.terminalLimit(threadId, false)).toBe(store.error);
+  expect(await client.call('terminals.list', { threadId })).toHaveLength(MAX_THREAD_TERMINALS);
+  expect(store.terminalLayout(threadId)!.tabs).toHaveLength(MAX_THREAD_TERMINALS);
+  expect(store.terminalShown(threadId)).toBe(true);
+  expect(first).toBe(store.terminalLayout(threadId)!.tabs[0]!.panes[0]);
 });
 
 test('a drawer hidden before its shells are listed stays shut after a reload', async ({ store, client }) => {
@@ -224,6 +293,29 @@ test('a drawer hidden before its shells are listed stays shut after a reload', a
     next.restoreTerminal(threadId);
     expect(next.terminalShown(threadId)).toBe(false);
   } finally { next.detach(); }
+});
+
+test('an archived thread whose drawer was open opens no shell and raises no error when read again', async ({ store, client }) => {
+  await store.open(store.threads[0]!.id);
+  const threadId = store.openThread!.id;
+  store.toggleTerminal();
+  await vi.waitFor(() => expect(store.terminalLayout(threadId)).not.toBeNull());
+  // A finished workflow step is put away by the core while this page is gone, its drawer left open.
+  store.detach();
+  await client.call('threads.archive', { threadId, archived: true });
+  const next = new Store();
+  const spy = vi.spyOn(client, 'call');
+  try {
+    next.attach(client);
+    await next.connect();
+    await next.open(threadId);
+    expect(next.openThread?.archived).toBe(true);
+    next.restoreTerminal(threadId);
+    await Promise.resolve();
+    expect(next.terminalShown(threadId)).toBe(false);
+    expect(spy.mock.calls.some(([method]) => method === 'terminals.open' || method === 'terminals.list')).toBe(false);
+    expect(next.error).toBeNull();
+  } finally { spy.mockRestore(); next.detach(); }
 });
 
 test('back on line, the drawer drops a shell that ended in the gap and shows one started elsewhere', async ({ store, client }) => {
@@ -1150,6 +1242,30 @@ test('uninstalled setup starts without account-dependent demo state', async ({ c
   expect(store.projects).toEqual([]);
   expect(store.draft).toEqual({ projectId: null, worktree: false, id: expect.any(String), createdAt: expect.any(Number) });
   expect((await client.call('sessions.list', {})).length).toBeGreaterThan(0);
+});
+
+test('a fresh install opens on an agent that needs no sign-in, not on the test agent, and its turn runs', async ({ createStore }) => {
+  // A fresh install remembers no agent from an earlier send.
+  const saved = Object.entries(localStorage);
+  localStorage.clear();
+  onTestFinished(() => { localStorage.clear(); for (const [key, value] of saved) localStorage.setItem(key, value); });
+  const { client, store } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });
+  store.attach(client);
+  await store.connect();
+  await store.openWhereLeft();
+  // OpenCode 2 is there and nobody signed in: its account is not signed out, so nothing waits on a sign-in.
+  expect(store.accounts.find((account) => account.providerId === 'opencode-v2')?.status).toBe('unknown');
+  expect(store.defaultChoice()).toMatchObject({ providerId: 'opencode-v2', accountId: 'a-opencode-v2' });
+  expect(store.useProvider('opencode-v2')).toBe(true);
+  // The first message goes out on it, with no sign-in in between.
+  const spy = vi.spyOn(client, 'call');
+  await store.submit('Hello', store.defaultChoice()!);
+  expect(spy.mock.calls.find(([method]) => method === 'threads.create')?.[1]).toMatchObject({ providerId: 'opencode-v2', accountId: 'a-opencode-v2' });
+  const start = spy.mock.calls.findIndex(([method]) => method === 'turns.start');
+  expect(start).toBeGreaterThan(-1);
+  await expect(spy.mock.results[start]!.value).resolves.toBeDefined();
+  expect(store.openThread?.providerId).toBe('opencode-v2');
+  expect(store.openThread?.status).not.toBe('error');
 });
 
 test('a drafts folder asked of a machine left since fails there, not on the new one', async ({ store, client }) => {

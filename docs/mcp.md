@@ -6,20 +6,40 @@ Only the owner opens this page; a paired device does not have it.
 
 ## Add a server
 
-1. Choose **Add** next to a server in **Server catalog**.
-2. Enter any directory or credentials the form requests. For HTTP servers,
-   paste the token directly when adding or editing: the Settings form adds the
-   expected authorization scheme (`Bearer `) when none is present, and keeps
-   any scheme you include explicitly. Gmail, Linear, Notion, Sentry, Stripe
-   and Supabase ask for no token: you connect them after saving (see
+1. Choose **Add** next to a server in **Server catalog**. A server that runs
+   on your machine says what it needs there: Node.js (`npx`) or uv (`uvx`).
+2. Enter any directory or credentials the form requests. A root directory
+   must be a folder that exists on the machine, or the form says so; in the
+   desktop app on that machine, **Browse** picks it in the folder dialog. For HTTP
+   servers, paste the token directly when adding or editing: the Settings form
+   adds the expected authorization scheme (`Bearer `) when none is present, and
+   keeps any scheme you include explicitly. Gmail, Linear, Notion, Sentry,
+   Stripe and Supabase ask for no token: you connect them after saving (see
    [Connect a server that signs in](#connect-a-server-that-signs-in)). Use
    **Documentation** for the server's setup instructions.
-3. Choose **All projects** or **Selected projects**, then **Save**.
-4. Click **Test** on the installed server. Expand the tool count to see the
-   available tools, or use the error to diagnose the connection.
+3. Choose **All projects** or **Selected projects**, then **Save**. A new
+   server whose command is not installed on the machine is saved switched off.
+   As long as the command is missing, its row says which one, switched on or
+   off, and for `npx` or `uvx` what installs it (Node.js or uv) with a link to
+   the server's documentation: install it, then switch the server on. An
+   address typed as the command is not a program: the row asks you to choose
+   **HTTP** as the transport.
+4. A new server is tested as soon as it is saved; click **Test** to test it
+   again. Expand the tool count to see the available tools, or use the error
+   to diagnose the connection: it says when the server's command is not
+   installed on that machine, when the command stopped before it answered (it
+   may not be an MCP server, or need other arguments), when the server did
+   not answer in time, when nothing answers at an HTTP server's address or
+   its host name is unknown, when it answered with an HTTP error (often an
+   address that is not its MCP endpoint), or when a server that signs in is
+   not connected yet (select **Connect** or **Reconnect** on its row first). A test waits at
+   most about 12 seconds; **Cancel** stops waiting sooner. The server's switch
+   and **Edit** stay usable meanwhile.
 
 Choose **Add custom server** to supply your own command and arguments
 (`stdio`) or an HTTP endpoint (`HTTP`). Enter one command argument per line.
+Escape closes the form, as **Cancel** does. Each installed row shows the
+command or address its server runs with.
 Turn on **Secret** for each credential. Do not place tokens in the server URL
 or command arguments: only **Secret** environment variables and headers are
 kept out of server definitions and masked. Boite keeps saved credentials out of
@@ -84,7 +104,7 @@ Click **Test** on a server nobody has tested yet to see its tools.
 
 Use the switch to give a server to that mochi or keep it away. The choice
 applies to the mochi and its subagents from its next message, and leaves your
-other threads as they are. A mochi you have not set keeps the servers set to
+other conversations as they are. A mochi you have not set keeps the servers set to
 **All projects**. A server turned off on this page stays off for every mochi.
 **All connectors** opens this page. The choices stay on the machine: a mochi
 moved to another machine gets that machine's servers. A server that signs in

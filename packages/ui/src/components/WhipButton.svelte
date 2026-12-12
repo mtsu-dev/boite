@@ -4,7 +4,7 @@
   import { strings } from '../lib/strings';
 
   /** `name`: the rail's name card, drawn beside the button in place of the native tooltip, as every rail button's. */
-  let { mobile = false, name }: { mobile?: boolean; name?: Snippet<[string, string | null]> } = $props();
+  let { name }: { name?: Snippet<[string, string | null]> } = $props();
 
   // The whip is all motion: under reduced motion the control stays visible,
   // greyed, and its tooltip says where the system turns animations back on.
@@ -33,7 +33,7 @@
 </script>
 
 <button type="button" class="ghost icon whip" class:active={whip.held}
-  data-testid={mobile ? 'whip-button-mobile' : 'whip-button'}
+  data-testid="whip-button"
   title={name ? undefined : label}
   aria-label={label}
   aria-pressed={whip.held} aria-disabled={off && !whip.held} onclick={toggle}>
@@ -45,12 +45,10 @@
 {@render name?.(label, null)}
 
 <style>
-  .whip { position: relative; z-index: calc(var(--z-whip) + 1); flex: none; color: var(--color-muted-foreground); }
-  .whip.active { color: var(--color-foreground); background: var(--color-surface-2); }
+  .whip { flex: none; color: var(--color-muted-foreground); }
+  /* Over the rope's canvas only while it is out, so it drops it again; at rest it sits under any dialog, the tour's too. */
+  .whip.active { position: relative; z-index: calc(var(--z-whip) + 1); color: var(--color-foreground); background: var(--color-surface-2); }
   /* Disabled by the system, not the app: still hoverable, so its tooltip says why. */
   .whip[aria-disabled='true'] { opacity: 0.45; cursor: default; }
   .whip[aria-disabled='true']:is(:hover, :active) { background: transparent; color: var(--color-muted-foreground); transform: none; }
-  @media (max-width: 720px) {
-    .whip { width: var(--touch-target); height: var(--touch-target); }
-  }
 </style>

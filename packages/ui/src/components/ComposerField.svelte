@@ -89,9 +89,10 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="input-wrap" onpointerdown={reach}>
+<!-- dir="auto": a message in a right-to-left language starts at the right, as its bubble will; the paint follows the box. -->
 {#if highlighted}
   <div class="input-highlight" aria-hidden={references.length || attachments.length ? undefined : true} data-testid="composer-highlight" style:right={`${gutter}px`}>
-    <div class="input-paint input-mirror" style:transform={`translateY(${-scroll}px)`}><PreviewReferences {text} {references} {store} threadId={key} editing {keywords} command={command || undefined} {onreference}>{#snippet paint(parts)}<ComposerImageReferences segments={parts} {attachments} onopen={onopenimage} onhover={onhoverimage} />{/snippet}</PreviewReferences>{'\n'}</div>
+    <div class="input-paint input-mirror" dir="auto" style:transform={`translateY(${-scroll}px)`}><PreviewReferences {text} {references} {store} threadId={key} editing {keywords} command={command || undefined} {onreference}>{#snippet paint(parts)}<ComposerImageReferences segments={parts} {attachments} onopen={onopenimage} onhover={onhoverimage} />{/snippet}</PreviewReferences>{'\n'}</div>
   </div>
 {/if}
 {#if ghost}
@@ -114,6 +115,7 @@
   {onfocus}
   {onblur}
   rows="1"
+  dir="auto"
   {disabled}
   placeholder={ghost ? '' : placeholder}
   aria-label={placeholder}
@@ -175,7 +177,10 @@
     /* A textarea's own text-rendering: auto drops kerning on Android, and the caret drifted from the painted letters. */
     text-rendering: optimizeLegibility; font-kerning: normal; font-variant-ligatures: normal; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; width: 100%;
     min-height: calc(var(--composer-input-height, 44px) - var(--composer-input-gap, 6px));
-    max-height: 200px;
+    /* A short window keeps a long draft to under a third of it: at 560 px the field alone took 200. */
+    max-height: min(200px, 30dvh);
+    /* In whole lines: scrolled to the caret at the end, the top line shows whole, never cut through its letters. */
+    max-height: round(down, min(200px, 30dvh), 1lh);
     padding: var(--composer-input-padding, 12px 14px 0);
     border: none;
     background: transparent;
@@ -187,14 +192,14 @@
   /* The hint is one line at any width: a box sized to its content would grow a second line for it. */
   textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .input-paint { max-height: none; }
-  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, calc(8lh + 16px)); } }
+  @supports (field-sizing: content) { textarea { field-sizing: content; max-height: min(200px, 30dvh, calc(8lh + 16px)); max-height: round(down, min(200px, 30dvh, calc(8lh + 16px)), 1lh); } }
 
   textarea:focus {
     outline: none;
     border: none;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     textarea, .input-mirror { font-size: var(--text-md); }
     textarea, .input-paint { min-height: max(var(--icon-button-target), calc(var(--composer-input-height, 44px) - var(--composer-input-gap, 6px))); }
     /* The gap under the field stays outside it, so a scrolled line stops short of the bar, but it is the wrap's

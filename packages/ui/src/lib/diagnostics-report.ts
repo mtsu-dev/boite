@@ -248,6 +248,8 @@ function watchPage(timers: Timers): () => void {
   const onError = (event: ErrorEvent) => {
     // A resource that failed to load has no message and is not a script error.
     if (!event.message && !event.error) return;
+    // The browser's notice that observer callbacks moved to the next frame, as a resize does: nothing failed.
+    if (!event.error && event.message.startsWith('ResizeObserver loop')) return;
     const where = event.filename ? `${cleanStack(event.filename) ?? ''}:${event.lineno}:${event.colno}` : undefined;
     const reporter = firstReporter();
     if (!reporter) return;

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { PROJECT_NAME_MAX, TECH_ICON_IDS, deviceBound, type Project, type ProjectIcon, type ProjectId, type TechIconId } from '@boite/contracts';
+import { PROJECT_NAME_MAX, TECH_ICON_IDS, deviceBound, type Project, type ProjectBrowseRefusedData, type ProjectIcon, type ProjectId, type TechIconId } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { newId } from './ids.ts';
 import { folderGone, notFound, refused } from './errors.ts';
@@ -369,13 +369,18 @@ export class ProjectStore {
 
   add(path: string, name?: string): Project {
     const full = resolve(path);
-    let isDirectory = false;
+    // Why, as `projects.browse` says it: the Add a project form reads it in the user's language.
+    let reason: ProjectBrowseRefusedData['reason'] | null = null;
     try {
-      isDirectory = statSync(full).isDirectory();
-    } catch {
-      isDirectory = false;
+      if (!statSync(full).isDirectory()) reason = 'not-a-folder';
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      reason = code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'unreadable';
     }
-    if (!isDirectory) throw refused('a project path must be an existing directory', { path: full });
+    if (reason !== null) {
+      const data: ProjectBrowseRefusedData = { field: 'path', path: full, reason, expected: 'a readable folder' };
+      throw refused('a project path must be an existing directory', data);
+    }
 
     // Windows paths ignore case, so `d:\dev\app` is the project `D:\Dev\App`
     // already registered. The git flag is keyed by the stored spelling, the
@@ -388,8 +393,9 @@ export class ProjectStore {
     if (pending !== undefined && this.#removing.has(pending.id)) throw refused('this project is being removed', { projectId: pending.id });
     // The folder just answered, so this check does too; the answer is exact from the start.
     this.git.set(existing?.path ?? removed?.path ?? full, { value: existsSync(join(full, '.git')), missing: false, inflight: false });
-    // No second check of a folder that was just checked.
-    if (existing !== undefined) return this.#described(existing, false);
+    // No second check of a folder that was just checked. An archived project comes back to the list, as a new thread
+    // in it would bring it: the person asked for that folder again.
+    if (existing !== undefined) return existing.archived === true ? this.archive(existing.id, false) : this.#described(existing, false);
     if (removed !== undefined) return this.#restoreRemoved(removed, name);
 
     const project: Project = {
@@ -513,6 +519,9 @@ export class ProjectStore {
 
   async remove(projectId: ProjectId): Promise<void> {
     const project = this.require(projectId);
+    if (this.isDrafts(project)) {
+      throw refused('the drafts project cannot be removed: a thread with no folder lands in it', { field: 'projectId', projectId, expected: 'a project other than the drafts' });
+    }
     this.#removing.add(projectId);
     try {
       const threads = this.#core.journal.listThreads(projectId);
@@ -640,7 +649,8 @@ export function folderToAdd(value: unknown, method = 'projects.add'): { path: st
   const path = typeof raw.path === 'string' ? raw.path.trim() : '';
   const where = 'an absolute path to an existing directory on this machine';
   if (!path || path.length > 4096 || !isAbsolute(path)) {
-    throw refused(`${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, { field: 'path', expected: where });
+    const relative = path && path.length <= 4096 ? { path, reason: 'relative' } satisfies Partial<ProjectBrowseRefusedData> : {};
+    throw refused(`${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, { field: 'path', expected: where, ...relative });
   }
   if (raw.name === undefined) return { path };
   const name = typeof raw.name === 'string' ? raw.name.trim() : null;
@@ -653,8 +663,10 @@ export function folderToAdd(value: unknown, method = 'projects.add'): { path: st
 
 export function registerProjectMethods(core: Core): void {
   core.router.register('projects.browse', async ({ path }) => {
-    if (path !== undefined && (typeof path !== 'string' || !isAbsolute(path)))
-      throw refused('projects.browse.path must be an absolute directory path');
+    if (path !== undefined && (typeof path !== 'string' || !isAbsolute(path))) {
+      const data: Partial<ProjectBrowseRefusedData> = typeof path === 'string' ? { field: 'path', path, reason: 'relative', expected: 'an absolute path' } : { field: 'path', expected: 'an absolute path' };
+      throw refused('projects.browse.path must be an absolute directory path', data);
+    }
     const full = resolve(path ?? homedir());
     try {
       const entries = await readdir(full, { withFileTypes: true });
@@ -667,7 +679,10 @@ export function registerProjectMethods(core: Core): void {
           .sort((a, b) => Number(a.name.startsWith('.')) - Number(b.name.startsWith('.')) || a.name.localeCompare(b.name)),
       };
     } catch (error) {
-      throw refused(`projects.browse.path: cannot read directory "${full}": ${error instanceof Error ? error.message : String(error)}`);
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const reason: ProjectBrowseRefusedData['reason'] = code === 'ENOENT' ? 'missing' : code === 'ENOTDIR' ? 'not-a-folder' : 'unreadable';
+      const data: ProjectBrowseRefusedData = { field: 'path', path: full, reason, expected: 'a readable folder' };
+      throw refused(`projects.browse.path: cannot read directory "${full}": ${error instanceof Error ? error.message : String(error)}`, data);
     }
   });
   core.router.register('projects.list', () => core.projects.listFresh());

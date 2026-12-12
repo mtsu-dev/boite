@@ -1,5 +1,6 @@
-import { RpcErrorCode, isThreadTerminal, threadTerminalId, type KeybindingCommand, type ProjectId, type RpcEvents, type TerminalState, type ThreadId, type ThreadSummary, type ThreadTerminal } from '@boite/contracts';
+import { MAX_THREAD_TERMINALS, RpcErrorCode, isThreadTerminal, threadTerminalId, type KeybindingCommand, type ProjectId, type RpcEvents, type TerminalState, type ThreadId, type ThreadSummary, type ThreadTerminal } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { fill, strings } from '../strings';
 // A type only: xterm's screen class rides in the terminal view's chunk, which hands it over.
 import type { TerminalAttachment, TerminalSession, TerminalStart } from '../terminal-session.svelte';
 import {
@@ -20,6 +21,12 @@ function readDrawerTab(): DrawerTab {
 }
 
 interface StoredLayout { layout: TerminalLayout; open: boolean }
+
+function limitText(limit: 'thread' | 'tab'): string {
+  return limit === 'thread'
+    ? fill(strings.terminal.threadFull, { max: String(MAX_THREAD_TERMINALS) })
+    : fill(strings.terminal.tabFull, { max: String(MAX_PANES) });
+}
 
 /** The thread drawers and sign-in shells: which are shown, how they are laid out, and the calls that drive them. */
 export class Terminals {
@@ -210,9 +217,14 @@ export class Terminals {
     try { localStorage.setItem(DRAWER_TAB_KEY, tab); } catch { /* private mode keeps it for this session */ }
   }
 
-  /** The drawer of a thread whose drawer was open when the page last showed it, unless the board holds the drawer. */
+  /**
+   * The drawer of a thread whose drawer was open when the page last showed it, unless the board holds the drawer.
+   * An archived thread runs no shell (the core refuses one): reading it, a finished workflow step say, opens none.
+   */
   restoreTerminal(threadId: ThreadId): void {
-    if (!this.ctx.store.owner || this.boardShown || this.terminalShown(threadId) || this.readStored(threadId)?.open !== true) return;
+    const s = this.ctx.store;
+    if (!s.owner || this.boardShown || this.terminalShown(threadId) || this.readStored(threadId)?.open !== true) return;
+    if ((s.openThread?.id === threadId ? s.openThread : s.threads.find((t) => t.id === threadId))?.archived) return;
     this.showTerminal(threadId);
   }
 
@@ -245,7 +257,10 @@ export class Terminals {
       done();
     }
     const active = this.layouts[threadId]!.active;
-    const state = await this.openTerminal(threadId, 80, 24, terminalIdOf(threadId, active));
+    // A shell this window already draws keeps its screen's size: opened at 80
+    // columns again, it wraps lines where the screen does not and paints over its prompt.
+    const size = this.sessions.get(active)?.size ?? { cols: 80, rows: 24 };
+    const state = await this.openTerminal(threadId, size.cols, size.rows, terminalIdOf(threadId, active));
     if (state === null && this.ctx.client === client && this.layouts[threadId]?.active === active && panesOf(this.layouts[threadId]!).length === 1) this.hideTerminal(threadId);
   }
 
@@ -389,6 +404,16 @@ export class Terminals {
     this.setLayout(threadId, { ...layout, active: pane });
   }
 
+  /** The next tab's (`step` 1) or the previous one's shell takes the keyboard, round the strip. False with one tab. */
+  private cycleTab(threadId: ThreadId, step: 1 | -1): boolean {
+    const layout = this.layouts[threadId];
+    if (layout === undefined || layout.tabs.length < 2) return false;
+    const at = layout.tabs.indexOf(activeTab(layout));
+    const tab = layout.tabs[(at + step + layout.tabs.length) % layout.tabs.length]!;
+    this.focusTerminal(threadId, tab.panes[0]!);
+    return true;
+  }
+
   resizeTerminalPanes(threadId: ThreadId, tabId: string, index: number, share: number): void {
     const layout = this.layouts[threadId];
     if (layout !== undefined) this.setLayout(threadId, resizePanes(layout, tabId, index, share));
@@ -427,22 +452,52 @@ export class Terminals {
   }
 
   /**
+   * Why no shell can be added to the thread, or to its active tab with
+   * `split`, as a sentence; null while one can.
+   */
+  terminalLimit(threadId: ThreadId, split: boolean): string | null {
+    const limit = this.limitOf(threadId, split);
+    return limit === null ? null : limitText(limit);
+  }
+
+  private limitOf(threadId: ThreadId, split: boolean): 'thread' | 'tab' | null {
+    const layout = this.layouts[threadId];
+    if (layout === undefined) return null;
+    if (nextPane(threadId, layout) === null) return 'thread';
+    return split && activeTab(layout).panes.length >= MAX_PANES ? 'tab' : null;
+  }
+
+  /**
+   * A new tab or split refused at a limit, on a core that runs several shells:
+   * the key stays the drawer's, so Ctrl+D never ends the shell, and the toast
+   * says which limit. False on a core with one shell per thread.
+   */
+  private refuseShell(threadId: ThreadId, split: boolean): boolean {
+    if (!this.terminalsMultiple()) return false;
+    const limit = this.limitOf(threadId, split);
+    if (limit !== null) this.ctx.store.deviceNotice(() => limitText(limit), 'minor');
+    return true;
+  }
+
+  /**
    * A terminal command pressed in the screen of shell `id`. False when it does
-   * nothing there: a sign-in screen, a core with one shell per thread, a full
-   * tab or thread. The key is then the shell's, Ctrl+D its end of input.
+   * nothing there: a sign-in screen, or a core with one shell per thread. The
+   * key is then the shell's, Ctrl+D its end of input.
    */
   terminalCommand(id: string, command: KeybindingCommand): boolean {
     const threadId = this.threadOf(id);
     if (threadId === undefined) return false;
     switch (command) {
-      case 'terminal-new': return this.newTerminal(threadId);
-      case 'terminal-split': return this.splitTerminal(threadId, 'row');
-      case 'terminal-split-vertical': return this.splitTerminal(threadId, 'column');
+      case 'terminal-new': return this.newTerminal(threadId) || this.refuseShell(threadId, false);
+      case 'terminal-split': return this.splitTerminal(threadId, 'row') || this.refuseShell(threadId, true);
+      case 'terminal-split-vertical': return this.splitTerminal(threadId, 'column') || this.refuseShell(threadId, true);
       case 'terminal-close': void this.closeTerminal(id); return true;
       case 'terminal-find': return this.withSession(id, (session) => { session.openSearch(); return true; });
       case 'terminal-history': return this.withSession(id, (session) => { session.openHistory(); return true; });
       case 'terminal-previous-command': return this.withSession(id, (session) => session.jump(-1));
       case 'terminal-next-command': return this.withSession(id, (session) => session.jump(1));
+      case 'terminal-next-tab': return this.cycleTab(threadId, 1);
+      case 'terminal-previous-tab': return this.cycleTab(threadId, -1);
       default: return false;
     }
   }

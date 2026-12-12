@@ -10,6 +10,8 @@ interface UndoOffer {
   id: number;
   message: string;
   run: () => Promise<unknown>;
+  /** The button's word when "Undo" would repeat the message, as after `/undo`. */
+  label?: string;
   session?: { store: object; startedAt: number };
 }
 
@@ -18,10 +20,10 @@ class UndoStore {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #next = 0;
 
-  offer(message: string, run: () => Promise<unknown>, options: { session?: UndoOffer['session'] } = {}): void {
+  offer(message: string, run: () => Promise<unknown>, options: { session?: UndoOffer['session']; label?: string } = {}): void {
     clearTimeout(this.#timer);
     const id = ++this.#next;
-    this.current = { id, message, run, session: options.session };
+    this.current = { id, message, run, session: options.session, label: options.label };
     this.#timer = setTimeout(() => { if (this.current?.id === id) this.current = null; }, UNDO_MS);
   }
 

@@ -19,8 +19,13 @@ image of your own. No sign-in is built in.
    docker compose exec boite-server boite-server pair --owner
    ```
 
-3. Paste the printed link in your desktop app, Settings, Machines and
-   updates, Add machine. It works once: keep it out of logs.
+3. Open the printed link in a browser that reaches the server: that browser
+   then drives it as its owner. It works once: keep it out of logs. To drive
+   the server from your desktop app instead, add it to your
+   [group](machines.md): in the app, open Settings, Machines and updates,
+   press Add a device and Copy link, then run
+   `docker compose exec -i boite-server boite-server group join`, paste the
+   link and end the input (Ctrl+D).
 4. Sign the agents in from Settings, Providers, or in the container, such as
    `docker compose exec boite-server codex login --device-auth`.
 
@@ -91,8 +96,8 @@ lives in `~/.local/share/boite2`, or `$XDG_DATA_HOME/boite2` when
 `XDG_DATA_HOME` is set; `--data-dir` or `BOITE_DATA_DIR` picks another folder. On the server, run these with the path of
 the install folder, here `~/.local/lib/boite/`:
 
-- `~/.local/lib/boite/boite-core pair --owner` prints a link for a desktop
-  app's Add machine.
+- `~/.local/lib/boite/boite-core pair --owner` prints a one-time link that
+  makes the browser opening it an owner of this server.
 - `~/.local/lib/boite/boite-core group join` joins your [group](machines.md)
   instead, so every desktop of the group drives it. It reads the invitation
   on standard input: paste it, then end the input.
@@ -130,7 +135,8 @@ The Boite Server app runs Boite and its agents on the phone itself, in
 2. Allow it to run commands in Termux, then run the install command it shows.
 3. Under Agents, press Sign in for Claude Code or Codex.
 4. Run `boite-server pair` for a phone or browser link, or with `--owner` for
-   a desktop app. The app also shows the link as a QR code.
+   a browser that drives it as its owner. The app also shows the link as a QR
+   code.
 
 `boite-server config host lan|tailscale|local` sets where it listens, and
 `boite-server config name <text>` the name others see, from the next start.

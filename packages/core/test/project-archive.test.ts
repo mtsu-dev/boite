@@ -91,6 +91,8 @@ test('a thread started in an archived project brings the project back', async ()
 test('the drafts project and an unknown one are refused by name', async () => {
   const drafts = await client.call('projects.drafts', {});
   expect(await thrown(client.call('projects.archive', { projectId: drafts.id }))).toThrow('the drafts project cannot be archived');
+  expect(await thrown(client.call('projects.remove', { projectId: drafts.id }))).toThrow('the drafts project cannot be removed');
+  expect((await client.call('projects.list', {})).some((p) => p.id === drafts.id)).toBe(true);
   expect(await thrown(client.call('projects.archive', { projectId: 'prj_missing' }))).toThrow('unknown project prj_missing');
 });
 

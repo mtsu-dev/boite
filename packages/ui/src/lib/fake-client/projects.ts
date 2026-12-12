@@ -1,5 +1,5 @@
 /** Projects, their files and the Claude Code and Codex sessions they can import. */
-import { DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, PROJECT_NAME_MAX, RpcErrorCode, experimentStartRefusal, type ImportableSession, type Project, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, PROJECT_NAME_MAX, RpcErrorCode, experimentStartRefusal, type ImportableSession, type Project, type ProjectBrowseRefusedData, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { missingFolder, pathKey } from './checks';
 import { FAKE_FILES, scoreFakeFile } from './files';
@@ -30,7 +30,8 @@ export function folderToAdd(value: unknown, method: string): { path: string; nam
   const path = typeof raw.path === 'string' ? raw.path.trim() : '';
   const where = 'an absolute path to an existing directory on this machine';
   if (!path || path.length > 4096 || !ABSOLUTE.test(path)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, data: { field: 'path', expected: where } });
+    const relative = path && path.length <= 4096 ? { path, reason: 'relative' } satisfies Partial<ProjectBrowseRefusedData> : {};
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${method}.path must be ${where}${path ? `, got ${path.slice(0, 200)}` : ''}`, data: { field: 'path', expected: where, ...relative } });
   }
   if (raw.name === undefined) return { path };
   const name = typeof raw.name === 'string' ? raw.name.trim() : null;
@@ -61,27 +62,27 @@ export function inFakeDataFolder(path: string): boolean {
 function deviceProjectFolder(path: string): void {
   const key = pathKey(path), home = pathKey(HOME);
   if (inFakeDataFolder(path)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add boite's data folder, or a folder inside it, as a project: ${path}`, data: { field: 'path', path, expected: 'a folder outside boite\'s data folder' } });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add boite's data folder, or a folder inside it, as a project: ${path}`, data: { field: 'path', path, reason: 'device-kept', expected: 'a folder outside boite\'s data folder' } });
   }
   if (home === key || home.startsWith(`${key}/`) || !key.includes('/')) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${path} on the owner's machine`, data: { field: 'path', path, expected: `a folder inside ${HOME}, not ${HOME} itself or a parent of it` } });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${path} on the owner's machine`, data: { field: 'path', path, reason: 'device-kept', expected: `a folder inside ${HOME}, not ${HOME} itself or a parent of it` } });
   }
   if (inFakeCredentialStore(path) || key.split('/').some(part => DEVICE_SECRET_DIRS.has(part))) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add a folder that holds keys or tokens as a project: ${path}`, data: { field: 'path', path, expected: 'a project folder outside credential stores' } });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `a paired device does not add a folder that holds keys or tokens as a project: ${path}`, data: { field: 'path', path, reason: 'device-kept', expected: 'a project folder outside credential stores' } });
   }
 }
 
-/** A checked folder registered on `ctx`, as the core's `ProjectStore.add`: the project already there answers as it is. */
+/** A checked folder registered on `ctx`, as the core's `ProjectStore.add`: the project already there answers as it is, out of the archive. */
 export function addFakeProject(ctx: FakeContext, folder: { path: string; name?: string }): { project: Project; added: boolean } {
   const { path } = folder;
   const key = pathKey(path);
   const isDrafts = key === pathKey(FAKE_DRAFTS_PATH);
   if (missingFolder(path)) {
-    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a project path must be an existing directory', data: { path } });
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a project path must be an existing directory', data: { field: 'path', path, reason: 'missing', expected: 'a readable folder' } satisfies ProjectBrowseRefusedData });
   }
   // As the core on Windows: the same folder in another case is the project already there.
   const existing = ctx.projects.find((p) => pathKey(p.path) === key);
-  if (existing) return { project: describedProject(ctx, existing), added: false };
+  if (existing) return { project: existing.archived ? archiveProject(ctx, existing.id, false) : describedProject(ctx, existing), added: false };
   const removed = ctx.removedProjects.get(key);
   if (removed) {
     const project = { ...removed.project, name: folder.name ?? removed.project.name };
@@ -192,6 +193,13 @@ export function projectMethods(ctx: FakeContext) {
     'projects.archive': async (params) => archiveProject(ctx, params.projectId, params.archived ?? true),
     'projects.browse': async (params) => {
       const { path = '/workspace' } = params;
+      if (!ABSOLUTE.test(path)) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'projects.browse.path must be an absolute directory path', data: { field: 'path', path, reason: 'relative', expected: 'an absolute path' } satisfies ProjectBrowseRefusedData });
+      }
+      // A path under a "missing" segment is not there, as the core answers for a folder it cannot list.
+      if (missingFolder(path)) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: `projects.browse.path: cannot read directory "${path}": ENOENT: no such file or directory, scandir '${path}'`, data: { field: 'path', path, reason: 'missing', expected: 'a readable folder' } satisfies ProjectBrowseRefusedData });
+      }
       return {
         path, parent: path === '/' ? null : '/', directories: path === '/workspace' ? [
           { name: 'boite', path: '/workspace/boite' }, { name: 'notes', path: '/workspace/notes' }
@@ -209,6 +217,9 @@ export function projectMethods(ctx: FakeContext) {
     'projects.remove': async (params) => {
       const project = ctx.projects.find(p => p.id === params.projectId);
       if (!project) throw ctx.notFound('project', params.projectId);
+      if (project.kind === 'drafts') {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the drafts project cannot be removed: a thread with no folder lands in it', data: { field: 'projectId', projectId: project.id, expected: 'a project other than the drafts' } });
+      }
       if (ctx.agents.referencesProject(params.projectId)) {
         throw new RpcFailure({
           code: RpcErrorCode.Refused,

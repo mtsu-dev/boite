@@ -157,3 +157,15 @@ export function pasteImages(host: EditingHost, event: ClipboardEvent): boolean {
   }
   return true;
 }
+
+/**
+ * A menu's or a preview's insertion written through the browser's editing: Chromium and WebKit keep insertText in the
+ * textarea's native undo stack. Hosts without that editing command still receive the shared draft (`registerComposerInsertion`).
+ */
+export function nativeInsertion(element: HTMLTextAreaElement) {
+  return (start: number, end: number, replacement: string): void => {
+    element.focus();
+    element.setSelectionRange(start, end);
+    if (typeof document.execCommand === 'function') document.execCommand('insertText', false, replacement);
+  };
+}

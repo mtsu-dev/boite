@@ -10,6 +10,9 @@ import { THEME_STORAGE_KEY } from '../lib/theme';
 import { PREFS_STORAGE_KEY } from '../lib/prefs';
 import { work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
 
+const shell = vi.hoisted(() => ({ linux: false }));
+vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
+
 // French is its own chunk: loaded once, the tour's language buttons switch at once.
 beforeAll(() => loadLocale('fr'));
 
@@ -31,6 +34,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  shell.linux = false;
   if (running) unmount(running, { outro: false });
   running = null;
   document.body.innerHTML = '';
@@ -84,15 +88,13 @@ test('demo artwork speaks the language of the tour around it', async () => {
   expect(query('[data-testid=onboarding-next]').textContent).toContain('Suivant');
 });
 
-/** The consent rows answer through the fake core before the tour closes. */
-async function answer(testid: string): Promise<void> {
-  await click(testid);
-  await new Promise(resolve => setTimeout(resolve, 0));
-  flushSync();
-  await settle();
-}
+test('its first screen names the key that finds everything, and where every shortcut is listed', async () => {
+  await open();
+  expect(step()).toBe('welcome');
+  expect(query('[data-testid=onboarding-palette]').textContent).toBe('Ctrl+K finds any conversation, message or command, and Settings, Keyboard lists every shortcut.');
+});
 
-test('the tour walks its screens, the dots follow, and the consent choice closes it', async () => {
+test('the tour walks its screens, the dots follow, and its last Next closes it', async () => {
   const screens = steps();
   await open();
 
@@ -107,12 +109,14 @@ test('the tour walks its screens, the dots follow, and the consent choice closes
     expect(query(`[data-testid=onboarding-dot-${screens[at]}]`).getAttribute('aria-current')).toBe('step');
   }
 
-  // The owner's last screen is the trade offer: its two rows are the only way on.
-  expect(step()).toBe('privacy');
-  expect(document.querySelector('[data-testid=onboarding-next]')).toBeNull();
+  // The analytics question is not a screen: it waits for a quiet moment after a first answer (TelemetryAsk.svelte).
+  expect(step()).toBe('quiet');
+  expect(document.querySelector('[data-testid^=onboarding-telemetry]')).toBeNull();
   expect(readOnboarding()).toBeNull();
+  expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
 
-  await answer('onboarding-telemetry-enhanced');
+  await click('onboarding-next');
+  await settle();
 
   expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
   expect(tourSeen()).toBe(true);
@@ -135,14 +139,17 @@ test('the language switch changes the tour it is on, and the choice is the setti
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Next');
 
   await click('onboarding-locale-fr');
+  // The press lights at once; the tour speaks it at the next frame.
+  expect(query('[data-testid=onboarding-locale-fr]').getAttribute('aria-pressed')).toBe('true');
+  await vi.waitFor(() => expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr'));
+  flushSync();
 
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('fr');
   expect(document.documentElement.lang).toBe('fr');
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Suivant');
-  expect(query('[data-testid=onboarding-locale-fr]').getAttribute('aria-pressed')).toBe('true');
 
   await click('onboarding-locale-system');
-  expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('system');
+  await vi.waitFor(() => expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('system'));
+  flushSync();
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe('Next');
 });
 
@@ -156,11 +163,11 @@ test('the theme switch writes the same key the appearance page writes', async ()
   expect(query('[data-testid=onboarding-theme-light]').getAttribute('aria-pressed')).toBe('true');
 });
 
-test('Escape leaves the tour, and the device remembers it either way', async () => {
+test('Escape inside the tour leaves it, and the device remembers it either way', async () => {
   await open();
   expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
 
-  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  query('[data-testid=onboarding-next]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   flushSync();
   await settle();
 
@@ -250,143 +257,6 @@ test('skipping at the first screen counts as seen, the same as finishing it', as
   expect(tourSeen()).toBe(true);
 });
 
-test('losing owner access on the last screen keeps the step and count valid', async () => {
-  await open();
-  await click('onboarding-dot-privacy');
-  store.principal = 'session';
-  flushSync();
-  await tick();
-  expect(step()).toBe('quiet');
-  expect(document.querySelectorAll('.dots .dot')).toHaveLength(6);
-  // A guest's last screen has no consent to give: its button closes the tour.
-  expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
-});
-
-test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice asks for its anonymous count, except Off', async mode => {
-  await open();
-  await click('onboarding-dot-privacy');
-  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-  const call = vi.spyOn(store.client!, 'call');
-  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('counted anonymously (except turning analytics off)');
-  await answer(`onboarding-telemetry-${mode}`);
-  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: mode !== 'off' });
-});
-
-test('refusing the deal keeps basic counters, turns the row red and closes after the clip', async () => {
-  await open();
-  await click('onboarding-dot-privacy');
-  expect(document.querySelector('.soul')).not.toBeNull();
-  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-  await answer('onboarding-telemetry-basic');
-  expect(await store.client!.call('telemetry.state', {})).toMatchObject({ mode: 'basic' });
-  expect(query('[data-testid=onboarding-telemetry-basic]').classList.contains('refused')).toBe(true);
-  expect(query<HTMLButtonElement>('[data-testid=onboarding-telemetry-enhanced]').disabled).toBe(true);
-  // The refusal clip plays before the tour goes away.
-  expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
-});
-
-test('the small button under the rows turns everything off in one click and closes the tour', async () => {
-  await open();
-  await click('onboarding-dot-privacy');
-  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-  expect(query('[data-testid=onboarding-telemetry-basic]').textContent).toContain('basic counters');
-  await answer('onboarding-telemetry-off');
-  expect(await store.client!.call('telemetry.state', {})).toMatchObject({ mode: 'off' });
-  expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
-  expect(tourSeen()).toBe(true);
-});
-
-test('under reduced motion refusing closes at once, and a replay keeps a saved opt-out', async () => {
-  document.documentElement.dataset.motion = 'reduced';
-  try {
-    await store.client!.call('telemetry.configure', { mode: 'off' });
-    await open();
-    await click('onboarding-dot-privacy');
-    await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-    const call = vi.spyOn(store.client!, 'call');
-    await answer('onboarding-telemetry-basic');
-    expect(call).toHaveBeenCalledWith('telemetry.configure', { mode: 'off', countChoice: false });
-    expect(await store.client!.call('telemetry.state', {})).toMatchObject({ mode: 'off' });
-    expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
-    expect(tourSeen()).toBe(true);
-  } finally { delete document.documentElement.dataset.motion; }
-});
-
-test('a host that never chose reads off, and its NON row still picks the basic counters', async () => {
-  const client = store.client!;
-  const call = client.call.bind(client);
-  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
-    if (method === 'telemetry.state') return { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
-    return call(method as never, params);
-  }) as typeof client.call);
-  await open();
-  await click('onboarding-dot-privacy');
-  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-  await answer('onboarding-telemetry-basic');
-  expect(client.call).toHaveBeenCalledWith('telemetry.configure', { mode: 'basic', countChoice: true });
-});
-
-test('the Off button starts with the anonymous mark', async () => {
-  await open();
-  await click('onboarding-dot-privacy');
-  expect(query('[data-testid=onboarding-telemetry-off] svg.lucide-hat-glasses')).not.toBeNull();
-});
-
-test('refusing waits for the saved mode, so an unread opt-out is never overwritten', async () => {
-  const client = store.client!;
-  const call = client.call.bind(client);
-  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
-    if (method === 'telemetry.state') throw new Error('state unreadable');
-    return call(method as never, params);
-  }) as typeof client.call);
-  await call('telemetry.configure', { mode: 'off' } as never);
-  await open();
-  await click('onboarding-dot-privacy');
-  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-  expect(query<HTMLButtonElement>('[data-testid=onboarding-telemetry-basic]').disabled).toBe(true);
-  await answer('onboarding-telemetry-basic');
-  expect(await call('telemetry.state', {} as never)).toMatchObject({ mode: 'off' });
-  expect(query('[data-testid=telemetry-deal] [role=alert]').textContent).toContain('state unreadable');
-});
-
-test('a client swapped under the screen is asked for its own saved mode before refusing', async () => {
-  document.documentElement.dataset.motion = 'reduced';
-  try {
-    await open();
-    await click('onboarding-dot-privacy');
-    await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-    // The first client said basic; the one attached now has opted out.
-    const next = new FakeClient({ delayMs: 0 });
-    store.attach(next);
-    await store.connect();
-    await next.call('telemetry.configure', { mode: 'off' } as never);
-    await answer('onboarding-telemetry-basic');
-    await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
-    expect(await next.call('telemetry.state', {} as never)).toMatchObject({ mode: 'off' });
-  } finally { delete document.documentElement.dataset.motion; }
-});
-
-test('the deal opts into enhanced analytics and ends the tour', async () => {
-  await open();
-  await click('onboarding-dot-privacy');
-  await answer('onboarding-telemetry-enhanced');
-  expect(await store.client!.call('telemetry.state', {})).toMatchObject({ mode: 'enhanced' });
-  expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
-});
-
-test('a failed consent write stays on the screen with its error', async () => {
-  const client = store.client!;
-  const call = client.call.bind(client);
-  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
-    if (method === 'telemetry.configure') throw new Error('relay unreachable');
-    return call(method as never, params);
-  }) as typeof client.call);
-  await open();
-  await click('onboarding-dot-privacy');
-  await answer('onboarding-telemetry-enhanced');
-  expect(query('[data-testid=telemetry-deal] [role=alert]').textContent).toContain('relay unreachable');
-  expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
-});
 test('voice setup failures stay in the tour and preserve their message across status reads', async () => {
   const client = store.client!;
   const call = client.call.bind(client);
@@ -440,18 +310,6 @@ test('a finished demo part moves on by itself, except while the dictation row ho
   } finally { delete (Element.prototype as { getAnimations?: unknown }).getAnimations; }
 }, 10_000);
 
-test('focus stays in the dialog and navigation focuses its new heading', async () => {
-  await open();
-  await click('onboarding-next');
-  await settle();
-  expect(document.activeElement).toBe(query('h1'));
-  query<HTMLButtonElement>('[data-testid=onboarding-next]').focus();
-  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-  expect(document.activeElement).toBe(query('[data-testid=onboarding-skip]'));
-  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
-  expect(document.activeElement).toBe(query('[data-testid=onboarding-next]'));
-});
-
 test('the second screen asks who is using Boite and writes the preset at once', async () => {
   await open();
   await click('onboarding-next');
@@ -475,7 +333,7 @@ test('the second screen asks who is using Boite and writes the preset at once', 
 });
 
 test('at phone width the tour is two screens: no profile question, no host switch, no consent', async () => {
-  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(max-width: 720px)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query.includes('max-width: 720px'), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
   await open();
 
   expect([...document.querySelectorAll('.dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
@@ -490,4 +348,116 @@ test('at phone width the tour is two screens: no profile question, no host switc
   await settle();
   expect(readOnboarding()).toMatchObject({ version: ONBOARDING_VERSION });
   expect(work.current.profile).toBeNull();
+});
+
+test('a phone turned sideways, wider than the phone layout, still gets the two phone screens', async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(pointer: coarse) and (max-height: 500px)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  await open();
+  expect([...document.querySelectorAll('.dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+});
+
+test('the tour drops a whip that is out, so its canvas never draws over the tour', async () => {
+  const { whip } = await import('../lib/whip.svelte');
+  whip.throw(10, 10);
+  await open();
+  expect(whip.held).toBe(false);
+});
+
+test('the tour is a card beside the workspace: no modal, no trap, the message box keeps the keyboard', async () => {
+  const composer = document.createElement('textarea');
+  composer.dataset.testid = 'composer-input';
+  document.body.append(composer);
+  composer.focus();
+  await open();
+
+  const card = query<HTMLElement>('[data-testid=onboarding]');
+  // Nothing marks the page under it inert, and nothing lays a scrim over it.
+  expect(card.getAttribute('role')).not.toBe('dialog');
+  expect(card.hasAttribute('aria-modal')).toBe(false);
+  expect(document.querySelector('.scrim')).toBeNull();
+  expect(card.getAttribute('aria-labelledby')).toBe('onboarding-title');
+  // A first launch leaves the keyboard in the message box, and keys typed there stay its own.
+  expect(document.activeElement).toBe(composer);
+  composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  await settle();
+  expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
+  // Tab leaves the card's last button for the page rather than wrapping inside it.
+  query<HTMLButtonElement>('[data-testid=onboarding-next]').focus();
+  const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  document.activeElement!.dispatchEvent(tab);
+  expect(tab.defaultPrevented).toBe(false);
+
+  // Navigating inside it moves the keyboard to the new heading.
+  await click('onboarding-next');
+  await settle();
+  expect(document.activeElement).toBe(query('h1'));
+
+  // One click on its X closes it from any screen, and the keyboard goes back to the message box.
+  await click('onboarding-skip');
+  await settle();
+  expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
+  expect(tourSeen()).toBe(true);
+  expect(document.activeElement).toBe(composer);
+});
+
+test('asked for again from the palette or Settings, the tour takes the keyboard on Next', async () => {
+  openTour();
+  await open();
+  // Return moves on at once, with nothing to guess first.
+  expect(document.activeElement).toBe(query('[data-testid=onboarding-next]'));
+  closeTour();
+});
+
+test('a screen cut by a short window fades under the footer until scrolled to its end', async () => {
+  const height = (name: 'scrollHeight' | 'clientHeight', value: number) => vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('screen') ? value : 0; });
+  height('scrollHeight', 900);
+  height('clientHeight', 400);
+  await open();
+  const footer = query('[data-testid=onboarding-footer]');
+  expect(footer.classList.contains('more')).toBe(true);
+  const screen = query('[data-testid=onboarding-step]');
+  Object.defineProperty(screen, 'scrollTop', { configurable: true, value: 500 });
+  screen.dispatchEvent(new Event('scroll'));
+  flushSync();
+  expect(footer.classList.contains('more')).toBe(false);
+});
+
+test('the usage screen marks its limit as an example, not the plan of whoever reads it', async () => {
+  await open();
+  await click('onboarding-dot-usage');
+  expect(query('[data-testid=onboarding-usage-example]').textContent).toBe('Example');
+});
+
+test('a double click on Next or Back moves one screen, never past the profile question', async () => {
+  await open();
+  const next = query<HTMLButtonElement>('[data-testid=onboarding-next]');
+  next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+  flushSync();
+  await tick();
+  expect(step()).toBe('profile');
+  // Return on the focused button clicks with no count: each one is a screen.
+  await click('onboarding-next');
+  expect(step()).toBe('agents');
+  const back = query<HTMLButtonElement>('[data-testid=onboarding-back]');
+  back.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  back.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+  flushSync();
+  await tick();
+  expect(step()).toBe('profile');
+});
+
+test('in the Linux app, whose webview grants no microphone, the dictation part offers no download', async () => {
+  shell.linux = true;
+  const calls = vi.spyOn(store.client!, 'call');
+  await open();
+  await click('onboarding-dot-agents');
+  await click('onboarding-example-voice');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flushSync();
+  await tick();
+  expect(query('[data-testid=onboarding-voice-linux]').textContent).toContain('Linux app');
+  expect(document.querySelector('[data-testid=onboarding-voice-install]')).toBeNull();
+  expect(calls.mock.calls.some(([method]) => method === 'speech.status')).toBe(false);
 });

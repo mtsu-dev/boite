@@ -8,7 +8,9 @@ panel, it lies over the chat (`panelOverChat`). A surface's head in the strip gi
 as the strip narrows (`PanelTools.room`): under 320 px the diff layout control
 keeps its icon alone, under 245 px the file count loses its word ("7, +16 −7"),
 under 205 px the lines stand alone; a docked panel of 300 to 360 px leaves the
-head 148 to 208 px. At 720 px and below it covers the chat; **Chat** or Back hides it without
+head 148 to 208 px. The files head ends its folder name in an ellipsis, then drops
+it, and its filter keeps its glyph alone; it never goes under its filter and
+refresh, so the tabs scroll first (`FilesSurface.svelte`). At 720 px and below it covers the chat; **Chat** or Back hides it without
 closing the agent's browser tabs. The phone header's **Browser** button opens
 the agent browser directly. New agent pages leave the phone on its chosen
 view. A mobile reload keeps tabs but starts with the panel closed, without
@@ -98,7 +100,7 @@ it, and the menu's last row, Choose the buttons, leads back to the switches.
 | Desk     | one      | a mochi's panel, beside its own thread only, one tab at a time: Activity (now, today, work), Screen (its browser, live) and Info (routines, triggers, memory); see [mochis.md](mochis.md#the-page) |
 | Browser  | one      | the conversation's browser, the one its agent drives: a webview of the Windows desktop app on its own core, frames from the thread's machine elsewhere, covered until Show except a tab the owner opens there; see [browser.md](browser.md) |
 | Preview  | many     | a `boite preview` page, in a shell child webview with persistent cookies, where preview comments pick elements; test fixtures use an iframe |
-| Changes  | one      | `git.status` of the working directory, a file's diff on click                 |
+| Changes  | one      | `git.status` of the working directory, a file's diff on click; outside Git, `files.changes` |
 | Files    | one      | the working directory as a tree, with directory lists cached per connection   |
 | File     | per path | a text editor with save, an image viewer with zoom and pan, a video or audio player |
 | Tasks    | one      | goal and loop, pull request watches, the agent's tasks, the project's todo list |
@@ -264,15 +266,20 @@ a proxy that forwards only the core port does not forward artifact previews.
 The Files tree loads directories on expansion. When opened at a known path,
 it requests any missing ancestors together. Recent listings for the same
 thread and working directory are reused when the tab remounts, then refreshed
-when idle. The cache holds at most 32 directories and four full directory
+when idle. Each turn of the thread that finishes refreshes the directories on
+screen the same way, at idle. The cache holds at most 32 directories and four full directory
 listings' worth of entries per connection.
 
 A text file is edited in place and saved with the Save button or the platform's
 save chord through `files.write`.
 
 An edit not saved yet stays with its tab
-while another tab, another thread or a hidden panel unmounts the editor, in
-memory only, and closing that tab asks first.
+while another tab, another thread or a hidden panel unmounts the editor, and
+closing that tab asks first. Each change of the edit is also written to
+`localStorage`, one `boite:file-draft:v1:` line per thread key and path, as the
+composer's drafts are: a restart or a reload puts it back over its file while
+the stored layout still holds that tab, and drops the other lines. A save the
+disk confirmed, a discard, a closed tab or a forgotten thread removes the line.
 
 `lib/file-documents.svelte.ts` holds one document per thread and path, shared
 by every editor mounted on the file. A core may finish two writes in either
@@ -288,8 +295,11 @@ the restored thread takes back.
 An image opens fitted to the panel; the wheel zooms
 around the pointer, a drag pans, the bar has fit, 100% and the zoom steps, and
 the checkerboard behind it tells transparency from white. A video or a sound
-uses the native player over the ticketed file route below. Anything else is a
-size and a download link. A text file downloads too, as the editor shows it,
+uses the native player over the ticketed file route below. A PDF up to
+`FILE_PDF_PREVIEW_BYTES` whose bytes start with `%PDF-` also comes with them,
+base64, in `files.read`'s `data`: the ticket only downloads, so the panel draws
+the pages from a blob URL in the webview's own viewer, as the chat does.
+Anything else is a size and a download link. A text file downloads too, as the editor shows it,
 unsaved edits included.
 
 Text files and diffs choose syntax highlighting from the file extension or
@@ -371,6 +381,19 @@ above it. The path the list shows is the one `git.diff` takes, and a `../`
 one is refused there like any path outside the directory: the list shows that
 change, but its diff is not read. `files.write` also refuses a link to nothing,
 since the write would create its target.
+
+Outside a repository `git.status` is refused with `reason: 'not-a-repository'`,
+and the Changes tab asks `files.changes` instead (`packages/core/src/agent-changes.ts`):
+the files the thread's own finished calls changed inside its directory, read
+from the journal (diff documents, Codex patch lists, write and edit inputs).
+`files.changeDiff` undoes those edits, newest first, on the file as it is now,
+which gives back what it held before the thread's first change, and diffs the
+whole file against that. A call that wrote the file whole first makes it new.
+When an edit's text is no longer in the file, or a call did not say what it
+did, the answer is `partial`: the calls' own edits, before and after, and the
+tab says so above the diff. Changes made by a shell command and no edit call
+are not seen. A core without `files.changes` leaves the tab on the line saying
+the folder is outside Git.
 
 The Changes tab reads the same checkout the agent writes in, so its git runs
 with `GIT_OPTIONAL_LOCKS=0` and counts lines with `git diff-index`, neither of

@@ -7,6 +7,7 @@ export const appViews = {
   ProjectPicker: new LazyComponent(() => import('../components/ProjectPicker.svelte')),
   ImportDialog: new LazyComponent(() => import('../components/ImportDialog.svelte')),
   ExportThreadDialog: new LazyComponent(() => import('../components/ExportThreadDialog.svelte')),
+  SnoozeDialog: new LazyComponent(() => import('../components/SnoozeDialog.svelte')),
   AgentMergeDialog: new LazyComponent(() => import('../components/agents/AgentMergeDialog.svelte')),
   ConnectFlow: new LazyComponent(() => import('../components/ConnectFlow.svelte')),
   Onboarding: new LazyComponent(() => import('../components/Onboarding.svelte')),
@@ -14,6 +15,7 @@ export const appViews = {
   TerminalView: new LazyComponent(() => import('../components/TerminalView.svelte')),
   BoardDrawer: new LazyComponent(() => import('../components/BoardDrawer.svelte')),
   PluginUpdateNotice: new LazyComponent(() => import('../components/PluginUpdateNotice.svelte')),
+  TelemetryAsk: new LazyComponent(() => import('../components/TelemetryAsk.svelte')),
   MemoryCorner: new LazyComponent(() => import('../components/MemoryCorner.svelte')),
   PluginUiHost: new LazyComponent(() => import('../components/PluginUiHost.svelte')),
 };

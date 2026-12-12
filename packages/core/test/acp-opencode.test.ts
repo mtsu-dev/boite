@@ -559,3 +559,21 @@ test('OpenCode 2 gets the buffer back in a released folder after the next idle t
     });
   });
 }, 60_000);
+
+test('OpenCode ends a turn on a spent quota it would retry for hours, and leaves a passing rate limit to its retry', async () => {
+  const { owner, threadId, trace } = await loopbackThread();
+  const report = spyOn(harness!.core.threads.progress, 'report');
+  const retrying = () => report.mock.calls.filter(([id, , phase]) => id === threadId && phase === 'retrying').map(call => call[3]);
+  const passing = await startTurn(owner, threadId, '[rate-retry]');
+  expect(await passing.finished).toMatchObject({ status: 'done', error: null });
+  expect(retrying()).toEqual(['Too many requests']);
+
+  const before = Date.now();
+  const spent = await startTurn(owner, threadId, '[quota-retry]');
+  expect(await spent.finished).toMatchObject({ status: 'error', error: 'OpenCode Go usage limit reached (weekly, resets in 2d 18h).' });
+  await waitFor(() => trace().includes('interrupt\n'));
+  const retry = harness!.core.threads.list({ includeArchived: true }).find(thread => thread.id === threadId)?.retry;
+  expect(retry?.kind).toBe('usage-limit');
+  expect(retry?.resetsAt).toBeGreaterThanOrEqual(before + 66 * 3_600_000);
+  expect(retrying()).toHaveLength(1);
+}, 20_000);

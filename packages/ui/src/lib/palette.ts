@@ -7,7 +7,7 @@
 import type { SearchRange } from '@boite/contracts';
 import { matchThreadFields, type MatchHint, type ThreadField } from './palette-search';
 
-export type PaletteKind = 'thread' | 'mention' | 'project' | 'command';
+export type PaletteKind = 'thread' | 'mention' | 'project' | 'file' | 'machine' | 'command';
 
 export interface PaletteItem {
   id: string;
@@ -15,6 +15,8 @@ export interface PaletteItem {
   label: string;
   /** The project name for a thread, the shortcut for a command. */
   hint?: string;
+  /** A slash row's shortcut, drawn as a key cap at the row's end; its `hint` stays the argument written after the name. */
+  keys?: string;
   /** Extra words a query may hit, never shown. */
   keywords?: string;
   /** The second line a list may draw under the label. The palette draws none; the slash menu does. */
@@ -23,6 +25,10 @@ export interface PaletteItem {
   section?: string;
   /** When the row was last used: the order inside a thread group, most recent first. */
   at?: number;
+  /** A colour theme's own ground and accent, drawn as its swatch. */
+  swatch?: { ground: string; accent: string };
+  /** The row is what is in use now, such as the colour theme: it carries a check. */
+  current?: boolean;
   fields?: ThreadField[];
   titleRanges?: SearchRange[];
   matchHint?: MatchHint;
@@ -35,7 +41,7 @@ export interface SearchField {
 }
 
 /** The most rows the list ever holds: every command still fits under the recent threads. */
-export const PALETTE_LIMIT = 32;
+export const PALETTE_LIMIT = 40;
 
 function fold(text: string): string {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -147,29 +153,38 @@ export function rankItems(query: string, items: PaletteItem[], limit = PALETTE_L
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
-/** Where a thread stands, in the order the palette lists them: at work, finished its turn, marked done, archived. */
+/** Where a thread stands, in the order the palette lists them: at work, the rest by recency (`finished`, headed Recent), done, archived. */
 export type ThreadGroup = 'running' | 'finished' | 'done' | 'archived';
 /** Bots and team chats have no project and keep a heading of their own, after the projects. */
 export const BOTS_SECTION = 'bots';
+/** The colour themes, under the commands: a query reaches them, the resting list stays short. */
+export const THEME_SECTION = 'theme';
 /** Every heading the palette draws, in its one order, typed or not. */
-export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', BOTS_SECTION, 'command'];
+export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', 'file', 'machine', BOTS_SECTION, 'command', THEME_SECTION];
 
 /**
  * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
  * the date it was done; archived wins over what it is doing. `state` is the row's state as every list
  * reads it (lib/thread-state.ts): at work covers a turn under way, a queued one, one that waits for the user and work
- * left in the background; a failure and a turn that ended are finished.
+ * left in the background; a turn its agent ended unread wears Done in the lists, so it stands under Done here too; a
+ * failure and a thread at rest go under Recent.
  */
 export function threadGroup(thread: { archived?: boolean; doneAt?: number | null }, state: string | null): ThreadGroup {
   if (thread.doneAt != null) return 'done';
   if (thread.archived) return 'archived';
-  return state === null || state === 'done' || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
+  if (state === 'done') return 'done';
+  return state === null || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
 }
 
-/** The most rows a heading holds with nothing typed: the list opens short. Archived threads and projects wait for a query. */
-export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, [BOTS_SECTION]: 3 };
+/** The most rows a heading holds with nothing typed: the list opens short. Archived threads, projects, files, machines and colour themes wait for a query. */
+export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, file: 0, machine: 0, [BOTS_SECTION]: 3, [THEME_SECTION]: 0 };
 /** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
-export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, [BOTS_SECTION]: 6 };
+export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, file: 6, machine: 6, [BOTS_SECTION]: 6, [THEME_SECTION]: 8 };
+
+/** A thread row that names the conversation which started it. */
+function handedOut(item: PaletteItem): boolean {
+  return item.fields?.some((field) => field.field === 'parent') ?? false;
+}
 
 /**
  * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the
@@ -192,12 +207,22 @@ export function paletteSections(query: string, items: readonly PaletteItem[]): P
   for (const id of [...SECTION_ORDER, ...[...sections.keys()].filter((key) => !SECTION_ORDER.includes(key))]) {
     const section = sections.get(id);
     if (!section) continue;
+    // At an equal match, a conversation comes before the threads it handed work to (its subagents, a council's
+    // members): their prompts are newer than it, and the row to open is the one they report to.
     if (section.kind === 'thread') section.rows.sort((a, b) =>
-      (typed && a.item.fields && b.item.fields ? b.score - a.score : 0)
+      (typed && a.item.fields && b.item.fields ? b.score - a.score || Number(handedOut(a.item)) - Number(handedOut(b.item)) : 0)
       || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
     else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
     const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
-    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows });
+    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows, ...(section.rows.length > rows.length ? { more: section.rows.length - rows.length } : {}) });
+  }
+  // A query that is a row's whole name, such as a command's label typed out, puts that row first: Enter runs it.
+  const exact = typed ? fold(query.trim()) : '';
+  const at = exact ? out.findIndex((section) => section.items.some((item) => fold(item.label) === exact)) : -1;
+  if (at > 0 || (at === 0 && fold(out[0]!.items[0]!.label) !== exact)) {
+    const [section] = out.splice(at, 1);
+    const item = section!.items.find((row) => fold(row.label) === exact)!;
+    out.unshift({ ...section!, items: [item, ...section!.items.filter((row) => row !== item)] });
   }
   return out;
 }
@@ -207,4 +232,6 @@ export interface PaletteSection {
   id: string;
   kind: PaletteKind;
   items: PaletteItem[];
+  /** The rows the heading's cap left out: its heading counts them, and a query finds them. */
+  more?: number;
 }

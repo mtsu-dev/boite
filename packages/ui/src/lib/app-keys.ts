@@ -3,6 +3,9 @@ import type { KeybindingCommand } from '@boite/contracts';
 import { runCommand } from './commands.svelte';
 import { errorText } from './errors';
 import { closeTabs } from './panel-close';
+import { holdingPaletteKeys, holdPaletteKeys, takePaletteKeys } from './palette-typeahead';
+import { pressedInTerminal, terminalKey } from './keybindings';
+import { rightPanel } from './right-panel.svelte';
 import { isQuitChord, type QuitHold } from './quit-hold';
 import type { Store } from './store.svelte';
 import { setZoom, stepZoom, wantedZoom, ZOOM_DEFAULT, zoomKey } from './zoom';
@@ -38,7 +41,14 @@ function panelKey(kind: 'changes' | 'files' | 'tasks'): AppKeyCommand {
 const appKeyCommands = new Map<KeybindingCommand, AppKeyCommand>([
   ['palette', (event, store) => {
     event.preventDefault();
-    store.paletteOpen = !store.paletteOpen;
+    if (store.paletteOpen) {
+      store.paletteOpen = false;
+      // Shut again before it drew: the keyboard goes back where it was.
+      if (holdingPaletteKeys()) takePaletteKeys().returnTo?.focus({ preventScroll: true });
+      return;
+    }
+    store.paletteOpen = true;
+    holdPaletteKeys(() => store.paletteOpen, () => { store.paletteOpen = false; });
   }],
   ['panel', (event, store) => {
     if (!store.openThread) return;
@@ -56,9 +66,10 @@ const appKeyCommands = new Map<KeybindingCommand, AppKeyCommand>([
   ['files', panelKey('files')],
   ['tasks', panelKey('tasks')],
   ['close-surface', (event, store) => {
-    // Close the active surface only while its panel is showing and not typing.
+    // Close the active surface only while its panel is showing. A text field gives Ctrl+W no meaning of its own, and
+    // the keyboard stays in the message box when a panel key opens a surface, so only a field that took the key keeps it.
     const active = store.panel.activeSurfaceId;
-    if (!store.panelOpen || !active || typing(event)) return;
+    if (!store.panelOpen || !active || event.defaultPrevented) return;
     event.preventDefault();
     void closeTabs(store.panel, 'close', active);
   }],
@@ -91,7 +102,16 @@ function activeWork(store: Store): boolean {
 function handleEscape(event: KeyboardEvent, store: Store): void {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
   if (store.sidebarOpen) store.sidebarOpen = false;
-  else if (!typing(event) && store.page === 'chat' && activeWork(store)) {
+  // A panel lying over the chat (a phone's sheet, a narrow window's card) is an overlay: Escape shuts it, as its X does.
+  else if (!typing(event) && store.panelOpen && rightPanel.over) {
+    event.preventDefault();
+    store.panel.hide();
+  // Settings is a screen over the threads: Escape leaves it as its back chevron does (SettingsShell.svelte).
+  } else if (!typing(event) && store.page === 'settings') {
+    event.preventDefault();
+    store.showChat();
+    store.sidebarCollapsed = false;
+  } else if (!typing(event) && store.page === 'chat' && activeWork(store)) {
     event.preventDefault();
     void store.stop();
   }
@@ -102,7 +122,8 @@ export function handleAppKey(event: KeyboardEvent, deps: AppKeyDependencies): vo
   if (handleShellKey(event, deps)) return;
   // Each modal answers its own keys during capture before this window listener.
   if (deps.modal) return;
-  const command = deps.store.commandForKey(event);
+  // From a terminal's screen the page runs what that key reaches there: a key limited to a terminal, never one kept outside it.
+  const command = pressedInTerminal(event) ? terminalKey(deps.store.bindings, event).page : deps.store.commandForKey(event);
   if (command === null) {
     handleEscape(event, deps.store);
     return;

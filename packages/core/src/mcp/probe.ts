@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { McpProbeResult, McpServer, McpTool } from '@boite/contracts';
+import type { McpProbeFailure, McpProbeResult, McpServer, McpTool } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import { LineSplitter, stderrDrained, STDOUT_LINE_MAX } from '../drivers/lines.ts';
-import { closeHttpMcp, mcpEventData, mcpFetch, readMcpBody, readMcpEvents, redactMcp } from './http.ts';
+import { closeHttpMcp, mcpEventData, mcpFetch, McpSignInNeeded, readMcpBody, readMcpEvents, redactMcp } from './http.ts';
 import type { HttpServer, ManagedServer } from './registry.ts';
 import type { StdioServer } from './lazy.ts';
 import { managedStdioLaunch } from './stdio.ts';
@@ -55,6 +55,11 @@ async function handshake(send: Send): Promise<Probed> {
   };
 }
 
+/** The mark of a stdio server that ended before it answered the handshake. */
+const EXITED = 'MCP_EXITED';
+/** What `fetch` reports for an address that refused the connection or a host name that does not resolve. */
+const UNREACHABLE = new Set(['ECONNREFUSED', 'ConnectionRefused', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET', 'FailedToOpenSocket']);
+
 async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: string, signal: AbortSignal): Promise<Probed> {
   signal.throwIfAborted();
   const { command, args, env } = managedStdioLaunch(server);
@@ -90,7 +95,7 @@ async function probeStdio(core: Core, server: ManagedServer & StdioServer, cwd: 
     void stderrDrained(child.stderr).then(() => {
       // A timeout or premature close can leave a partial credential in the capture.
       const detail = child.stderr.readableEnded && stderr !== null ? server.redact(stderr).trim().slice(-500) : '';
-      fail(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'));
+      fail(Object.assign(new Error(detail ? `The MCP server process exited before answering: ${detail}` : 'The MCP server process exited before answering'), { code: EXITED }));
     });
   };
   child.once('exit', onExit);
@@ -153,7 +158,7 @@ async function probeHttp(server: HttpServer, signal: AbortSignal, revoked: Abort
       const body = JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params });
       const response = await mcpFetch(server, 'POST', headers, signal, body);
       if (!response.ok || requestId === undefined) await response.body?.cancel();
-      if (!response.ok) throw new Error(`The MCP server returned HTTP ${response.status}`);
+      if (!response.ok) throw Object.assign(new Error(`The MCP server returned HTTP ${response.status}`), { status: response.status });
       if (requestId === undefined) return {};
       const session = response.headers.get('mcp-session-id');
       if (session !== null) headers.set('mcp-session-id', session);
@@ -183,7 +188,18 @@ export async function probeMcp(core: Core, definition: McpServer, revoked: Abort
   } catch (error) {
     const reason = revoked.aborted ? messageOf(revoked.reason)
       : deadline.aborted ? 'The MCP server did not answer before the test deadline' : messageOf(error);
-    return { ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), tools: [], latencyMs: Math.round(performance.now() - started) };
+    const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
+    const http = server !== undefined && 'url' in server;
+    const failure: McpProbeFailure | undefined = revoked.aborted ? undefined : deadline.aborted ? 'timeout'
+      : error instanceof McpSignInNeeded ? 'signIn'
+      : server !== undefined && !http && code === 'ENOENT' ? 'commandMissing'
+      : code === EXITED ? 'exited'
+      : http && typeof code === 'string' && UNREACHABLE.has(code) ? 'unreachable'
+      : http && typeof status === 'number' ? 'httpStatus' : undefined;
+    return {
+      ok: false, error: (server?.redact(reason) ?? reason).slice(0, 700), ...(failure ? { failure } : {}),
+      ...(failure === 'httpStatus' ? { status: status as number } : {}), tools: [], latencyMs: Math.round(performance.now() - started),
+    };
   } finally {
     if (scratch !== undefined) {
       try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Best-effort cleanup on busy handles. */ }

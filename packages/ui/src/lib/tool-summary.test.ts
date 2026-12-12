@@ -64,7 +64,7 @@ describe('permissionSentence', () => {
   });
 
   it('names the tool when it cannot tell', () => {
-    expect(permissionSentence('mcp__weather__forecast', { city: 'Lyon' })).toBe('Use its mcp__weather__forecast tool');
+    expect(permissionSentence('mcp__weather__forecast', { city: 'Lyon' })).toBe('Use the mcp__weather__forecast tool');
   });
 });
 

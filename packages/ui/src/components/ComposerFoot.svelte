@@ -41,7 +41,9 @@
   const answerEntries = textEntries();
   let answers = $derived(thread?.pendingAnswers?.length ? thread.pendingAnswers : null);
   let queued = $derived(composer && composer.queued.length > 0 ? composer : null);
-  let permission = $derived(thread ? store.pendingPermissions.find((request) => request.threadId === thread.id) ?? null : null);
+  /** This thread's waiting permissions, the same list Send declines (`ComposerBar`): the pill names the oldest and counts them all. */
+  let permissions = $derived(thread ? store.pendingPermissions.filter((request) => request.threadId === thread.id) : []);
+  let permission = $derived(permissions[0] ?? null);
   /** What this thread's subagents wait on approval for: the thread's row says "Needs you", so the ask shows here, where it is read. */
   let kids = $derived(thread ? new Map(store.threads.filter((row) => row.parentThreadId === thread.id && !row.archived).map((row) => [row.id, row] as const)) : null);
   let childAsks = $derived(kids?.size ? store.pendingPermissions.filter((request) => kids.has(request.threadId)) : []);
@@ -76,13 +78,13 @@
     {#each childAsks as request (request.id)}
       {@const child = kids?.get(request.threadId)}
       <Deferred part={permissionCard}>{#snippet children(PermissionCard)}<PermissionCard toolName={request.toolName} decision={null} {request}
-        answer={(decision) => store.answer(request.id, decision)}
+        answer={(decision, always) => store.answer(request.id, decision, always)}
         asker={{ title: child?.title ?? '', open: () => { void store.open(request.threadId); } }} />{/snippet}</Deferred>
     {/each}
   </div>
 {/if}
 <div class="foot" class:alone data-testid="composer-foot">
-  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} answer={(decision: 'allow' | 'deny') => store.answer(permission.id, decision)} />{/await}{/if}
+  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} count={permissions.length} answer={(decision: 'allow' | 'deny', always?: boolean) => store.answer(permission.id, decision, always)} />{/await}{/if}
 </div>
 
 <style>
@@ -131,7 +133,7 @@
     padding: 0 6px 0 14px;
     white-space: nowrap;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .strip-lines { --foot-row: 36px; }
     .foot { --foot-row: 40px; --foot-radius: var(--radius-xl); }
     :is(.strip-lines, .foot) :global(.foot-row) { padding: 0 2px 0 12px; }

@@ -21,8 +21,10 @@ import type {
 } from '@boite/contracts';
 import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
-import { strings } from '../strings';
+import { fill, strings } from '../strings';
+import { undo, UNDO_MS } from '../undo.svelte';
 import { RpcFailure } from '../rpc-error';
+import { sameEpisode } from '../memory-timeline';
 import { coreHref } from '../endpoint';
 import { titleFrom } from '../format';
 import type { FileAnswer } from '../store.svelte';
@@ -53,6 +55,8 @@ export class Workbench {
    * news about the machine.
    */
   memoryStop = $state.raw<MemoryEvent | null>(null);
+  /** The last stop of the episode the user put away: the same program stopped again soon after stays away. */
+  private putAway: MemoryEvent | null = null;
   /** Whether the machine is held awake and can be; null until read, or from a core without `resources.keepAwake`. */
   keepAwake = $state.raw<KeepAwakeStatus | null>(null);
   private memoryRevision = 0;
@@ -64,16 +68,20 @@ export class Workbench {
     this.memory = null;
     this.memoryState = null;
     this.memoryStop = null;
+    this.putAway = null;
     this.keepAwake = null;
   }
 
   memoryEvent(event: MemoryEvent): void {
     this.memoryRevision++;
     this.memoryState = event.state;
-    if (event.kind === 'killed') this.memoryStop = event;
+    if (event.kind !== 'killed') return;
+    if (sameEpisode(this.putAway, event)) this.putAway = event;
+    else this.memoryStop = event;
   }
 
   dismissMemoryStop(): void {
+    this.putAway = this.memoryStop;
     this.memoryStop = null;
   }
 
@@ -115,6 +123,8 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
+  /** Cards removed while their Undo is offered: off the board and the panel alike, still on the machine until it expires. */
+  removingTodos = $state<string[]>([]);
   /** The thread `trace` belongs to, and whether the trace surface is on screen to read it. */
   tracedThreadId: ThreadId | null = null;
   traceWatched = false;
@@ -169,18 +179,30 @@ export class Workbench {
     }
   }
 
-  gitStatus(threadId: ThreadId): Promise<FileAnswer<GitStatus>> {
-    return this.#fileCall('git.status', { threadId }, this.#gitReadError);
+  /**
+   * Outside a repository, the files the thread's agent changed, read from its
+   * own calls, stand in for git's list, marked `own`. A core without that list
+   * leaves the refusal.
+   */
+  async gitStatus(threadId: ThreadId): Promise<FileAnswer<GitStatus & { own?: true }>> {
+    const answer = await this.#fileCall('git.status', { threadId }, this.#gitReadError);
+    if (answer.ok || !answer.outside) return answer;
+    const own = await this.#fileCall('files.changes', { threadId }, () => answer);
+    return own.ok ? { ok: true, value: { branch: null, upstream: null, ahead: 0, behind: 0, changes: own.value.changes, own: true } } : own;
   }
 
-  /** `oldPath` is the origin `git.status` gave the path, null for none; undefined lets the core ask git. */
-  gitDiff(threadId: ThreadId, path: string, ref?: string, oldPath?: string | null): Promise<FileAnswer<GitDiff>> {
+  /**
+   * `oldPath` is the origin `git.status` gave the path, null for none; undefined lets the core ask git.
+   * `own` reads a file of the agent's own list instead: the file now and what it held before its calls.
+   */
+  gitDiff(threadId: ThreadId, path: string, ref?: string, oldPath?: string | null, own = false): Promise<FileAnswer<GitDiff & { partial?: boolean }>> {
+    if (own) return this.#fileCall('files.changeDiff', { threadId, path });
     return this.#fileCall('git.diff', { threadId, path, ...(ref === undefined ? {} : { ref }), ...(oldPath === undefined ? {} : { oldPath }) }, this.#gitReadError);
   }
 
-  #gitReadError = (error: unknown): { ok: false; error: string } => {
+  #gitReadError = (error: unknown): { ok: false; error: string; outside?: true } => {
     const outside = error instanceof RpcFailure && (error.data as Partial<GitOutsideRepository> | undefined)?.reason === 'not-a-repository';
-    return { ok: false, error: outside ? strings.changes.outsideRepository : this.ctx.reason(error) };
+    return outside ? { ok: false, error: strings.changes.outsideRepository, outside: true } : { ok: false, error: this.ctx.reason(error) };
   };
 
   listFiles(threadId: ThreadId, path?: string): Promise<FileAnswer<FileEntry[]>> {
@@ -292,6 +314,19 @@ export class Workbench {
   async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {
     if (!this.#mayTodos()) return;
     return this.ctx.command('todos.remove', { threadId, todoId });
+  }
+
+  /**
+   * A card off the board and the panel at once, with Undo for as long as the
+   * toast offers it. The machine forgets it only then (`commit`), so Undo
+   * brings back its text, column and conversation; it stays hidden until the
+   * machine's answer, and a refusal shows it again.
+   */
+  removeTodoLater(todo: Todo, commit: () => Promise<unknown>): void {
+    const shown = () => { this.removingTodos = this.removingTodos.filter(id => id !== todo.id); };
+    this.removingTodos = [...this.removingTodos, todo.id];
+    const timer = setTimeout(() => { void commit().catch(() => undefined).finally(shown); }, UNDO_MS);
+    undo.offer(fill(strings.board.removed, { text: titleFrom(todo.text) }), async () => { clearTimeout(timer); shown(); });
   }
 
   /**

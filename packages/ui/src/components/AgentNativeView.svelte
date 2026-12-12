@@ -3,6 +3,7 @@
   import { watchBrowserBounds } from '../lib/browser-bounds';
   import { browserPresentation } from '../lib/browser-presentation';
   import { strings } from '../lib/strings';
+  import type { Snippet } from 'svelte';
   import BrowserNav from './BrowserNav.svelte';
 
   /**
@@ -12,7 +13,8 @@
    * driving the same webview through the core while it shows here.
    */
   /** `search` is the address template of the machine that hosts the tab, from its own policy; null for the default engine. */
-  let { view, url, search }: { view: string; url: string; search: string | null } = $props();
+  /** `below`: the page's state under the toolbar, which stays where it is when a line appears. */
+  let { view, url, search, below }: { view: string; url: string; search: string | null; below?: Snippet } = $props();
 
   let slot = $state<HTMLDivElement>();
   let preview = $state<string | null>(null);
@@ -53,6 +55,7 @@
         oninput={e => { draft = e.currentTarget.value; }} onfocus={e => { draft = e.currentTarget.value; e.currentTarget.select(); }} onblur={() => { draft = null; }} />
     {/snippet}
   </BrowserNav>
+  {@render below?.()}
   {#if problem}<p class="error" role="alert">{problem}</p>{/if}
   <div class="slot" bind:this={slot} data-testid="agent-browser-slot">
     {#if preview}<img class="overlay-preview" src={preview} alt="" />{/if}

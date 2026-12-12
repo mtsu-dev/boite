@@ -165,6 +165,22 @@ test('a failed turn keeps its duration and timestamps without claiming it comple
   expect(document.querySelector('[data-testid=turn-summary]')?.getAttribute('aria-label')).toBe('Failed');
 });
 
+test('a stopped turn says so on its line at rest, not the words of a finished one', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped' }) } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Stopped after 4m 41s');
+  // "Stopped after" said it: the time follows alone, never "stopped" twice.
+  expect(text('turn-finished-at')).toBe(clockTime(STARTED + 281_000));
+  expect(document.querySelector('[data-testid=turn-summary]')?.classList.contains('settled')).toBe(false);
+});
+
+test('a stopped turn with no time of its own still says it stopped, beside the time it did', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'stopped', startedAt: null }) } });
+  flushSync();
+  expect(document.querySelector('[data-testid=turn-elapsed]')).toBeNull();
+  expect(text('turn-finished-at')).toBe(`stopped ${clockTime(STARTED + 281_000)}`);
+});
+
 test('a turn that carries on after monitoring counts from the user request, its own share on hover', () => {
   // The user's request worked 30 minutes before Boite woke the agent for this one.
   running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
@@ -172,6 +188,39 @@ test('a turn that carries on after monitoring counts from the user request, its 
   const shown = document.querySelector('[data-testid=turn-elapsed]');
   expect(shown?.textContent).toBe('Worked for 34m 41s');
   expect(shown?.getAttribute('title')).toBe('This reply alone: 4m 41s');
+});
+
+test('the time a card waited on the user is not the agent\'s work: the line says it apart', () => {
+  // 4m 41s in all, 2m 30s of it on the user's answer to a permission.
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ waited: 150_000 }) } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Worked for 2m 11s');
+  expect(text('turn-waited')).toBe('waited 2m 30s for you');
+});
+
+test('a turn resumed after a restart counts none of the wait the stopped turn before it stood on', () => {
+  // The card waited 1h 12m until the restart stopped its turn; Boite resumed the request, which worked 20s more.
+  const resume = { ...compactExecution, operation: 'resume' as const, automatic: undefined };
+  const stopped = turn({ id: 'stopped', status: 'stopped', finishedAt: STARTED + 4_325_000, waited: 4_320_000 });
+  const resumed = turn({ id: 'resumed', queuedAt: STARTED + 4_330_000, startedAt: STARTED + 4_330_000, finishedAt: STARTED + 4_350_000, execution: resume });
+  const store = { connection: 'ready', clockOffset: 0, openThread: { id: 't-1', status: 'idle', turns: [stopped, resumed] } } as unknown as Store;
+  const message = { id: 'answer', role: 'assistant', turnId: 'resumed', parts: [] } as unknown as Message;
+  running = mount(MessageTurnSummary, { target: document.body, props: { store, threadId: 't-1', turn: resumed, turns: [stopped, resumed], message, messages: [message] } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Worked for 25s');
+  expect(document.querySelector('[data-testid=turn-waited]')).toBeNull();
+});
+
+test('a running turn the user answered counts its work from its thread\'s closed waits', () => {
+  vi.useFakeTimers({ now: STARTED + 200_000 });
+  const message = { id: 'prompt', role: 'user', turnId: 'turn-1', parts: [{ type: 'text', text: 'Push the branch' }] } as Message;
+  running = mount(MessageTurnSummary, { target: document.body, props: {
+    store: { connection: 'ready', openThread: { id: 't-1', status: 'running', turns: [], waited: 180_000 } } as unknown as Store,
+    threadId: 't-1', turn: turn({ status: 'running', finishedAt: null, usage: null }), message, messages: [message],
+  } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Working for 20s');
+  expect(text('turn-waited')).toBe('waited 3m 00s for you');
 });
 
 test('a wake on a watched pull request the next day counts the work, not the night between', () => {
@@ -210,7 +259,7 @@ test('a compaction keeps its own duration whatever request it follows', () => {
 
 test.each([
   ['a finished turn', {}, [], true],
-  ['a stopped turn', { status: 'stopped' }, [], true],
+  ['a stopped turn', { status: 'stopped' }, [], false],
   ['a failed turn', { status: 'error' }, [], false],
   ['a running turn', { status: 'running', finishedAt: null, usage: null }, [], false],
   ['a finished turn with work left running', {}, [{ id: 'bash-1', kind: 'shell', description: 'bun run dev', toolId: 'tool-1', startedAt: STARTED }], false],

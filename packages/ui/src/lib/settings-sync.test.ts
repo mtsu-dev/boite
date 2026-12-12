@@ -53,6 +53,22 @@ test('the target takes the portable settings, the keybindings and the brain swit
   expect((await to.call('brain.status', {})).config).toMatchObject({ path: 'E:/Target/brain', enabled: true, globalInstructions: false, boiteGuide: false });
 });
 
+test('a command with several keys crosses whole, and one already the same on the target is not written again', async () => {
+  const from = await machine();
+  const to = await machine();
+  const keys = ['mod+k', { key: 'mod+shift+p', when: 'terminal' as const }];
+  await from.call('keybindings.set', { command: 'palette', chord: keys });
+  await from.call('keybindings.set', { command: 'pin', chord: [{ key: 'mod+alt+p', when: 'outside-terminal' }] });
+  await to.call('keybindings.set', { command: 'pin', chord: [{ key: 'mod+alt+p', when: 'outside-terminal' }] });
+  const spy = vi.spyOn(to, 'call');
+
+  await syncSettings(await end(from), await end(to));
+
+  expect((await to.call('keybindings.get', {})).bindings).toMatchObject({ palette: keys, pin: [{ key: 'mod+alt+p', when: 'outside-terminal' }] });
+  const written = spy.mock.calls.filter(([method]) => method === 'keybindings.set').map(([, params]) => (params as { command: string }).command);
+  expect(written).toEqual(['palette']);
+});
+
 test('a target with no brain is told so, and a login never crosses', async () => {
   const from = await machine();
   const to = await machine({ uninstalled: true });

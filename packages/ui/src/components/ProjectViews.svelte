@@ -4,7 +4,7 @@
   import { projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { work } from '../lib/work-prefs.svelte';
-  import { projectName } from '../lib/format';
+  import { shortProjectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import DisplayOptions from './DisplayOptions.svelte';
@@ -26,7 +26,7 @@
   const selected = $derived(projectView.selected(entries));
   const target = $derived(workspace.view === 'recent' && selected ? selected.project : store.openProject ?? store.projects.find(p => !p.archived));
   const targetOwner = $derived(workspace.view === 'recent' && selected ? selected.machine.store : store);
-  const newLabel = $derived(target ? fill(strings.sidebar.newThreadIn, { project: projectName(target) }) : strings.sidebar.newThread);
+  const newLabel = $derived(target ? fill(strings.sidebar.newThreadIn, { project: shortProjectName(target) }) : strings.sidebar.newThread);
   /** The filters that hide threads, counted on the display button: the project Recent lists, the machine. */
   const filters = $derived(Number(workspace.view === 'recent' && selected !== undefined) + Number(machineFilter.shown(workspace.machinesOr(store)) !== null));
   const addProject = $derived(store.addsProjects && work.shows('sidebar.add-project') ? () => { store.projectPickerOpen = true; } : undefined);
@@ -91,10 +91,10 @@
   }
   /* Level with the main column's bar: the head's middle on the title band's (RailFrame.svelte pulls the column up
      over that band and pads it 6 px), so the arrows, Filter and search share one line with the bar's buttons. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .list-head { margin-top: calc(var(--titlebar) / 2 - 18px - 6px); }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* `button.icon` grows to the touch target on a phone. */
     .list-head :global(button.icon) { width: var(--touch-target); height: var(--touch-target); }
   }

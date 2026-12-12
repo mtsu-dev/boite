@@ -143,7 +143,7 @@ export function groupMethods(ctx: FakeContext) {
         if (!text.startsWith(GROUP_INVITE_PREFIX)) throw new Error('prefix');
         invite = JSON.parse(atob(text.slice(GROUP_INVITE_PREFIX.length))) as typeof invite;
       } catch {
-        throw invalid(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, as "Invite a machine" gives it`, 'invite');
+        throw invalid(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, or the whole link for a computer that Add a device gives`, 'invite');
       }
       if (invite.c === ctx.identity.coreId) throw refuse('this invitation was made on this machine; paste it on the machine that joins', 'invite');
       const host = typeof invite.c === 'string' ? fakeCore(invite.c) : undefined;
@@ -214,6 +214,15 @@ export function groupMethods(ctx: FakeContext) {
         url: `${origin}/?grant=fake-grant-${ctx.seq}#${DEVICE_LINK_JOIN}=${encodeURIComponent(invite)}`,
         expiresAt
       };
+    },
+    'group.cancelDevice': async (params) => {
+      const url = typeof params?.url === 'string' ? params.url : '';
+      if (!/[?&]grant=/.test(url) || !url.includes(`#${DEVICE_LINK_JOIN}=`)) throw invalid(`url: expected the link Add a device gave, with ?grant= and #${DEVICE_LINK_JOIN}=`, 'url');
+      try {
+        const invite = JSON.parse(atob(inviteOf(url).slice(GROUP_INVITE_PREFIX.length))) as { c?: unknown; t?: unknown };
+        if (invite.c === ctx.identity.coreId && typeof invite.t === 'string') ctx.roster?.invites.delete(invite.t);
+      } catch { /* Not an invitation of this machine: nothing of it to close. */ }
+      return { ok: true as const };
     },
     'group.revokeDevice': async (params) => {
       const roster = required(ctx);

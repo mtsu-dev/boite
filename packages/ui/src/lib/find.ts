@@ -1,6 +1,7 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, visibleAnswer } from './message-display';
 import { planOf } from './plan';
+import { fill, strings } from './strings';
 
 /**
  * One occurrence of the query: in which message, which one there counting from
@@ -25,8 +26,8 @@ function occurrences(text: string, needle: string): number[] {
 
 /**
  * What each part of a message shows as text, in the order the page draws it:
- * the prompt, or the answer without its hidden markers, and a plan card's
- * plan. Other tool cards are folded to one line and left out.
+ * the prompt, or the answer without its hidden markers, a plan card's
+ * plan and a council card's title. Other tool cards are folded to one line and left out.
  */
 function readable(message: Message): { part: number; text: string }[] {
   return message.parts.flatMap((part, index) => {
@@ -35,6 +36,7 @@ function readable(message: Message): { part: number; text: string }[] {
       const plan = planOf(part.name, part.input);
       return plan === null ? [] : [{ part: index, text: plan }];
     }
+    if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
   });
 }
@@ -84,10 +86,15 @@ export function messageSearchPosition(message: Message, terms: MessageSearchTerm
   }
 }
 
-export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): void {
-  if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return;
+/**
+ * Marks a search's words in a row's text and returns the first, for the caller to bring into view: a long message
+ * opens at its top, its words screens below. A part inside another matched part is read once, with it.
+ */
+export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): Range | null {
   const ranges: Range[] = [];
   for (const part of root.querySelectorAll(selector)) {
+    const outer = part.parentElement?.closest(selector);
+    if (outer && root.contains(outer)) continue;
     const nodes: { node: Node; start: number; end: number }[] = [];
     let text = '';
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
@@ -109,8 +116,11 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
       ranges.push(range);
     }
   }
-  if (ranges.length) CSS.highlights.set(MESSAGE_SEARCH, new Highlight(...ranges));
-  else CSS.highlights.delete(MESSAGE_SEARCH);
+  if (typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight !== 'undefined') {
+    if (ranges.length) CSS.highlights.set(MESSAGE_SEARCH, new Highlight(...ranges));
+    else CSS.highlights.delete(MESSAGE_SEARCH);
+  }
+  return ranges[0] ?? null;
 }
 
 export function clearMessageSearch(): void {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, Copy, Files, FlaskConical, GitPullRequest, Mail, Pencil, PlugZap, RotateCw, Trash2, Webhook, X } from '@lucide/svelte';
   import type { AgentTrigger } from '@boite/contracts';
-  import { triggerWebhookUrl } from '../../lib/agent-trigger';
+  import { mailboxLabel, triggerWebhookUrl } from '../../lib/agent-trigger';
   import type { AgentsView } from '../../lib/agents.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { copyText } from '../../lib/clipboard';
@@ -105,7 +105,7 @@
     <span class="routine-icon" title={t.kinds[trigger.source.kind]}><Icon size={compact ? 14 : 16} strokeWidth={1.75} /></span>
     <div class="routine-text">
       <strong title={trigger.name}>{trigger.name}</strong>
-      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.connector}{' · '}{fill(t.mailboxConnector, { connector: mailbox.connector })}{/if}{#if sortedBy}{' · '}{fill(t.sortedBy, { model: sortedBy })}{/if}</span>
+      <span class="routine-when">{t.kinds[trigger.source.kind]}{#if project}{' · '}{project.name}{/if}{#if mailbox?.connector}{' · '}{mailboxLabel(mailbox)}{/if}{#if sortedBy}{' · '}{fill(t.sortedBy, { model: sortedBy })}{/if}</span>
       {#if trigger.watchUnavailable}<span class="trigger-last failed">{trigger.watchUnavailableReason === 'limit' ? t.watchLimit : t.watchUnavailable}</span>{/if}
       {#if projectUnavailable}<span class="trigger-last failed">{t.projectUnavailable}</span>{/if}
       {#if mailboxDown}<span class="trigger-last failed" data-testid="trigger-mailbox-state">{mailbox?.status === 'lost' ? t.mailboxLost : t.mailboxWaiting}</span>{/if}
@@ -203,7 +203,7 @@
   .set-aside summary { cursor: pointer; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .set-aside ul { display: grid; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
   .set-aside li { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .set-aside { margin-left: 0; }
     .set-aside summary { min-height: var(--control-touch); display: flex; align-items: center; }
     .webhook-fields { margin-left: 0; }

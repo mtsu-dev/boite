@@ -59,7 +59,7 @@
   header button { flex: none; }
   h2 { flex: 1; min-width: 0; }
   .settings { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); }
     header { padding: 8px 10px; }
   }

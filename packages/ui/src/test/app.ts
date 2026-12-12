@@ -38,6 +38,8 @@ afterEach(() => {
   // Through the writer, so the reactive mirror hears the reset too, the build a test named included.
   window.localStorage.removeItem(BUILD_STORAGE_KEY);
   writeExperiments([]);
+  // The store outlives the app: a link left open would keep Add a device from drawing the next test's own.
+  store.closeDeviceInvite();
   rightPanel.floating = false;
   rightPanel.maximized = false;
   window.localStorage.clear();

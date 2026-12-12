@@ -5,8 +5,10 @@ import { Store } from './store.svelte';
 import { strings } from './strings';
 import { readDraftJournal, writeDraftJournal } from './draft-journal';
 import { webcrypto } from 'node:crypto';
-import { ATTACHMENTS_PER_TURN } from '@boite/contracts';
+import { ATTACHMENTS_PER_TURN, RpcErrorCode } from '@boite/contracts';
+import { RpcFailure } from './rpc-error';
 import { unresolvedAssetId } from './draft-attachments';
+import { actionNotice } from './action-notice.svelte';
 
 // jsdom has no IndexedDB: the durable journal is a recorder here, and reads come back empty.
 vi.mock('./draft-journal', () => ({ readDraftJournal: vi.fn(async () => null), writeDraftJournal: vi.fn(async () => {}) }));
@@ -219,6 +221,28 @@ test('a journal that never opens is reported once its retries run out', async ()
   expect(vi.mocked(readDraftJournal)).toHaveBeenCalledTimes(1 + 20);
 });
 
+test('a journal write that runs out of time goes again without a toast, and a refused one is named once', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const late = () => new DOMException('Draft journal did not write within 3 seconds', 'TimeoutError');
+  const writes = vi.mocked(writeDraftJournal);
+  writes.mockRejectedValueOnce(late()).mockRejectedValueOnce(late()).mockRejectedValueOnce(late());
+  const store = await ready('slow-writes');
+  store.editComposerText('t-trace', 'Typed on a loaded machine');
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(store.error).toBeNull();
+  expect(writes.mock.calls.length).toBeGreaterThan(3);
+  expect(await store.flushDrafts()).toBe(true);
+
+  writes.mockRejectedValue(new DOMException('Denied', 'UnknownError'));
+  store.editComposerText('t-trace', 'Typed after the disk refused');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.error).toBe(strings.errors.draftStorage);
+  store.error = null;
+  store.editComposerText('t-trace', 'Typed after the toast was closed');
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(store.error).toBeNull();
+});
+
 test('a journal that opens late gives back the bytes its backup kept only as IDs, and edits made meanwhile win', async () => {
   vi.stubGlobal('indexedDB', {}); // The recorder acknowledges the strict durable write, so the backup drops the bytes.
   const first = await ready('late-assets');
@@ -345,6 +369,26 @@ test('unresolved attachment placeholders cannot reach a turn or create a thread'
   expect(store.error).toBe(strings.errors.draftAttachment);
   expect(await store.send('Keep the file', 't-trace', [attachment])).toBe(false);
   expect(store.error).toBe(strings.errors.draftAttachment);
+});
+
+test('a first message on an account nobody is signed in to creates no empty thread', async () => {
+  const store = await ready();
+  store.startDraft(store.projects[0]!.id);
+  store.editComposerText('draft', 'Nothing can answer this yet');
+  const choice = store.defaultChoice()!;
+  store.accounts = store.accounts.map(account => account.id === choice.accountId ? { ...account, status: 'unauthenticated' } : account);
+  // The model check passes, and the core refuses the turn as it does for an account with no login.
+  vi.spyOn(store, 'prepareDraftChoice').mockImplementation(async (picked) => picked);
+  const call = store.client!.call.bind(store.client!);
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'turns.start'
+    ? Promise.reject(new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'the account Default is not logged in', data: { accountId: choice.accountId, providerId: choice.providerId, providerName: 'Claude' } }))
+    : call(method as never, params as never)) as typeof call);
+  const count = store.threads.length;
+  expect(await store.submit('Nothing can answer this yet', choice)).toBe(false);
+  expect(store.threads).toHaveLength(count);
+  expect(store.openThread).toBeNull();
+  expect(store.composerStates.draft?.text).toBe('Nothing can answer this yet');
+  expect(store.error).toContain(store.providerOf(choice.providerId)!.name);
 });
 
 test('moving a draft into a project that has one keeps both', async () => {
@@ -567,6 +611,8 @@ test('an incognito draft starts a hidden conversation that leaving erases, and t
   store.setDraftProject(null);
   store.setDraftIncognito(true);
   expect(store.draft?.incognito).toBe(true);
+  // Not a row in the sidebar either, while it is only a draft.
+  expect(store.draftEntries.some(entry => entry.text.includes('Unsent secret'))).toBe(false);
   await store.flushDrafts();
   expect(Object.values(localStorage).some(value => value.includes('Unsent secret'))).toBe(false);
   expect(JSON.stringify(vi.mocked(writeDraftJournal).mock.calls)).not.toContain('Unsent secret');
@@ -708,6 +754,24 @@ test('sending one draft of a project keeps the others, and Ctrl+Enter opens a fr
   store.startDraft(undefined, { draftId: kept });
   expect(await store.submit('Keep me', store.defaultChoice()!)).toBe(true);
   expect(store.draftEntries).toEqual([]);
+});
+
+test('Ctrl+Enter says the message went and leads back to its thread from the fresh draft', async () => {
+  const store = await ready();
+  const [a] = store.projects;
+  actionNotice.dismiss();
+  store.startDraft(a!.id, { fresh: true });
+  store.editComposerText('draft', 'Send me away');
+  const before = new Set(store.threads.map(thread => thread.id));
+  expect(await store.submitAndDraft('Send me away', store.defaultChoice()!)).toBe(true);
+  const sent = store.threads.find(thread => !before.has(thread.id));
+  expect(sent).toBeDefined();
+  expect(store.openThread).toBeNull();
+  expect(actionNotice.current?.title).toBe(strings.composer.sentAway);
+  expect(actionNotice.current?.action).toBe(strings.composer.openSent);
+  actionNotice.take();
+  await vi.waitFor(() => expect(store.openThread?.id).toBe(sent!.id));
+  expect(actionNotice.current).toBeNull();
 });
 
 test('a draft row that outlived its draft opens an empty draft, never another parked one', async () => {

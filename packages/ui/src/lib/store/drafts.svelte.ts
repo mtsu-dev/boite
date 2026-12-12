@@ -88,6 +88,10 @@ export class Drafts {
   #revision = 0;
   #assetIds = new Map<string, string>();
   #writeFailed = false;
+  /** Durable writes in a row that ran out of time: a loaded machine, not a refusal. */
+  #slowWrites = 0;
+  /** The failed write was named; the next is named only after a write lands again. */
+  #writeNoticed = false;
   #hydrated = $state(false);
   #durableReady = $state(false);
   /** A file the durable journal has never held: its bytes live nowhere else yet. */
@@ -277,6 +281,8 @@ export class Drafts {
     this.#storedAssetIds.clear();
     this.#failedEntries.clear();
     this.#failedBackups.clear();
+    this.#slowWrites = 0;
+    this.#writeNoticed = false;
     this.#choiceUnsaved.clear();
     this.saved = {};
   }
@@ -447,9 +453,10 @@ export class Drafts {
     }
     if (s.draft) {
       // The open draft gets a row only once it holds something: an empty one is just the composer.
+      // An incognito one never does: it shows in no list (docs/conversations.md, Incognito).
       const id = draftKey(s.draft);
       const input = this.ctx.composer.composerStates.draft;
-      if (!input || !hasContent(input)) rows.delete(id);
+      if (!input || !hasContent(input) || s.draft.incognito) rows.delete(id);
       else rows.set(id, row(id, s.draft.projectId, input, true, s.draft.createdAt ?? 0));
     }
     // A draft with no project is sent to the drafts, so it is listed there once they exist.
@@ -532,7 +539,8 @@ export class Drafts {
     if (!this.#key) return;
     try {
       // Nothing typed into an incognito conversation or its draft reaches the device's storage.
-      const kept = source && !this.#incognito(source) ? withInFlight(source.input, this.#inFlight(source)) : null;
+      const held = source && !this.#incognito(source) ? this.#inFlight(source) : null;
+      const kept = source && !this.#incognito(source) ? withInFlight(source.input, held) : null;
       const input = kept && hasContent(kept) ? savedInput(kept, this.#assetId) : null;
       const value = input && source ? source.section === 'drafts' ? { draft: source.draft, input, parked: source.parked ?? 0, choice: source.choice ? $state.snapshot(source.choice) : null } : input : null;
       const stored = this.#storedAssetIds;
@@ -554,7 +562,8 @@ export class Drafts {
         const updatedAt = this.#revision = Math.max(Date.now(), this.#revision + 1);
         const entry = { section: source?.section ?? previous!.section, id: source?.id ?? previous!.id, value, serialized, assetRevision, backedUp: false };
         this.#entries.set(key, entry);
-        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null);
+        // A prompt on its way out leaves the core's box at once, as a cleared one does: the core may take its turn as the app dies.
+        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null || !!held?.request);
         // Each atomic entry includes its own revision; null is a deletion tombstone.
         // The old complete v1 backup remains available throughout migration.
         const line = `${this.#key}:entry:${key}`;
@@ -669,6 +678,8 @@ export class Drafts {
         await writeDraftJournal(next.key, next.value);
         if (next.key === this.#key) {
           this.#writeFailed = false;
+          this.#slowWrites = 0;
+          this.#writeNoticed = false;
           if (typeof indexedDB !== 'undefined') {
             const assets = journalAssets(next.value);
             if (assets.size !== this.#storedAssetIds.size || [...assets.keys()].some(id => !this.#storedAssetIds.has(id))) {
@@ -683,8 +694,15 @@ export class Drafts {
           }
         }
       }
-      catch {
-        if (next.key === this.#key) { this.#writeFailed = true; this.ctx.store.error = strings.errors.draftStorage; }
+      catch (error) {
+        if (next.key === this.#key) {
+          this.#writeFailed = true;
+          // A write that ran out of time goes again after a pause, as a late
+          // journal's read does; the synchronous backup holds the words
+          // meanwhile. Only a refusal, or a minute of them, is named, once.
+          if (slow(error) && ++this.#slowWrites < LATE_JOURNAL_ATTEMPTS) { this.#pending ??= next; this.#writeLater(); }
+          else if (!this.#writeNoticed) { this.#writeNoticed = true; this.ctx.store.error = strings.errors.draftStorage; }
+        }
       } finally { this.#writingAssets.clear(); this.#pruneAssets(); }
     }
   }

@@ -150,7 +150,7 @@ export function checkAttachments(attachments: Attachment[], provider: ProviderDe
 /** The user message of the turn, read back from the journal: the text and the images it carried. */
 export function lastUserInput(core: Core, threadId: ThreadId, turnId: TurnId): { prompt: string; attachments: Attachment[]; moved?: true; sentFrom?: { from: SentFrom; messageId: MessageId } } {
   const execution = core.journal.getTurn(turnId)?.execution;
-  const message = systemOperation(execution?.operation) || execution?.automatic
+  const message = systemOperation(execution?.operation) || execution?.automatic || execution?.operation === 'compact'
     ? Array.from(core.journal.walkTurnMessages(threadId, turnId)).find(m => m.role === 'system') ?? null
     : core.journal.lastUserMessage(threadId, turnId);
   if (message !== null) {

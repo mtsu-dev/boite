@@ -3,11 +3,11 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   folderRecovery: {
-    title: 'Le dossier de ce fil a disparu',
+    title: 'Le dossier de cette conversation a disparu',
     body: "Rien ne s'exécute ici tant qu'il ne travaille pas de nouveau dans un dossier.",
     info: "Boite a cherché {path} sans le trouver : il a été supprimé, déplacé ou renommé.",
     stillMissing: 'Toujours introuvable.',
-    subThread: 'Son fil parent peut le rétablir.',
+    subThread: 'Sa conversation parente peut le rétablir.',
     check: 'Vérifier à nouveau',
     choose: 'Choisir un autre dossier',
     worktree: 'Continuer dans un nouveau worktree',

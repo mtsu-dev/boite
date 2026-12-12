@@ -18,7 +18,7 @@ import { desktopShell } from './shell-platform';
 export const ONBOARDING_STORAGE_KEY = 'boite.onboarding';
 
 /** Bumped when the tour changes shape, not when a sentence in it is reworded. */
-export const ONBOARDING_VERSION = 7;
+export const ONBOARDING_VERSION = 8;
 
 export interface OnboardingRecord {
   version: number;
@@ -26,26 +26,27 @@ export interface OnboardingRecord {
   at: number;
 }
 
-export type OnboardingStep = 'welcome' | 'profile' | 'agents' | 'usage' | 'reach' | 'quiet' | 'privacy';
+export type OnboardingStep = 'welcome' | 'profile' | 'agents' | 'usage' | 'reach' | 'quiet';
 
 /**
  * The order they come in: what you talk to, who you are (the answer sets how
  * much the app shows), then how you talk to it, then what sits beside the
- * conversation, what it costs, how far it reaches, how it
- * behaves while you work, and finally the folder it all happens in.
+ * conversation, what it costs, how far it reaches, and how it behaves while
+ * you work. The analytics question is not a screen: it waits for a quiet
+ * moment after a first answer (`telemetry-ask.ts`).
  */
-const ORDER: readonly OnboardingStep[] = ['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet', 'privacy'];
+const ORDER: readonly OnboardingStep[] = ['welcome', 'profile', 'agents', 'usage', 'reach', 'quiet'];
 
 /**
  * A phone runs no agent: it follows a computer's conversations. Its tour says
  * that and stops. The profile preset, the demos of the panel and the taskbar,
- * the host's focus and audio switches and its analytics consent all describe
- * the computer, and stay in the tour that opens there.
+ * and the host's focus and audio switches all describe the computer, and stay
+ * in the tour that opens there.
  */
 const PHONE_ORDER: readonly OnboardingStep[] = ['welcome', 'reach'];
 
 /** The width under which the app draws its phone layout, the one Settings switches on too. */
-const PHONE_QUERY = '(max-width: 720px)';
+const PHONE_QUERY = '(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
 
 /** Whether this window is the phone layout of a browser, never the desktop shell. */
 export function onPhone(): boolean {
@@ -53,10 +54,17 @@ export function onPhone(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
 }
 
+/** A phone held sideways: wider than the phone layout, still a touch screen with little height. */
+const LANDSCAPE_PHONE_QUERY = '(pointer: coarse) and (max-height: 500px)';
+
+/** Whether the tour is the phone's two screens: the phone layout, or a phone turned sideways. */
+export function phoneTour(): boolean {
+  return onPhone() || (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia(LANDSCAPE_PHONE_QUERY).matches);
+}
+
 /** The screens this build shows, in order. A fresh array: the caller owns it. */
-export function steps(owner = true, phone = false): OnboardingStep[] {
-  if (phone) return [...PHONE_ORDER];
-  return ORDER.filter(step => step !== 'privacy' || owner);
+export function steps(phone = false): OnboardingStep[] {
+  return [...(phone ? PHONE_ORDER : ORDER)];
 }
 
 /** What the device remembers, or null when the tour has never been closed here. */

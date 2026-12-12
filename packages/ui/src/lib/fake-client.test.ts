@@ -1096,7 +1096,7 @@ test('a fake reviewed goal fails its first review, works on the finding and pass
   expect(review.verdicts.map(v => v.verdict)).toEqual(['fail', 'pass']);
   expect(review).toMatchObject({ phase: 'working', reviewerThreadId: null, delivered: 1 });
   for (const verdict of review.verdicts) expect((await client.call('threads.get', { threadId: verdict.threadId })).parentThreadId).toBe(threadId);
-  expect(thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/goal2 Rename the empty state', '/goal2 Rename the empty state']);
+  expect(thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]?.type === 'text' && m.parts[0].text)).toEqual(['/goal-reviewed Rename the empty state', '/goal-reviewed Rename the empty state']);
 });
 
 test('a fake reviewed goal keeps a checklist and sends a claim back while items stay open', async ({ createClient }) => {
@@ -1176,6 +1176,19 @@ test.for(['remove', 'complete'] as const)('fake %s invalidates a goal before its
   await vi.runAllTimersAsync();
   await stopping;
   expect((await client.call('threads.get', { threadId })).activity?.loop?.status).toBe('complete');
+});
+
+test('fake remove of a loop stops the iteration it is running', async ({ createClient }) => {
+  vi.useFakeTimers();
+  const client = await createClient({ delayMs: 50 });
+  const { id: threadId } = await newThread(client);
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'tick', intervalMs: 1000 } });
+  for (let i = 0; i < 100 && (await client.call('threads.get', { threadId })).status !== 'running'; i++) await vi.advanceTimersByTimeAsync(1);
+  await client.call('threads.activity.control', { threadId, kind: 'loop', action: 'remove' });
+  await vi.runAllTimersAsync();
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.activity?.loop).toBeNull();
+  expect(thread.turns.map(turn => turn.status)).toEqual(['stopped']);
 });
 
 test('fake settings ignore retired launch limits from older clients', async ({ createClient }) => {
@@ -1527,6 +1540,17 @@ test('the fake token limit compacts independently of idle moments without simula
   const thread = await client.call('threads.get', { threadId });
   expect(thread.context!.tokens).toBeLessThan(preTokens);
   expect(thread.messages.at(-1)?.parts.at(-1)).toMatchObject({ type: 'compaction', trigger: 'auto' });
+});
+
+// The core opens a compaction asked by hand on its labelled note, not a user bubble /undo would take back.
+test('a fake compaction asked by hand opens on a system note', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const threadId = 't-trace';
+  const users = (await client.call('threads.get', { threadId })).messages.filter(message => message.role === 'user').length;
+  const turn = await client.call('threads.compact', { threadId });
+  const thread = await client.call('threads.get', { threadId });
+  expect(thread.messages.find(message => message.turnId === turn.id)).toMatchObject({ role: 'system', parts: [{ type: 'text', displayText: 'Compact context' }] });
+  expect(thread.messages.filter(message => message.role === 'user')).toHaveLength(users);
 });
 
 test('the fake core compacts by itself at the end of a turn once the threshold is reached', async ({ createClient }) => {
@@ -1906,4 +1930,24 @@ test('a fake Release core names no build when it answers a shared project or the
   for (const call of calls) call.catch(() => undefined);
   // Here the association does not exist: the answer says so, never that the build lacks the feature.
   for (const call of calls) expect(String((await call.then(() => null, (error: Error) => error))?.message ?? '')).not.toContain('Nightly');
+});
+
+test('fake Always allow lets the same call through without a card until the mode changes, as on the core', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const { id: threadId } = await newThread(client);
+  await client.call('turns.start', { threadId, prompt: 'write it [permission]' });
+  await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
+  const [first] = await client.call('permissions.list', { threadId });
+  await expect(client.call('permissions.answer', { requestId: first!.id, decision: 'deny', always: true })).rejects.toMatchObject({ code: RpcErrorCode.InvalidParams });
+  await client.call('permissions.answer', { requestId: first!.id, decision: 'allow', always: true });
+  await client.settled();
+  await client.call('turns.start', { threadId, prompt: 'write it again [permission]' });
+  await client.settled();
+  expect(await client.call('permissions.list', { threadId })).toHaveLength(0);
+  const asked = (await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts).filter((part) => part.type === 'permission');
+  expect(asked.map((part) => part.decision)).toEqual(['allow', 'allow']);
+  await client.call('threads.update', { threadId, permissionMode: 'acceptEdits' });
+  await client.call('threads.update', { threadId, permissionMode: 'default' });
+  await client.call('turns.start', { threadId, prompt: 'and once more [permission]' });
+  await vi.waitFor(async () => expect(await client.call('permissions.list', { threadId })).toHaveLength(1));
 });

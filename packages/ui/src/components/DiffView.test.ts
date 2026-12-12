@@ -29,6 +29,20 @@ test('a long diff draws its first rows and the rest on demand, with exact counts
   expect(document.querySelector('[data-testid=diff-show-all]')).toBeNull();
 });
 
+test('one very long line draws its start and the rest on demand, like a long diff', () => {
+  const newText = `${'x'.repeat(195_000)}\n`;
+  running = mount(DiffView, { target: document.body, props: { path: 'twok.txt', oldText: '', newText } });
+  flushSync();
+  const text = () => document.querySelector('[data-testid=diff-row] .text')!.textContent!.length;
+  expect(text()).toBeLessThan(5000);
+  const more = document.querySelector<HTMLButtonElement>('[data-testid=diff-show-all]')!;
+  expect(more).not.toBeNull();
+  more.click();
+  flushSync();
+  expect(text()).toBe(195_000);
+  expect(document.querySelector('[data-testid=diff-show-all]')).toBeNull();
+});
+
 test('the head counts its lines like every change count: "+2 −1" in one span, a real minus', () => {
   running = mount(DiffView, { target: document.body, props: { path: 'a.ts', oldText: 'a\nb\n', newText: 'a\nc\nd\n' } });
   flushSync();

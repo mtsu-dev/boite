@@ -534,6 +534,8 @@ export interface DiagnosticProblem {
   message: string;
   /** Up to five threads it touched. */
   threadIds: ThreadId[];
+  /** The provider the latest occurrence names, when it names one: which account a sign-in problem is about. */
+  providerId?: string;
 }
 
 /** Aggregate anonymized records in newest-first order for diagnostic summaries. */
@@ -555,13 +557,17 @@ export function summarizeDiagnosticRecords(records: readonly CoreLogRecord[]) {
     if (!logLevelAtLeast(record.level, 'warn')) continue;
     const key = `${record.origin ?? 'core'}|${record.source}|${record.event}|${record.level}`;
     const problem = problems.get(key);
+    const providerId = typeof record.data?.providerId === 'string' ? record.data.providerId : undefined;
     if (problem === undefined) {
-      problems.set(key, { origin: record.origin ?? 'core', source: record.source, event: record.event, level: record.level as 'warn' | 'error', count: 1, firstAt: record.at, lastAt: record.at, message: record.message.slice(0, 500), threadIds: record.threadId ? [record.threadId] : [] });
+      problems.set(key, { origin: record.origin ?? 'core', source: record.source, event: record.event, level: record.level as 'warn' | 'error', count: 1, firstAt: record.at, lastAt: record.at, message: record.message.slice(0, 500), threadIds: record.threadId ? [record.threadId] : [], ...(providerId === undefined ? {} : { providerId }) });
     } else {
       problem.count += 1;
       if (record.at < problem.firstAt) problem.firstAt = record.at;
       // Read newest first: a record of the same instant is older, so the newest message stays.
-      if (record.at > problem.lastAt) { problem.lastAt = record.at; problem.message = record.message.slice(0, 500); }
+      if (record.at > problem.lastAt) {
+        problem.lastAt = record.at; problem.message = record.message.slice(0, 500);
+        if (providerId === undefined) delete problem.providerId; else problem.providerId = providerId;
+      }
       if (record.threadId && !problem.threadIds.includes(record.threadId) && problem.threadIds.length < 5) problem.threadIds.push(record.threadId);
     }
   }

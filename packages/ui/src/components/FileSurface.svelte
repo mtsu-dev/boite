@@ -13,6 +13,11 @@
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
+  import { panelTools } from '../lib/panel-tools.svelte';
+  import { decodeBase64, saveAttachmentUrl } from '../lib/attachment-save';
+  import { fileKind } from '../lib/file-links';
+  import { desktopShell } from '../lib/shell-platform';
+  import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
   import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
 
@@ -28,8 +33,11 @@
 
   let content = $state<FileContent | null>(null);
   let problem = $state<string | null>(null);
-  /** The file is not there: a page of its own, with the path looked for, rather than the core's error. */
-  let missing = $state(false);
+  /**
+   * The file is not there, or is no regular file (a socket, a pipe, a device the tree lists):
+   * a page of its own, with the path, rather than the core's error.
+   */
+  let missing = $state<'gone' | 'special' | null>(null);
   let loading = $state(false);
 
   // The editor
@@ -64,6 +72,14 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
   let path = $derived(surface.path ?? null);
+  const tools = panelTools();
+  /**
+   * A head under 420 px gives the file's name the room of its type and of
+   * Save's word (its icon stays, named by its tooltip): "markdown" and
+   * "Enregistrer" took the whole head at the strip's `tight` width and cut
+   * the name to its last letters.
+   */
+  const brief = $derived(!!tools && tools.room > 0 && tools.room < 420);
   /** The open file, named in the message box from the head's button: the phone's and the keyboard's way to what a drag of its tab does. */
   let mention = $derived<MentionSource | null>(path ? { kind: 'file', store, path } : null);
   let mentionable = $derived(mention !== null && mentionText(mention, store) !== null);
@@ -103,11 +119,13 @@
     if (threadId !== id || path !== wanted) return;
     if (!answer.ok) {
       content = null;
-      missing = /does not exist|is not a file|no longer a directory/.test(answer.error);
-      problem = missing ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' }) : fill(strings.files.readFailed, { reason: answer.error });
+      missing = /is not a file/.test(answer.error) ? 'special' : /does not exist|no longer a directory/.test(answer.error) ? 'gone' : null;
+      problem = missing === 'special' ? fill(strings.files.notRegularDetail, { path: wanted })
+        : missing === 'gone' ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' })
+        : fill(strings.files.readFailed, { reason: answer.error });
       return;
     }
-    missing = false;
+    missing = null;
     problem = null;
     content = answer.value;
     if (answer.value.kind === 'text') {
@@ -119,6 +137,25 @@
       fitted = true;
     }
   }
+
+  /**
+   * A PDF the core sent with its bytes, drawn from them in the browser's own
+   * viewer as the chat draws one: its ticket only downloads. Only bytes that
+   * start as a PDF get there.
+   */
+  let pdf = $state('');
+  $effect(() => {
+    const file = content;
+    if (file?.kind !== 'binary' || file.mime !== 'application/pdf' || !file.data) return;
+    const body = decodeBase64(file.data);
+    if (new TextDecoder().decode(body.subarray(0, 5)) !== '%PDF-') return;
+    const url = URL.createObjectURL(new Blob([body], { type: 'application/pdf' }));
+    pdf = url;
+    return () => { URL.revokeObjectURL(url); pdf = ''; };
+  });
+
+  /** Where the app saved the file shown: the binary's Download then says so. */
+  let saved = $state<{ path: string; at: string } | null>(null);
 
   /** A text file leaves as what the editor shows, unsaved edits included, through the browser's own download. */
   function downloadText(): void {
@@ -132,6 +169,20 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /**
+   * The app saves a file it cannot show into Downloads, as it does a file of
+   * the chat: its webview would hand the link to the system browser. A
+   * browser downloads it through the link itself.
+   */
+  async function downloadBinary(event: MouseEvent, file: { path: string; url: string }): Promise<void> {
+    if (!desktopShell()) return;
+    event.preventDefault();
+    try {
+      const result = await saveAttachmentUrl(baseName(file.path), file.url, false);
+      if (result) saved = { path: result.path, at: file.path };
+    } catch (reason) { store.error = errorText(reason); }
+  }
+
   async function save(): Promise<void> {
     const id = threadId;
     const wanted = path;
@@ -142,7 +193,7 @@
     // in an editor mounted after this one was closed, stays a draft.
     const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent));
     if (!answer.ok) {
-      missing = false;
+      missing = null;
       problem = fill(strings.files.writeFailed, { reason: answer.error });
       return;
     }
@@ -193,7 +244,9 @@
     if (!size || size.width === 0 || size.height === 0) return;
     const { width, height } = box();
     // jsdom lays nothing out, so a box of nothing keeps the picture at its size.
-    const next = width > 0 && height > 0 ? Math.min(width / size.width, height / size.height) : 1;
+    // A bitmap smaller than the panel stays at 100%: enlarged, a 48 px logo opened at 871% and blurred.
+    const vector = content?.kind === 'image' && content.mime === 'image/svg+xml';
+    const next = width > 0 && height > 0 ? Math.min(width / size.width, height / size.height, vector ? Infinity : 1) : 1;
     scale = clamp(next);
     left = (width - size.width * scale) / 2;
     top = (height - size.height * scale) / 2;
@@ -355,9 +408,9 @@
     {/if}
 
     {#if content?.kind === 'text' && (content.language || language)}
-      <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
+      <span class="meta ui-label" class:gone={brief} data-testid="file-language">{content.language ?? language}</span>
     {/if}
-    {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
+    {#if content}<span class="meta size ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
 
     {#if mentionable}
       <button
@@ -390,17 +443,19 @@
         type="button"
         class="small"
         data-testid="file-save"
+        aria-label={saving ? strings.files.saving : strings.common.save}
+        title={saving ? strings.files.saving : strings.common.save}
         disabled={!dirty || saving}
         onclick={() => void save()}
       >
         <Save size={13} strokeWidth={1.75} />
-        <span class="ui-label">{saving ? strings.files.saving : strings.common.save}</span>
+        <span class="ui-label" class:gone={brief}>{saving ? strings.files.saving : strings.common.save}</span>
       </button>
     {/if}
   </SurfaceHead>
 
   {#if problem !== null && missing}
-    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={strings.files.notFound} detail={problem} /></div>
+    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={missing === 'special' ? strings.files.notRegular : strings.files.notFound} detail={problem} /></div>
   {:else if problem !== null}
     <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="file-error" detail={problem} /></div>
   {:else if path === null}
@@ -452,6 +507,7 @@
         {/if}
         <textarea
         class="text mono"
+        data-own-scroll
         wrap="off"
         spellcheck="false"
         aria-label={strings.files.editorLabel}
@@ -500,13 +556,23 @@
     <div class="player">
       <audio class="media sound" controls preload="metadata" src={content.url} data-testid="file-audio"></audio>
     </div>
-  {:else}
-    <div class="blob" data-testid="file-binary">
-      <p class="notice">{strings.files.binary}</p>
-      <p class="meta mono">{content.mime}</p>
-      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download">
+  {:else if pdf}
+    {@const binary = content}
+    <iframe class="pdf" title={baseName(content.path)} src={pdf} referrerpolicy="no-referrer" data-testid="file-pdf"></iframe>
+    <div class="pdf-foot">
+      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, binary)}>
         <Download size={13} strokeWidth={1.75} />
-        <span class="ui-label">{strings.files.download}</span>
+        <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>
+      </a>
+    </div>
+  {:else}
+    {@const binary = content}
+    <div class="blob" data-testid="file-binary">
+      <p class="notice">{fileKind(content.path) === 'archive' ? strings.files.archive : strings.files.binary}</p>
+      <p class="meta">{bytes(content.bytes)}</p>
+      <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download" title={saved?.at === content.path ? saved.path : undefined} onclick={(event) => downloadBinary(event, binary)}>
+        <Download size={13} strokeWidth={1.75} />
+        <span class="ui-label">{saved?.at === content.path ? strings.artifacts.saved : strings.files.download}</span>
       </a>
     </div>
   {/if}
@@ -564,6 +630,11 @@
     flex: none;
     font-variant-numeric: tabular-nums;
   }
+
+  /* In a narrow strip the file's name and Save come first: the type and
+     Save's word go (`brief`), then the size. */
+  .gone,
+  :global(.surface-head.tighter) .meta { display: none; }
 
   .percent {
     min-width: 40px;
@@ -676,6 +747,12 @@
     outline: none;
   }
 
+  /* Long lines run past the side: the editor keeps the app's native bars, drawn
+     whether or not the pointer nears them, so a cut line reads as one that
+     continues (the edge thumbs only show near an edge). */
+  :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
+  :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
+
   /* ------------------------------------------------- the read-only line view */
 
   .lines {
@@ -779,6 +856,9 @@
   .sound {
     width: 100%;
   }
+
+  .pdf { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid var(--color-border); background: var(--color-surface-2); }
+  .pdf-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--color-border); }
 
   .blob {
     flex: 1;

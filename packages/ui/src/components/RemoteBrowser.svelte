@@ -1,24 +1,28 @@
 <script lang="ts">
   import { errorText } from '../lib/errors';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack, type Snippet } from 'svelte';
   import { Pause, Play, ArrowUp, ArrowDown, Copy, Keyboard, MonitorSmartphone, Send } from '@lucide/svelte';
-  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker, type RemoteBrowserSizing } from '@boite/contracts';
+  import { REMOTE_PRESS_MAX, REMOTE_TEXT_MAX, REMOTE_VIEWPORT_SIZE, type RemoteBrowserFrame, type RemoteBrowserInput, type RemoteBrowserPicker, type RemoteBrowserSizing } from '@boite/contracts';
   import { browserKey, hasKeyboard, liveInput, writeClipboardLater } from '../lib/live-input';
   import { keyCap } from '../lib/keybindings';
   import type { Store } from '../lib/store.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import BrowserNav from './BrowserNav.svelte';
   import { normalizeUrl } from '../lib/browser-bridge';
   import { policySearch } from '../lib/policy';
-  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize } from '../lib/remote-browser-view';
+  import { dragScroll, FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay, shownSize, zoomScroll } from '../lib/remote-browser-view';
   import { framePainter, frameStream, jpegBlob, type FrameStream, type PictureSize } from '../lib/remote-browser-stream';
   /**
    * One tab of the browser the conversation's agent drives on the machine that
    * runs it, watched and driven from any client. Without `tabId`, the agent's
    * active tab. AgentBrowserSurface keys this viewer by tab and profile.
    */
-  let { store, threadId, tabId }: { store: Store; threadId: string; tabId?: string } = $props();
+  /** `below`: the page's state under the toolbar, which stays where it is when a line appears. */
+  let { store, threadId, tabId, below }: { store: Store; threadId: string; tabId?: string; below?: Snippet } = $props();
+  const uid = $props.id();
   let paused = $state(false), busy = $state(false), error = $state(''), text = $state('');
+  /** Whether the page has the keyboard (`liveInput`): its ring says so. */
+  let pageKeys = $state(false);
   let frame = $state.raw<RemoteBrowserFrame | null>(null), picture = $state<HTMLCanvasElement>();
   // Input must name a frame from the current stream. Use local time for its
   // age, including when a pointer gesture still holds an earlier frame.
@@ -63,6 +67,7 @@
   let displaySettings = $state(false), viewportWidth = $state<number | undefined>(393), viewportHeight = $state<number | undefined>(700);
   let areaWidth = $state(0), areaHeight = $state(0), zoom = $state(0);
   let address = $state(''), editingAddress = false, fresh = $state(true);
+  let displayButton = $state<HTMLButtonElement>(), displayPanel = $state<HTMLElement>();
   const addressId = `remote-address-${crypto.randomUUID()}`, hintId = `${addressId}-hint`, pickerId = `${addressId}-picker`;
   const secure = $derived(/^https:\/\//i.test(frame?.url ?? ''));
   const shown = $derived(frame ? shownSize(frame, painted) : null);
@@ -70,7 +75,8 @@
   const requestWidth = $derived(frame ? frame.width * (zoom || Math.min(areaWidth / frame.width, areaHeight / frame.height)) : areaWidth);
   // The screen's density, which changes when the window moves to another screen or the page is zoomed.
   let pixelRatio = $state(window.devicePixelRatio || 1);
-  const validSize = $derived([viewportWidth, viewportHeight].every(n => typeof n === 'number' && Number.isInteger(n) && n >= 240 && n <= 3840));
+  const sizeOk = (n: number | null | undefined) => typeof n === 'number' && Number.isInteger(n) && n >= REMOTE_VIEWPORT_SIZE.min && n <= REMOTE_VIEWPORT_SIZE.max;
+  const validSize = $derived(sizeOk(viewportWidth) && sizeOk(viewportHeight));
   const fromCurrentStream = (target: RemoteBrowserFrame) => received.get(target)?.generation === streamGeneration;
   /**
    * The frame shown when an input that moves the page (a size, an address, history, a reload) went:
@@ -89,6 +95,20 @@
   const aged = (target: RemoteBrowserFrame) => target === retired || !fromCurrentStream(target) ||
     (!(stream?.live && target === frame) && performance.now() - (received.get(target)?.at ?? -Infinity) > 5000);
   const widest = () => frameMaxWidth(requestWidth, pixelRatio);
+  /** A new preview zoom keeps the middle of what the view showed in the middle. */
+  function zoomTo(scale: number) {
+    displaySettings = false;
+    if (scale === zoom) return;
+    const from = shown && { width: shown.width * previewScale, height: shown.height * previewScale };
+    zoom = scale;
+    if (!from || !area) return;
+    const view = { left: area.scrollLeft, top: area.scrollTop, width: area.clientWidth, height: area.clientHeight };
+    void tick().then(() => {
+      if (!area || !shown) return;
+      const to = zoomScroll(view, from, { width: shown.width * previewScale, height: shown.height * previewScale });
+      area.scrollLeft = to.left; area.scrollTop = to.top;
+    });
+  }
   function showFrame(next: RemoteBrowserFrame, client: NonNullable<Store['client']>) {
     const receipt = { at: performance.now(), generation: streamGeneration };
     if (frame && fromCurrentStream(frame)) received.set(frame, receipt);
@@ -327,6 +347,7 @@
       copy: selection,
       cut() { direct({ kind: 'press', keys: ['Backspace'] }); },
       failed(reason) { say(reason); },
+      armed(on) { pageKeys = on; },
     });
     return () => { live.destroy(); clearTimeout(noteTimer); };
   });
@@ -348,7 +369,7 @@
   }
   const fitted = $derived(!!frame && Math.abs(frame.width - areaWidth) <= 2 && Math.abs(frame.height - areaHeight) <= 2);
   /** A panel's side as a page's: whole CSS pixels within the bounds of a viewport. */
-  const pageSide = (n: number) => Math.max(240, Math.min(3840, Math.round(n)));
+  const pageSide = (n: number) => Math.max(REMOTE_VIEWPORT_SIZE.min, Math.min(REMOTE_VIEWPORT_SIZE.max, Math.round(n)));
   /**
    * The page takes the size of the panel that shows it unless someone chose
    * one (`sizing` `pinned`; a core from before it says nothing, and the page is
@@ -471,7 +492,16 @@
   function move(event: PointerEvent) {
     const start = pointer;
     if (!start) { if (event.pointerType === 'mouse' && frame) mouse('move', point(event, frame)); return; }
-    if (zoom) return;
+    if (zoom) {
+      // An enlarged preview pans under the mouse as under a finger: nothing reaches the page.
+      if (start.mouse && area) {
+        area.scrollLeft -= event.clientX - start.lastX; area.scrollTop -= event.clientY - start.lastY;
+        // Past a click's wobble the release is the end of a pan, not a click on the page.
+        start.moved ||= Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8;
+      }
+      start.lastX = event.clientX; start.lastY = event.clientY;
+      return;
+    }
     if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 8) return;
     start.moved = true;
     if (start.mouse) {
@@ -517,6 +547,34 @@
     const start = pointer; pointer = undefined;
     if (start) release(start);
   }
+  /** A transient panel: Escape or a press outside it closes it, and Escape puts the keyboard back on its button. */
+  function displayKey(event: KeyboardEvent) {
+    if (!displaySettings || event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault(); event.stopPropagation();
+    displaySettings = false; displayButton?.focus();
+  }
+  function displayOutside(event: PointerEvent) {
+    const target = event.target as Node | null;
+    if (displaySettings && target && !displayPanel?.contains(target) && !displayButton?.contains(target)) displaySettings = false;
+  }
+  /**
+   * A click that focuses the bar keeps the whole address selected, so what is typed next replaces it:
+   * WebKit puts the caret where the button comes up, inside the address the focus had selected.
+   */
+  let selectOnUp = false;
+  function addressUp(event: MouseEvent & { currentTarget: HTMLInputElement }) {
+    if (!selectOnUp) return;
+    selectOnUp = false;
+    event.preventDefault();
+    event.currentTarget.select();
+  }
+  /** Escape gives up an edit: the bar shows the page's address again. */
+  function addressKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault(); event.stopPropagation();
+    address = frame?.url ?? '';
+    if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.blur();
+  }
   function go(event: SubmitEvent) {
     event.preventDefault();
     const url = normalizeUrl(address, policySearch(store.policy));
@@ -538,27 +596,28 @@
   }
 </script>
 
-<svelte:window onpointerup={windowUp} onpointercancel={windowCancel} />
+<svelte:window onpointerup={windowUp} onpointercancel={windowCancel} onpointerdown={displayOutside} onkeydown={displayKey} />
 
 <section class="remote" data-testid="remote-browser" aria-label={strings.remoteBrowser.title}>
   <BrowserNav {addressId} {secure} loading={!!frame && !fresh && !paused} spinning={!!frame && !fresh} disabled={!usable} onsubmit={go}
     onback={() => void input({ kind: 'history', direction: 'back' })} onforward={() => void input({ kind: 'history', direction: 'forward' })} onreload={() => void input({ kind: 'reload' })}>
     {#snippet field()}
-      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} />
+      <input id={addressId} bind:value={address} data-testid="remote-browser-address" type="text" inputmode="url" enterkeyhint="go" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096" aria-label={strings.remoteBrowser.address} placeholder={strings.remoteBrowser.addressPlaceholder} onpointerdown={e => { selectOnUp = document.activeElement !== e.currentTarget; }} onmouseup={addressUp} onfocus={e => { editingAddress = true; e.currentTarget.select(); }} onblur={() => { editingAddress = false; }} onkeydown={addressKey} />
     {/snippet}
     {#snippet status()}
-      {#if paused || error || !frame}<span class="state ui-label" data-testid="remote-browser-state">{paused ? strings.remoteBrowser.paused : error ? strings.remoteBrowser.reconnecting : strings.remoteBrowser.waiting}</span>{/if}
+      {#if !paused && (error || !frame)}<span class="state ui-label" data-testid="remote-browser-state">{error ? strings.remoteBrowser.reconnecting : strings.remoteBrowser.waiting}</span>{/if}
     {/snippet}
     {#snippet actions()}
       {#if !desk}<button type="button" class="ghost small icon toggle" data-testid="remote-browser-keyboard" aria-expanded={keyboardOpen} title={strings.remoteBrowser.keyboard} aria-label={strings.remoteBrowser.keyboard} onclick={() => { keyboardOpen = !keyboardOpen; }}><Keyboard size={16} /></button>{/if}
-      <button type="button" class="ghost small icon" data-testid="remote-browser-display" aria-expanded={displaySettings} title={strings.remoteBrowser.display} aria-label={strings.remoteBrowser.display} onclick={() => { displaySettings = !displaySettings; if (frame) { viewportWidth = frame.width; viewportHeight = frame.height; } }}><MonitorSmartphone size={15} strokeWidth={1.75} /></button>
+      <button bind:this={displayButton} type="button" class="ghost small icon" data-testid="remote-browser-display" aria-expanded={displaySettings} title={strings.remoteBrowser.display} aria-label={strings.remoteBrowser.display} onclick={() => { displaySettings = !displaySettings; if (frame) { viewportWidth = frame.width; viewportHeight = frame.height; } }}><MonitorSmartphone size={15} strokeWidth={1.75} /></button>
       <button type="button" class="ghost small icon toggle" data-testid="remote-browser-pause" aria-pressed={paused} title={paused ? strings.remoteBrowser.resume : strings.remoteBrowser.pause} aria-label={paused ? strings.remoteBrowser.resume : strings.remoteBrowser.pause} onclick={() => { paused = !paused; }}>{#if paused}<Play size={14} strokeWidth={1.75} />{:else}<Pause size={14} strokeWidth={1.75} />{/if}</button>
     {/snippet}
   </BrowserNav>
+  {@render below?.()}
   {#if error}<div class="error" role="status" data-testid="remote-browser-error"><p>{error}</p></div>{/if}
   <div class="viewer" bind:this={viewer}>
   {#if displaySettings}
-    <section class="display-settings" aria-label={strings.remoteBrowser.display}>
+    <section bind:this={displayPanel} class="display-settings" aria-label={strings.remoteBrowser.display} data-testid="remote-browser-display-settings">
       <strong>{strings.remoteBrowser.resolution} {frame ? `${frame.width} × ${frame.height}` : ''}</strong>
       <div class="options">
         <button class="small" disabled={!usable} aria-pressed={sizing ? following : fitted} onclick={() => resize(areaWidth, areaHeight, 'fit')}><span class="ui-label">{strings.remoteBrowser.fitPhone}</span></button>
@@ -568,20 +627,23 @@
         <button class="small" disabled={!usable || !frame} onclick={() => frame && resize(frame.height, frame.width)}><span class="ui-label">{strings.remoteBrowser.rotate}</span></button>
       </div>
       <form onsubmit={e => { e.preventDefault(); if (validSize) resize(viewportWidth!, viewportHeight!); }}>
-        <label>{strings.remoteBrowser.width}<input type="number" min="240" max="3840" step="1" required bind:value={viewportWidth} /></label>
-        <label>{strings.remoteBrowser.height}<input type="number" min="240" max="3840" step="1" required bind:value={viewportHeight} /></label>
+        <label>{strings.remoteBrowser.width}<input type="number" min={REMOTE_VIEWPORT_SIZE.min} max={REMOTE_VIEWPORT_SIZE.max} step="1" required aria-invalid={!sizeOk(viewportWidth)} aria-describedby="{uid}-size" data-testid="remote-browser-width" bind:value={viewportWidth} /></label>
+        <label>{strings.remoteBrowser.height}<input type="number" min={REMOTE_VIEWPORT_SIZE.min} max={REMOTE_VIEWPORT_SIZE.max} step="1" required aria-invalid={!sizeOk(viewportHeight)} aria-describedby="{uid}-size" data-testid="remote-browser-height" bind:value={viewportHeight} /></label>
         <button class="small" type="submit" disabled={!usable || !validSize}><span class="ui-label">{strings.remoteBrowser.apply}</span></button>
       </form>
+      <!-- The range, always: an out-of-range size says why Apply waits. -->
+      <small id="{uid}-size" class:invalid={!validSize} data-testid="remote-browser-size-range">{fill(strings.remoteBrowser.sizeRange, { min: String(REMOTE_VIEWPORT_SIZE.min), max: String(REMOTE_VIEWPORT_SIZE.max) })}</small>
       <small>{strings.remoteBrowser.sharedSize}</small>
+      {#if paused}<small data-testid="remote-browser-size-paused">{strings.remoteBrowser.sizePaused}</small>{/if}
       <button class="small ghost restore" disabled={!usable} onclick={() => void input({ kind: 'reset-viewport' })}><span class="ui-label">{strings.remoteBrowser.restoreSize}</span></button>
       <strong>{strings.remoteBrowser.previewZoom}</strong>
       <div class="options">
-        <button class="small" aria-pressed={zoom === 0} onclick={() => { zoom = 0; displaySettings = false; }}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
-        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => { zoom = scale; displaySettings = false; }}><span class="ui-label">{scale * 100}%</span></button>{/each}
+        <button class="small" aria-pressed={zoom === 0} onclick={() => zoomTo(0)}><span class="ui-label">{strings.remoteBrowser.fit}</span></button>
+        {#each [1, 1.5, 2] as scale}<button class="small" aria-pressed={zoom === scale} onclick={() => zoomTo(scale)}><span class="ui-label">{scale * 100}%</span></button>{/each}
       </div>
     </section>
   {/if}
-  <div class="screen-area" class:zoomed={zoom > 0} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
+  <div class="screen-area" class:zoomed={zoom > 0} class:page-keys={pageKeys && !!frame} title={desk && frame ? strings.remoteBrowser.deskHint : undefined} bind:this={area} bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}>
     {#if frame}
       <button bind:this={screen} type="button" class="screen" style:width={`${(shown?.width ?? frame.width) * previewScale}px`} style:height={`${(shown?.height ?? frame.height) * previewScale}px`} class:stale={paused || error} class:desk aria-label={desk ? strings.remoteBrowser.interactDesk : strings.remoteBrowser.interact} aria-describedby={desk ? hintId : undefined} disabled={!usable} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={cancel} oncontextmenu={e => e.preventDefault()}>
         <canvas bind:this={picture} width="0" height="0" aria-label={strings.remoteBrowser.image} data-testid="remote-browser-frame"></canvas>
@@ -603,6 +665,8 @@
     {#if desk}<span id={hintId} class="visually-hidden">{strings.remoteBrowser.deskHint}</span>{/if}
   </div>
   {#if desk && note}<small class="toast" role="status" data-testid="remote-browser-note">{note}</small>{/if}
+  <!-- Paused says so over the page, leaving the address in the bar. -->
+  {#if paused}<small class="toast paused" role="status" data-testid="remote-browser-state">{strings.remoteBrowser.paused}</small>{/if}
   </div>
   {#if !desk && keyboardOpen}
   <footer>
@@ -618,7 +682,7 @@
 </section>
 
 <style>
-  .remote { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; }
+  .remote { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; container: browser-view / inline-size; }
   small, .empty { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .state { flex: none; margin-left: 6px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -635,11 +699,16 @@
   .display-settings input { width: 100%; height: var(--control-sm); font-size: var(--text-sm); }
   .display-settings form { display: flex; gap: 6px; align-items: flex-end; }
   .display-settings .restore { justify-self: start; }
+  .display-settings small.invalid { color: var(--color-danger); }
   .options [aria-pressed=true] { color: var(--color-foreground); border-color: var(--color-muted-foreground); background: var(--color-active); }
   .screen { flex: none; margin: 0 auto auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; touch-action: none; cursor: default; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   .screen:hover:not(:disabled) { background: transparent; }
   .screen:active:not(:disabled) { transform: none; }
   .screen:disabled { opacity: 1; } .screen.stale { opacity: .55; }
+  /* The viewer clips what overflows it: the ring is drawn inside the page. */
+  .screen:focus-visible { outline-offset: -2px; }
+  /* The page has the keyboard: a ring the whole time, until a click elsewhere or Escape twice. */
+  .screen-area.page-keys { outline: var(--focus-ring); outline-offset: -2px; }
   canvas { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
   .picker { position: absolute; z-index: 4; overflow: auto; padding: 4px; display: flex; flex-direction: column; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overscroll-behavior: contain;
     /* Placed under the page's select: reduced motion's blanket transition would slide it there. */
@@ -650,15 +719,18 @@
   .picker button[aria-selected=true] { color: var(--color-foreground); background: var(--color-active); }
   .picker button:disabled { color: var(--color-muted-foreground); opacity: .6; }
   .picker .group { padding: 6px 10px 2px; font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }
+  .toast.paused { top: 12px; bottom: auto; }
   .toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--radius-full); background: var(--overlay-surface); color: var(--color-foreground); box-shadow: var(--shadow-overlay); font-size: var(--text-xs); pointer-events: none; }
   footer { padding: 6px 8px max(8px, env(safe-area-inset-bottom)); display: grid; gap: 6px; border-top: 1px solid var(--color-border); background: var(--color-surface); }
   .keys { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
   .keys::-webkit-scrollbar { display: none; }
   .keys button { flex: none; }
+  /* A thumb gets the app's touch size on the typing keys and in Display. */
+  @media (pointer: coarse) { .keys button, .display-settings button { min-height: var(--touch-target); } .keys button.icon { min-width: var(--touch-target); } }
   footer form { display: flex; gap: 4px; align-items: center; margin: 0; }
   footer input { min-width: 0; flex: 1; height: var(--control); border-radius: var(--radius-full); padding: 0 12px; font-size: var(--text-md); }
   .error { padding: 6px 12px; border-bottom: 1px solid var(--color-border); } .error p { margin: 0; font-size: var(--text-sm); color: var(--color-danger); max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
   .empty { margin: auto; padding: 24px; }
   @media (max-width: 720px), (pointer: coarse) { .display-settings input { font-size: var(--text-md); } .picker button { min-height: var(--control); font-size: var(--text-md); } }
-  @media (max-width: 720px) { footer .hint { display: none; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { footer .hint { display: none; } }
 </style>

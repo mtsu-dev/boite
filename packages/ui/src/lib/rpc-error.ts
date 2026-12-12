@@ -61,7 +61,7 @@ export function wasDropped(error: unknown): boolean {
  * fires before the answer waiting on the socket is read.
  */
 export function unansweredFailure(method: RpcMethodName): RpcFailure {
-  return new RpcFailure({ code: RpcErrorCode.Internal, message: `${method} timed out; check the conversation before retrying`, data: { transport: 'unanswered' } });
+  return new RpcFailure({ code: RpcErrorCode.Internal, message: `${method} timed out; check the conversation before retrying`, data: { transport: 'unanswered', method } });
 }
 
 /** Lost or unanswered: either way the core may have run the call, and a deduplicated one can be asked again. */

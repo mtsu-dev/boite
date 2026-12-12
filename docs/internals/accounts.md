@@ -136,7 +136,9 @@ reads `unknown` there too. pi also reads `unknown` while its `auth.json` is
 absent, so a thread on that account runs instead of moving to another one:
 environment keys or the account's own `models.json` may work without a
 sign-in. pi writes that file on its first start, the sign-in terminal
-included, and the account then reads `ok`.
+included, and the account then reads `ok`. OpenCode 1 and 2 read `unknown`
+with no login too (`auth.optional`): they serve free models to anyone, so a
+fresh install starts a turn with no sign-in.
 Startup reads every account stored as
 `unauthenticated` again: one written under an older rule recovers when it now
 reads otherwise, and one the agent itself refused stays signed out.

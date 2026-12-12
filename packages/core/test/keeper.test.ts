@@ -385,6 +385,24 @@ describe.skipIf(!keeperEnabled({ BOITE_KEEPER: '1' }))('keeper', () => {
       rmSync(blocked, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test('a keeper told to stop says so as a lifecycle line, not a warning', async () => {
+    const logs: string[] = [];
+    const dataDir = mkdtempSync(join(tmpdir(), 'boite-keeper-'));
+    const client = new KeeperClient({ dataDir, log: (level, message) => logs.push(`${level} ${message}`) });
+    try {
+      const kept = await client.spawnTerminal({ kind: 'test' }, 'sh', [], { cwd: dataDir, env: { ...process.env }, cols: 80, rows: 24 });
+      shellPids.push(kept.pid);
+      keeperPids.push(client.keeperPid!);
+      sockets.push(client.socketPath);
+      process.kill(client.keeperPid!, 'SIGTERM');
+      await waitFor(() => logs.some((line) => line.includes('the keeper stops')), 5_000);
+      expect(logs.find((line) => line.includes('the keeper stops'))).toBe('info the keeper stops: SIGTERM');
+    } finally {
+      client.close();
+      await removeDir(dataDir);
+    }
+  }, 30_000);
 });
 
 test('the keeper is on by default on Linux and macOS, and BOITE_KEEPER=0 turns it off', () => {

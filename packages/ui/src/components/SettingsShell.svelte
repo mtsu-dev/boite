@@ -3,6 +3,7 @@
   import SearchField from './SearchField.svelte';
   import { desktopShell } from '../lib/shell-platform';
   import { keepScreenOn } from '../lib/keep-screen-on.svelte';
+  import { hasMaterialChoice, supportedGlass } from '../lib/glass';
   import { archivedMachine } from '../lib/archived-view.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { tick } from 'svelte';
@@ -37,6 +38,7 @@
   import VoiceSettings from './VoiceSettings.svelte';
   import { providerGroups } from '../lib/provider-family';
   import { isThisPC, listedName, machineName, workspace } from '../lib/workspace.svelte';
+  import { insideTauri } from '../lib/endpoint';
   import SettingsMachineBar from './SettingsMachineBar.svelte';
   import Menu from './Menu.svelte';
   import MachineIcon from './MachineIcon.svelte';
@@ -45,6 +47,7 @@
   import { desktopPage, desktopSettings, familyOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, SETTINGS_FAMILIES } from '../lib/settings-tabs';
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { titleSlot } from '../lib/title-slot.svelte';
+  import { moreBelow } from '../lib/scroll-cue';
 
   let { store, onopenthread }: { store: Store; onopenthread?: () => void } = $props();
 
@@ -117,9 +120,9 @@
   $effect(() => {
     const section = store.settingsSection;
     const page = section && movedTo(store.settingsTab, section.id);
-    if (page && section) untrack(() => store.showSettings(page, section.id, { flash: section.flash === true }));
+    if (page && section) untrack(() => store.showSettings(page, section.id, { flash: section.flash === true, ...(section.project ? { project: section.project } : {}) }));
   });
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const inShell = desktopShell();
   const HomeIcon = SETTINGS_ICONS.home;
 
@@ -170,7 +173,8 @@
       ...(store.owner ? [{ id: 'privacy', label: strings.telemetry.heading }] : []),
       ...(target.policy?.present ? [{ id: 'policy', label: strings.policy.heading }] : [])
     ],
-    appearance: [{ id: 'theme', label: strings.settings.display }, { id: 'reading', label: strings.settings.reading }, { id: 'buttons', label: strings.controls.heading }],
+    // The buttons' card is a desktop's (AppearancePage.svelte): a phone's search does not lead to it.
+    appearance: [{ id: 'theme', label: strings.settings.display }, { id: 'reading', label: strings.settings.reading }, ...(desktopSettings(narrow.current) ? [{ id: 'buttons', label: strings.controls.heading }] : [])],
     keyboard: [
       ...COMMAND_GROUPS.map((group) => ({ id: `keys-${group.id}`, label: strings.keyboard.groups[group.id] })),
       { id: 'keybinding-file', label: strings.keyboard.file }
@@ -240,11 +244,13 @@
    */
   const scopes = providePageScope(new PageScope(() => pageScopeOf(tab), () => (scopePicks ? scopePicker : undefined)));
   let scopeKind = $derived(scopes.line ?? (scopePicks && !scopes.hasMachineCard ? 'machine' : null));
+  /** The shortcuts are the machine's file, which the app reads: no agent setting there. */
+  let scopeTemplate = $derived(tab === 'keyboard' ? strings.settings.scopeShortcuts : strings.settings.scopeMachine);
   let scope = $derived.by((): string | null => {
     if (scopeKind === 'device') return strings.settings.scopeDevice;
     if (scopeKind !== 'machine') return null;
     const machine = workspace.machines.find((m) => m.store === target);
-    return machine ? fill(strings.settings.scopeMachine, { machine: machineName(machine) }) : null;
+    return machine ? fill(scopeTemplate, { machine: machineName(machine) }) : null;
   });
 
   /**
@@ -258,6 +264,14 @@
     if (!desktopSettings(narrow.current)) return;
     titleSlot.current = blank;
     return () => { if (titleSlot.current === blank) titleSlot.current = null; };
+  });
+
+  // The material row shows only where the shell offers a choice (AppearancePage.svelte): the search finds it there alone.
+  let materialChoice = $state(false);
+  $effect(() => {
+    let live = true;
+    void supportedGlass().then((supported) => { if (live) materialChoice = hasMaterialChoice(supported); });
+    return () => { live = false; };
   });
 
   /**
@@ -284,9 +298,13 @@
     ...(inShell ? [['general', 'app', strings.settings.closeToTray] as [SettingsTab, string, string]] : []),
     ...(inShell ? [['general', 'app', strings.settings.launchAtLogin] as [SettingsTab, string, string]] : []),
     ['general', 'app', strings.onboarding.label],
+    ['appearance', 'theme', strings.settings.theme],
+    ['appearance', 'theme', strings.settings.colors.title],
+    ['appearance', 'theme', strings.settings.chatWidth],
     ['appearance', 'theme', strings.settings.accent],
-    ['appearance', 'theme', strings.settings.material],
+    ...(materialChoice ? [['appearance', 'theme', strings.settings.material] as [SettingsTab, string, string]] : []),
     ['appearance', 'theme', strings.settings.language],
+    ['appearance', 'theme', strings.settings.clock],
     ['appearance', 'theme', strings.features.whip.title],
     ...(experimentOn('draft-backdrop') ? [['appearance', 'theme', strings.settings.backdrop] as [SettingsTab, string, string]] : []),
     ['advanced', 'details', strings.features.edgeScrollbars.title],
@@ -321,15 +339,16 @@
     ['resources', 'tasks', strings.settings.reapOrphans],
     ['resources', 'tasks', strings.settings.keepAwake],
     ['advanced', 'phone', strings.settings.listenOnLan],
-    ['machines', 'machines', strings.group.addDevice],
-    ['machines', 'machines', strings.machines.home],
+    // What the Machines page draws for this window: the group's controls for its owner, the main machine in a browser with a choice.
+    ...(store.owner ? [['machines', 'machines', strings.group.addDevice], ['machines', 'machines', strings.machines.home]] as [SettingsTab, string, string][] : []),
     ['advanced', 'phone', strings.phone.publicUrl],
-    ['machines', 'machines', strings.machines.main],
+    ...(!insideTauri() && workspace.machines.length > 1 ? [['machines', 'machines', strings.machines.main]] as [SettingsTab, string, string][] : []),
     ['advanced', 'execution', strings.settings.warmProcessMinutes],
     ['limits', 'limit-resume', strings.quotas.autoResume],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.export],
     ['diagnostics', 'diagnostics-status', strings.diagnostics.report],
-    ['diagnostics', 'diagnostics-log', strings.diagnostics.search]
+    ['diagnostics', 'diagnostics-log', strings.diagnostics.search],
+    ['accounts', 'secrets', strings.secrets.search]
   ]);
 
   /** Every page, every section the nav names and the settings above: what the nav's search looks through. */
@@ -373,14 +392,16 @@
     if (words.length === 0) return [];
     return reachable.filter((entry) => {
       const text = fold(`${entry.label} ${entry.trail} ${entry.family}`);
+      // Every match is listed: the page scrolls, and a cap would hide whole pages' worth.
       return words.every((word) => text.includes(word));
-    }).slice(0, 12);
+    });
   });
   let searching = $derived(query.trim() !== '');
 
+  /** A found setting opens its page at the card that holds it, lit up, as a link from a conversation does. */
   function open(entry: SettingsEntry) {
     query = '';
-    store.showSettings(entry.tab, entry.section);
+    store.showSettings(entry.tab, entry.section, { flash: entry.section !== null });
   }
 
   function go(page: SettingsTab) {
@@ -406,6 +427,12 @@
       event.preventDefault();
       event.stopPropagation();
       query = '';
+    } else if (event.key === 'Escape' && !event.isComposing) {
+      // Settings opens with the keyboard in this field: an empty one leaves, as Escape does elsewhere on the page (lib/app-keys.ts).
+      event.preventDefault();
+      event.stopPropagation();
+      store.showChat();
+      store.sidebarCollapsed = false;
     }
   }
 
@@ -472,10 +499,12 @@
 <div class="settings" data-testid="settings">
   <nav aria-label={strings.settings.heading}>
     <!-- The list's head leads back to the threads, like the bots column's; the rail's gear opens Settings' home. -->
-    <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
+    <button type="button" class="ghost title" data-testid="settings-back" title={strings.settings.back} aria-label={strings.settings.back} onclick={() => { store.showChat(); store.sidebarCollapsed = false; }}>
       <ChevronLeft size={18} aria-hidden="true" /><span class="ui-label">{strings.settings.heading}</span>
     </button>
     {@render searchField(false)}
+    <!-- Only the pages scroll: the way back and the search stay at the column's head in a short window. -->
+    <div class="pages" {@attach moreBelow}>
     <!-- Home, the page Settings opens on: one tile per page (SettingsHome.svelte). -->
     <button type="button" class="ghost tab home" class:active={!searching && tab === 'home'} data-testid="settings-tab-home" aria-current={!searching && tab === 'home' ? 'page' : undefined} onclick={() => go('home')}>
       <HomeIcon size={SETTINGS_ICON_SIZE} strokeWidth={SETTINGS_ICON_STROKE} aria-hidden="true" />
@@ -502,17 +531,18 @@
         {/each}
       </div>
     {/each}
+    </div>
   </nav>
 
   <!-- The panel is keyed on the tab, so switching tabs fades the new page in
        rather than swapping it in one frame. -->
   {#key tab}
-    <section class="framed">
+    <section class="framed" data-corner-anchor="settings" {@attach moreBelow}>
       {#if searching}
         <div class="found">{@render searchResults()}</div>
       {:else}
         <header class="screen" data-testid="settings-crumb">
-          <SettingsPageHeader {title} page={tab} {scope} kind={scopeKind} picker={scopePicks ? scopePicker : undefined}
+          <SettingsPageHeader {title} page={tab} {scope} {scopeTemplate} kind={scopeKind} picker={scopePicks ? scopePicker : undefined}
             actions={tab === 'voice' ? voicePolicy : undefined} />
           {#snippet voicePolicy()}<PolicyLock store={target} keys={['dictation']} />{/snippet}
         </header>
@@ -548,7 +578,7 @@
       {:else if page === 'browser'}
         <BrowserPage />
       {:else if page === 'usage'}
-        <UsagePage {store} showTitle={false} />
+        <UsagePage {store} showTitle={false} {onopenthread} />
       {:else if page === 'limits'}
         <LimitsPage store={target} showTitle={false} />
       {:else if page === 'task-manager'}
@@ -572,11 +602,11 @@
   .framed > :global(.machine-bar) { padding: 24px var(--settings-gutter) 0; }
   .framed > :global(.page) { height: auto; overflow: visible; padding-top: 20px; }
   .framed > :global(.policy-banner) { margin: 24px var(--settings-gutter) 0; }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .framed > :global(.machine-bar) { padding-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)); max-width: none; }
     .framed > :global(.policy-banner) { margin-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)); }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .framed > :global(.machine-bar) { padding: 16px 16px 0; }
     .framed > :global(.page) { padding-top: 16px; }
     .framed > :global(.policy-banner) { margin: 16px 16px 0; }
@@ -598,6 +628,7 @@
   .results { display: grid; }
   .result {
     display: flex;
+    min-width: 0;
     align-items: center;
     justify-content: flex-start;
     gap: var(--space-3);
@@ -608,11 +639,20 @@
     color: var(--color-foreground);
     text-align: left;
   }
-  button.result.active { background: var(--color-hover); }
+  /* The row Enter opens: a stronger fill than a hover, and the accent along its edge so it reads as chosen. */
+  button.result.active { background: var(--color-active); box-shadow: inset 2px 0 0 var(--color-accent); }
   .result + .result { border-top: 1px solid var(--color-border); }
-  .result .label { flex: none; max-width: 60%; }
+  /* A button keeps its text on one line: a long setting wraps here instead of running under its trail. */
+  .result .label { flex: 0 1 auto; max-width: 60%; white-space: normal; overflow-wrap: anywhere; }
   .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result :global(svg) { flex: none; color: var(--color-subtle); }
+  /* A phone puts the page and section under the setting, at the row's full width, so each row cuts it at the same place. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .result { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: 2px; }
+    .result .label { max-width: none; }
+    .result .trail { grid-row: 2; grid-column: 1; }
+    .result :global(svg) { grid-row: 1 / span 2; grid-column: 2; }
+  }
 
   .framed > :global([data-testid='experiments-page'] > header) { display: none; }
   .framed > :global(.page > .quota-actions) { justify-content: flex-end; }
@@ -633,10 +673,10 @@
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    padding: 0 0 12px var(--frame-gap);
-    overflow-y: auto;
+    min-height: 0;
+    padding: 0 0 0 var(--frame-gap);
   }
+  .pages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding-bottom: 12px; overflow-y: auto; }
 
   /* The thread list's head: same height, size and inset, so the switch reads as one column changing.
      It leads back to the threads (SideHead.svelte's back title), so it only lights under the pointer. */
@@ -664,6 +704,8 @@
     line-height: 1.3;
     color: var(--color-muted-foreground);
   }
+  /* The pages' list scrolls, so a ring drawn outside a row is cut at the window's edge: it is drawn inside. */
+  .tab:focus-visible, .title:focus-visible { outline-offset: -2px; }
   /* The open page shows by its fill and its icon's accent, never by a bar on the row's side. */
 
   /* A full width row does not shrink under the finger, it fills one step more. */
@@ -687,34 +729,17 @@
   }
 
   /* Up to the window's top, like the thread list (App.svelte's bar starts right of it). */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     nav { margin-top: calc(-1 * var(--titlebar)); }
   }
 
-  @media (max-width: 720px) {
-    .settings {
-      flex-direction: column;
-    }
-
-    nav {
-      width: auto;
-      display: flex;
-      flex-direction: row;
-      overflow-x: auto;
-      overflow-y: hidden;
-      padding: 8px 12px;
-      align-items: flex-start;
-      background: var(--color-surface);
-      border-bottom: 1px solid var(--color-border);
-    }
-
-    .settings { gap: 0; }
-    /* In a row, the head is the first chip, then the search, then each page a chip. */
-    .title { height: var(--control); margin: 0; font-size: var(--text-sm); white-space: nowrap; }
-    .search { width: 180px; margin: 0; }
-    .tab { width: auto; min-height: var(--row); white-space: nowrap; padding: 6px 10px; font-size: var(--text-sm); }
-    .family { flex-direction: row; }
-    .family + .family, .tab.home + .family { margin-top: 0; }
-    .family-head { display: none; }
+  /* A narrow desktop window (a phone-sized browser gets MobileSettings) keeps the pages' list a
+     column, narrower: every page stays in view under its family and named in full, wrapping where
+     a name is long, and the list scrolls on its own rather than hiding most pages in a clipped row. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    nav { width: var(--settings-nav-narrow); padding: 0 4px; }
+    .tab { gap: 8px; padding: 5px 8px; font-size: var(--text-sm); }
+    .family-head { padding-inline: 8px; }
+    .title { margin-top: 8px; }
   }
 </style>

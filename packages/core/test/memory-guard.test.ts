@@ -38,11 +38,32 @@ describe('memory policy', () => {
     expect(kills).toBe(2);
     bus.dispose();
   });
+  test('a reserve above the free memory reads as crossed even with no agent running', () => {
+    const bus = new Bus();
+    let availableBytes = 1024 * MB;
+    const guard = new MemoryGuard(bus, { ...createPosixPlatform('linux'), machineMemory: () => ({ totalBytes: 1536 * MB, availableBytes }) });
+    guard.applySettings({ ...DEFAULT_SETTINGS, memoryReserveMb: 100000 });
+    guard.rest();
+    expect(guard.status().state).toBe('critical');
+    availableBytes = 200000 * MB;
+    expect(guard.status().state).toBe('ok');
+    availableBytes = 0;
+    guard.applySettings({ ...DEFAULT_SETTINGS, memoryProtection: false, memoryReserveMb: 100000 });
+    expect(guard.status().state).toBe('ok');
+    bus.dispose();
+  });
   test('kills the largest non-root of each thread over quota', () => {
     const processes = [child(1, 2500, true), child(2, 400), child(3, 300), child(4, 900, false, 'other')];
     const result = decideMemory(initialMemoryPolicy(), sample({ processes }));
     expect(result.kills).toEqual([{ process: processes[1]!, reason: 'thread-quota', limitBytes: 2000 }]);
     expect(result.policy.state).toBe('critical');
+  });
+  test('a plugin desktop app is no conversation: the quota spares it, the budget still applies', () => {
+    const processes = [child(1, 100, true, 'plugin:bots:app'), child(2, 2400, false, 'plugin:bots:app')];
+    expect(decideMemory(initialMemoryPolicy(), sample({ processes, agentBytes: 2500 })).kills).toEqual([]);
+    const over = decideMemory(initialMemoryPolicy(), sample({ processes, agentBytes: 5100 }));
+    expect(over.kills).toEqual([{ process: processes[1]!, reason: 'budget', limitBytes: 5000 }]);
+    expect(decideMemory(initialMemoryPolicy(), sample({ processes: [child(2, 2400, false, 'plugin:bots:other')] })).kills).toHaveLength(1);
   });
   test.each(['budget', 'machine'] as const)('%s chooses the heaviest thread, not the largest process elsewhere', reason => {
     const processes = [child(1, 900, true), child(2, 400), child(3, 800, false, 'other')];
@@ -63,6 +84,32 @@ describe('memory policy', () => {
     policy = decideMemory(policy, sample({ at: 2000 })).policy;
     expect(decideMemory(policy, { ...low, at: 3100 }).kills).toHaveLength(2);
     expect(first.policy.nextKillAt.get('third')).toBeUndefined();
+  });
+  test('leaves a program that comes back after three stops in a row running until the thread calms down', () => {
+    // A browser the panel reopens: each stop frees it for a moment, then it is back over the quota.
+    const over = (at: number, pid: number) => sample({ at, processes: [{ threadId: 'thread', pid, exe: 'chromium', bytes: 2500, root: false }] });
+    let policy = initialMemoryPolicy();
+    const stopped: number[] = [];
+    const left: number[] = [];
+    let pid = 10;
+    let justStopped = false;
+    for (let at = 0; at < 30_000; at += 1000) {
+      // The sample just after a stop finds the thread under its quota.
+      const result = decideMemory(policy, justStopped ? sample({ at }) : over(at, pid));
+      policy = result.policy;
+      justStopped = result.kills.length > 0;
+      if (justStopped) stopped.push(pid++);
+      left.push(...result.leftRunning.map(process => process.pid));
+    }
+    expect(stopped).toEqual([10, 11, 12]);
+    expect(left).toEqual([13]);
+    // Another program of the thread is still stopped.
+    expect(decideMemory(policy, sample({ at: 30_000, processes: [{ threadId: 'thread', pid: 50, exe: 'cargo', bytes: 2500, root: false }] })).kills).toHaveLength(1);
+    // Under the quota for less than a minute, it is still left running; after a minute its stops count afresh.
+    const calm = decideMemory(policy, sample({ at: 88_000 })).policy;
+    expect(decideMemory(calm, over(88_500, 20)).leftRunning.map(process => process.pid)).toEqual([20]);
+    const fresh = decideMemory(calm, sample({ at: 89_000 })).policy;
+    expect(decideMemory(fresh, over(89_500, 21)).kills).toHaveLength(1);
   });
   test('spares roots without punishing a lighter thread and reports nothing killable once', () => {
     const low = sample({ availableBytes: 50, processes: [child(1, 1900, true), child(2, 100, false, 'other')] });
@@ -88,6 +135,17 @@ describe('memory policy', () => {
     // A build the agent started is.
     const build = [child(1, 300 * MB, true), child(2, 1500 * MB)];
     expect(decideMemory(initialMemoryPolicy(), { ...low, processes: build }).kills).toEqual([{ process: build[1]!, reason: 'machine', limitBytes: 1989 * MB }]);
+  });
+  test('a sign-in the user is answering in its terminal is never stopped, the next heaviest conversation is', () => {
+    // A 1.5 GB machine: the agent's sign-in under the login shell weighs 390 MB, beside a 200 MB conversation.
+    const low = sample({ availableBytes: 100 * MB, reserveBytes: 400 * MB, budgetBytes: 4608 * MB, quotaBytes: 2304 * MB, agentBytes: 600 * MB, processes: [
+      child(1, 4 * MB, true, 'login:a-opencode'), child(2, 390 * MB, false, 'login:a-opencode'), child(3, 20 * MB, true), child(4, 180 * MB),
+    ] });
+    const result = decideMemory(initialMemoryPolicy(), low);
+    expect(result.kills.map(kill => kill.process.pid)).toEqual([4]);
+    // Alone on the machine, it is left to finish.
+    const alone = decideMemory(initialMemoryPolicy(), { ...low, processes: low.processes.slice(0, 2) });
+    expect(alone).toMatchObject({ kills: [], nothingKillable: [], policy: { state: 'critical' } });
   });
   test('recovery takes two good readings, missing readings reset it and recovery never kills', () => {
     let policy = decideMemory(initialMemoryPolicy(), sample({ availableBytes: 50 })).policy;

@@ -91,6 +91,7 @@ export function assertDriverRunnable(
     throw unavailable(`the account ${account.label} is not logged in`, {
       accountId: account.id,
       providerId: account.providerId,
+      providerName: provider.name,
     });
   }
 }

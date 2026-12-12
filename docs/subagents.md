@@ -12,8 +12,9 @@ started it. Delegation is on by default, with nothing to set up.
    reasoning level, from any installed agent with a signed-in account: a Claude
    conversation can start a Codex reviewer.
 3. Your chat shows one "Started N subagents" row per launch, with the
-   completed, failed and stopped counts and the elapsed time. Click it to see
-   each child's model, task, status and result in the right panel.
+   completed, failed and stopped counts and the elapsed time. Click it to
+   unfold one row per child with its model, reasoning level, status and time.
+   The right panel shows each child's result too.
 4. When a child finishes, its final answer reaches the parent on its own.
    While the parent is idle and other children still work, the answers wait
    and reach it together when the last one finishes, 5 minutes at most after
@@ -30,15 +31,25 @@ usage. It starts in the parent's project, folder and permission mode.
 ## Follow the children
 
 - The Subagents tab lists the conversation's workflow runs, then its
-  subagents, then the agents the provider started itself. Open it with
+  subagents, then the agents the provider started itself. Its header counts
+  them as at work, done, failed and stopped: a stopped or failed child is
+  never counted as done. Open it with
   "View subagents" beside Stop, from the side panel, the title's menu or
-  the palette's "Show the subagents".
+  the palette's "Show the subagents". Before anything was handed out, it says
+  that the agent can start subagents or run a [workflow](workflows.md) when
+  asked to split the work. A [council](council.md)'s members are
+  not listed there: with no subagent, the tab says they answer in the salon
+  and its Open the salon button opens the newest council's salon.
+- From six entries on, Filter by title at the top of the tab keeps the
+  subagents and runs whose title holds the words you type.
 - Click the count above the message box to unfold the active subagents and
-  running workflows. Each row shows its elapsed time, with the known model and
-  reasoning level when they fit. Narrow rows hide the reasoning level first,
-  then the model.
+  running workflows over it; click it again to fold them. Each row shows its
+  elapsed time, with the known model and reasoning level when they fit, and an
+  orange dot on a child that waits on you. Narrow rows hide the reasoning level
+  first, then the model. A long list scrolls.
 - Click a child to open its conversation. Its header reads "parent title /
-  child title"; the parent's title takes you back.
+  child title"; the parent's title takes you back. On a phone the parent's
+  title is the line under the child's, and the back arrow returns to it.
 - In the sidebar, the parent's row carries a chip such as "2 sub-agents at
   work".
 
@@ -46,8 +57,9 @@ usage. It starts in the parent's project, folder and permission mode.
 
 When a child asks a question or waits on a permission, the parent reads Needs
 you. The parent shows the question, "Asked by" the child's title, with its
-options and an Open button. A permission is approved in the child's
-conversation only, so press Open. Text you type in the parent's message box is
+options and an Open button. A permission shows the same way above the
+parent's message box: press Deny or Allow once right there, or Open to read
+the child's conversation first. Text you type in the parent's message box is
 a message to the parent, never an answer to the child.
 
 ## Steer a child
@@ -55,25 +67,30 @@ a message to the parent, never an answer to the child.
 - Ask the main agent to send the child an instruction. Claude reads it at its
   next tool call; Codex, Muse Code, pi and Grok can take it while they work.
   Other agents get it on their next turn.
-- Or open the child's conversation and write to it like any thread.
+- Or open the child's conversation and write to it like any other.
 - A child whose background work ended without waking it reads Interrupted.
   Press Resume on its row to ask it to check how that work ended and finish.
 
 ## Model profiles
 
-The gear in the Subagents tab opens its settings:
+The gear in the Subagents tab opens its settings above the list, which stays
+in view:
 
 | Setting | What it does |
 | --- | --- |
 | Let this conversation start subagents | Turn it off to stop delegation in this conversation |
 | Let the agent choose the model | On by default. Off, children use this conversation's model or the suggested models |
 | Suggested models | Press Add a model to give a model and reasoning level a name, such as `reviewer`. The agent sees them by that name |
-| Pause subagents | Holds the team until you press Resume subagents |
+| Pause subagents | Stops the children at work and holds the team. Resume subagents lifts the pause and continues the children that stopped or failed |
 
-Stop all, in the tab's header, pauses the team and cancels the children that
-run or wait to start. Stopping or archiving the parent does the same. The agent
-can lift a pause it set itself; after your Stop it can resume only once you
-write to it again, and it can never lift your Pause.
+Stop subagents, in the tab's header as on the line over the message box, pauses
+the team and cancels the children that run or wait to start. Stopping or
+archiving the parent does the same. The agent can lift a pause it set itself;
+after your Stop it can resume only once you write to it again, and it can never
+lift your Pause.
+
+While the team is paused, the conversation's header shows Paused; click it to
+open the Subagents tab and resume.
 
 ## Context modes
 
@@ -88,8 +105,8 @@ that must not know your house rules. Ask the agent for the mode you want.
 
 A child can also get rules of its own, up to 4,000 characters, that come
 before anything else it is told. A child with a mode shows a badge in its
-header and on its row. Tap or focus its icon in the header to see what was
-left out and what the agent could only leave out in part.
+header and on its row. Tap, click or focus the badge in the header to see what
+was left out and what the agent could only leave out in part.
 
 Claude leaves out everything a mode asks. OpenCode keeps your `AGENTS.md`
 files and the instructions its config names. pi keeps your
@@ -125,15 +142,17 @@ worktree.
   "Started by the provider"; ask the main agent to steer or stop them.
 - Agents launched from a shell appear under "Started from a command". On Linux
   and macOS, one launched inside another shell can be missing.
-- A paired phone can follow the children and stop them.
+- A paired phone can follow the children and stop them. Resume subagents
+  stays on the computer running Boite: once stopped, the phone's Subagents
+  panel says so.
 - A mochi has its own Allow subagents switch, in its settings. Its children
   use only the accounts its [Account access](mochis.md) allows.
 - A child can run on another machine of your group only while that machine's
-  Threads from the other machines switch is on.
+  Conversations from the other machines switch is on.
 
 ## Going further
 
-- [Workflows](workflows.md): checked plans of many steps over child threads.
+- [Workflows](workflows.md): checked plans of many steps over child conversations.
 - [Council](council.md): several models review one request.
 - [Coordination](coordination.md): conversations that message each other.
 - [Permissions](permissions.md) and [Models](models.md).

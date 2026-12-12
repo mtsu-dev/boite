@@ -208,7 +208,7 @@
           loadThinking={part => store.loadThinking(threadId, message.id, message.parts.indexOf(part))}
           acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
           permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
-          answerPermission={(requestId, decision) => store.answer(requestId, decision)} />
+          answerPermission={(requestId, decision, always) => store.answer(requestId, decision, always)} />
       </div>
       {:else}
         {#each compactions as part, at (at)}<div class="part" data-kind="compaction">{@render compaction(part)}</div>{/each}

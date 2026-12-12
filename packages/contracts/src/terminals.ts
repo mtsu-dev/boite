@@ -1,4 +1,4 @@
-import type { ThreadId } from './ids';
+import type { MessageId, ThreadId } from './ids';
 
 /** The most shells one thread runs at once. */
 export const MAX_THREAD_TERMINALS = 16;
@@ -21,6 +21,29 @@ export function threadTerminalId(threadId: ThreadId, terminalId?: string): strin
 export function isThreadTerminal(threadId: ThreadId, id: string): boolean {
   const first = threadTerminalId(threadId);
   return id === first || (id.startsWith(`${first}:`) && THREAD_TERMINAL_KEY.test(id.slice(first.length + 1)));
+}
+
+/**
+ * A command run from the composer (`terminals.run`, typed after `!`): what
+ * stops it, how much of its output its message keeps and how many run at once.
+ */
+export const TERMINAL_RUN_TIMEOUT_MS = 10 * 60_000;
+/** The characters of a run's output its message keeps: its start and its end, the middle left out. */
+export const TERMINAL_RUN_OUTPUT_MAX = 64 * 1024;
+/** The longest command line `terminals.run` takes. */
+export const TERMINAL_RUN_COMMAND_MAX = 8 * 1024;
+/** The most commands one thread runs from its composer at once. */
+export const MAX_THREAD_RUNS = 4;
+
+/** The process id of a command run from the composer: under the thread's terminals, never one of its shells. */
+export function threadRunId(threadId: ThreadId, runId: string): string {
+  return `${threadTerminalId(threadId)}:${runId}`;
+}
+
+/** Whether this process id is a command the thread's composer ran (`threadRunId`). */
+export function isThreadRun(threadId: ThreadId, id: string): boolean {
+  const first = threadTerminalId(threadId);
+  return id.startsWith(`${first}:run-`);
 }
 
 /** One of a thread's running shells, as `terminals.list` reports them. */
@@ -86,6 +109,19 @@ export interface TerminalsRpcMethods {
    * Empty for a shell that keeps none (cmd, sh).
    */
   'terminals.history': { params: { id: string }; result: { commands: string[] } };
+  /**
+   * Run one command in the thread's working directory, in the shell its
+   * terminal starts, without an agent turn: no model sees it then. The call
+   * answers once the command started; when it ends, a `system` message of the
+   * thread's last turn holds it as a tool part with `userRun` (its output cut
+   * to `TERMINAL_RUN_OUTPUT_MAX`, secrets masked), sent as `message.started`
+   * and `message.completed` with `messageId`. Stopped after
+   * `TERMINAL_RUN_TIMEOUT_MS`. Refused on an archived thread, one without a
+   * turn yet, and past `MAX_THREAD_RUNS` running.
+   */
+  'terminals.run': { params: { threadId: ThreadId; command: string }; result: { runId: string; messageId: MessageId } };
+  /** Stop a command `terminals.run` started; its message still comes, marked stopped. False once it ended. */
+  'terminals.runStop': { params: { threadId: ThreadId; runId: string }; result: { stopped: boolean } };
 }
 
 export interface TerminalsRpcEvents {

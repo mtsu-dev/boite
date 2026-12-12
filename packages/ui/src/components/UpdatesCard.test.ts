@@ -10,6 +10,7 @@ import { Store, store as primary } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { fill, strings } from '../lib/strings';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 let view: ReturnType<typeof mount> | undefined;
 const stores: Store[] = [];
@@ -351,4 +352,87 @@ test('a browser has no updater to install by itself: the switch is not drawn', a
   view = mount(UpdatesCard, { target: document.body, props: { native: false } });
   flushSync();
   expect(one('app-update-auto')).toBeNull();
+});
+
+test("app updates the policy turns off hold the channel: both buttons are disabled beside the policy's lock", async () => {
+  const { updater } = await app(nightly('current'));
+  history.replaceState(null, '', '/?fake=1&policy=broken');
+  const here = new Store(); stores.push(here);
+  here.machineId = 'here';
+  here.attach(new FakeClient({ delayMs: 0, coreId: 'here', coreName: 'here' })); await here.connect();
+  here.localCore = true;
+  workspace.machines = [{ id: 'here', label: 'here', store: here }];
+  workspace.active = here;
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  await vi.waitFor(() => expect(here.policy?.values.updates?.app).toBe('off'));
+  flushSync();
+  expect(one<HTMLButtonElement>('app-update-nightly')!.disabled).toBe(true);
+  expect(one<HTMLButtonElement>('app-update-stable')!.disabled).toBe(true);
+  expect(document.querySelector('.channel-box [data-testid=policy-lock]')).not.toBeNull();
+});
+
+test('a check the policy turns off is a muted state with one lock, no check time and no manual download', async () => {
+  const blocked = new Error("updates.app: blocked by your organization's policy, key updates.app in /etc/boite/policy.json");
+  const { updater } = await app(nightly('current'), { check: vi.fn(async () => { throw blocked; }) });
+  history.replaceState(null, '', '/?fake=1&policy=broken');
+  const here = new Store(); stores.push(here);
+  here.machineId = 'here';
+  here.attach(new FakeClient({ delayMs: 0, coreId: 'here', coreName: 'here' })); await here.connect();
+  here.localCore = true;
+  workspace.machines = [{ id: 'here', label: 'here', store: here }];
+  workspace.active = here;
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  updater.check();
+  await vi.waitFor(() => expect(updater.snapshot.phase).toBe('error'));
+  await vi.waitFor(() => expect(here.policy?.values.updates?.app).toBe('off'));
+  flushSync();
+  const status = one('app-update-status')!;
+  expect(status.textContent!.trim()).toBe(strings.appUpdate.policyOff);
+  expect(status.classList.contains('error')).toBe(false);
+  expect(document.querySelectorAll('.line [data-testid=policy-lock]')).toHaveLength(1);
+  expect(one('app-update-manual')).toBeNull();
+  expect(updater.lastCheckedAt).not.toBeNull();
+  expect(status.textContent).not.toContain(fill(strings.appUpdate.lastChecked, { time: '' }).trim());
+});
+
+test('a check the policy refuses says so in the language the page speaks now, not the one it failed in', async () => {
+  const blocked = new Error("updates.app: blocked by your organization's policy, key updates.app in /etc/boite/policy.json");
+  const { updater } = await app(nightly('current'), { check: vi.fn(async () => { throw blocked; }) });
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  updater.check();
+  const hint = (locale: typeof strings) => fill(locale.policy.lockedHint, { key: 'updates.app', file: '/etc/boite/policy.json' });
+  try {
+    await vi.waitFor(() => { flushSync(); expect(one('app-update-status')!.textContent).toContain(hint(strings)); });
+    expect(hint(strings)).toMatch(/^Managed by/);
+    await setLocaleSetting('fr');
+    flushSync();
+    expect(hint(strings)).toMatch(/^Géré par/);
+    expect(one('app-update-status')!.textContent).toContain(hint(strings));
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
+test('a browser whose machine went offline says so instead of "Up to date", and cannot check', async () => {
+  const { store } = await machine('builder', false);
+  view = mount(UpdatesCard, { target: document.body, props: { native: false } });
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(strings.serverUpdate.current);
+  store.connection = 'closed';
+  flushSync();
+  expect(one('app-update-status')!.textContent!.trim()).toBe(fill(strings.machines.offlineLine, { machine: 'builder' }));
+  expect(one<HTMLButtonElement>('updates-check-all')!.disabled).toBe(true);
+});
+
+test("a refusal the desktop app pushes as it is reads in the page's language", async () => {
+  const { updater, publish } = await app(nightly('current'));
+  view = mount(UpdatesCard, { target: document.body, props: { updater, native: true } });
+  try {
+    await setLocaleSetting('fr');
+    publish({ ...nightly('error'), error: "Desktop app updates: blocked by your organization's policy, key updates.app in /etc/boite/policy.json" });
+    expect(one('app-update-status')!.textContent).toContain(fill(strings.policy.lockedHint, { key: 'updates.app', file: '/etc/boite/policy.json' }));
+    expect(one('app-update-status')!.textContent).not.toContain('blocked by');
+  } finally {
+    await setLocaleSetting('en');
+  }
 });

@@ -14,7 +14,8 @@ use the same brain on several computers.
    skill catalog to each turn.
 
 Each machine keeps its own path, so the same repository can live in different
-places on different computers. Change folder edits the path. Disconnect
+places on different computers. Change folder opens the path field in the
+folder's card, with the path selected so typing replaces it. Disconnect
 removes the setting and leaves your files alone.
 
 ## What Boite reads
@@ -27,9 +28,11 @@ removes the setting and leaves your files alone.
 | `skills`, `.agents/skills`, `.claude/skills`, `.codex/skills` | Skills: each a `SKILL.md` with a name and a description |
 | `plugins`, `.claude/plugins`, `.codex/plugins` | Agent plugins, listed only |
 
-The page shows Instructions, Skills and Plugins tabs with a count each. Select
-a file to see its description and path. A malformed entry stays listed with
-the reason.
+The page shows Instructions, Skills and Plugins tabs with a count each. The
+filter field under them keeps the entries whose name, path or description
+holds every word typed. Select a file to see its description and path. A malformed entry stays listed with
+a red mark and what to change: a skill without its header shows the header to
+add. An empty tab names the files it looks for.
 
 - Edits apply on the next turn, with no restart.
 - Skill bodies stay on disk; the agent reads one when it needs it.
@@ -39,7 +42,7 @@ the reason.
 - Boite does not install the plugins it lists. Install them through their
   agent. Boite's own plugins are a separate thing, in Settings, Plugins.
 - Your brain does not reach a [mochi](mochis.md#memory-and-brain): it works
-  from its own brain folder. Threads it starts read yours as any thread does.
+  from its own brain folder. Conversations it starts read yours as any conversation does.
 
 ## Use it outside Boite too
 
@@ -47,8 +50,11 @@ Global AGENTS.md links the brain's `AGENTS.md` into the user profile of each
 agent listed under Connected harnesses on this machine, as `CLAUDE.md` for
 Claude Code and `GEMINI.md` for Antigravity, so the agents read it in a
 terminal as well. It is off
-by default and needs automatic sharing on. Existing files are backed up first
-and put back when you turn it off.
+by default and needs automatic sharing on; while that is off, its switch says
+so. Existing files are backed up first and put back when you turn it off. If
+the brain folder has no `AGENTS.md` (or an empty one, or one over 64 KiB), the
+page says so once: add one at the top of the folder, or turn Global AGENTS.md
+off.
 
 On Windows, these links need Developer Mode. If Windows refuses them, press
 Win+R, open `ms-settings:developers`, turn on Developer Mode, accept the
@@ -58,7 +64,7 @@ confirmation, then come back to Instructions and skills and press Try again.
 
 Use a Git checkout with an upstream branch on each computer, with Git and its
 sign-in already working there. A plain folder still shares instructions, but
-does not sync.
+does not sync: Synchronize stays off, and the line under it says why.
 
 - Synchronize fetches, fast-forwards incoming commits and pushes yours.
 - It never commits, stashes, resets or force-pushes. Uncommitted changes,
@@ -92,11 +98,11 @@ block shows the text agents get now.
 - **Edit** opens the block in a text box; **Save** keeps your text. The block
   then carries an **Edited** mark.
 - Save an empty block to leave it out: agents no longer get it.
-- **Reset** puts one block back to Boite's text. **Reset all**, at the top of
-  the card, puts every block back after you confirm.
+- **Reset** puts one block back to Boite's text, and **Reset all**, at the
+  top of the card, puts every block back. Both ask you to confirm first.
 - Blocks marked **Read-only** are written by Boite itself and cannot be
   edited. Each shows its whole text; a highlighted part, such as the parent
-  thread or a skill's path, is a value Boite fills in for each conversation.
+  conversation or a skill's path, is a value Boite fills in for each conversation.
   A block whose text changes with the case, such as a subagent whose parent
   runs on another machine, lists each other form under the case that brings
   it. When coordination is paused, the pause notice stays even if you empty the
@@ -149,8 +155,10 @@ and Codex, and in Boite's own background checks.
   browser of any size. A paired device cannot.
 - Instructions already in a conversation stay there after you disconnect:
   start a new conversation to drop them.
-- Instructions and catalog together are limited to 128 KiB. The scan stops
-  at 500 entries and 64 KiB per file, and says so.
+- Instructions and catalog together are limited to 128 KiB: past that, the
+  page says so before turns fail. The scan stops at 500 entries and 64 KiB
+  per file, and says so. A folder with no instructions and no skill adds
+  nothing to turns.
 - Links that point outside the folder are reported and not read.
 
 ## Going further

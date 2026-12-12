@@ -24,6 +24,9 @@
   const TIERS: ModelTier[] = [1, 2, 3];
   const TIER_NAMES = { 1: 'frontier', 2: 'mid', 3: 'small' } as const satisfies Record<ModelTier, keyof typeof strings.contacts.settings.tiers>;
 
+  /** An unknown policy said for what it is: no key to read it with, or a stored key that did not read it. */
+  const policyTip = $derived(tailscale.policy !== 'unknown' ? labels.stateTip[tailscale.policy] : tailscale.apiKey ? labels.stateTip.unread : labels.stateTip.noKey);
+
   let open = $state(false);
   let key = $state('');
   async function save() {
@@ -49,8 +52,10 @@
   <span class="text">
     <span class="ui-label-box"><span class="ui-label">{labels.title}</span><InfoTip topic={labels.title} text={labels.tip} /></span>
     <span class="hint mono" data-testid="contact-tailnet">{tailscale.fqdn ?? labels.noTailnet}</span>
+    <!-- Why the badge says Unknown, without hovering it. -->
+    {#if tailscale.policy === 'unknown' && !open}<span class="hint" data-testid="contact-policy-why">{policyTip}</span>{/if}
   </span>
-  <span class="policy" data-policy={tailscale.policy} data-testid="contact-policy" title={labels.stateTip[tailscale.policy]}>
+  <span class="policy" data-policy={tailscale.policy} data-testid="contact-policy" title={policyTip}>
     <span class="pip"></span><span class="ui-label">{fill(labels.policyIs, { state: labels.state[tailscale.policy] })}</span>
   </span>
   <button type="button" class="ghost configure" aria-expanded={open} onclick={() => { open = !open; }} data-testid="contact-configure">
@@ -75,7 +80,7 @@
     <div class="switch-row">
       <span class="text">
         <span class="ui-label">{labels.policy}</span>
-        <span class="hint">{labels.stateTip[tailscale.policy]}</span>
+        <span class="hint" data-testid="contact-policy-tip">{policyTip}</span>
       </span>
       <a class="console" href={ADMIN} target="_blank" rel="noreferrer">{strings.contacts.invite.openConsole}<ExternalLink size={12} /></a>
     </div>
@@ -112,7 +117,10 @@
   .configure :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
   .configure :global(svg.turned) { transform: rotate(180deg); }
   .more { border-top: 1px solid var(--color-border); animation: rise var(--dur-3) var(--ease-out-quint); }
-  .key-form { display: flex; flex: 0 1 360px; gap: 6px; min-width: 0; }
+  /* A narrow page wraps what follows a label under it, rather than squeezing the label to a word a line. */
+  :global(.settings .page) .switch-row { flex-wrap: wrap; row-gap: 8px; }
+  :global(.settings .page) .switch-row .text { flex: 1 1 240px; }
+  .key-form { display: flex; flex: 1 1 280px; max-width: 360px; gap: 6px; min-width: 0; }
   .key-form input { flex: 1; min-width: 0; }
   .console { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .console:hover { color: var(--color-foreground); }
@@ -123,10 +131,10 @@
   .fix button { justify-self: start; }
   @media (prefers-reduced-motion: reduce) { .more, .configure :global(svg) { animation: none; transition: none; } }
   :global(html[data-motion='reduced']) .more, :global(html[data-motion='reduced']) .configure :global(svg) { animation: none; transition: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-wrap: wrap; }
     .switch-row .text { flex-basis: 100%; }
-    .key-form { flex: 1 1 100%; flex-wrap: wrap; }
+    .key-form { flex: 1 1 100%; flex-wrap: wrap; max-width: none; }
     .key-form input { flex-basis: 100%; }
     .segmented { width: 100%; }
     .segmented button { flex: 1; min-height: var(--touch-target); }

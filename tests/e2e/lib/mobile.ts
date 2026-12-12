@@ -33,10 +33,13 @@ export async function mobileAction(page: BrowserPage, destination: string): Prom
   await page.click(destination === 'mobile-settings' ? '[data-testid=mobile-settings]' : `${activeTabs} [data-testid=${destination}]`);
 }
 
-/** A new draft from the thread list's "New" in its header. */
+/** A new draft from the thread list's "New" in its header, through its menu where it offers a project too. */
 export async function newMobileThread(page: BrowserPage): Promise<void> {
   await toMobileList(page);
   await page.click('[data-testid=mobile-new]');
+  if (await page.evaluate<boolean>(`document.querySelector('[data-testid=mobile-new]')?.getAttribute('aria-haspopup') === 'menu'`)) {
+    await page.click('[data-testid=mobile-new-thread]');
+  }
 }
 
 /** The panel from the conversation header's Panels door, on a phone too. */

@@ -81,11 +81,14 @@ a French device never draws English and swaps a tick later, and a small script
 the build puts in `index.html` (`lib/locale-preload.ts`) starts that fetch
 beside the entry's. A switch in the settings keeps the screen
 in the current language until the new one has arrived, then swaps all of it.
+A press on a language control lights it at once and swaps the screen at the
+next frame (`pickLocaleSetting`), so quick presses redraw every sentence once,
+in the last language picked, rather than once a press.
 
 Components import sentences from `lib/strings`. Only `i18n.svelte.ts` reads
 the catalogues, and only
 a screen that changes the language itself, the Appearance page and the tour,
-imports `lib/i18n.svelte` for `setLocaleSetting` and the list of locales.
+imports `lib/i18n.svelte` for `pickLocaleSetting` and the list of locales.
 
 ## Adding a sentence
 

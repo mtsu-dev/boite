@@ -22,23 +22,25 @@ export const fr: Translation = {
     device: 'Appareil',
     window: 'Fenêtre',
     ownerOnly: "Seulement dans l'application du propriétaire",
-    launcher: 'Ouvrir une surface dans ce panneau',
+    launcher: 'Ouvrir un panneau',
+    cardTitle: 'Ouvrir {name}, ou appuyer sur {key}',
     untitled: 'Navigateur',
     findPanel: 'Chercher un panneau',
     noPanelMatch: 'Aucun panneau ne correspond',
+    hiddenPanel: 'Cette liste masque {name}.',
     roles: {
-      board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de ce fil',
-      trace: 'Les programmes que lance ce fil', messages: 'Ce que cet agent et les autres agents se sont écrit',
-      coordination: "Laisser d'autres agents trouver ce fil et lui écrire",
-      changes: 'Ce que ce fil a changé dans le code, fichier par fichier', files: 'Parcourir et lire les fichiers du projet',
-      browser: 'La page web que regardent ce fil et son agent', device: "Un écran de téléphone ou d'émulateur que l'agent pilote",
-      desk: 'Le travail en cours de ce mochi, ses routines et sa mémoire', agents: "Les agents d'aide que ce fil a lancés",
+      board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de cette conversation',
+      trace: 'Les programmes que lance cette conversation', messages: 'Ce que cet agent et les autres agents se sont écrit',
+      coordination: "Laisser d'autres agents trouver cette conversation et lui écrire",
+      changes: 'Ce que cette conversation a changé dans le code, fichier par fichier', files: 'Parcourir et lire les fichiers du projet',
+      browser: 'La page web que regardent cette conversation et son agent', device: "Un écran de téléphone ou d'émulateur que l'agent pilote",
+      desk: 'Le travail en cours de ce mochi, ses routines et sa mémoire', agents: "Les agents d'aide que cette conversation a lancés",
       terminal: 'Une ligne de commande dans le dossier du projet', customize: 'Choisir les panneaux que cette liste propose'
     },
-    groups: { used: 'Utilisés dans ce fil', work: 'Travail', agents: 'Agents', tools: 'Outils' },
+    groups: { used: 'Utilisés dans cette conversation', work: 'Travail', agents: 'Agents', tools: 'Outils' },
     formerly: {
-      trace: 'Anciennement Trace', tasks: 'Anciennement Gestionnaire de tâches', messages: 'Anciennement Discussions',
-      coordination: 'Anciennement Liens entre conversations', customize: 'Anciennement Choisir les boutons'
+      trace: '{name}, anciennement Trace', tasks: '{name}, anciennement Gestionnaire de tâches', messages: '{name}, anciennement Discussions',
+      coordination: '{name}, anciennement Fils liés', customize: '{name}, anciennement Choisir les boutons'
     }
   }
 };

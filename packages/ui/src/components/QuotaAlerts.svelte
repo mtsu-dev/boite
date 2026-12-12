@@ -106,7 +106,7 @@
   .ui-chip.add { border-style: dashed; }
   .field { width: 64px; height: var(--control-sm); padding: 0 8px; border: 1px solid var(--color-edge); border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-foreground); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .chips[aria-busy='true'] { opacity: 0.7; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .chips { flex: 1 1 100%; justify-content: flex-start; }
     .ui-chip { flex: 1 0 auto; }
   }

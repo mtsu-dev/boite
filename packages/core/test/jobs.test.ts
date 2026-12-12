@@ -529,4 +529,17 @@ describe('job settings', () => {
     expect(message).toContain('agentCpuCapPercent');
     expect((await client.call('settings.get', {})).agentCpuCapPercent).toBe(50);
   });
+
+  test('the conversation memory cap stops where the reserve does, at 1048576 MB', async () => {
+    const client = await harness.connect();
+    expect((await client.call('settings.set', { threadMemoryCapMb: 1048576 })).threadMemoryCapMb).toBe(1048576);
+    let code = 0;
+    try {
+      await client.call('settings.set', { threadMemoryCapMb: 1048577 });
+    } catch (error) {
+      code = (error as { rpc?: { code: number } }).rpc?.code ?? 0;
+    }
+    expect(code).toBe(RpcErrorCode.InvalidParams);
+    expect((await client.call('settings.get', {})).threadMemoryCapMb).toBe(1048576);
+  });
 });

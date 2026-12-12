@@ -1,7 +1,13 @@
+<script lang="ts" module>
+  import type { DeviceInvite } from '@boite/contracts';
+  /** When each link was first shown here, on this device's clock, so a panel drawn again keeps its deadline. */
+  const shownAt = new WeakMap<DeviceInvite, number>();
+</script>
+
 <script lang="ts">
-  import { Check, Copy, ShieldCheck, X } from '@lucide/svelte';
-  import type { TailscaleStatus } from '@boite/contracts';
-  import { onDestroy, untrack } from 'svelte';
+  import { Check, Copy, RefreshCw, ShieldCheck, X } from '@lucide/svelte';
+  import { GRANT_TTL_MS, type TailscaleStatus } from '@boite/contracts';
+  import { onDestroy, tick, untrack } from 'svelte';
   import FirewallNotice from './FirewallNotice.svelte';
   import LanReach, { isLoopback } from './LanReach.svelte';
   import { errorText } from '../lib/errors';
@@ -34,6 +40,24 @@
     return () => { live = false; };
   });
 
+  /**
+   * A link past its time adds nothing: once it lapses, the panel says so and
+   * offers a new one instead of a dead code. Every link is fresh and lives
+   * `GRANT_TTL_MS` on its core, counted here from when it was first shown, so a
+   * phone whose clock differs from the computer's still sees it lapse on time.
+   */
+  let expired = $state(false);
+  $effect(() => {
+    if (!invite) { expired = false; return; }
+    const shown = shownAt.get(invite) ?? Date.now();
+    shownAt.set(invite, shown);
+    const left = shown + GRANT_TTL_MS - Date.now();
+    expired = left <= 0;
+    if (expired) return;
+    const lapse = setTimeout(() => { expired = true; }, left);
+    return () => clearTimeout(lapse);
+  });
+
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onDestroy(() => clearTimeout(timer));
@@ -55,6 +79,14 @@
     timer = setTimeout(() => { copied = false; }, 1500);
   }
   let firewall: FirewallNotice | undefined = $state();
+
+  /** A new link brings its buttons into view: on a phone the panel opened with Copy link and close below the screen. */
+  let panel = $state<HTMLElement>();
+  $effect(() => {
+    if (!invite?.url || !panel) return;
+    const shown = panel;
+    void tick().then(() => shown.querySelector('.buttons')?.scrollIntoView?.({ block: 'nearest' }));
+  });
 
   /**
    * A link over plain HTTP opens nowhere from the phone app, an HTTPS page. A
@@ -79,6 +111,17 @@
   });
   const offerTailscale = $derived(plain && tailscale?.state === 'off' && !!tailscale.url && lockedBy(store.policy, 'network.tailscaleServe') === null);
 
+  /** The card shrinks under a page scrolled down to the link: its header comes back into view rather than stay cut at the top. */
+  async function close(button: HTMLElement) {
+    const card = button.closest('section');
+    store.cancelDeviceInvite();
+    await tick();
+    if (!card) return;
+    let pane = card.parentElement;
+    while (pane && !/(auto|scroll)/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+    if (card.getBoundingClientRect().top < (pane?.getBoundingClientRect().top ?? 0)) card.scrollIntoView?.({ block: 'start' });
+  }
+
   async function serveThroughTailscale() {
     const client = store.client;
     if (!client || serving) return;
@@ -99,24 +142,33 @@
 </script>
 
 {#if invite}
-  <div class="add-device" data-testid="add-device" data-link={invite.url}>
-    {#if qr && !loopback}
+  <div class="add-device" data-testid="add-device" data-link={invite.url} bind:this={panel}>
+    {#if qr && !loopback && !expired}
       <div class="qr" data-testid="add-device-qr" role="img" aria-label={strings.group.qr}>{@html qr}</div>
     {/if}
     <div class="text">
-      {#if !loopback}
-        <p class="title">{strings.group.scanTitle}</p>
-        <p class="hint">{strings.group.addHint}</p>
-        <p class="hint">{fill(strings.group.expires, { time: time(invite.expiresAt) })}</p>
+      {#if expired}
+        <p class="hint error" role="status" data-testid="add-device-expired">{fill(strings.group.inviteExpired, { time: time(invite.expiresAt) })}</p>
+      {:else}
+        {#if !loopback}
+          <p class="title">{strings.group.scanTitle}</p>
+          <p class="hint">{strings.group.addHint}</p>
+          <p class="hint">{fill(strings.group.expires, { time: time(invite.expiresAt) })}</p>
+        {/if}
+        <label class="link-label" for="{uid}-link">{strings.group.link}</label>
+        <input id="{uid}-link" class="mono link" data-testid="add-device-link" readonly spellcheck="false" autocomplete="off" bind:this={linkInput}
+          value={invite.url} onfocus={(event) => event.currentTarget.select()} />
       {/if}
-      <label class="link-label" for="{uid}-link">{strings.group.link}</label>
-      <input id="{uid}-link" class="mono link" data-testid="add-device-link" readonly spellcheck="false" autocomplete="off" bind:this={linkInput}
-        value={invite.url} onfocus={(event) => event.currentTarget.select()} />
       <div class="buttons">
-        <button type="button" data-testid="add-device-copy" onclick={() => void copy()}>
-          {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
-        </button>
-        <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={() => store.closeDeviceInvite()}><X size={15} /></button>
+        {#if expired}
+          <button type="button" class="primary" data-testid="add-device-renew" onclick={() => void store.addDevice()}><RefreshCw size={14} />{strings.group.renewLink}</button>
+        {:else}
+          <button type="button" data-testid="add-device-copy" onclick={() => void copy()}>
+            {#if copied}<Check size={14} />{strings.group.copied}{:else}<Copy size={14} />{strings.group.copyLink}{/if}
+          </button>
+          <span class="visually-hidden" role="status" data-testid="add-device-copied">{copied ? strings.group.copied : ''}</span>
+        {/if}
+        <button type="button" class="ghost icon-only" data-testid="add-device-close" aria-label={strings.common.close} title={strings.common.close} onclick={(event) => void close(event.currentTarget)}><X size={15} /></button>
       </div>
       {#if offerTailscale || servingFailure}
         <div class="tailscale" data-testid="add-device-tailscale">

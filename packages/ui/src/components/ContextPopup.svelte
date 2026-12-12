@@ -94,7 +94,7 @@
   use:floating={{ anchor: target, placement: 'top', align: 'end', cap: Infinity, dismiss: () => popup.hide() }}>
   <div class="heading"><span class="title">{strings.thread.contextDetails}
     {#if context && !context.pending}<button type="button" class="reading-info ghost icon" data-testid="context-info" aria-label={fill(strings.common.moreInfo, { topic: strings.thread.contextDetails })} aria-expanded={readingExpanded} aria-controls={readingId} onclick={() => { readingExpanded = !readingExpanded; }}><Info size={14} /></button>{/if}
-  </span>{#if percent !== null}<span class="num">{percent}%</span>{/if}</div>
+  </span>{#if percent !== null}<span class="num" data-testid="context-percent">{strings.thread.contextPercentUsed(String(percent))}</span>{/if}</div>
   {#if context?.pending}
     <p class="note" data-testid="context-pending">{strings.thread.contextPending}</p>
   {:else if context}
@@ -102,7 +102,13 @@
     <div class="bar" aria-hidden="true">
       {#each segments as segment (segment.kind)}<span class={segment.kind} style:width={`${Math.min(100, segment.count / Math.max(1, limit ?? context.tokens) * 100)}%`}></span>{/each}
     </div>
-    {#if limit !== null}<p class="remaining" data-testid="context-remaining">{compactLimit ? strings.thread.contextRemainingCompact(exact(Math.max(0, limit - context.tokens))) : strings.thread.contextRemaining(exact(Math.max(0, limit - context.tokens)))}</p>{/if}
+    {#if limit !== null}
+      {@const over = context.tokens > limit}
+      {@const left = exact(Math.abs(limit - context.tokens))}
+      <!-- Past the limit the meter stays full: the line says by how much rather than "0 available". -->
+      <p class="remaining" data-testid="context-remaining">{over ? compactLimit ? strings.thread.contextOverCompact(left) : strings.thread.contextOver(left)
+        : compactLimit ? strings.thread.contextRemainingCompact(left) : strings.thread.contextRemaining(left)}</p>
+    {/if}
     <div id={readingId} class="reading-detail" hidden={!readingExpanded}>
       {#if compactLimit}<p class="note" data-testid="context-auto-compact">{modelWindow !== null ? strings.thread.contextAutoCompactWindow(exact(modelWindow)) : strings.thread.contextAutoCompact}</p>{/if}
       {#if context.breakdown}
@@ -118,7 +124,7 @@
     </dl>
   {/if}
   <button type="button" class="compact" data-testid="context-compact" disabled={reason !== null} title={reason ?? strings.composer.compact} onclick={() => void compact()}><Minimize2 size={14} /><span class="ui-label">{strings.composer.compact}</span></button>
-  {#if reason}<p class="note">{reason}</p>{/if}
+  <p class="note" data-testid="context-compact-hint">{reason ?? strings.composer.compactHint}</p>
   {#if protocol === 'claude-sdk'}
     <button type="button" class="shape" data-testid="context-agent-shape" onclick={onshape}><ScanEye size={14} /><span class="ui-label">{strings.agentShape.open}</span></button>
   {/if}
@@ -131,7 +137,8 @@
           : `${lifetime(cache.ttlSeconds)} · ${cache.source === 'reported' ? strings.thread.cacheSourceReported : strings.thread.cacheSourceDocumented}`}</dd></div>
         {#if cache.readTokens > 0}<div><dt>{strings.thread.cacheReadLast}</dt><dd class="num">{exact(cache.readTokens)}</dd></div>{/if}
       </dl>
-      {#if cacheNow.kind === 'cold' && cacheNow.switched}<p class="note">{strings.thread.cacheSwitched}</p>{/if}
+      <!-- "cold" alone reads like a fault: it says what it means for the next message. -->
+      {#if cacheNow.kind === 'cold'}<p class="note" data-testid="prompt-cache-cold">{cacheNow.switched ? strings.thread.cacheSwitched : strings.thread.cacheColdNote}</p>{/if}
     </div>
   {/if}
 </div>
@@ -171,5 +178,5 @@
   .stats div { margin: 4px 0; }
   .compact, .shape { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 14px; font-size: var(--text-sm); }
   .shape { margin-top: 8px; }
-  @media (max-width: 720px) { .reading-info { width: 30px; height: 30px; margin: -6px -4px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .reading-info { width: 30px; height: 30px; margin: -6px -4px; } }
 </style>

@@ -306,9 +306,10 @@ textarea {
   transition: border-color var(--dur-2) var(--ease-out-quint);
 }
 
+/* A hint, not a value: the suggestion's ink, a clear step under typed text so an empty field never reads as filled. */
 input::placeholder,
 textarea::placeholder {
-  color: var(--color-subtle);
+  color: var(--color-suggestion);
 }
 
 /* A text field matches :focus-visible on any focus, a tap or an autofocus

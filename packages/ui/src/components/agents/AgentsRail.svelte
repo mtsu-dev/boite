@@ -20,6 +20,7 @@
   import { avatarLit } from '../../lib/avatar-lit';
   import AgentRow from './AgentRow.svelte';
   import { minuteClock } from '../../lib/clock.svelte';
+  import { nextWakeLine } from '../../lib/schedule';
   import { tabHeader } from '../../lib/tab-header.svelte';
 
   /**
@@ -72,7 +73,7 @@
   const uid = $props.id();
   const now = $derived(minuteClock.now);
 
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const multi = $derived(workspace.machinesOr(view.store).length > 1);
   /** A row names its machine only when the bot lives on another one, or its own is out of reach: on this window's machine the glyph says nothing. */
   const elsewhere = (machine: Machine) => multi && (machine.store !== workspace.primary || machine.store.connection !== 'ready') ? machine : undefined;
@@ -138,7 +139,11 @@
     if (tone === 'queued') return { text: labels.state.queued, icon: Hourglass };
     if (tone === 'waiting') return { text: waitingOn(machine.store, row.status?.threadId) ?? labels.state.waiting, icon: MessageCircleQuestionMark };
     if (tone === 'error') return { text: row.status?.problem ?? labels.state.error, icon: TriangleAlert };
-    return { text: row.status?.last ? previewOf(row.status.last.text) : row.profile.domain };
+    // At rest, as the desktop card: an answer not read yet, else its next wake, else what it last said, never its description.
+    const last = row.status?.last ? previewOf(row.status.last.text) : null;
+    const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
+    if (last && (row.status?.unread ?? 0) > 0) return { text: last };
+    return { text: wake ? nextWakeLine(wake, now) : last ?? labels.state.idle };
   }
   /** How the face looks: the tone, with answers not read yet over a rest. The row's mark says the state (AgentRow.svelte). */
   function moodOf(tone: Tone, unread: number): AgentMood {
@@ -246,6 +251,8 @@
         </AgentRow>
       {/each}
     </section>
+    <!-- A paired device reads its mochis and makes or changes none: the line says where that is done. -->
+    {#if !view.store.owner && !needle}<p class="agents-teams-note" data-testid="agents-guest">{labels.onComputer}</p>{/if}
   {/if}
   {#if found.length}
     <section class="agents-card">
@@ -256,6 +263,19 @@
         </AgentRow>
       {/each}
     </section>
+  {/if}
+  <!-- A phone shows no card beside the list: an empty list says so here, with its one action, as the card does on a desktop. -->
+  {#if !needle && !rows.length && !(teamsShown && teams.length)}
+    {#if lists.length && lists.every(list => list.view.snapshot)}
+      <div class="agent-empty rail-empty" data-testid="agents-rail-empty">
+        <p class="rail-empty-line">{labels.noAgents}</p>
+        <p>{labels.welcomeHint}</p>
+        {#if view.store.owner}<button type="button" class="small" onclick={oncreate} data-testid="agents-rail-first"><Plus size={14} /><span class="ui-label">{labels.createAgent}</span></button>
+        {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
+      </div>
+    {:else if lists.some(list => !list.view.snapshot && list.view.loadError)}
+      <p class="agent-empty" data-testid="agents-rail-offline">{labels.offline}</p>
+    {/if}
   {/if}
   {#if teamsShown && !teams.length}
     {@render teamsBlock()}

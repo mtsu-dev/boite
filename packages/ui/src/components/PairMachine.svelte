@@ -42,6 +42,13 @@
     if (pasting) requestAnimationFrame(() => linkInput?.focus());
   }
 
+  /** From the camera's failure: the sheet closes on the field the link goes in. */
+  function pasteInstead() {
+    scanning = false;
+    if (mobile) { workspace.error = null; pasting = true; } else adding = true;
+    requestAnimationFrame(() => linkInput?.focus());
+  }
+
   let target = $derived(workspace.linkTarget(link));
   export function startAdding() {
     workspace.error = null;
@@ -162,7 +169,7 @@
   {/if}
 
   {#if scanning && QrScanner}
-    <QrScanner accept={(text) => parsePairingLink(text) !== null} onresult={(text) => void scanned(text)} onclose={() => (scanning = false)} />
+    <QrScanner accept={(text) => parsePairingLink(text) !== null} onresult={(text) => void scanned(text)} onclose={() => (scanning = false)} onpaste={pasteInstead} />
   {/if}
 </div>
 

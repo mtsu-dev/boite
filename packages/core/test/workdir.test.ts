@@ -15,7 +15,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { FILE_MAX_BYTES, FILE_ROUTE, FILE_TICKET_TTL_MS, RpcErrorCode } from '@boite/contracts';
 import { connect, type CoreClient } from '../src/client.ts';
 import * as paths from '../src/paths.ts';
-import { assertDeviceFile, assertDeviceProjectFolder, createExclusiveFile, languageOf, mediaOf, openHeldDirectory, writeLandsInside } from '../src/workdir.ts';
+import { assertDeviceFile, assertDeviceProjectFolder, languageOf, mediaOf, writeLandsInside } from '../src/workdir.ts';
+import { createExclusiveFile, openHeldDirectory } from '../src/held-files.ts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -242,11 +243,22 @@ describe('files.read', () => {
     expect(posted.status).toBe(405);
   });
 
-  test('a text file over the cap takes a ticket too, rather than one enormous frame', async () => {
-    writeFileSync(join(harness.dataDir, 'huge.log'), 'x'.repeat(FILE_MAX_BYTES + 1));
+  test('a text file over the cap comes cut at the cap, read only, rather than one enormous frame', async () => {
+    writeFileSync(join(harness.dataDir, 'huge.log'), 'x'.repeat(FILE_MAX_BYTES - 1) + 'é' + 'y'.repeat(10));
     const content = await client.call('files.read', { threadId, path: 'huge.log' });
-    if (content.kind === 'text') throw new Error('a file over the cap must not come back as text');
-    expect(content.kind).toBe('binary');
+    if (content.kind !== 'text') throw new Error('a text file over the cap must still read as text');
+    expect(content.truncated).toBe(true);
+    expect(content.bytes).toBe(FILE_MAX_BYTES + 11);
+    // The cut falls before the two-byte character it would split.
+    expect(content.text).toBe('x'.repeat(FILE_MAX_BYTES - 1));
+  });
+
+  test('a binary file over the cap takes a ticket', async () => {
+    const data = new Uint8Array(FILE_MAX_BYTES + 1);
+    data.set([120, 120, 120, 120, 120]);
+    writeFileSync(join(harness.dataDir, 'huge.bin'), data);
+    const content = await client.call('files.read', { threadId, path: 'huge.bin' });
+    if (content.kind === 'text') throw new Error('bytes with a NUL must not come back as text');
     expect(content.mime).toBe('application/octet-stream');
     expect(content.bytes).toBe(FILE_MAX_BYTES + 1);
     const served = await fetch(`${harness.url}${content.url}`, { headers: { range: 'bytes=0-4' } });
@@ -491,6 +503,19 @@ describe('files.write', () => {
     const written = await client.call('files.write', { threadId, path: 'note.txt', text: 'SHORT\n' });
     expect(written.bytes).toBe(6);
     expect(readFileSync(join(harness.dataDir, 'note.txt'), 'utf8')).toBe('SHORT\n');
+  });
+
+  // A file this user may not write (a system file opened from the panel) was refused as a path swapped while it opened.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a file this user may not write is refused for its permissions, not as a moved path', async () => {
+    const file = join(harness.dataDir, 'locked.txt');
+    writeFileSync(file, 'KEEP');
+    chmodSync(file, 0o444);
+    try {
+      expect(await thrown(client.call('files.write', { threadId, path: 'locked.txt', text: 'no' }))).toThrow('files.write path cannot be written by this user: locked.txt');
+      expect(readFileSync(file, 'utf8')).toBe('KEEP');
+    } finally {
+      chmodSync(file, 0o644);
+    }
   });
 
   test('a new file lands inside the working directory and reads back as text', async () => {

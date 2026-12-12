@@ -26,17 +26,15 @@
   import UserMessage from './UserMessage.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { decisionTail } from '../lib/decision-tail.svelte';
   import { ListViewer } from '../lib/list-viewer.svelte';
   import AssistantMessage from './AssistantMessage.svelte';
   import FailedAttempts from './FailedAttempts.svelte';
-  import MoveMarker from './MoveMarker.svelte';
-  import NewConversationMarker from './NewConversationMarker.svelte';
-  import SpawnMarker from './SpawnMarker.svelte';
+  import ThreadMarker, { isMarker } from './ThreadMarker.svelte';
+  import { userRunOf } from '../lib/user-run';
   import SwitchMarker from './SwitchMarker.svelte';
   import MessageActions from './MessageActions.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, movedBy, newConversationOf, startedFrom, turnAnswer } from '../lib/message-display';
+  import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, newConversationOf, turnAnswer } from '../lib/message-display';
   import { HistoryPrepare, RowEstimates, SliceWarmth, isSlice, layOut, sliceBox } from '../lib/row-cost';
   import { focusComposer } from '../lib/focus';
   import { isSending } from '../lib/composer-queue';
@@ -63,7 +61,7 @@
   import { firstAssistantByTurn, firstByTurn, publishedFile, quietKeepalives, readingOrder } from '../lib/message-order';
 
   /** A phone has no room left of the bubbles for the outline rail: it is not drawn there. */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const reveal = new MessageReveal(() => messages, () => narrow.current, () => lastSummary, () => focused);
 
   /** `resting`: non-null when the thread is at rest (`lib/resting-turn.ts`); `lastLined` picks the drawn line it ends on. */
@@ -86,13 +84,6 @@
   const cards = $derived(timelineCards(store, threadId, messages));
   /** A question at the top of the composer is the turn's status: the stream drops the running summary meanwhile, and its rows drop their own line for it. */
   const asking = $derived(asksDocked(store, threadId));
-  /** The open thread's permissions waiting on their command rows, drawn or not: the strip's pill counts them (`DecisionPill`). */
-  const permissionsWaiting = $derived(store.openThread?.id === threadId ? store.pendingPermissions.filter((request) => request.threadId === threadId).length : 0);
-  $effect(() => {
-    if (store.openThread?.id !== threadId) return;
-    decisionTail.count = permissionsWaiting;
-    return () => { decisionTail.count = 0; };
-  });
   /** The turns of the thread this list shows, open or delegated. */
   const shownTurns = $derived(store.openThread?.id === threadId ? store.openThread.turns : store.delegationThread?.id === threadId ? store.delegationThread.turns : []);
   const grouped = $derived.by(() => groupTimeline(messages, threadId, shownTurns, mail, cards));
@@ -197,6 +188,8 @@
   let endRoom = $state(20);
   const readEndRoom = (box: HTMLElement) => { endRoom = timelineEndRoom(box) ?? endRoom; };
   let navigationTarget = $state<string | null>(null), navigationAnchor: string | null = null; // the element of the target row to align, a heading a link of another slice names
+  /** A message search's words in the target row: below the fold once the row's top is aligned, they come up to a third of the view. */
+  let navigationWords = $state.raw<Range | null>(null);
   let failureTarget = $state<{ id: string } | null>(null);
   let promptTarget = $state<string | null>(savedReading?.followPrompt ?? null);
   let reservePrompt = $state<string | null>(savedReading?.reservePrompt ?? null);
@@ -206,8 +199,10 @@
   let handledFocus = untrack(() => store.promptFocus);
   function stopLift() { cancelAnimationFrame(liftFrame); liftFrame = 0; lifting = false; }
   function releaseNavigation(event?: KeyboardEvent) {
-    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null;
-    if (promptTarget) pinned = false;
+    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
+    // A sent prompt held at the top lets go where the list stands: at its bottom (the answer took it, or the room under
+    // the prompt reaches it) the list follows what comes next, so a press there (a card's Allow once) never leaves it.
+    if (promptTarget) pinned = !!viewport && atBottom(viewport);
     promptTarget = null;
     stopLift();
     endGlide(false);
@@ -228,16 +223,17 @@
     if (!box || index < 0) return false;
     untrack(releaseNavigation);
     failureTarget = { id };
-    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null;
+    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null; navigationWords = null;
     pinned = false; behind = true;
     box.scrollTop = totals(rows)[index] ?? 0;
     scrollTop = box.scrollTop; return true;
   }
-  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row));
+  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row), words => { navigationWords = words; });
 
   // Keep the target aligned as estimated heights become real measurements; wheel, touch, scrollbar and keyboard input return control to the reader.
   $effect(() => {
     const id = navigationTarget;
+    const words = navigationWords;
     void measured;
     void view;
     if (!id) return;
@@ -247,7 +243,12 @@
       const node = anchors.nodes.get(id);
       if (!node?.isConnected) return;
       node.style.animation = 'none';
-      const delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - box.getBoundingClientRect().top - 20;
+      const top = box.getBoundingClientRect().top;
+      let delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - top - 20;
+      if (words?.startContainer.isConnected && typeof words.getBoundingClientRect === 'function') {
+        const below = words.getBoundingClientRect().top - top - delta;
+        if (below > box.clientHeight * 0.75) delta += below - box.clientHeight / 3;
+      }
       if (Math.abs(delta) > 1) box.scrollTop += delta;
       scrollTop = box.scrollTop;
     });
@@ -680,12 +681,12 @@
   const progress = new TurnProgress(() => messages);
   /** One model attribution per turn, independent of the rendered window and streamed parts. */
   const firstAssistantInTurn = $derived(order?.assistants ?? firstAssistantByTurn(messages));
-  /** The last row of each turn: a later message of the same turn replaces an earlier one. */
-  const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message)).map((message): [string, string] => [message.turnId, message.id])));
+  /** The last row of each turn: a later message of the same turn replaces an earlier one. A command the user ran is not the agent's: its line closes no turn. */
+  const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message) && !userRunOf(message)).map((message): [string, string] => [message.turnId, message.id])));
   const firstInTurn = $derived(order?.first ?? firstByTurn(messages));
   /** Each turn end's files and the tool line its count joins (`lib/turn-changes.svelte.ts`). */
   const turnChanges = new TurnChanges(() => store, () => threadId, () => messages,
-    () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !movedBy(message) && !newConversationOf(message) && !startedFrom(message)));
+    () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !isMarker(message)));
 
   /**
    * Edit and retry go through the core's rewind, fork through its fork, and only on a thread at rest: a turn still
@@ -757,11 +758,9 @@
             <TimelineCard {store} card={cards.get(message.id)!} {mail} />
           {:else if group}
             <AgentMessageGroup {store} {group} />
-          {:else if movedBy(message)}<MoveMarker notice={movedBy(message)!} />
-          {:else if newConversationOf(message)}<NewConversationMarker {store} {threadId} notice={newConversationOf(message)!} />
-          {:else if startedFrom(message)}<SpawnMarker {store} link={startedFrom(message)!} direction="to" />
+          {:else if isMarker(message)}<ThreadMarker {store} {threadId} {message} />
           {:else if message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id && wakeKind(turn) && (message.role === 'system' || turn?.execution?.operation === 'routine' || turn?.execution?.operation === 'event')}
-            <WakeMarker {message} kind={wakeKind(turn)!} />
+            <WakeMarker {store} {message} kind={wakeKind(turn)!} />
           {:else if message.role === 'user'}
             <UserMessage {store} {message} {turn} accepted={!!turn} responded={progress.responded(message.turnId)} edit={atRest && !isSending(message) ? () => void editMessage(message) : undefined} />
           {:else}
@@ -844,7 +843,7 @@
     /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
     transition: margin var(--dur-2) var(--ease-out-quint);
   }
-  @media (max-width: 720px) { .timeline { padding-inline: 16px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .timeline { padding-inline: 16px; } }
 
   /* The bottom edge fades on the list's own state, the one that brings "Latest"
      back: whatever lies below, the last line over the dock fades instead of

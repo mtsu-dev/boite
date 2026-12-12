@@ -36,10 +36,10 @@ import { contactsShown } from '../contacts-rail.svelte';
 const device = $state({ on: readNotifications(), kinds: readNotificationKinds() });
 
 /** The Store on screen, set by the workspace; without one, a Store says a device notice itself. */
-let noticeStore: (() => Pick<Store, 'error'>) | null = null;
+let noticeStore: (() => Pick<Store, 'deviceNotice'>) | null = null;
 
 /** Where a notice about the whole device goes, whichever machine's Store found it: the view on screen. */
-export function showDeviceNotices(pick: (() => Pick<Store, 'error'>) | null): void {
+export function showDeviceNotices(pick: (() => Pick<Store, 'deviceNotice'>) | null): void {
   noticeStore = pick;
 }
 
@@ -64,17 +64,21 @@ export class Layout {
   messageSearchJump = $state<{ threadId: string; messageId: string; query: string } | null>(null);
   /** Bumped to open the draft's project dropdown from the keyboard. */
   projectChoiceRequest = $state(0);
+  /** A composer chord asked from the palette, with a serial each ask bumps: the open composer runs it once. */
+  composerRequest = $state<{ command: 'stash' | 'send-and-draft'; serial: number }>({ command: 'stash', serial: 0 });
   page = $state<Page>('chat');
   settingsTab = $state<SettingsTab>('home');
   /** A settings card requested before its lazy page exists, with a fresh key for repeated asks. */
   /** The card Settings scrolls to; `flash` lights it up once, for a settings card that pointed at it. */
-  settingsSection = $state<{ id: string; request: number; flash?: boolean } | null>(null);
+  settingsSection = $state<{ id: string; request: number; flash?: boolean; project?: string } | null>(null);
   /** Counts the openings asked on this store's machine (`showSettings`'s `here`), 0 after any other. */
   settingsHere = $state(0);
   /** The phone drawer. */
   sidebarOpen = $state(false);
   /** The desktop sidebar's remembered folded state. */
   sidebarCollapsed = $state(false);
+  /** Ctrl+S or the palette asked for the column while it had nothing to list yet (lib/list-absent.ts): it stays for the session. */
+  listAsked = $state(false);
   sidebarWidth = $state(SIDEBAR_DEFAULT);
   /** Optional width chosen specifically on the Mochis page, kept separate so it never alters the thread list. */
   agentsSidebarWidth = $state<number | null>(null);
@@ -112,8 +116,10 @@ export class Layout {
     this.#saveLayout();
   }
 
-  toggleSidebar(): void {
-    this.sidebarCollapsed = !this.sidebarCollapsed;
+  /** `absent`: the desktop draws no column yet, so the first ask shows it unfolded instead of flipping a state nobody sees. */
+  toggleSidebar(absent = false): void {
+    if (absent) this.listAsked = true;
+    this.sidebarCollapsed = absent ? false : !this.sidebarCollapsed;
     this.#saveLayout();
   }
 
@@ -143,13 +149,14 @@ export class Layout {
   /**
    * Settings open on the computer the window runs on. `here` is for a shortcut from something
    * of this machine (a project's worktrees, an agent's request, a limit alert): the page opens on this store's machine.
+   * `project` names the project a shortcut came from, for a section that is not that project's own.
    */
-  showSettings(tab: SettingsTab = 'home', section: string | null = null, options: { flash?: boolean; here?: boolean } = {}): void {
+  showSettings(tab: SettingsTab = 'home', section: string | null = null, options: { flash?: boolean; here?: boolean; project?: string } = {}): void {
     this.ctx.threads.invalidateNavigation();
     this.settingsTab = tab;
     this.settingsSection = section === null
       ? null
-      : { id: section, request: (this.settingsSection?.request ?? 0) + 1, ...(options.flash ? { flash: true } : {}) };
+      : { id: section, request: (this.settingsSection?.request ?? 0) + 1, ...(options.flash ? { flash: true } : {}), ...(options.project ? { project: options.project } : {}) };
     this.settingsHere = options.here ? this.settingsHere + 1 : 0;
     this.page = 'settings';
     if (tab === 'resources') void this.ctx.store.refreshResources();
@@ -293,7 +300,7 @@ export class Layout {
     if (!enabled) return;
     const answer = await requestNotificationPermission();
     if (answer === 'unavailable') this.notificationsUnavailable();
-    else if (answer === 'denied') this.deviceNotice(strings.settings.notificationsDenied);
+    else if (answer === 'denied') this.deviceNotice(() => strings.settings.notificationsDenied);
   }
 
   /**
@@ -308,11 +315,12 @@ export class Layout {
     this.notifications = false;
     writeNotifications(false);
     this.syncPushKinds();
-    this.deviceNotice(strings.settings.notificationsUnavailable);
+    this.deviceNotice(() => strings.settings.notificationsUnavailable);
   }
 
-  private deviceNotice(text: string): void {
-    (noticeStore?.() ?? this.ctx.store).error = text;
+  /** Said once and minor: the switch already went off, so the card clears itself instead of staying over the page. */
+  private deviceNotice(text: () => string): void {
+    (noticeStore?.() ?? this.ctx.store).deviceNotice(text, 'minor');
   }
 
   /** One kind's switch, under the main one. */

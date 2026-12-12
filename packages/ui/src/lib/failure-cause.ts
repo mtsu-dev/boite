@@ -1,5 +1,6 @@
 import type { DelegatedAgent, WorkflowRun } from '@boite/contracts';
 import { fill, strings } from './strings';
+import { workflowError } from './workflow-view';
 
 /** An error's first line: the cause, without the trace a provider may append under it. */
 function firstLine(text: string | null | undefined): string {
@@ -23,6 +24,7 @@ export function agentFailure(agent: DelegatedAgent): string {
 export function workflowFailure(run: WorkflowRun): string {
   const node = run.nodes.find((step) => step.status === 'failed');
   const error = firstLine(node?.error ?? node?.instances.find((instance) => instance.status === 'failed')?.error) || firstLine(run.error);
-  if (node && error) return fill(strings.workflow.stepFailed, { step: node.title, error });
-  return error || strings.workflow.status.failed;
+  // The same words as the panel's banner: the core's reasons in the app's language.
+  if (node && error) return fill(strings.workflow.stepFailed, { step: node.title, error: workflowError(error, run, node) });
+  return error ? workflowError(error, run) : strings.workflow.status.failed;
 }

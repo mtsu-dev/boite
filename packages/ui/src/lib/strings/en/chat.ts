@@ -49,7 +49,7 @@ export const strings = {
 
   chat: {
     accepted: 'Request accepted',
-    responseStarted: 'Agent activity received',
+    responseStarted: 'The agent started answering',
     working: 'Working',
     writing: 'Writing',
     stopped: 'Stopped',
@@ -59,6 +59,10 @@ export const strings = {
     /** The footer of a turn: `Working 12s`, then `Worked 4m 41s`. */
     workingFor: 'Working for {time}',
     workedFor: 'Worked for {time}',
+    /** The footer of a turn the user stopped: it reads at rest, unlike a finished one. */
+    stoppedAfter: 'Stopped after {time}',
+    /** Beside a turn's time: how long it stood on the user's answer, which that time leaves out. */
+    waitedForYou: 'waited {time} for you',
     /** A running turn whose machine is out of reach: how old the last word from it is (`{time}` is "28m ago"). */
     lastUpdate: 'Last update {time}',
     lastUpdateNow: 'Last update just now',
@@ -75,13 +79,14 @@ export const strings = {
     /** The jump button once something arrived below the reader. */
     newMessage: '1 new message',
     newMessages: '{count} new messages',
-    findPlaceholder: 'Find in thread',
+    findPlaceholder: 'Find in conversation',
     findNone: 'No match',
     findCount: '{at} of {total}',
     findPrevious: 'Previous match (Shift+Enter)',
     findNext: 'Next match (Enter)',
     finishedAt: 'done {time}',
     failedAt: 'failed {time}',
+    stoppedAt: 'stopped {time}',
     /** `{what}` is a list of `backgroundOne` and `backgroundMany` joined by `backgroundJoin`. */
     backgroundRunning: '{what} still running',
     forkOrigin: 'Forked from', forkReturn: 'Send conclusions back', forkSummary: 'Conclusions for the original conversation',
@@ -137,6 +142,7 @@ export const strings = {
     /** A diff whose every change was spaces, with whitespace ignored. */
     diffWhitespaceOnly: 'Only whitespace changed.',
     diffShowAll: 'Show all {count} lines',
+    diffShowLong: 'Show the long lines in full',
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'No output',
@@ -165,7 +171,7 @@ export const strings = {
     compactionUnknown: 'Older messages summarized to make room',
     /** On the line of the run a compaction fell in. */
     compactedMark: 'summarized {pre} → {post}', compactedMarkBare: 'older messages summarized',
-    compactionManual: 'by hand',
+    compactionManual: 'on request',
     /** Beside a compaction a copy of the session made while the conversation went on. */
     compactionBackground: 'in the background',
     /** The accent line on the first message after a move: the agent was told where it works now. */
@@ -223,7 +229,7 @@ export const strings = {
     promptFromAgent: 'Sent by the agent of',
     /** A line of the starting thread's timeline: its agent started another thread. */
     agentStartedThread: 'The agent started {title} in {project}',
-    openLinkedThread: 'Open this thread',
+    openLinkedThread: 'Open this conversation',
     /** One of the user's own hooks ended the turn (`part.type === 'hook'`). */
     hookBlocked: 'A hook blocked this message',
     hookStopped: 'A hook stopped the turn',
@@ -259,7 +265,7 @@ export const strings = {
       fetch: 'Open {subject}',
       web: 'Search the web for {subject}',
       agent: 'Start a helper agent',
-      other: 'Use its {tool} tool'
+      other: 'Use the {tool} tool'
     },
     /**
      * A decision's title by what it does (`lib/decision-title.ts`): the command's
@@ -302,6 +308,8 @@ export const strings = {
     permissionNeedsYou: 'Needs you',
     /** The state line of a command row whose permission waits, beside its Deny and Allow once. */
     permissionWaiting: 'Waiting for approval',
+    /** The card's "i": the raw tool name and input, under this heading, as the guide names it. */
+    permissionDetails: 'Technical details',
     turnFiles: 'Changed files',
     showTurnDiff: 'Show diff',
     hideTurnDiff: 'Hide diff',
@@ -318,14 +326,20 @@ export const strings = {
     /** An answer covers this one call only: the agent asks again for the next one. */
     allowOnce: 'Allow once',
     allowOnceKey: 'Lets this one call run (Enter)',
+    /** The same call (same command, file or input) runs unasked for the rest of the conversation, until its mode changes. */
+    alwaysAllow: 'Always allow',
+    alwaysAllowKey: 'Lets this same call run without asking again in this conversation, until its mode changes',
     deny: 'Deny',
     denyKey: 'Deny (Esc)',
     /** A decided ask with no call to carry it: one line in the run, the verdict then what it was about. */
     allowedReceipt: 'Allowed: {subject}',
     deniedReceipt: 'Denied: {subject}',
+    /** Boite closed or restarted, or the turn was stopped, with the ask open: the agent was told no, the user never answered. */
+    unansweredReceipt: 'Not answered: {subject}',
     /** The shield on a call's line once the user answered the agent's ask for it. */
     permissionAllowedBy: 'Allowed by you',
     permissionDeniedBy: 'Denied by you',
+    permissionUnanswered: 'Not answered: the turn ended before you did',
     questionHeading: 'Needs you',
     questionAsyncHeading: 'Needs you',
     questionAsyncHint: 'The agent keeps working. Without an answer it goes on with a default.',
@@ -341,6 +355,9 @@ export const strings = {
     questionCancelled: 'Not answered: {question}',
     questionMore: 'Show {count} more options',
     questionMoreOne: 'Show 1 more option',
+    /** Once the list scrolled down, the line counts the choices over its edge. */
+    questionEarlier: 'Show {count} earlier options',
+    questionEarlierOne: 'Show 1 earlier option',
     /** Skips the question on screen only, never the others waiting behind it. */
     questionSkip: 'Skip question',
     /** After the pager of several questions, where there is room: the title of the one it goes to next. */
@@ -377,14 +394,15 @@ export const strings = {
     planSaveShort: 'Save',
     planSavedShort: 'Saved',
     planActions: 'Plan actions',
-    planSaveHint: "Write the plan as a markdown file at the root of this thread's folder",
+    planSaveHint: "Write the plan as a markdown file at the root of this conversation's folder",
     planSaved: 'Saved as {name}',
     planProgress: '{done} of {total}',
     copyMessage: 'Copy message',
     /** The menu of a file, folder or thread link in an answer, opened by a right click or a long press. */
     openLink: 'Open',
     copyPath: 'Copy path',
-    copyThreadAddress: 'Copy thread address',
+    copyThreadAddress: 'Copy conversation address',
+    copyLink: 'Copy link',
     /** A chat file link's click and menu (lib/file-open.svelte.ts). {machine} is a machine's name. */
     fileLink: {
       reveal: 'Show in folder',
@@ -400,7 +418,7 @@ export const strings = {
     editMessage: 'Edit and send again from here',
     retry: 'Retry this answer',
     fork: 'Fork from here',
-    forkHere: 'Fork into a new thread',
+    forkHere: 'Fork into a new conversation',
     forkWorktree: 'Fork into a new worktree',
     /** A prompt's exact time, under its bubble: `Sent Tue 28 Sep 2026, 10:31:05`. */
     sentAt: 'Sent {time}',

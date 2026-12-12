@@ -269,6 +269,12 @@ until its acceptance is journalled, keeping the user message before its reply.
 Accepted inbox IDs remain tracked until delivery or cancellation, so a previous
 execution's terminal event cannot discard a late follow-up. Yolo mode approves
 native permissions without opening a permission card, including child sessions.
+OpenCode retries a provider error by itself, `session.retry.scheduled`, which
+the thread shows as Retrying. It retries a spent quota too, ten times up to 15
+minutes apart and again for each queued input, so a retry whose error is a usage
+limit fails the turn at once with a usage-limit refusal and interrupts the
+execution; the core resumes the turn at the reset
+([usage](usage.md#usage-limit)).
 
 The picker lists OpenCode's own models first, then the gateway's as
 `douane/<gateway id>`: Muse and the open families whose catalog row includes
@@ -393,7 +399,12 @@ OpenCode's descriptor, with the `linux` and `macos` profiles, `shared` and
   the isolation directory and the `tables` that hold them. The account reads
   `ok` once one of those tables has a row, `unauthenticated` while none does or
   the file is not there yet, and `unknown` when the file will not open. The
-  core opens it read-only and never writes it. `auth.identity` says where the
+  core opens it read-only and never writes it. `auth.optional: true` says the
+  agent runs without any login, on the models it serves for free: an account
+  with no login then reads `unknown` instead of `unauthenticated`, so turns
+  start on it, and the summary carries `signInOptional`. The Providers page and
+  the connect dialog show such a provider as ready, with the sign-in as an
+  extra. Both OpenCode descriptors set it. `auth.identity` says where the
   account name comes from.
 - `login` is either `command`, the argv of the provider's own login command plus
   an optional `env`, or `acp: { methodId }`, the `authenticate` method of an ACP

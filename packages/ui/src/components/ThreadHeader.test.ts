@@ -1,5 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { DEFAULT_DELEGATION_CONFIG, defaultCoordinationConfig, type AgentLetter } from '@boite/contracts';
+import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import ThreadCard from './ThreadCard.svelte';
@@ -41,6 +43,18 @@ async function start(): Promise<ReturnType<typeof vi.spyOn>> {
   await settle();
   return vi.spyOn(store, 'rename').mockResolvedValue();
 }
+
+test('the rename field takes the keyboard as it opens, so keys typed right after the click land in it', async () => {
+  await start();
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-title]')!.click();
+  flushSync();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename-input]')!;
+  // No frame has run: a slow one must not leave the first keys to the page.
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+  frame.mockRestore();
+});
 
 test('the open thread names the work it is waiting on and shows when the wait began', async () => {
   await start();
@@ -126,6 +140,72 @@ test('Enter commits once and Escape commits nothing, whatever blur follows', asy
   input.dispatchEvent(new FocusEvent('blur'));
   await settle();
   expect(rename).toHaveBeenCalledTimes(1);
+});
+
+test('Escape in the rename hands the keyboard to the message box, so a Space typed next does not reopen the rename', async () => {
+  const rename = await start();
+  const box = Object.assign(document.createElement('textarea'), { value: '' });
+  box.dataset.testid = 'composer-input';
+  document.body.append(box);
+  const input = await renameOpen('Dropped');
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+  expect(document.activeElement).toBe(box);
+  expect(document.querySelector('[data-testid=thread-rename-input]')).toBeNull();
+  expect(rename).not.toHaveBeenCalled();
+});
+
+test('paused subagents put a Paused chip in the header that opens the Subagents tab', async () => {
+  await start();
+  await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true, paused: false } });
+  await store.loadDelegation('t-trace');
+  await settle();
+  const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=thread-header] [data-testid=thread-paused]');
+  expect(chip()).toBeNull();
+  await client.call('delegation.configure', { threadId: 't-trace', config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true, paused: true } });
+  await store.loadDelegation('t-trace');
+  await settle();
+  expect(chip()?.textContent?.trim()).toBe(strings.delegation.paused);
+  expect(chip()?.getAttribute('aria-label')).toBe(strings.delegation.headerPaused);
+  const showTeam = vi.spyOn(store, 'showTeam');
+  chip()!.click();
+  expect(showTeam).toHaveBeenCalledOnce();
+});
+
+test('paused coordination puts a Paused chip in the header that opens Linked threads', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
+  await start();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief' });
+  await settle();
+  const chip = () => document.querySelector<HTMLButtonElement>('[data-testid=thread-header] [data-testid=thread-coordination-paused]');
+  expect(chip()).toBeNull();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief', paused: true });
+  await settle();
+  expect(chip()?.textContent?.trim()).toBe(strings.delegation.paused);
+  expect(chip()?.getAttribute('aria-label')).toBe(strings.coordination.headerPaused);
+  chip()!.click();
+  await settle();
+  expect(coordinationRequest.threadId).toBe('t-trace');
+  expect(document.querySelector('[data-testid=coordination-dialog]')).not.toBeNull();
+  closeCoordination();
+  await settle();
+});
+
+test('a pause Stop left shows no Paused chip until the thread has linked threads', async () => {
+  await start();
+  await store.configureCoordination({ ...defaultCoordinationConfig(), mode: 'brief' });
+  await settle();
+  const chip = () => document.querySelector('[data-testid=thread-header] [data-testid=thread-coordination-paused]');
+  const view = store.coordination!;
+  // What the core reports after Stop on a thread that never wrote to another one.
+  store.coordination = { ...view, config: { ...view.config, paused: true }, autoPaused: true, messages: [] };
+  await settle();
+  expect(chip()).toBeNull();
+  const letter = { id: 'l-1', from: { coreId: 'c', threadId: 't-other' }, to: view.self, text: 'Hello', status: 'delivered', createdAt: 1 } as unknown as AgentLetter;
+  store.coordination = { ...view, config: { ...view.config, paused: true }, autoPaused: true, messages: [letter] };
+  await settle();
+  expect(chip()).not.toBeNull();
 });
 
 test('a header unmounted with its rename open, as a machine switch does, still writes the title typed so far', async () => {
@@ -261,6 +341,20 @@ test('removing a linked PR lets both views discover its replacement in the same 
   }
 });
 
+test("a subagent's header on a phone names its parent under its title, as the desktop's parent / child does", async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
+    media, matches: true, onchange: null, addListener() {}, removeListener() {}
+  }));
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store(); store.attach(client); await store.connect();
+  const child = store.threads.find(row => row.id === 't-team-running')!;
+  const parent = store.threads.find(row => row.id === child.parentThreadId)!;
+  await store.open(child.id);
+  mounted = mount(ThreadHeader, { target: document.body, props: { store } });
+  await settle();
+  expect(document.querySelector('[data-testid=thread-place-parent]')?.textContent).toBe(parent.title);
+});
+
 test("a phone's header is back, the title, one menu of the thread's actions and the panel button; no panel in the menu, no contact requests", async () => {
   vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
     media, matches: true, onchange: null, addListener() {}, removeListener() {}
@@ -276,12 +370,12 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   const menu = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
   const values = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-value]')].map(node => node.dataset['value']);
   const rows = values(menu);
-  // Find first (a phone has no Ctrl+F), the thread actions, the named group, then Delete.
+  // Find and the palette first (a phone has no Ctrl+F or Ctrl+K), the thread actions, the named group, then Delete.
   expect(menu.querySelectorAll('.section')).toHaveLength(0);
-  expect(rows.slice(0, 2)).toEqual(['find', 'export-thread']);
+  expect(rows.slice(0, 3)).toEqual(['find', 'palette', 'export-thread']);
   // The made-again title beside Rename: both name the thread.
   expect(rows.indexOf('retitle')).toBe(rows.indexOf('rename') + 1);
-  expect(rows.length).toBeLessThanOrEqual(10);
+  expect(rows.length).toBeLessThanOrEqual(12);
   expect(rows.at(-1)).toBe('delete');
   // The phone offers the ID up front and leaves Copy path to the desktop.
   expect(rows).toContain('more');
@@ -294,13 +388,17 @@ test("a phone's header is back, the title, one menu of the thread's actions and 
   for (const panel of ['changes', 'phone-browser-toggle', 'agents', 'panel', 'board', 'coordination']) expect(rows).not.toContain(panel);
   const list = menu;
   expect(list.textContent).not.toMatch(/contact/i);
+  menu.querySelector<HTMLElement>('[data-value=back]')!.click(); await settle();
+  menu.querySelector<HTMLElement>('[data-value=palette]')!.click(); await settle();
+  expect(store.paletteOpen).toBe(true);
+  store.paletteOpen = false;
   // The phone's way to the panels is the header's panel button, as on a desktop.
   const was = store.panelOpen;
   document.querySelector<HTMLButtonElement>('[data-testid=panel-toggle]')!.click(); await settle();
   expect(store.panelOpen).toBe(!was);
 });
 
-test("a desktop header's menu starts with find and export, has ten rows at most and names its group for what it holds, with no panel", async () => {
+test("a desktop header's menu starts with find and export, has eleven rows at most and names its group for what it holds, with no panel", async () => {
   await start();
   document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
   const menu = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
@@ -310,17 +408,18 @@ test("a desktop header's menu starts with find and export, has ten rows at most 
   // Find first, the thread actions, the named group, then Delete.
   const actions = [...menu.querySelectorAll<HTMLElement>('[data-value]')].map(node => node.dataset['value']);
   expect(actions.slice(0, 2)).toEqual(['find', 'export-thread']);
-  expect(actions.length).toBeLessThanOrEqual(10);
-  for (const id of ['rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive']) expect(menu.querySelector(`[data-value="${id}"]`)).not.toBeNull();
+  expect(actions.length).toBeLessThanOrEqual(11);
+  for (const id of ['rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive']) expect(menu.querySelector(`[data-value="${id}"]`)).not.toBeNull();
   expect(actions.indexOf('retitle')).toBe(actions.indexOf('rename') + 1);
   const group = menu.querySelector<HTMLButtonElement>('[data-value="more"]');
-  // Named for what it holds: no bot here, so the move and the folder.
-  expect(group?.textContent?.trim()).toBe(strings.thread.manageNoBot);
+  // Named for what it holds: no bot here, so the branch first, then the move.
+  // Named after the move alone, nobody opened it to find the branch.
+  expect(group?.textContent?.trim()).toBe(strings.thread.manageBranchNoBot);
   group!.click(); await settle();
   // The group swaps in place under a back row that keeps its name: the folder's rows, no title.
   const list = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
-  expect(list.querySelector('[data-value="back"]')?.textContent).toContain(strings.thread.manageNoBot);
-  for (const id of ['back', 'move', 'copy']) expect(list.querySelector(`[data-value="${id}"]`)).not.toBeNull();
+  expect(list.querySelector('[data-value="back"]')?.textContent).toContain(strings.thread.manageBranchNoBot);
+  for (const id of ['back', 'thread-branch', 'move', 'copy']) expect(list.querySelector(`[data-value="${id}"]`)).not.toBeNull();
   for (const id of ['rename', 'retitle']) expect(list.querySelector(`[data-value="${id}"]`)).toBeNull();
   for (const id of ['kind:changes', 'agents', 'terminal-toggle', 'coordination']) expect(list.querySelector(`[data-value="${id}"]`)).toBeNull();
 });
@@ -360,4 +459,52 @@ test("a desktop header names its place, project then title, and the project brin
   store.sidebarCollapsed = true;
   crumb.click(); await settle();
   expect(store.sidebarCollapsed).toBe(false);
+});
+
+test('the title menu opens the Subagents tab of a thread that handed work out, and only of one', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store(); store.attach(client); await store.connect();
+  const plain = store.threads.find(row => !row.parentThreadId && row.id !== 't-trace' && !store.threads.some(child => child.parentThreadId === row.id))!;
+  await store.open(plain.id);
+  mounted = mount(ThreadHeader, { target: document.body, props: { store } });
+  await settle();
+  const item = () => document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=subagents]');
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  expect(item()).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+
+  await store.open('t-trace');
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  expect(item()?.textContent).toContain(strings.delegation.showTeam);
+  item()!.click(); await settle();
+  expect(store.panel.active?.kind).toBe('agents');
+});
+
+test('the Incognito switch on a draft reads on at a glance, in a fill unlike the hover of a ghost button', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(`${import.meta.dirname}/ThreadHeader.svelte`, 'utf8').match(/<style>([\s\S]*)<\/style>/)![1]!
+    .replaceAll('var(--color-foreground)', 'rgb(1, 2, 3)').replaceAll('var(--color-on-foreground)', 'rgb(4, 5, 6)');
+  const ghost = readFileSync(`${import.meta.dirname}/../styles/controls.css`, 'utf8').match(/button\.ghost:hover:not\(:disabled\) \{[^}]*\}/)![0]
+    .replace('var(--color-active)', 'rgb(7, 8, 9)');
+  const style = document.createElement('style');
+  // The pointer stands in as a class; the component's rules come last, as its scoped class outranks the ghost's.
+  style.textContent = `${ghost.replace(':hover', '.hovered')}\n${css.replaceAll(':hover', '.hovered')}`;
+  document.head.append(style);
+  try {
+    const at = (classes: string) => {
+      const button = document.createElement('button');
+      button.className = classes;
+      document.body.append(button);
+      return getComputedStyle(button);
+    };
+    // Hovered while off, it takes the ghost's fill; on, the chip is filled in the text colour, under the pointer too.
+    expect(at('ghost trace worded hovered').backgroundColor).toBe('rgb(7, 8, 9)');
+    for (const on of [at('ghost trace worded on'), at('ghost trace worded on hovered')]) {
+      expect(on.backgroundColor).toBe('rgb(1, 2, 3)');
+      expect(on.color).toBe('rgb(4, 5, 6)');
+    }
+  } finally {
+    style.remove();
+  }
 });

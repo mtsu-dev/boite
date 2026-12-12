@@ -3,6 +3,8 @@ import { strings as en } from './strings';
 import { fr } from './strings.fr';
 import {
   activeLocale,
+  CLOCK_STORAGE_KEY,
+  setClockSetting,
   detectLocale,
   DEFAULT_LOCALE,
   formatLocale,
@@ -40,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setClockSetting('system');
   delete window.__BOITE_REGION__;
   speaks(...own);
   window.localStorage.clear();
@@ -108,6 +111,20 @@ test('the stored choice comes back on boot, and system follows the machine', () 
   setLocaleSetting('system');
   expect(activeLocale()).toBe('en');
   expect(document.documentElement.lang).toBe('en');
+});
+
+test('a language picked in another window of this browser is spoken here at once, as its theme is', () => {
+  startLocale();
+  expect(activeLocale()).toBe('en');
+  // The other window stored it: this one hears the storage event, never its own write.
+  window.localStorage.setItem(LOCALE_STORAGE_KEY, 'fr');
+  window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'fr' }));
+  expect(activeLocale()).toBe('fr');
+  expect(strings.common.yes).toBe('oui');
+  window.localStorage.setItem(LOCALE_STORAGE_KEY, 'system');
+  window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'system' }));
+  expect(localeSetting()).toBe('system');
+  expect(activeLocale()).toBe('en');
 });
 
 test('formatted update messages use the current language and preserve arguments', () => {
@@ -197,7 +214,7 @@ test('a translation only carries sentences English has, with the same kind and t
 });
 
 test('French names the brain page in French and words one action one way on Machines and updates', () => {
-  expect(fr.brain?.heading).toBe('Instructions et skills');
+  expect(fr.brain?.heading).toBe('Instructions et compétences');
   // The page's header, the server card and the agent updates card all check for updates.
   expect(fr.providerSettings?.checkUpdates).toBe(fr.appUpdate?.check);
 });
@@ -221,4 +238,21 @@ test('a component cannot write a sentence back', () => {
   expect(() => {
     (strings.common as unknown as Record<string, string>)['yes'] = 'nope';
   }).toThrow(/read-only/);
+});
+
+test('the clock picked in Appearance wins over the region and the desktop, and System gives them back', () => {
+  speaks('en-US');
+  setLocaleSetting('en');
+  window.__BOITE_REGION__ = { locale: 'en-US', hour12: true };
+  expect(formatLocale()).toBe('en-US-u-hc-h12');
+  setClockSetting('24');
+  expect(formatLocale()).toBe('en-US-u-hc-h23');
+  expect(window.localStorage.getItem(CLOCK_STORAGE_KEY)).toBe('24');
+  expect(new Intl.DateTimeFormat(formatLocale(), { hour: '2-digit', minute: '2-digit' }).format(new Date(2026, 0, 1, 19, 40))).toBe('19:40');
+  setClockSetting('12');
+  window.__BOITE_REGION__ = { locale: 'fr-FR', hour12: false };
+  expect(formatLocale()).toBe('en-FR-u-hc-h12');
+  setClockSetting('system');
+  expect(formatLocale()).toBe('en-FR-u-hc-h23');
+  expect(window.localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
 });

@@ -76,7 +76,7 @@
 {#if brain}
   <form class="card agents-form" data-testid="agent-brain" onsubmit={e => { e.preventDefault(); void save(); }}>
     <h2>{labels.brainFiles}</h2>
-    <p class="hint">{labels.brainHint} <code>{brain.path}</code></p>
+    <p class="hint">{labels.brainHint} <code class="agent-brain-path" data-testid="agent-brain-path">{brain.path}</code></p>
     <label class="agent-field"><span>{labels.notes}<small class="hint">{labels.notesHint}</small></span><textarea rows="8" maxlength={AGENT_MEMORY_MAX} bind:value={brain.memory} readonly={!view.store.owner} data-testid="agent-brain-memory"></textarea></label>
     <label class="agent-field"><span>{labels.procedures}<small class="hint">{labels.proceduresHint}</small></span><textarea rows="6" maxlength="32000" bind:value={brain.instructions} readonly={!view.store.owner || builtin} class:agent-locked-field={builtin} data-testid="agent-brain-instructions"></textarea></label>
     {#if builtin}<p class="hint agent-locked">{labels.builtin.locked}</p>{/if}
@@ -101,6 +101,8 @@
 {/if}
 
 <style>
+  /* A folder path is one long word: it wraps at the panel edge, whole and selectable, never cut. */
+  .agent-brain-path { overflow-wrap: anywhere; user-select: text; }
   .agent-notebooks { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; min-width: 0; }
   .agent-notebooks h2 { margin: 0; }
   .agent-notebooks > .hint { margin: 0 0 4px; }

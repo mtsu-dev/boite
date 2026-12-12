@@ -178,7 +178,7 @@ test('context meter uses the auto-compaction threshold on desktop and phone', as
   await capture('auto-compact-context-phone');
   expect(await page.evaluate(`(() => {const r = document.querySelector('[data-testid="context-popup"]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;})()`)).toBe(true);
   await page.evaluate(`import('/src/lib/i18n.svelte.ts').then(module => module.setLocaleSetting('fr'))`);
-  await page.waitFor(`document.querySelector('[data-testid="context-remaining"]').textContent.includes('tokens avant compaction automatique')`);
+  await page.waitFor(`document.querySelector('[data-testid="context-remaining"]').textContent.includes('jetons avant compaction automatique')`);
   await capture('auto-compact-context-phone-fr');
   await page.click('[data-testid="context-info"]');
   await page.waitFor(`!document.querySelector('[data-testid="context-popup"] .reading-detail').hidden`);

@@ -1267,6 +1267,25 @@ describe('WsClient', () => {
     }
   });
 
+  test('a device key joins under its system and browser, and the hello still says what the device is', async () => {
+    const device = await deviceKey();
+    const sockets: FakeSocket[] = [];
+    const client = new WsClient({
+      url: 'http://192.0.2.1:8777', token: '', grant: 'one-time',
+      signer: { key: async () => device, coreId: null },
+      device: () => 'phone', deviceName: () => 'Android · Chrome',
+      socketFactory: collect(sockets), backoff: () => 0
+    });
+    try {
+      void client.connect().catch(() => undefined);
+      sockets[0]!.open();
+      await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(1));
+      expect(sockets[0]!.frame(0).params).toMatchObject({ grant: 'one-time', device: { name: 'Android · Chrome' }, client: { device: 'phone' } });
+    } finally {
+      client.close();
+    }
+  });
+
   test('a grant hello whose answer is lost is retried with the same grant and nonce', async () => {
     const sockets: FakeSocket[] = [];
     const stored: { id: string; token: string }[] = [];

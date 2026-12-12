@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { EffortLevel } from '@boite/contracts';
 import EffortSlider from './EffortSlider.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 
 const LEVELS: EffortLevel[] = [
   { id: 'off', label: 'Off' },
@@ -49,6 +50,12 @@ test('a known level lights its dots and names itself', () => {
   expect(query('[data-testid=composer-effort]').textContent?.trim()).toBe('Effort Low');
   expect(Array.from(document.querySelectorAll('[data-testid=composer-effort-menu] .dot.on')).map(dot => dot.getAttribute('data-dot'))).toEqual(['off', 'low']);
   expect(document.querySelector('[data-testid=composer-effort-menu] .thumb')).not.toBeNull();
+  // The open popover says it all: no tooltip stays over it or the draft.
+  expect(query('[data-testid=composer-effort]').hasAttribute('title')).toBe(false);
+  query<HTMLButtonElement>('[data-testid=composer-effort]').click();
+  flushSync();
+  // A narrow composer hides the words: the tooltip still names the level.
+  expect(query('[data-testid=composer-effort]').getAttribute('title')).toBe('Effort: Low. How long the agent thinks before it answers: higher is slower and uses more quota.');
 });
 
 test('a level picked on such a model can be handed back to the agent with Default', () => {
@@ -218,4 +225,27 @@ test("a mochi's effort chip on a device that cannot change it names its level, a
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   flushSync();
   expect(chip.getAttribute('aria-expanded')).toBe('false');
+});
+
+test('in French the chip writes its level in lower case after its name, as a sentence does', async () => {
+  await setLocaleSetting('fr');
+  try {
+    mounted = mount(EffortSlider, { target: document.body, props: { levels: LEVELS, active: 'high', onpick() {} } });
+    flushSync();
+    expect(query('[data-testid=composer-effort] .ui-label').textContent).toBe('Effort élevé');
+  } finally { await setLocaleSetting('system'); }
+});
+
+test('the popover shuts when the keyboard goes elsewhere, as to the command palette, and stays while it moves inside', async () => {
+  open('low', vi.fn());
+  const palette = document.createElement('input');
+  document.body.append(palette);
+  const trigger = query<HTMLButtonElement>('[data-testid=composer-effort]');
+  trigger.focus();
+  query<HTMLElement>('[data-testid=composer-effort-menu]').focus();
+  flushSync();
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  palette.focus();
+  flushSync();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });

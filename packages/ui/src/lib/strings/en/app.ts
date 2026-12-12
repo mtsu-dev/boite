@@ -11,7 +11,7 @@ export const strings = {
     compacting: 'Freeing disk space in the history. This happens once and can take a few minutes.',
     noEndpointTitle: 'No core to connect to',
     noEndpointBody:
-      'On one of your machines, open Settings, Machines, Add a device, and scan or type its code here.',
+      'On one of your machines, open Settings, Machines and updates, Add a device, and scan or type its code here.',
     openSettings: 'Open settings',
     /** The buttons at the foot of the desktop's list (SidebarFoot.svelte). */
     rail: {
@@ -25,10 +25,10 @@ export const strings = {
       subagentsOne: '1 subagent',
       subagentsMany: '{count} subagents',
       /** The sidebar foot's same count in its name card, naming what it counts: the conversations, and the mochis with Mochis on. */
-      threadsWorkingOne: '1 thread at work',
-      threadsWorkingMany: '{count} threads at work',
-      mochisWorkingOne: '1 thread or mochi at work',
-      mochisWorkingMany: '{count} threads and mochis at work',
+      threadsWorkingOne: '1 conversation at work',
+      threadsWorkingMany: '{count} conversations at work',
+      mochisWorkingOne: '1 conversation or mochi at work',
+      mochisWorkingMany: '{count} conversations and mochis at work',
       /** The list that count opens on a click: its heading, and the list when nothing works any more while it is open. */
       atWork: 'At work',
       atWorkNone: 'Nothing at work',
@@ -41,8 +41,8 @@ export const strings = {
       unreadMany: '{count} new replies',
       /** The rail's limits button, in its name card under the sentence (LimitsButton.svelte): how long until the first account serves again. */
       limitsBack: 'back in {time}',
-      /** Activity's name card: a middle click on the button takes the finished rows off without opening it. */
-      middleClickFinished: 'middle-click to clear finished',
+      /** Activity's name card: a middle click on the button sends the threads done by their agent to Done without opening it. */
+      middleClickFinished: 'middle-click to send Done by their agent to Done',
     }
   }
 } as const;

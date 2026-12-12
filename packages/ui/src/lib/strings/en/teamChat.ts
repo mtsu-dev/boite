@@ -4,6 +4,8 @@ export const strings = {
     heading: 'Teams',
     /** The Teams heading's button on the Mochis page, and the empty line under it before the first team. */
     newTeam: 'New team',
+    /** Under New team in the Mochis + menu: what a team is, for whoever just turned the experiment on. */
+    newTeamHint: 'Several mochis working in one shared chat',
     noTeams: 'No team yet: put a few mochis in one chat.',
     /** On a paired phone, where creating a team and changing one stay on the computer (`docs/internals/teams.md`). */
     onComputer: 'Only the computer running Boite can create or change teams.',
@@ -22,7 +24,7 @@ export const strings = {
     dialog: {
       createTitle: 'New team',
       editTitle: 'Edit {team}',
-      intro: 'A few mochis and you in one chat. Each mochi answers from its own thread.',
+      intro: 'A few mochis and you in one chat. Each mochi answers from its own conversation.',
       name: 'Name',
       namePlaceholder: 'Launch crew',
       brief: 'Brief',

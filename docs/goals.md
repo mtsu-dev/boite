@@ -10,20 +10,26 @@ reviewed goals.
 | Command | What it does |
 | --- | --- |
 | `/goal <objective>` | Keep working toward an objective, until the agent says it is done |
-| `/goal2 <objective>` | Work toward an objective until a fresh reviewer passes it |
+| `/goal-reviewed <objective>` | Work toward an objective until a fresh reviewer passes it. Its old name, `/goal2`, still works |
 
 1. Type the command and your objective in the message box, or pick it in the
    slash menu.
 2. Send it. A bar above the box shows the goal, its state and its progress.
 3. Use Pause, Resume, Remove or Mark complete on that bar when you need to.
+   Remove pauses the goal and shows Undo for a few seconds (Ctrl+Z works too);
+   Undo brings it back as it was, running again if it ran.
 
 When the agent stops on a blocker, the bar reads Waiting for your answer, and
-your next message resumes the goal. Goals work with every agent. `/goal2`
+your next message resumes the goal. Goals work with every agent. `/goal-reviewed`
 starts only in a top-level conversation, not in a subagent's.
 
 When the agent ends a turn while subagents or a workflow it started still run,
 the goal waits for them: the next turn comes after their results, not one
 turn after another that only says they still run.
+
+After 20 turns in a row that end without the agent claiming it is done or
+stopping on a blocker, the goal pauses itself and its bar says so. Resume gives
+it 20 more turns.
 
 ## How a reviewed goal is checked
 
@@ -64,7 +70,8 @@ the bar. Press an item to see what you wrote.
 Settings, General, Agent replies, Checklist model picks the model, and its
 effort when the model offers levels. Automatic picks Opus at medium or Sol at
 high, the conversation's own agent first, and falls back to the
-conversation's own model. Only the owner sees this setting.
+conversation's own model; with neither model here, the menu says so under
+Automatic. Only the owner sees this setting.
 
 ## Automatic goals
 
@@ -83,24 +90,33 @@ Release build.
 The board lists a project's cards in four columns: To do, In progress, In
 review and Done. Every conversation of the project shows the same board.
 
-1. Open it with the header's board button, or Ctrl+J, which opens the drawer
-   under the chat on Board or Terminal. On a phone, use Project board in the
-   title menu.
+1. Press Panel in the conversation header and pick Project board, under
+   Tools, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
+   on Project board or Terminal, whichever you used last. Left and Right
+   switch between those two tabs.
 2. Press Add a card and write what needs doing.
 3. Move the card to In progress. Boite starts a new conversation with the
-   card's text as a `/goal2` objective, on the agent, model and mode of the
+   card's text as a `/goal-reviewed` objective, on the agent, model and mode of the
    conversation the board is open in.
 4. When the review passes, the card moves to In review and waits for you.
 5. Move it to Done to confirm it.
 
 - On a desktop, drag cards between columns. Every card also has a menu with
-  Move to, Open its conversation and Remove the card.
-- On a phone, the board shows one column per screen: swipe between them, or
-  tap a dot under the board.
+  Move to and Remove the card, and Open its conversation once the card has a
+  conversation.
+- Remove the card shows Undo for a few seconds (Ctrl+Z works too): Undo puts
+  the card back as it was, with its column and conversation.
+- On a phone, or when the board is too narrow for four columns, it shows one
+  column per screen: swipe between them, or tap a dot under the board.
+  Open its conversation closes the board there, so the conversation gets the
+  screen.
 - Moving a card back to To do unlinks its conversation, which goes on by
   itself.
 - A card that reads Goal not running has lost its goal. Start its goal, in its
   menu, starts it again.
+- A card that reads Goal paused or Goal complete stays in In progress: its
+  goal was paused, or marked complete by hand, in its conversation. Resume it
+  there, or move the card yourself.
 - Only you confirm or remove a card. An agent can only claim one.
 
 ## Limits

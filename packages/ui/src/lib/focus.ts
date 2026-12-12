@@ -38,18 +38,44 @@ export function focusWithin(root: Element | null | undefined): boolean {
   return !!root && document.activeElement instanceof Element && root.contains(document.activeElement);
 }
 
-/** Wrap Tab at either end of an application dialog, including when focus is on its frame. */
+/**
+ * Tab or Shift+Tab. Linux's WebKit does not call Shift+Tab's key 'Tab' (the
+ * system sends ISO_Left_Tab), so the physical key's code counts too.
+ */
+export function isTab(event: KeyboardEvent): boolean {
+  return event.key === 'Tab' || event.code === 'Tab';
+}
+
+/** Walk Tab round an application dialog, including from its frame. */
 export function trapModalTab(event: KeyboardEvent, dialog: HTMLElement | undefined): void {
-  if (event.key !== 'Tab' || event.defaultPrevented || !dialog) return;
+  if (!isTab(event) || event.defaultPrevented || !dialog) return;
   const active = document.activeElement;
   const other = active?.closest('[aria-modal=true], dialog[open]');
   if (other && other !== dialog) return;
-  const stops = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex]')].filter(element =>
-    element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]'));
-  const first = stops[0], last = stops.at(-1);
-  if (active && dialog.contains(active) && active !== dialog && (event.shiftKey ? active !== first : active !== last)) return;
+  wrapTab(event, dialog);
+}
+
+/**
+ * Tab and Shift+Tab walk `root`, an open popover or dialog, round its own
+ * stops in document order, so the keyboard never reaches what it covers. The
+ * walk is the app's, never the browser's: an engine that orders a top-layer
+ * popover's controls its own way let Tab leave from a stop before the last.
+ */
+export function wrapTab(event: KeyboardEvent, root: HTMLElement): void {
+  if (!isTab(event) || event.defaultPrevented) return;
   event.preventDefault();
-  ((event.shiftKey ? last : first) ?? dialog).focus({ preventScroll: true });
+  const stops = [...root.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]:not([contenteditable=false])')].filter(element =>
+    element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden]') && !element.closest('[hidden], [inert]') && element.checkVisibility?.() !== false);
+  const step = event.shiftKey ? -1 : 1;
+  const here = stops.indexOf(document.activeElement as HTMLElement);
+  // From the frame or from outside, the first stop (the last going back).
+  const start = here === -1 ? (event.shiftKey ? stops.length - 1 : 0) : here + step;
+  for (let index = 0; index < stops.length; index++) {
+    const stop = stops[(start + index * step + stops.length * 2) % stops.length]!;
+    stop.focus({ preventScroll: true });
+    if (document.activeElement === stop) return;
+  }
+  root.focus({ preventScroll: true });
 }
 
 /** What had the focus before an overlay took it, or null when that was nothing worth coming back to. */
@@ -62,4 +88,35 @@ export function focusedElement(): HTMLElement | null {
 export function restoreFocus(previous: HTMLElement | null): void {
   if (previous?.isConnected && focusInitial(previous)) return;
   focusComposer();
+}
+
+/**
+ * A press on the composer card's bare surface, beside the field or between the chips, lands in the field. The card
+ * holds a focus of its own for a touch screen's script (`focusInitial`): a click there took it, lit the ring, and every
+ * key after it went nowhere.
+ */
+export function reachField(event: MouseEvent, card: HTMLElement | undefined, field: HTMLElement | undefined): void {
+  const target = event.target as Element;
+  if (event.button !== 0 || !field || target.closest('button, a, input, textarea, select, label, [role], [tabindex], [contenteditable]') !== card) return;
+  if (target !== card && !target.closest('[data-composer-bar]')) return; // Text in the deck above stays selectable.
+  event.preventDefault();
+  field.focus();
+}
+
+/**
+ * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
+ * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
+ * A disabled option is stepped over. With `pick` false the arrows only move the focus, for a
+ * choice whose pick starts something heavy, such as a download.
+ */
+export function stepChoice(event: KeyboardEvent, pick = true): void {
+  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+  if (step === 0) return;
+  const radio = event.currentTarget as HTMLButtonElement;
+  const radios = [...(radio.closest('[role=radiogroup]')?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])].filter((option) => option === radio || !option.disabled);
+  const next = radios[(radios.indexOf(radio) + step + radios.length) % radios.length];
+  if (!next || next === radio) return;
+  event.preventDefault();
+  if (pick) next.click();
+  next.focus();
 }

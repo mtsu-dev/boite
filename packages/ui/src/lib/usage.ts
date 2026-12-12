@@ -345,7 +345,8 @@ export function rankProjects<P extends UsageHistoryProject>(projects: P[], metri
 
 /**
  * One thread's turns as day columns stacked by model, for the thread's page.
- * Series are its models, biggest first, each on its own hue.
+ * Series are its models, biggest first: the biggest in its provider's colour,
+ * the one the overview draws it in, the others each on their own hue.
  */
 export function threadView(edges: number[], turns: UsageThreadTurn[], metric: UsageMetric, providerId: string): { series: UsageSeries[]; buckets: UsageBucket[]; models: ModelRow[] } {
   const models = new Map<string, ModelRow>();
@@ -364,7 +365,7 @@ export function threadView(edges: number[], turns: UsageThreadTurn[], metric: Us
     return { turn, key, value, reported, priced };
   });
   const ranked = [...models.entries()].sort(([, a], [, b]) => b.value - a.value || b.turns - a.turns);
-  const series = ranked.map(([key], index) => ({ key, color: rankColor(index), providerIds: [providerId] }));
+  const series = ranked.map(([key], index) => ({ key, color: index === 0 ? providerColor(providerId) : rankColor(index), providerIds: [providerId] }));
   const buckets: UsageBucket[] = edges.slice(0, -1).map((start, index) => ({
     start,
     end: edges[index + 1]!,

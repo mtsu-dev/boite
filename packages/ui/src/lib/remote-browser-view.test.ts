@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dragScroll, frameMaxWidth, framePoint, frameQuality, nextPollDelay } from './remote-browser-view';
+import { dragScroll, frameMaxWidth, framePoint, frameQuality, nextPollDelay, zoomScroll } from './remote-browser-view';
 
 test('a touch maps through the letterbox to page fractions', () => {
   // A 1000×500 page drawn in a 390×600 box: 390×195, centred with 202.5 px bands above and below.
@@ -39,4 +39,13 @@ test('a moving page asks again once a frame interval has passed, slows when stil
   expect(nextPollDelay({ roundTrip: 100, unchanged: 3, failures: 0 })).toBe(700);
   expect(nextPollDelay({ roundTrip: 100, unchanged: 12, failures: 0 })).toBe(1400);
   expect([1, 2, 3, 4, 9].map(failures => nextPollDelay({ roundTrip: 0, unchanged: 0, failures }))).toEqual([1200, 2400, 4800, 8000, 8000]);
+});
+
+test('a preview zoom keeps the middle of the view in the middle, not the page corner', () => {
+  // A wide page fitted in a narrow panel, then shown at 200%: the view lands on the page's middle.
+  expect(zoomScroll({ left: 0, top: 0, width: 200, height: 500 }, { width: 200, height: 111 }, { width: 2560, height: 1426 })).toEqual({ left: 1180, top: 463 });
+  // From 200% back to 100%, the part looked at stays in view.
+  expect(zoomScroll({ left: 1180, top: 463, width: 200, height: 500 }, { width: 2560, height: 1426 }, { width: 1280, height: 713 })).toEqual({ left: 540, top: 107 });
+  // Back to a preview smaller than the view: no scroll left.
+  expect(zoomScroll({ left: 540, top: 107, width: 200, height: 500 }, { width: 1280, height: 713 }, { width: 200, height: 111 })).toEqual({ left: 0, top: 0 });
 });

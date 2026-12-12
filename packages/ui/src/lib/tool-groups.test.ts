@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { MessagePart } from '@boite/contracts';
 import { MessageRuns } from './memory-timeline';
-import { activityShown, agentSummary, commandOf, liveLabel, pairPermissions, partRuns, runKey, runSpan, runSummary, thinkingShown, ThoughtTitleScan, thoughtTitle, toolLine, unwrapCommand, type ToolPart } from './tool-groups';
+import { activityShown, agentSummary, commandOf, compactionText, liveLabel, pairPermissions, partRuns, runKey, runSpan, runSummary, thinkingShown, ThoughtTitleScan, thoughtTitle, toolLine, unwrapCommand, type ToolPart } from './tool-groups';
 
 function tool(name: string, input: unknown, extra: Partial<ToolPart> = {}): ToolPart {
   return { type: 'tool', toolId: `${name}-${JSON.stringify(input)}`, name, input, output: 'ok', status: 'done', ...extra };
@@ -273,4 +273,10 @@ test('a permission asked before its call keeps the block it opened when the call
   const [after] = partRuns([asked, call]);
   expect(after).toEqual({ kind: 'activity', indices: [0, 1] });
   expect(runKey(after!)).toBe(runKey(before!));
+});
+
+// At 880x560 the divider wrapped inside "(by hand)" and left the closing word alone on a line.
+test('a compaction line never breaks inside its bracketed aside', () => {
+  const text = compactionText({ type: 'compaction', trigger: 'manual', preTokens: 1_800, postTokens: 300, background: true });
+  expect(text).toBe('Older messages summarized to make room, 1.8K to 300 tokens (on request) (in the background)');
 });

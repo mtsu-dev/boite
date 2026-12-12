@@ -10,6 +10,7 @@ import { Store } from '../lib/store.svelte';
 import { offeredCards } from '../lib/surface-labels';
 import { work } from '../lib/work-prefs.svelte';
 import { closeCoordination, coordinationRequest } from '../lib/coordination-request.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import RightPanel from './RightPanel.svelte';
 import PanelDoor from './PanelDoor.svelte';
 
@@ -57,7 +58,7 @@ test('the strip\'s + launcher switches the panel: every panel in one scroll, the
   expect(listed()).not.toContain('panel-maximize');
   expect(listed()).not.toContain('panel-hide');
   expect(new Set(listed()).size).toBe(listed().length);
-  expect(sections()).toEqual(['Used in this thread', 'Work', 'Agents', 'Tools']);
+  expect(sections()).toEqual(['Used in this conversation', 'Work', 'Agents', 'Tools']);
   expect(query('[data-testid=panel-add-menu] [data-value=files]')?.classList.contains('active')).toBe(true);
   expect(query('[data-testid=panel-add-menu] [data-value=files] .check')).not.toBeNull();
 
@@ -107,6 +108,10 @@ test('the launcher finds a panel by its name or its line: Enter opens the first,
   type('zzz'); await settle();
   expect(rows()).toEqual([]);
   expect(query('[data-testid=panel-find-none]')).not.toBeNull();
+  // A name that holds the letters goes before a line that does: "bro" opens the Browser, not Files ("Browse and read").
+  type('bro'); await settle();
+  expect(rows()).toEqual(expect.arrayContaining(['files', 'agent-browser']));
+  expect(query('[data-testid=panel-add-menu] .row.first')?.dataset['value']).toBe('agent-browser');
   type('files'); await settle();
   expect(rows()[0]).toBe('files');
   // The arrows leave the field for the rows and come back up to it.
@@ -122,6 +127,48 @@ test('the launcher finds a panel by its name or its line: Enter opens the first,
   key('Escape'); await settle();
   expect(query('[data-testid=panel-add-menu]:not(.closing)')).toBeNull();
   expect(document.activeElement).toBe(query('[data-testid=panel-add]'));
+});
+
+test('a right click on a surface row of the launcher offers to put it away, as its card does', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openChanges();
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  const row = (id: string) => query<HTMLButtonElement>(`[data-testid=panel-add-menu] [data-value=${id}]`)!;
+  row('files').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })); await settle();
+  expect(contextMenu.current?.items.map((item) => item.id)).toEqual(['hide', 'customize']);
+  contextMenu.current!.onpick('hide'); contextMenu.close(); await settle();
+  expect(work.shows('panel.files')).toBe(false);
+  // A row that is no surface (the board's drawer) keeps the browser's own menu.
+  row('board-toggle')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  await settle();
+  expect(contextMenu.current).toBeNull();
+});
+
+test('the launcher\'s search names a hidden panel: it says so and leads to Customize', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openChanges();
+  work.show('panel.trace', false);
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  const field = query<HTMLInputElement>('[data-testid=panel-add-menu] [data-testid=panel-find]')!;
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=panel-add-menu] [data-row]')).map((row) => row.dataset['value']);
+  field.value = 'proc'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(query('[data-testid=panel-find-none]')).toBeNull();
+  expect(query('[data-testid=panel-find-hidden]')?.textContent).toContain('Processes is hidden from this list.');
+  expect(rows()).toEqual(['customize']);
+  // A word no panel holds, hidden or not, still finds nothing.
+  field.value = 'zzz'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(query('[data-testid=panel-find-hidden]')).toBeNull();
+  expect(query('[data-testid=panel-find-none]')).not.toBeNull();
 });
 
 // A panel switch moves the body only: the head and its selector stay where they were.
@@ -179,8 +226,80 @@ test('the panel head says what the surface holds and carries its actions, then m
   expect(controls.at(-2)?.dataset.testid).toBe('panel-maximize');
   query<HTMLButtonElement>('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.click(); await settle();
   expect(rightPanel.maximized).toBe(true);
+  // Its tooltip and name follow the state: Restore once maximized.
+  expect(query('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.getAttribute('title')).toBe('Restore the panel');
+  expect(query('[data-testid=panel-titlebar] [data-testid=panel-maximize]')!.getAttribute('aria-label')).toBe('Restore the panel');
   rightPanel.maximized = false;
   store.panel.openFiles(); await settle();
   expect(query('[data-testid=changes-refresh]')).toBeNull();
   await vi.waitFor(() => expect(head.querySelector('[data-testid=files-refresh]')).not.toBeNull());
+});
+
+test('Customize in the panel menu lands on the side panel row of the buttons, lit', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  await store.open('t-trace');
+  store.panel.closeAll();
+  store.panel.openFiles();
+  mountPanel();
+  await settle();
+  query<HTMLButtonElement>('[data-testid=panel-add]')!.click(); await settle();
+  query<HTMLElement>('[data-testid=panel-add-menu] [data-value=customize]')!.click(); await settle();
+  expect(store.settingsTab).toBe('appearance');
+  expect(store.settingsSection).toMatchObject({ id: 'buttons-panel', flash: true });
+});
+
+test('over the chat of a narrow window, the panel and its scrim stop above the chat\'s composer', async () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 880 });
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    await store.open('t-trace');
+    store.panel.openFiles();
+    // The app's frame: the chat's card, its composer at the bottom, then the panel beside it.
+    const frame = document.createElement('div');
+    frame.innerHTML = '<main><div class="thread-chat"><div data-testid="composer"></div></div></main>';
+    document.body.append(frame);
+    const rect = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 880, width: 880, height: bottom - top, x: 0, y: top, toJSON() {} }) as DOMRect;
+    frame.getBoundingClientRect = rect(44, 560);
+    frame.querySelector<HTMLElement>('[data-testid=composer]')!.getBoundingClientRect = rect(440, 548);
+    app = mount(RightPanel, { target: frame, props: { store, panel: store.panel, attach: () => ({ destroy() {} }), onexit() {} } });
+    await settle();
+    const panel = query('[data-testid=right-panel]')!;
+    expect(panel.classList.contains('over')).toBe(true);
+    expect(panel.style.getPropertyValue('--over-lift')).toBe('120px');
+    expect(query('.sheet-scrim')!.style.getPropertyValue('--over-lift')).toBe('120px');
+    // Maximized, it covers the chat whole, as asked.
+    rightPanel.maximized = true; await settle();
+    expect(panel.style.getPropertyValue('--over-lift')).toBe('');
+  } finally {
+    rightPanel.maximized = false;
+    if (width) Object.defineProperty(window, 'innerWidth', width);
+  }
+});
+
+test('a panel width dragged wide comes back after the window shrinks and grows again', async () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+  const resize = (value: number) => { Object.defineProperty(window, 'innerWidth', { configurable: true, value }); window.dispatchEvent(new Event('resize')); };
+  resize(1440);
+  try {
+    client = new FakeClient({ delayMs: 0 });
+    store = new Store(); store.attach(client); await store.connect();
+    await store.open('t-trace');
+    store.panel.openFiles();
+    rightPanel.width = 532; rightPanel.saveWidth();
+    mountPanel(); await settle();
+    const panel = query('[data-testid=right-panel]')!;
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    resize(900); await settle();
+    expect(panel.classList.contains('over')).toBe(true);
+    resize(1440); await settle();
+    expect(panel.classList.contains('over')).toBe(false);
+    expect(panel.style.getPropertyValue('--panel-width')).toBe('532px');
+    rightPanel.load();
+    expect(rightPanel.width).toBe(532);
+  } finally {
+    if (width) Object.defineProperty(window, 'innerWidth', width);
+  }
 });

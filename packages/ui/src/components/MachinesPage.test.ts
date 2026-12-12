@@ -145,6 +145,16 @@ test('this computer goes by its own name and "(you)", whatever it was called by 
   name.dispatchEvent(new Event('change', { bubbles: true }));
   flushSync();
   expect(query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]').value).toBe('Desk');
+  // Emptied, it keeps that name and says why, until the next keystroke.
+  const again = query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]');
+  again.value = ' ';
+  again.dispatchEvent(new Event('change', { bubbles: true }));
+  flushSync();
+  expect(again.value).toBe('Desk');
+  expect(query('[data-machine-id="source"] [data-testid="machine-rename-empty"]').textContent).toBe(fill(strings.machines.nameEmpty, { machine: 'Desk' }));
+  again.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-empty"]')).toBeNull();
 });
 
 test('a phone can wear a phone icon, and the choice is saved', async () => {
@@ -400,4 +410,35 @@ test('each machine says for itself whether the others may start threads on it, a
   await vi.waitFor(() => expect(target.store.settings?.groupThreads).toBe(true));
   await target.store.saveSettings({ groupThreads: false });
   expect([source.store.settings?.groupThreads, target.store.settings?.groupThreads]).toEqual([true, false]);
+});
+
+test('an emptied machine name says why until the field is left or Escape restores it, and a full one says it is full', async () => {
+  await setup();
+  const name = () => query<HTMLInputElement>('[data-machine-id="source"] [data-testid="machine-rename"]');
+  const refused = () => document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-empty"]');
+  name().value = ' ';
+  name().dispatchEvent(new Event('change', { bubbles: true }));
+  flushSync();
+  expect(refused()).not.toBeNull();
+  name().dispatchEvent(new FocusEvent('blur'));
+  flushSync();
+  expect(refused()).toBeNull();
+
+  name().value = ' ';
+  name().dispatchEvent(new Event('change', { bubbles: true }));
+  flushSync();
+  expect(refused()).not.toBeNull();
+  name().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(refused()).toBeNull();
+  expect(name().value).toBe('source');
+
+  input('[data-machine-id="source"] [data-testid="machine-rename"]', 'x'.repeat(79));
+  expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-full"]')).toBeNull();
+  input('[data-machine-id="source"] [data-testid="machine-rename"]', 'x'.repeat(80));
+  expect(query('[data-machine-id="source"] [data-testid="machine-rename-full"]').textContent).toBe(fill(strings.machines.nameMax, { count: '80' }));
+  expect(name().maxLength).toBe(80);
+  name().dispatchEvent(new FocusEvent('blur'));
+  flushSync();
+  expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-full"]')).toBeNull();
 });

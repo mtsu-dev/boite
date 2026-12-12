@@ -44,6 +44,11 @@ test('configuration never returns keys or journals them, preserves and removes k
   expect((await client.call('speech.configure', { ...config, groqKey: '' })).ready).toBe(false);
   expect(readFileSync(join(harness.dataDir, 'speech.json'), 'utf8')).not.toContain('fixture-secret');
   expect(await thrown(client.call('speech.configure', { ...config, executable: 'relative.exe' }))).toThrow('absolute path');
+  // Each refusal says its own reason: a long key is not called a key with spaces.
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'a'.repeat(5000) }))).toThrow('at most 512 characters');
+  expect(await thrown(client.call('speech.configure', { ...config, groqKey: 'gsk with space' }))).toThrow('no spaces');
+  expect(await thrown(client.call('speech.configure', { ...config, language: 'zz' }))).toThrow('zz is no language code');
+  expect((await client.call('speech.configure', { ...config, language: 'fr' })).revision).toBeString();
 });
 
 test('paired phone transcribes on the core but cannot read config, change keys or install a runtime', async () => {
@@ -86,6 +91,25 @@ test('API fallback uses the other key and OpenRouter JSON format, without leakin
   harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api' });
   expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() }))).toThrow('HTTP 429');
   expect(calls).toBe(3);
+});
+
+test('a key the provider refuses leaves the engine not ready until another key is saved, and a working key says so', async () => {
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'not-a-real-key-123' });
+  // Saved, it is not known good yet.
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeySet: true, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked' });
+  fetchSpy = stubFetch(async () => new Response('{"error":"Invalid API Key"}', { status: 401 }));
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'a', audio: testWav() }))).toThrow('groq refused the key (HTTP 401)');
+  expect(harness.core.speech.status()).toMatchObject({ ready: false, groqKeySet: true, groqKeyState: 'rejected' });
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() }))).toThrow('configure the selected engine');
+  // Another setting keeps the verdict; another key clears it.
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', language: 'fr' });
+  expect(harness.core.speech.status().groqKeyState).toBe('rejected');
+  harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'fixture-key' });
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeyState: 'unchecked' });
+  fetchSpy?.mockRestore();
+  fetchSpy = stubFetch(async () => Response.json({ text: 'Bonjour.' }));
+  expect((await harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'c', audio: testWav() })).text).toBe('Bonjour.');
+  expect(harness.core.speech.status()).toMatchObject({ ready: true, groqKeyState: 'working' });
 });
 
 test('cancel is scoped to the connection and request; disconnect aborts in-flight work', async () => {
@@ -336,6 +360,23 @@ describe('the model choice', () => {
     expect(removed.models.some(model => model.kind === 'custom')).toBe(false);
     expect(speech.get().model).toBe(CURRENT_DEFAULT_SPEECH.model);
     expect(existsSync(join(speech.local.models.customDir, `${custom.id}.bin`))).toBe(false);
+  });
+
+  test('a Cancel that arrives after the last byte undoes the download: the model goes and the choice before it is back', async () => {
+    const speech = harness.core.speech;
+    const client = await harness.connect();
+    const started = await client.call('speech.install', { url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    expect(speech.get().model).toBe(started.downloading!);
+    const cancelled = await client.call('speech.installCancel', {});
+    expect(cancelled.models.some(model => model.id === started.downloading && model.installed)).toBe(false);
+    expect(await client.call('speech.config', {})).toMatchObject({ model: 'small-q5_1', modelPath: '' });
+    // A second Cancel, or one after any other change, undoes nothing more.
+    speech.install({ url: 'https://models.example/ggml-tiny-fixture.bin' });
+    await waitFor(() => !speech.local.installing);
+    speech.configure({ ...speech.get(), language: 'fr' });
+    await client.call('speech.installCancel', {});
+    expect(speech.status().models.some(model => model.kind === 'custom' && model.installed)).toBe(true);
   });
 
   test.each([

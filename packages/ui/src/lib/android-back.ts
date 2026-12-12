@@ -19,7 +19,7 @@ const leave = (): void => (window as { BoiteAndroid?: Bridge }).BoiteAndroid?.le
 export function answerAndroidBack(): void {
   if (answerBack()) return;
   // The views behind may all be gone: only the walk itself knows whether one is left.
-  if (!matchMedia('(max-width: 720px)').matches) void go(-1).then((moved) => { if (!moved) leave(); });
+  if (!matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) void go(-1).then((moved) => { if (!moved) leave(); });
   else leave();
 }
 

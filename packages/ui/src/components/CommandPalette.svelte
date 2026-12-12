@@ -1,8 +1,8 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { rowAsks } from '../lib/status-order';
-  import { tick, untrack } from 'svelte';
-  import { CornerDownRight, MessageSquare, Search, X } from '@lucide/svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import { ArrowDown, ArrowUp, Check, CornerDownRight, File, MessageSquare, Monitor, Search, X } from '@lucide/svelte';
   import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode, messageMatchRanges, messageSearchTerms, orderMessageMatches, type AgentProfile, type Project, type ProjectId, type SearchRange, type ThreadMessageMatch, type ThreadSummary } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import { Closing } from '../lib/closing.svelte';
@@ -10,18 +10,21 @@
   import { appCommands, runCommand } from '../lib/commands.svelte';
   import { archivedThreads } from '../lib/archive';
   import { pluginUi } from '../lib/plugin-ui.svelte';
-  import { focusComposer, focusedElement, restoreFocus } from '../lib/focus';
-  import { projectName, relativeTime } from '../lib/format';
+  import { focusComposer, focusedElement, isTab, restoreFocus } from '../lib/focus';
+  import { takePaletteKeys } from '../lib/palette-typeahead';
+  import { projectName, relativeTime, threadTitle } from '../lib/format';
   import { keyCap } from '../lib/keybindings';
-  import { BOTS_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { BOTS_SECTION, THEME_SECTION, paletteSections, threadGroup, type PaletteItem, type PaletteSection } from '../lib/palette';
+  import { colorMode, COLORS_EVENT, PALETTES, presetPalette, type PaletteId } from '../lib/theme-colors';
+  import { currentPreset, usePreset } from '../lib/theme-presets';
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
-  import { workspace, type Machine } from '../lib/workspace.svelte';
+  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import MachinePlace from './MachinePlace.svelte';
   import ProjectTile from './ProjectTile.svelte';
   import ThreadState from './ThreadState.svelte';
@@ -29,8 +32,10 @@
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { inbox } from '../lib/inbox.svelte';
   import { hostMark, hostName } from '../lib/machine-host';
+  import { moreBelow } from '../lib/scroll-cue';
 
-  let { store, onopen }: { store: Store; onopen?: () => void } = $props();
+  /** `listShown`: a phone shows its thread list, not the thread it left open. */
+  let { store, onopen, listShown = false }: { store: Store; onopen?: () => void; listShown?: boolean } = $props();
 
   const overlay = new Closing();
   let query = $state('');
@@ -44,7 +49,7 @@
   let previous: HTMLElement | null = null;
 
   const inShell = desktopShell();
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const now = $derived(minuteClock.now);
   /** Each machine's done and archived threads, read when the palette opens: a Store's list holds neither (lib/archive.ts). */
   let shelved = $state.raw(new Map<Store, ThreadSummary[]>());
@@ -72,7 +77,6 @@
       });
       return;
     }
-    untrack(() => (previous = focusedElement()));
     query = '';
     selection = null;
     keyed = false;
@@ -80,7 +84,16 @@
     searchFailed = false;
     overlay.show();
     readShelved();
-    void tick().then(() => input?.focus({ preventScroll: true }));
+    // The keys stay held until the field can take them: what was typed meanwhile is its first query, and an
+    // Escape pressed before it drew still closes it (lib/palette-typeahead.ts).
+    void tick().then(() => {
+      if (!store.paletteOpen || !input) return;
+      const held = takePaletteKeys();
+      previous = held.returnTo ?? focusedElement();
+      if (held.text) query = held.text.slice(0, MESSAGE_SEARCH_QUERY_LIMIT);
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(query.length, query.length);
+    });
   });
 
   /** What a row or a heading draws beside its words: the thread, its project, its machine. */
@@ -98,6 +111,7 @@
   let mentions = $state.raw<{ machine: Machine; hit: ThreadMessageMatch }[]>([]);
   let mentionsQuery = $state('');
   let searchFailed = $state(false);
+  /** The field holds no more than the core reads (`maxlength`): every section ranks the same bounded words. */
   const mentionQuery = $derived(query.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
   const searchTerms = $derived(messageSearchTerms(mentionQuery));
   const mentionTerms = $derived(messageSearchTerms(mentionsQuery));
@@ -164,7 +178,7 @@
         places.set(id, { machine, project, thread, bot, parent });
         if (thread.archived && thread.parentThreadId && !projectThread(thread, parentThread)) continue;
         if (botThread && thread.archived) continue;
-        const label = bot && thread.agentSessionId ? bot.name : thread.title;
+        const label = bot && thread.agentSessionId ? bot.name : threadTitle(thread);
         const metadata: [FieldName, string | null | undefined][] = [
           ['title', label], ['project', project ? projectName(project) : undefined],
           ['model', machine.store.modelOf(thread)?.name], ['model', thread.model], ['model', thread.providerId],
@@ -212,12 +226,70 @@
     return { items, places };
   });
 
+  /** Every machine by its name, its Machines and updates page once picked: a query finds it even when it is the only one. */
+  const MACHINE = 'machine:';
+  let machineItems = $derived(machines.map((machine): PaletteItem => ({
+    id: `${MACHINE}${machine.id}`, kind: 'machine', label: machineName(machine), keywords: `${machine.label} ${strings.palette.machineWords}`,
+  })));
+
+  /**
+   * The files of the open thread's project the query names, ranked by the
+   * core as the message box's `@` ranks them; one opens in the side panel.
+   */
+  const FILE = 'file:';
+  let files = $state.raw<string[]>([]);
+  const fileProject = $derived(store.openThread?.projectId ?? null);
+  $effect(() => {
+    if (!store.paletteOpen) return;
+    const asked = query.trim();
+    const projectId = fileProject;
+    const client = store.client;
+    if (asked.length < 2 || projectId === null || !client) {
+      files = [];
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      void client.call('projects.files', { projectId, query: asked, limit: 6 })
+        .then((page) => { if (current) files = page.files; })
+        // A project gone or a core away: no file rows, the rest of the list stands.
+        .catch(() => { if (current) files = []; });
+    }, 120);
+    return () => { current = false; clearTimeout(timer); };
+  });
+  let fileItems = $derived(files.map((path): PaletteItem => {
+    const cut = path.lastIndexOf('/');
+    return { id: `${FILE}${path}`, kind: 'file', label: cut < 0 ? path : path.slice(cut + 1), keywords: path, ...(cut < 0 ? {} : { hint: path.slice(0, cut) }) };
+  }));
+
+  /** Each colour theme, its swatch in the light or dark mode on screen, the one in use checked. */
+  const COLOR_THEME = 'color-theme:';
+  let colorsChanged = $state(0);
+  onMount(() => {
+    const changed = () => { colorsChanged++; };
+    window.addEventListener(COLORS_EVENT, changed);
+    return () => window.removeEventListener(COLORS_EVENT, changed);
+  });
+  let themeItems = $derived.by((): PaletteItem[] => {
+    void colorsChanged;
+    if (!store.paletteOpen) return [];
+    const mode = colorMode();
+    const inUse = currentPreset(mode);
+    return PALETTES.map((id) => {
+      const colors = presetPalette(id, mode);
+      return {
+        id: `${COLOR_THEME}${id}`, kind: 'command', section: THEME_SECTION, label: strings.settings.colors.palettes[id],
+        keywords: strings.palette.keywords.colorTheme, swatch: { ground: colors.background, accent: colors.accent }, current: id === inUse,
+      };
+    });
+  });
+
   /** Plugin interfaces run on the window's own core, so their commands join its palette alone. */
   const PLUGIN_COMMAND = 'plugin-command:';
   let commandItems = $derived.by((): PaletteItem[] => [
-    ...appCommands(store, !desktopSettings(phoneWidth.current)),
+    ...appCommands(store, !desktopSettings(phoneWidth.current), listShown),
     ...(store === workspace.primary
-      ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: 'plugin' }))
+      ? pluginUi.commands.map((command): PaletteItem => ({ id: `${PLUGIN_COMMAND}${command.key}`, kind: 'command', label: command.title, hint: pluginUi.name(command.plugin), keywords: strings.palette.keywords.plugin }))
       : []),
   ]);
 
@@ -226,12 +298,10 @@
   let sections = $derived.by((): PaletteSection[] => {
     // Keep the exit animation's rows without subscribing a closed search to live updates.
     if (!store.paletteOpen) return snapshot.sections;
-    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...commandItems]);
+    const ranked = paletteSections(query, [...threadData.items, ...projectData.items, ...fileItems, ...machineItems, ...commandItems, ...themeItems]);
     const results = [...mentionRows.values()].map(row => row.item);
-    if (results.length > 0) {
-      const afterThreads = ranked.findLastIndex(section => section.kind === 'thread') + 1;
-      ranked.splice(afterThreads, 0, { id: 'mentions', kind: 'mention', items: results });
-    }
+    // Last: they arrive from the cores after the rest is drawn, and must not move a row under the pointer or Enter.
+    if (results.length > 0) ranked.push({ id: 'mentions', kind: 'mention', items: results });
     return snapshot.sections = ranked;
   });
   /** The rows in the order they are drawn: what the arrows walk. */
@@ -246,10 +316,16 @@
     untrack(() => { selection = null; keyed = false; });
   });
 
+  // The row the keys reach stays in view between the sticky heading and the faded foot (the list's scroll
+  // padding), measured here: WebKit's scrollIntoView ignores that padding, which left the last row under the fade.
   $effect(() => {
     const row = list?.querySelector<HTMLElement>(`[data-index="${selected}"]`);
-    // jsdom draws nothing and has no scrollIntoView; a real list keeps the row in view.
-    if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+    if (!row || !list) return;
+    const view = list.getBoundingClientRect(), box = row.getBoundingClientRect();
+    const style = getComputedStyle(list);
+    const top = view.top + (parseFloat(style.scrollPaddingTop) || 0), bottom = view.bottom - (parseFloat(style.scrollPaddingBottom) || 0);
+    if (box.top < top) list.scrollTop -= top - box.top;
+    else if (box.bottom > bottom) list.scrollTop += box.bottom - bottom;
   });
 
   function close() {
@@ -283,12 +359,32 @@
       void newThreadIn(item.id);
       return;
     }
+    if (item.kind === 'machine') {
+      void openMachine(item.id.slice(MACHINE.length));
+      return;
+    }
+    if (item.kind === 'file') {
+      store.showChat();
+      store.panel.openFile(item.id.slice(FILE.length));
+      return;
+    }
+    if (item.id.startsWith(COLOR_THEME)) {
+      usePreset(item.id.slice(COLOR_THEME.length) as PaletteId);
+      return;
+    }
     if (item.id.startsWith(PLUGIN_COMMAND)) {
       const key = item.id.slice(PLUGIN_COMMAND.length);
-      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: store.openThread?.id ?? null });
+      pluginUi.commands.find((command) => command.key === key)?.run({ threadId: listShown ? null : store.openThread?.id ?? null });
       return;
     }
     runCommand(store, item.id, inShell);
+  }
+
+  /** That machine's Machines and updates page, its rename field and its updates. */
+  async function openMachine(id: string) {
+    const target = machines.find(machine => machine.id === id)?.store ?? store;
+    if (workspace.machines.length && workspace.active !== target) await workspace.select(target);
+    target.showSettings('machines', null, { here: true });
   }
 
   /** A fresh draft in that project on that machine, the keyboard in its composer. */
@@ -304,9 +400,12 @@
     focusComposer();
   }
 
+  /** An input method composed in the field since its last own key. */
+  let composed = false;
+
   /** On the whole dialog, so a key pressed with a row focused never reaches the window's Escape. */
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       // The field is the one stop: the rows are walked with the arrows.
       event.preventDefault();
       input?.focus({ preventScroll: true });
@@ -318,8 +417,15 @@
       close();
       return;
     }
+    // A composition keeps its Enter, and so does the one WebKit sends with keyCode 229 just after confirming a
+    // candidate. WebKitGTK also sends 229 for keys typed fast with no composition at all: that Enter runs the row.
+    const confirming = event.isComposing || (event.keyCode === 229 && composed);
+    if (event.keyCode !== 229) composed = false;
     if (event.key === 'Enter') {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (confirming) {
+        composed = false;
+        return;
+      }
       event.preventDefault();
       const item = rows[selected];
       if (item) pick(item);
@@ -339,7 +445,10 @@
 
   function headingOf(section: PaletteSection): string {
     if (section.id === BOTS_SECTION) return strings.agents.heading;
+    if (section.id === THEME_SECTION) return strings.palette.colorThemes;
+    if (section.kind === 'file') return strings.palette.fileHeading;
     if (section.kind === 'project') return strings.palette.projects;
+    if (section.kind === 'machine') return strings.palette.machines;
     if (section.kind === 'command') return strings.palette.commands;
     if (section.kind === 'mention') return strings.palette.mentions;
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
@@ -376,26 +485,27 @@
     <div class="palette" class:closing={overlay.closing} role="dialog" aria-modal="true" tabindex="-1" aria-label={strings.palette.placeholder} data-testid="palette" bind:this={dialog} {onkeydown}>
       <div class="field">
         <Search size={16} strokeWidth={1.75} />
+        <!-- A focused field shows no ellipsis: a phone's holds the short words whole, the full sentence stays its label. -->
         <input
           bind:this={input}
           bind:value={query}
-          placeholder={strings.palette.placeholder}
+          maxlength={MESSAGE_SEARCH_QUERY_LIMIT}
+          placeholder={phoneWidth.current ? strings.palette.searchAll : strings.palette.placeholder}
           aria-label={strings.palette.placeholder}
           autocomplete="off"
           spellcheck="false"
           data-testid="palette-input"
+          oncompositionstart={() => { composed = true; }}
         />
         {#if phoneWidth.current}
-          <button type="button" class="ghost icon" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
-        {:else}
-          <span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span>
+          <button type="button" class="icon-button" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
         {/if}
       </div>
-      <div class="list" role="listbox" bind:this={list} data-testid="palette-list">
+      <div class="list" role="listbox" bind:this={list} data-testid="palette-list" {@attach moreBelow}>
         {#each sections as section, at (section.id)}
           {@const first = offset(at)}
           <div class="section" data-testid="palette-section" data-section={section.id}>
-            <div class="section-label" data-testid="palette-heading">{headingOf(section)}</div>
+            <div class="section-label" data-testid="palette-heading">{headingOf(section)}{#if section.more}<span class="more" data-testid="palette-more" title={strings.palette.moreHint}>{section.more === 1 ? strings.palette.moreOne : fill(strings.palette.more, { count: String(section.more) })}</span>{/if}</div>
             {#each section.items as item, n (item.id)}
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
@@ -422,6 +532,9 @@
                   {:else if place?.bot}<AgentAvatar kind="profile" id={place.bot.id} name={place.bot.name} avatar={place.bot.avatar} size={16} />
                   {:else if place?.thread?.teamId}<AgentAvatar kind="team" id={place.thread.teamId} name={place.thread.title} size={16} />
                   {:else if !place?.thread && item.kind === 'project' && place?.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />
+                  {:else if item.kind === 'machine'}<Monitor size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {:else if item.kind === 'file'}<File size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {:else if item.swatch}<span class="swatch" aria-hidden="true" style:--swatch-ground={item.swatch.ground} style:--swatch-accent={item.swatch.accent}></span>
                   {:else if place?.parent}<span class="sub-mark" aria-hidden="true"><CornerDownRight size={14} /></span>
                   {:else if place?.thread && place.project}<ProjectTile project={place.project} store={place.machine.store} size={16} />{/if}
                 </span>
@@ -448,7 +561,14 @@
                   <span class="state"><ThreadState thread={place.thread} {now} subagents={rowAsks(place.machine.store, place.thread.id)} away={place.machine.store.connection !== 'ready'} mark /></span>
                 {:else if item.kind === 'project' && place}
                   <span class="meta">{#if several}<MachinePlace host={hostMark(place.machine.label, place.machine.store.connection)} />{/if}<span class="ui-label">{strings.palette.newThread}</span></span>
-                {:else if item.hint}
+                {:else if item.kind === 'machine'}
+                  <span class="meta"><span class="ui-label">{strings.settings.tabs.machines}</span></span>
+                {:else if item.kind === 'file'}
+                  {#if item.hint}<span class="where" data-testid="palette-where"><span class="ui-label">{item.hint}</span></span>{/if}
+                {:else if item.current}
+                  <span class="meta" data-testid="palette-current"><Check size={14} strokeWidth={2} aria-hidden="true" /><span class="ui-label">{strings.palette.currentTheme}</span></span>
+                <!-- A command's chord: a phone has no keys, as the hidden legend says; a plugin's hint is its name. -->
+                {:else if item.hint && (!phoneWidth.current || item.id.startsWith(PLUGIN_COMMAND))}
                   <span class="kbd ui-label-box"><span class="ui-label">{item.hint}</span></span>
                 {/if}
               </button>
@@ -460,6 +580,14 @@
         {/if}
       </div>
       {#if searchFailed}<p class="search-hint subtle" role="status" data-testid="palette-search-hint">{strings.palette.searchFailed}</p>{/if}
+      <!-- The keys it answers to, where there are keys: a phone closes with its cross. -->
+      {#if !phoneWidth.current}
+        <div class="legend" data-testid="palette-legend">
+          <span class="legend-item"><span class="kbd ui-label-box"><ArrowUp size={12} aria-hidden="true" /></span><span class="kbd ui-label-box"><ArrowDown size={12} aria-hidden="true" /></span><span class="ui-label">{strings.palette.legend.move}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('enter')}</span></span><span class="ui-label">{strings.palette.legend.pick}</span></span>
+          <span class="legend-item"><span class="kbd ui-label-box"><span class="ui-label">{keyCap('Escape')}</span></span><span class="ui-label">{strings.palette.legend.close}</span></span>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -500,6 +628,11 @@
     animation-name: pop-out;
   }
 
+  /* A phone gives the sheet its height above the keyboard, not the desktop's cap. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .palette { max-height: calc(var(--app-height, 100dvh) - min(14vh, 120px) - var(--space-4)); }
+  }
+
   /* The list scrolls, the field keeps its height. */
   .field {
     flex: none;
@@ -528,23 +661,33 @@
     background: transparent;
     font-size: var(--text-md);
     color: var(--color-foreground);
+    text-overflow: ellipsis;
   }
 
   .field input:focus {
     outline: none;
   }
 
-  /* A row the list's end cuts fades out at the card's edge, so it reads as more
+  /* A row the list's end cuts fades toward the card's edge, still in sight, so it reads as more
      below, and the end padding is as tall as the fade: scrolled down, the last
-     row sits whole above it. */
+     row sits whole above it. A section's heading stays whole at the top while its rows scroll under it, so the
+     field never cuts one in half; a row the keys reach stops below it. */
   .list {
+    --palette-heading: calc(var(--space-2) + var(--space-1) + 1lh);
     flex: 1;
     min-height: 0;
     overflow: auto;
     scrollbar-gutter: stable;
     padding: var(--overlay-pad) var(--overlay-pad) var(--space-6);
-    scroll-padding-block: var(--overlay-pad) var(--space-6);
-    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-6)), transparent);
+    scroll-padding-block: var(--palette-heading) var(--space-6);
+    /* A scroll comes to rest on a row's top under the heading, never on a row or a heading cut in half. */
+    scroll-snap-type: y proximity;
+  }
+  /* More below the fold (`lib/scroll-cue.ts`): the fade runs deeper than a row, so a row's words always fade
+     into it, and stops at a third of the ink so the cut row stays in sight. Rows come to rest on whole rows,
+     and a shallow fade then fell on the next row's empty top. */
+  .list:global([data-more-below]) {
+    mask-image: linear-gradient(to bottom, black calc(100% - var(--space-8) - var(--space-2)), rgb(0 0 0 / 0.3));
   }
 
   .section + .section {
@@ -553,11 +696,19 @@
 
   /* The overlay's head form, as Menu's headings. */
   .section-label {
+    position: sticky;
+    /* Flush with the field: a sticky box stops inside the list's padding, which would show a strip of rows above. */
+    top: calc(-1 * var(--overlay-pad));
+    z-index: 1;
     padding: var(--space-2) var(--overlay-row-pad) var(--space-1);
+    background: var(--overlay-surface);
     color: var(--color-subtle);
   }
+  /* A heading cut at its cap counts the rest, so a missing row never reads as gone. */
+  .section-label .more { margin-inline-start: var(--space-2); font-weight: 400; }
 
   .row {
+    scroll-snap-align: start;
     width: 100%;
     display: flex;
     align-items: center;
@@ -600,6 +751,8 @@
     flex: 1;
     min-width: 0;
     display: grid;
+    /* One column as wide as the copy: an auto track would grow to a long title's whole width and clip it with no ellipsis. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
 
@@ -677,6 +830,32 @@
     padding: 14px 10px;
     text-align: center;
     font-size: var(--text-sm);
+  }
+
+  /* A colour theme's ground with its accent in the corner, the size of a project tile. */
+  .swatch {
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background: linear-gradient(135deg, var(--swatch-ground) 55%, var(--swatch-accent) 55%);
+  }
+
+  .legend {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-2) calc(var(--overlay-pad) + var(--overlay-row-pad));
+    border-top: 1px solid var(--color-border);
+    font-size: var(--text-xs);
+    color: var(--color-subtle);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   .search-hint {

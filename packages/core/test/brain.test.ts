@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { SHORT_ANSWERS } from '../src/agent-guide.ts';
 import { nativeSkillFiles, scanBrain } from '../src/brain.ts';
@@ -597,3 +597,23 @@ test.each(['fetch', 'push'] as const)('switching branches during %s cannot publi
     expect(await git(root, ['branch', '--show-current'])).toBe('other');
   } finally { intercepted.mockRestore(); }
 }, 30_000);
+
+test('the status warns of what would fail every turn, an empty folder adds nothing to a turn, and a link out of the folder is reported', async () => {
+  const configured = await h.core.brain.configure({ path: root, enabled: true });
+  expect(configured.entries).toEqual([]);
+  expect(h.core.brain.instructions()).toBe('');
+
+  for (let index = 0; index < 400; index++) {
+    file(join(root, `skills/s${index}/SKILL.md`), `---\nname: s${index}\ndescription: ${'d'.repeat(350)}\n---\nbody`);
+  }
+  expect(() => h.core.brain.instructions()).toThrow('exceed');
+  expect((await h.core.brain.status()).problems.some(problem => problem.includes('exceed 131072 bytes'))).toBe(true);
+
+  const outside = join(root, '..', `outside-${crypto.randomUUID()}`);
+  file(outside, 'secret');
+  try {
+    symlinkSync(outside, join(root, 'skills', 'escape-link'), 'file');
+    const status = await h.core.brain.status();
+    expect(status.problems.some(problem => problem.endsWith(`${join('skills', 'escape-link')}: link points outside the brain folder`))).toBe(true);
+  } finally { rmSync(outside, { force: true }); }
+});

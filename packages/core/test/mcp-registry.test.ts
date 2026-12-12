@@ -510,10 +510,62 @@ test('global stdio probe runs outside dataDir, surfaces redacted stderr, and ign
   });
   const result = await client.call('mcp.test', { id: failing.id });
   expect(result.ok).toBe(false);
+  expect(result.failure).toBe('exited');
   expect(result.error).toContain('[redacted]');
   expect(result.error).not.toContain('secret-stderr-token');
   expect(result.error).not.toContain('stderr-token');
   expect(result.error).not.toContain(harness.dataDir);
+});
+
+test('a stdio server whose command is not installed says so in the test result, and stays saved', async () => {
+  const client = await harness.connect();
+  const missing = await client.call('mcp.save', { ...GLOBAL, projectIds: [], name: 'Broken', transport: 'stdio', command: 'no-such-binary-boite-probe', args: [] });
+  // Asked on, it is saved switched off: on, it could only fail.
+  expect(missing.enabled).toBe(false);
+  // Turned on by hand, it stays on; an edit keeps the owner's switch.
+  expect((await client.call('mcp.toggle', { id: missing.id, enabled: true })).enabled).toBe(true);
+  expect((await client.call('mcp.save', { id: missing.id, scope: 'global', projectIds: [], name: 'Broken', transport: 'stdio', command: 'no-such-binary-boite-probe', args: ['-v'] })).enabled).toBe(true);
+  // A command found on PATH or at its full path is saved on.
+  expect((await client.call('mcp.save', stdio('Found'))).enabled).toBe(true);
+  const result = await client.call('mcp.test', { id: missing.id });
+  expect(result).toMatchObject({ ok: false, failure: 'commandMissing', tools: [] });
+  expect(result.error).toContain('no-such-binary-boite-probe');
+  expect((await client.call('mcp.list', {})).servers.map(server => server.id)).toContain(missing.id);
+});
+
+test('a stdio program that ends before answering is told apart, so a client can say it is not an MCP server', async () => {
+  const client = await harness.connect();
+  const server = await client.call('mcp.save', { ...stdio('Not MCP'), args: ['-e', 'process.exit(0)'] });
+  expect(await client.call('mcp.test', { id: server.id })).toMatchObject({ ok: false, failure: 'exited', tools: [] });
+});
+
+test('an HTTP server that refuses the connection, has no such host, or answers an error status says which', async () => {
+  const client = await harness.connect();
+  const refused = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('nope') });
+  const closedUrl = new URL('/mcp', refused.url).href;
+  refused.stop(true);
+  const down = await client.call('mcp.save', { ...http(closedUrl), name: 'Down' });
+  expect(await client.call('mcp.test', { id: down.id })).toMatchObject({ ok: false, failure: 'unreachable' });
+  const unknown = await client.call('mcp.save', { ...http('http://no-such-host.invalid/mcp'), name: 'Unknown' });
+  expect(await client.call('mcp.test', { id: unknown.id })).toMatchObject({ ok: false, failure: 'unreachable' });
+  const wrong = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('no', { status: 405 }) });
+  try {
+    const endpoint = await client.call('mcp.save', { ...http(new URL('/mcp', wrong.url).href), name: 'Wrong endpoint' });
+    expect(await client.call('mcp.test', { id: endpoint.id })).toMatchObject({ ok: false, failure: 'httpStatus', status: 405 });
+  } finally { await wrong.stop(true); }
+});
+
+test('the list names the stdio servers whose command is missing, on or off, and an address is no command', async () => {
+  const client = await harness.connect();
+  const missing = await client.call('mcp.save', { ...GLOBAL, projectIds: [], name: 'Gone', transport: 'stdio', command: 'no-such-binary-boite-list', args: [] });
+  expect(missing.enabled).toBe(false);
+  const address = await client.call('mcp.save', { ...GLOBAL, projectIds: [], name: 'Pasted', transport: 'stdio', command: 'http://127.0.0.1:9/mcp', args: [] });
+  expect(address.enabled).toBe(false);
+  const present = await client.call('mcp.save', stdio('Present'));
+  await client.call('mcp.toggle', { id: missing.id, enabled: true });
+  const list = await client.call('mcp.list', {});
+  expect(list.missing).toEqual([missing.id, address.id]);
+  expect(list.missing).not.toContain(present.id);
 });
 
 test.each(['ends', 'stays open', 'closes before EOF'] as const)('stdio probe only reports complete stderr delivered after exit when the pipe %s', async (pipe) => {

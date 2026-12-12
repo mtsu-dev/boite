@@ -3,6 +3,7 @@ import type { KeybindingCommand } from '@boite/contracts';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './message-display';
+import { listGone } from './list-absent';
 import { sidebarRows } from './sidebar-rows.svelte';
 import { workspace } from './workspace.svelte';
 import { projectView } from './project-view.svelte';
@@ -11,6 +12,8 @@ import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
 import { setTheme } from './theme';
 import { openThreadExport } from './thread-export-request.svelte';
+import { openComposerControl } from './composer-control';
+import { putBackTurn, undoLastTurn } from './undo-turn';
 
 type CommandDefinition = {
   id: string;
@@ -26,6 +29,11 @@ export function drawerCommandAvailable(store: Store): boolean {
   return store.owner || store.boardAvailable();
 }
 
+function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): void {
+  store.showChat();
+  store.composerRequest = { command, serial: store.composerRequest.serial + 1 };
+}
+
 // Labels are read when requested so a language change reaches keyboard settings.
 const commandTable: readonly CommandDefinition[] = [
   { id: 'new-thread', label: () => strings.palette.newThread, run: (store) => {
@@ -35,21 +43,31 @@ const commandTable: readonly CommandDefinition[] = [
     else { store.showChat(); store.startDraft(undefined, { fresh: true }); }
   } },
   { id: 'palette', label: () => strings.keyboard.commands.palette, run: (store) => { store.paletteOpen = !store.paletteOpen; } },
-  { id: 'sidebar', label: () => strings.palette.sidebar, run: (store) => { store.toggleSidebar(); } },
+  { id: 'sidebar', label: () => strings.palette.sidebar, run: (store) => { store.toggleSidebar(listGone(store, false)); } },
   { id: 'panel', label: () => strings.palette.panel, run: (store) => { store.showChat(); store.togglePanel(); } },
   { id: 'browser', label: () => strings.keyboard.commands.browser },
   { id: 'changes', label: () => strings.keyboard.commands.changes, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('changes'); } },
   { id: 'files', label: () => strings.keyboard.commands.files, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('files'); } },
   { id: 'tasks', label: () => strings.keyboard.commands.tasks, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('tasks'); } },
   { id: 'close-surface', label: () => strings.keyboard.commands.closeSurface },
-  { id: 'settings', label: () => strings.palette.settings, run: (store) => { store.showSettings(); } },
-  { id: 'stash', label: () => strings.keyboard.commands.stash },
-  { id: 'send-and-draft', label: () => strings.keyboard.commands.sendAndDraft },
+  // Pressed again while Settings shows, the page the user is on stays.
+  { id: 'settings', label: () => strings.palette.settings, run: (store) => { if (store.page !== 'settings') store.showSettings(); } },
+  // A chord reaches the composer's own handler first; the palette asks the open composer (`composerRequest`).
+  { id: 'stash', label: () => strings.keyboard.commands.stash, run: (store) => { requestComposer(store, 'stash'); } },
+  { id: 'send-and-draft', label: () => strings.keyboard.commands.sendAndDraft, run: (store) => { requestComposer(store, 'send-and-draft'); } },
   // A paired device adds too once its core allows it (`deviceProjects`).
   { id: 'add-project', label: () => strings.palette.addProject, run: (store) => { if (store.addsProjects) store.projectPickerOpen = true; } },
   { id: 'pin', label: () => strings.keyboard.commands.pin, run: (store) => { const open = store.openThread; if (open) void store.pin(open.id, !open.pinned); } },
-  { id: 'rename', label: () => strings.palette.rename, run: (store) => { store.showChat(); store.renameRequested = true; } },
+  { id: 'rename', label: () => strings.palette.rename, run: (store) => { if (!store.openThread) return; store.showChat(); store.renameRequested = true; } },
   { id: 'retitle', label: () => strings.palette.retitle, run: (store) => { const open = store.openThread; if (open) void store.retitle(open.id); } },
+  // The message box on screen opens its chip, or its file chooser; nothing happens where there is none.
+  { id: 'composer-model', label: () => strings.keyboard.commands.composerModel, run: () => { openComposerControl('composer-picker'); } },
+  { id: 'composer-effort', label: () => strings.keyboard.commands.composerEffort, run: () => { openComposerControl('composer-effort'); } },
+  { id: 'composer-mode', label: () => strings.keyboard.commands.composerMode, run: () => { openComposerControl('composer-mode'); } },
+  { id: 'composer-attach', label: () => strings.keyboard.commands.composerAttach, run: () => { openComposerControl('composer-file'); } },
+  // The message box's `/undo`: no label, so it stays out of the palette and the keyboard table.
+  { id: 'undo', run: (store) => { void undoLastTurn(store); } },
+  { id: 'redo', run: (store) => { void putBackTurn(store); } },
   { id: 'export-thread', run: (store) => { const thread = store.openThread; if (thread && !thread.councilId) openThreadExport(store, thread); } },
   { id: 'trace', label: () => strings.palette.trace, ownerOnly: true, run: (store) => { store.showChat(); store.panel.toggleKind('trace'); } },
   { id: 'appearance', label: () => strings.palette.appearance, run: (store) => { store.showSettings('appearance'); } },
@@ -68,6 +86,8 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'zoom-wheel', label: () => strings.keyboard.commands.zoomWheel },
   // The drawer's: the terminal, or the project board a paired device opens too.
   { id: 'terminal', label: () => strings.palette.terminal, run: (store) => {
+    // With no conversation the key would do nothing at all: it says what it needs.
+    if (!store.openThread) store.deviceNotice(() => strings.terminal.needsThread, 'minor');
     if (!drawerCommandAvailable(store)) return;
     if (store.page !== 'chat') store.showChat();
     store.toggleDrawer();
@@ -80,6 +100,8 @@ const commandTable: readonly CommandDefinition[] = [
   { id: 'terminal-history', label: () => strings.keyboard.commands.terminalHistory, ownerOnly: true },
   { id: 'terminal-previous-command', label: () => strings.keyboard.commands.terminalPreviousCommand, ownerOnly: true },
   { id: 'terminal-next-command', label: () => strings.keyboard.commands.terminalNextCommand, ownerOnly: true },
+  { id: 'terminal-next-tab', label: () => strings.keyboard.commands.terminalNextTab, ownerOnly: true },
+  { id: 'terminal-previous-tab', label: () => strings.keyboard.commands.terminalPreviousTab, ownerOnly: true },
   { id: 'reopen-thread', label: () => strings.keyboard.commands.reopenThread, run: (store) => { void reopenLastArchived(store); } },
   { id: 'copy-answer', label: () => strings.keyboard.commands.copyAnswer, run: (store) => { const open = store.openThread; if (open) { const text = lastAnswer(open.messages); if (text) void store.copy(text); } } },
   // A new thread has nothing to find in yet: there the same chord picks its project.
@@ -90,6 +112,7 @@ const commandTable: readonly CommandDefinition[] = [
   } },
   { id: 'subagents', run: (store) => { store.showChat(); store.panel.toggleKind('agents'); } },
   { id: 'task-manager', run: (store) => { store.showSettings('task-manager'); } },
+  { id: 'keyboard', ownerOnly: true, run: (store) => { store.showSettings('keyboard'); } },
   { id: 'archived', run: (store) => openArchived(store) },
   { id: 'tour', run: (store) => { store.showChat(); openTour(); } },
 ];

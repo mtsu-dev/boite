@@ -18,6 +18,7 @@
 
   const toast = new Closing();
   let text = $state('');
+  let label = $state<string | undefined>();
 
   $effect(() => {
     const offer = undo.current;
@@ -26,6 +27,7 @@
       return;
     }
     text = offer.message;
+    label = offer.label;
     // The archived row closes first (row-collapse.ts): the toast arrives as the list settles, not over a moving row.
     const wait = collapseMs();
     if (wait === 0 || untrack(() => toast.shown)) return void toast.show();
@@ -50,7 +52,7 @@
     <div class="toast" class:closing={toast.closing} use:toast.attach onanimationend={toast.end}>
       <Notice icon={RotateCcw} floating testid="undo-toast" detail={text} ondismiss={() => undo.dismiss()}>
         {#snippet actions()}
-          <button type="button" class="small" data-testid="undo-action" title={strings.sidebar.undoHint} onclick={() => void undo.take(onerror)}><span class="ui-label">{strings.sidebar.undo}</span></button>
+          <button type="button" class="small" data-testid="undo-action" title={label ? strings.sidebar.undoKeyHint(label) : strings.sidebar.undoHint} onclick={() => void undo.take(onerror)}><span class="ui-label">{label ?? strings.sidebar.undo}</span></button>
         {/snippet}
       </Notice>
     </div>

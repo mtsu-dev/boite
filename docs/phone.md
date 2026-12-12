@@ -49,6 +49,8 @@ offline need HTTPS.
 
 - On a slow connection, Boite shows Starting while it loads.
 - The code works once, for ten minutes: treat it like a password.
+- Its row in Machines and updates is named after its system and browser,
+  such as Android · Chrome.
 - To take a phone out, press Remove from the group on its row there.
   A fresh link adds it again, including when the phone was offline during removal.
 - On iPhone, add the Home Screen app from inside it, with its Scan button:
@@ -65,17 +67,24 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-- The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
-  The + for a new conversation sits in the thread list's header.
+- The bottom bar holds Conversations, Activity, Contacts when it is on, and Mochis.
+  New, in the conversation list's header, starts a conversation or adds a project.
+- Turned sideways, the phone keeps this layout.
 - Mark all as read, above Activity's list, clears failures and News from
-  Boite and sends the threads their agent finished to Done. Questions and
+  Boite and sends the conversations their agent finished to Done. Questions and
   permissions stay until you answer them.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
-  to pin, rename, find, archive or delete. Tap Panels to open the side panel.
+  to pin, rename, find, archive or delete; Search all there opens the search
+  over every conversation and command. Tap Panels to open the side panel.
+  Archived, marked done or deleted, the conversation leaves you on the list,
+  with its Undo. The app also opens on the list when it has no conversation
+  to show you. Reloaded, the page reopens the conversation or the Settings
+  page it showed.
 - Enter writes a new line and the send button sends. With a physical
-  keyboard, Ctrl+Enter or Cmd+Enter sends. Back closes the open sheet first.
+  keyboard, Ctrl+Enter or Cmd+Enter sends. Back closes the open sheet first;
+  so does pulling its grabber down, or a tap above it.
 - Pictures shrink to 2000 px on the long edge before they leave the phone.
 - In the [agent's browser](browser.md), press Show, tap to click, drag to
   scroll and type in the field below the preview.
@@ -93,7 +102,9 @@ Open the three-dot menu to move a conversation when it offers Move. Its plan
 appears in the chat. On a phone connected as the owner, Settings includes
 Providers, Plugins, MCP Servers, Instructions and skills, Browser, Voice,
 Memory and processes, Task manager and Diagnostics, with Worktrees under
-General. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
+General. A paired phone gets Voice too, which shows whether the machine is
+ready to dictate and turns dictation on or off on that phone alone, and the
+task manager. The owner can open the terminal, with each shell in its own tab.
 Keyboard shortcut settings, server settings and conversation forks are on desktop.
 
 ## What a phone may do
@@ -106,7 +117,9 @@ A paired phone is limited to this:
 | Add, rename or archive a project on a machine of the group. Renaming or archiving moves no file | Use the home folder, a folder that contains it, a disk root, Boite's data folder, a login folder such as `~/.codex` or folders like `.git` and `.ssh` as one |
 | Read the plan in a conversation, the task manager in Settings and the Changes and Files panels. Use an emulator in the Device panel, watch a window in the Window panel and answer its capture request | Edit files, type in a watched window or open the terminal |
 | Click and type in the agent's browser, on sites signed in on that machine | Run scripts in it |
-| See the devices in Machines | Add or remove machines and devices |
+| See the devices in Machines. When it reaches no machine of the group, pair itself again there with a new link | Add or remove other machines and devices |
+| Follow the mochis and teams, and stop subagents | Create or change a mochi or a team, or resume subagents: those stay on the computer running Boite, as the phone says |
+| See the version of the machine it shows and Check for updates | Pick the channel, turn on Install updates by itself or install an update |
 
 When an existing project includes the home folder, the phone's Files and
 Changes panels hide its login folders. A project kept inside a login folder,
@@ -126,13 +139,16 @@ The app gets the notifications of the machine it was installed from, and
 through it those of every other machine of the group. A finished turn waits
 while you watch that conversation on another device, and reaches the phone at
 most 45 seconds after you stop. Questions and approvals arrive at once.
+Opened over plain HTTP, the screen says so first and its switches stay greyed
+out.
 
 ## When the connection drops
 
 An installed HTTPS app opens even with the machine off and shows Connecting
 until it is back, or opens on another machine of the group that answers.
 Where it can, the phone keeps a saved copy of the lists and recent
-conversations, as [machines](machines.md#when-a-machine-is-off) describes. A prompt typed in a conversation already open waits
+conversations, as [machines](machines.md#when-a-machine-is-off) describes, and
+names the machine as it last answered rather than by its address. A prompt typed in a conversation already open waits
 on the phone and leaves when the machine is back, even if you closed the app.
 Another network, a VPN or a blocked port all end on the Waiting for your
 computer screen.

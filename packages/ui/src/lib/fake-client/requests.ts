@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, rememberedCall } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -7,14 +7,25 @@ import { checkDecision, ownerAnswers, recordDecision, settledDecision, type Surf
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import type { FakeContext, FakeMethods } from './context';
 
+const ASKED_WRITE = { toolName: 'Write', description: 'Write a file inside the working directory' };
+
 export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn, message: Message): Promise<void> {
-  if (thread.permissionMode === 'yolo') return;
+  // As the echo agent: Auto and No limits ask nothing.
+  if (thread.permissionMode === 'yolo' || thread.permissionMode === 'bypassPermissions') return;
+  const input = { path: `${thread.cwd}\\notes.md`, contents: 'the thing you asked for' };
   const requestId = `req-${++ctx.seq}`;
   const partIndex = message.parts.length;
+  // As the core: a call the user always allows here runs without a card, its part already Allowed.
+  if (ctx.alwaysAllowed.get(thread.id)?.has(rememberedCall(ASKED_WRITE.toolName, input))) {
+    const allowed: MessagePart = { type: 'permission', requestId, toolName: ASKED_WRITE.toolName, decision: 'allow' };
+    message.parts.push(allowed);
+    ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part: structuredClone(allowed) });
+    return;
+  }
   const part: MessagePart = {
     type: 'permission',
     requestId,
-    toolName: 'Write',
+    toolName: ASKED_WRITE.toolName,
     decision: null
   };
   message.parts.push(part);
@@ -29,20 +40,22 @@ export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn
     id: requestId,
     threadId: thread.id,
     turnId: turn.id,
-    toolName: 'Write',
-    input: { path: `${thread.cwd}\\notes.md`, contents: 'the thing you asked for' },
-    description: 'Write a file inside the working directory',
+    toolName: ASKED_WRITE.toolName,
+    input,
+    description: ASKED_WRITE.description,
     createdAt: ctx.now()
   };
   thread.status = 'waiting';
   ctx.touch(thread);
   ctx.emit('permission.requested', structuredClone(request));
 
-  const decision = await new Promise<'allow' | 'deny'>((resolve) => {
-    ctx.pendingPermissions.set(requestId, { request, resolve });
+  const [decision, unanswered] = await new Promise<['allow' | 'deny', boolean]>((resolve) => {
+    ctx.pendingPermissions.set(requestId, { request, resolve: (answer, left = false) => resolve([answer, left]) });
   });
 
-  settlePermission(ctx, thread, message, partIndex, request, decision);
+  settlePermission(ctx, thread, message, partIndex, request, decision, unanswered);
+  // As the core: time on the user's answer is the turn's wait, not its work (`Turn.waited`).
+  turn.waited = (turn.waited ?? 0) + Math.max(0, ctx.now() - request.createdAt);
   thread.status = 'running';
   ctx.touch(thread);
 }
@@ -81,6 +94,7 @@ export async function askQuestion(ctx: FakeContext, thread: Thread, turn: Turn, 
   });
 
   settleQuestion(ctx, thread, message, partIndex, request, answer);
+  turn.waited = (turn.waited ?? 0) + Math.max(0, ctx.now() - request.createdAt);
   thread.status = 'running';
   ctx.touch(thread);
 }
@@ -309,17 +323,15 @@ export function settlePermission(
   message: Message,
   partIndex: number,
   request: PermissionRequest,
-  decision: 'allow' | 'deny'
+  decision: 'allow' | 'deny',
+  unanswered = false
 ): void {
+  const left = unanswered && decision === 'deny' ? { unanswered: true as const } : {};
+  const part: MessagePart = { type: 'permission', requestId: request.id, toolName: request.toolName, decision, ...left };
   const stored = message.parts[partIndex];
-  if (stored && stored.type === 'permission') stored.decision = decision;
-  ctx.emitToThread(thread.id, 'message.part', {
-    threadId: thread.id,
-    messageId: message.id,
-    partIndex,
-    part: { type: 'permission', requestId: request.id, toolName: request.toolName, decision }
-  });
-  ctx.emit('permission.resolved', { requestId: request.id, threadId: thread.id, decision });
+  if (stored && stored.type === 'permission') message.parts[partIndex] = structuredClone(part);
+  ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part });
+  ctx.emit('permission.resolved', { requestId: request.id, threadId: thread.id, decision, ...left });
 }
 
 /**
@@ -354,8 +366,23 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
     'permissions.answer': async (params) => {
       const pending = ctx.pendingPermissions.get(params.requestId);
       if (!pending) throw ctx.notFound('permission request', params.requestId);
+      if (params.always !== undefined && typeof params.always !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always must be a boolean' });
+      if (params.always === true && params.decision !== 'allow') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always goes with allow: a deny is never remembered' });
       ctx.pendingPermissions.delete(params.requestId);
       pending.resolve(params.decision);
+      if (params.always === true) {
+        const { threadId, toolName, input } = pending.request;
+        const call = rememberedCall(toolName, input);
+        const calls = ctx.alwaysAllowed.get(threadId) ?? new Set<string>();
+        calls.add(call);
+        ctx.alwaysAllowed.set(threadId, calls);
+        // As the core: the same call already waiting on another card is covered by the rule just granted.
+        for (const [requestId, other] of [...ctx.pendingPermissions]) {
+          if (other.request.threadId !== threadId || rememberedCall(other.request.toolName, other.request.input) !== call) continue;
+          ctx.pendingPermissions.delete(requestId);
+          other.resolve('allow');
+        }
+      }
       return { ok: true };
     },
     'questions.list': async (params) => {

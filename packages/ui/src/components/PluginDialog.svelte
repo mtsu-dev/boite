@@ -7,7 +7,7 @@
   import { Closing } from '../lib/closing.svelte';
   import { trapModalTab } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
-  import { hasFiles, permissionTitle, pluginAuthor } from '../lib/plugin-card';
+  import { hasFiles, permissionTitle, pluginAuthor, pluginDescription } from '../lib/plugin-card';
   import { fill, strings } from '../lib/strings';
   import InfoTip from './InfoTip.svelte';
   import PluginSettingField from './PluginSettingField.svelte';
@@ -61,6 +61,7 @@
   const settings = $derived(shown?.settings ?? []);
   const values = $derived(shown ? pluginSettingValues(settings, shown.settingValues ?? {}) : {});
   const author = $derived(shown ? pluginAuthor(shown) : null);
+  const description = $derived(shown ? pluginDescription(shown) : '');
   /** A schema 1 plugin's program gets the owner token; a schema 2 one, what the owner granted of what it asks for. */
   const reach = $derived.by((): 'listed' | 'owner' | null => {
     if (!shown) return null;
@@ -86,7 +87,7 @@
       </div>
 
       <div class="body">
-        {#if current.description}<p class="description">{current.description}</p>{/if}
+        {#if description}<p class="description">{description}</p>{/if}
 
         {#if settings.length > 0}
           <section class="group" aria-labelledby="plugin-dialog-settings" data-testid="plugin-settings">
@@ -176,7 +177,7 @@
   .actions { display: flex; align-items: center; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--color-border); }
   .push { margin-left: auto; }
   .danger-text { color: var(--color-danger); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .dialog { width: 100vw; max-height: 90dvh; border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; padding-bottom: env(safe-area-inset-bottom); }
     .authorizations { grid-template-columns: minmax(0, 1fr); }
     .reach, .chips { justify-content: flex-start; }

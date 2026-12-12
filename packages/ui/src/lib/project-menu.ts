@@ -3,19 +3,23 @@ import type { Project } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { workspace } from './workspace.svelte';
 import { openArchived } from './archived-view.svelte';
+import { actionNotice } from './action-notice.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
 import { experimentOn } from './experiments.svelte';
 import { separator, type MenuItem } from './menu';
 import { fill, strings } from './strings';
-import { projectName } from './format';
+import { projectName, shortProjectName } from './format';
 import { undo } from './undo.svelte';
 
 /** Asks before a project leaves Boite, then removes it. Its folder, when there is one left, stays. */
 async function confirmRemoveProject(owner: Store, project: Project): Promise<void> {
+  // Only a connected machine's list can tell that a project holds no conversation at all, live, put off or archived.
+  const empty = owner.connection === 'ready' && owner.threadsOf(project.id).length === 0
+    && owner.threadsOf(project.id, true).length === 0 && (project.archivedThreads ?? 0) === 0;
   const sure = await confirm.ask({
     title: fill(strings.sidebar.removeProjectTitle, { project: projectName(project) }),
-    body: strings.sidebar.removeProjectBody,
+    body: empty ? strings.sidebar.removeEmptyProjectBody : strings.sidebar.removeProjectBody,
     confirmLabel: strings.sidebar.remove,
     cancelLabel: strings.common.cancel,
     danger: true
@@ -26,11 +30,39 @@ async function confirmRemoveProject(owner: Store, project: Project): Promise<voi
 /** Puts a project out of the list and offers to bring it back. An archived or unknown project is left alone. */
 export async function archiveProjectWithUndo(owner: Store, project: Project): Promise<void> {
   if (!owner.projects.some(p => p.id === project.id && !p.archived) || !(await owner.archiveProject(project.id, true))) return;
-  undo.offer(fill(strings.sidebar.projectArchivedToast, { project: projectName(project) }), async () => {
+  undo.offer(fill(strings.sidebar.projectArchivedToast, { project: shortProjectName(project) }), async () => {
     await owner.archiveProject(project.id, false);
   });
 }
 
+
+/**
+ * Restore an archived project to start a thread in it, saying so with an undo: a phone shows no tooltip to warn
+ * that the row restores it first. False when it stays archived.
+ */
+export async function restoreProjectWithUndo(owner: Store, project: Project): Promise<boolean> {
+  if (!(await owner.archiveProject(project.id, false))) return false;
+  undo.offer(fill(strings.sidebar.projectRestoredToast, { project: shortProjectName(project) }), async () => {
+    await owner.archiveProject(project.id, true);
+  });
+  return true;
+}
+
+/** The menu's Rename, and F2 on a project card: its name in a dialog, saved on its own machine. Drafts keeps its name. */
+export async function renameProject(owner: Store, project: Project): Promise<void> {
+  const client = owner.client;
+  const clientGeneration = owner.clientGeneration;
+  const current = owner.projects.find(p => p.id === project.id);
+  if (!current || current.kind === 'drafts') return;
+  const name = await confirm.prompt({
+    title: strings.sidebar.renameProject,
+    inputLabel: strings.sidebar.projectName,
+    initialText: current.name,
+    confirmLabel: strings.common.save,
+    cancelLabel: strings.common.cancel
+  });
+  if (name !== null && owner.client === client && owner.clientGeneration === clientGeneration) await owner.renameProject(project.id, name);
+}
 
 export function projectMenu(event: MouseEvent, owner: Store, project: Project, reorder?: {
   up: boolean;
@@ -69,7 +101,8 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
     { id: 'secrets', label: strings.secrets.heading, glyph: KeyRound },
     ...(owner.owner && project.kind !== 'drafts' ? [separator('archive-sep')] : []),
     ...(project.kind === 'drafts' ? [] : [{ id: 'archive-project', label: strings.sidebar.archiveProject, glyph: Archive, disabled: project.archived === true }]),
-    ...(owner.owner ? [{ id: 'remove', label: strings.sidebar.removeProject, glyph: Trash2, danger: true }] : [])
+    // Drafts is where a thread with no folder lands: it stays, as it cannot be archived either.
+    ...(owner.owner && project.kind !== 'drafts' ? [{ id: 'remove', label: strings.sidebar.removeProject, glyph: Trash2, danger: true }] : [])
   ];
   const main: MenuItem[] = [
     // A thread cannot start in a folder that is gone; the core refuses it too.
@@ -93,19 +126,11 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       // A new thread is a new draft: one already written there stays in the list.
       // `opened`: a phone's list makes way for the draft's composer.
       if (action === 'new') { await workspace.select(owner, undefined, project.id, { fresh: true }); opened?.(); }
-      if (action === 'copy') await owner.copy(project.path);
+      // The menu closes on the pick: the toast says the path went to the clipboard.
+      if (action === 'copy' && await owner.copy(project.path)) actionNotice.show({ title: strings.sidebar.pathCopied, detail: project.path });
       if (action === 'rename') {
         if (owner.client !== client || owner.clientGeneration !== clientGeneration) return;
-        const current = owner.projects.find(p => p.id === project.id);
-        if (!current) return;
-        const name = await confirm.prompt({
-          title: strings.sidebar.renameProject,
-          inputLabel: strings.sidebar.projectName,
-          initialText: current.name,
-          confirmLabel: strings.common.save,
-          cancelLabel: strings.common.cancel
-        });
-        if (name !== null && owner.client === client && owner.clientGeneration === clientGeneration) await owner.renameProject(project.id, name);
+        await renameProject(owner, project);
       }
       if (action === 'archived') await openArchived(owner, project.id);
       if (action === 'archive-project') await archiveProjectWithUndo(owner, project);
@@ -130,7 +155,8 @@ export function projectMenu(event: MouseEvent, owner: Store, project: Project, r
       }
       if (action === 'secrets') {
         if (workspace.active !== owner) await workspace.select(owner);
-        owner.showSettings('general', 'secrets', { here: true });
+        // The keys are every project's: the section says so, naming the project the user came from.
+        owner.showSettings('accounts', 'secrets', { here: true, project: projectName(project) });
       }
       if (action === 'refresh-icon') await owner.refreshProjectIcon(project.id);
       if (action === 'import') {

@@ -51,6 +51,8 @@
 </div>
 
 <style>
-  /* The panel's 1 px frame edge moves the handle's origin in. */
-  .edge { display: contents; --resize-inset: 1px; }
+  /* The panel's 1 px frame edge moves the handle's origin in. The hit area
+     reaches a few px past each card's edge, so a drag begun on the panel's
+     border resizes it instead of selecting the chat's text. */
+  .edge { display: contents; --resize-inset: 1px; --resize-hit: 16px; }
 </style>

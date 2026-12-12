@@ -657,6 +657,14 @@ export class GroupStore {
     this.invites.set(inviteId(grant), { expiresAt, joined: null, psk: invitePsk(grant), seen: new Set() });
     return { invite: encodeInvite({ g: roster.id, n: roster.name, c: self.coreId, a: self.addresses, x: self.box, t: grant }), expiresAt };
   }
+  /** An invitation of this machine nobody joined with yet opens nothing from now on. Anything else is left as it is. */
+  withdrawInvite(text: string): void {
+    let invite;
+    try { invite = parseInvite(inviteOf(text)); } catch { return; }
+    if (invite.c !== this.selfId()) return;
+    const id = inviteId(invite.t);
+    if (this.invites.get(id)?.joined === null) this.invites.delete(id);
+  }
   rename(name: unknown): Group {
     const checked = groupName(name);
     const roster = this.require();
@@ -697,9 +705,10 @@ export class GroupStore {
     const invite = parseInvite(typeof text === 'string' ? inviteOf(text) : text);
     await this.#probe();
     if (!alone()) throw refusal();
+    // This machine's own link says so before the group it names, this machine's own, is refused as another.
+    if (invite.c === this.selfId()) throw refused('this invitation was made on this machine; paste it on the machine that joins', { field: 'invite' });
     const previous = this.roster;
     if (previous?.id === invite.g) throw refusal();
-    if (invite.c === this.selfId()) throw refused('this invitation was made on this machine; paste it on the machine that joins', { field: 'invite' });
     this.#listen(true);
     try {
       const nonce = randomUUID();

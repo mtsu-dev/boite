@@ -6,7 +6,10 @@ import { RpcFailure } from '../lib/client';
 import { FakeClient } from '../lib/fake-client';
 import { Store, store as primaryStore } from '../lib/store.svelte';
 import * as palette from '../lib/palette';
+import * as themePresets from '../lib/theme-presets';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
+import { seedPaletteQuery } from '../lib/palette-typeahead';
+import { strings } from '../lib/strings';
 
 let running: Record<string, unknown> | null = null;
 let store: Store;
@@ -97,7 +100,7 @@ test('closed until asked, then the recents come first and the commands after the
   // Threads stand under their state, the ones at work first (a thread that waits for the user is at work), the commands last.
   const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=palette-section]'));
   const of = (section: HTMLElement) => Array.from(section.querySelectorAll('[data-testid=palette-row]')).map((row) => row.getAttribute('data-palette-id'));
-  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Finished', 'Commands']);
+  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Recent', 'Commands']);
   expect(of(sections[0]!).sort()).toEqual(['thread:t-bench', 'thread:t-scheduler']);
   expect(of(sections[1]!).sort()).toEqual(['thread:t-descriptors', 'thread:t-trace']);
   // A row names its project at its end, since the heading no longer does.
@@ -122,8 +125,10 @@ test('a query finds a project by its name and folder, and Enter starts a thread 
   expect(project).toBe('project:["local","p-boite"]');
   expect(rows()).not.toContain('project:["local","p-notes"]');
   while (selectedId() !== project) key('ArrowDown');
-  // WebKit sends the Enter that confirms an IME candidate with keyCode 229.
+  // WebKit sends the Enter that confirms an IME candidate with keyCode 229, after the composition ended.
   const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
   flushSync();
   expect(store.paletteOpen).toBe(true);
@@ -134,6 +139,37 @@ test('a query finds a project by its name and folder, and Enter starts a thread 
   expect(store.openThread).toBeNull();
   expect(store.draft?.projectId).toBe('p-boite');
   expect(document.activeElement).toBe(composer);
+});
+
+test('an Enter WebKitGTK reports with keyCode 229 after fast typing, with no composition, runs the row', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('toggle the sidebar');
+  expect(rows()[0]).toBe('sidebar');
+  const folded = store.sidebarCollapsed;
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  flushSync();
+  expect(store.paletteOpen).toBe(false);
+  expect(store.sidebarCollapsed).toBe(!folded);
+});
+
+test('message results arrive under the rows already drawn, so a click or Enter aimed at one still reaches it', async () => {
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Pick the theme of the dashboard.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('theme');
+  const before = rows();
+  expect(before[0]).toBe('theme-dark');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] [data-testid=palette-row]')).not.toBeNull();
+  });
+  expect(rows().slice(0, before.length)).toEqual(before);
+  document.querySelector<HTMLElement>('[data-palette-id="theme-dark"]')!.click();
+  expect(window.localStorage.getItem('boite.theme')).toBe('dark');
 });
 
 test('typing filters across threads and commands, the arrows move, Enter opens the thread', async () => {
@@ -300,7 +336,7 @@ test('pin and unpin follow the open thread', async () => {
   await tick();
   await type('pin this');
   expect(rows()).toEqual(['pin']);
-  expect(document.body.textContent).toContain('Pin this thread');
+  expect(document.body.textContent).toContain('Pin this conversation');
   key('Enter');
   await new Promise((resolve) => setTimeout(resolve, 5));
   expect(store.openThread?.pinned).toBe(true);
@@ -309,7 +345,7 @@ test('pin and unpin follow the open thread', async () => {
   flushSync();
   await tick();
   await type('pin this');
-  expect(document.body.textContent).toContain('Unpin this thread');
+  expect(document.body.textContent).toContain('Unpin this conversation');
 });
 
 test('a load tick leaves the row the keyboard is on where it is', async () => {
@@ -486,4 +522,129 @@ test('a failed follow-up message search clears stale mentions above the error hi
     expect(document.querySelector('[data-testid=palette-search-hint]')).not.toBeNull();
     expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
   });
+});
+
+test('a query finds the only machine by its name, and picking it opens Machines and updates', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  // Nothing typed lists no machine: like projects, machines wait for a query.
+  expect(rows().some((id) => id.startsWith('machine:'))).toBe(false);
+  const name = store.core?.hostname ?? 'local';
+  await type(name.slice(0, 5));
+  const machine = rows().find((id) => id.startsWith('machine:'));
+  expect(machine).toBeDefined();
+  document.querySelector<HTMLElement>(`[data-palette-id="${machine}"]`)!.click();
+  await vi.waitFor(() => expect(store.paletteOpen).toBe(false));
+  expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('machines');
+});
+
+test('a query that is a command\'s whole name puts the command first, above the mentions, so Enter runs it', async () => {
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Show the subagents of this thread.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('Show the subagents');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] [data-testid=palette-row]')).not.toBeNull();
+  });
+  expect(rows()[0]).toBe('subagents');
+  expect(selectedId()).toBe('subagents');
+});
+
+test('the foot names the keys: the arrows move, Enter opens, Esc closes', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  const legend = document.querySelector('[data-testid=palette-legend]');
+  expect(legend?.textContent).toContain('Move');
+  expect(legend?.textContent).toContain('Enter');
+  expect(legend?.textContent).toContain('Open');
+  expect(legend?.textContent).toContain('Esc');
+  expect(legend?.textContent).toContain('Close');
+});
+
+test('a file of the open thread\'s project answers a query and opens in the side panel', async () => {
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('READ');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(rows()).toContain('file:README.md');
+  });
+  expect(document.querySelector('[data-section=file] [data-testid=palette-heading]')?.textContent).toBe('Files');
+  // Files wait for a query: the list opens without them.
+  await type('');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  flushSync();
+  expect(rows().some((id) => id.startsWith('file:'))).toBe(false);
+  await type('store.svelte');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(rows()).toContain('file:src/lib/store.svelte.ts');
+  });
+  document.querySelector<HTMLElement>('[data-palette-id="file:src/lib/store.svelte.ts"]')!.click();
+  flushSync();
+  expect(store.paletteOpen).toBe(false);
+  expect(store.panel.state.activeSurfaceId).toBe('file:src/lib/store.svelte.ts');
+});
+
+test('each colour theme is a row under its own heading, the one in use checked, and picking one puts it in place', async () => {
+  const used = vi.spyOn(themePresets, 'usePreset').mockImplementation(() => {});
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  // The resting list stays short: the themes wait for a query.
+  expect(rows().some((id) => id.startsWith('color-theme:'))).toBe(false);
+  await type('theme');
+  const themes = rows().filter((id) => id.startsWith('color-theme:'));
+  expect(themes).toEqual(['default', 'oled', 'catppuccin', 'tokyo-night', 'nord', 'gruvbox', 'amethyst'].map((id) => `color-theme:${id}`));
+  expect(document.querySelector('[data-section=theme] [data-testid=palette-heading]')?.textContent).toBe('Color themes');
+  expect(document.querySelectorAll('[data-section=theme] .swatch')).toHaveLength(7);
+  // Nothing edited: the original colours are in use.
+  expect(document.querySelector('[data-palette-id="color-theme:default"] [data-testid=palette-current]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-section=theme] [data-testid=palette-current]')).toHaveLength(1);
+  await type('nord');
+  expect(rows()[0]).toBe('color-theme:nord');
+  key('Enter');
+  expect(used).toHaveBeenCalledWith('nord');
+  expect(store.paletteOpen).toBe(false);
+});
+
+test('a long query is held to the words the search reads, typed, pasted or carried in', async () => {
+  const long = 'zebra '.repeat(500);
+  seedPaletteQuery(long);
+  store.paletteOpen = true;
+  flushSync();
+  await tick(); await tick();
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  expect(input.maxLength).toBe(MESSAGE_SEARCH_QUERY_LIMIT);
+  expect(input.value).toBe(long.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
+});
+
+test('a phone lists the commands without their chords, under a placeholder its field holds whole', async () => {
+  const wide = window.matchMedia;
+  const phone = (query: string) => ({ matches: query.includes('max-width: 720px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false });
+  if (running) await unmount(running, { outro: false });
+  vi.stubGlobal('matchMedia', phone);
+  try {
+    running = mount(CommandPalette, { target: document.body, props: { store } });
+    store.paletteOpen = true;
+    flushSync();
+    await tick();
+    expect(rows()).toContain('settings');
+    expect(rows()).not.toContain('sidebar');
+    expect(document.querySelector('[data-testid=palette-row] .kbd')).toBeNull();
+    expect(document.querySelector('[data-testid=palette-legend]')).toBeNull();
+    // A focused field drops its ellipsis: the long sentence would stop mid-word beside the close button.
+    const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+    expect(input.placeholder).toBe(strings.palette.searchAll);
+    expect(input.getAttribute('aria-label')).toBe(strings.palette.placeholder);
+  } finally {
+    vi.unstubAllGlobals();
+    window.matchMedia = wide;
+  }
 });

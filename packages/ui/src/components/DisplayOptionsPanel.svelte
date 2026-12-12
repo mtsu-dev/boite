@@ -14,7 +14,7 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { recentPreferences } from '../lib/recent.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
-  import { projectName } from '../lib/format';
+  import { projectName, shortPath } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Project } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
@@ -22,6 +22,7 @@
   import ProjectTile from './ProjectTile.svelte';
   import MachineIcon from './MachineIcon.svelte';
   import { openArchived } from '../lib/archived-view.svelte';
+  import { moreBelow } from '../lib/scroll-cue';
 
   /**
    * The display menu over the thread list (DisplayOptions.svelte loads it on
@@ -30,8 +31,9 @@
    * named in its title instead), the project Recent lists, the project
    * order, the machine, what the list folds away (Display), the open project's
    * own switches, then the two ways out of the list on its last lines, the
-   * archive and Add a project. It stays open while the user adjusts it; a
-   * row's details sit in its tooltip. `target` is the project
+   * archive and Add a project. It stays open while the user adjusts it, and
+   * closes once the focus leaves it; a display switch says in a line under its
+   * name what it does, its tooltip the details. `target` is the project
    * the project section speaks for, owned by `owner`, which may be another
    * machine's Store.
    */
@@ -43,7 +45,7 @@
     target: Project | undefined;
     owner: Store;
     prefix?: string;
-    /** A phone's menu: the project Recent lists and the groups only. */
+    /** A phone's menu: its title names the views, and a project's own switches stay on the desktop. */
     compact?: boolean;
     atWork?: AtWork;
     /** Given, the menu ends on Add a project. */
@@ -59,7 +61,7 @@
   const shownMachine = $derived(machineFilter.shown(machines));
   const filterItems = $derived([
     { id: 'all', label: strings.sidebar.allProjects, active: !selected },
-    ...entries.map(entry => ({ id: projectKey(entry), label: projectName(entry.project), hint: workspace.machines.length > 1 ? entry.machine.label : entry.project.path, active: projectKey(entry) === projectView.filter, projectTile: { project: entry.project, store: entry.machine.store } }))
+    ...entries.map(entry => ({ id: projectKey(entry), label: projectName(entry.project), hint: workspace.machines.length > 1 ? entry.machine.label : shortPath(entry.project.path), title: entry.project.path, clip: true, active: projectKey(entry) === projectView.filter, projectTile: { project: entry.project, store: entry.machine.store } }))
   ]);
   /** The merged-PR switch is the project's, on cores that know it, for a repository the owner controls. */
   const merged = $derived(!compact && target && owner.owner && target.autoArchiveMergedPr !== undefined && target.repository !== false && target.kind !== 'drafts' ? target : null);
@@ -133,9 +135,9 @@
   </button>
 {/snippet}
 
-{#snippet toggle(value: string, label: string, checked: boolean, hint: string, onclick: () => void, disabled = false)}
+{#snippet toggle(value: string, label: string, checked: boolean, hint: string, onclick: () => void, disabled = false, line?: string)}
   <button type="button" role="switch" class="row" class:on={checked} aria-checked={checked} data-value={value} title={hint} {disabled} {onclick}>
-    <span class="ui-label">{label}</span><span class="switch" class:on={checked} aria-hidden="true"></span>
+    <span class="words"><span class="ui-label">{label}</span>{#if line}<span class="line" data-testid="display-switch-line">{line}</span>{/if}</span><span class="switch" class:on={checked} aria-hidden="true"></span>
   </button>
 {/snippet}
 
@@ -148,6 +150,8 @@
   aria-label={strings.sidebar.groupingOptions}
   data-testid={`${prefix}grouping-options-menu`}
   {onkeydown}
+  onfocusout={event => { if (popover.open && event.relatedTarget instanceof Node && !panel?.contains(event.relatedTarget)) onclose(); }}
+  {@attach moreBelow}
   use:popover.attach
   use:floating={{ anchor, placement: 'bottom', align: 'end', cap: 640, dismiss: () => onclose() }}
   onanimationend={popover.end}
@@ -173,7 +177,7 @@
       </div>
     </section>
   {/if}
-  {#if projects && entries.length && !compact}
+  {#if projects && entries.length}
     <section class="group">
       <h3 class="ui-label" id="{uid}-order">{strings.sidebar.displayOrder}</h3>
       <div role="radiogroup" aria-labelledby="{uid}-order" data-testid={`${prefix}project-sort`} data-order={projectView.order}>
@@ -203,11 +207,11 @@
       </button>
     {/if}
     {@render toggle('working', strings.sidebar.groupWorkingRow, recentPreferences.groupWorking, strings.settings.groupWorkingThreadsHint,
-      () => recentPreferences.setGroupWorking(!recentPreferences.groupWorking))}
-    {@render toggle('done', strings.sidebar.showDoneRow, doneFilter.shown, strings.sidebar.showDoneHint, () => doneFilter.set(!doneFilter.shown))}
+      () => recentPreferences.setGroupWorking(!recentPreferences.groupWorking), false, strings.sidebar.groupWorkingLine)}
+    {@render toggle('done', strings.sidebar.showDoneRow, doneFilter.shown, strings.sidebar.showDoneHint, () => doneFilter.set(!doneFilter.shown), false, strings.sidebar.showDoneLine)}
     {#if projects}
       {@render toggle('other', strings.sidebar.groupIdleRow, recentPreferences.groupOtherProjects, strings.settings.groupOtherProjectsHint,
-        () => recentPreferences.setGroupOtherProjects(!recentPreferences.groupOtherProjects))}
+        () => recentPreferences.setGroupOtherProjects(!recentPreferences.groupOtherProjects), false, strings.sidebar.groupIdleLine)}
     {/if}
 
   </section>
@@ -298,6 +302,9 @@
   /* A switch's label may run to two lines rather than lose its end: a project's switches have long names. */
   .row[role='switch'] { height: auto; min-height: 32px; padding-block: 6px; line-height: 1.3; }
   .row[role='switch'] .ui-label { white-space: normal; }
+  .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  /* What a display switch does, a line under its name in the quiet ink: a phone has no tooltip. */
+  .line { color: var(--color-muted-foreground); font-size: 12px; font-weight: 400; white-space: normal; }
   .row:hover:not(:disabled), .row:focus-visible { background: var(--color-hover); }
   .row:active:not(:disabled) { transform: none; background: var(--color-active); }
   .row:disabled { opacity: 0.55; }
@@ -323,7 +330,7 @@
     .row, .switch, .switch::after { transition: none; }
   }
   :global(html[data-motion='reduced']) .panel.closing { animation: none !important; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .panel { width: auto; padding: 8px 6px max(8px, env(safe-area-inset-bottom)); }
     .row, .filter :global(.trigger) { height: var(--touch-target); }
     .row[role='switch'] { min-height: var(--touch-target); }

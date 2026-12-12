@@ -38,6 +38,8 @@
   const agent = $derived(agentLabel(owner, thread));
   const reason = $derived(thread.archiveReason);
   const at = $derived(reason?.archivedAt ?? archivedTime(thread));
+  /** Under the pointer the time fades for the row's buttons: the tooltip still says when it was put away. */
+  const tooltip = $derived([thread.title, agent, ...(thread.archived ? [exactTime(at)] : [])].join(' · '));
   /** The merge that archived it, else the pull request its branch last had. */
   const pr = $derived(reason?.type === 'pr-merged'
     ? { number: reason.number, url: reason.url, state: 'MERGED' as const }
@@ -49,7 +51,7 @@
   const meta = $derived(project || pr || plugin);
   const offline = $derived(owner.connection !== 'ready');
   /** Put away, it still has its address: the box on screen can name it for the agent to read. */
-  const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id });
+  const mention = $derived<MentionSource>({ kind: 'thread', store: owner, threadId: thread.id, title: thread.title });
   const items = $derived<MenuItem[]>([
     { id: 'open', label: strings.common.open, disabled: deleting },
     ...mentionItems(workspace.active, mention),
@@ -93,7 +95,7 @@
 <div class="done-thread" class:open class:restorable={thread.archived} data-testid="done-thread" data-thread-id={thread.id} data-machine-id={machine?.id ?? workspace.machines.find(m => m.store === owner)?.id}
   oncontextmenu={(event) => contextMenu.open(event, items, pick)} use:longPress={(target) => !!target.closest('.row')}
   onpointerdown={drag}>
-  <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title="{thread.title} · {agent}" disabled={deleting} onclick={select}>
+  <button type="button" class="ghost row" data-testid="done-thread-open" data-preload-thread={thread.id} title={tooltip} disabled={deleting} onclick={select}>
     <span class="headline">
       <span class="provider" aria-hidden="true"><ProviderLogo providerId={thread.providerId} size={14} /></span>
       {#if machine}
@@ -223,7 +225,7 @@
     .done-thread:is(:hover, :focus-within) time { opacity: 1; }
     .done-thread:is(:hover, :focus-within) .headline { mask-image: none; }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A phone's live rows (MobileThreadRow.svelte) sit further in: the same title edge there too. */
     .done-thread { --pad-x: 16px; }
     .actions { opacity: 1; }

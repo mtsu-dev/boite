@@ -20,6 +20,16 @@ export function permissionTitle(permission: string): string {
   return (strings.plugins.permission as Record<string, { title: string } | undefined>)[permission]?.title ?? permission;
 }
 
+/**
+ * What the plugin does, in the app's language for one of the recommended
+ * plugins Boite ships (their manifests are written in English); any other
+ * plugin as its manifest says it.
+ */
+export function pluginDescription(plugin: PluginState): string {
+  const own = plugin.origin === 'recommended' ? (strings.plugins.recommendedDescriptions as Record<string, string | undefined>)[plugin.id] : undefined;
+  return own ?? plugin.description;
+}
+
 /** Anything with files on disk, and every plugin added from a URL whatever its state. */
 export function hasFiles(plugin: PluginState): boolean {
   return plugin.origin === 'url' || plugin.version !== null;

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { lockedBy } from '../lib/policy';
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { ConnectionGroup } from '../lib/connection-group.svelte';
-  import type { GroupCore, GroupDevice } from '@boite/contracts';
+  import { RpcErrorCode, type GroupCore, type GroupDevice } from '@boite/contracts';
+  import { errorText } from '../lib/errors';
+  import { RpcFailure } from '../lib/rpc-error';
   import { ChevronDown, Globe, LogOut, Plus, Smartphone, Trash2 } from '@lucide/svelte';
   import AddDevice from './AddDevice.svelte';
   import Menu from './Menu.svelte';
@@ -25,6 +27,8 @@
    */
   let { store, mobile = false, children, migration }: { store: Store; mobile?: boolean; children?: Snippet; migration?: ConnectionGroup } = $props();
   const uid = $props.id();
+  /** What the core takes for a group's name, said once the field is full. */
+  const NAME_MAX = 80;
   const sync = workspace.settingsSync;
 
   let name = $state('');
@@ -35,14 +39,27 @@
   let renameInput = $state<HTMLInputElement>();
   $effect(() => { if (editing && group?.id !== editingId) editing = false;
     else if (editing && renameInput) { renameInput.focus(); renameInput.select(); } });
-  async function rename() {
+  /** An empty name is refused where it was typed: Enter says so and keeps the field, leaving it keeps the old name. */
+  let nameRefused = $state(false);
+  async function rename(enter = false) {
     if (!editing || busy || !group || group.id !== editingId) return;
-    if (!name.trim()) { name = group.name; editing = false; return; }
+    if (!name.trim()) {
+      if (enter) { nameRefused = true; return; }
+      name = group.name; editing = false; nameRefused = false; return;
+    }
+    nameRefused = false;
     const target = store;
-    await run('rename', async () => {
-      if (name.trim() === target.group?.name || await target.renameGroup(name.trim())) editing = false;
-    });
+    const next = name.trim();
+    if (next === target.group?.name) { editing = false; return; }
+    // The field closes once the name is sent, as every other rename does: the header shows it while the group takes it,
+    // and a refusal (the store's error) puts the old name back.
+    pendingName = next;
+    editing = false;
+    await run('rename', () => target.renameGroup(next));
+    pendingName = null;
   }
+  /** A name sent and not answered yet: the header shows it rather than the old one. */
+  let pendingName = $state<string | null>(null);
   let group = $derived(store.group);
   const deviceDate = $derived(new Intl.DateTimeFormat(formatLocale(), { dateStyle: 'medium', timeStyle: 'short' }));
   const presence = $derived.by(() => {
@@ -132,12 +149,38 @@
     }
   }
   const joinLocked = $derived(lockedBy(store.policy, 'network.groups') !== null);
-  const join = () => { if (!joinLocked) void run('join', async () => { if (await store.joinGroup(invitation.trim())) invitation = ''; }); };
-  const add = () => run('add', () => store.addDevice());
+  /** A refused join, said under its field rather than in a toast. */
+  let joinError = $state('');
+  /**
+   * A link the core cannot read names its field and the format it expected; the owner reads where to copy one from,
+   * and the hidden field, which holds nothing usable, is emptied.
+   */
+  function joinRefused(error: unknown) {
+    const field = error instanceof RpcFailure ? (error.data as { field?: unknown } | undefined)?.field : undefined;
+    if (error instanceof RpcFailure && error.code === RpcErrorCode.InvalidParams && typeof field === 'string' && (field === 'invite' || field.startsWith('invite.'))) {
+      joinError = strings.group.joinInvalid;
+      invitation = '';
+    } else if (error instanceof RpcFailure && field === 'invite' && /^this invitation was made on this machine\b/.test(error.message)) {
+      // The core words it for its log; the owner reads that the link is this machine's own, in the page's language.
+      joinError = strings.group.joinOwn;
+    } else joinError = errorText(error, store.core?.hostname);
+  }
+  const join = () => {
+    if (joinLocked) return;
+    joinError = '';
+    void run('join', async () => { if (await store.joinGroup(invitation.trim(), joinRefused)) invitation = ''; });
+  };
+  /** The link shown stays: a second press would replace one already copied or scanned. A lapsed one has its own Renew. */
+  const add = () => {
+    if (store.deviceInvite) return;
+    return run('add', () => store.addDevice());
+  };
+  // A refused join belongs to that attempt: a new link, or closing the one shown, starts another.
+  $effect(() => { void store.deviceInvite; untrack(() => { joinError = ''; }); });
   /** A machine alone in its group, or in none, may join another one and bring its devices; one with company leaves first. */
   let alone = $derived(!group || group.cores.every((core) => core.coreId === group!.self));
 
-  /** What a device calls itself (`phone`, `browser`, an app's name), in this language. */
+  /** What a device calls itself (its system and browser, `phone` or `browser` before those, an app's name), in this language. */
   function deviceName(device: GroupDevice): string {
     const name = device.name.toLowerCase();
     if (name === 'phone' || name === 'pwa') return strings.group.phone;
@@ -145,13 +188,15 @@
     return device.name;
   }
   function deviceIcon(device: GroupDevice): typeof Smartphone {
-    return device.name.toLowerCase() === 'browser' ? Globe : Smartphone;
+    // A computer's browser by its system (`device.ts` `systemAndBrowser`); a phone, a tablet or an app keeps the phone.
+    return /^(browser|windows|macos|linux|chromeos)\b/i.test(device.name) ? Globe : Smartphone;
   }
   function addedOn(device: GroupDevice, addedAt: number | undefined): string | null {
     // The name this device gave that machine, else the one the machine gives itself.
+    const listed = device.by === undefined ? undefined : workspace.machines.find((machine) => GroupLinks.coreOf(machine) === device.by)?.label;
     const by = device.by === undefined ? undefined :
-      workspace.machines.find((machine) => GroupLinks.coreOf(machine) === device.by)?.label ??
-      group?.cores.find((core) => core.coreId === device.by)?.name;
+      // "This computer" is a title: inside the sentence it reads in lower case.
+      listed === strings.machines.local ? strings.group.thisComputer : listed ?? group?.cores.find((core) => core.coreId === device.by)?.name;
     if (addedAt === undefined) return by === undefined ? null : fill(strings.group.deviceAdded, { machine: by });
     const date = deviceDate.format(addedAt);
     return by === undefined ? fill(strings.group.deviceAddedDate, { date }) : fill(strings.group.deviceAddedOnDate, { date, machine: by });
@@ -201,11 +246,14 @@
       <h2>
         {#if editing}
           <form class="rename" onsubmit={(event) => { event.preventDefault(); void rename(); }}>
-            <input bind:this={renameInput} bind:value={name} data-testid="group-rename" aria-label={strings.group.name} maxlength="80" disabled={busy === 'rename'}
-              onblur={() => void rename()} onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); editing = false; } else if (event.key === 'Enter') { event.preventDefault(); void rename(); } }} />
+            <input bind:this={renameInput} bind:value={name} data-testid="group-rename" aria-label={strings.group.name} maxlength={NAME_MAX} dir="auto" disabled={busy === 'rename'}
+              aria-invalid={nameRefused} aria-describedby={nameRefused ? `${uid}-name-refused` : undefined} oninput={() => { nameRefused = false; }}
+              onblur={() => void rename()} onkeydown={(event) => { if (event.key === 'Escape') { event.preventDefault(); editing = false; nameRefused = false; } else if (event.key === 'Enter') { event.preventDefault(); void rename(true); } }} />
+            {#if nameRefused}<span class="name-refused" id="{uid}-name-refused" role="alert" data-testid="group-rename-empty">{strings.group.nameEmpty}</span>
+            {:else if name.length >= NAME_MAX}<span class="name-full" role="status" data-testid="group-rename-full">{fill(strings.machines.nameMax, { count: String(NAME_MAX) })}</span>{/if}
           </form>
         {:else if owner}
-          <button class="ghost group-name" data-testid="group-rename-start" title={strings.group.rename} onclick={() => { name = group!.name; editingId = group!.id; editing = true; }}>{group.name}</button>
+          <button class="ghost group-name" data-testid="group-rename-start" dir="auto" title={strings.group.rename} disabled={busy === 'rename'} onclick={() => { name = group!.name; editingId = group!.id; editing = true; }}>{pendingName ?? group.name}</button>
         {:else}{group.name}{/if}
         <InfoTip topic={strings.group.heading} text={strings.group.intro} />
       </h2>
@@ -338,11 +386,13 @@
     <form class="join" onsubmit={(event) => { event.preventDefault(); join(); }}>
       <span class="labelled"><label for="{uid}-join">{strings.group.joinLabel}</label><InfoTip topic={strings.group.join} text={strings.group.joinHint} /><PolicyLock {store} keys={['network.groups']} /></span>
       <div class="field">
-        <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked} />
+        <input id="{uid}-join" bind:value={invitation} data-testid="group-join-input" type="password" autocomplete="off" spellcheck="false" disabled={joinLocked}
+          aria-invalid={joinError !== ''} aria-describedby={joinError ? `${uid}-join-error` : undefined} oninput={() => { joinError = ''; }} />
         <button type="submit" data-testid="group-join" disabled={busy !== null || !invitation.trim() || joinLocked}>
           {busy === 'join' ? strings.group.joining : strings.group.join}
         </button>
       </div>
+      {#if joinError}<p class="join-error" id="{uid}-join-error" role="alert" data-testid="group-join-error">{joinError}</p>{/if}
     </form>
   {/if}
 {/snippet}
@@ -364,9 +414,10 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--color-border);
   }
@@ -377,11 +428,14 @@
     font-size: var(--text-base);
     margin: 0;
     min-width: 0;
+    /* Room for a word or two before Add a device goes under it, rather than a name one letter a line. */
+    flex: 1 1 10em;
     display: flex; align-items: center; gap: 6px;
     color: var(--color-foreground);
   }
   .add { flex: none; }
-  .group-name { font: inherit; font-weight: 600; color: inherit; height: auto; min-height: var(--control); padding: 0 6px; margin-left: -6px; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+  /* A long name, spaced or not, wraps inside its row, clear of the "i" and the button; it starts on its own side when it reads right to left. */
+  .group-name { font: inherit; font-weight: 600; color: inherit; height: auto; min-height: var(--control); padding: 0 6px; margin-left: -6px; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: start; }
   form.rename { margin: 0; flex: 1; min-width: 0; }
   .rename input { width: 100%; font-weight: 600; }
   .migration-errors { color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -506,6 +560,9 @@
     color: var(--color-foreground);
   }
   .join { margin-top: 16px; }
+  .join-error, .name-refused { margin: 6px 0 0; color: var(--color-danger); font-size: var(--text-sm); font-weight: normal; overflow-wrap: anywhere; }
+  .name-refused { display: block; }
+  .name-full { display: block; margin: 6px 0 0; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: normal; }
   footer {
     display: flex;
     flex-wrap: wrap;
@@ -553,7 +610,7 @@
   .mobile .field input { flex-basis: 100%; }
   .mobile button { min-height: var(--touch-target); }
   .mobile .field button { flex: 1; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .group { padding: 14px 16px; }
     .row { flex-wrap: wrap; }
     .identity { flex-basis: calc(100% - 48px); }

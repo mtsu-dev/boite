@@ -11,8 +11,9 @@ import { object, text, OpenCodeControls } from './opencode-controls.ts';
 import { messageOf } from '../../errors.ts';
 import { openCodeContent } from './opencode-content.ts';
 import { answerOpenCodeForm } from './opencode-forms.ts';
-import type { PermissionTicket } from '../types.ts';
+import type { PermissionTicket, TurnRefusal } from '../types.ts';
 import { EXIT_GRACE_MS } from '../exit.ts';
+import { isGatewayUsageLimitText, parseUsageLimitReset } from '../usage-limit.ts';
 
 type Pending = {
   resolve(response: PromptResponse): void;
@@ -27,8 +28,22 @@ type Pending = {
   runningChildren: Set<string>;
 };
 type Notify = (notification: SessionNotification) => void;
-type Terminal = { stopReason: 'end_turn' | 'cancelled'; error?: string };
+type Terminal = { stopReason: 'end_turn' | 'cancelled'; error?: string; refusal?: TurnRefusal };
 const EVENT_LIMIT = 16 * 1024 * 1024;
+
+/**
+ * A provider error that says the account's quota is spent: OpenCode Go's own
+ * sentence or a subscription gateway's. Its reset comes from the sentence, else
+ * from the provider's Retry-After, which OpenCode reads as `retryAfterMs`.
+ */
+function usageLimit(error: Record<string, unknown>): TurnRefusal | undefined {
+  const message = text(error['message']);
+  const status = typeof error['status'] === 'number' ? error['status'] : null;
+  if (!isGatewayUsageLimitText(message, status) && !/\busage\s+limit\s+(?:reached|exceeded)\b/i.test(message)) return undefined;
+  const after = error['retryAfterMs'];
+  const resetsAt = parseUsageLimitReset(message) ?? (typeof after === 'number' && Number.isFinite(after) && after > 0 ? Date.now() + after : null);
+  return { kind: 'usage-limit', resetsAt };
+}
 
 function sessionCost(session: Record<string, unknown>): number | null {
   const cost = session['cost'];
@@ -462,10 +477,31 @@ export class OpenCodeConnection {
         break;
       case 'session.execution.succeeded':
       case 'session.execution.interrupted':
-      case 'session.execution.failed':
+      case 'session.execution.failed': {
+        const error = object(data['error']);
+        const refusal = type.endsWith('failed') ? usageLimit(error) : undefined;
         this.#complete({ stopReason: type.endsWith('interrupted') ? 'cancelled' : 'end_turn',
-          ...(type.endsWith('failed') ? { error: text(object(data['error'])['message']) || 'OpenCode execution failed' } : {}) });
+          ...(type.endsWith('failed') ? { error: text(error['message']) || 'OpenCode execution failed' } : {}),
+          ...(refusal === undefined ? {} : { refusal }) });
         break;
+      }
+      case 'session.retry.scheduled': {
+        const error = object(data['error']);
+        const message = text(error['message']) || 'OpenCode retries the request';
+        const refusal = usageLimit(error);
+        if (refusal === undefined) {
+          turn.ctx.reportProgress?.('retrying', message);
+          break;
+        }
+        // OpenCode retries a spent quota ten times, up to 15 minutes apart, and
+        // again for each queued input, with nothing to show: the turn fails now
+        // and the core resumes it at the reset. The retry is of this execution,
+        // so no inbox entry waits for it, and its interruption is not a Stop.
+        turn.fail(message, undefined, refusal);
+        void this.#finish('end_turn');
+        void this.#interrupt().catch(() => undefined);
+        break;
+      }
       case 'permission.asked': {
         const path = `/api/session/${encodeURIComponent(sessionId)}/permission/${encodeURIComponent(id)}/reply`;
         if (turn.ctx.thread.permissionMode === 'yolo') {
@@ -516,7 +552,7 @@ export class OpenCodeConnection {
       this.#deferredTerminal = terminal;
       return;
     }
-    if (terminal.error) this.#current()?.fail(terminal.error);
+    if (terminal.error) this.#current()?.fail(terminal.error, undefined, terminal.refusal);
     // A child that outlives a prompt which succeeded runs in the background; a failed or stopped prompt promotes none.
     else if (terminal.stopReason === 'end_turn' && this.#pending && !this.#current()?.isStopped) {
       for (const id of this.#pending.runningChildren) this.#backgroundChildren.add(id);

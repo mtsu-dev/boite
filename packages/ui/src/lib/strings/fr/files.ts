@@ -6,16 +6,20 @@ export const fr: Translation = {
     tree: 'Fichiers du répertoire de travail',
     noRoot: 'Aucun répertoire de travail',
     filter: 'Filtrer',
-    filterHint: 'Restreindre les lignes déjà chargées',
+    filterHint: 'Restreindre les lignes des dossiers ouverts : un dossier fermé n’est pas parcouru',
     reading: 'Lecture de ce dossier',
-    empty: 'Ce dossier est vide',
-    noMatch: 'Aucune ligne chargée ne correspond',
+    empty: 'Le dossier de cette conversation est vide',
+    noMatch: 'Aucune ligne des dossiers ouverts ne correspond. Ouvrez un dossier pour le parcourir aussi.',
     failed: 'Ce dossier est illisible. {reason}',
     capped: 'Seules les {count} premières entrées de ce dossier sont listées.',
     readFailed: 'Ce fichier est illisible. {reason}',
     notFound: 'Fichier introuvable',
     notFoundDetail: 'Boite a cherché {path} dans {folder}.',
+    notRegular: 'Ce fichier ne peut pas être ouvert',
+    notRegularDetail: "{path} n’est pas un fichier ordinaire : un socket, un tube ou un périphérique n’a pas de texte à montrer.",
     writeFailed: "Ce fichier n'a pas pu être enregistré. {reason}",
+    writeDenied: "Votre compte n'a pas le droit de le modifier.",
+    readDenied: "Votre compte n'a pas le droit de le lire.",
     readingFile: 'Lecture de ce fichier',
     noFile: 'Cet onglet ne porte aucun chemin',
     truncated: "Ce fichier a été coupé à sa limite de taille : ce qui suit n'est pas le fichier entier et ne peut pas être enregistré.",
@@ -34,6 +38,7 @@ export const fr: Translation = {
     natural: '{width} x {height}',
     picture: "L'image de ce fichier",
     download: 'Télécharger ce fichier',
-    binary: 'Rien ici ne se lit comme du texte.'
+    binary: 'Rien ici ne se lit comme du texte.',
+    archive: 'Un fichier compressé : téléchargez-le pour le décompresser.'
   }
 };

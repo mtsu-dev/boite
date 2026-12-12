@@ -1,33 +1,50 @@
 # First steps
 
 The first time Boite opens, a short tour sets it up with you. This page walks
-through the tour, the language and appearance settings, connecting an AI,
+through the tour, the language and appearance settings, connecting an agent,
 opening a project and sending your first message.
 
 ## The tour
 
-On a computer the tour has seven screens. Each choice applies at once and
+On a computer the tour has six screens, in a card at the right edge of the
+window. It does not cover the app: the message box stays in view beside it, and
+you can type and send while the tour is open. Each choice applies at once and
 stays editable in Settings afterwards.
 
 | Screen | What it shows | What you choose |
 | --- | --- | --- |
-| Welcome | One conversation per task, agents working in the background | Language and theme |
+| Welcome | One conversation per task, agents working in the background; on a computer, Ctrl+K and where the shortcuts are | Language and theme |
 | First, which one are you? | Two plain answers | A preset of settings (below) |
-| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download |
+| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download (not in the Linux app, which has no microphone access) |
 | Usage | A subscription limit and when it resets | Nothing |
 | Reach | Following a conversation from your phone | Nothing |
 | Quiet | Agents that do not take over the screen or speakers | Notifications, close to tray, focus guard, mute |
-| Privacy | Anonymous usage counters | Basic counters, more data, or off |
 
-- The privacy screen has no Next button: picking one of its rows closes the
-  tour. [Privacy](privacy.md) explains each choice.
-- Escape or the cross leaves the tour. Leaving early counts as seen, and
-  nothing you already chose is lost.
-- A paired device sees six screens, without the privacy one. A phone sees two:
-  Welcome and Reach.
+- One click on the cross closes the tour; Escape does too while the tour has
+  the keyboard. Leaving early counts as seen, and nothing you already chose is
+  lost.
+- A paired device sees the same six screens. A phone sees two, Welcome and
+  Reach, turned sideways too; upright, they sit in a card at the top of the
+  screen with the message box free below.
 - The tour opens once per device. To see it again, use Settings, General,
   Getting started, Replay the tour, or Show the tour again in the command
-  palette.
+  palette. Asked for this way, the tour takes the keyboard on Next, so Return
+  moves on.
+- A double click on Next or Back moves one screen, never two.
+- Keep Boite running when the window closes hides the window to the Boite
+  icon in the notification area. On a Linux desktop with no notification
+  area, closing the window quits Boite instead, since no icon could bring the
+  window back.
+
+### Usage analytics
+
+The tour does not ask about analytics. Later, once an agent has answered your
+first message and the conversation has been quiet for a few seconds, a card in
+the corner asks "Help improve Boite?" with three answers: Counters only,
+Counters and models, or No analytics. Its cross puts the question away on this
+device and sends nothing; the choice stays in Settings, General, Privacy and
+analytics. Only the owner's devices are asked, never a paired one.
+[Privacy](privacy.md) explains each choice.
 
 ### The preset question
 
@@ -52,33 +69,41 @@ button for Hide this button.
 1. Open Settings, Appearance.
 2. At the top, pick the language: System, English or Français. System follows
    your operating system, and any other language falls back to English.
-3. Pick the theme: System, Dark or Light. The same page has the Text font,
+3. Under it, pick the time format: System, 12-hour or 24-hour. System follows
+   your machine's region.
+4. Pick the theme: System, Dark or Light. The same page has the Text font,
    the Code font, the Interface size and the Chat width.
 
-The language is saved on this device only, and changes everywhere at once,
-with no reload. Dates and numbers follow the language, in your machine's
-region. App update errors stay in English.
+Each row of choices is a single Tab stop. Use the arrow keys to move to
+the next choice and pick it.
+
+The language and the time format are saved on this device only, and changes everywhere at once,
+with no reload. Other windows of the same browser follow the language at
+once; the desktop app and a browser each keep their own. Dates and numbers follow the language, in your machine's
+region. App update errors that Boite knows are shown in your language.
+Any other reason the desktop app gives stays in English.
 
 Boite supplies missing archive and computer symbols automatically, including
 in messages you already sent.
 
 ### The whip
 
-The Whip button sits with the buttons at the foot of the sidebar, or on
-a phone in the top bar of Activity, Contacts and Mochis. Press it and an animated whip follows your pointer or
+The Whip button sits with the buttons at the foot of the sidebar; a phone
+does not show it. Press it and an animated whip follows your pointer or
 finger: flick to crack it, click or tap to drop it. With reduced motion
 turned on in your system settings, the button is greyed and does nothing.
 
 To hide the button, turn off Whip in Settings, Appearance. The switch belongs
 to this device.
 
-## Connect an AI
+## Connect an agent
 
-Boite runs an agent you already pay for. An agent already signed in on this
-computer is picked up on its own.
+An agent is the AI program that works in your conversations, such as Claude
+Code or Codex. Boite runs one you already pay for. An agent already signed in
+on this computer is picked up on its own.
 
 1. With nothing connected, the model chip under the message box reads Connect
-   an AI. Press it.
+   an agent. Press it.
 2. Pick your agent. Claude and Codex come first; the rest are under Other
    agents.
 3. When Boite can download the agent, press Install followed by its name. It
@@ -90,7 +115,11 @@ computer is picked up on its own.
    type `/login` and choose your sign-in method.
 5. Press Use followed by the agent's name. The text you were typing stays.
 
-A device not connected as the owner shows No AI connected instead: connect
+OpenCode skips the sign-in: once installed it reads ready on its free models,
+and a new conversation opens on it. Sign in for more models lets you add your
+own plan or key later.
+
+A device not connected as the owner shows No agent connected instead: connect
 the agent from the computer that runs Boite. [Supported agents](supported-agents.md) lists every
 agent and [accounts](accounts.md) covers several accounts.
 
@@ -103,6 +132,8 @@ A project is the folder an agent works in.
 - Under the message box, Work in a folder of mine opens the same folder
   dialog.
 - On a phone, add a project from the project picker.
+- In the folder dialog, type a path and the list below follows it once you
+  pause; Return goes there and says why if it cannot.
 
 ## Send your first message
 

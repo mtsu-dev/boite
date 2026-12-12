@@ -191,14 +191,14 @@ export async function fetchManifest(
         },
       });
     } catch (error) {
-      throw refused(`git did not start (${messageOf(error)}): adding a plugin from a URL needs git on PATH`, { args });
+      throw refused(`git did not start (${messageOf(error)}): adding a plugin from a URL needs git on PATH`, { args, reason: 'gitMissing' });
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let late = false;
     const expired = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         late = true;
-        reject(refused(`git ${args.find((arg) => !arg.startsWith('-') && arg !== dir) ?? ''} did not finish within ${FETCH_TIMEOUT_MS / 1000} seconds`, { url }));
+        reject(refused(`git ${args.find((arg) => !arg.startsWith('-') && arg !== dir) ?? ''} did not finish within ${FETCH_TIMEOUT_MS / 1000} seconds`, { url, reason: 'timeout' }));
       }, FETCH_TIMEOUT_MS);
     });
     try {
@@ -227,7 +227,7 @@ export async function fetchManifest(
     }
     const fetched = await git(['--git-dir', dir, 'fetch', '--depth', '1', '--no-tags', '--quiet', url, ref]);
     if (fetched.code !== 0) {
-      throw refused(`git could not fetch ${ref} from ${url}: ${firstLine(fetched.stderr) || `exit ${fetched.code}`}`, { url, ref });
+      throw refused(`git could not fetch ${ref} from ${url}: ${firstLine(fetched.stderr) || `exit ${fetched.code}`}`, { url, ref, reason: 'unreachable' });
     }
     const parsed = await git(['--git-dir', dir, 'rev-parse', '--verify', '--quiet', 'FETCH_HEAD^{commit}']);
     const commit = parsed.stdout.trim();

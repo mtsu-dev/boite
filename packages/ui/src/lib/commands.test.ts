@@ -5,6 +5,8 @@ import { followDesktopOf, heardBuild, setExperiment, writeExperiments } from './
 import type { Store } from './store.svelte';
 import { THEME_STORAGE_KEY } from './theme';
 import { work } from './work-prefs.svelte';
+import { setLocaleSetting, strings } from './i18n.svelte';
+import { paletteSections } from './palette';
 
 /**
  * The one list and the one dispatcher the palette and the composer's slash menu
@@ -42,6 +44,7 @@ test('the list carries every app command, the thread ones only while one is open
     'sidebar',
     'settings',
     'appearance',
+    'keyboard',
     'task-manager',
     'archived',
     'reopen-thread',
@@ -71,9 +74,16 @@ test('the list carries every app command, the thread ones only while one is open
     'tasks',
     'trace',
     'terminal',
+    'send-and-draft',
+    'stash',
+    'composer-model',
+    'composer-effort',
+    'composer-mode',
+    'composer-attach',
     'sidebar',
     'settings',
     'appearance',
+    'keyboard',
     'task-manager',
     'archived',
     'reopen-thread',
@@ -90,6 +100,68 @@ test('the list carries every app command, the thread ones only while one is open
   expect(appCommands(store, false).some(isAgentCommand)).toBe(false);
 });
 
+test('a phone showing its list is offered no command for the thread it left open behind it, nor a sidebar to fold', async ({ store }) => {
+  await store.open('t-descriptors');
+  const phone = appCommands(store, true).map(item => item.id);
+  expect(phone).toContain('rename');
+  expect(phone).not.toContain('sidebar');
+  expect(phone).not.toContain('keyboard');
+  const list = appCommands(store, true, true).map(item => item.id);
+  for (const id of ['pin', 'rename', 'find', 'copy-answer', 'stash', 'send-and-draft', 'composer-model', 'archive']) expect(list).not.toContain(id);
+  expect(list).toContain('new-thread');
+  expect(list).toContain('settings');
+});
+
+test('the palette opens the Keyboard page, and lists the message box chips while the chat draws it', async ({ store }) => {
+  await store.open('t-descriptors');
+  runCommand(store, 'keyboard', false);
+  expect(store.page).toBe('settings');
+  expect(ids(store)).not.toContain('composer-model');
+  expect(ids(store)).toContain('stash');
+  store.showChat();
+  expect(appCommands(store, false).find(row => row.id === 'composer-attach')?.keywords).toBe(strings.palette.keywords.composerAttach);
+});
+
+test('the composer chords are palette rows that ask the open composer, once per pick', async ({ store }) => {
+  await store.open('t-descriptors');
+  const rows = appCommands(store, false);
+  expect(rows.find(row => row.id === 'stash')).toMatchObject({ label: 'Stash the composer text, or take it back', hint: 'Ctrl+Shift+S' });
+  expect(rows.find(row => row.id === 'send-and-draft')).toMatchObject({ label: 'Send the message', hint: 'Ctrl+Enter' });
+  const before = store.composerRequest.serial;
+  runCommand(store, 'stash', false);
+  expect(store.composerRequest).toEqual({ command: 'stash', serial: before + 1 });
+  runCommand(store, 'send-and-draft', false);
+  expect(store.composerRequest).toEqual({ command: 'send-and-draft', serial: before + 2 });
+});
+
+test('a French query finds commands by their French words, accents or not', async ({ store }) => {
+  await setLocaleSetting('fr');
+  try {
+    await store.open('t-descriptors');
+    const found = (query: string) => paletteSections(query, appCommands(store, false)).flatMap(section => section.items.map(item => item.id));
+    expect(found('parametres')).toContain('settings');
+    expect(found('paramètres')).toContain('settings');
+    expect(found('epingler')).toContain('pin');
+    expect(found('presse-papiers')).toContain('copy-answer');
+    // The tour has one French name, the one its panel and Settings show.
+    expect(found('prise en main')).toContain('tour');
+    expect(appCommands(store, false).find(item => item.id === 'tour')?.label).toBe(strings.settings.tourReplay);
+    expect(strings.settings.tourReplay.toLowerCase()).toContain(strings.onboarding.label.toLowerCase());
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
+test('Ctrl+J with no conversation open says one is needed', async ({ store }) => {
+  expect(store.openThread).toBeNull();
+  runCommand(store, 'terminal', false);
+  expect(store.error).toBe(strings.terminal.needsThread);
+  store.error = null;
+  await store.open('t-descriptors');
+  runCommand(store, 'terminal', false);
+  expect(store.error).toBeNull();
+});
+
 test('runCommand dispatches: the theme is stored and stamped, settings opens on its tab', ({ store }) => {
   runCommand(store, 'theme-dark', false);
   expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
@@ -102,6 +174,9 @@ test('runCommand dispatches: the theme is stored and stamped, settings opens on 
 
   runCommand(store, 'providers', false);
   expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('accounts');
+  // The Settings shortcut pressed on an open page keeps that page.
+  runCommand(store, 'settings', false);
   expect(store.settingsTab).toBe('accounts');
 
   // Every entry opens the same machine and folder picker.

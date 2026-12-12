@@ -1,9 +1,9 @@
 import { experimentStartRefusal, threadActive } from '@boite/contracts';
-import type { ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
+import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
-import { activityResult, parseVerdict, reviewPrompt } from './activity-prompt.ts';
+import { activityResult, loopCommand, parseVerdict, reviewPrompt } from './activity-prompt.ts';
 import { checkAttachmentArray, checkAttachments } from './threads/inputs.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
 import type { ChildRoute } from './delegation/routes.ts';
@@ -23,6 +23,8 @@ const GOAL_REVIEW_ROUNDS = 5;
 const newReview = (): GoalReview => ({ phase: 'working', maxRounds: GOAL_REVIEW_ROUNDS, reviewerThreadId: null, claimTurnId: null, delivered: 0, verdicts: [] });
 /** Completion claims one open checklist item may send back before the review decides alone. */
 const CHECKLIST_BOUNCES = 2;
+/** Goal turns in a row that end without a completion or blocker claim before the goal pauses itself. */
+export const GOAL_TURNS_WITHOUT_CLAIM = 20;
 /**
  * How often a goal held by work its agent started looks again. The turn that
  * brings that work's result back reschedules it at once; this only covers
@@ -39,6 +41,8 @@ type ComposerFollowUp = { turnId: string; requestId: string; kind: 'goal' | 'loo
 export class ActivityStore {
   readonly #states = new Map<string, ThreadActivity>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The loop iterations the last undo cut, kept while their messages can still come back. */
+  readonly #cutIterations = new Map<string, { loop: NonNullable<ThreadActivity['loop']>; runs: ActivityIteration[]; iterations: number; status: 'active' | 'paused' | 'complete' }>();
   readonly #ownTurns = new Map<string, { kind: 'goal' | 'loop'; generation: number; iteration: number }>();
   readonly #generations = new Map<string, number>();
   readonly #goalListeners = new Set<(event: GoalOutcome) => void>();
@@ -48,6 +52,8 @@ export class ActivityStore {
   readonly #reviewing = new Map<string, ReviewRun>();
   /** Goals whose last completion claim the checklist sent back: their next turn says so. */
   readonly #bounced = new Set<string>();
+  /** Goal turns since the last claim, start or resume: at `GOAL_TURNS_WITHOUT_CLAIM` the goal pauses. */
+  readonly #unclaimed = new Map<string, number>();
   /** Keeps each `/goal2`'s checklist ([goal-tracker](./goal-tracker.ts)). */
   readonly tracker: GoalTracker;
   /** Reads an agent's models before a reviewer starts on one; set by `modules.ts`. */
@@ -78,7 +84,7 @@ export class ActivityStore {
       // An automatic goal's first turn still in line runs as the goal's after the restart: with its rules, its claim or blocker counting.
       const first = firstInLine(core, thread.id, saved);
       if (first) this.#ownTurns.set(first, { kind: 'goal', generation: 0, iteration: 1 });
-      let changed = !first && pauseActivity(saved, 'Core restarted. Resume to continue.');
+      let changed = !first && pauseActivity(saved, RESTARTED);
       const review = saved.goal?.review;
       for (const verdict of review?.verdicts ?? []) this.#reviewers.add(verdict.threadId);
       // The interrupted review is not adopted: resuming starts a fresh one.
@@ -111,6 +117,7 @@ export class ActivityStore {
         const thread = payload as { id: string; archived: boolean };
         if (thread.archived) this.pauseAll(thread.id);
       }
+      if (name === 'message.truncated' || name === 'message.restored') this.#followRewind((payload as { threadId: string }).threadId);
       if (name === 'thread.removed' && !(payload as { undoable?: boolean }).undoable) {
         const { threadId } = payload as { threadId: string };
         const review = this.#reviewing.get(threadId);
@@ -150,6 +157,8 @@ export class ActivityStore {
   /** Pause after a failed or stopped turn, and tell observers when that stopped an active goal. */
   #stop(threadId: string, error: string): void {
     const active = this.#states.get(threadId)?.goal?.status === 'active';
+    // A stop the shutdown caused is read once the core is back: it says so, not that the core is stopping.
+    if (this.#closed || this.#core.stopping) error = RESTARTED;
     this.pauseAll(threadId, error);
     if (active) this.#goalEnded({ threadId, outcome: 'stopped', text: error });
   }
@@ -238,6 +247,7 @@ export class ActivityStore {
       if (params.goal?.review && thread.parentThreadId) throw refused('a reviewed goal starts reviewer conversations; start it in a top-level thread');
       this.#stopReview(params.threadId);
       this.#bounced.delete(params.threadId);
+      this.#unclaimed.delete(params.threadId);
       // A goal that replaces an automatic one leaves its card in To do, linked to nothing.
       if (state.goal?.auto) unlinkGoalCards(this.#core, params.threadId);
       state.goal = params.goal === null ? null : { objective: auto ? params.goal.objective : params.goal.objective.trim(), status: 'active', iterations: 0, error: null, ...(params.goal.review ? { review: newReview(), checklist: newChecklist() } : {}), ...(auto ? { auto: true as const } : {}) };
@@ -290,6 +300,7 @@ export class ActivityStore {
     if (params.action === 'pause' && item.status === 'complete') throw refused(`this ${params.kind} is complete; there is nothing to pause`);
     // Paused, removed or finished by hand, a goal stops paying for its review.
     if (params.kind === 'goal' && params.action !== 'resume') this.#stopReview(params.threadId);
+    if (params.kind === 'goal') this.#unclaimed.delete(params.threadId);
     // A removed automatic goal leaves its card in To do, linked to nothing.
     if (params.action === 'remove' && params.kind === 'goal' && state.goal?.auto) unlinkGoalCards(this.#core, params.threadId);
     if (params.action === 'remove') state[params.kind] = null;
@@ -300,7 +311,15 @@ export class ActivityStore {
     else { item.status = params.action === 'resume' ? 'active' : 'paused'; item.error = null; if (params.kind === 'goal' && state.goal) { state.goal.dismissed = false; delete state.goal.blocked; } }
     if (params.action === 'remove' || params.action === 'complete') {
       const key = `${params.threadId}:${params.kind}`;
-      this.#generations.set(key, (this.#generations.get(key) ?? 0) + 1);
+      // Removed, a goal or loop also stops the turn it started that still runs or waits: no iteration lands after it.
+      const generation = this.#generations.get(key) ?? 0;
+      const target = this.#core.scheduler.stopTarget(params.threadId);
+      const own = target === undefined ? undefined : this.#ownTurns.get(target);
+      if (params.action === 'remove' && own?.kind === params.kind && own.generation === generation) {
+        this.#core.threads.handoff.recordUserStop(target!);
+        this.#core.scheduler.stop(params.threadId);
+      }
+      this.#generations.set(key, generation + 1);
       const pending = this.#pendingAttachments(params.threadId);
       delete pending[params.kind];
       this.#saveAttachments(params.threadId, pending);
@@ -412,6 +431,16 @@ export class ActivityStore {
       else if (signal === 'complete' && reviewed) { Object.assign(reviewed, { phase: 'reviewing', claimTurnId: turn.id }); this.#save(turn.threadId); }
       else if (signal === 'complete') { state.goal.status = 'complete'; this.#save(turn.threadId); }
       if (signal && !(signal === 'complete' && reviewed) && this.#goalListeners.size) this.#goalEnded({ threadId: turn.threadId, outcome: signal, text: this.#answer(turn) });
+      // An agent that never claims would otherwise take turn after turn without end.
+      const unclaimed = signal ? 0 : (this.#unclaimed.get(turn.threadId) ?? 0) + 1;
+      this.#unclaimed.set(turn.threadId, unclaimed);
+      if (unclaimed >= GOAL_TURNS_WITHOUT_CLAIM) {
+        const error = `Paused after ${GOAL_TURNS_WITHOUT_CLAIM} turns without a completion claim. Resume to continue.`;
+        Object.assign(state.goal, { status: 'paused', error });
+        this.#unclaimed.delete(turn.threadId);
+        this.#save(turn.threadId);
+        this.#goalEnded({ threadId: turn.threadId, outcome: 'stopped', text: error });
+      }
     }
     // Let the scheduler release its running slot and clients submit queued user input first.
     this.#schedule(turn.threadId, 250);
@@ -464,7 +493,7 @@ export class ActivityStore {
     // Only the first turn after a review carries its findings; later ones have them in the history.
     const feedback = review && last && last.verdict !== 'pass' && review.delivered < review.verdicts.length ? { round: last.round, feedback: last.summary } : undefined;
     const list = kind === 'goal' ? state.goal!.checklist : undefined;
-    const prompt = `/${review ? 'goal2' : kind} ${kind === 'goal' ? state.goal!.objective : state.loop!.prompt}`;
+    const prompt = kind === 'goal' ? `/${review ? 'goal-reviewed' : kind} ${state.goal!.objective}` : loopCommand(state.loop!);
     const iteration = state[kind]!.iterations + 1;
     try {
       const pending = this.#pendingAttachments(threadId);
@@ -647,6 +676,32 @@ export class ActivityStore {
     }
   }
 
+  /**
+   * An undo that cuts a loop's last iterations takes them off the loop's count, so the bar and the
+   * conversation agree; a finished loop it reopens waits paused. Putting the messages back brings them back.
+   */
+  #followRewind(threadId: string): void {
+    const loop = this.#states.get(threadId)?.loop;
+    if (!loop) return;
+    const present = (turnId: string) => { for (const _ of this.#core.journal.walkTurnMessages(threadId, turnId, { blobs: false })) return true; return false; };
+    const held = this.#cutIterations.get(threadId);
+    if (held?.loop === loop && held.runs.every(run => present(run.turnId))) {
+      this.#cutIterations.delete(threadId);
+      loop.history = [...(loop.history ?? []), ...held.runs].sort((a, b) => a.iteration - b.iteration).slice(-50);
+      loop.iterations = Math.max(loop.iterations, held.iterations);
+      if (held.status === 'complete' && loop.status === 'paused') { loop.status = 'complete'; loop.nextRunAt = null; }
+      this.#save(threadId);
+      return;
+    }
+    const cut = (loop.history ?? []).filter(run => run.status !== 'running' && !present(run.turnId));
+    if (!cut.length) return;
+    this.#cutIterations.set(threadId, { loop, runs: cut, iterations: loop.iterations, status: loop.status });
+    loop.history = loop.history!.filter(run => !cut.includes(run));
+    loop.iterations = Math.min(loop.iterations, Math.min(...cut.map(run => run.iteration)) - 1);
+    if (loop.status === 'complete') { loop.status = 'paused'; loop.nextRunAt = null; }
+    this.#save(threadId);
+  }
+
   #save(threadId: string): void {
     const activity = this.get(threadId);
     // The settings row alone restores the state. An event row per save held the
@@ -690,6 +745,9 @@ function firstInLine(core: Core, threadId: string, state: ThreadActivity): strin
   if (!started?.first || !started.turnId || !goal?.auto || goal.status !== 'active' || goal.iterations !== 1 || state.loop?.status === 'active') return null;
   return core.journal.getTurn(started.turnId)?.status === 'queued' ? started.turnId : null;
 }
+
+/** Why a goal or loop the last core ran is paused. */
+const RESTARTED = 'Core restarted. Resume to continue.';
 
 function pauseActivity(state: ThreadActivity, error: string | null): boolean {
   let changed = false;

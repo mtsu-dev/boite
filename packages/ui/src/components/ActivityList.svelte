@@ -70,7 +70,7 @@
     <!-- The section names the mark its rows wear: the amber dot beside "Needs you", learned together. -->
     <!-- The first line carries Mark all as read on its right, whichever line it is. -->
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
-      {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
+      {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
       <MarkAllRead {rows} />
     </div>{/if}

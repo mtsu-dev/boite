@@ -120,6 +120,42 @@ test('a composer the side panel narrows keeps its send button on the row of the 
   expect(wide.label).not.toBe('none');
 }, 30_000);
 
+test('a narrow desktop composer drops the effort and mode words only when the row cannot hold them', async () => {
+  await size(1024, 700);
+  await onStore(`store.sidebarCollapsed = true; store.panel.closeAll(); store.panel.open('files');`);
+  const read = `(() => {
+    const chips = document.querySelector('${id('composer')} .chips');
+    const label = (testid) => getComputedStyle(document.querySelector(\`[data-testid="\${testid}"] .ui-label\`)).display;
+    const cut = () => chips.scrollWidth > chips.clientWidth || [...chips.querySelectorAll('.picker > .trigger > .label')].some(node => { const range = document.createRange(); range.selectNodeContents(node); return node.scrollWidth > node.clientWidth || range.getBoundingClientRect().width > node.getBoundingClientRect().width + 0.01; });
+    const tight = chips.classList.contains('tight');
+    // The words measured shown, in the same frame, the way the row reads them.
+    chips.classList.remove('tight');
+    const overflows = cut();
+    chips.classList.toggle('tight', tight);
+    return { width: Math.round(document.querySelector('${id('composer')}').getBoundingClientRect().width), effort: label('composer-effort'), mode: label('composer-mode'), overflows };
+  })()`;
+  const settle = async () => { await page.settleAnimations(); await new Promise(resolve => setTimeout(resolve, 100)); };
+  const seen: { width: number; effort: string; mode: string; overflows: boolean }[] = [];
+  for (const panel of [360, 440, 480, 520]) {
+    await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = ${panel};`);
+    await settle();
+    seen.push(await page.evaluate<(typeof seen)[number]>(read));
+  }
+  // Words shown only where they fit, hidden only where they would not.
+  for (const row of seen) expect({ ...row, shown: row.effort !== 'none' && row.mode !== 'none' }).toEqual({ ...row, shown: !row.overflows });
+  // The row under 520 px gains room (here the context ring leaves it): the words come back, where before any composer under 520 px lost them.
+  await onStore(`(await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 440;`);
+  await settle();
+  await page.evaluate(`(() => { const ring = document.querySelector('${id('composer')} .context-control'); window.__ring = [ring, ring.parentNode, ring.nextSibling]; ring.remove(); })()`);
+  await settle();
+  const roomy = await page.evaluate<{ width: number; effort: string; mode: string; overflows: boolean }>(read);
+  await capture('polish-composer-words.png');
+  await page.evaluate(`(() => { const [ring, parent, next] = window.__ring; parent.insertBefore(ring, next); })()`);
+  expect(roomy.width).toBeLessThan(520);
+  expect(roomy).toEqual({ ...roomy, effort: 'block', mode: 'block', overflows: false });
+  await onStore(`store.sidebarCollapsed = false; store.panel.closeAll(); store.panel.hide(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 360;`);
+}, 30_000);
+
 test('a panel tab centres its icon in the tab, and the strip fades the end that hides a tab', async () => {
   await size(1180, 800);
   // A tab is its glyph alone, so a strip overflows with more of them: four files join the five places.
@@ -219,10 +255,10 @@ test('a turn footer that wraps leaves no dot at either end of a line', async () 
   await size(1440, 900);
 }, 30_000);
 
-test('the subagents count in a Windows window\'s panel strip stays on one line, clear of the caption buttons, with Stop all in reach', async () => {
+test('the subagents count in a Windows window\'s panel strip stays on one line, clear of the caption buttons, with Stop subagents in reach', async () => {
   // Issue 1318: in French on a Windows window with several panels open,
   // "1 au travail, 61 terminés" wrapped one word per line and rose over Minimize;
-  // with eight tabs the head then fell to 8 px and hid Stop all.
+  // with eight tabs the head then fell to 8 px and hid Stop subagents.
   const windows = await BrowserPage.launch({ url: base, windowSize: { width: 1280, height: 800 }, locale: 'fr' });
   try {
     await windows.send('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0', platform: 'Win32' });
@@ -246,7 +282,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     })`);
     await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('delegation-head')}')`);
     // One subagent at work and 61 finished, under the open conversation: placeholder titles only.
-    // Stop all is counted, not sent: the fake core holds none of these subagents.
+    // Stop subagents is counted, not sent: the fake core holds none of these subagents.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       const parent = store.openThread, now = Date.now();
       const agents = Array.from({ length: 62 }, (_, i) => ({
@@ -333,8 +369,8 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       expect(layout.unreachable, `${name}: controls out of reach`).toEqual([]);
       expect(layout.blocked, `${name}: caption buttons covered`).toEqual([]);
       expect(layout.clear, `${name}: the count rises over the caption buttons`).toBe(true);
-      expect(await windows.evaluate<string | null>(`document.querySelector('${id('delegation-stop-all')}').getAttribute('aria-label')`)).toBe('Tout arrêter');
-      // Stop all, the settings and the panel's maximize answer a real click.
+      expect(await windows.evaluate<string | null>(`document.querySelector('${id('delegation-stop-all')}').getAttribute('aria-label')`)).toBe('Arrêter les sous-agents');
+      // Stop subagents, the settings and the panel's maximize answer a real click.
       const before = await windows.evaluate<number>('window.__stops');
       await press(id('delegation-stop-all'));
       await windows.waitFor(`window.__stops === ${before + 1}`);
@@ -412,7 +448,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await shot('trips-420');
     const trips = await windows.evaluate<string[]>('window.__resizeErrors');
 
-    // At 300 px, Stop all keeps the focus through a pause and a new count.
+    // At 300 px, Stop subagents keeps the focus through a pause and a new count.
     await set(300, false);
     await settle();
     await windows.evaluate(`document.querySelector('${id('delegation-stop-all')}').focus()`);
@@ -450,7 +486,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     await shot('scrolled-420');
     const scrolled = await reach();
     if (JSON.stringify(scrolled) === JSON.stringify({ scrolled: true, stop: true, settings: true, close: true })) {
-      // A click on the settings opens them where the list was, and Shift+Tab then Enter from there is Stop all.
+      // A click on the settings opens them where the list was, and Shift+Tab then Enter from there is Stop subagents.
       await press(id('delegation-settings-toggle'));
       await windows.waitFor(`document.querySelector('${id('delegation-settings-toggle')}').getAttribute('aria-pressed') === 'true' && document.querySelector('${id('delegation-settings')}')`);
       await settle();
@@ -470,7 +506,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     const deskRow = await rowFocus();
     await shot('row-focus-420');
 
-    // A window narrowed from desktop (eight tabs, 420 px, paused) to a 360 px phone: Stop all keeps its words.
+    // A window narrowed from desktop (eight tabs, 420 px, paused) to a 360 px phone: Stop subagents keeps its words.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       for (const kind of ['files', 'changes', 'trace', 'tasks', 'messages', 'browser', 'browser']) store.panel.open(kind);
       store.panel.open('agents');
@@ -489,7 +525,7 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     }))()`);
     await set(420, false);
 
-    // A phone keeps its toolbar under the strip: the count wraps as before and Stop all keeps its words.
+    // A phone keeps its toolbar under the strip: the count wraps as before and Stop subagents keeps its words.
     await windows.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await windows.waitFor(`document.querySelector('.panel-toolbar ${id('delegation-head')}') && !document.querySelector('${id('delegation-state')}')`);
     await windows.settleAnimations();
@@ -499,8 +535,8 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       label: getComputedStyle(document.querySelector('${id('delegation-stop-all')} .ui-label')).display,
       text: document.querySelector('${id('delegation-stop-all')}').innerText.trim()
     }))()`);
-    expect(phone).toEqual({ wrap: 'normal', label: 'block', text: 'Tout arrêter' });
-    // On the phone too, 600 px down the list, Stop all and the settings answer a real tap.
+    expect(phone).toEqual({ wrap: 'normal', label: 'block', text: 'Arrêter les sous-agents' });
+    // On the phone too, 600 px down the list, Stop subagents and the settings answer a real tap.
     await scrollList(600);
     await shot('scrolled-phone');
     const { close: _close, ...phoneReach } = await reach();
@@ -516,8 +552,42 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
     const phoneRow = await rowFocus();
     await shot('row-focus-phone');
     // Each regression, red or green, in one report.
-    expect({ trips, focus, closed, phoneStop, scrolled, deskRow, phoneRow }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Tout arrêter' }, scrolled: { scrolled: true, stop: true, settings: true, close: true }, deskRow: { row: true, focusHit: true, inView: true }, phoneRow: { row: true, focusHit: true, inView: true } });
+    expect({ trips, focus, closed, phoneStop, scrolled, deskRow, phoneRow }).toEqual({ trips: [], focus: 'delegation-stop-all', closed: opened, phoneStop: { label: 'block', text: 'Arrêter les sous-agents' }, scrolled: { scrolled: true, stop: true, settings: true, close: true }, deskRow: { row: true, focusHit: true, inView: true }, phoneRow: { row: true, focusHit: true, inView: true } });
   } finally {
     await windows.close();
   }
 }, 90_000);
+
+test('a permission card keeps Deny, Always allow and Allow once whole inside it, desktop and phone', async () => {
+  await onStore(`store.panel.closeAll(); store.panel.hide();`);
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    const thread = await store.client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
+    await window.__boiteTest.workspace.select(store, thread.id);
+    await store.client.call('turns.start', { threadId: thread.id, prompt: 'write the notes [permission]' });
+  })()`);
+  const card = `${id('permission-card')}[data-decision="pending"]`;
+  await page.waitFor(`document.querySelector('${card} ${id('permission-always')}')`, 30_000);
+  for (const [width, height, mobile] of [[1440, 900, false], [360, 760, true]] as const) {
+    await size(width, height, mobile);
+    await page.settleAnimations();
+    const fit = await page.evaluate<{ inside: boolean; whole: boolean; rows: number }>(`(() => {
+      const box = document.querySelector('${card}').getBoundingClientRect();
+      const buttons = [...document.querySelectorAll('${card} .decision-actions > button')];
+      const tops = new Set(buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+      return {
+        inside: buttons.every((button) => { const b = button.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }),
+        whole: buttons.every((button) => { const label = button.querySelector('.ui-label'); return label.scrollWidth <= label.clientWidth; }),
+        rows: tops.size,
+      };
+    })()`);
+    expect(fit.inside, `${width}px: a button left the card`).toBe(true);
+    expect(fit.whole, `${width}px: a button's word was cut`).toBe(true);
+    // On a phone the pair stays two halves and Always allow takes the line under them.
+    expect(fit.rows).toBe(mobile ? 2 : 1);
+    await capture(mobile ? 'polish-permission-always-phone.png' : 'polish-permission-always.png');
+  }
+  await size(1440, 900);
+  await page.click(id('permission-always'));
+  await page.waitFor(`!document.querySelector('${card}')`, 30_000);
+}, 60_000);

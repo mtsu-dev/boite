@@ -307,7 +307,7 @@
   .turn-files.inline header { font-weight: inherit; }
   .turn-files.inline .fold, .fold.inline { margin-left: 0; }
   /* Its own line on a phone, under the run's words rather than its glyph. */
-  @media (max-width: 720px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); } }
   .turn-files.inline .tree, .turn-files.inline .diffs { flex: 1 0 100%; min-width: 0; }
   .turn-files.inline .tree { padding: 0 0 6px; }
   .turn-files.inline .diffs { padding: 4px 0 8px; }

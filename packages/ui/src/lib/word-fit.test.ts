@@ -16,6 +16,16 @@ test('a title too long for its line ends on a whole word, never inside one', () 
   expect(wordCut('Supercalifragilistic word', 8, 1, measure)).toBe('Supercalifragilistic word');
 });
 
+test('a word too wide for any line is cut inside, so a row never reads only its agent prefix', () => {
+  // Three rows read "Echo..." alike.
+  expect(wordCut('Echo: Averylongunbrokenpromptwithoutspaces', 20, 1, measure)).toBe('Echo: Averylongunbr\u2026');
+  // 48 emoji are one word: cut between two of them, never inside one.
+  const emoji = '\u{1F600}'.repeat(48);
+  expect(wordCut(`Echo: ${emoji}`, 20, 1, measure)).toBe(`Echo: ${'\u{1F600}'.repeat(6)}\u2026`);
+  // A next word that fits a line alone still moves whole behind the ellipsis.
+  expect(wordCut('Echo: payload number eleven', 12, 1, measure)).toBe('Echo\u2026');
+});
+
 test('a clamped title fills its lines before the cut', () => {
   const title = 'Rework the onboarding flow so a new user sees the first project';
   expect(lineCount(title, 30, measure)).toBe(3);

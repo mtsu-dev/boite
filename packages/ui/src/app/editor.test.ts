@@ -581,3 +581,27 @@ test('a tree opened on a path marks no row until that path is the marked one, so
   expect([...document.querySelectorAll<HTMLElement>('[data-testid=files-row].on')].map((row) => row.dataset.path)).toEqual(['src/lib/store.svelte.ts']);
   spy.mockRestore();
 });
+
+test('in the app, Download on a PDF the panel shows saves it into Downloads and says so', async () => {
+  await openWorkbench();
+  store.panel.openFile('assets/handbook.pdf');
+  // A PDF reads in its frame, with Download under it, and no format tag.
+  await waitFor(() => document.querySelector('[data-testid=file-pdf]') !== null && document.querySelector('[data-testid=file-download]') !== null);
+  expect(document.querySelector('[data-testid=file-binary]')).toBeNull();
+  expect(query('[data-testid=file-panel]').textContent).not.toContain('application/');
+  const invoke = vi.fn(async () => ({ path: '/home/ada/Downloads/handbook.pdf', opened: false }));
+  window.__TAURI_INTERNALS__ = { invoke } as unknown as typeof window.__TAURI_INTERNALS__;
+  try {
+    const link = query<HTMLAnchorElement>('[data-testid=file-download]');
+    // The webview would hand the link to the system browser: the app saves the file itself.
+    expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false);
+    await waitFor(() => invoke.mock.calls.length === 1);
+    const [command, args] = invoke.mock.calls[0] as unknown as [string, unknown];
+    expect(command).toBe('save_attachment_url');
+    expect(args).toEqual({ name: 'handbook.pdf', url: link.getAttribute('href'), open: false });
+    await waitFor(() => link.textContent?.includes('Saved in Downloads') === true);
+    expect(link.title).toBe('/home/ada/Downloads/handbook.pdf');
+  } finally {
+    delete window.__TAURI_INTERNALS__;
+  }
+});

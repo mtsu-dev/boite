@@ -178,9 +178,24 @@
     return true;
   }
 
+  /**
+   * A PDF of the message, the agent's or one attached to a prompt, shows its
+   * preview here: its bytes are fetched once and checked, never copied into
+   * Downloads to open in another app.
+   */
+  async function togglePreview(): Promise<void> {
+    if (!expanded && file?.type === 'file' && file.dataDeferred && !url) await load();
+    expanded = !expanded;
+  }
+
   /** The name or the icon: take the file out and open it. */
   async function launch(): Promise<void> {
     if (timelineImage) { openOriginal(); return; }
+    if (rich && pdf && file?.type === 'file') {
+      if (file.dataDeferred && !url) await load();
+      // Bytes that do not start as a PDF lose the name on load, and leave as any other file.
+      if (pdf && url) { expanded = !expanded; return; }
+    }
     if (file?.type === 'file' && file.dataDeferred) await load();
     if (!url) return;
     if (image) { imageRequested = true; view(shot); return; }
@@ -367,7 +382,7 @@
     </button>
     {#if url || timelineImage || (file?.type === 'file' && file.dataDeferred)}
       {#if deferredImage && !timelineImage}<button class="ghost small" type="button" onclick={requestImage} data-testid="artifact-load-image"><span class="ui-label">{strings.artifacts.loadImage}</span></button>
-      {:else if rich && previewable && !inlineMedia}<button class="ghost small" type="button" onclick={() => expanded = !expanded} aria-expanded={expanded} data-testid="artifact-preview"><span class="ui-label">{strings.artifacts.preview}</span></button>{/if}
+      {:else if rich && previewable && !inlineMedia}<button class="ghost small" type="button" onclick={() => void togglePreview()} aria-expanded={expanded} data-testid="artifact-preview"><span class="ui-label">{strings.artifacts.preview}</span></button>{/if}
       <a class="ghost small download" href={url || '#'} download={name} onclick={download} data-testid="artifact-download" aria-label={strings.artifacts.download} aria-disabled={saving || loading} title={strings.artifacts.download}>{#if saved}<Check size={16} />{:else}<Download size={16} />{/if}</a>
     {/if}
   </div>
@@ -416,5 +431,5 @@
   audio { width: 100%; }
   iframe { display: block; width: 100%; height: 420px; border: 0; }
   @media (hover: none) { .enlarge { opacity: 1; } }
-  @media (max-width: 720px) { .inline-media { max-width: 100%; } .file-row { padding: 8px 10px; gap: 6px; } .download { min-width: 40px; min-height: 40px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .inline-media { max-width: 100%; } .file-row { padding: 8px 10px; gap: 6px; } .download { min-width: 40px; min-height: 40px; } }
 </style>

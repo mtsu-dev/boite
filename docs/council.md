@@ -18,11 +18,16 @@ come from your instructions to the agent.
 1. In a conversation, ask the agent for a council review, for example "ask a
    council to review this migration plan". You can name the models.
 2. The conversation shows a council card: the members' faces, the request,
-   the round or state, and Open the salon.
+   the round or state, and Open the salon. A council you start yourself
+   between two turns, such as with `boite delegate council` in the
+   conversation's terminal, puts its card after the last turn.
 3. When every member has answered, the agent gets one message with each answer
-   and its score, then a table of scores by round.
+   and its score, then a table of scores by round. The conversation marks
+   it with a "Council round" line that has its own Open the salon button,
+   so the salon opens from the end of the conversation too.
 4. The agent can ask the same members for another round. They review the
-   whole work again from scratch.
+   whole work again from scratch. Between rounds, the salon reminds you to
+   ask for another round in the conversation.
 
 Unless you or your instructions name others, the members are one model each
 from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
@@ -36,9 +41,14 @@ the project's folder, not your conversation.
 
 ## Follow it in the salon
 
-Press Open the salon on the card. It opens in the right panel on a desktop and
-full screen on a phone. It shows each round, each member's answer with its
-score, and the table of rounds under them.
+Press Open the salon on the card or on a round's line. It opens in the right
+panel on a desktop and full screen on a phone. It shows each round, each
+member's answer with its score, and the table of rounds under them. A
+conversation has one salon tab: opening another council's salon moves the tab
+to that council, and the tab's name is the request of the council it shows.
+Opening a salon from the command palette or a link opens the conversation that
+started it, with the salon in its panel. A post from an earlier day shows its
+date beside its time.
 
 - Write to every member, or type `@` to address one AI. A member reads your
   message at the start of the next round, so it never changes a review under
@@ -47,6 +57,9 @@ score, and the table of rounds under them.
   dropped: a member keeps only the replies it finished in this round, and one
   with none is absent from it.
 - Stop the council ends it. A round under way then sends nothing back.
+- What you type in the salon stays there, like a conversation's draft, when
+  you close the panel or restart the app. A message not sent before the
+  council ended stays readable under the notice until you dismiss it.
 
 ## The scores
 
@@ -88,6 +101,8 @@ plan mode.
   an archived conversation or one whose subagents are paused.
 - Stopping the conversation's subagents or archiving it stops a round under
   way.
+- Deleting the conversation deletes its salons with it. Undoing the delete
+  brings them back.
 - After a crash, a running round stops and the agent is told. An update or a
   restart from the app lets the round go on.
 

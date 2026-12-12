@@ -1,11 +1,12 @@
 import './notify-corner.css';
+import { phoneLayout } from './viewport';
 
 /**
  * One home for every notice: the undo and error toasts (`toastSlot`) and the
  * arriving cards (contact mail and requests, plugin updates, memory notes,
  * `class="notify-corner" use:notifyCorner`), all one form (Notice.svelte,
  * floating). Phones keep room above the composer or tab bar. Desktops use
- * the top-right corner under the title bar without moving the conversation:
+ * the top-right corner under the title bar (and the thread tabs) without moving the conversation:
  * toasts first, the newest card under them.
  */
 /** Bottom-edge owners on a phone. A composer centred in an empty thread is not one. */
@@ -81,7 +82,7 @@ function holding(phone: boolean): boolean {
  * writing any style so an unchanged frame forces no layout.
  */
 function place(): void {
-  const phone = innerWidth <= 720;
+  const phone = phoneLayout();
   const held = holding(phone);
   isHeld = held;
   if (held) {
@@ -99,10 +100,12 @@ function place(): void {
   const up = toasts.filter((toast) => (heights.get(toast) ?? 0) > 0);
   // Phone Settings covers the thread and tabs as a full-screen layer: never anchor to the covered timeline or composer.
   const settingsOver = phone && !!shown('.settings-layer.over');
-  // The list and the panel cover the thread, whose timeline still lays out under them.
-  const over = phone && !settingsOver
+  // Settings, at every width, keeps the notices at the foot of its page, which gives way for them: in the corner
+  // they covered its header and its switches. The list and the panel cover the thread, whose timeline still lays
+  // out under them.
+  const over = shown('[data-corner-anchor=settings]') ?? (phone && !settingsOver
     ? shown('[data-testid=mobile-list]') ?? shown('[data-corner-anchor=panel]') ?? shown('[data-testid=timeline]')
-    : null;
+    : null);
   // Last first: on a phone the first card to arrive sits lowest; on a desktop the newest sits under the toasts.
   const slotted = over || !phone ? cards.filter((card) => (heights.get(card) ?? 0) > 0).reverse() : [];
   const slottedSet = new Set(slotted);
@@ -125,8 +128,11 @@ function place(): void {
       floor = settingsOver ? 0 : cornerFloor();
       top = innerHeight - 12 - room + 8 - floor;
     } else {
-      // A desktop corner starts 12 under the title bar, which holds the thread's header.
-      top = (shown('[data-testid=titlebar]')?.getBoundingClientRect().bottom ?? 0) + 12;
+      // A desktop corner starts 12 under the title bar, which holds the thread's header, and under the tab strip when
+      // threads are open as tabs: over it, a toast hid the tabs and took their clicks. The side panel's bar too: its
+      // maximize and close sit in the same corner.
+      const edges = ['[data-testid=titlebar]', '[data-testid=thread-tabs]', '[data-testid=panel-titlebar]'].map(selector => shown(selector)?.getBoundingClientRect().bottom ?? 0);
+      top = Math.max(...edges) + 12;
     }
     centre = null;
   }

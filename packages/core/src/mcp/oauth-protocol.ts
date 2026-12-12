@@ -222,6 +222,17 @@ async function resourceMetadata(target: URL, announced: string | undefined, sign
 }
 
 /**
+ * Two names of one issuer with no path: `https://accounts.google.com/` and
+ * `https://accounts.google.com` are the same URL. A path issuer matches only exactly.
+ */
+function sameOriginIssuer(a: string, b: string): boolean {
+  let left: URL;
+  let right: URL;
+  try { left = new URL(a); right = new URL(b); } catch { return false; }
+  return left.pathname === '/' && right.pathname === '/' && !left.search && !right.search && left.href === right.href;
+}
+
+/**
  * The authorization server's metadata, from the addresses the spec lists in
  * its order. `legacy`: the server named no authorization server, its own
  * origin serves as one, and a trailing slash on the issuer is tolerated.
@@ -236,7 +247,7 @@ async function authServerMetadata(issuer: string, legacy: boolean, signal: Abort
     const document = await metadata(new URL(candidate, url.origin), signal);
     if (document === null) continue;
     const named = document.issuer;
-    if (typeof named !== 'string' || (named !== issuer && !(legacy && named.replace(/\/$/, '') === issuer))) {
+    if (typeof named !== 'string' || !(named === issuer || sameOriginIssuer(named, issuer) || (legacy && named.replace(/\/$/, '') === issuer))) {
       throw new OAuthError(`The authorization server's metadata name another issuer than ${issuer}`);
     }
     const methods = strings(document.code_challenge_methods_supported);
@@ -247,7 +258,8 @@ async function authServerMetadata(issuer: string, legacy: boolean, signal: Abort
     const authMethods = strings(document.token_endpoint_auth_methods_supported);
     const scopes = strings(document.scopes_supported);
     return {
-      issuer,
+      // The name the server gives itself, which its `iss` response parameter carries.
+      issuer: named,
       authorizationEndpoint: secureUrl(document.authorization_endpoint, 'authorization endpoint').href,
       tokenEndpoint: secureUrl(document.token_endpoint, 'token endpoint').href,
       ...(registrationEndpoint ? { registrationEndpoint } : {}),

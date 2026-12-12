@@ -51,8 +51,11 @@ export class FileDocument {
   #written = 0;
   #reads = 0;
 
-  /** `settled` hears every answer and every edit, so the owner can let an idle document go. */
-  constructor(private readonly settled: () => void) {}
+  /**
+   * `settled` hears every answer and every edit, so the owner can let an idle
+   * document go; `kept` hears the edit each time it changes, null once it went.
+   */
+  constructor(private readonly settled: () => void, private readonly kept: (draft: string | null) => void = () => {}) {}
 
   get disk(): string | null {
     return this.#disk;
@@ -79,6 +82,7 @@ export class FileDocument {
   /** An editor's text, or null when the edit is discarded. */
   edit(text: string | null): void {
     this.#draft = text;
+    this.kept(text);
     this.#settle();
   }
 
@@ -139,17 +143,46 @@ export class FileDocument {
   }
 
   #settle(): void {
-    if (!this.writing && this.#draft !== null && this.#draft === this.#disk) this.#draft = null;
+    if (!this.writing && this.#draft !== null && this.#draft === this.#disk) {
+      this.#draft = null;
+      this.kept(null);
+    }
     this.settled();
   }
 }
+
+/** Where an unsaved edit waits for the next start, one line per thread and file, as the composer's drafts do. */
+const DRAFT_PREFIX = 'boite:file-draft:v1:';
+const draftLine = (key: string, path: string) => DRAFT_PREFIX + JSON.stringify([key, path]);
 
 /** Every thread's documents, by thread key and path. */
 export class FileDocuments {
   readonly #threads = new SvelteMap<string, SvelteMap<string, FileDocument>>();
 
-  /** `shown` says whether a tab of the thread shows the path: an idle document stays only for one. */
-  constructor(private readonly shown: (key: string, path: string) => boolean) {}
+  /**
+   * `shown` says whether a tab of the thread shows the path: an idle document
+   * stays only for one. With `stored`, each edit is written to the device's
+   * storage as it is typed, so a restart or a reload finds it again (`restore`).
+   */
+  constructor(private readonly shown: (key: string, path: string) => boolean, private readonly stored = false) {}
+
+  /** The edits a last session left, each back over its file while a tab still shows it; the others are dropped. */
+  restore(): void {
+    if (!this.stored) return;
+    let lines: string[];
+    try { lines = Object.keys(localStorage).filter((line) => line.startsWith(DRAFT_PREFIX)); } catch { return; }
+    for (const line of lines) {
+      try {
+        const [key, path] = JSON.parse(line.slice(DRAFT_PREFIX.length)) as [unknown, unknown];
+        const text = localStorage.getItem(line);
+        if (typeof key === 'string' && typeof path === 'string' && text !== null && this.shown(key, path)) {
+          if (this.get(key, path)?.draft == null) this.hold(key, path).edit(text);
+          continue;
+        }
+        localStorage.removeItem(line);
+      } catch { /* A line unreadable or storage refused: the next start tries again. */ }
+    }
+  }
 
   get(key: string, path: string): FileDocument | undefined {
     return this.#threads.get(key)?.get(path);
@@ -158,7 +191,7 @@ export class FileDocuments {
   hold(key: string, path: string): FileDocument {
     const known = this.get(key, path);
     if (known) return known;
-    const made = new FileDocument(() => this.#release(key, path, false));
+    const made = new FileDocument(() => this.#release(key, path, false), (draft) => this.#keep(key, path, draft));
     const held = this.#threads.get(key);
     if (held) held.set(path, made);
     else this.#threads.set(key, new SvelteMap([[path, made]]));
@@ -193,6 +226,14 @@ export class FileDocuments {
       if (document.idle) held.delete(path);
     }
     if (held.size === 0) this.#threads.delete(key);
+  }
+
+  #keep(key: string, path: string, draft: string | null): void {
+    if (!this.stored) return;
+    try {
+      if (draft === null) localStorage.removeItem(draftLine(key, path));
+      else localStorage.setItem(draftLine(key, path), draft);
+    } catch { /* Full or refused storage: the edit stays for this session. */ }
   }
 
   #release(key: string, path: string, closing: boolean): void {

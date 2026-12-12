@@ -63,7 +63,7 @@ test('a stalled durable write aborts and rejects instead of holding flush foreve
   const writing = writeDraftJournal('fixture', {}).catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(3000);
   expect(transaction.abort).toHaveBeenCalledOnce();
-  expect(await writing).toBeInstanceOf(Error);
+  expect(await writing).toMatchObject({ name: 'TimeoutError' }); // The store retries a write that only ran out of time (drafts.svelte.ts).
 });
 
 /** A connection whose writes complete, or one the browser closed: `transaction` throws InvalidStateError. */

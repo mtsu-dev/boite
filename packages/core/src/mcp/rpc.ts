@@ -1,9 +1,15 @@
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
+import { stdioCommandFound } from './stdio.ts';
 
 export function registerMcpMethods(core: Core): void {
   // Owner only: a definition can run a command and can send credentials on the core's machine.
-  core.router.register('mcp.list', (_input, { connection }) => ({ ...core.mcp.list(), encrypted: connection.encrypted === true }));
+  core.router.register('mcp.list', (_input, { connection }) => {
+    const list = core.mcp.list();
+    // A stdio server this machine cannot start says so on its row, whether it was saved off for it or switched on since.
+    const missing = list.servers.filter(server => server.transport === 'stdio' && !stdioCommandFound({ command: server.command ?? '', args: server.args ?? [], env: server.env })).map(server => server.id);
+    return { ...list, encrypted: connection.encrypted === true, missing };
+  });
   core.router.register('mcp.save', (input, { connection }) => {
     const sendsSecret = (map: unknown) => typeof map === 'object' && map !== null && Object.values(map).some(value => value !== null && value !== undefined);
     if (connection.encrypted !== true && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {

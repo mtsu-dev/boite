@@ -2,7 +2,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
   import PrivateText from './PrivateText.svelte';
-  import { accountName } from '../lib/account-name';
+  import { accountLabel, accountName } from '../lib/account-name';
   import InfoTip from './InfoTip.svelte';
   import PolicyLock from './PolicyLock.svelte';
   import HarnessUpdatesCard from './HarnessUpdatesCard.svelte';
@@ -20,7 +20,7 @@
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
-  import { connected, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { connected, freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -85,9 +85,9 @@
   const inTerminal = (provider: ProviderSummary): boolean => provider.login !== false && provider.login.kind === 'terminal';
 
   /** The row's sign-in, or an account's own button. */
-  async function startLogin(provider: ProviderSummary, account: Account) {
-    if (inTerminal(provider)) store.showLoginTerminal(account.id);
-    else await store.loginAccount(account.id);
+  async function startLogin(provider: ProviderSummary, account: Account): Promise<boolean> {
+    if (inTerminal(provider)) { store.showLoginTerminal(account.id); return true; }
+    return store.loginAccount(account.id);
   }
 
   function stepOf(provider: ProviderSummary): SetupStep {
@@ -150,6 +150,7 @@
       const gateway = store.gatewayOf(provider.id);
       if (gateway) return `${strings.providerSettings.step.ready} · ${fill(strings.subscriptionProxy.via, { name: gateway.name })}`;
       const signedIn = store.accountsOf(provider.id).filter((account) => account.status === 'ok');
+      if (freeOnly(provider, store.accountsOf(provider.id))) return `${strings.providerSettings.step.ready} · ${strings.providerSettings.freeModels}`;
       return signedIn.length > 1
         ? `${strings.providerSettings.step.ready} · ${strings.providerSettings.accountsCount.replace('{count}', String(signedIn.length))}`
         : strings.providerSettings.step.ready;
@@ -174,7 +175,8 @@
     if (provider.id === 'echo') return null;
     const accounts = store.accountsOf(provider.id);
     if (!connected(provider, accounts)) return null;
-    return accounts.find((account) => account.status === 'ok') ?? null;
+    // An agent on its free models keeps its default model under the account it runs on.
+    return accounts.find((account) => account.status === 'ok') ?? (freeOnly(provider, accounts) ? store.usableAccountOf(provider.id) : null);
   }
 
   async function signIn(provider: ProviderSummary, another = false) {
@@ -184,9 +186,10 @@
       const accounts = store.accountsOf(provider.id);
       // In a terminal the user's own CLI signs in, the way they would have typed it.
       const own = inTerminal(provider) ? accounts.find((account) => account.isolationDir === null && account.status !== 'ok') : undefined;
-      const account = (another ? null : own ?? signInTarget(accounts))
-        ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
-      if (account) await startLogin(provider, account);
+      const existing = another ? null : own ?? signInTarget(accounts);
+      const account = existing ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
+      // An account made for this sign-in leaves with it when the sign-in cannot start.
+      if (account && !await startLogin(provider, account) && !existing) await store.removeAccount(account.id);
     } finally { busy = null; }
   }
 
@@ -323,6 +326,10 @@
 {#snippet enabledSwitch(provider: ProviderSummary)}
   <!-- A provider the admin policy keeps off: the lock says which key, and no switch turns it back on. -->
   {#if provider.policy}<PolicyLock {store} keys={[provider.policy.policy]} />{/if}
+  <!-- On but not installed: the switch only promises it, so it says when the lists will offer it. -->
+  {#if providerEnabled(provider) && (stepOf(provider) === 'install' || stepOf(provider) === 'manual')}
+    <span class="offered" data-testid="provider-offered">{strings.providerSettings.offeredOnceInstalled}</span>
+  {/if}
   <SettingSwitch
     class="enabled-switch"
     aria-label={fill(strings.providerSettings.enable, { provider: provider.name })}
@@ -373,6 +380,10 @@
     {/if}
   {:else if step === 'sign-in'}
     <button class="small" class:primary={main} data-testid="provider-sign-in" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
+  {:else if step === 'ready' && provider.login && freeOnly(provider, store.accountsOf(provider.id))}
+    <!-- Ready with no account: a sign-in only adds models, so it waits beside the row, never in front of it. -->
+    <button class="quiet small" data-testid="provider-sign-in-more" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
+    <InfoTip topic={provider.name} text={fill(strings.providerSettings.freeHint, { provider: provider.name })} testid="provider-free-hint" />
   {/if}
   {#if step === 'manual' || step === 'external'}
     <button class="quiet small" data-testid="providers-refresh" disabled={detecting} onclick={() => void detect()}><span class="ui-label">{strings.providerSettings.refresh}</span></button>
@@ -381,6 +392,12 @@
       text={fill(step === 'manual' ? strings.providerSettings.manualHint : strings.providerSettings.externalHint, { provider: provider.name })}
     />
   {/if}
+{/snippet}
+
+<!-- What a provider still to set up asks of you, so the next step is no surprise. -->
+{#snippet needsLine(provider: ProviderSummary, step: SetupStep, off: boolean)}
+  {@const needs = strings.providerSettings.needs[provider.id]}
+  {#if needs && !off && step !== 'ready'}<span class="needs" data-testid="provider-needs">{needs}</span>{/if}
 {/snippet}
 
 {#snippet progress(provider: ProviderSummary, step: SetupStep)}
@@ -505,7 +522,7 @@
       {:else}
         <div class="account-line">
           <div class="who">
-            <h3><PrivateText text={entry.label} /></h3>
+            <h3><PrivateText text={accountLabel(entry)} /></h3>
             <p class="state">
               <span class="kind ui-label">{entry.isolationDir === null ? strings.providerSettings.default : strings.providerSettings.isolated}</span>
               {#if entry.status !== 'ok'}
@@ -523,7 +540,7 @@
       {#if entry.identity}<p class="identity"><button type="button" class="private-email" class:revealed={revealed[entry.id]} aria-label={strings.providerSettings.revealEmail} aria-pressed={revealed[entry.id] === true} data-testid="account-email" onclick={() => revealed[entry.id] = !revealed[entry.id]}><span class="ui-label">{entry.identity}</span></button></p>{/if}
       {#if verified[entry.id] !== undefined}<p class="hint" role="status">{entry.status === 'ok' ? strings.providerSettings.connectionOk : strings.accounts.status[entry.status]}</p>{/if}
       <div class="act account-act">
-        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = entry.label; }}><span class="ui-label">{strings.common.rename}</span></button>
+        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = accountLabel(entry); }}><span class="ui-label">{strings.common.rename}</span></button>
         <button class="quiet small" disabled={!on || checking !== null || loggingIn(entry.id)} data-testid="account-verify" onclick={() => void verify(entry)}><span class="ui-label">{checking === entry.id ? strings.providerSettings.checking : strings.providerSettings.check}</span></button>
         <button class="quiet small remove" data-testid="account-remove" data-account-id={entry.id} onclick={() => void remove(entry)}><span class="ui-label">{strings.accounts.remove}</span></button>
       </div>
@@ -640,6 +657,7 @@
               <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
               <span class="ui-label">{stateText(lead, step)}</span>
             </span>
+            {@render needsLine(lead, step, off)}
           </span>
         </button>
       {:else}
@@ -652,6 +670,7 @@
               <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
               <span class="ui-label">{stateText(lead, step)}</span>
             </span>
+            {@render needsLine(lead, step, off)}
           </span>
         </div>
       {/if}
@@ -744,7 +763,7 @@
 
   /* One card, one row per provider: the page reads top to bottom as a checklist. */
   /* The cards' inset, so the switches here end where the cards' switches below do. */
-  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; }
+  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; container-type: inline-size; }
   .provider + .provider { border-top: 1px solid var(--color-border); }
 
   /* Providers still to add: lower, smaller, quieter, so the connected list leads. */
@@ -779,6 +798,8 @@
     background: transparent;
     box-shadow: none;
     font-weight: normal;
+    /* A button keeps its words on one line; this one's need line wraps like the rows without a fold. */
+    white-space: normal;
   }
   button.summary:hover { background: var(--color-hover); }
   .summary:active:not(:disabled) { transform: none; }
@@ -797,6 +818,7 @@
   .knob :global(.fold-caret) { color: inherit; }
   .summary:hover .knob, .summary.open .knob { color: var(--color-foreground); }
 
+  .needs { font-size: var(--text-xs); color: var(--color-muted-foreground); overflow-wrap: anywhere; }
   .state { margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .bad { color: var(--color-danger); }
   .hint { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
@@ -808,6 +830,7 @@
 
   .act { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
   .switch-slot { flex: 0 0 var(--switch-width, 40px); }
+  .offered { font-size: var(--text-xs); color: var(--color-muted-foreground); white-space: nowrap; }
 
 
 
@@ -858,12 +881,14 @@
   .pending-effort { color: var(--color-muted-foreground); font-size: var(--text-sm); text-transform: capitalize; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
 
-  /* Phones never reach this page. Beside the settings nav a small window leaves
-     the row about 480 px, where the action drops under the name. */
-  @media (max-width: 900px) {
+  /* Beside the settings nav a small window leaves the row about 480 px, and a
+     phone less: the action drops under the name, and its buttons wrap inside the row.
+     The row's own width decides, not the window's: just past a window breakpoint the
+     actions squeezed the description to a word a line. */
+  @container (max-width: 640px) {
     .line, .member-line { flex-wrap: wrap; }
     .line .summary { flex: 1 1 200px; }
-    .line .act { margin-left: auto; }
+    .line .act { flex: 0 1 auto; min-width: 0; margin-left: auto; }
     .member-line .act { order: 3; flex-basis: 100%; justify-content: flex-start; }
     .details { margin-left: 0; }
     .fact { grid-template-columns: 1fr; gap: 2px; }

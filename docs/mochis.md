@@ -6,20 +6,22 @@ projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
 On the desktop, the mochis and teams of every machine sit in the Mochis
-category at the head of the sidebar, above your projects. It
-folds like Inactive or No threads, and stays the way you left it. Its header
+category at the head of the sidebar, above your projects. Until you have one,
+a line under it says what a mochi is. It
+folds like Inactive or No conversations, and stays the way you left it. Its header
 counts the mochis and, folded or not, shows "Your turn 2" in amber while some
 wait on you. Inside, each mochi has a card like a project's: its picture, its
 name and a line with what it does right now and how long it has run, what it
-asks you in amber, why it failed, or its next wake. A chip says Your turn,
+asks you in amber, why it failed, or its next wake (on a phone's Mochis
+screen, an answer you have not read comes before the wake). A chip says Your turn,
 Failed, Working or Queued. The ones that need you come first, then the ones at
-work, then the rest. A mochi's threads, the ones it started, was handed or
+work, then the rest. A mochi's conversations, the ones it started, was handed or
 follows and has not finished, stay folded under its card until you click it:
-its conversation opens and its threads show, each with its project's name,
+its conversation opens and its conversations show, each with its project's name,
 while you stay on it or on one of them. Opening another mochi folds them again.
 Folded, a mark beside the name says what they do, as on a folded project: the
 amber dot when one waits on you, the red disc when one failed, the turning arc
-while one works. They stay in their project's card too. A mochi at rest without threads shows only its line; past
+while one works. They stay in their project's card too. A mochi at rest without conversations shows only its line; past
 four of them, the others wait under "3 more at rest", which opens them in
 place. When a mochi finishes or starts work and its card folds away or comes
 out, the projects below the category stay where they are on screen. A circle
@@ -31,21 +33,33 @@ arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
 What a mochi asks you (a question, a permission, a change to approve) is
-listed in Activity with your other threads, on every machine; Answer or Allow
-once opens that mochi.
+listed in Activity with your other conversations, on every machine. Answer opens
+that mochi; Deny and Allow once settle a permission right in the list, and
+Review opens the mochi for a command too long to read there.
 
 ## Create a mochi
 
 1. On the desktop, press the `+` beside Mochis at the head of the sidebar and
-   pick New mochi. On a phone, open Mochis and press New mochi.
+   pick New mochi (before your first project the sidebar is folded away:
+   press Ctrl+S to show it). On a phone, open Mochis and press New mochi.
+   A paired phone or browser lists the mochis and opens their conversations,
+   but new mochis are created on the computer running Boite: its Mochis
+   screen says so in place of New mochi. To change a mochi from the phone,
+   ask it in its conversation; a change to its settings comes back as a card
+   you apply on the computer.
 2. Give it a name and, under What it does, its standing instructions, for
    example "every morning, read the new issues and sum them up in five lines".
-3. Its robot, model and projects come filled in; change them if you like. It
-   starts on Full access; pick another permission mode before Create if you
-   want it to ask.
+   Its settings keep that field under the same name. Escape leaves the form,
+   as Cancel does.
+3. Its robot and model come filled in; change them if you like. Tick the
+   projects it should look after: none is ticked at first, and a mochi with
+   no project still works and can get projects later. It starts on Auto,
+   which runs everything without asking (the line under Permissions says
+   what the chosen mode allows); pick another permission mode before Create
+   if you want it to ask.
 4. Press Create. Its conversation opens: it introduces itself, reads its
    instructions, sets up the routines they call for and tells you its plan.
-   It also looks at the last four weeks of its projects (threads, pull
+   It also looks at the last four weeks of its projects (conversations, pull
    requests, CI) and proposes one to three routines; it sets up none of those until you say which. A mochi
    you create starts with its morning brief on.
 
@@ -58,7 +72,7 @@ Settings, General, What agents may do alone. A mochi created this way has full
 access to this machine. An install that already had conversations before this
 setting existed starts with it on.
 
-You talk to a mochi in its conversation like in any thread. A request it
+You talk to a mochi in its conversation like in any other. A request it
 needs tools for gets one sentence first, saying what it will look at and what
 it will not touch; then the result, and a last line on what it did
 not do or check. A quick question gets its answer straight away. Ask it how it
@@ -68,15 +82,18 @@ the window, and the sidebar stays as it was. The conversation's head shows its
 picture, its name and what it does right now, what it waits on, an error, or
 its next wake. The menu beside its name holds Settings, Brain, Pause or Resume
 and Archive. A right click on the mochi in the sidebar opens its list menu:
-Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Archive
-asks you to type the mochi's exact name; its conversation stays readable.
+Open, Rename, Pin, Edit, Move to a machine, Pause or Resume and Archive. Rename
+opens its settings with the name selected, ready to type over. Archive asks
+you to type the mochi's exact name, then shows Undo for a few seconds; after
+that its conversation stays readable in Archived conversations, in Settings,
+General, and Restore there brings the mochi back to the sidebar.
 
 ## Routines and wakes
 
 - A new mochi writes you a morning brief at 9:00, in the time zone of the
   machine that runs it: three lines at
   most, what waits for you, what moved since yesterday in its projects (pull
-  requests, threads, CI) and one suggestion. With nothing to say it sends
+  requests, conversations, CI) and one suggestion. With nothing to say it sends
   nothing. It is listed with its routines as Morning brief. A mochi without
   one may propose one to you, once, on a card.
 - In the mochi's settings, When it writes to you sets:
@@ -98,22 +115,22 @@ asks you to type the mochi's exact name; its conversation stays readable.
   Yearly or Repeatedly. Run now starts one at once. A mochi holds up to 50
   routines. A Once routine stays in the list for seven days after it ran,
   then goes; it no longer counts toward the 50.
-- A mochi also wakes on its own when a turn ends in a thread on its desk, when
-  that thread fails, asks you something, waits on a permission or stays
+- A mochi also wakes on its own when a turn ends in a conversation on its desk, when
+  that conversation fails, asks you something, waits on a permission or stays
   silent for 20 minutes, and when a pull request there is merged or its
   checks start to fail. That includes a pull request opened by a subagent of
-  one of those threads, even after the subagent is archived.
-- A thread that carries on by itself, with its next message already sent, a
+  one of those conversations, even after the subagent is archived.
+- A conversation that carries on by itself, with its next message already sent, a
   goal or loop still running or its pull request being watched, wakes the
-  mochi only once it stops. While the mochi's wakes about a thread find
+  mochi only once it stops. While the mochi's wakes about a conversation find
   nothing to report, it waits longer before the next one: 30 seconds, then
   5, 15 and at most 30 minutes. A wake that has something to say brings it
   back to 30 seconds. Failures, questions, permissions, silences and merges
   never wait longer.
 - A wake skipped for the daily budget, or one that failed before the mochi
   answered, keeps its news for the next wake.
-- A routine brings what waited for it: the latest news of each thread, and
-  how many more threads moved when they do not all fit.
+- A routine brings what waited for it: the latest news of each conversation, and
+  how many more conversations moved when they do not all fit.
 - A wake with nothing to report folds to one "Checked" line and sends no
   notification.
 - A routine can wake the mochi only when there is news. Under More options,
@@ -137,7 +154,7 @@ asks you to type the mochi's exact name; its conversation stays readable.
   separate helper with a fresh start prepares it instead of the mochi's
   conversation. The helper reads the mochi's instructions and memory, the note
   the routine's last run left and what the check printed, then looks without
-  acting: it cannot ask you anything, start or steer a thread, or change the
+  acting: it cannot ask you anything, start or steer a conversation, or change the
   mochi's memory, routines or settings. Boite enforces those limits and refuses
   permissions it would ask for; with full access, what it runs and writes on
   your computer is held back only by its instructions, as in the conversation.
@@ -148,7 +165,7 @@ asks you to type the mochi's exact name; its conversation stays readable.
   - A run that fails is told to the mochi once. After three failures in a row
     for the same reason, the mochi is asked whether to suspend the routine.
   - News that waited for the routine goes to the helper. What needs the mochi
-    (a thread that failed, asks you something, waits on a permission or stays
+    (a conversation that failed, asks you something, waits on a permission or stays
     silent) reaches it with the helper's report, even when nothing else was
     found. When the run fails, that news waits for the next one.
 - Running apart suits a routine that watches or searches. A reminder, or a
@@ -167,7 +184,7 @@ asks you to type the mochi's exact name; its conversation stays readable.
   that does not count as a failure, and the news it held waits for the next
   run.
 - After downtime, at most one missed occurrence of a routine runs.
-- With "Resume threads after a usage limit" on (Settings,
+- With "Resume conversations after a usage limit" on (Settings,
   Limits), a routine or event that failed on a spent limit runs again once
   the limit resets.
 
@@ -207,7 +224,8 @@ the event that should wake it and say what to do when it wakes.
 
 Use **Test** to send a sample event without affecting real events or cooldowns.
 The trigger shows when it received an event and whether the mochi woke, waited
-or skipped it. A cooldown limits how often a trigger wakes it: project file
+or skipped it. **Wakes at most every** (the cooldown, in seconds) limits how
+often a trigger wakes it: project file
 and pull request changes that arrive during cooldown wait and combine until it
 ends, while webhooks receive a retry delay (a webhook received while the mochi
 is paused or over budget still starts its cooldown). A busy mochi takes the waiting
@@ -228,17 +246,20 @@ on the right, each on its own tab; pressing the one that is lit closes it.
 
 - Activity (the clock): while it has something in hand, a Now card with the
   step, a timer and its last steps, what it waits on, its failure or its
-  pause; then Today, how often it woke on its own today and what it spent in
+  pause; then Today, how often it woke on its own today (a Run now is yours
+  and does not count) and what it spent in
   all, your messages included, beside its daily budget when it has one; then
-  the threads it started, was entrusted or follows, with their state, pull
-  request and checks. A thread with no pull request of its own shows the one
+  the conversations it started, was entrusted or follows, with their state, pull
+  request and checks. A conversation with no pull request of its own shows the one
   its subagents opened. A Needs you row lets you answer its question in
-  place. Each section lists its threads in the order they were started, first
+  place. Each section lists its conversations in the order they were started, first
   on top; a row moves only when it changes section.
 - Its screen (the monitor): the browser it drives, live, or a short note when
   none is open. This tab takes the panel's full width.
 - Its info (the sliders): its model, machine and age; its routines and
-  triggers; and its memory, with the note count and the first three notes. A
+  triggers (a paused mochi says above them that none of them wakes it, and
+  each routine reads Paused or Archived instead of its next run); and its
+  memory, with the note count and the first three notes. A
   warning mark there means a memory update failed; its tooltip holds the
   error.
 
@@ -265,7 +286,7 @@ subject comes up. When its memory grows past its target, the helper moves the
 detail of the largest subjects into their notebooks and leaves a line pointing
 to each. To find something it once knew, the mochi can also search its
 notebooks, its older notes, its earlier conversations and the final answers of
-the threads on its desk. A notebook you copy into that folder, another mochi's
+the conversations on its desk. A notebook you copy into that folder, another mochi's
 `MEMORY.md` for example, is read like the others. Its Brain lists its
 notebooks under its memory and ways of working: open one to read it.
 
@@ -316,25 +337,25 @@ machine and disconnects its clients.
 
 A mochi keeps one conversation, which grows until it is compacted. When it has
 grown long or a piece of work is finished, the mochi can start a new
-conversation in the same thread, with a short note of what to carry over. Its
+session in the same conversation, with a short note of what to carry over. Its
 memory, routines, desk and settings stay, and you still see everything above.
-A line in the thread marks where the new conversation starts. If the mochi is
-answering, the new conversation starts once that answer ends. A mochi starts
+A line in the conversation marks where the new session starts. If the mochi is
+answering, the new session starts once that answer ends. A mochi starts
 one by itself at most every 30 minutes; ask it when you want one sooner. Once
 its conversation has been compacted three times, the mochi is reminded to put
-what matters in its memory and notebooks, then to start a new conversation
+what matters in its memory and notebooks, then to start a new session
 when its work reaches a clean stopping point.
 
 You can also start one yourself: open the mochi's menu, in the list or at the
-top of its conversation, and choose New conversation. The note is optional and
+top of its conversation, and choose New session. The note is optional and
 the mochi reads it once, with its first message. While the mochi is answering,
-the button reads After this turn. The line in the thread says who asked for it
+the button reads After this turn. The line in the conversation says who asked for it
 and opens on the note.
 
-## Projects and threads
+## Projects and conversations
 
 - In its settings, Projects shows the projects it looks after, by machine,
-  with their count. It follows their threads, starts new ones, steers them,
+  with their count. It follows their conversations, starts new ones, steers them,
   answers their questions and tells you what matters. The cross on a project
   takes it off, even on a machine that is offline or left the group. Add
   projects opens the full list, and Close the list folds it again; a new mochi
@@ -343,10 +364,10 @@ and opens on the note.
   rows holding a checked project start open, and a click opens or closes one.
   Select all and None only change the projects the filter shows. A project
   without a name, such as one at the root of a disk, shows its folder.
-- To hand one thread over, open its menu and pick Give to a mochi. The mochi
+- To hand one conversation over, open its menu and pick Give to a mochi. The mochi
   takes the work where it stands and carries it to a verified result. Take it
   back ends it.
-- Deleting a thread and approving a tool permission always stay yours.
+- Deleting a conversation and approving a tool permission always stay yours.
 - A mochi can propose a change to its own settings on a card. Nothing changes
   until you apply it.
 
@@ -364,9 +385,14 @@ A new mochi starts from proposed lists, shown on the creation form so you can
 change them before Create: reading, searching, preparing a fix or a draft and
 committing locally alone; pushing, merging, sending a message or a mail,
 writing to an outside service, touching a server and spending money on a
-card; never force-pushing, deleting a thread or reading a password. A mochi
+card; never force-pushing, deleting a conversation or reading a password. A mochi
 made before these lists has none and works as it did; press Start from the
 proposed lists in its settings to give it some. Only you write the lists.
+The proposed rules show in the app's language, and switch with it; a rule you
+wrote stays as you wrote it. Mochis started from the proposed lists share
+them, so merging them adds no line. A list past eight lines, a rule past 120
+characters or a rule listed twice stays in its box with the reason under it,
+and nothing saves until you fix it.
 
 The lists are rules the mochi follows, not a lock: its permission mode still
 decides what its tools may run.
@@ -405,7 +431,7 @@ mochi never sees your password.
 | Setting | What it does |
 | --- | --- |
 | Daily budget for its own wakes, in dollars | Past it, routines and events wait until tomorrow. Your messages always run |
-| Automatic project and desk wakes | Off by default: only threads it started, was entrusted or watches wake it. Other events wait for the next routine |
+| Automatic project and desk wakes | Off by default: only conversations it started, was entrusted or watches wake it. Other events wait for the next routine |
 | Add projects | Off by default: lets it add a folder on its own machine as a project and entrusts the new project to it |
 | Allow subagents | Lets it hand work to [subagents](subagents.md), on the models listed under Subagent models |
 | Pause | No routine or event wakes it. You can still write to it |
@@ -416,7 +442,7 @@ public rates. A model with no known price that reports no cost adds nothing.
 
 A mochi with a long conversation that stays idle for about an hour compacts it
 just before its next wake would have to read it all again, unless automatic
-compaction is off. The divider in its thread says `auto`.
+compaction is off. The divider in its conversation says `auto`.
 
 ## Move it to another machine
 
@@ -428,7 +454,7 @@ reading them and asks you to move the mochi again in a moment.
 Its whole brain folder goes along, file for file: memory and rules, notebooks,
 skills, open list and any other file. Its routines and the end of its
 conversation go too. Before you confirm, the window counts what goes and what
-does not follow. A mochi at work moves once its turn and the threads it started
+does not follow. A mochi at work moves once its turn and the conversations it started
 are done.
 
 What does not follow:
@@ -437,7 +463,7 @@ What does not follow:
   Servers, and the mochi sets up again there those it still needs, a mailbox on
   your card.
 - Its choice of connectors (those of the destination apply), its decision cards,
-  its account grants and the threads on its desk. It can watch again a thread of
+  its account grants and the conversations on its desk. It can watch again a conversation of
   one of its projects there.
 - Its earlier conversations: they stay archived on the machine it left, and the
   mochi cannot search them from its new machine.
@@ -466,7 +492,8 @@ On the machine it left, its brain folder is renamed, not deleted.
 Right click a mochi in the sidebar and pick Merge into one…, or press and hold
 it on a phone's Mochis screen. Check the mochis that go together, give the
 merged mochi a name and press Merge. The screen shows before the click what the
-merged mochi gets, and how many mochis you will have after.
+merged mochi gets, and how many mochis you will have after. With a single
+mochi on the machine the entry stays greyed: a merge takes two or more.
 
 - The merged mochi is new, with a fresh conversation. It takes the face, model,
   account and When it writes to you of the mochi whose menu you opened.
@@ -480,7 +507,7 @@ merged mochi gets, and how many mochis you will have after.
   common rules for you to approve. Only when the rules they share are too long
   on their own does the merge stop, the reason in red under the plan.
 - It keeps every project, routine, event trigger (same address and secret),
-  connected mailbox, thread on their desks and team place. A Mail trigger keeps
+  connected mailbox, conversation on their desks and team place. A Mail trigger keeps
   its mailbox and reads on from where it was, so no mail is lost or comes
   twice. A mochi keeps at most 3 mailboxes. Its rights and permission mode are the
   strictest of theirs; its daily budget is the sum of theirs, or none if one of
@@ -490,7 +517,7 @@ merged mochi gets, and how many mochis you will have after.
   counts them, with how many routines run a command to check; the merged mochi's
   map names each old folder and those routines.
 - The old mochis are archived, not deleted. Their conversations stay readable in
-  Archived threads, in Settings, General.
+  Archived conversations, in Settings, General.
 
 A built-in mochi, one at work, one waiting on your answer, one moving to
 another machine or in a team another machine holds is greyed, with the reason

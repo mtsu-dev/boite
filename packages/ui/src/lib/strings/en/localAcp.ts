@@ -20,6 +20,7 @@ export const strings = {
     addEnv: 'Add variable',
     removeRow: 'Remove',
     save: 'Add provider',
+    missing: 'Fill in {field}.',
     added: '{provider} added',
     unavailable: 'This machine is not connected as its owner. Reconnect it, then add the provider again.',
     source: 'Added here',

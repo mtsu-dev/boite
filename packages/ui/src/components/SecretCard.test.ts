@@ -52,7 +52,12 @@ async function asked(options: FakeClientOptions = {}, ask: { placeholder?: strin
   const message = store.openThread!.messages.find((entry) => entry.parts[0]?.type === 'secret_request');
   if (!message) throw new Error('the card was not drawn');
   mounted = mount(AssistantMessage, { target: document.body, props: { store, threadId: 't-trace', message, signedOut: null, showModel: false } });
-  dock = mount(ThreadDecision, { target: document.body, props: { store, threadId: 't-trace' } });
+  // Docked, the card sits in the message box's frame, as ComposerDeck draws it.
+  const frame = document.createElement('div');
+  frame.dataset.testid = 'composer';
+  frame.tabIndex = -1;
+  document.body.append(frame);
+  dock = mount(ThreadDecision, { target: frame, props: { store, threadId: 't-trace' } });
   await settle();
   return { store, client, outcome, part: () => message.parts[0] as Extract<MessagePart, { type: 'secret_request' }> };
 }
@@ -75,12 +80,12 @@ test('a temporary key is sent from Enter for an hour by default, the receipt rev
   const field = query<HTMLInputElement>('[data-testid=secret-field]');
   expect(query('[data-testid=secret-name]').textContent).toBe('OPENAI_API_KEY');
   expect(query('[data-testid=secret-reason]').textContent).toBe('To call the embeddings API.');
-  expect(field.type).toBe('text');
+  expect(field.type).toBe('password');
   expect(field.placeholder).toBe('sk-...');
   expect([field.autocomplete, field.getAttribute('data-lpignore'), field.getAttribute('data-form-type')]).toEqual(['off', 'true', 'other']);
   expect(field.hasAttribute('data-1p-ignore') && field.hasAttribute('data-bwignore')).toBe(true);
   expect(document.querySelector('[data-testid=secret-keep]')).toBeNull();
-  expect(query('[data-testid=secret-lifetime-hour]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=secret-lifetime-hour]').getAttribute('aria-checked')).toBe('true');
   expect(query('[data-testid=secret-transit]').textContent).toContain('one hour');
   expect(document.querySelector('[data-testid=secret-replaces]')).toBeNull();
 
@@ -105,7 +110,7 @@ test('a temporary key is sent from Enter for an hour by default, the receipt rev
   click('[data-testid=secret-revoke]');
   await settle();
   expect(store.secrets.heldSecrets).toEqual([]);
-  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY sent, now erased');
+  expect(query('[data-testid=secret-outcome]').textContent).toBe('OPENAI_API_KEY erased');
   expect(document.querySelector('[data-testid=secret-revoke]')).toBeNull();
 
   const listed = await client.call('secrets.list', { projectId: 'p-boite' });
@@ -116,7 +121,7 @@ test('a temporary key is sent from Enter for an hour by default, the receipt rev
 test('a key sent once keeps the one-use receipt, and Settings lists only what a conversation still holds', async () => {
   const { store, outcome } = await asked();
   click('[data-testid=secret-lifetime-once]');
-  expect(query('[data-testid=secret-lifetime-once]').getAttribute('aria-pressed')).toBe('true');
+  expect(query('[data-testid=secret-lifetime-once]').getAttribute('aria-checked')).toBe('true');
   expect(query('[data-testid=secret-transit]').textContent).toContain('10 minutes');
   type(SECRET);
   click('[data-testid=secret-save]');
@@ -269,4 +274,68 @@ test('a visible secret keeps the composer from answering a different hidden ques
   query<HTMLButtonElement>('[data-testid=activity-question-next]').click();
   await settle();
   expect(replyTarget(store)?.id).toBe('hidden-question');
+});
+
+test('Send names how long the key is kept, and follows the step picked', async () => {
+  await asked();
+  expect(query('[data-testid=secret-save]').textContent).toBe('Send for 1 hour');
+  click('[data-testid=secret-lifetime-once]');
+  expect(query('[data-testid=secret-save]').textContent).toBe('Send for one use');
+});
+
+test('a value over 16 KiB is marked in the card and never sent', async () => {
+  const { part } = await asked();
+  expect(document.querySelector('[data-testid=secret-size]')).toBeNull();
+  const field = type('é'.repeat(8193));
+  expect(query('[data-testid=secret-size]').textContent).toBe('Too long by 2 bytes: 16 KiB at most');
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+  expect(query<HTMLButtonElement>('[data-testid=secret-save]').disabled).toBe(true);
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await settle();
+  expect(part().status).toBe('pending');
+  type('a'.repeat(15_000));
+  expect(query('[data-testid=secret-size]').textContent).toBe('14.6 of 16 KiB');
+  expect(query<HTMLButtonElement>('[data-testid=secret-save]').disabled).toBe(false);
+});
+
+test('the lifetime steps are one radio group: one Tab stop, the arrows pick the next step', async () => {
+  await asked();
+  const group = query('[data-testid=secret-lifetime]');
+  expect(group.getAttribute('role')).toBe('radiogroup');
+  const tabbable = [...group.querySelectorAll<HTMLButtonElement>('[role=radio]')].filter((radio) => radio.tabIndex === 0);
+  expect(tabbable.map((radio) => radio.dataset.testid)).toEqual(['secret-lifetime-hour']);
+  tabbable[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(query('[data-testid=secret-lifetime-conversation]').getAttribute('aria-checked')).toBe('true');
+  expect(document.activeElement).toBe(query('[data-testid=secret-lifetime-conversation]'));
+  expect(query('[data-testid=secret-save]').textContent).toContain('for the conversation');
+});
+
+test('keys that come after Send stay out of every other field: the field keeps the focus while sending, then the frame takes it', async () => {
+  const { outcome } = await asked();
+  const field = query<HTMLInputElement>('[data-testid=secret-field]');
+  field.focus();
+  type(SECRET);
+  field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  flushSync();
+  // Read-only, not disabled: a disabled field would drop the focus to the page at once.
+  expect([field.readOnly, field.disabled, document.activeElement === field]).toEqual([true, false, true]);
+  await outcome;
+  await settle();
+  expect(document.querySelector('[data-testid=secret-field]')).toBeNull();
+  expect(document.activeElement).toBe(query('[data-testid=composer]'));
+});
+
+test('a docked card cut by a short chat fades at its fold until it is scrolled to Decline', async () => {
+  await asked();
+  const card = query<HTMLElement>('[data-testid=thread-decision] [data-testid=secret-card]');
+  let top = 0;
+  Object.defineProperty(card, 'scrollHeight', { configurable: true, get: () => 190 });
+  Object.defineProperty(card, 'clientHeight', { configurable: true, get: () => 100 });
+  Object.defineProperty(card, 'scrollTop', { configurable: true, get: () => top });
+  card.dispatchEvent(new Event('scroll'));
+  expect(card.hasAttribute('data-more-below')).toBe(true);
+  top = 90;
+  card.dispatchEvent(new Event('scroll'));
+  expect(card.hasAttribute('data-more-below')).toBe(false);
 });

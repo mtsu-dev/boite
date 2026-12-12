@@ -1,28 +1,82 @@
 export const strings = {
 
   palette: {
-    placeholder: 'Search threads, messages or commands',
+    placeholder: 'Search conversations, messages, projects or commands',
     searchAll: 'Search all',
     mentions: 'Mentions in messages',
     searchFailed: 'Some messages could not be searched.',
     speakers: { user: 'You:', assistant: 'Agent:' },
-    matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
-    /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */
-    groups: { running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
+    matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent conversation:' },
+    /** A heading over threads in one state: at work, the rest by recency, done, archived. */
+    groups: { running: 'Running', finished: 'Recent', done: 'Done', archived: 'Archived' },
+    /** Beside a heading cut at its cap: how many rows it left out, and how to reach them. */
+    moreOne: '1 more',
+    more: '{count} more',
+    moreHint: 'Type a name to find the others',
     projects: 'Projects',
+    machines: 'Machines',
+    /** Extra words a machine row answers to. */
+    machineWords: 'machine computer server rename updates',
     /** Extra words a project row answers to: picking one starts a thread there. */
-    newThreadWords: 'new thread start draft',
-    find: 'Find in this thread',
+    newThreadWords: 'new conversation thread start draft',
+    /**
+     * Extra words each command row answers to, never shown: the ways people
+     * name what the row does. Written per language, so a French query finds
+     * French words; accents never count.
+     */
+    keywords: {
+      newThread: 'draft start',
+      addProject: 'folder open',
+      importSession: 'transcript history resume',
+      pin: 'favourite top',
+      rename: 'title',
+      retitle: 'title agent name',
+      find: 'search text',
+      copyAnswer: 'clipboard reply response',
+      exportThread: 'download markdown html transcript save',
+      panel: 'browser surface',
+      subagents: 'subagent agent team workflow steps graph plan run',
+      changes: 'git diff working tree',
+      files: 'tree directory explorer',
+      tasks: 'todo goal loop',
+      trace: 'processes load',
+      terminal: 'shell console powershell cmd bash',
+      stash: 'composer aside later draft',
+      sendAndDraft: 'composer submit',
+      settings: 'preferences options',
+      appearance: 'theme material buttons toolbar',
+      keyboard: 'shortcut shortcuts keys hotkey chord wheel',
+      composerAttach: 'file upload image picture',
+      taskManager: 'cpu gpu ram memory disk storage network processes usage',
+      archived: 'archive restore unarchive old hidden',
+      reopen: 'undo closed restore unarchive last',
+      providers: 'accounts login install',
+      pair: 'phone link devices',
+      tour: 'onboarding guide tour intro',
+      archive: 'close remove',
+      plugin: 'plugin extension',
+      colorTheme: 'theme color colour palette scheme'
+    },
+    /** The heading over the colour themes, each one a row that puts it in place. */
+    colorThemes: 'Color themes',
+    /** Beside the colour theme in use. */
+    currentTheme: 'In use',
+    /** The heading over the files of the open thread's project that match the query; one opens in the side panel. */
+    fileHeading: 'Files',
+    /** The keys the palette answers to, at its foot. */
+    legend: { move: 'Move', pick: 'Open', close: 'Close' },
+    find: 'Find in this conversation',
     terminal: 'Show or hide the terminal',
     commands: 'Commands',
     empty: 'Nothing matches.',
-    newThread: 'New thread',
+    newThread: 'New conversation',
     /** A subagent's row, after its title: the thread that started it, so two "Explore" rows read apart. */
     subagentOf: 'in {parent}',
     addProject: 'Add a project',
     importSession: 'Import a session',
     settings: 'Open settings',
     appearance: 'Appearance settings',
+    keyboard: 'Keyboard shortcuts',
     providers: 'Providers and accounts',
     pair: 'Add a device',
     sidebar: 'Toggle the sidebar',
@@ -33,11 +87,11 @@ export const strings = {
     tasks: 'Show the tasks',
     subagents: 'Show the subagents',
     agents: 'Open the mochis',
-    pin: 'Pin this thread',
-    unpin: 'Unpin this thread',
-    rename: 'Rename this thread',
-    retitle: 'Regenerate the title of this thread',
-    archive: 'Archive this thread',
+    pin: 'Pin this conversation',
+    unpin: 'Unpin this conversation',
+    rename: 'Rename this conversation',
+    retitle: 'Regenerate the title of this conversation',
+    archive: 'Archive this conversation',
     themeDark: 'Theme: dark',
     themeLight: 'Theme: light',
     themeSystem: 'Theme: system'

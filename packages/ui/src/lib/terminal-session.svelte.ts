@@ -29,12 +29,13 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { SearchAddon } from '@xterm/addon-search';
 import type { IDecoration, IMarker, Terminal } from '@xterm/xterm';
 import type { RpcEvents, TerminalShell, TerminalState } from '@boite/contracts';
-import { TERMINAL_COMMANDS, isMac } from './keybindings';
+import { isMac, terminalKey } from './keybindings';
 import { openExternal } from './links';
 import { touchScreen } from './device';
 import { readTerminalCursor, readTerminalGpu } from './terminal-cursor';
 import { clearLineKeys, parseConEmuCwd, parsePromptMark } from './terminal-marks';
 import { ShellStatusReader } from './terminal-status';
+import { canDraw, fontFamily, hexColour, mixHex, theme, token } from './terminal-theme';
 import type { Store } from './store.svelte';
 
 /** Local attachment metadata; the core's snapshot stays unchanged on the wire. */
@@ -57,6 +58,8 @@ const FONT_WAIT_MS = 400;
 const FONT_SIZE = 13;
 /** Lines kept above the screen. Ten thousand lines of 120 columns are a few megabytes. */
 const SCROLLBACK = 10_000;
+/** Matches Find highlights; past it the counter says the total is more. */
+export const FIND_LIMIT = 2000;
 /** Commands whose dots are kept: older ones scrolled out of the buffer long ago. */
 const MAX_MARKS = 1000;
 /** How long a screen out of the page keeps its xterm before the core's snapshot is all it needs. */
@@ -74,69 +77,6 @@ const WARM_SCREENS = 2;
  */
 function shellOwnsKey(event: KeyboardEvent): boolean {
   return event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && /^[a-z[\]\\^_@ ]$/i.test(event.key);
-}
-
-const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
-const capitalized = (name: string) => name[0]!.toUpperCase() + name.slice(1);
-
-function token(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-
-/** The chrome's own tokens, ANSI colours included, so the terminal changes with the theme. */
-function theme() {
-  const colours: Record<string, string> = {};
-  for (const name of ANSI) {
-    colours[name] = token(`--ansi-${name}`);
-    colours[`bright${capitalized(name)}`] = token(`--ansi-bright-${name}`);
-  }
-  return {
-    ...colours,
-    background: token('--color-terminal-background'),
-    foreground: token('--color-foreground'),
-    cursor: token('--color-foreground'),
-    cursorAccent: token('--color-terminal-background'),
-    selectionBackground: token('--color-selection'),
-    scrollbarSliderBackground: token('--color-border'),
-    scrollbarSliderHoverBackground: token('--color-edge'),
-    scrollbarSliderActiveBackground: token('--color-edge'),
-    overviewRulerBorder: 'transparent'
-  };
-}
-
-let probe: CanvasRenderingContext2D | null | undefined;
-
-/** A 2D canvas, which xterm's scrollbar ruler draws on. A test page (jsdom) has none. */
-function canDraw(): boolean {
-  probe ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  return probe !== null;
-}
-
-/**
- * Any CSS colour as `#rrggbb`, the only form xterm takes for a decoration.
- * A theme token can be `oklch(...)` or `color-mix(...)`: the canvas resolves it.
- */
-function hexColour(colour: string, fallback: string): string {
-  if (/^#[0-9a-f]{6}$/i.test(colour)) return colour;
-  probe ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  if (!probe || colour.length === 0) return fallback;
-  probe.clearRect(0, 0, 1, 1);
-  probe.fillStyle = fallback;
-  probe.fillStyle = colour;
-  probe.fillRect(0, 0, 1, 1);
-  const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
-  if (a === 0) return fallback;
-  return `#${[r, g, b].map((n) => n!.toString(16).padStart(2, '0')).join('')}`;
-}
-
-/** `a` moved toward `b` by `amount`, both `#rrggbb`: a match tint that keeps the text under it legible. */
-export function mixHex(a: string, b: string, amount: number): string {
-  const channel = (hex: string, at: number) => parseInt(hex.slice(at, at + 2), 16);
-  return `#${[1, 3, 5].map((at) => Math.round(channel(a, at) + (channel(b, at) - channel(a, at)) * amount).toString(16).padStart(2, '0')).join('')}`;
-}
-
-function fontFamily(): string {
-  return token('--font-terminal');
 }
 
 /** A cell measured before the code font arrived stays that wide: wait for the font, but not for long. */
@@ -183,6 +123,8 @@ export class TerminalSession {
   #term: Terminal | null = null;
   #fit: FitAddon | null = null;
   #search: SearchAddon | null = null;
+  /** The match found last, drawn over the selection the addon puts on it. */
+  #activeMatch: IDecoration[] = [];
   #webgl: { dispose(): void } | null = null;
   #webglLost: { dispose(): void } | null = null;
   #WebglAddon: (new () => { dispose(): void; onContextLoss: (listener: () => void) => { dispose(): void } }) | null = null;
@@ -233,7 +175,8 @@ export class TerminalSession {
   ) {
     this.element = document.createElement('div');
     this.element.className = 'terminal-screen';
-    this.element.style.cssText = 'width: 100%; height: 100%;';
+    this.element.style.cssText = 'width: 100%; height: 100%; outline: none;';
+    this.element.addEventListener('keydown', (event) => this.#earlyKey(event));
     // Output sent while the socket was down never arrived, and a restarted core
     // has no shell any more: back on line, the screen is redrawn from the core.
     this.#cleanups.push($effect.root(() => {
@@ -260,6 +203,12 @@ export class TerminalSession {
     this.#onexit = options.onexit;
     this.#wantsFocus = options.autofocus && !touchScreen();
     host.append(this.element);
+    // The keyboard comes here at once: xterm loads and the shell attaches a moment
+    // later, and what is typed meanwhile waits for it (`#earlyKey`).
+    if (this.#wantsFocus && !this.#opened) {
+      this.element.tabIndex = -1;
+      this.element.focus({ preventScroll: true });
+    }
     if (this.#releaseTimer !== null) clearTimeout(this.#releaseTimer);
     this.#releaseTimer = null;
     this.#observer?.disconnect();
@@ -291,6 +240,11 @@ export class TerminalSession {
 
   focus(): void {
     this.#term?.focus();
+  }
+
+  /** The size the shell was last told, or null before this screen attached. */
+  get size(): { cols: number; rows: number } | null {
+    return this.#sent;
   }
 
   dispose(): void {
@@ -339,6 +293,7 @@ export class TerminalSession {
     for (const mark of this.#marks) mark.decoration?.dispose();
     this.#marks = [];
     this.#dropGpu();
+    this.#clearActiveMatch();
     this.#term?.dispose();
     this.#term = null;
     this.#fit = null;
@@ -358,6 +313,7 @@ export class TerminalSession {
     this.searchOpen = false;
     this.searchResults = null;
     this.#query = '';
+    this.#clearActiveMatch();
     this.#search?.clearDecorations();
     this.#term?.clearSelection();
     this.focus();
@@ -370,6 +326,7 @@ export class TerminalSession {
     if (query.length === 0) {
       this.#query = '';
       this.searchResults = null;
+      this.#clearActiveMatch();
       search.clearDecorations();
       this.#term?.clearSelection();
       return;
@@ -378,8 +335,42 @@ export class TerminalSession {
     if (query !== this.#query) this.#term?.clearSelection();
     this.#query = query;
     const options = { decorations: this.#searchColours() };
-    if (backwards) search.findPrevious(query, options);
-    else search.findNext(query, options);
+    const found = backwards ? search.findPrevious(query, options) : search.findNext(query, options);
+    this.#showActiveMatch(found);
+  }
+
+  #clearActiveMatch(): void {
+    for (const decoration of this.#activeMatch) decoration.dispose();
+    this.#activeMatch = [];
+  }
+
+  /**
+   * The addon selects the match it found, and both renderers paint a selected
+   * cell in the selection's colour over the match's: the current match would
+   * read as a faint selection. A decoration on the top layer, row by row of
+   * the selection, gives it the accent back.
+   */
+  #showActiveMatch(found: boolean): void {
+    this.#clearActiveMatch();
+    const term = this.#term;
+    const range = found ? term?.getSelectionPosition() : undefined;
+    if (!term || !range) return;
+    const buffer = term.buffer.active;
+    const background = hexColour(token('--color-accent'), '#8b7cf6');
+    const foreground = hexColour(token('--color-accent-ink'), '#15111f');
+    for (let row = range.start.y; row <= range.end.y; row++) {
+      const x = row === range.start.y ? range.start.x : 0;
+      const width = (row === range.end.y ? range.end.x : term.cols) - x;
+      if (width <= 0) continue;
+      const marker = term.registerMarker(row - buffer.baseY - buffer.cursorY);
+      const decoration = marker ? term.registerDecoration({ marker, x, width, layer: 'top', backgroundColor: background, foregroundColor: foreground }) : undefined;
+      if (!decoration) {
+        marker?.dispose();
+        continue;
+      }
+      decoration.onDispose(() => marker!.dispose());
+      this.#activeMatch.push(decoration);
+    }
   }
 
   openHistory(): void {
@@ -412,9 +403,10 @@ export class TerminalSession {
   }
 
   /**
-   * Scrolls to the prompt of the command above the screen's top, or below it.
-   * False when there is none, or the shell does not mark them: the key then
-   * goes to the shell.
+   * Scrolls to the prompt of the command above the screen's top, or below it,
+   * or up to the oldest line kept once that prompt left the scrollback. False
+   * when there is nowhere to go, or the shell does not mark its commands: the
+   * key then goes to the shell.
    */
   jump(direction: -1 | 1): boolean {
     const term = this.#term;
@@ -425,8 +417,15 @@ export class TerminalSession {
       ? lines.filter((line) => line < top).at(-1)
       : lines.find((line) => line > top);
     if (target === undefined) {
-      if (direction > 0) term.scrollToBottom();
-      return direction > 0 && top < term.buffer.active.baseY;
+      if (direction > 0) {
+        term.scrollToBottom();
+        return top < term.buffer.active.baseY;
+      }
+      // The prompt above left the scrollback with the start of a long output:
+      // the oldest line kept is as far up as that command goes.
+      if (top === 0) return false;
+      term.scrollToLine(0);
+      return true;
     }
     term.scrollToLine(target);
     return true;
@@ -490,13 +489,15 @@ export class TerminalSession {
     this.#term = term;
     this.#fit = fit;
     if (searchModule !== null) {
-      const search = new searchModule.SearchAddon({ highlightLimit: 2000 });
+      const search = new searchModule.SearchAddon({ highlightLimit: FIND_LIMIT });
       term.loadAddon(search);
       this.#search = search;
       const results = search.onDidChangeResults(({ resultIndex, resultCount }) => {
         this.searchResults = this.#query.length === 0 ? null : { index: resultIndex, count: resultCount };
       });
-      this.#screenCleanups.push(() => results.dispose());
+      // A click or a drag elsewhere moves the selection off the match: its colour goes with it.
+      const selection = term.onSelectionChange(() => { if (!term.hasSelection()) this.#clearActiveMatch(); });
+      this.#screenCleanups.push(() => { results.dispose(); selection.dispose(); });
     }
     this.#listenToShell(term);
     term.attachCustomKeyEventHandler((event) => this.#key(event));
@@ -633,7 +634,10 @@ export class TerminalSession {
       overviewRulerOptions: mark.status === 'running' ? undefined : { color: colour, position: 'left' }
     }) ?? null;
     mark.decoration = decoration;
+    // xterm calls this at every render of the screen, each blink of the cursor included: the element, made once per
+    // decoration, is set up once. A title written again, even the same, starts the webview's tooltip delay over.
     decoration?.onRender((element) => {
+      if (element.classList.contains('command-mark')) return;
       element.classList.add('command-mark');
       element.dataset['status'] = mark.status ?? '';
       element.style.setProperty('--mark-colour', colour);
@@ -646,7 +650,8 @@ export class TerminalSession {
     const match = hexColour(token('--ansi-yellow'), '#e5e510');
     const ground = hexColour(token('--color-terminal-background'), '#000000');
     return {
-      matchBackground: mixHex(ground, match, 0.35),
+      // Strong enough to find on a white screen too, where the light theme's darker yellow is mixed in.
+      matchBackground: mixHex(ground, match, 0.55),
       matchOverviewRuler: match,
       activeMatchBackground: accent,
       activeMatchColorOverviewRuler: accent
@@ -711,6 +716,8 @@ export class TerminalSession {
     if (!this.#opened) {
       term.open(this.element);
       this.#opened = true;
+      // From here xterm's own field takes the keys, and a click lands in it.
+      this.element.removeAttribute('tabindex');
     }
     // A new context draws the whole screen once; a screen back from the DOM renderer has none.
     this.#useGpu(term);
@@ -812,22 +819,43 @@ export class TerminalSession {
   }
 
   /** False hands the key to the page (the app's chord, the browser's paste) instead of the shell. */
+  /**
+   * A key pressed on the screen before xterm opened in it, right after the
+   * drawer opened: its text joins what the shell gets once it attaches.
+   * Chords are left to the app.
+   */
+  #earlyKey(event: KeyboardEvent): void {
+    if (this.#opened || event.target !== this.element || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    let data: string | null = null;
+    if (event.key === 'Enter') data = '\r';
+    else if (event.key === 'Tab') data = '\t';
+    else if (event.key === 'Backspace') {
+      event.preventDefault();
+      this.#typed = [...this.#typed].slice(0, -1).join('');
+      return;
+    } else if ([...event.key].length === 1) data = event.key;
+    if (data === null) return;
+    event.preventDefault();
+    if (this.#typed.length < 4096) this.#typed += data;
+  }
+
   #key(event: KeyboardEvent): boolean {
     if (event.type !== 'keydown') return true;
     const term = this.#term;
     // The drawer's tabs, splits, find and recent commands, before the app's
     // chords and the shell. A full-screen program keeps its Ctrl+letter chords.
-    const scoped = this.store.commandForKey(event, 'terminal');
-    if (scoped !== null && TERMINAL_COMMANDS.includes(scoped)
-      && !(term?.buffer.active.type === 'alternate' && shellOwnsKey(event))
-      && this.store.terminalCommand(this.id, scoped)) {
+    const { own, page: command, ahead } = terminalKey(this.store.bindings, event);
+    const fullScreenKey = term?.buffer.active.type === 'alternate' && shellOwnsKey(event);
+    if (own !== null && !fullScreenKey && this.store.terminalCommand(this.id, own)) {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
-    const command = this.store.commandForKey(event);
     // The terminal's own key always answers, or there is no way back out of it.
     if (command === 'terminal') return false;
+    // A key the user limited to a terminal answers there ahead of the shell, as the terminal's own keys do.
+    if (command !== null && ahead && !fullScreenKey) return false;
     // Ctrl+Backspace deletes a word everywhere on Windows and Linux; a terminal
     // sends a plain backspace for it, so the shell gets its own word delete.
     if (!isMac() && event.key === 'Backspace' && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {

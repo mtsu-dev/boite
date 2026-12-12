@@ -1,7 +1,9 @@
 import { expect, vi } from 'vitest';
 import { confirm } from '../lib/confirm.svelte';
 import { store } from '../lib/store.svelte';
-import { projectMenu } from '../lib/project-menu';
+import { projectMenu, renameProject } from '../lib/project-menu';
+import { actionNotice } from '../lib/action-notice.svelte';
+import { projectName } from '../lib/format';
 import { query, test, type, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -27,6 +29,8 @@ test('renaming a project selects its current name, rejects blanks, saves with En
   expect(store.projects.find(p => p.id === project.id)?.path).toBe(path);
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
   expect(query('[data-project-id="p-boite"][data-testid=project-row]').textContent).toContain('My project');
+  // A long name is cut on the row: its tooltip carries it whole, over the folder.
+  expect(query('[data-project-id="p-boite"][data-testid=project-row] .name').getAttribute('title')).toBe(`My project\n${path}`);
   const again = await rename();
   await type(again, 'Discard this');
   again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -42,12 +46,12 @@ test('project menus keep Mark done separate from Archive, which can stop pending
   await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
   const labelOf = (el: Element) => el.textContent?.trim().replace(/\s+/g, ' ');
   const labels = Array.from(document.querySelectorAll('[data-testid=context-menu] [data-row]'), labelOf);
-  // Open and Add to message come first, then title, pin and ID actions. t-bench is still working, so Mark done is disabled and says why.
-  expect(labels).toEqual(['Open', 'Add to message', 'Rename', 'Regenerate title', 'Pin', 'Copy thread ID', 'Mark done Still working', 'Archive', 'Move to a project', 'Delete']);
+  // Open, Open in a new tab and Add to message come first, then title, pin and ID actions, then Hide until later beside Done and Archive. t-bench is still working, so Mark done is disabled and says why.
+  expect(labels).toEqual(['Open', 'Open in a new tab', 'Add to message', 'Rename', 'Regenerate title', 'Pin', 'Copy conversation ID', 'Hide until later', 'Mark done Still working', 'Archive', 'Move to a project', 'Delete']);
   expect(query('[data-testid=context-menu] [data-value=more]').getAttribute('aria-haspopup')).toBe('menu');
   const groups = () => Array.from(query('[data-testid=context-menu]').querySelectorAll('[data-row], [role=separator]'))
     .map(el => el.getAttribute('role') === 'separator' ? '|' : labelOf(el)).join(',');
-  expect(groups()).toBe('Open,Add to message,|,Rename,Regenerate title,Pin,Copy thread ID,|,Mark done Still working,Archive,|,Move to a project,|,Delete');
+  expect(groups()).toBe('Open,Open in a new tab,Add to message,|,Rename,Regenerate title,Pin,Copy conversation ID,|,Hide until later,Mark done Still working,Archive,|,Move to a project,|,Delete');
   // The group opens its list in place, no panel in it (the panel selector has them), and Back returns.
   query<HTMLButtonElement>('[data-testid=context-menu] [data-value=more]').click();
   await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
@@ -103,6 +107,16 @@ test('removing a project asks first, and Cancel keeps it', async ({ app: _app })
   expect(store.projects.length).toBe(2);
 });
 
+test('Drafts cannot leave Boite: its menu offers no Remove and the fake core refuses it', async ({ app: _app }) => {
+  const project = await store.client!.call('projects.drafts', {});
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
+  expect(document.querySelector('[data-testid=context-menu] [data-value=remove]')).toBeNull();
+  await expect(store.client!.call('projects.remove', { projectId: project.id })).rejects.toThrow('the drafts project cannot be removed');
+});
+
 test('a project rename belongs to its own machine and a prompt cannot follow a replaced client', async ({ app: _app, ready }) => {
   const remote = await ready({ delayMs: 0 });
   const project = remote.store.projects.find(p => p.id === 'p-boite')!;
@@ -129,4 +143,84 @@ test('a project rename belongs to its own machine and a prompt cannot follow a r
   await waitFor(() => confirm.current === null);
   expect(asked.mock.calls.some(([method]) => method === 'projects.rename')).toBe(false);
   expect(remote.store.projects.find(p => p.id === project.id)?.name).toBe('Remote project');
+});
+
+test('the project filter cuts a long name on one line and shows each folder as the picker does', async ({ app: _app }) => {
+  const { workspace } = await import('../lib/workspace.svelte');
+  const { shortPath } = await import('../lib/format');
+  const project = store.projects.find(p => p.id === 'p-boite')!;
+  await store.renameProject(project.id, 'ProjetAvecUnNomSansAucunEspace'.repeat(4));
+  workspace.view = 'recent';
+  await waitFor(() => document.querySelector('[data-testid=grouping-options]') !== null);
+  query<HTMLButtonElement>('[data-testid=grouping-options]').click();
+  await waitFor(() => document.querySelector('[data-testid=project-filter]') !== null);
+  query<HTMLButtonElement>('[data-testid=project-filter]').click();
+  const rowOf = () => [...document.querySelectorAll<HTMLElement>('[data-testid=project-filter-menu] .item')].find(item => item.textContent?.includes('ProjetAvec'));
+  await waitFor(() => rowOf() !== undefined);
+  const item = rowOf()!;
+  expect(item.classList.contains('clip')).toBe(true);
+  expect(item.title).toBe(project.path);
+  expect(item.querySelector('.hint')?.textContent).toBe(shortPath(project.path));
+  workspace.view = 'projects';
+});
+
+test('a right click on an empty card opens its project menu, as on its name', async ({ app: _app }) => {
+  const { contextMenu } = await import('../lib/context-menu.svelte');
+  const project = (await store.addProject('C:/Dev/Empty', { navigate: false }))!;
+  // A card without a thread sits in the No threads fold unless it is open: starting a draft there keeps it a card.
+  const { workspace } = await import('../lib/workspace.svelte');
+  await workspace.select(store, undefined, project.id);
+  const line = () => document.querySelector<HTMLElement>(`[data-testid=sidebar] section[data-project-id="${project.id}"] .none`);
+  await waitFor(() => line() !== null);
+  line()!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+  expect(contextMenu.current?.items.some(item => 'id' in item && item.id === 'rename')).toBe(true);
+  contextMenu.close();
+});
+
+test('Copy path says in a toast that the path is on the clipboard', async ({ app: _app }) => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    const project = store.projects.find(p => p.id === 'p-boite')!;
+    projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+    await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=copy]') !== null);
+    query<HTMLButtonElement>('[data-testid=context-menu] [data-value=copy]').click();
+    await waitFor(() => document.querySelector('[data-testid=action-toast]') !== null);
+    expect(writeText).toHaveBeenCalledWith(project.path);
+    expect(query('[data-testid=action-toast]').textContent).toContain('Path copied');
+    expect(query('[data-testid=action-toast]').textContent).toContain(project.path);
+    // It only tells: no button to run.
+    expect(document.querySelector('[data-testid=action-toast-run]')).toBeNull();
+  } finally {
+    actionNotice.dismiss();
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  }
+});
+
+test('Keys for agents from Manage project says the keys are every project\'s and leads back', async ({ app: _app }) => {
+  const project = store.projects.find(p => p.id === 'p-boite')!;
+  projectMenu(new MouseEvent('contextmenu', { clientX: 40, clientY: 30 }), store, project);
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=manage]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=manage]').click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-value=secrets]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-value=secrets]').click();
+  await waitFor(() => document.querySelector('[data-testid=secrets-from]') !== null);
+  expect(query('[data-testid=secrets-from]').textContent).toContain(`shared by every project, ${projectName(project)} included`);
+  query<HTMLButtonElement>('[data-testid=secrets-from-back]').click();
+  await waitFor(() => store.page !== 'settings');
+});
+
+test('F2 on a project card renames that project, as its menu does; Drafts keeps its name', async ({ app: _app }) => {
+  const row = query<HTMLButtonElement>('[data-project-id="p-boite"][data-testid=project-row]');
+  row.focus();
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }));
+  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'confirm-name');
+  const input = query<HTMLInputElement>('[data-testid=confirm-name]');
+  await type(input, 'Renamed by F2');
+  query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
+  await waitFor(() => store.projects.find(p => p.id === 'p-boite')?.name === 'Renamed by F2');
+  await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
+  const drafts = await store.client!.call('projects.drafts', {});
+  await renameProject(store, drafts);
+  expect(confirm.current).toBeNull();
 });

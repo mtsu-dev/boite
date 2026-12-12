@@ -363,7 +363,8 @@ export class KeeperClient {
       }
       case 'listed': { const answer = this.#listing.get(frame.req); this.#listing.delete(frame.req); answer?.(frame.processes); return; }
       // Told to stop while this core is attached: the exits of what it ends follow, then the socket closes.
-      case 'stopping': this.#stopping = true; this.#options.log('warn', `the keeper stops: ${frame.reason}`); return;
+      // A stop is asked for (a signal, the app quitting), not a failure: what it ends logs its own exits.
+      case 'stopping': this.#stopping = true; this.#options.log('info', `the keeper stops: ${frame.reason}`); return;
     }
   }
 

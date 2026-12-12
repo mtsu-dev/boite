@@ -1,4 +1,5 @@
-import { parseGroupRelayUrl, type Group } from '@boite/contracts';
+import { parseGroupRelayUrl, type AgentMailbox, type Group } from '@boite/contracts';
+import { fill, strings } from './strings';
 
 export function triggerPatterns(input: string): string[] {
   const paths: string[] = [];
@@ -32,4 +33,16 @@ export function triggerWebhookUrl(path: string, endpoint: string | null, publicU
     if (base.protocol === 'http:' || base.protocol === 'https:') return new URL(path, base).href;
   }
   return null;
+}
+
+/**
+ * How a Mail trigger names its mailbox. Only a mailbox Boite reads is
+ * "read-only": one whose sign-in never finished, was disconnected or lost
+ * its access says so, even when it already has a connector.
+ */
+export function mailboxLabel(box: Pick<AgentMailbox, 'connector' | 'status'>): string {
+  const t = strings.agents.triggers;
+  if (!box.connector) return t.mailboxNone;
+  if (box.status === 'connected') return fill(t.mailboxConnector, { connector: box.connector });
+  return fill(box.status === 'lost' ? t.mailboxConnectorLost : t.mailboxConnectorWaiting, { connector: box.connector });
 }

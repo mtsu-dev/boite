@@ -71,21 +71,23 @@ test('a rewind beside another working agent says the files were left as they are
   expect(store.error).toBe(strings.composer.filesBusy);
 });
 
-test('a rewind says nothing of files only a Git pull changed, and names those another edit changed too', async ({ ready }) => {
+test('a rewind says how many files it restored, nothing of files only a Git pull changed, and names those another edit changed too', async ({ ready }) => {
   const { store, client } = await ready();
   const [kept, edited] = await twoTurns(client, 't-trace');
   await store.open('t-trace');
   const call = client.call.bind(client);
   let git = { kept: 3, refused: 0, refusedPaths: [] as string[] };
+  let restored: { status: 'restored' | 'unchanged'; count: number } = { status: 'restored', count: 2 };
   vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
     const result = await call(method, params);
-    if (method === 'threads.rewind') return { ...result as object, files: { status: 'restored', count: 2, git } } as typeof result;
+    if (method === 'threads.rewind') return { ...result as object, files: { ...restored, git } } as typeof result;
     return result;
   });
   rewindNotice.dismiss();
   await store.rewind(edited);
   expect(store.error).toBeNull();
-  expect(rewindNotice.current).toBeNull();
+  // The files put back are counted; the ones only Git changed go unsaid.
+  expect(rewindNotice.current).toEqual({ kind: 'restored', title: strings.composer.filesRestoredTitle, text: strings.composer.filesRestoredMany.replace('{count}', '2') });
   git = { kept: 1, refused: 5, refusedPaths: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'] };
   await store.rewind(kept);
   // Nothing failed: the files were left as they are on purpose, which a notice says, not an error.
@@ -94,6 +96,7 @@ test('a rewind says nothing of files only a Git pull changed, and names those an
   // The next rewind replaces it, with nothing when it left no file.
   const [, next] = await twoTurns(client, 't-trace');
   git = { kept: 1, refused: 0, refusedPaths: [] };
+  restored = { status: 'unchanged', count: 0 };
   await store.rewind(next);
   expect(rewindNotice.current).toBeNull();
 });

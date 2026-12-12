@@ -62,7 +62,7 @@ async function leaveSettings(draft?: string) {
     await mobileAction(page, 'mobile-conversations');
     const row = `[...document.querySelectorAll('${id('draft-row')}')].find(row => row.title === ${JSON.stringify(draft ?? '')})`;
     if (draft) { await page.waitFor(`!!${row}`); await page.evaluate(`${row}.click()`); }
-    else await page.click(id('mobile-new'));
+    else await newMobileThread(page);
   }
   // On a phone the conversation slides in over the list: the bar is measured where it stops.
   await page.waitFor(`document.querySelector('${id('composer-input')}') && ${screensSettled}`);

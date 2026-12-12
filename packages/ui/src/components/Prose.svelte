@@ -74,7 +74,8 @@
    * link" gave the `#file` placeholder, never the path (#779). A long press
    * opens it on a phone (`longPress`).
    */
-  const MENU_LINK = 'a[data-file-path], a[data-thread-address]';
+  // A web link has a menu of its own too: without one, a right click on it would open nothing (webview-menu.ts).
+  const MENU_LINK = 'a[data-file-path], a[data-thread-address], a[href^="http:"], a[href^="https:"]';
   const hasMenu = (target: Element) => target.closest(MENU_LINK) !== null;
   function linkMenu(event: MouseEvent): void {
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(MENU_LINK) : null;
@@ -82,6 +83,12 @@
     const thread = anchor.dataset.threadAddress;
     if (thread) {
       contextMenu.open(event, [{ id: 'copy', label: strings.chat.copyThreadAddress }], () => void copyText(thread));
+      return;
+    }
+    if (!anchor.dataset.filePath) {
+      const href = anchor.href;
+      contextMenu.open(event, [{ id: 'open', label: strings.chat.openLink }, { id: 'copy', label: strings.chat.copyLink }],
+        (id) => { if (id === 'open') anchor.click(); else void copyText(href); });
       return;
     }
     const context = linkContext();

@@ -176,7 +176,8 @@ function activate(): () => void {
     const cached = axesCache.get(el);
     if (cached && cached.className === className) return cached.axes;
     const style = getComputedStyle(el);
-    const axes = (scrolls(style.overflowY) ? Y : 0) | (scrolls(style.overflowX) ? X : 0);
+    // A container with its own scroll controls (`data-own-scroll`, the terminal's tab strip and its arrows) gets no thumb over its content.
+    const axes = el.hasAttribute('data-own-scroll') ? 0 : (scrolls(style.overflowY) ? Y : 0) | (scrolls(style.overflowX) ? X : 0);
     axesCache.set(el, { axes, className });
     return axes;
   }

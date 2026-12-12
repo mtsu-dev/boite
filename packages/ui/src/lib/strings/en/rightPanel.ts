@@ -21,28 +21,31 @@ export const strings = {
     device: 'Device',
     window: 'Window',
     ownerOnly: "Only in the owner's app",
-    launcher: 'Open a surface in this panel',
+    launcher: 'Open a panel',
+    /** An empty panel's card on hover: the letter in its corner opens it too. */
+    cardTitle: 'Open {name}, or press {key}',
     untitled: 'Browser',
     /** The open door's last row on a desktop, beside the head's own close. */
     /** The panel launcher's search (PanelSwitcher.svelte), and what it says when nothing matches. */
     findPanel: 'Find a panel',
     noPanelMatch: 'No panel matches',
+    hiddenPanel: '{name} is hidden from this list.',
     /** The plain line under every panel's name in the launcher: what it holds. The board and the goal read apart by whose work it is. */
     roles: {
-      board: "The whole project's todos, in columns", tasks: "This thread's goal, loop, todos and watches",
-      trace: 'The programs this thread runs', messages: 'What this agent and other agents wrote each other',
-      coordination: 'Let other agents find and message this thread',
-      changes: 'What this thread changed in the code, file by file', files: "Browse and read the project's files",
-      browser: 'The web page this thread and its agent look at', device: 'A phone or emulator screen the agent drives',
-      desk: "This mochi's work now, its routines and its memory", agents: 'The helper agents this thread started',
+      board: "The whole project's todos, in columns", tasks: "This conversation's goal, loop, todos and watches",
+      trace: 'The programs this conversation runs', messages: 'What this agent and other agents wrote each other',
+      coordination: 'Let other agents find and message this conversation',
+      changes: 'What this conversation changed in the code, file by file', files: "Browse and read the project's files",
+      browser: 'The web page this conversation and its agent look at', device: 'A phone or emulator screen the agent drives',
+      desk: "This mochi's work now, its routines and its memory", agents: 'The helper agents this conversation started',
       terminal: "A command line in the project's folder", customize: 'Choose which panels this list offers'
     },
     /** The launcher's groups: the panels this thread used, newest first, then every panel by family. */
-    groups: { used: 'Used in this thread', work: 'Work', agents: 'Agents', tools: 'Tools' },
-    /** A renamed row's tooltip: the name it had before. */
+    groups: { used: 'Used in this conversation', work: 'Work', agents: 'Agents', tools: 'Tools' },
+    /** A renamed row's tooltip: its name, then the name it had before. */
     formerly: {
-      trace: 'Formerly Trace', tasks: 'Formerly Task manager', messages: 'Formerly Discussions',
-      coordination: 'Formerly Thread links', customize: 'Formerly Choose the buttons'
+      trace: '{name}, formerly Trace', tasks: '{name}, formerly Task manager', messages: '{name}, formerly Discussions',
+      coordination: '{name}, formerly Linked threads', customize: '{name}, formerly Choose the buttons'
     }
   }
 } as const;

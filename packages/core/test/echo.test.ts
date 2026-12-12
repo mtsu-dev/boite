@@ -6,6 +6,7 @@ import { connect } from '../src/client.ts';
 import { thrown } from './settle.ts';
 import { spawn } from 'node:child_process';
 import { echoDriver } from '../src/drivers/echo.ts';
+import { assertDriverRunnable } from '../src/drivers/index.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 
 let harness: TestCore;
@@ -332,6 +333,22 @@ describe('echo driver', () => {
     expect(assistant?.parts[1]).toEqual({ type: 'text', text: 'allowed' });
   });
 
+  test('the time a card waits on the user is kept apart from the turn\'s work, live and once it ends', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    const request = await requested;
+    await Bun.sleep(300);
+    const working = client.next('thread.updated', (thread) => thread.id === threadId && thread.status === 'running', 10000);
+    await client.call('permissions.answer', { requestId: request.id, decision: 'allow' });
+    // Answered, the turn works again: its row says how long it stood on the user.
+    expect((await working).waited).toBeGreaterThanOrEqual(300);
+    const done = await finished;
+    expect(done.waited).toBeGreaterThanOrEqual(300);
+    expect(done.waited).toBeLessThanOrEqual(done.finishedAt! - done.startedAt!);
+    expect((await client.call('threads.get', { threadId })).turns.find(turn => turn.id === done.id)?.waited).toBe(done.waited);
+  });
+
   test('a pending permission is listed to a client that never subscribed, and gone once answered', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
@@ -359,6 +376,17 @@ describe('echo driver', () => {
     await latecomer.call('permissions.answer', { requestId: request.id, decision: 'allow' });
     expect((await finished).status).toBe('done');
     expect(await latecomer.call('permissions.list', {})).toEqual([]);
+  });
+
+  test('a quoted "question", as a delegation letter\'s origin field carries it, is data and asks nothing', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    let asked = 0;
+    client.on('question.asked', (request) => { if (request.threadId === threadId) asked += 1; });
+    const prompt = 'Boite delegation messages.\n[{"id":"l1","origin":"question","from":"thr_child","text":"Child asks: pick one"}]';
+    const { finished } = await startTurn(client, threadId, prompt, 10000);
+    expect((await finished).status).toBe('done');
+    expect(asked).toBe(0);
+    expect(await client.call('questions.list', { threadId })).toEqual([]);
   });
 
   test('a question draws a card, is listed while it waits, and the answer comes back', async () => {
@@ -505,7 +533,110 @@ describe('echo driver', () => {
     expect((await resolved).decision).toBe('deny');
     expect((await finished).status).toBe('stopped');
     expect(await client.call('permissions.list', {})).toEqual([]);
-    expect((await client.call('threads.get', { threadId })).status).toBe('idle');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.status).toBe('idle');
+    // The card's own part is what a reloaded timeline draws: a live one would
+    // keep its buttons on a finished turn and answer nobody.
+    const cards = thread.messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(cards).toEqual([expect.objectContaining({ requestId: request.id, decision: 'deny' })]);
+  });
+
+  test('Boite closing with a permission card open leaves it unanswered, not denied by the user', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    const request = await requested;
+    const resolved = client.next('permission.resolved', (event) => event.requestId === request.id, 10000);
+    const part = client.next('message.part', (event) => event.part.type === 'permission' && event.part.requestId === request.id && event.part.decision !== null, 10000);
+    // Before, the card read "Denied", as if the user had pressed Deny.
+    await harness.core.drain();
+    expect(await resolved).toMatchObject({ decision: 'deny', unanswered: true });
+    expect((await part).part).toMatchObject({ type: 'permission', decision: 'deny', unanswered: true });
+    await finished;
+    const cards = harness.core.journal.listMessages(threadId).flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(cards).toEqual([expect.objectContaining({ requestId: request.id, decision: 'deny', unanswered: true })]);
+  });
+
+  test('a stopped turn denies its card for the agent, and the card reads unanswered: nobody denied it', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    const request = await requested;
+    const resolved = client.next('permission.resolved', (event) => event.requestId === request.id, 10000);
+    await client.call('turns.stop', { threadId });
+    // Before, a stop read as a red Denied the user never chose.
+    expect(await resolved).toMatchObject({ decision: 'deny', unanswered: true });
+    await finished;
+    const cards = (await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(cards).toEqual([{ type: 'permission', requestId: request.id, toolName: 'fake_tool', decision: 'deny', unanswered: true }]);
+  });
+
+  test('with two cards open, the one answered settles at once while the other still waits', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const asked: string[] = [];
+    client.on('permission.requested', (request) => { if (request.threadId === threadId) asked.push(request.id); });
+    const { finished } = await startTurn(client, threadId, '[permission:2]', 10000);
+    await waitFor(() => asked.length === 2, 10000);
+    const settled = client.next('message.part', (event) => event.part.type === 'permission' && event.part.requestId === asked[0] && event.part.decision !== null, 10000);
+    await client.call('permissions.answer', { requestId: asked[0]!, decision: 'allow' });
+    // Before, the first card's part stayed waiting until the second was answered too.
+    expect((await settled).part).toMatchObject({ decision: 'allow' });
+    const parts = (await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts).filter(part => part.type === 'permission');
+    expect(parts.map(part => part.type === 'permission' ? part.decision : null)).toEqual(['allow', null]);
+    await client.call('permissions.answer', { requestId: asked[1]!, decision: 'deny' });
+    expect((await finished).status).toBe('done');
+  });
+
+  test('Always allow on one card also settles an identical request already waiting', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const asked: string[] = [];
+    client.on('permission.requested', (request) => { if (request.threadId === threadId) asked.push(request.id); });
+    const { finished } = await startTurn(client, threadId, '[permission:2]', 10000);
+    await waitFor(() => asked.length === 2, 10000);
+    const other = client.next('permission.resolved', (event) => event.requestId === asked[1], 10000);
+    await client.call('permissions.answer', { requestId: asked[0]!, decision: 'allow', always: true });
+    // Before, the second card kept waiting for an answer the rule already gave.
+    expect((await other).decision).toBe('allow');
+    expect((await finished).status).toBe('done');
+    expect(await client.call('permissions.list', { threadId })).toEqual([]);
+  });
+
+  test('Auto asks nothing, as No limits: the agent runs in its own permissive mode', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    await client.call('threads.update', { threadId, permissionMode: 'bypassPermissions' });
+    const asked: string[] = [];
+    client.on('permission.requested', (event) => { if (event.threadId === threadId) asked.push(event.id); });
+    const { finished } = await startTurn(client, threadId, '[permission]', 10000);
+    expect((await finished).status).toBe('done');
+    expect(asked).toEqual([]);
+  });
+
+  test('Always allow lets the same call run without a card until the mode changes', async () => {
+    const { client, threadId } = await openEchoThread(harness);
+    const requested = client.next('permission.requested', (request) => request.threadId === threadId, 10000);
+    const first = await startTurn(client, threadId, '[permission]', 10000);
+    const request = await requested;
+    expect(await thrown(client.call('permissions.answer', { requestId: request.id, decision: 'deny', always: true }))).toThrow(/always goes with allow/);
+    await client.call('permissions.answer', { requestId: request.id, decision: 'allow', always: true });
+    expect((await first.finished).status).toBe('done');
+
+    // The same call again: no card, and its part reads Allowed.
+    const asked: string[] = [];
+    client.on('permission.requested', (event) => { if (event.threadId === threadId) asked.push(event.id); });
+    const second = await startTurn(client, threadId, '[permission]', 10000);
+    expect((await second.finished).status).toBe('done');
+    expect(asked).toEqual([]);
+    const { messages } = await client.call('threads.get', { threadId });
+    expect(messages.at(-1)?.parts).toEqual([expect.objectContaining({ type: 'permission', decision: 'allow' }), { type: 'text', text: 'allowed' }]);
+
+    // Another mode is another answer: the card comes back.
+    await client.call('threads.update', { threadId, permissionMode: 'acceptEdits' });
+    await client.call('threads.update', { threadId, permissionMode: 'default' });
+    const again = client.next('permission.requested', (event) => event.threadId === threadId, 10000);
+    const third = await startTurn(client, threadId, '[permission]', 10000);
+    const card = await again;
+    await client.call('permissions.answer', { requestId: card.id, decision: 'deny' });
+    expect((await third.finished).status).toBe('done');
   });
 
   test('with two cards open, answering one keeps the thread waiting on the other', async () => {
@@ -691,6 +822,14 @@ describe('echo driver', () => {
       failure = (error as Error).message;
     }
     expect(failure).toBe('the account no login is not logged in');
+    // The refusal carries the agent's name: the screen says it in its own language rather than this account's.
+    let data: unknown;
+    try {
+      assertDriverRunnable('claude-sdk', harness.core.providers.summary('claude'), harness.core.accounts.require(account.id));
+    } catch (error) {
+      data = (error as { data?: unknown }).data;
+    }
+    expect(data).toMatchObject({ providerId: 'claude', providerName: 'Claude' });
   });
 
   test('a model change resets the effort to the new model default, and an unknown level is refused', async () => {

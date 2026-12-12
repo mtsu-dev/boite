@@ -89,7 +89,7 @@ function listen(): void {
 }
 
 export function mobileOverlay(close: () => void): () => void {
-  if (!window.matchMedia('(max-width: 720px)').matches) return () => {};
+  if (!window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) return () => {};
   listen();
   const id = secureId();
   let depth = 0;

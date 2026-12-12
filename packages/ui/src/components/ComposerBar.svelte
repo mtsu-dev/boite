@@ -1,7 +1,6 @@
 <script lang="ts">
   import { ArrowUp, LoaderCircle, Mic, MicOff, Square } from '@lucide/svelte';
   import { tick } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
   import { effectiveCompaction, type AgentSelection, type PermissionMode, type PermissionRequest, type ProviderSummary, type QuestionRequest } from '@boite/contracts';
   import { formatTokens, providerName } from '../lib/format';
   import { confirm } from '../lib/confirm.svelte';
@@ -21,12 +20,14 @@
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
   import { controlMenu } from '../lib/controls';
   import { keepFocus } from '../lib/focus';
+  import { touchScreen } from '../lib/device';
+  import { linuxShell } from '../lib/shell-platform';
   import { contextLevel, contextPercent } from '../lib/tokens';
   import { speedControl } from '../lib/model-speeds';
-  import { desktopSettings, settingsDestination } from '../lib/settings-tabs';
   import { machineAway } from '../lib/machine-away';
   import { declineHint } from '../lib/composer-placeholder';
   import { repliesOf } from '../lib/question-reply.svelte';
+  import { fitChipWords } from '../lib/chip-words';
   import { workspace } from '../lib/workspace.svelte';
   import PluginSlotButtons from './PluginSlotButtons.svelte';
 
@@ -37,7 +38,7 @@
    * permission (an icon and a word), the same three on a thread, a bot and a
    * phone, the context's ring and "x% context left" once it matters, then dictation and one round
    * button that is Send, or Stop while a turn runs and nothing typed waits to go
-   * (not while it stands on a decision of the owner's); with words typed the
+   * (a decision of the owner's waiting too); with words typed the
    * turn's Stop waits in the foot's line. While the field
    * answers a question the button is the words "Answer", the one commit of
    * the card's picks with the text and files: the primary once something is
@@ -110,18 +111,26 @@
   let options = $state<ComposerOptions | undefined>(undefined);
   let slider = $state<EffortSlider | undefined>(undefined);
   let stopping = $derived(store.busy);
-  /** The turn stands still on the owner's answer (a permission, a question it stopped for): Deny or Skip is the way out, Escape still stops. */
-  let held = $derived(store.openThread?.status === 'waiting');
-  /** One round button at the row's end: Stop while a turn runs and nothing typed waits to go, Send otherwise. */
+  /**
+   * One round button at the row's end: Stop while a turn runs and nothing typed waits to go, Send otherwise.
+   * A turn standing on the owner's answer keeps it: Stop ends the turn and answers nothing (the card reads Not answered).
+   */
   /** Nothing reaches a machine out of reach: no Stop, and Send queues what is written for its return. */
-  let stopShown = $derived(stopping && !held && !answering && !waiting && !(canSend && typed) && !machineAway(store));
+  // A running loop's bar holds the one Stop, for the turn and the loop (`ThreadActivity`).
+  let stopShown = $derived(stopping && store.openThread?.activity?.loop?.status !== 'active' && !answering && !waiting && !(canSend && typed) && !machineAway(store));
   /** Send declines: a permission waits and the box holds something to send. */
-  let declines = $derived(!answering && !waiting && canSend && declining ? declineHint(declining) : null);
+  let declines = $derived(!answering && !waiting && canSend && declining ? declineHint(declining, store.pendingPermissions.filter((request) => request.threadId === key).length) : null);
   /** Why Answer cannot act yet: nothing picked or typed. */
   let answerWaits = $derived(answering && !typed && !repliesOf(store).picks[answering.id]?.length
     ? (answering.options.length > 0 ? strings.chat.questionPickOrType : strings.chat.questionTypeFirst) : null);
 
   let picker = $state<HTMLInputElement | undefined>(undefined);
+  let folderPicker = $state<HTMLInputElement | undefined>(undefined);
+  /**
+   * A desktop chooser picks a folder; a phone's has no such mode, so it keeps Attach files alone.
+   * Nor does the Linux app's: its webview knows `webkitdirectory` yet opens a chooser of one file.
+   */
+  const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen() && !linuxShell();
   let bar = $state<HTMLDivElement | undefined>(undefined);
 
   let bound = $derived(store.openThread !== null);
@@ -151,13 +160,6 @@
     const entry = store.openThread ? store.providerOf(store.openThread.providerId) : null;
     return entry && !store.providerOn(entry.id) ? entry : null;
   });
-  /**
-   * Providers is a desktop settings page and the owner's alone. Anywhere else
-   * (a phone-width window, a paired device) the chip is a label: it leads
-   * nowhere, and the sentence behind it is the one a send would answer with.
-   */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
-  let providersReachable = $derived(settingsDestination('accounts', null, { owner: store.owner, phone: !desktopSettings(phoneWidth.current) }));
   // One word per mode, one plain line under it, the long sentence on hover.
   // A legacy mode still live (`plan`) keeps its own choice until another is picked.
   let modeChoices = $derived<ModeChoice[]>([...modes, ...modes.includes(displayedMode) ? [] : [displayedMode]]
@@ -205,9 +207,13 @@
   async function pick(patch: PickPatch) {
     if (!choice || picking) return;
     const thread = store.openThread;
+    // The row already ticked changes nothing: the effort and speed picked for it stay.
+    const changedModel = (patch.providerId !== undefined && patch.providerId !== choice.providerId)
+      || (patch.accountId !== undefined && patch.accountId !== choice.accountId)
+      || (patch.model !== undefined && patch.model !== choice.model);
 
     if (thread) {
-      const changedModel = patch.model !== undefined || patch.accountId !== undefined;
+      if (!changedModel && patch.effort === undefined && patch.speed === undefined) return;
       const target = { ...choice, ...patch, effort: patch.effort !== undefined ? patch.effort : changedModel ? null : choice.effort, speed: patch.speed !== undefined ? patch.speed : changedModel ? null : choice.speed ?? null };
       const expectedSelectionVersion = thread.selectionVersion ?? 0;
       picking = true;
@@ -263,8 +269,8 @@
     }
 
     const picked = { ...choice, ...patch };
-    const changed = picked.providerId !== choice.providerId || picked.accountId !== choice.accountId || picked.model !== choice.model;
-    choice = { ...picked, effort: patch.effort ?? store.defaultEffortOf(picked.providerId, picked.accountId, picked.model), speed: changed ? null : picked.speed };
+    const effort = patch.effort !== undefined || changedModel ? patch.effort ?? store.defaultEffortOf(picked.providerId, picked.accountId, picked.model) : choice.effort;
+    choice = { ...picked, effort, speed: changedModel ? null : picked.speed };
     store.remember(choice);
   }
 
@@ -310,17 +316,30 @@
 
 <svelte:window onstorage={(event) => { if (event.key === VOICE_STORAGE_KEY || event.key === null) voice.load(); }} />
 
-<div class="bar" bind:this={bar}>
+<div class="bar" data-composer-bar bind:this={bar}>
   <!-- One "+" at the start: files, a file mention, a command and the draft's worktree. -->
   {#key `${key}:${store.draft?.projectId ?? ''}`}
-  <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} onattach={() => picker?.click()} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
+  <ComposerOptions bind:this={options} worktree={!answering && store.draft && draftRepository ? store.draft.worktree : null} {canAttach} attachKey={store.keyLabel('composer-attach')} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />
   {/key}
   <!-- The model chip stays named while the box answers a question: the next turn runs on it. -->
-  <!-- One row on a phone as on a desktop: what runs the turn (model, effort), then how it runs (permission) with the context at the end. -->
-  <div class="chips">
+  <!-- One row on a phone as on a desktop: what runs the turn (model, its sign-in, effort), then how it runs (permission) with the context at the end. -->
+  <div class="chips" {@attach fitChipWords}>
     <div class="line runs">
     <!-- A bot's model is its own setting: a pick saves it there, as its settings page does. -->
     <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
+    <!-- What keeps the model from running sits on its line: a narrow box never sends it to the next row alone. -->
+    {#if signedOut && store.owner}
+      <button type="button" class="ui-chip signed-out" data-testid="composer-reconnect" data-preload-view="connect" title={fill(strings.connect.signedOut, { provider: provider?.name ?? '' })} onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}><span class="ui-label">{strings.connect.reconnect}</span></button>
+    {/if}
+    {#if providerOff}
+      <!-- The owner turns it back on from here; anyone else, or a provider the admin policy keeps off, picks another model in the chip. -->
+      {#if store.owner && !providerOff.policy}
+        <button type="button" class="ui-chip signed-out" data-testid="composer-provider-off" title={fill(strings.providerSettings.threadOff, { provider: providerOff.name })} onclick={() => void store.setProviderEnabled(providerOff.id, true)}><span class="ui-label">{strings.providerSettings.turnOn}</span></button>
+      {:else}
+        {@const sentence = fill(strings.providerSettings.threadOffLocked, { provider: providerOff.name })}
+        <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
+      {/if}
+    {/if}
     {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
       <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
       <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
@@ -330,19 +349,8 @@
     {#if choice && modes.length > 0}
       <PermissionChip items={modeChoices} active={displayedMode} onpick={pickMode} disabled={picking} readonly={botLocked} hint={botHint} />
     {/if}
-    {#if signedOut && store.owner}
-      <button type="button" class="ui-chip signed-out" data-testid="composer-reconnect" data-preload-view="connect" title={fill(strings.connect.signedOut, { provider: provider?.name ?? '' })} onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}><span class="ui-label">{strings.connect.reconnect}</span></button>
-    {/if}
-    {#if providerOff}
-      {@const sentence = fill(strings.providerSettings.threadOff, { provider: providerOff.name })}
-      {#if providersReachable}
-        <button type="button" class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence} onclick={() => store.showSettings('accounts')}><span class="ui-label">{strings.providerSettings.off}</span></button>
-      {:else}
-        <span class="ui-chip signed-out" data-testid="composer-provider-off" title={sentence} aria-label={sentence}><span class="ui-label">{strings.providerSettings.off}</span></span>
-      {/if}
-    {/if}
-    {#if bound && showContext}
-      <!-- The context is its own quiet item of the row, after the chips that set something. -->
+    {#if showContext}
+      <!-- The context is its own quiet item of the row, after the chips that set something; a draft shows it empty. -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="context-control" oncontextmenu={(event) => controlMenu(event, store, 'header.context')}><ContextControl {store} /></div>
     {/if}
@@ -361,6 +369,18 @@
       data-testid="composer-file"
       onchange={onchoose}
     />
+    {#if folders}
+      <input
+        bind:this={folderPicker}
+        class="file"
+        type="file"
+        webkitdirectory
+        tabindex="-1"
+        aria-hidden="true"
+        data-testid="composer-folder"
+        onchange={onchoose}
+      />
+    {/if}
   {/if}
 
   <!-- Dictation and the round button: at the row's end on a desktop, at the field's end on a phone (where the row gives its width to the chips' words). -->
@@ -469,6 +489,9 @@
     box-shadow: none;
     color: var(--color-muted-foreground);
   }
+  /* Auto and No limits reach the whole computer: their chip keeps the caution ink at rest (PermissionChip's
+     `.caution`), which the muted rule above, more specific than the chip's own, would otherwise paint over. */
+  .bar .chips :global(.trigger.caution) { color: var(--color-caution); }
 
   .bar .chips :global(.trigger[aria-expanded='true']) {
     border-color: transparent;
@@ -521,26 +544,31 @@
   @container composer (max-width: 480px) {
     .bar, .tools { gap: 6px; }
   }
-  /* A desktop composer under 520 px, too narrow for "Effort High" and the mode's
-     words beside the model, keeps the effort and mode chips to their icons and
-     tooltips: the words would wrap the row and drop send half a row below the
+  /* A desktop composer keeps the effort and mode chips' words while the row
+     holds them, then the effort's level alone (`fitChipWords` sets snug), and
+     drops them to their icons and tooltips only once even that does not fit
+     (tight): the words would wrap the row and drop send half a row below the
      chips. A phone's chips keep their words. */
-  @media (min-width: 721px) {
-    @container composer (max-width: 520px) {
-      .chips :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
-      .bar .chips :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
-    }
-    /* Under that the row never wraps: a wrapped chip took a row of its own between the field and the buttons,
-       starting past the "+". The model is the one value with words left, so it is the one that gives: its name
-       ends in an ellipsis (its menu says it whole) and the icon chips keep their size. */
-    @container composer (max-width: 520px) {
-      .chips { flex-wrap: nowrap; }
-      .chips > :global(*) { flex: none; }
-      .chips :global(.picker) { flex: 0 1 auto; min-width: 0; }
-      .chips :global(.picker > .trigger) { min-width: 0; max-width: 100%; }
-      .chips :global(.picker > .trigger > .label) { min-width: 0; }
-      .chips :global(.picker > .trigger > svg) { flex: none; }
-    }
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
+    /* Snug, the effort says its level alone and the gaps and both chips' chevrons give their room to the words. */
+    .chips:global(.snug) { gap: 2px; }
+    .chips:global(.snug) :global(.effort > .trigger .name) { display: none; }
+    .chips:global(.snug) :global(:is(.effort, .permission) > .trigger > .lucide-chevron-down) { display: none; }
+    /* The level opens the chip's words: in French its capital comes back. */
+    .chips:global(.snug) :global(.effort > .trigger .level) { display: inline-block; }
+    .chips:global(.snug) :global(.effort > .trigger .level::first-letter) { text-transform: uppercase; }
+    .chips:global(.tight) :global(:is(.effort, .permission) > .trigger > .ui-label) { display: none; }
+    .bar .chips:global(.tight) :global(:is(.effort, .permission) > .trigger) { padding: 0 9px; }
+    /* The row never wraps: a wrapped chip took a row of its own between the field and the buttons,
+       or left "+" and send a row below the chips. The model is the one value with words left once
+       the others are icons, so it is the one that gives: its name ends in an ellipsis (its menu says
+       it whole) and the icon chips keep their size. */
+    .chips { flex-wrap: nowrap; }
+    .chips > :global(*) { flex: none; }
+    .chips :global(.picker) { flex: 0 1 auto; min-width: 0; }
+    .chips :global(.picker > .trigger) { min-width: 0; max-width: 100%; }
+    .chips :global(.picker > .trigger > .label) { min-width: 0; }
+    .chips :global(.picker > .trigger > svg) { flex: none; }
     /* Narrower still, every chip drops its chevron and the model's name keeps what they gave back. */
     @container composer (max-width: 380px) {
       .chips { gap: 2px; }
@@ -551,7 +579,7 @@
   }
 
   /* A desktop's round targets reach 32 px: send and stop ("+" and the microphone are app.css's icon button). */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .send, .stop { width: 32px; height: 32px; }
   }
 
@@ -566,7 +594,7 @@
     transition-duration: var(--dur-1);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .bar { position: relative; gap: 2px; padding: var(--composer-bar-padding, 0 8px 6px); }
     /* The microphone and send stand at the field's end, on its last line, so
        the row's whole width reads the chips' words: nothing ever slides under

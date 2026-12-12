@@ -2,6 +2,7 @@ import { type Attachment, type Message, type MessageId, type PreviewReference } 
 import { readExperiments } from './experiments';
 import { promptText } from './message-display';
 import { secureId } from './secure-id';
+import { runCommandOf, userRunOf } from './user-run';
 import type { Store } from './store.svelte';
 
 /** One input's state in the store: its text, attachments and the prompts queued behind a running turn. */
@@ -79,8 +80,12 @@ export function sentPrompt(message: Message): SentPrompt {
 /** A thread's own sent prompts, most recent first: what ArrowUp walks. */
 export function sentPrompts(messages: Message[]): SentPrompt[] {
   return messages
-    .filter((message) => message.role === 'user')
-    .map(sentPrompt)
+    .filter((message) => message.role === 'user' || userRunOf(message) !== null)
+    .map(message => {
+      // A command run from the box comes back as it was typed, after its `!`.
+      const run = userRunOf(message);
+      return run ? { id: message.id, text: `!${runCommandOf(run)}`, attachments: [], previewReferences: [] } : sentPrompt(message);
+    })
     .filter((prompt) => prompt.text.length > 0 || prompt.previewReferences.length > 0)
     .reverse();
 }

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ChevronDown } from '@lucide/svelte';
+  import { ChevronDown, Folder } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import type { ThreadId } from '@boite/contracts';
+  import { projectName } from '../lib/format';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import DrawerTabs from './DrawerTabs.svelte';
@@ -21,7 +22,7 @@
   const HEIGHT_KEY = 'boite:terminal-height';
   const MIN_HEIGHT = 120;
   const DEFAULT_HEIGHT = 280;
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   let drawer = $state<HTMLElement | undefined>(undefined);
   let height = $state(readHeight());
@@ -31,7 +32,7 @@
   let visibleHeight = $derived(Math.min(wanted, maxHeight()));
   let dragging = $state(false);
   let hideLabel = $derived(store.keyLabel('terminal'));
-  let project = $derived(store.projects.find((entry) => entry.id === store.openThread?.projectId)?.name ?? '');
+  let project = $derived(projectName(store.projects.find((entry) => entry.id === store.openThread?.projectId)));
 
   function readHeight(): number {
     try {
@@ -89,7 +90,8 @@
     <header>
       <DrawerTabs {store} current="board" />
       <span class="divider" aria-hidden="true"></span>
-      <span class="project ui-label" title={project}>{project}</span>
+      <!-- The project the board belongs to, behind its folder: a name, not a third tab. -->
+      <span class="project" title={project} data-testid="board-project"><Folder size={12} strokeWidth={1.75} aria-hidden="true" /><span class="project-name ui-label">{project}</span></span>
       <span class="spacer"></span>
       <button
         type="button"
@@ -144,7 +146,7 @@
     border-top: 1px solid var(--color-border);
   }
 
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .drawer { --drawer-gap: var(--frame-gap); }
     .surface { border-color: var(--color-frame-edge); }
   }
@@ -158,7 +160,7 @@
     --resize-gap: var(--drawer-gap);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .edge { --resize-gap: -10px; }
   }
 
@@ -173,12 +175,23 @@
   }
 
   .project {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding-left: 4px;
+    font-size: var(--text-xs);
+    color: var(--color-muted-foreground);
+    cursor: default;
+  }
+
+  .project :global(svg) { flex: none; }
+
+  .project-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--text-xs);
-    color: var(--color-muted-foreground);
   }
 
   .spacer { flex: 1; }

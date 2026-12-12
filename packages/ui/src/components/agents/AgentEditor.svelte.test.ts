@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { AgentProfile } from '@boite/contracts';
-import { saveAgent } from '../../lib/agent-menu';
+import { askName, saveAgent } from '../../lib/agent-menu';
 import { AgentsView } from '../../lib/agents.svelte';
 import { confirm } from '../../lib/confirm.svelte';
 import { FakeClient } from '../../lib/fake-client';
@@ -28,6 +28,8 @@ const profile: AgentProfile = {
 /** A view whose saves go through `call`, each returning the record one revision on. */
 function viewOf(record: AgentProfile, store: object) {
   const call = vi.fn(async (_method: string, params: { value: Partial<AgentProfile> }) => ({ ...record, ...params.value, revision: record.revision + call.mock.calls.length }));
+  // A stub store is the owner's, as a desktop's.
+  if (!('owner' in store)) Object.assign(store, { owner: true });
   const view = { snapshot: { profiles: [record], limits: {} }, store, call, save: (method: string, params: () => { value: Partial<AgentProfile> }) => call(method, params()), pending: false };
   return { call, view: view as unknown as AgentsView };
 }
@@ -71,8 +73,9 @@ test('archiving still asks for the stored agent name, a cancelled archive saves 
 
 test('an imported picture is stored on the agent machine, worn and saved in place of the robot; the dice bring a robot back', async () => {
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
-  const put = vi.fn(async (_method: string, _params: { dataUrl: string }) => ({ avatar: 'img:00112233aabbccdd' }));
-  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects: [], client: { call: put }, connection: 'ready' });
+  // The owner's editor also lists the mochi's connectors: none here, and no change to follow.
+  const put = vi.fn(async (method: string, _params: { dataUrl: string }) => method === 'mcp.agent.list' ? { connectors: [] } : { avatar: 'img:00112233aabbccdd' });
+  const { call, view } = viewOf(profile, { accounts: [], providerOf: () => undefined, projects: [], client: { call: put, on: () => () => {} }, connection: 'ready' });
   mounted = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone() {}, oncancel() {} } });
   await settle();
   const input = document.querySelector<HTMLInputElement>('[data-testid="agent-picture-input"]')!;
@@ -105,7 +108,7 @@ test('an agent is entrusted projects of its machine from its main options, the d
   expect(chips()).toEqual(['Site']);
   expect(field.querySelector('.agent-chip-check')).toBeNull();
   expect(field.querySelector('[data-testid="agent-projects-checked"]')!.textContent).toBe('1 project checked');
-  expect(field.textContent).toContain('follows their threads');
+  expect(field.textContent).toContain('follows their conversations');
   const toggle = field.querySelector<HTMLButtonElement>('[data-testid="agent-projects-toggle"]')!;
   expect([toggle.textContent, toggle.getAttribute('aria-expanded')]).toEqual([strings.agents.projectsAdd, 'false']);
   toggle.click();
@@ -360,6 +363,25 @@ test('an agent\'s identity and model, edited side by side in its Settings tab, b
   expect(profile().name).toBe('Ada L.');
 });
 
+test('a paired device reads a mochi\'s identity without editing it, and the name stops at the core\'s limit', async () => {
+  const client = new FakeClient({ delayMs: 0, principal: 'session' });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  const view = new AgentsView(store);
+  await view.refresh();
+  const record: AgentProfile = { id: 'agent-phone', revision: 1, createdAt: 1, updatedAt: 1, name: 'Phone Test', domain: '', instructions: 'Sum up the issues.', avatar: '', selection: { providerId: 'echo', accountId: 'a-echo', model: null, effort: null, permissionMode: 'default' }, status: 'active' } as AgentProfile;
+  const editor = mount(AgentEditor, { target: document.body, props: { view, record, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  expect(name.readOnly).toBe(true);
+  expect(name.maxLength).toBe(100);
+  expect(document.querySelector<HTMLTextAreaElement>('[data-testid=agent-instructions]')!.readOnly).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('[data-testid=agent-domain]')!.readOnly).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid=robot-shuffle]')!.disabled).toBe(true);
+});
+
 test('a new mochi is free to act: it is created with full access unless the owner picks another mode', async () => {
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();
@@ -372,6 +394,8 @@ test('a new mochi is free to act: it is created with full access unless the owne
   cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
   await idle();
   expect(document.querySelector('[data-testid=agent-runtime]')?.textContent).toContain('Auto');
+  // The row says what Auto lets it do, not only its word.
+  expect(document.querySelector('[data-testid=agent-permission-hint]')?.textContent).toBe('Runs all but what the agent flags as risky, anywhere on this computer');
   // Nothing checked yet: the projects start unfolded, every box at hand.
   expect(document.querySelector('[data-testid=agent-projects-toggle]')?.getAttribute('aria-expanded')).toBe('true');
   const first = store.projects.find(p => p.kind !== 'drafts')!;
@@ -385,4 +409,60 @@ test('a new mochi is free to act: it is created with full access unless the owne
   await idle();
   await vi.waitFor(() => expect(created).not.toBeNull());
   expect(created!.selection.permissionMode).toBe('bypassPermissions');
+});
+
+test('Escape leaves the New mochi form as Cancel does, unless something inside took it first', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  const view = new AgentsView(store);
+  await view.refresh();
+  let cancelled = 0;
+  const editor = mount(AgentEditor, { target: document.body, props: { view, ondone: () => {}, oncancel: () => { cancelled += 1; } } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  const taken = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  taken.preventDefault();
+  name.dispatchEvent(taken);
+  expect(cancelled).toBe(0);
+  name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(cancelled).toBe(1);
+});
+
+test('Rename opens a mochi\'s settings with its name selected, ready to type over; Edit leaves the keyboard alone', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await client.call('agents.profile.save', { value: { name: 'Ada', domain: '', instructions: '', avatar: '', selection: { providerId: 'echo', accountId: 'echo', model: 'echo', effort: null, permissionMode: 'default' }, status: 'active' } });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const profile = view.snapshot!.profiles[0]!;
+  let editor = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  cleanup = async () => { await unmount(editor); view.close(); store.detach(); client.close(); };
+  await idle();
+  expect(document.activeElement?.getAttribute('data-testid')).not.toBe('agent-name');
+  await unmount(editor);
+  askName(profile.id);
+  editor = mount(AgentEditor, { target: document.body, props: { view, record: profile, embedded: true, ondone: () => {}, oncancel: () => {} } });
+  await idle();
+  const name = document.querySelector<HTMLInputElement>('[data-testid=agent-name]')!;
+  expect(document.activeElement).toBe(name);
+  expect([name.selectionStart, name.selectionEnd]).toEqual([0, 3]);
+});
+
+test('the New mochi form names this computer as the rest of the app does, not by its default label', async () => {
+  // An instance, as a real store: the form's state keeps it as it is, unproxied.
+  const store = Object.assign(new (class {})(), { accounts: [], providerOf: () => undefined, projects: [], connection: 'ready', localCore: true, core: { hostname: 'desk-pc' } });
+  const { view } = viewOf(profile, store);
+  workspace.machines = [{ id: 'local', label: strings.machines.local, store: store as unknown as Store }];
+  try {
+    mounted = mount(AgentEditor, { target: document.body, props: { view, record: null, embedded: true, ondone() {}, oncancel() {} } });
+    await settle();
+    const field = document.querySelector('[data-testid="agent-machine"]')!.textContent!;
+    expect(field).toContain('desk-pc');
+    expect(field).not.toContain(strings.machines.local);
+  } finally { workspace.machines = []; }
 });

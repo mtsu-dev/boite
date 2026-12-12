@@ -419,7 +419,7 @@ test.each(['resume', 'stop'] as const)('a paused output correction and its check
   await waitFor(() => current().status === 'failed', SLOW_GIT_MS);
   const second = current().nodes[0]!.instances[0]!;
   expect(second.threadId).not.toBe(first.threadId);
-  expect(second.previousAttempts).toEqual([{ threadId: first.threadId!, finishedAt: first.finishedAt }]);
+  expect(second.previousAttempts).toEqual([{ threadId: first.threadId!, startedAt: first.startedAt, finishedAt: first.finishedAt }]);
   expect(second.worktree?.base).toBe(base);
   expect(second.worktree?.branch).not.toBe(first.worktree?.branch);
 }, 90_000);

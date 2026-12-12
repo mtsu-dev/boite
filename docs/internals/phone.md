@@ -282,7 +282,9 @@ list, and `access.test.ts` checks it against every shipped descriptor), so a dev
 projects, never begin in one of them. Other folders of `.config` and boite's
 own data folder stay usable. A project the owner already registered inside one
 of those login folders gives a device no read either: Files and Changes refuse
-it by the folder's name. The refusal names the path and the reason. A paired device can
+it by the folder's name. The refusal names the path and the reason, and its data
+(`ProjectBrowseRefusedData`, reason `device-kept`) lets the form say it in the
+app's language. A paired device can
 already start agents that run commands in those projects. `settings.set` and
 `accounts.add` stay the owner's.
 
@@ -371,8 +373,10 @@ files and tools (the right panel), pin, rename, find in this thread, Subagents
 when the thread has some, archive and delete, and the `...` button of a row in
 the list offers the same actions a thread keeps on a phone, with Mark done in
 the list. A new title by the agent, moving to a project, the path,
-coordination and the terminal stay on the desktop. A draft's header shows its
-"New thread" label.
+coordination and the terminal stay on the desktop. A draft has no name yet:
+its header draws no title, only Back and its Incognito switch
+(`components/ThreadHeader.svelte`), and its screen's own heading asks what to
+do, over its project and machine.
 
 Under a conversation, the copy, edit and retry buttons show under the last
 prompt and the last answer; any other message shows its row when tapped, until
@@ -687,7 +691,8 @@ desktop shell answers what a webview cannot (`user_presence`): whether its
 window is the one in front, and on Windows how long the whole session has gone
 without a key or a mouse move (`GetLastInputInfo`), so a window left in front
 of an empty chair or a locked screen stops counting. A browser counts input on
-the page. The page repeats its report every 10 seconds and the core believes it
+the page; a pointer that stays in place is none, though WebKit sends it a
+`pointermove` each time the page moves under it. The page repeats its report every 10 seconds and the core believes it
 for 25, so a phone that iOS suspends before it can say so (`pagehide`,
 `freeze`) stops counting within that time.
 

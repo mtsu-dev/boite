@@ -32,3 +32,25 @@ test('a prompt a plugin sent in the owner\'s name says which plugin, and the own
     client.close();
   }
 });
+
+test('a picture sent from a file shows its name under it, and a pasted one with no name shows none', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store(); store.attach(client);
+  try {
+    await store.connect(); await store.open('t-trace');
+    const message: Message = {
+      id: 'm-pictures', threadId: 't-trace', turnId: 'turn-pictures', role: 'user', state: 'complete', createdAt: Date.now(),
+      parts: [
+        { type: 'text', text: '' },
+        { type: 'image', mimeType: 'image/png', data: '', alt: 'pic2.png', dataDeferred: true },
+        { type: 'image', mimeType: 'image/png', data: '', alt: null, dataDeferred: true }
+      ],
+    };
+    mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
+    flushSync();
+    const names = [...document.querySelectorAll('[data-testid=image-open]')].map(tile => tile.querySelector('[data-testid=image-name]')?.textContent ?? null);
+    expect(names).toEqual(['pic2.png', null]);
+  } finally {
+    client.close();
+  }
+});

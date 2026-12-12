@@ -1,17 +1,20 @@
-import { Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
+import { AppWindow, Archive, ArrowRightLeft, CircleCheck, Copy, Download, FolderInput, FolderPlus, GitPullRequest, Laptop, MessageSquare, PencilLine, Pin, PinOff, Sparkles, Trash2, X } from '@lucide/svelte';
 import { machineMoveLocks, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
 import { markDone, markDoneBlocker } from './recent.svelte';
 import { archiveThread } from './archive';
 import { canDeleteThread, deleteThread } from './thread-removal';
-import { canMove, moveItems, pickMoveItem } from './thread-move.svelte';
+import { canMakeProject, canMove, makeFolderProject, moveItems, pickMoveItem } from './thread-move.svelte';
 import { entrustItems, pickEntrustItem } from './thread-entrust';
 import { workspace } from './workspace.svelte';
 import { strings } from './strings';
 import { openThreadExport } from './thread-export-request.svelte';
 import { ADD_MENTION, addMention, mentionItems } from './composer-mention.svelte';
 import { canMoveToMachine, machineMovePicker } from './thread-machine-move.svelte';
+import { isTab, openInTab, tabbable, tabOnScreen, machineIdOf } from './thread-tab-open';
+import { pickedSnooze, snoozeItem, snoozeThread } from './snooze';
+import { openSnoozePicker } from './snooze-request.svelte';
 
 interface ThreadMenuOptions {
   /** Rows can open their thread; the header is already there. */
@@ -30,6 +33,16 @@ interface ThreadMenuOptions {
   phone?: boolean;
   /** A row offers to name its conversation in the message box on screen, unless that box is its own. */
   mention?: boolean;
+  /** A row offers to open its thread in a tab beside the one on screen (`thread-tab-open.ts`). */
+  tab?: boolean;
+}
+
+/** Open in a new tab: off for the thread on screen and for one already in a tab. */
+function tabItems(store: Store, thread: ThreadSummary, options: ThreadMenuOptions): MenuItem[] {
+  if (!options.tab || !tabbable(store, thread)) return [];
+  const screen = tabOnScreen();
+  const shown = screen !== null && screen.machine === machineIdOf(store) && screen.thread === thread.id;
+  return [{ id: 'open-tab', label: strings.sidebar.openInTab, glyph: AppWindow, disabled: shown || isTab(store, thread.id) }];
 }
 
 export function threadExportItem(): MenuItem {
@@ -44,6 +57,7 @@ function placeItems(store: Store, thread: ThreadSummary, options: ThreadMenuOpti
   return [
     ...(options.place ?? []),
     ...(canMove(thread) ? moveItems(store, thread).map(item => ({ ...item, glyph: item.id === 'move-cancel' ? X : FolderInput })) : []),
+    ...(canMakeProject(store, thread) ? [{ id: 'make-project', label: strings.threadMove.makeProject, glyph: FolderPlus }] : []),
     ...(options.phone ? [] : [
       { id: 'copy', label: strings.sidebar.copyPath, glyph: Copy, title: thread.cwd },
       ...(options.prLoading === undefined || !thread.branch || thread.branch === 'HEAD' ? [] : [{ id: 'pr', label: strings.machines.refreshPr, glyph: GitPullRequest, disabled: options.prLoading }])
@@ -62,7 +76,11 @@ function manageParts(store: Store, thread: ThreadSummary, options: ThreadMenuOpt
   const folder = placeItems(store, thread, options);
   // Named by what a user does there: the move only when a move row is in it, so the name never promises one.
   const moves = folder.some(item => item.id.startsWith('move'));
-  const name = bot.length ? (moves ? strings.thread.manage : strings.thread.manageNoFolder) : moves ? strings.thread.manageNoBot : strings.thread.manageTitle;
+  // The header's branch row is named too: under a name of moves alone, nobody opened the group to find it.
+  const branch = folder.some(item => item.id === 'thread-branch');
+  const name = bot.length
+    ? (moves ? (branch ? strings.thread.manageBranch : strings.thread.manage) : branch ? strings.thread.manageBranchNoFolder : strings.thread.manageNoFolder)
+    : moves ? (branch ? strings.thread.manageBranchNoBot : strings.thread.manageNoBot) : strings.thread.manageTitle;
   return { name, rows: [...bot, ...(bot.length && folder.length ? [separator('sep-folder')] : []), ...folder] };
 }
 
@@ -87,8 +105,8 @@ function doneItem(store: Store, thread: ThreadSummary): MenuItem {
 /**
  * One menu for a thread wherever it opens (a row, its header, the phone's
  * long press, the header's menu): a short first level of what is done most
- * (the view's own Find, Rename and its made-again title, Pin, Copy thread ID, Mark done,
- * Archive), one named group for where it goes (`threadToolItems`), then Delete
+ * (the view's own Find, Rename and its made-again title, Pin, Copy thread ID, Hide until
+ * later, Mark done, Archive), one named group for where it goes (`threadToolItems`), then Delete
  * apart. A row adds Open first. The panels have one door of their own, beside the title.
  */
 export function threadMenuItems(store: Store, thread: ThreadSummary, options: ThreadMenuOptions = {}): MenuItem[] {
@@ -97,9 +115,11 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
   const kept = !thread.incognito;
   const own = options.tools ?? [];
   const locked = machineMoveLocks(thread.machineMove);
-  const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id }) : [];
-  const opening: MenuItem[] = options.open === undefined && !mention.length ? [] : [
+  const mention = options.mention && !locked ? mentionItems(workspace.active, { kind: 'thread', store, threadId: thread.id, title: thread.title }) : [];
+  const tab = tabItems(store, thread, options);
+  const opening: MenuItem[] = options.open === undefined && !mention.length && !tab.length ? [] : [
     ...(options.open === undefined ? [] : [{ id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: options.open }]),
+    ...tab,
     ...mention,
     separator('sep-open')
   ];
@@ -132,6 +152,8 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
     { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
     ...(kept ? [
       separator('sep-archive'),
+      // Put off sits with Done and Archive: each takes the row off the list, this one until a time.
+      ...(thread.archived ? [] : [snoozeItem(thread)]),
       // A ringed check: the bare one is every menu's selection mark, and Done is an action, not a chosen row.
       // Off, the row says why in its hint: a disabled action that only greys out leaves the user guessing.
       ...(options.showDone ? [doneItem(store, thread)] : []),
@@ -162,18 +184,27 @@ export interface ThreadMenuView {
 export function pickThreadAction(store: Store, thread: ThreadSummary, action: string, view: ThreadMenuView): boolean {
   switch (action) {
     case 'open': void workspace.select(store, thread.id); return true;
+    case 'open-tab': openInTab(store, thread.id); return true;
     case 'pin': void store.pin(thread.id, !thread.pinned); return true;
     case 'done': void markDone(store, thread); return true;
     case 'archive': void archiveThread(store, thread.id); return true;
+    case 'make-project': void makeFolderProject(store, thread); return true;
     case 'rename': view.rename(); return true;
     case 'retitle': void store.retitle(thread.id); return true;
     case 'copy-thread-id': void store.copy(thread.id); return true;
+    case 'unsnooze': void snoozeThread(store, thread.id, null); return true;
+    case 'snooze:custom': openSnoozePicker(store, thread); return true;
     case 'move-machine': void machineMovePicker.open(store, thread.id, view.anchor?.() ?? undefined); return true;
     case 'export-thread': if (!thread.councilId) openThreadExport(store, thread); return true;
     case 'copy': void store.copy(thread.cwd); return true;
     case 'pr': view.refreshPr?.(); return true;
     case 'delete': void deleteThread(store, thread); return true;
-    case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id }); return true;
+    case ADD_MENTION: addMention(workspace.active, { kind: 'thread', store, threadId: thread.id, title: thread.title }); return true;
+  }
+  if (action.startsWith('snooze:')) {
+    const until = pickedSnooze(action);
+    if (until !== null) void snoozeThread(store, thread.id, until);
+    return true;
   }
   const anchor = action.startsWith('move') || action.startsWith('entrust') ? view.anchor?.() : undefined;
   return pickMoveItem(store, thread, action, anchor) || pickEntrustItem(store, thread, action, anchor);

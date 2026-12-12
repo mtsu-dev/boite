@@ -10,7 +10,7 @@
   import { SnapshotReads } from '../lib/store/snapshot-reads';
   import { canDeleteThread } from '../lib/thread-removal';
   import { ThreadRestore } from '../lib/thread-restore.svelte';
-  import { ago, exactTime, projectName } from '../lib/format';
+  import { ago, exactTime, longDay, projectName } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
@@ -202,6 +202,9 @@
             {:else}
               {#if reason?.type === 'plugin'}
                 <span class="part archive-reason" data-testid="archive-plugin-reason" title={reason.pluginId}><Puzzle size={12} /><span class="ui-label">{fill(strings.sidebar.archivedByPlugin, { name: reason.pluginName })}</span></span>
+              {:else}
+                <!-- Marked done goes on a date (beside it); archived by hand is kept: the row says which. -->
+                <span class="part archive-reason" data-testid="archive-own-reason"><span class="ui-label">{thread.doneAt != null ? strings.settings.archived.doneReason : strings.settings.archived.manualReason}</span></span>
               {/if}
               <!-- The pull request its branch last had, open, merged or closed. -->
               {#if thread.pullRequest}
@@ -213,7 +216,7 @@
               {/if}
             {/if}
             {#if thread.doneAt != null && retention > 0}
-              <span class="part" data-testid="done-expires">{fill(strings.settings.archived.deletesAt, { date: exactTime(thread.doneAt + retention * 86_400_000) })}</span>
+              <span class="part" data-testid="done-expires" title={exactTime(thread.doneAt + retention * 86_400_000)}>{fill(strings.settings.archived.deletesAt, { date: longDay(thread.doneAt + retention * 86_400_000) })}</span>
             {/if}
           </span>
           <span class="actions">
@@ -288,7 +291,7 @@
   .pr.closed { color: color-mix(in oklch, var(--color-danger) 60%, var(--color-muted-foreground)); }
   .pr:hover span, .pr:focus-visible span { text-decoration: underline; text-underline-offset: 3px; }
   .actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .archived li { grid-template-columns: minmax(0, 1fr); }
     .actions { justify-content: flex-start; }
     .actions button { min-height: var(--touch-target); }

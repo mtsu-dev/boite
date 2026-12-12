@@ -4,6 +4,7 @@
   import { Closing } from '../lib/closing.svelte';
   import { focusComposer } from '../lib/focus';
   import { shortPath } from '../lib/format';
+  import { listedOrder } from '../lib/project-threads.svelte';
   import { projectRow, searchFields, type ProjectGroup, type ProjectRow } from '../lib/project-rows';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -61,9 +62,11 @@
           machine,
           fields: searchFields(strings.drafts.name, machine, '', several)
         }] : []),
-        ...(selection ? selection.projects(machine.store) : machine.store.projects)
+        // In the list's own order, so a project sits where the sidebar shows it.
+        ...listedOrder((selection ? selection.projects(machine.store) : machine.store.projects)
           .filter((entry) => entry.id !== drafts?.id && entry.archived !== true)
-          .map((entry) => projectRow(entry, machine, { several, active: !selection && here && entry.id === store.draft?.projectId }))
+          .map((project) => ({ machine, project })))
+          .map(({ project: entry }) => projectRow(entry, machine, { several, active: !selection && here && entry.id === store.draft?.projectId }))
       ];
       return { id: machine.id, machine: several ? machine : null, rows };
     }).filter(group => group.rows.length > 0);
@@ -84,7 +87,7 @@
     }
     seen = { store: owner, request };
     untrack(() => {
-      if (selection || !trigger || window.matchMedia('(max-width: 720px)').matches !== phone) return;
+      if (selection || !trigger || window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches !== phone) return;
       if (popover.open) search?.focus();
       else open(true);
     });

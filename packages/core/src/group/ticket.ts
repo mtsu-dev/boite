@@ -58,7 +58,7 @@ export function inviteOf(text: string): string {
 }
 
 export function parseInvite(text: unknown): Invite {
-  const bad = () => invalidParams(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, as "Invite a machine" gives it`, { field: 'invite' });
+  const bad = () => invalidParams(`invite: expected an invitation starting with ${GROUP_INVITE_PREFIX}, or the whole link for a computer that Add a device gives`, { field: 'invite' });
   if (typeof text !== 'string' || text.length > 4000) throw bad();
   const trimmed = text.trim();
   if (!trimmed.startsWith(GROUP_INVITE_PREFIX)) throw bad();

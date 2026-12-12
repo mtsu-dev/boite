@@ -21,5 +21,5 @@
 <style>
   .thread-list-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-2); margin: var(--space-2) 0; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--color-surface-2); color: var(--color-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
   button { min-height: var(--control-sm); }
-  @media (max-width: 720px) { button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { button { min-height: var(--touch-target); } }
 </style>

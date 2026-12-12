@@ -14,6 +14,7 @@ import { KILL_EXIT_CODE, type TraceCapability } from '@boite/contracts';
 import type { JobsWorkerMessage, JobsWorkerStart } from './jobs-worker.ts';
 import { describeWorkerError, workerEntry } from './worker-entry.ts';
 import { resolveMemoryLimits } from '../../memory-limits.ts';
+import { holdsConversationQuota } from '../../memory-guard-logic.ts';
 import { StartupPriority } from './startup-priority.ts';
 import { processEventDiagnostic } from '../../process-event-diagnostics.ts';
 import { UNNAMED_PROCESS } from '../../process-identity.ts';
@@ -275,10 +276,11 @@ export function jobsCapability(): TraceCapability {
   if (native === null) {
     // Nothing has been spawned yet, so nothing was loaded: this says what the
     // Windows path will do, and a later failure moves it to `poll`.
-    if (nativeError === null) return { os, mode: 'events', note: EVENTS_NOTE };
+    if (nativeError === null) return { os, mode: 'events', reason: 'jobs', note: EVENTS_NOTE };
     return {
       os,
       mode: 'poll',
+      reason: 'jobs-unavailable',
       note: `Job Objects unavailable (${nativeError}); direct children only`,
     };
   }
@@ -289,10 +291,11 @@ export function jobsCapability(): TraceCapability {
     return {
       os,
       mode: 'poll',
+      reason: 'port-failed',
       note: `every process is in its thread Job Object, but the completion port worker failed (${workerFailure}), so starts and exits are polled every 500 ms${suffix}`,
     };
   }
-  return { os, mode: 'events', note: `${EVENTS_NOTE}${suffix}` };
+  return { os, mode: 'events', reason: 'jobs', note: `${EVENTS_NOTE}${suffix}` };
 }
 
 export function assignToThreadJob(threadId: string, pid: number): boolean {
@@ -508,7 +511,8 @@ function ensureThreadJob(api: Native, threadId: string): ThreadJob | null {
   nextKey += 1;
   associatePort(api, handle, key);
 
-  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, limits.threadMemoryCapMb * 1.1, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
+  const cap = holdsConversationQuota(threadId) ? limits.threadMemoryCapMb * 1.1 : 0;
+  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, cap, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
   const job: ThreadJob = { handle, startup, key, pids: new Set(), lastCpu100ns: 0n, lastSampleAt: 0, forgotten: false };
   startup.apply();
   threadJobs.set(threadId, job);

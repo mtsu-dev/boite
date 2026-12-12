@@ -382,7 +382,8 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
   expect(subscriptionProxyEnv(harness.core, provider)).toEqual({});
   expect(JSON.parse(harness.core.accounts.accountEnv(harness.core.accounts.require(account.id), provider)['OPENCODE_CONFIG_CONTENT']!))
     .toEqual(providerId === 'opencode' ? base : { ...base, experimental: { background_compaction: false } });
-  expect((await owner.call('accounts.check', { accountId: account.id })).status).toBe('unauthenticated');
+  // No login of its own: it still runs OpenCode's free models.
+  expect((await owner.call('accounts.check', { accountId: account.id })).status).toBe('unknown');
   // Sharing ACP does not opt other agents into OpenCode's gateway configuration.
   await owner.call('settings.set', { subscriptionProxy: config(url, 'cliproxyapi') });
   const switched = JSON.parse(subscriptionProxyEnv(harness.core, provider)['OPENCODE_CONFIG_CONTENT']!);

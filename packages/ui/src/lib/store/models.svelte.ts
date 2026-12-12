@@ -1,6 +1,7 @@
 import { nativeModelId, resolveModelSelection, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
 import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, writeModelDefaults, defaultEffortFor, resolveModelDefault, fallbackModelDefault, type ModelDefault, type ModelDefaults } from '../model-defaults';
 import { isNamedModel } from '../model-order';
+import { connected } from '../provider-setup';
 import { modelFavorites, resolveFavorites, type FavoritesTarget, type ResolvedFavorite } from '../model-favorites.svelte';
 import { defaultPrefs, writePrefs, type ComposerPrefs } from '../prefs';
 import { fill, strings } from '../strings';
@@ -697,7 +698,11 @@ export class Models {
 
   /**
    * What the composer opens on: the remembered provider and account when they
-   * still exist, else the first available provider and its first account.
+   * still exist, else the first available agent that can answer now (an
+   * account signed in, or free models that need none) before the built-in
+   * test agent, else an available one with an account that may still run.
+   * An account nobody signed in to is never picked for a new prompt: with
+   * nothing else the chip reads Connect an AI.
    */
   defaultChoice(): Choice | null {
     const s = this.ctx.store;
@@ -707,8 +712,8 @@ export class Models {
     const offered = s.offeredProviders;
     const provider =
       (remembered?.available ? remembered : null) ??
-      offered.find((p) => p.available && s.accountsOf(p.id).length > 0) ??
-      offered.find((p) => s.accountsOf(p.id).length > 0) ??
+      offered.find((p) => p.protocol !== 'echo' && connected(p, s.accountsOf(p.id))) ??
+      offered.find((p) => p.available && s.usableAccountOf(p.id) !== null) ??
       null;
     if (!provider) return null;
     // The remembered account while it can run, else one that can, else any to sign in again.
@@ -734,8 +739,9 @@ export class Models {
   useProvider(providerId: ProviderId, accountId: string | null = null): boolean {
     const s = this.ctx.store;
     const provider = s.providerOf(providerId);
-    const signedIn = s.accountsOf(providerId).filter((a) => a.status === 'ok');
-    const account = signedIn.find((a) => a.id === accountId) ?? signedIn[0];
+    // An agent that needs no login runs on an account not signed out, as a turn would.
+    const signedIn = s.accountsOf(providerId).filter((a) => a.status === 'ok' || (provider?.signInOptional === true && a.status !== 'unauthenticated'));
+    const account = signedIn.find((a) => a.id === accountId) ?? signedIn.find((a) => a.status === 'ok') ?? signedIn[0];
     if (!provider || !provider.available || !s.providerOn(providerId) || !account) return false;
     const model = s.defaultModelOf(provider, account.id);
     s.remember({

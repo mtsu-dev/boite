@@ -7,7 +7,9 @@
   import { contextMenu } from '../lib/context-menu.svelte';
   import { canMove, moveBlocked, pendingLine, startThreadDrag, threadDrag } from '../lib/thread-move.svelte';
   import { pickThreadAction, threadMenuItems, threadToolItems } from '../lib/thread-menu';
+  import { openInTab, tabbable } from '../lib/thread-tab-open';
   import { focusOnMount } from '../lib/actions';
+  import { focusComposer } from '../lib/focus';
   import { collapseRow } from '../lib/row-collapse';
   import { strings } from '../lib/strings';
   import MachinePlace from './MachinePlace.svelte';
@@ -22,6 +24,7 @@
   import { rowAsks, stateForm } from '../lib/status-order';
   import { wordFit } from '../lib/word-fit';
   import { ago, exactTime } from '../lib/format';
+  import { snoozeBack } from '../lib/snooze';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
   import { canMarkDone, markDone } from '../lib/recent.svelte';
   import { ThreadRename, commitOnUnmount } from '../lib/thread-rename.svelte';
@@ -73,6 +76,8 @@
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
+  /** Under Hidden until later: when the row comes back. */
+  const snoozed = $derived(!thread.archived && thread.snoozedUntil != null ? snoozeBack(thread.snoozedUntil, now) : null);
   const place = $derived(placeName(where, bot, thread.projectId !== null));
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
@@ -86,14 +91,40 @@
   // A move asked for while the turn runs, until the turn ends and applies it.
   let pending = $derived(pendingLine(thread));
   let doneAllowed = $derived(canMarkDone(owner, thread));
-  const meta = $derived(classic && (!!bot || !!where || pullRequest !== null));
-  const showPlace = $derived(!classic && (!!bot || !!where || chip || (detail !== undefined && at !== undefined)));
+  const meta = $derived(classic && (!!bot || !!where || pullRequest !== null || snoozed !== null));
+  const showPlace = $derived(!classic && (!!bot || !!where || chip || snoozed !== null || (detail !== undefined && at !== undefined)));
   const placePr = $derived(!classic && bot ? pullRequest : null);
   /** The details the row only shows under the pointer or the keyboard, in its tooltip at rest: the pull request, the branch, the time. */
   let tip = $derived([thread.title, pullRequest && pullRequestLabel(pullRequest), thread.branch, ago(thread.lastUserMessageAt ?? thread.createdAt, now)].filter(Boolean).join('\n'));
 
   function rename() {
     renaming = new ThreadRename(owner, thread.id, thread.title);
+  }
+  /** A double click opens the thread and hands the keyboard to its message box: what is typed next goes there, never into the title.
+      Rename stays in the row menu, the header and F2 on the row. */
+  async function openToWrite() {
+    const opening = workspace.select(owner, thread.id);
+    // The thread on screen, or a visit the open painted at once, takes the keys now: the open's round trip
+    // can take seconds, and what was typed meanwhile went to the row and was lost.
+    await tick();
+    if (open) focusComposer();
+    await opening;
+    await tick();
+    const at = document.activeElement;
+    if (!at || at === document.body || at === row) focusComposer();
+  }
+  /** When a character was last typed on the row: a space right after it is more typing (a rename just left), not a press. */
+  let typedAt = Number.NEGATIVE_INFINITY;
+  const TYPING_SPACE_MS = 1000;
+  function rowKey(event: KeyboardEvent) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) { typedAt = event.timeStamp; event.preventDefault(); return; }
+    if (event.key.length === 1 && event.key !== ' ') { typedAt = event.timeStamp; return; }
+    if (event.key !== 'F2' || event.shiftKey) return;
+    // The row renames in place: the window's F2 would open the header's field too.
+    event.preventDefault();
+    event.stopPropagation();
+    rename();
   }
   async function save() {
     const current = renaming;
@@ -123,12 +154,20 @@
     if (event.target instanceof Element && event.target.closest('.actions, .done, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
+  /** Ctrl or Cmd with the click, or the middle button, opens the thread in a tab beside the one on screen, as a browser does. */
+  function pick(event: MouseEvent) {
+    if ((event.ctrlKey || event.metaKey) && tabbable(owner, thread)) { openInTab(owner, thread.id); return; }
+    void workspace.select(owner, thread.id);
+  }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
   function menu(event: MouseEvent) {
-    const options = { open, showDone, prLoading: pr.loading, mention: true };
+    const options = { open, showDone, prLoading: pr.loading, mention: true, tab: true };
     const main = threadMenuItems(owner, thread, options);
     const pick = (action: string): void => {
       if (action === 'more') return contextMenu.follow(threadToolItems(owner, thread, options), pick);
+      // Another row with rows of its own (Hide until later) swaps them in the same way.
+      const rows = main.find(item => item.id === action && item.submenu)?.items;
+      if (rows) return contextMenu.follow(rows, pick);
       if (action === 'back') return contextMenu.follow(main, pick);
       pickThreadAction(owner, thread, action, { rename, refreshPr: () => void pr.refresh(true) });
     };
@@ -146,7 +185,7 @@
     {#if link}<PullRequestBadge pullRequest={link} />{/if}
     {#if place}<span class="ui-label" use:wordFit={place}></span>{/if}
     {#if where?.host}<MachinePlace host={where.host} />{/if}
-    <ThreadRowDetails offline={chip} />
+    <ThreadRowDetails offline={chip} {snoozed} />
     {#if detail && at !== undefined}<time class="since ui-label" title={exactTime(at)}>{ago(at, now)}</time>{/if}
   </span>
 {/snippet}
@@ -163,8 +202,13 @@
     data-status={thread.status}
     data-pinned={thread.pinned ? 'true' : undefined}
     title={tip}
-    onclick={() => void workspace.select(owner, thread.id)}
-    ondblclick={rename}
+    onclick={pick}
+    onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}
+    onmousedown={(event) => { if (event.button === 1) event.preventDefault(); }}
+    onmouseup={(event) => { if (event.button === 1) event.preventDefault(); }}
+    ondblclick={() => void openToWrite()}
+    onkeydown={rowKey}
+    onkeyup={(event) => { if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) event.preventDefault(); }}
   >
     {#if lead}<span class="kind-line">{@render lead()}</span>{/if}
     <!-- Activity uses its kind or its own mark, and puts the time on the place line. -->
@@ -220,7 +264,7 @@
         {#if placePr}
           <!-- The row button also works from this line. The link handles its own click. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="row-extra" role="presentation" onclick={openPlace} ondblclick={(event) => { if (!(event.target instanceof Element && event.target.closest('a'))) rename(); }}>
+          <div class="row-extra" role="presentation" onclick={openPlace} ondblclick={(event) => { if (!(event.target instanceof Element && event.target.closest('a'))) void openToWrite(); }}>
             {@render placeLine(placePr)}
             {#if pending}{@render pendingMove(pending)}{/if}
           </div>
@@ -235,7 +279,7 @@
         {#if bot}<ThreadBot {bot} {open} attention={kind === 'waiting'} />{/if}
         {#if place}<span class="project-name" data-testid="thread-project" title={project?.path}><Folder size={12} /><span class="ui-label">{place}</span></span>{/if}
         {#if where?.host}<span class="machine" class:away={where.host.away} title={where.host.text} aria-label={where.host.text}><MachineIcon icon={machine.icon} os={owner.core?.os} size={12} /></span>{/if}
-        <ThreadRowDetails offline={chip} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
+        <ThreadRowDetails offline={chip} {snoozed} {pullRequest} branch={where || pullRequest ? thread.branch : undefined} />
       </div>
     {/if}
     <!-- Activity: what is asked, then the command and the sub-agents asking the same; outside the row's button, since
@@ -469,12 +513,16 @@
   .metadata > :global(.branch) { margin-left: auto; }
   .has-bot .metadata > :is(.project-name, :global(.branch)) { flex: 1 1 0; overflow: hidden; }
   .has-bot .metadata > :global(.branch) { justify-content: flex-end; }
+  /* The field takes the row's place and box: its text starts where the row's title did, past the row's side (8),
+     the agent's mark (14) and its gap (8), less the field's border. */
   .rename {
+    display: block;
     width: 100%;
-    height: 32px;
+    height: 34px;
+    padding-inline: calc(8px + 14px + 8px - 1px) 8px;
   }
   /* A phone has no pointer to wait for: the buttons always show, and the title's line always ends before them. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .done, .actions { opacity: 1; }
     .thread:not(.feed) .row > :global(.headline) { margin-right: calc(var(--act-room) + 4px - var(--pad-x)); }
     .thread:not(.feed):is(:hover, :focus-within) .row > :global(.headline) { mask-image: none; }

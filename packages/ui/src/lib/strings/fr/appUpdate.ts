@@ -4,9 +4,9 @@ export const fr: Translation = {
   appUpdate: {
     released: 'Sortie {time}',
     changelog: 'Changelog sur GitHub',
-    manualDownload: 'Télécharger à la main',
+    manualDownload: 'Télécharger manuellement',
     heading: "Mises à jour de l'application",
-    intro: 'Choisissez les versions suivies par cette application de bureau. Boite et Boite Nightly partagent cette installation, vos fils et vos réglages.',
+    intro: 'Choisissez les versions suivies par cette application de bureau. Boite et Boite Nightly partagent cette installation, vos conversations et vos réglages.',
     unsupported: 'Les mises à jour automatiques sont disponibles dans les versions installées : l’installateur Windows x64, l’app macOS et le .deb ou l’AppImage Linux.',
     channel: 'Canal de publication',
     nightlyShort: 'Nightly', releaseShort: 'Release',
@@ -26,6 +26,7 @@ export const fr: Translation = {
     current: 'Boite est à jour.',
     failed: 'La mise à jour a échoué.',
     lastChecked: 'Vérifié à {time}',
+    policyOff: 'Les mises à jour de l\'app sont désactivées par votre organisation.',
     progress: "Téléchargement de la mise à jour de l'application",
     notes: 'Notes de version',
     check: 'Rechercher des mises à jour',
@@ -43,6 +44,6 @@ export const fr: Translation = {
     movedBlocked: 'Le passage se termine avec la prochaine Release, la première qui sait lire vos données.',
     movedSeen: 'Compris',
     autoInstall: 'Installer les mises à jour tout seul quand rien ne tourne',
-    autoInstallHint: "Une version trouvée par la vérification toutes les six heures se télécharge et s'installe sans rien demander, seulement quand la fenêtre est rangée dans la zone de notification et qu'aucun fil, aucun message en attente ni aucun processus ne tourne. Boite revient dans la zone de notification. Sinon, il réessaie à la vérification suivante. Les agents gardent leur propre interrupteur dans la page Fournisseurs.",
+    autoInstallHint: "Une version trouvée par la vérification toutes les six heures se télécharge et s'installe sans rien demander, seulement quand la fenêtre est rangée dans la zone de notification et qu'aucune conversation, aucun message en attente ni aucun processus ne tourne. Boite revient dans la zone de notification. Sinon, il réessaie à la vérification suivante. Les agents gardent leur propre interrupteur dans la page Fournisseurs.",
   }
 };

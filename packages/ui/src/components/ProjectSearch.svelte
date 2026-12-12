@@ -2,7 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { Check, FolderOpen } from '@lucide/svelte';
   import type { Closing } from '../lib/closing.svelte';
-  import { focusInitial } from '../lib/focus';
+  import { focusInitial, isTab } from '../lib/focus';
   import { mobileOverlay } from '../lib/mobile-history';
   import { scoreFields } from '../lib/palette';
   import type { ProjectGroup, ProjectRow } from '../lib/project-rows';
@@ -115,7 +115,7 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       // Modal: the page behind the scrim takes no keys. The rows are walked with the arrows.
       event.preventDefault();
       input?.focus({ preventScroll: true });
@@ -415,7 +415,7 @@
     font-size: var(--text-sm);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { padding-top: 12px; }
     .row { min-height: var(--touch-target); }
   }

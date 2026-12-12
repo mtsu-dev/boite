@@ -119,7 +119,7 @@
   .expiry { display: block; font-size: var(--text-sm); }
   .meta { flex: none; font-size: var(--text-sm); }
   button { flex: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     li { flex-wrap: wrap; }
     .conversation { flex-basis: 100%; }
     .meta { flex: 1; }

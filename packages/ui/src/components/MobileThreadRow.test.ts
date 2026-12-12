@@ -1,7 +1,7 @@
 import type { PermissionRequest } from '@boite/contracts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
@@ -55,6 +55,23 @@ test('a phone row that needs you says it beside its dot, and an Activity row rea
   // The desktop's pair: Deny outlined, then Allow solid, right-aligned under the content.
   const deny = document.querySelector<HTMLElement>('[data-testid=thread-verb-secondary]')!;
   expect([deny.dataset['verb'], deny.classList.contains('secondary'), deny.parentElement!.classList.contains('decision-actions')]).toEqual(['deny', true, true]);
+  // Allow once approves the request in place, as Deny refuses it; nothing opens.
+  const answer = vi.spyOn(store, 'answer').mockResolvedValue(true);
+  let opened = false;
+  await unmount(mounted);
+  mounted = mount(MobileThreadRow, { target: document.body, props: { ...props, compact: true, reason: 'Wants to run:', at: Date.now(), verb: 'allow', kind: 'permission', onverb: () => { opened = true; } } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb]')!.click();
+  await Promise.resolve(); flushSync();
+  expect(answer).toHaveBeenCalledWith('perm', 'allow');
+  expect(opened).toBe(false);
+  // Always allow, between them as on the card, settles it in place too, with always.
+  for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); }
+  expect([...document.querySelectorAll<HTMLButtonElement>('.decision-actions > button')].map(button => button.textContent?.trim())).toEqual(['Deny', 'Always allow', 'Allow once']);
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb-always]')!.click();
+  await Promise.resolve(); flushSync();
+  expect(answer).toHaveBeenCalledWith('perm', 'allow', true);
+  expect(opened).toBe(false);
 });
 
 test('a phone list row says its state in a word after its mark, before its time: Needs you, Failed; work counts its own time', async () => {
@@ -115,4 +132,26 @@ test('an Activity row keeps the title on the row\'s width: the ask is whole unde
   expect(css).toMatch(/\.why \.text \{[^}]*white-space: nowrap[^}]*\}/);
   expect(css).toMatch(/\.why \.text \{[^}]*text-overflow: ellipsis/);
   expect(headline).toMatch(/\.lead \{[^}]*flex-direction: column/);
+});
+
+test('a mochi\'s own conversation is not named twice: its title says the mochi, a thread it started names it below', async () => {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  const [own, started] = store.threads.filter(row => !row.parentThreadId && row.projectId);
+  const { agentDirectory } = await import('../lib/agent-directory.svelte');
+  own!.title = 'Nova'; own!.agentSessionId = 's-nova';
+  agentDirectory(store).snapshot = {
+    profiles: [{ id: 'a-nova', name: 'Nova', avatar: '', status: 'active' }], sessions: [{ id: 's-nova', agentId: 'a-nova', threadId: own!.id }],
+    watches: [{ agentId: 'a-nova', threadId: started!.id, title: started!.title, projectId: started!.projectId, origin: 'started', since: 0, state: 'idle', stalledSince: null, pullRequest: null }],
+  } as never;
+  const machine = { id: 'local', label: 'Local', store };
+  try {
+    for (const [thread, named] of [[own!, false], [started!, true]] as const) {
+      mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project: store.projects.find(row => row.id === thread.projectId), now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+      flushSync();
+      expect(document.querySelector('[data-testid=thread-bot]') !== null).toBe(named);
+      await unmount(mounted);
+      mounted = undefined;
+    }
+  } finally { agentDirectory(store).snapshot = null; }
 });

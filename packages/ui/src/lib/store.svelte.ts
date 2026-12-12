@@ -1,5 +1,5 @@
 import { startDiagnosticsReport } from './diagnostics-report';
-import { RpcErrorCode, type AgentShape, type Message, type MessageId, type PermissionMode, type ProjectId, type ProviderId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, type AgentShape, type Message, type MessageId, type RpcParams, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import type { Client } from './client';
 import { RpcFailure, wasClosed, wasDropped, wasUnreachable } from './rpc-error';
 import { strings } from './strings';
@@ -30,68 +30,14 @@ import type { DisplayImages } from './store/display-images';
 import type { Threads } from './store/threads.svelte';
 import type { Workbench } from './store/workbench.svelte';
 import type { Workflows } from './store/workflows.svelte';
+import type { Draft } from './store/types';
 
 export type Page = 'chat' | 'settings' | 'agents' | 'home';
 export type { SettingsTab } from './settings-tabs';
+export type { Choice, Draft, FileAnswer, LoginState, PickPatch } from './store/types';
 
-/** A login process the core runs for one account, as `account.login` reports it. */
-export interface LoginState {
-  state: 'running' | 'failed';
-  /** The last line the provider CLI printed. */
-  output: string;
-  /** The first https link it printed, once there is one. */
-  url: string | null;
-  exitCode: number | null;
-}
-
-/** A thread that exists only in the UI until its first message is sent. */
-export interface Draft {
-  /** Which draft this is: a project can hold several. Absent only on drafts made before ids existed, keyed by their project. */
-  id?: string;
-  /** When the draft was opened, which orders the list of drafts, newest first. */
-  createdAt?: number;
-  /**
-   * Null is the drafts project before the core made it: the first send asks
-   * for it with `projects.drafts`, so opening the app writes nothing to disk.
-   */
-  projectId: ProjectId | null;
-  /** The first send starts the thread in a git worktree of the project, on a branch of its own. */
-  worktree: boolean;
-  /** The composer switch was chosen explicitly; project changes preserve it. */
-  worktreeExplicit?: true;
-  /**
-   * The first send starts an incognito conversation. Only in the drafts: the
-   * draft drops it on its way to a project, and it is never saved on the device.
-   */
-  incognito?: true;
-}
-
-/** What the composer sends a message with. */
-export interface Choice {
-  providerId: ProviderId;
-  accountId: string;
-  permissionMode: PermissionMode;
-  model: string | null;
-  /** A level id of that model, or null for the model's own default. */
-  effort: string | null;
-  speed?: string | null;
-}
-
-/** What the picker hands back: the instance and model together, or an effort alone. */
-export interface PickPatch {
-  providerId?: ProviderId;
-  accountId?: string;
-  model?: string | null;
-  effort?: string | null;
-  speed?: string | null;
-}
-
-/**
- * What one `files.*` call answers with: the value, or the sentence the surface
- * that asked prints instead. A refused path belongs to that surface, not to the
- * app's toast, so these calls hand the message back rather than raising it.
- */
-export type FileAnswer<T> = { ok: true; value: T } | { ok: false; error: string; inaccessible?: true };
+/** What the toast says, and how long it stays. */
+type ShownError = { message: () => string /* read when shown: it follows the language */; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean; device?: true };
 
 /**
  * The state of one machine's UI and every action on it, the object components
@@ -104,17 +50,20 @@ export class Store {
   readonly #ctx = new StoreContext(this);
   machineId = '';
   visible = $state(true);
-  #error = $state<{ message: string; severity: 'minor' | 'major'; offline: boolean; unreachable?: boolean } | null>(null);
+  #error = $state<ShownError | null>(null);
   errorThreadId = $state<string | null>(null);
 
-  get error(): string | null { return this.#error?.message ?? null; }
+  get error(): string | null { return this.#error?.message() ?? null; }
+  /** The error is a notice about this device (`deviceNotice`), not about the machine: Machines and updates leaves it to the toast. */
+  get errorDevice(): boolean { return this.#error?.device === true; }
   get errorSeverity(): 'minor' | 'major' { return this.errorOffline ? 'minor' : this.#error?.severity ?? 'major'; }
   /** Hidden while the offline state or a saved copy shows; a machine that never answered, with no copy found, shows its toast. */
   get errorOffline(): boolean { return (this.#error?.offline || (this.#error?.unreachable === true && (this.offlineCopy || this.#ctx.connection.startup.reading > 0))) ?? false; }
-  set error(value: string | null) {
-    this.#error = value === null ? null : { message: value, severity: 'major', offline: false };
-    this.errorThreadId = null;
-  }
+  set error(value: string | null) { this.#raise(value === null ? null : { message: () => value, severity: 'major', offline: false }); }
+  #raise(entry: ShownError | null): void { this.#error = entry; this.errorThreadId = null; }
+
+  /** A notice about this device shown on this machine's view, read again when the app's language changes. */
+  deviceNotice(text: () => string, severity: 'minor' | 'major' = 'major'): void { this.#raise({ message: text, severity, offline: false, device: true }); }
 
   /**
    * Only explicitly minor action failures expire; unknown failures remain
@@ -124,8 +73,7 @@ export class Store {
    */
   reportError(error: unknown, severity: 'minor' | 'major' = 'major'): void {
     const offline = wasClosed(error) || (wasDropped(error) && this.connection !== 'ready');
-    this.#error = { message: this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) };
-    this.errorThreadId = null;
+    this.#raise({ message: () => this.#ctx.reason(error), severity: offline ? 'minor' : severity, offline, ...(wasUnreachable(error) ? { unreachable: true } : {}) });
   }
 
   threadKey(id: string): string { return this.machineId ? JSON.stringify([this.machineId, id]) : id; }
@@ -318,6 +266,7 @@ export class Store {
 
   addDevice() { return this.#ctx.pairing.addDevice(); }
   closeDeviceInvite() { return this.#ctx.pairing.closeDeviceInvite(); }
+  cancelDeviceInvite() { return this.#ctx.pairing.cancelDeviceInvite(); }
   revokeDevice(id: string) { return this.#ctx.pairing.revokeDevice(id); }
   loadSessions(...args: Parameters<Pairing['loadSessions']>) { return this.#ctx.pairing.loadSessions(...args); }
   revokeSession(...args: Parameters<Pairing['revokeSession']>) { return this.#ctx.pairing.revokeSession(...args); }
@@ -357,6 +306,8 @@ export class Store {
   set messageSearchJump(value) { this.#ctx.layout.messageSearchJump = value; }
   get projectChoiceRequest() { return this.#ctx.layout.projectChoiceRequest; }
   set projectChoiceRequest(value) { this.#ctx.layout.projectChoiceRequest = value; }
+  get composerRequest() { return this.#ctx.layout.composerRequest; }
+  set composerRequest(value) { this.#ctx.layout.composerRequest = value; }
   get page() { return this.#ctx.layout.page; }
   set page(value) { this.#ctx.layout.page = value; }
   get settingsTab() { return this.#ctx.layout.settingsTab; }
@@ -374,6 +325,7 @@ export class Store {
   set sidebarOpen(value) { this.#ctx.layout.sidebarOpen = value; }
   get sidebarCollapsed() { return this.#ctx.layout.sidebarCollapsed; }
   set sidebarCollapsed(value) { this.#ctx.layout.sidebarCollapsed = value; }
+  get listAsked() { return this.#ctx.layout.listAsked; }
   get sidebarWidth() { return this.#ctx.layout.sidebarWidth; }
   set sidebarWidth(value) { this.#ctx.layout.sidebarWidth = value; }
   get agentsSidebarWidth() { return this.#ctx.layout.agentsSidebarWidth; }
@@ -463,6 +415,7 @@ export class Store {
   restoreTerminal(...args: Parameters<Terminals['restoreTerminal']>) { return this.#ctx.terminals.restoreTerminal(...args); }
   newTerminal(...args: Parameters<Terminals['newTerminal']>) { return this.#ctx.terminals.newTerminal(...args); }
   splitTerminal(...args: Parameters<Terminals['splitTerminal']>) { return this.#ctx.terminals.splitTerminal(...args); }
+  terminalLimit(...args: Parameters<Terminals['terminalLimit']>) { return this.#ctx.terminals.terminalLimit(...args); }
   focusTerminal(...args: Parameters<Terminals['focusTerminal']>) { return this.#ctx.terminals.focusTerminal(...args); }
   resizeTerminalPanes(...args: Parameters<Terminals['resizeTerminalPanes']>) { return this.#ctx.terminals.resizeTerminalPanes(...args); }
   closeTerminalTab(...args: Parameters<Terminals['closeTerminalTab']>) { return this.#ctx.terminals.closeTerminalTab(...args); }
@@ -628,8 +581,8 @@ export class Store {
   subagentQuestions(threadId: ThreadId) { return this.#ctx.threads.subagentQuestions(threadId); }
   compact(...args: Parameters<Threads['compact']>) { return this.#ctx.threads.compact(...args); }
   rewind(...args: Parameters<Threads['rewind']>) { return this.#ctx.threads.rewind(...args); }
-  /** Per thread, the message a rewind in flight removes; the timeline already hides it. */
-  get rewinding() { return this.#ctx.threads.rewinding; }
+  unrewind(...args: Parameters<Threads['unrewind']>) { return this.#ctx.threads.unrewind(...args); }
+  get rewinding() { return this.#ctx.threads.rewinding; } // Per thread, the message a rewind in flight removes; the timeline already hides it.
   forkSideQuestion(...args: Parameters<Threads['forkSideQuestion']>) { return this.#ctx.threads.forkSideQuestion(...args); }
   mergeBack(...args: Parameters<Threads['mergeBack']>) { return this.#ctx.threads.mergeBack(...args); }
   fork(...args: Parameters<Threads['fork']>) { return this.#ctx.threads.fork(...args); }
@@ -692,12 +645,7 @@ export class Store {
   }
   threadCapabilities(...args: Parameters<Threads['capabilities']>) { return this.#ctx.threads.capabilities(...args); }
   draftImages(...args: Parameters<Threads['draftImages']>) { return this.#ctx.threads.draftImages(...args); }
-  async threadExportMessages(
-    threadId: ThreadId,
-    options: import('./thread-export').ExportOptions,
-    signal: AbortSignal,
-    onProgress?: (progress: import('./thread-export').ExportProgress) => void,
-  ): Promise<Message[]> {
+  async threadExportMessages(threadId: ThreadId, options: import('./thread-export').ExportOptions, signal: AbortSignal, onProgress?: (progress: import('./thread-export').ExportProgress) => void): Promise<Message[]> {
     const { client, clientGeneration } = this.#ctx;
     if (!client) throw new Error(strings.threadExport.notConnected);
     const { loadAllThreadMessages } = await import('./thread-export');
@@ -754,6 +702,7 @@ export class Store {
   queuePrompt(...args: Parameters<Composer['queuePrompt']>) { return this.#ctx.composer.queuePrompt(...args); }
   retryQueued(...args: Parameters<Composer['retryQueued']>) { return this.#ctx.composer.retryQueued(...args); }
   restoreQueued(...args: Parameters<Composer['restoreQueued']>) { return this.#ctx.composer.restoreQueued(...args); }
+  returnQueued(...args: Parameters<Composer['returnQueued']>) { return this.#ctx.composer.returnQueued(...args); }
   removeQueued(...args: Parameters<Composer['removeQueued']>) { return this.#ctx.composer.removeQueued(...args); }
   get inputBoundaries() { return this.#ctx.composer.inputBoundaries; }
   get promptFocus() { return this.#ctx.composer.promptFocus; }
@@ -827,6 +776,7 @@ export class Store {
   spawnDelegatedAgent(...args: Parameters<Delegation['spawnDelegatedAgent']>) { return this.#ctx.delegation.spawnDelegatedAgent(...args); }
   messageDelegatedAgent(...args: Parameters<Delegation['messageDelegatedAgent']>) { return this.#ctx.delegation.messageDelegatedAgent(...args); }
   stopDelegatedAgent(...args: Parameters<Delegation['stopDelegatedAgent']>) { return this.#ctx.delegation.stopDelegatedAgent(...args); }
+  resumeDelegation(...args: Parameters<Delegation['resumeDelegation']>) { return this.#ctx.delegation.resumeDelegation(...args); }
   coordinationIdentity(...args: Parameters<Delegation['coordinationIdentity']>) { return this.#ctx.delegation.coordinationIdentity(...args); }
   coordinationPeers(...args: Parameters<Delegation['coordinationPeers']>) { return this.#ctx.delegation.coordinationPeers(...args); }
   checkCoordinationPeer(...args: Parameters<Delegation['checkCoordinationPeer']>) { return this.#ctx.delegation.checkCoordinationPeer(...args); }
@@ -871,9 +821,9 @@ export class Store {
   set trace(value) { this.#ctx.workbench.trace = value; }
   get todos() { return this.#ctx.workbench.todos; }
   set todos(value) { this.#ctx.workbench.todos = value; }
+  get removingTodos() { return this.#ctx.workbench.removingTodos; }
   get traceWatched() { return this.#ctx.workbench.traceWatched; }
   set traceWatched(value) { this.#ctx.workbench.traceWatched = value; }
-
   refreshTrace(...args: Parameters<Workbench['refreshTrace']>) { return this.#ctx.workbench.refreshTrace(...args); }
   gitStatus(...args: Parameters<Workbench['gitStatus']>) { return this.#ctx.workbench.gitStatus(...args); }
   gitDiff(...args: Parameters<Workbench['gitDiff']>) { return this.#ctx.workbench.gitDiff(...args); }
@@ -889,12 +839,12 @@ export class Store {
   unwatchPullRequest(...args: Parameters<Workbench['unwatchPullRequest']>) { return this.#ctx.workbench.unwatchPullRequest(...args); }
   updateTodo(...args: Parameters<Workbench['updateTodo']>) { return this.#ctx.workbench.updateTodo(...args); }
   removeTodo(...args: Parameters<Workbench['removeTodo']>) { return this.#ctx.workbench.removeTodo(...args); }
+  removeTodoLater(...args: Parameters<Workbench['removeTodoLater']>) { return this.#ctx.workbench.removeTodoLater(...args); }
   startCardGoal(...args: Parameters<Workbench['startCardGoal']>) { return this.#ctx.workbench.startCardGoal(...args); }
   resumeCardGoal(...args: Parameters<Workbench['resumeCardGoal']>) { return this.#ctx.workbench.resumeCardGoal(...args); }
   refreshResources(...args: Parameters<Workbench['refreshResources']>) { return this.#ctx.workbench.refreshResources(...args); }
   killTree(...args: Parameters<Workbench['killTree']>) { return this.#ctx.workbench.killTree(...args); }
 }
-
 export const store = new Store();
 // The primary machine's desktop app is the one this device's experiments follow.
 followDesktopOf(store);

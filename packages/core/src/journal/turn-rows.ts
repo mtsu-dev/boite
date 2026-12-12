@@ -14,9 +14,11 @@ export function writeTurn(db: Database, turn: Turn): void {
   db.transaction(() => {
     writeTurnUsage(db, { id: turn.id, thread_id: turn.threadId, finished_at: turn.finishedAt, usage, execution });
     // A Turn carries no Stop (`requestStop`): the row keeps the one it has, whatever Turn object is written over it.
+    // Its wait on the user only grows (`markTurnWaiting`): a Turn object read before the last wait closed takes none of it back.
     db.query(
-      `INSERT OR REPLACE INTO turns (id, thread_id, status, queued_at, started_at, finished_at, usage, error, execution, checkpoint, queue_hold, agent_totals, quiet, switched, stop_requested)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE((SELECT stop_requested FROM turns WHERE id = ?1), 0))`,
+      `INSERT OR REPLACE INTO turns (id, thread_id, status, queued_at, started_at, finished_at, usage, error, execution, checkpoint, queue_hold, agent_totals, quiet, switched, stop_requested, waited, waiting_since)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE((SELECT stop_requested FROM turns WHERE id = ?1), 0),
+         NULLIF(MAX(COALESCE(?15, 0), COALESCE((SELECT waited FROM turns WHERE id = ?1), 0)), 0), (SELECT waiting_since FROM turns WHERE id = ?1))`,
     ).run(
       turn.id,
       turn.threadId,
@@ -32,8 +34,30 @@ export function writeTurn(db: Database, turn: Turn): void {
       turn.agentTotals ? JSON.stringify(turn.agentTotals) : null,
       turn.quiet ? 1 : 0,
       turn.switched ? JSON.stringify(turn.switched) : null,
+      turn.waited ?? null,
     );
   })();
+}
+
+/**
+ * The running turn of a thread starts or stops standing on the user's answer
+ * (`threads/lifecycle.ts`): a wait that closes adds to its `waited`.
+ */
+export function markTurnWaiting(db: Database, threadId: string, waiting: boolean, at: number): void {
+  if (waiting) db.query("UPDATE turns SET waiting_since = ? WHERE thread_id = ? AND status = 'running' AND waiting_since IS NULL").run(at, threadId);
+  else db.query(`UPDATE turns SET waited = COALESCE(waited, 0) + MAX(0, ?1 - waiting_since), waiting_since = NULL
+    WHERE thread_id = ?2 AND status = 'running' AND waiting_since IS NOT NULL`).run(at, threadId);
+}
+
+/** How long the turn this thread now runs already stood on the user, or null when none runs. */
+export function runningWaited(db: Database, threadId: string): number | null {
+  return (db.query("SELECT MAX(COALESCE(waited, 0)) AS waited FROM turns WHERE thread_id = ? AND status = 'running'").get(threadId) as { waited: number | null } | null)?.waited ?? null;
+}
+
+/** A turn that closes closes its wait at `at` too: how long it stood on the user in all, undefined when it never did. */
+export function closeTurnWait(db: Database, turnId: string, at: number): number | undefined {
+  db.query('UPDATE turns SET waited = COALESCE(waited, 0) + MAX(0, ?1 - waiting_since), waiting_since = NULL WHERE id = ?2 AND waiting_since IS NOT NULL').run(at, turnId);
+  return (db.query('SELECT waited FROM turns WHERE id = ?').get(turnId) as { waited: number | null } | null)?.waited || undefined;
 }
 
 /**

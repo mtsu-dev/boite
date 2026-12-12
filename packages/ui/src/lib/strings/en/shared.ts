@@ -9,7 +9,7 @@ export const strings = {
     needsThread: 'Start a conversation in this project first.',
     state: { pending: 'Waiting for consent', active: 'Shared', declined: 'Declined', revoked: 'Access revoked' },
     accept: 'Accept', decline: 'Decline', revoke: 'Revoke access',
-    revokeTitle: 'Revoke this shared project?', revokeBody: 'Shared threads and cards close. Only this project’s remote jobs are cancelled.',
+    revokeTitle: 'Revoke this shared project?', revokeBody: 'Shared conversations and cards close. Only this project’s remote jobs are cancelled.',
     board: 'Shared board', boardConsent: 'Share this board', boardWaiting: 'Both owners must enable the board.',
     authorityUnavailable: 'Claim authority offline. Edits wait for reconnection; work cannot start.',
     queued: 'Waiting to sync', conflict: 'This card changed. Refresh and try again.',

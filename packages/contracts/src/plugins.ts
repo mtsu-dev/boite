@@ -83,7 +83,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
       // The agent's suggested next message: `threads.get` already carries it.
       'thread.suggestion',
       'turn.started', 'turn.switched', 'turn.finished', 'turn.toolCompleted',
-      'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
+      'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated', 'message.restored',
       'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
       'composer.updated', 'threads.pullRequestsChanged',
     ],
@@ -93,8 +93,8 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
   // `threads.archive` stays idle-only and never restores (threads/plugin-archive.ts, access.ts).
   'threads.write': {
     methods: [
-      'threads.create', 'threads.update', 'threads.retitle', 'threads.archive', 'threads.remove', 'threads.restore', 'threads.pin', 'threads.markRead',
-      'threads.move', 'threads.moveCancel', 'threads.recoverFolder', 'threads.fork', 'threads.rewind', 'threads.mergeBack', 'threads.compact',
+      'threads.create', 'threads.update', 'threads.retitle', 'threads.archive', 'threads.remove', 'threads.restore', 'threads.pin', 'threads.snooze', 'threads.markRead',
+      'threads.move', 'threads.moveCancel', 'threads.recoverFolder', 'threads.fork', 'threads.rewind', 'threads.unrewind', 'threads.mergeBack', 'threads.compact',
       'threads.btw', 'threads.btw.cancel', 'threads.btw.fork', 'threads.activity.set', 'threads.activity.control', 'threads.unwatchPullRequest',
       'turns.start', 'turns.steer', 'turns.stop', 'turns.recover', 'turns.resume', 'turns.cancelRetry',
       'composer.asset.put', 'drafts.prepare', 'drafts.release', 'attachments.upload', 'attachments.release',
@@ -127,7 +127,7 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
     events: [],
   },
   // The working trees: changed files, their diffs, any file, and the folders of this machine.
-  'files.read': { methods: ['git.status', 'git.diff', 'files.list', 'files.read', 'projects.browse'], events: [] },
+  'files.read': { methods: ['git.status', 'git.diff', 'files.changes', 'files.changeDiff', 'files.list', 'files.read', 'projects.browse'], events: [] },
   // Answers the cards agents raise, tool permissions included: what the agent then runs, the owner did not approve.
   'questions.write': { methods: ['permissions.answer', 'questions.answer', 'questions.openPage', 'questions.skip'], events: [], danger: true },
   // What an agent's browser, a phone emulator or a desktop window shows.
@@ -687,12 +687,28 @@ export interface PluginPool {
   accounts: { email: string; active: boolean; windows: QuotaWindow[]; checkedSecondsAgo: number | null }[];
 }
 
+/**
+ * Why git could not read a plugin's repository, for a client to say in its own
+ * words: `unreachable`, the address or ref answered nothing git could fetch
+ * (wrong address, private repository, no network); `timeout`, git did not
+ * finish in time; `gitMissing`, git is not installed on the machine.
+ */
+export type PluginFetchFailure = 'unreachable' | 'timeout' | 'gitMissing';
+
+export interface PluginFetchRefusedData {
+  reason: PluginFetchFailure;
+  url?: string;
+  ref?: string;
+}
+
 export interface PluginsRpcMethods {
   /** The recommended plugins, then every one installed from a URL, rejected ones included. */
   'plugins.list': { params: Record<string, never>; result: PluginState[] };
   /**
    * Fetches the repository at `ref` (default `HEAD`) and reads its manifest.
-   * Downloads no artifact and runs nothing. https URLs only.
+   * Downloads no artifact and runs nothing. https URLs only. A fetch that
+   * fails is refused with `PluginFetchRefusedData`, git's own line kept in
+   * the message.
    */
   'plugins.inspect': { params: { url: string; ref?: string }; result: PluginPreview };
   /**

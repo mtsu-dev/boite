@@ -9,7 +9,7 @@
   import { parts } from '../lib/deferred-parts';
   import { ChevronDown, FolderOpen, VenetianMask } from '@lucide/svelte';
   import { strings } from '../lib/strings';
-  import { modePhrase } from '../lib/permission-modes';
+  import Spinner from './Spinner.svelte';
   import { projectName } from '../lib/format';
   import type { Store } from '../lib/store.svelte';
   import { DRAFT_STASH_KEY } from '../lib/prefs';
@@ -24,7 +24,7 @@
   import ThreadRetry from './ThreadRetry.svelte';
   import ForkReturn from './ForkReturn.svelte';
   import ProjectTile from './ProjectTile.svelte';
-  import { workspace } from '../lib/workspace.svelte';
+  import { machineName, workspace } from '../lib/workspace.svelte';
   import DoneThreadNotice from './DoneThreadNotice.svelte';
   import ThreadOfflineNotice from './ThreadOfflineNotice.svelte';
   import ThreadMachineMoveNotice from './ThreadMachineMoveNotice.svelte';
@@ -45,12 +45,21 @@
   let thread = $derived(store.openThread);
   /** A live thread without its folder: its card stands in the box's slot. */
   let trouble = $derived(folderTrouble(thread, store.openProject));
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let dockAvailable = $derived(phone.current ? store.page === 'chat' && store.sidebarOpen : !store.sidebarCollapsed);
   let pinnedHere = $derived(pinnedQuotas.current.pinned
     && (!phone.current || !store.sidebarOpen)
     && !(pinnedQuotas.wantsDock(store) && dockAvailable));
   let discussion = $state<HTMLElement>();
+  /** Ctrl+A with the caret in the conversation takes the conversation alone, not the sidebar and the composer's chips around it. */
+  function selectConversation(event: KeyboardEvent): void {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'a' || event.defaultPrevented) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const selection = getSelection(), anchor = selection?.anchorNode;
+    if (!discussion || !selection || !anchor || !discussion.contains(anchor) || target?.isContentEditable || target?.closest('input, textarea')) return;
+    event.preventDefault();
+    selection.selectAllChildren(discussion);
+  }
   let quotaRoom = $state<HTMLElement>();
   $effect(() => {
     const box = discussion, column = quotaRoom, owner = store;
@@ -93,13 +102,17 @@
   let agentSession = $derived(!!thread?.agentSessionId);
   /** A team's chat runs no agent: no coordination letters, and its own composer (`teams/TeamChat.svelte`). A council's salon neither (`council/CouncilSalon.svelte`). */
   let teamChat = $derived(!!thread?.teamId || !!thread?.councilId);
+  /** A salon opened as a thread of its own moves beside its conversation; one whose council cannot be read stays here. */
+  let salonId = $derived(thread?.councilId);
+  $effect(() => {
+    const councilId = salonId;
+    if (councilId) untrack(() => void import('../lib/council.svelte').then(council => council.openSalonBeside(store, councilId)));
+  });
   $effect(() => {
     const id = threadId;
     if (id && !agentSession && !teamChat) untrack(() => void store.loadCoordination(id, false));
   });
   let project = $derived(store.openProject);
-  let draftChoice = $derived(store.defaultChoice());
-  let draftProvider = $derived(draftChoice ? store.providerOf(draftChoice.providerId) : null);
   /** The machine the draft's project is on: the heading ends with it, one machine or several. */
   let machine = $derived(workspace.machinesOr(store).find((entry) => entry.store === store) ?? null);
 
@@ -123,7 +136,12 @@
   });
 </script>
 
-{#if !thread && !store.draft}
+<svelte:window onkeydown={selectConversation} />
+
+{#if !thread && !store.draft && store.connection !== 'ready' && store.projects.length === 0}
+  <!-- Nothing read yet: the pane waits with the sidebar's list (Sidebar.svelte `loading`) rather than ask to pick from it. -->
+  <div class="none loading" data-testid="no-thread-loading" role="status"><Spinner size={14} /><span class="ui-label">{strings.sidebar.loadingProjects}</span></div>
+{:else if !thread && !store.draft}
   <div class="none" data-testid="no-thread">
     <h1>{strings.thread.none}</h1>
     <p class="muted">{strings.thread.noneBody}</p>
@@ -166,9 +184,8 @@
           <p>{strings.mobile.draftHint}</p>
           <span class="mobile-place">
             <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
-            {#if machine}<span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machine.label}</span></span>{/if}
+            {#if machine}<span class="on-machine"><span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span></span>{/if}
           </span>
-          {#if draftChoice}<small>{modePhrase(draftChoice.permissionMode, draftProvider)}</small>{/if}
           {#if store.draft?.worktree}<small>{strings.thread.inWorktree}</small>{/if}
         </div>
         <div class="draft-heading" data-testid="draft-sentence" data-backdrop-calm>
@@ -183,9 +200,12 @@
               <ChevronDown size={14} strokeWidth={2} />
             </ProjectChoice></span>
             {#if machine}
-              <span class="ui-label">{strings.thread.onMachine}</span>
-              <!-- Plain words, not a picker's look: the machine follows the project, so nothing here changes it. -->
-              <span class="machine" data-testid="draft-machine"><span class="ui-label">{machine.label}</span></span>
+              <!-- "on" and the machine wrap as one: the name never starts a line alone. -->
+              <span class="on-machine">
+                <span class="ui-label">{strings.thread.onMachine}</span>
+                <!-- Plain words, not a picker's look: the machine follows the project, so nothing here changes it. -->
+                <span class="machine" data-testid="draft-machine"><span class="ui-label">{machineName(machine)}</span></span>
+              </span>
             {/if}
           </h1>
           <!-- The one thing the composer does not say: the folder the agent works in, whole, as a path. Without a
@@ -254,9 +274,13 @@
   .project-choice:hover, .project-choice:focus-within { border-color: var(--color-edge); background: var(--control-glaze) var(--color-control-hover); }
   .project-choice :global(.choice) { min-width: 0; max-width: 100%; }
   .project-choice :global(.trigger) { min-height: var(--row); height: auto; max-width: 100%; padding: 7px 12px; gap: 8px; }
-  .project-label { min-width: 0; overflow-wrap: anywhere; }
+  /* A button keeps its words on one line (controls.css): a long name wraps inside the chip instead of running off the column,
+     on two lines at most so the composer stays in the window (the project menu says the name whole). The
+     clamp cuts at the box, so the label keeps its whole lines instead of `.ui-label`'s ink padding. */
+  .project-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; padding-block: 0; margin-block: 0; text-box: normal; white-space: normal; overflow-wrap: anywhere; }
   .mobile-welcome { display: none; }
   /* The machine reads as part of the sentence: no outline, since nothing opens from it. */
+  .on-machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
   .machine .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .locked {
@@ -278,6 +302,8 @@
     color: var(--color-muted-foreground);
     animation: rise var(--dur-3) var(--ease-out-quint);
   }
+
+  .none.loading { display: flex; align-items: center; gap: var(--space-2); }
 
   .none h1 {
     color: var(--color-foreground);
@@ -379,7 +405,7 @@
   /* The folder in the path's own face, muted: read as where, not as words to act on. */
   .start-hint .path { padding: 0; background: none; color: var(--color-muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs); }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .chat.drafting {
       --composer-input-height: 64px;
       --composer-input-padding: 16px 16px 0;
@@ -395,7 +421,7 @@
     .mobile-welcome p { margin: 0 0 6px; font-size: var(--text-sm); line-height: 1.6; color: var(--color-muted-foreground); }
     .mobile-welcome small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
     .mobile-place { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; font-size: var(--text-md); font-weight: 600; }
-    .mobile-place .machine { gap: 6px; }
+    .mobile-place :is(.on-machine, .machine) { gap: 6px; }
     .draft-body {
       padding: 24px; align-items: center; min-height: 0; overflow-y: auto;
     }

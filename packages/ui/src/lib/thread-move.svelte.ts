@@ -291,6 +291,41 @@ export function moveItems(store: Store, thread: Pick<ThreadSummary, 'id' | 'pend
   return thread.pendingMove ? [move, { id: 'move-cancel', label: strings.threadMove.cancelMove }] : [move];
 }
 
+/**
+ * A thread working in a folder of its own inside Drafts: that folder can
+ * become a project, the thread moving into it, so a draft that grew keeps its
+ * files and its conversation. Not the drafts folder itself, nor a thread that
+ * cannot change project.
+ */
+export function canMakeProject(store: Pick<Store, 'projects' | 'owner'>, thread: ThreadSummary): boolean {
+  const project = store.projects.find(one => one.id === thread.projectId);
+  // Compared without the end separator and the case a Windows path ignores.
+  const key = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return store.owner && canMove(thread) && project?.kind === 'drafts' && key(thread.cwd) !== key(project.path);
+}
+
+/**
+ * A folder made while the first message was still being typed has a provisional name, the day then `Draft-` and a
+ * code (core's threads/creation.ts), and keeps it: the agent's session is already bound to that path. A project made
+ * of it takes the name a draft's folder gets instead, the day then the first words of the title.
+ */
+const PROVISIONAL = /^(\d{4}-\d{2}-\d{2}) Draft-[a-z0-9]+$/i;
+
+function provisionalProjectName(thread: ThreadSummary): string | null {
+  const day = PROVISIONAL.exec(thread.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '')?.[1];
+  const words = thread.title.split(/\s+/).filter(Boolean).slice(0, 6).join(' ').slice(0, 60).trim();
+  return day && words ? `${day} ${words}` : null;
+}
+
+/** The folder added as a project, then the thread moved there; false when either was refused (the banner says why). */
+export async function makeFolderProject(store: Store, thread: ThreadSummary): Promise<boolean> {
+  const project = await store.addProject(thread.cwd, { navigate: false });
+  if (project === null) return false;
+  const name = provisionalProjectName(thread);
+  if (name !== null && project.name !== name) await store.renameProject(project.id, name);
+  return (await store.move(thread.id, project.id)) !== null;
+}
+
 /** Answers a pick of `moveItems`' rows; false for any other row. */
 export function pickMoveItem(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, action: string, anchor?: HTMLElement | null): boolean {
   if (action === 'move') openMovePicker(store, thread, anchor);

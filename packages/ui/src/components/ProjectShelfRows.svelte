@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, CheckCheck, FolderX } from '@lucide/svelte';
+  import { Archive, ArchiveRestore, CheckCheck, Ellipsis, FolderX } from '@lucide/svelte';
   import type { Project, ThreadId } from '@boite/contracts';
   import { count as formatCount, projectName } from '../lib/format';
-  import { archiveProjectWithUndo, projectMenu } from '../lib/project-menu';
+  import { archiveProjectWithUndo, projectMenu, restoreProjectWithUndo } from '../lib/project-menu';
   import { projectKey, type ProjectEntry } from '../lib/project-view.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { archiveCount, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
+  import { archiveCount, byProjectName, projectGroupOpen, toggleProjectGroup, type ProjectShelfKind } from '../lib/project-threads.svelte';
   import { fill, strings } from '../lib/strings';
   import { dropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { workspace, type Machine } from '../lib/workspace.svelte';
@@ -22,7 +22,7 @@
    * one list sorted by name whatever its machine; choosing it starts a conversation there,
    * restoring an archived project first. A row's one quick action shows under
    * the pointer (archive an idle project, restore an archived one) and its
-   * full menu, removal included, opens with a right click or a long press.
+   * full menu, removal included, opens from the dots beside it, a right click or a long press.
    * Removal never sits on the row: a pointer reaching for the quick action
    * would land on it when the hover swaps the buttons in. An idle project that
    * still has done conversations shows their count, which unfolds that history
@@ -48,7 +48,7 @@
   let busy = $state<string | null>(null);
 
   /** One list by name, a machine's label settling a tie: the header's icon says where each lives. */
-  let rows = $derived(projects.slice().sort((a, b) => projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label)));
+  let rows = $derived(projects.slice().sort(byProjectName));
 
   const key = (machine: Machine, project: Project) => dropKey(machine.id, project.id);
 
@@ -87,7 +87,7 @@
     // No conversation can start in a folder that is gone: the menu offers what can still be done with it.
     if (kind === 'idle' && project.missing === true) return projectMenu(event, owner, project);
     void run(machine, project, async () => {
-      if (kind === 'archived' && !(await owner.archiveProject(project.id, false))) return;
+      if (kind === 'archived' && !(await restoreProjectWithUndo(owner, project))) return;
       if (project.missing === true) return;
       await workspace.select(owner, undefined, project.id);
       onopen?.();
@@ -130,18 +130,17 @@
             type="button"
             class="ghost main"
             data-testid="{kind}-project-open"
-            title={`${rowTitle(machine, project)}\n${project.path}`}
             disabled={busy !== null}
             onclick={(event) => start(event, machine, project)}
           >
             <span class="tile" aria-hidden="true"><ProjectTile {project} store={machine.store} size={18} /></span>
             {#if multi}<span class="host" data-testid="project-host" class:away={machine.store.connection !== 'ready'} aria-label={machine.label}><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={14} /></span>{/if}
-            <span class="name ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
+            <span class="name ui-label" class:gone={project.missing === true} title={`${rowTitle(machine, project)}\n${project.path}`}>{projectName(project)}</span>
             {#if project.missing === true}<span class="missing" title={strings.sidebar.projectMissing}><FolderX size={13} aria-label={strings.sidebar.projectMissing} /></span>{/if}
           </button>
           {#each kept as list (list)}
             {@const count = archiveCount(project, list)}
-            {@const listLabel = fill(list === 'done' ? strings.sidebar.projectDoneThreads : strings.sidebar.projectArchivedThreads, { count: String(count), project: projectName(project) })}
+            {@const listLabel = fill(list === 'done' ? (count === 1 ? strings.sidebar.projectDoneThreadsOne : strings.sidebar.projectDoneThreads) : count === 1 ? strings.sidebar.projectArchivedThreadsOne : strings.sidebar.projectArchivedThreads, { count: String(count), project: projectName(project) })}
             <button type="button" class="ghost counter {list}" class:active={projectGroupOpen(entry, list)} data-testid="project-{list}-toggle" data-count={count}
               title={listLabel} aria-label={listLabel} aria-expanded={projectGroupOpen(entry, list)} aria-controls="{controls}-{list}"
               onclick={() => toggleProjectGroup(entry, list)}>
@@ -172,6 +171,15 @@
                 onclick={() => void run(machine, project, () => machine.store.archiveProject(project.id, false))}><ArchiveRestore size={13} /></button
               >
             {/if}
+            <!-- The card's menu, as a project with conversations has it: a phone has no right click to reach Rename. -->
+            <button
+              type="button"
+              class="ghost small icon"
+              data-testid="{kind}-project-menu"
+              title={strings.sidebar.projectMenu}
+              aria-label={`${strings.sidebar.projectMenu}: ${projectName(project)}`}
+              onclick={(event) => projectMenu(event, machine.store, project, undefined, onopen)}><Ellipsis size={13} /></button
+            >
           </span>
         </div>
         {#each kept as list (list)}
@@ -315,7 +323,9 @@
   .history {
     padding: 0 0 2px;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    /* The row's own tap, a finger's height as the buttons beside it. */
+    .main { min-height: var(--touch-target); }
     .counter {
       min-width: var(--touch-target);
       min-height: var(--touch-target);

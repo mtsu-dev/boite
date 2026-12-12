@@ -9,9 +9,14 @@ speakers.
 
 1. Open Settings, Task manager. A card shows each connected machine: CPU and
    GPU over the last minute, memory with the share Boite's agents hold, and
-   the free space of each fixed disk, in red when less than 10% is free.
-2. Pick a machine's card to list its live processes, grouped by agent.
-3. Use Find an agent to search, and Sort by usage to order them by Most
+   the free space and size of each fixed disk, in red when less than 10% is
+   free. The line under the machine's name gives its system, processor and GPU
+   names.
+2. The list below shows the live processes of a machine, grouped by agent.
+   With several machines, pick a machine's card to list its own. A sign-in
+   Boite runs for a provider is listed as Sign-in under the provider's name;
+   it ends with its sign-in, not from here.
+3. Use Find an agent to search (its X clears the search), and Sort by usage to order them by Most
    memory, Most CPU, Most disk activity or Most network activity. Most GPU
    is added on a machine that measures each agent's GPU share.
 4. To end an agent's work, press Stop processes and confirm. Every process of
@@ -43,9 +48,15 @@ What Boite measures for the whole machine depends on the system:
 ## One conversation's processes
 
 The panel's Processes surface lists the processes of the conversation on screen,
-running ones first, then recent starts. Expand a row for its command, path,
-process IDs, CPU time and I/O. The header says All child processes tracked on
-Windows, or Limited process tracking elsewhere.
+running ones first, then recent starts. Boite's own Git reads of the
+conversation's folder are not listed. Each row shows its command under the
+program's name, how long it ran and its peak memory; on Linux a process whose
+peak stayed under Boite's own shows none, since the system cannot tell the two
+apart. The same command that ended the same way several times is one row,
+marked with its number of runs. Expand a row for its command, process IDs,
+CPU time and I/O, and its path when it was started by one. The header says All child processes tracked on Windows,
+or Limited process tracking elsewhere; open it to read what this machine can
+see.
 
 ## Protect the machine
 
@@ -82,14 +93,31 @@ These are in Settings, Memory and processes, Resource limits.
   memory caps.
 - CPU cap, %: for all agents together. 0 means no cap. Windows only.
 - Memory budget for all agents, %: from 10 to 90%. The default is 60%.
-- Memory cap per conversation, MB: 0 takes half the agents' budget.
+- Memory cap per conversation, MB: empty or 0 takes half the agents' budget,
+  shown in the field. A cap above the budget applies as the budget, and the
+  page says so. A plugin's desktop app is not a conversation: only the budget
+  and the reserve apply to it.
 - Memory reserved for other apps, MB: 0 uses 10% of RAM, at least 3072 MB.
-  Below 12288 MB of RAM it uses 25%.
+  Below 12288 MB of RAM it uses 25%. A reserve above the memory free now is
+  flagged under the field, and the protection status reads Memory limit
+  crossed until that much is free.
+
+The lines under the fields give the result in MB for the saved values: while
+a field holds a new value, they wait for it to be saved. A typed value is
+saved when you leave the field, after a short pause, or when the window
+closes. With protection off, the Memory table shows the agents' use and the
+available memory without a budget or a reserve.
 
 When Boite stops a process, a card "A process was stopped to free memory"
-appears in the notification corner, with the reason and a Memory settings
-button, whichever page or conversation is open. Close it with its X. Only the
-owner changes these settings: a paired phone cannot.
+appears in the notification corner, whichever page or conversation is open.
+It names the process, its size and the limit it crossed, with a Memory
+settings button. Several stops at once list their processes behind the "i". Close it with its X or
+Escape. A program that comes straight back, such as the agent's browser, is
+stopped at most 3 times in a row; after that Boite leaves it running until
+the conversation stays under its limit for a minute. Once you close the card,
+more stops of the same program in the next minute do not bring it back. Memory settings names the conversation's last stop and the limit it
+crossed, above the caps. Only the owner changes these settings: a paired
+phone cannot.
 
 ## On Linux and macOS
 

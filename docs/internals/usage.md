@@ -573,6 +573,7 @@ them without doubt; any other failure ends the turn as before.
 | --- | --- | --- |
 | Codex | `codexErrorInfo` `serverOverloaded`, or "Selected model is at capacity" | `usageLimitExceeded`; the reset is the latest spent window of `account/rateLimits/updated` |
 | Claude | assistant error `overloaded` (HTTP 529, after the CLI's own retries) | assistant error `rate_limit`; the reset is the `rate_limit_event` marked `rejected` |
+| OpenCode 2 | None | A `session.retry.scheduled` or `session.execution.failed` error that is OpenCode Go's "usage limit reached" or a subscription gateway's spent pool (`isGatewayUsageLimitText`); the reset is parsed from the sentence, else its `retryAfterMs` |
 | Antigravity | The ACP execution error says the account that signed the conversation is temporarily unavailable | None |
 | echo | `[capacity:n]` | `[usage-limit:<ms>]` |
 

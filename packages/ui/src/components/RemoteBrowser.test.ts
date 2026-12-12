@@ -135,6 +135,33 @@ test('phone resolution waits for a new frame; preview zoom stays local', async (
   expect(calls).not.toHaveBeenCalled();
 });
 
+test('Display says which page sizes it accepts and marks a size out of range', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve({ id: 'f', tabId: 'browser:test', title: 'Desktop', width: 800, height: 600, at: Date.now(), base64: '' });
+    if (method === 'browser.remoteInput') return Promise.resolve({ ok: true });
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!.click(); await settle();
+  const range = document.querySelector('[data-testid=remote-browser-size-range]')!;
+  const width = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-width]')!;
+  expect(range.textContent).toBe('Width and height: 240 to 3840 pixels.');
+  expect(range.classList.contains('invalid')).toBe(false);
+  expect(width.getAttribute('aria-describedby')).toBe(range.id);
+  for (const value of ['0', '-500', '99999']) {
+    width.value = value; width.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    expect(range.classList.contains('invalid')).toBe(true);
+    expect(width.getAttribute('aria-invalid')).toBe('true');
+  }
+  width.value = '1024'; width.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  expect(range.classList.contains('invalid')).toBe(false);
+  expect(width.getAttribute('aria-invalid')).toBe('false');
+});
+
 const frameAt = (id: string, extra: Record<string, unknown> = {}) => ({ id, tabId: 'browser:test', title: 'Desktop', width: 780, height: 600, at: Date.now(), base64: id === 'same' ? 'AAAA' : btoa(id), url: 'https://example.test/', ...extra });
 
 test('the watched tab reaches every frame request; a refused frame says why, backs off and recovers', async () => {
@@ -160,6 +187,34 @@ test('the watched tab reaches every frame request; a refused frame says why, bac
   expect(document.querySelector('[data-testid=remote-browser-error]')).toBeNull();
   expect(document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!.value).toBe('https://example.test/');
   expect(frames().every(([, params]) => (params as { tabId?: string }).tabId === 'browser:test')).toBe(true);
+});
+
+test('a click that focuses the address bar keeps the whole address selected, so typing replaces it', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve(frameAt('f1', { url: 'https://example.test/3' }));
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  const address = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!;
+  expect(address.value).toBe('https://example.test/3');
+  // A press focuses the bar; the engine then puts the caret where the button comes up, mid-address.
+  address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+  address.focus(); address.setSelectionRange(10, 10);
+  const up = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  address.dispatchEvent(up);
+  expect(up.defaultPrevented).toBe(true);
+  expect([address.selectionStart, address.selectionEnd]).toEqual([0, address.value.length]);
+  // A click in a bar already focused places the caret as usual.
+  address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+  address.setSelectionRange(4, 4);
+  const again = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  address.dispatchEvent(again);
+  expect(again.defaultPrevented).toBe(false);
+  expect([address.selectionStart, address.selectionEnd]).toEqual([4, 4]);
 });
 
 test('the address bar, Return and erase on an empty field reach the page', async () => {
@@ -459,6 +514,21 @@ test('a computer drives the page itself: keys in order, the wheel, a paste and a
     expect(wheel.defaultPrevented).toBe(true);
     expect(inputs.at(-1)).toEqual({ kind: 'scroll', x: 0, y: 120 });
 
+    // A ring says the page has the keyboard; Escape twice gives it back, the first one still reaching the page.
+    const area = screen.closest('.screen-area')!;
+    await settle();
+    expect(area.classList.contains('page-keys')).toBe(true);
+    const before = inputs.length;
+    expect(key('Escape')).toBe(true);
+    expect(key('Escape')).toBe(true);
+    await settle();
+    expect(inputs.slice(before)).toEqual([{ kind: 'press', keys: ['Escape'] }]);
+    expect(area.classList.contains('page-keys')).toBe(false);
+    expect(key('h')).toBe(false);
+    screen.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
+    await settle();
+    expect(area.classList.contains('page-keys')).toBe(true);
+
     // The address bar takes the keyboard and the clipboard back.
     const address = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!, sent = inputs.length;
     address.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
@@ -715,4 +785,65 @@ test('a tab the desktop app hosts has no stream: the core says so and its frames
     expect(calls.mock.calls.some(([method, params]) => method === 'browser.remoteFrame' && (params as { tabId?: string }).tabId === tabId)).toBe(true);
     expect(document.querySelector('canvas[data-testid=remote-browser-frame]')).not.toBeNull();
   } finally { vi.unstubAllGlobals(); }
+});
+
+test('Display closes on Escape or a press outside, giving the keyboard back to its button; Escape in the address puts the page address back', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve(frameAt('f1'));
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  const display = document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!;
+  const panel = () => document.querySelector('[data-testid=remote-browser-display-settings]');
+  display.click(); await settle();
+  panel()!.querySelector<HTMLInputElement>('input')!.focus();
+  panel()!.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle();
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(display);
+  display.click(); await settle();
+  // A press inside keeps it; one elsewhere closes it.
+  panel()!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); await settle();
+  expect(panel()).not.toBeNull();
+  document.querySelector('[data-testid=remote-browser-address]')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); await settle();
+  expect(panel()).toBeNull();
+  const address = document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!;
+  expect(address.value).toBe('https://example.test/');
+  address.focus(); address.value = 'half typed'; address.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  address.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle();
+  expect(address.value).toBe('https://example.test/');
+  expect(document.activeElement).not.toBe(address);
+});
+
+test('paused keeps the address in the bar, says so over the page and why Apply waits; a mouse drag pans an enlarged preview without reaching the page', async () => {
+  client = new FakeClient({ delayMs: 0, missing: OLD_CORE, principal: 'session' }); store = new Store(); store.attach(client); await store.connect();
+  const original = client.call.bind(client), inputs: unknown[] = [];
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    if (method === 'browser.remoteFrame') return Promise.resolve(frameAt('f1'));
+    if (method === 'browser.remoteInput') { inputs.push(params.input); return Promise.resolve({ ok: true }); }
+    return original(method as never, params as never);
+  }) as typeof client.call);
+  Object.defineProperty(Element.prototype, 'setPointerCapture', { configurable: true, value: () => {} });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 390, height: 300, right: 390, bottom: 300, x: 0, y: 0, toJSON() {} } as DOMRect);
+  vi.useFakeTimers();
+  app = mount(RemoteBrowser, { target: document.body, props: { store, threadId: 't-trace' } }); await settle();
+  await vi.advanceTimersByTimeAsync(1); await settle();
+  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === text)!;
+  document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!.click(); await settle();
+  button('200%').click(); await settle();
+  const area = document.querySelector<HTMLElement>('.screen-area')!, screen = document.querySelector<HTMLButtonElement>('.screen')!;
+  area.scrollLeft = 100; area.scrollTop = 100;
+  const mouse = (type: string, x: number, y: number) => { const event = new MouseEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }); Object.defineProperty(event, 'pointerType', { value: 'mouse' }); screen.dispatchEvent(event); };
+  mouse('pointerdown', 200, 200); mouse('pointermove', 170, 180); mouse('pointermove', 150, 160); mouse('pointerup', 150, 160); await settle();
+  expect([area.scrollLeft, area.scrollTop]).toEqual([150, 140]);
+  expect(inputs).toEqual([]);
+  document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-pause]')!.click(); await settle();
+  expect(document.querySelector<HTMLInputElement>('[data-testid=remote-browser-address]')!.value).toBe('https://example.test/');
+  expect(document.querySelector('[data-testid=remote-browser-nav] [data-testid=remote-browser-state]')).toBeNull();
+  expect(document.querySelector('.toast.paused')?.textContent).toBe('Paused');
+  document.querySelector<HTMLButtonElement>('[data-testid=remote-browser-display]')!.click(); await settle();
+  expect(document.querySelector('[data-testid=remote-browser-size-paused]')?.textContent).toContain('resume it');
 });

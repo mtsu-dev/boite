@@ -1,5 +1,6 @@
 import type { Project, ThreadSummary } from '@boite/contracts';
-import { projectKey, type ProjectEntry } from './project-view.svelte';
+import { projectKey, projectView, type ProjectEntry } from './project-view.svelte';
+import { projectName } from './format';
 import type { Store } from './store.svelte';
 import { groupWorkingThread, recentPreferences, workingThread } from './recent.svelte';
 import { threadOrder } from './thread-order';
@@ -64,7 +65,8 @@ function restingThread(store: Store, thread: ThreadSummary): boolean {
 /**
  * Working: every conversation it holds is at work and nothing there holds the user's input (a pin, unsent text in a
  * conversation, a new draft open or holding text), so a folded section never hides what waits on the user.
- * Paused: conversations, every one at rest (restingThread) and no new draft, so folding it hides nothing either.
+ * Paused: conversations, every one at rest (restingThread), no new draft and none of them on screen, so folding it
+ * hides nothing either, and a card never leaves the reader for Inactive when the turn they watch ends.
  * Open: any other conversation or draft. Idle: no conversation at all; archived and done ones live in its row's history.
  */
 function projectSection(entry: ProjectEntry): ProjectSection {
@@ -72,13 +74,14 @@ function projectSection(entry: ProjectEntry): ProjectSection {
   const threads = store.threadsOf(entry.project.id);
   const drafting = store.draft?.projectId === entry.project.id || store.draftEntries.some(draft => draft.projectId === entry.project.id);
   if (threads.length > 0 && !drafting && threads.every(thread => groupWorkingThread(store, thread))) return 'working';
-  if (threads.length > 0 && !drafting && threads.every(thread => restingThread(store, thread))) return 'paused';
+  if (threads.length > 0 && !drafting && store.openThread?.projectId !== entry.project.id && threads.every(thread => restingThread(store, thread))) return 'paused';
   return activeProject(entry) ? 'open' : 'idle';
 }
 
 /**
  * The listed projects split by section, each in the order it came in. Without working grouping, projects at work stay
- * open cards; without inactive grouping, paused and idle projects do too.
+ * open cards; without inactive grouping, paused and idle projects do too. With no project at work or waiting, paused
+ * projects stay open cards: Inactive folding all of them would leave the list looking empty.
  */
 export function projectSections(entries: readonly ProjectEntry[], groupInactive: boolean, groupWorking: boolean): Record<ProjectSection, ProjectEntry[]> {
   const sections: Record<ProjectSection, ProjectEntry[]> = { working: [], open: [], paused: [], idle: [] };
@@ -87,7 +90,19 @@ export function projectSections(entries: readonly ProjectEntry[], groupInactive:
     const grouped = section === 'open' || (section === 'working' ? groupWorking : groupInactive);
     sections[grouped ? section : 'open'].push(entry);
   }
+  if (sections.working.length + sections.open.length === 0) [sections.open, sections.paused] = [sections.paused, []];
   return sections;
+}
+
+/** The fold's rows (ProjectShelfRows): by name, a machine's label settling a tie. */
+export function byProjectName(a: ProjectEntry, b: ProjectEntry): number {
+  return projectName(a.project).localeCompare(projectName(b.project)) || a.machine.label.localeCompare(b.machine.label);
+}
+
+/** The projects in the order the list draws them: its cards section by section, then those with no conversation by name. */
+export function listedOrder(entries: readonly ProjectEntry[]): ProjectEntry[] {
+  const sections = projectSections(projectView.sorted([...entries]), recentPreferences.groupOtherProjects, recentPreferences.groupWorking);
+  return [...sections.working, ...sections.open, ...sections.paused, ...sections.idle.sort(byProjectName)];
 }
 
 /** Protected working rows stay visible while folded and appear only once when unfolded. */

@@ -23,6 +23,8 @@ const CALM_MARGIN = 28;
 /** A character of the glyph scene and the cell it stands in, in CSS pixels. */
 const GLYPH_SIZE = 13;
 const GLYPH_CELL = [9, 18] as const;
+/** Seconds of scene time without a key, a click or a mouse move on the page before the scene eases to a stop. */
+const IDLE_SECONDS = 30;
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -261,6 +263,8 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   /** Whether the canvas is on screen: false under a cover the app names (a phone's list, its settings). */
   let seen = !options.covered;
   let wantX = 0, wantY = 0;
+  /** How fast the scene runs, from 1 down to 0 once the page is left alone; the seconds it has been left alone. */
+  let speed = 1, alone = 0, asleep = false;
   /** The quiet oval: its middle and its two radii, in CSS pixels from the canvas's top left corner. */
   const zone = { x: 0, y: 0, across: 1, down: 1 };
   /** The scene's heart, in CSS pixels from the canvas's top left corner. */
@@ -465,18 +469,27 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     // A long gap is a hidden window coming back: the scene resumes where it was.
     const elapsed = last ? Math.min(0.05, (now - last) / 1000) : 0;
     last = now;
-    frame.time += elapsed;
+    alone += elapsed;
+    speed += ((alone < IDLE_SECONDS ? 1 : 0) - speed) * (1 - Math.exp(-elapsed * 1.5));
+    frame.time += elapsed * speed;
     const ease = 1 - Math.exp(-elapsed * 1.9);
     frame.leanX += (wantX - frame.leanX) * ease;
     frame.leanY += (wantY - frame.leanY) * ease;
     if (density !== sharp()) resize();
     draw();
+    // Stopped, the last frame stays on the canvas until the page is used again.
+    if (alone >= IDLE_SECONDS && speed < 0.01) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      asleep = true;
+    }
   }
 
   /**
    * Runs the loop, or draws one still frame for a device that asked for reduced
    * motion or when the window is at rest with a stale framebuffer. Nothing runs
    * while hidden, at rest or under a cover: the scene resumes where it was when active again.
+   * A page left alone for `IDLE_SECONDS` slows the scene to a stop, and its use sets it going again.
    */
   function pace(): void {
     cancelAnimationFrame(raf);
@@ -491,7 +504,14 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     raf = requestAnimationFrame(tick);
   }
 
+  const stir = () => {
+    alone = 0;
+    if (!asleep) return;
+    asleep = false;
+    pace();
+  };
   const point = (event: PointerEvent) => {
+    stir();
     if (event.pointerType === 'touch' || !raf || !width || !height) return;
     if (!boxWidth || !boxHeight) syncBox();
     if (!boxWidth || !boxHeight) return;
@@ -547,6 +567,9 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   document.addEventListener('visibilitychange', pace);
   window.addEventListener('resize', syncBox, { passive: true });
   window.addEventListener('pointermove', point, { passive: true });
+  window.addEventListener('pointerdown', stir, { capture: true, passive: true });
+  window.addEventListener('keydown', stir, { capture: true, passive: true });
+  window.addEventListener('wheel', stir, { capture: true, passive: true });
   document.documentElement.addEventListener('pointerleave', rest);
   canvas.addEventListener('webglcontextlost', lost);
   canvas.addEventListener('webglcontextrestored', restored);
@@ -573,6 +596,9 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
       document.removeEventListener('visibilitychange', pace);
       window.removeEventListener('resize', syncBox);
       window.removeEventListener('pointermove', point);
+      window.removeEventListener('pointerdown', stir, { capture: true });
+      window.removeEventListener('keydown', stir, { capture: true });
+      window.removeEventListener('wheel', stir, { capture: true });
       document.documentElement.removeEventListener('pointerleave', rest);
       canvas.removeEventListener('webglcontextlost', lost);
       canvas.removeEventListener('webglcontextrestored', restored);

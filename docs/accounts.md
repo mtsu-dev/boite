@@ -1,5 +1,7 @@
 # Accounts
 
+An agent is the AI program that works in your conversations, such as Claude
+Code or Codex. Settings, Providers lists them, those to add under Add an agent.
 Boite runs each agent with your own sign-in. You can use the login you already
 have in a terminal, add a second account for the same agent, or send several
 agents through a subscription gateway.
@@ -13,6 +15,9 @@ agents through a subscription gateway.
 4. If the page gives you a code, paste it in the field under the row and
    press Send. Codex works the other way: Boite shows a code and you enter it
    on the sign-in page.
+
+OpenCode needs no sign-in for its free models: its row reads Ready · free
+models as soon as it is installed. Sign in only to use your own plan or key.
 
 OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
 row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
@@ -112,7 +117,9 @@ Douane and CLIProxyAPI.
 2. Under Where the gateway runs, pick Remote gateway or Douane on this
    machine (the Douane plugin, from Settings, Plugins).
 3. For a remote gateway, choose Douane or CLIProxyAPI and enter the API URL,
-   the Limits dashboard URL and, if needed, the API key (optional).
+   the Limits dashboard URL and, if needed, the API key (optional). Both
+   URLs start with http:// or https://; one that does not is pointed out
+   under its field. Switching gateways keeps a dashboard URL you typed.
 4. Turn on Use a subscription proxy and press Save proxy.
 
 While it is on:

@@ -33,6 +33,32 @@ test('on a desktop a toast sits in the top-right corner under the title bar with
   expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
 });
 
+test('on a desktop with threads open as tabs a toast starts under the tab strip, never over the tabs', () => {
+  window.innerWidth = 900;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 900, height: 48, width: 600 });
+  box('thread-tabs', { top: 48, bottom: 90, left: 300, right: 900, height: 42, width: 600 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  // 12 under the strip's bottom at 90.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('102px');
+  slot.destroy();
+});
+
+test('on a desktop with the side panel open a toast starts under the panel\'s bar, never over its close', () => {
+  window.innerWidth = 1440;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  box('panel-titlebar', { top: 56, bottom: 96, left: 1000, right: 1432, height: 40, width: 432 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  // 12 under the panel bar's bottom at 96.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('108px');
+  slot.destroy();
+});
+
 test('on a phone list a toast sits in room at the bottom of the list, above the tab bar, never under the header over a row', () => {
   window.innerWidth = 390;
   box('mobile-header', { top: 0, bottom: 56, left: 0, right: 390, height: 56, width: 390 });
@@ -214,6 +240,39 @@ test('on a phone Settings overlay a notice anchors to the viewport bottom instea
     // Placed at the viewport bottom via CSS bottom + 0px lift, never lifted above the hidden composer.
     expect(card.style.getPropertyValue('--corner-lift')).toBe('0px');
   } finally { corner.destroy(); }
+});
+
+test('Settings keeps an error at the foot of its page, which gives way for it, never over its header or a switch', () => {
+  window.innerWidth = 1440;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  const page = box('settings-page', { top: 48, bottom: 792, left: 300, right: 1432, height: 744, width: 1132 });
+  page.dataset.cornerAnchor = 'settings';
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  let slot = toastSlot(toast);
+  try {
+    // Centred under the page, which ends 8 above the toast and keeps 8 under it: 40 + 8 + 8.
+    expect(toast.dataset.slot).toBe('bottom');
+    expect(page.dataset.cornerRoom).toBe('bottom');
+    expect(page.style.getPropertyValue('--corner-room')).toBe('56px');
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('744px');
+    expect(toast.style.getPropertyValue('--toast-left')).toBe('866px');
+    slot.destroy();
+    expect(page.style.getPropertyValue('--corner-room')).toBe('');
+
+    // A phone's Settings layer does the same at its own foot.
+    window.innerWidth = 390;
+    window.innerHeight = 844;
+    page.remove();
+    const layer = box('settings-layer', { top: 0, bottom: 844, left: 0, right: 390, height: 844, width: 390 });
+    layer.className = 'settings-layer over';
+    const screen = box('settings', { top: 0, bottom: 844, left: 0, right: 390, height: 844, width: 390 });
+    screen.dataset.cornerAnchor = 'settings';
+    slot = toastSlot(toast);
+    expect(screen.style.getPropertyValue('--corner-room')).toBe('56px');
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('796px');
+  } finally { slot.destroy(); }
 });
 
 test('a toast held while a thread loads un-holds once loading ends even when autoscroll fires scroll events continuously', () => {

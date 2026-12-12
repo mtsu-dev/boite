@@ -1,12 +1,18 @@
+<script lang="ts" module>
+  type Sort = 'memory' | 'cpu' | 'gpu' | 'disk' | 'network';
+  /** The order picked last, kept for the session: the page opens on it again. */
+  let lastSort: Sort = 'memory';
+</script>
+
 <script lang="ts">
   import Notice from './Notice.svelte';
   import { isThisPC, machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { errorText } from '../lib/errors';
-  import { ArrowDown, ArrowUp, ChevronDown, Cpu, Gpu, HardDrive, MemoryStick, Network, Search, CircleAlert } from '@lucide/svelte';
+  import { ArrowDown, ArrowUp, ChevronDown, Cpu, Gpu, HardDrive, MemoryStick, Network, Search, CircleAlert, X } from '@lucide/svelte';
   import type { AgentResourceSnapshot, AgentResourceUsage, MachineResourceSnapshot, ResourceByteUsage } from '@boite/contracts';
   import { RpcErrorCode } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
-  import { bytes, count, tenth } from '../lib/format';
+  import { bytes, count, percent } from '../lib/format';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -37,13 +43,14 @@
   let error = $state<string | null>(null);
   let unsupported = $state(false);
   let query = $state('');
-  let sort = $state<'memory' | 'cpu' | 'gpu' | 'disk' | 'network'>('memory');
+  let searchField = $state<HTMLInputElement>();
+  let sort = $state<Sort>(lastSort);
   let confirming = $state<string | null>(null);
   let stopping = $state<string | null>(null);
   let retry = $state(0);
   let readRevision = 0;
   let visit = 0;
-  const cpu = (value: number) => `${tenth(value)}%`;
+  const cpu = (value: number) => percent(value, true);
   const available = (row: AgentResourceUsage, metric: 'cpu' | 'memory') => row.loadAvailable?.[metric] === true;
   const rate = (usage: ResourceByteUsage) => usage.readBytesPerSecond === null && usage.writeBytesPerSecond === null ? -1 : (usage.readBytesPerSecond ?? 0) + (usage.writeBytesPerSecond ?? 0);
   const value = (row: AgentResourceUsage) => sort === 'memory' ? available(row, 'memory') ? row.load.memoryBytes : -1 : sort === 'cpu' ? available(row, 'cpu') ? row.load.cpuPercent : -1 : sort === 'gpu' ? agentGpu ? gpuShare.get(row.threadId) ?? -1 : available(row, 'memory') ? row.load.memoryBytes : -1 : rate(row[sort]);
@@ -52,11 +59,13 @@
   const speed = (value: number | null) => value === null ? strings.resources.unknown : `${bytes(Math.round(value))}/${strings.units.seconds}`;
   const hint = (usage: ResourceByteUsage) => usage.coverage === 'unavailable' ? strings.taskManager.unavailableHint : usage.source === 'linux-tcp-info' ? strings.taskManager.tcpHint : strings.taskManager.diskHint;
 
+  /** The client the list on screen came from: a reconnect of the same one keeps it until the next read. */
+  let snapshotFrom: unknown = null;
   $effect(() => {
     void retry;
     const client = owner.client;
     const ready = owner.connection === 'ready';
-    snapshot = null;
+    if (client !== snapshotFrom || !client || owner.connection === 'closed') { snapshotFrom = client; snapshot = null; }
     error = null;
     unsupported = false;
     confirming = null;
@@ -130,7 +139,7 @@
   </div>
   <div class="machines">
     {#each machines as machine (machine.id)}
-      <MachineCard {machine} selected={machine === selected} onselect={() => (picked = machine.id)} onreading={reading => (readings[machine.id] = reading)} />
+      <MachineCard {machine} selected={machine === selected} pickable={machines.length > 1} onselect={() => (picked = machine.id)} onreading={reading => (readings[machine.id] = reading)} />
     {/each}
   </div>
   <div class="heading">
@@ -143,8 +152,8 @@
     {/if}
   </div>
   <div class="toolbar">
-    <label class="search"><Search size={16} /><input type="search" bind:value={query} placeholder={strings.taskManager.search} aria-label={strings.taskManager.search} data-testid="task-manager-search" /></label>
-    <Menu items={(agentGpu ? ['memory', 'cpu', 'gpu', 'disk', 'network'] as const : ['memory', 'cpu', 'disk', 'network'] as const).map(id => ({ id, label: strings.taskManager.sort[id], active: sort === id }))} onpick={id => (sort = id as typeof sort)} label={strings.taskManager.sortBy} placement="bottom" testid="task-manager-sort"><span class="ui-label">{strings.taskManager.sort[sort === 'gpu' && !agentGpu ? 'memory' : sort]}</span><ChevronDown size={13} /></Menu>
+    <label class="search"><Search size={16} /><input type="search" bind:this={searchField} bind:value={query} placeholder={strings.taskManager.search} aria-label={strings.taskManager.search} data-testid="task-manager-search" />{#if query}<button type="button" class="ghost icon small clear" aria-label={strings.taskManager.clearSearch} title={strings.taskManager.clearSearch} onclick={() => { query = ''; searchField?.focus(); }} data-testid="task-manager-search-clear"><X size={14} /></button>{/if}</label>
+    <Menu items={(agentGpu ? ['memory', 'cpu', 'gpu', 'disk', 'network'] as const : ['memory', 'cpu', 'disk', 'network'] as const).map(id => ({ id, label: strings.taskManager.sort[id], active: sort === id }))} onpick={id => { sort = lastSort = id as Sort; }} label={strings.taskManager.sortBy} placement="bottom" testid="task-manager-sort"><span class="ui-label">{strings.taskManager.sort[sort === 'gpu' && !agentGpu ? 'memory' : sort]}</span><ChevronDown size={13} /></Menu>
   </div>
   {#if error}
     <div class="error-notice"><Notice icon={CircleAlert} tone="danger" testid="task-manager-error" detail={error}>
@@ -156,13 +165,20 @@
     <p class="hint" role="status">{strings.taskManager.loading}</p>
   {/if}
   {#if snapshot && rows.length === 0}
-    <p class="empty" data-testid="task-manager-empty">{query.trim() ? strings.taskManager.noMatches : strings.resources.empty}</p>
+    <p class="empty" data-testid="task-manager-empty">{query.trim() && snapshot.agents.length > 0 ? strings.taskManager.noMatches : strings.resources.empty}</p>
   {/if}
   {#each rows as entry (entry.threadId)}
+    {@const signIn = entry.threadId.startsWith('login:')}
+    {@const provider = owner.providers.find(row => row.id === entry.providerId)?.name ?? entry.providerId}
     <section class="card agent" data-testid="task-manager-agent" data-thread-id={entry.threadId}>
       <div class="identity">
         <ProviderLogo providerId={entry.providerId} size={20} />
-        <button class="quiet title" onclick={() => { const from = owner; onopenthread?.(); void workspace.select(from, entry.threadId); }}><span class="ui-label">{entry.title}</span><small>{owner.providers.find(row => row.id === entry.providerId)?.name ?? entry.providerId}{entry.model ? ` · ${entry.model}` : ''}</small></button>
+        <!-- A sign-in Boite runs for a provider (`login:<providerId>`, resource-usage.ts) is no conversation to open or stop from here. -->
+        {#if signIn}
+          <span class="title"><span class="ui-label">{strings.taskManager.signIn}</span><small>{provider}</small></span>
+        {:else}
+          <button class="quiet title" onclick={() => { const from = owner; onopenthread?.(); void workspace.select(from, entry.threadId); }}><span class="ui-label">{entry.title}</span><small>{provider}{entry.model ? ` · ${entry.model}` : ''}</small></button>
+        {/if}
         <StatusMark {...threadTone(entry.status)} />
         <span class="status ui-label">{strings.threadStatus[entry.status]}</span>
       </div>
@@ -182,7 +198,7 @@
           </div>
         {/each}
       </dl>
-      {#if owner.owner}
+      {#if owner.owner && !signIn}
         <div class="actions">
           {#if confirming === entry.threadId}
             <span class="ui-label">{strings.taskManager.stopConfirm}</span><button class="danger" disabled={!!stopping} onclick={() => void stop(entry.threadId)}><span class="ui-label">{strings.taskManager.stop}</span></button><button class="quiet" onclick={() => confirming = null}><span class="ui-label">{strings.common.cancel}</span></button>
@@ -196,16 +212,21 @@
 </div>
 
 <style>
+  /* The page reflows on its own width, which the settings sidebar narrows, not on the window's. */
+  .task-manager { container: task-manager / inline-size; }
   .overview { display: flex; align-items: center; gap: 24px; padding: 16px; margin-bottom: 16px; }
   /* The page's card rules read these as rows: they are one row, with no line over each figure. */
   .page.task-manager > .overview.card > * { border-top: 0; }
   .overview > div { display: grid; gap: 4px; align-self: start; }
-  .machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  /* auto-fit, not auto-fill: a lone machine's card takes the width instead of one of four empty columns. */
+  .machines { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 24px; }
   .heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 12px; }
   .heading h2 { margin: 0; font-size: var(--text-base); font-weight: 600; }
   .heading small { display: flex; gap: 12px; }
   .heading small > span { display: flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
   .overview strong { font-size: var(--text-lg); font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* A figure and its unit, "1.0 GB of 1.5 GB", stay on one line. */
+  .overview strong, .overview small, .live { white-space: nowrap; }
   .overview span, .overview small, dt, small, .status { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .live { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .live > span[aria-hidden] { width: 6px; height: 6px; border-radius: 50%; background: var(--color-success); }
@@ -213,6 +234,9 @@
   .toolbar { display: flex; gap: 12px; align-items: center; max-width: var(--settings-width); margin-bottom: 16px; }
   .search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 12px; border: 1px solid var(--color-edge); border-radius: var(--radius-md); }
   .search input { width: 100%; min-width: 0; border: 0; background: transparent; padding: 10px 0; }
+  /* The field's own clear, drawn like the search icon, in place of the engine's. */
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search .clear { flex: none; color: var(--color-muted-foreground); }
   .agent { margin-bottom: 12px; padding: 16px; }
   .identity { display: flex; align-items: center; gap: 10px; }
   .title { min-width: 0; flex: 1; display: grid; justify-content: stretch; justify-items: start; gap: 4px; padding: 0; text-align: left; }
@@ -229,5 +253,5 @@
   .unavailable { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; font-size: var(--text-sm); }
   .error-notice { margin-bottom: 16px; }
-  @media (max-width: 720px) { .metrics, .metrics.gpu { grid-template-columns: repeat(2, minmax(0, 1fr)); } .machines { grid-template-columns: minmax(0, 1fr); } .overview { gap: 16px; flex-wrap: wrap; } .live { width: 100%; margin-left: 0; } .status { display: none; } }
+  @container task-manager (max-width: 720px) { .metrics, .metrics.gpu { grid-template-columns: repeat(2, minmax(0, 1fr)); } .machines { grid-template-columns: minmax(0, 1fr); } .overview { gap: 16px; flex-wrap: wrap; } .live { width: 100%; margin-left: 0; } .status { display: none; } }
 </style>

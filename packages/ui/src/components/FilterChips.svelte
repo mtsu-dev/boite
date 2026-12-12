@@ -49,7 +49,7 @@
   .chip .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .chip > :global(svg) { flex: none; color: var(--color-muted-foreground); }
   .chip:hover > :global(svg) { color: var(--color-foreground); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .filter-chips { gap: 8px; margin: 0; }
     .chip { height: 36px; padding: 0 10px 0 14px; font-size: var(--text-body); }
   }

@@ -13,7 +13,7 @@
    */
   import { onMount } from 'svelte';
   import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Share, X, Info } from '@lucide/svelte';
-  import { focusedElement, restoreFocus } from '../lib/focus';
+  import { focusedElement, isTab, restoreFocus } from '../lib/focus';
   import { chatCovers } from '../lib/keep-screen-on.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { canShareFiles, mediaFile, saveMedia, type MediaItem } from '../lib/media-gallery';
@@ -57,8 +57,9 @@
   /** Files fetched for the share sheet, by URL: iOS opens the sheet only when it is asked straight from the tap. */
   const files = new Map<string, File>();
 
+  // A bitmap is never enlarged past its pixels; a drawing (a diagram's Enlarge) fills the screen, sharp at any size.
   const fit = $derived(natural.width && viewport.width > 32 && viewport.height > 32
-    ? Math.min(1, (viewport.width - 32) / natural.width, (viewport.height - 32) / natural.height) : 1);
+    ? Math.min(item.mimeType === 'image/svg+xml' ? Infinity : 1, (viewport.width - 32) / natural.width, (viewport.height - 32) / natural.height) : 1);
   const fitted = $derived({ width: natural.width * fit, height: natural.height * fit });
   const transform = $derived(`translate(${view.x + pull.x}px, ${view.y + pull.y}px) scale(${view.scale})`);
   const fade = $derived(dragFade(pull.y, viewport));
@@ -299,7 +300,7 @@
   });
 
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), video')];
       const at = controls.indexOf(document.activeElement as HTMLElement);
       event.preventDefault();
@@ -370,9 +371,10 @@
     flex-direction: column;
     animation: appear var(--dur-2) ease-out;
   }
-  /* Near opaque instead of a blur: a window-wide blur is redrawn on every
-     frame something moves under it (docs/internals/performance.md, "What a frame costs"). */
-  .shade { position: absolute; inset: 0; background: color-mix(in oklch, var(--color-background) 94%, transparent); }
+  /* Opaque, not a blur: a window-wide blur is redrawn on every frame something
+     moves under it (docs/internals/performance.md, "What a frame costs"), and a
+     see-through shade left the conversation readable around the picture. */
+  .shade { position: absolute; inset: 0; background: var(--color-background); }
   .toolbar { position: relative; flex: none; display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); border-bottom: 1px solid var(--color-border); background: var(--color-surface); }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 12px; font-size: var(--text-sm); }
   .position { flex: none; margin-right: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
@@ -391,7 +393,7 @@
   .next { right: 12px; }
   .notice { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0; max-width: calc(100% - 32px); }
   @keyframes appear { from { opacity: 0; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .toolbar { flex-wrap: wrap; padding: 8px; padding-top: max(8px, env(safe-area-inset-top)); }
     .name { flex-basis: 100%; margin: 0 0 4px; }
     .toolbar button { min-height: var(--control-touch); min-width: var(--control-touch); }
@@ -402,5 +404,5 @@
     .position { margin-right: auto; }
   }
   /* A phone swipes between pictures; a press on a video goes to its controls, so it keeps the arrows. */
-  @media (hover: none) and (max-width: 720px) { .stage:not(.video) .nav { display: none; } }
+  @media (hover: none) and (max-width: 720px), (hover: none) and (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .stage:not(.video) .nav { display: none; } }
 </style>

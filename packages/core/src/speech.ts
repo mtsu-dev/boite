@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { isAbsolute, join, dirname } from 'node:path';
-import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechConfig, type SpeechStatus } from '@boite/contracts';
+import { COHERE_LANGUAGES, SHERPA_BACKENDS, SPEECH_MAX_BYTES, isSpeechModelId, speechUrlProblem, type SpeechBackend, type SpeechConfig, type SpeechKeyState, type SpeechStatus } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, refused } from './errors.ts';
 import { SpeechLocal, transcribeLocal, type SpeechTarget } from './speech-local.ts';
@@ -58,7 +58,11 @@ export class SpeechStore {
   readonly local: SpeechLocal;
   #config: SpeechConfig = { ...DEFAULT_SPEECH };
   #keys: Credentials = { groqKey: '', openrouterKey: '' };
+  /** What each provider made of its key since it was saved or this core started: a key is known good or bad only once a dictation used it. */
+  #keyStates: Record<'groq' | 'openrouter', SpeechKeyState> = { groq: 'unchecked', openrouter: 'unchecked' };
   #loadError: string | null = null;
+  /** The model a download just made the one in use, and the choice before it: a Cancel that lands after the last byte undoes it. */
+  #landed: { id: string; model: string; modelPath: string } | null = null;
   readonly #running = new Map<string, SpeechJob>();
   readonly streams: SpeechStreams;
   readonly #file: string;
@@ -89,11 +93,14 @@ export class SpeechStore {
     const languageProblem = this.#config.engine === 'local' && backend === 'cohere' ? cohereProblem(this.#config.language) : null;
     const groqKeySet = this.#keys.groqKey.length > 0;
     const openrouterKeySet = this.#keys.openrouterKey.length > 0;
+    // A key the provider refused cannot transcribe: the engine is ready on it again once another key is saved.
+    const usable = (provider: 'groq' | 'openrouter') => (provider === 'groq' ? groqKeySet : openrouterKeySet) && this.#keyStates[provider] !== 'rejected';
+    const apiReady = usable(this.#config.apiProvider) || (this.#config.fallback && usable(this.#config.apiProvider === 'groq' ? 'openrouter' : 'groq'));
     return {
       revision: this.#revision, engine: this.#config.engine,
       // Another model may download while this one dictates; only a runtime being replaced stops it.
-      ready: this.#loadError === null && languageProblem === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) :this.#config.apiProvider === 'groq' ? groqKeySet : openrouterKeySet),
-      localReady, groqKeySet, openrouterKeySet,
+      ready: this.#loadError === null && languageProblem === null && (this.#config.engine === 'local' ? localReady && !this.#removing && !this.local.updatingRuntimeFor(this.#config.modelPath ? undefined : this.#config.model) : apiReady),
+      localReady, groqKeySet, openrouterKeySet, groqKeyState: this.#keyStates.groq, openrouterKeyState: this.#keyStates.openrouter,
       installing: this.local.installing, downloadedBytes: this.local.downloadedBytes, totalBytes: this.local.totalBytes,
       error: this.#loadError ?? languageProblem ?? this.local.error, canInstallRuntime: this.local.canInstallModel(this.#config.model),
       models: this.local.models.list(), downloading: this.local.downloading, runtimeOutdated: !backend && this.local.runtimeOutdated(),
@@ -107,12 +114,20 @@ export class SpeechStore {
     if (!p || !['local', 'api'].includes(p.engine) || !['groq', 'openrouter'].includes(p.apiProvider) || typeof p.fallback !== 'boolean') throw invalidParams('speech: expected engine local/api, provider groq/openrouter and boolean fallback');
     if (typeof p.language !== 'string' || !/^([a-z]{2})?$/.test(p.language)) throw invalidParams('speech.language must be empty for detection or a two-letter language code');
     for (const field of ['executable', 'modelPath'] as const) if (typeof p[field] !== 'string' || p[field].length > 4096 || (p[field] && !isAbsolute(p[field]))) throw invalidParams(`speech.${field} must be empty or an absolute path on this core`);
-    for (const field of ['groqKey', 'openrouterKey'] as const) if (p[field] !== undefined && (typeof p[field] !== 'string' || p[field]!.length > 512 || /\s/.test(p[field]!))) throw invalidParams(`speech.${field} must be a key without whitespace, or empty to remove it`);
+    for (const field of ['groqKey', 'openrouterKey'] as const) {
+      const key = p[field];
+      if (key === undefined) continue;
+      if (typeof key !== 'string') throw invalidParams(`speech.${field} must be a string, or empty to remove the key`);
+      if (key.length > 512) throw invalidParams(`speech.${field}: a key is at most 512 characters`);
+      if (/\s/.test(key)) throw invalidParams(`speech.${field}: a key has no spaces or line breaks`);
+    }
     if (p.model !== undefined && !isSpeechModelId(p.model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
   }
   #catalogueIds(): string { return this.local.models.list().filter(model => model.kind === 'catalogue').map(model => model.id).join(', '); }
   configure(p: Omit<SpeechConfig, 'model'> & { model?: string } & Partial<Credentials>): SpeechStatus {
     this.#validate(p);
+    // A code no language has is refused when set; one saved before this check still loads.
+    if (p.language && p.language !== this.#config.language && new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(p.language) === undefined) throw invalidParams(`speech.language: ${p.language} is no language code; use one such as en or fr, or empty for detection`);
     const dictation = this.#core.policy.dictation();
     this.#core.policy.assert(dictation === 'off', 'dictation');
     this.#core.policy.assert(dictation === 'local' && p.engine === 'api', 'dictation', 'cloud engines; only local is allowed');
@@ -122,6 +137,7 @@ export class SpeechStore {
     return this.#save({ ...this.#publicConfig({ ...p, model }) }, { groqKey: p.groqKey ?? this.#keys.groqKey, openrouterKey: p.openrouterKey ?? this.#keys.openrouterKey });
   }
   #save(config: SpeechConfig, keys: Credentials): SpeechStatus {
+    this.#landed = null;
     writeFileSync(`${this.#file}.tmp`, JSON.stringify({ ...config, ...keys }), { mode: 0o600 });
     renameSync(`${this.#file}.tmp`, this.#file);
     const before = this.#config;
@@ -131,13 +147,34 @@ export class SpeechStore {
     if (before.engine !== config.engine || before.model !== config.model || before.modelPath !== config.modelPath || before.executable !== config.executable) void this.local.server.stop();
     if (before.engine !== config.engine || before.model !== config.model || before.modelPath !== config.modelPath) void this.local.native.stop();
     this.#config = config;
+    // A new key is unknown until a dictation uses it.
+    if (keys.groqKey !== this.#keys.groqKey) this.#keyStates.groq = 'unchecked';
+    if (keys.openrouterKey !== this.#keys.openrouterKey) this.#keyStates.openrouter = 'unchecked';
     this.#keys = keys;
     this.#loadError = null;
     return this.status();
   }
   /** A finished download becomes the model in use; a path set by hand gives way to it. */
-  #activate(id: string): void {
+  #activate(id: string, landed?: { model: string; modelPath: string }): void {
     this.#save({ ...this.#config, model: id, modelPath: '' }, { ...this.#keys });
+    if (landed) this.#landed = { id, ...landed };
+  }
+  /**
+   * Stops the download; one that finished while the Cancel was on its way is undone too, its model
+   * removed and the choice before it back, so a Cancel never ends on a model the user turned down.
+   */
+  async cancelInstall(): Promise<SpeechStatus> {
+    await this.local.cancel();
+    const landed = this.#landed;
+    if (landed && landed.id === this.#config.model && !this.#config.modelPath && !this.#removing) {
+      this.#removing = true;
+      try {
+        await this.local.remove(landed.id);
+        this.#save({ ...this.#config, model: landed.model, modelPath: landed.modelPath }, { ...this.#keys });
+      } finally { this.#removing = false; }
+    }
+    this.#landed = null;
+    return this.status();
   }
   install(p: { model?: string; url?: string } = {}): SpeechStatus {
     if (this.#running.size || this.#removing) throw refused('speech: wait for the current operation to finish before installing');
@@ -161,7 +198,10 @@ export class SpeechStore {
       else if (custom) target = customTarget(custom);
       else throw invalidParams(`speech.model: ${id} is not a model on this core; add it from a link first`);
     }
-    if (!this.local.start(target, id => this.#activate(id))) this.#activate(target.id);
+    this.#landed = null;
+    // Only a model this download brings is removed by a late Cancel; one already here stays.
+    const before = this.local.models.installed(target.id) ? undefined : { model: this.#config.model, modelPath: this.#config.modelPath };
+    if (!this.local.start(target, id => this.#activate(id, before))) this.#activate(target.id);
     return this.status();
   }
   async uninstall(p: { model?: string } = {}): Promise<SpeechStatus> {
@@ -169,6 +209,7 @@ export class SpeechStore {
     const model = p?.model;
     if (model !== undefined && !isSpeechModelId(model)) throw invalidParams(`speech.model must be one of ${this.#catalogueIds()} or custom-<12 hex>`);
     this.#removing = true;
+    this.#landed = null;
     try {
       await this.local.remove(model);
       // The model in use went away: another one already here takes over, else a link's row falls back to the default.
@@ -258,7 +299,10 @@ export class SpeechStore {
     // The only call that sends audio off the machine; a saved cloud engine stops here too.
     this.#core.policy.assert(this.#core.policy.dictation() !== null, 'dictation', `the ${provider} cloud engine; only local is allowed`);
     const target = ENDPOINTS[provider];
-    const headers: Record<string, string> = { Authorization: `Bearer ${provider === 'groq' ? keys.groqKey : keys.openrouterKey}` };
+    const key = provider === 'groq' ? keys.groqKey : keys.openrouterKey;
+    // What the provider says of the key is kept only while that key is still the saved one.
+    const judge = (state: SpeechKeyState) => { if ((provider === 'groq' ? this.#keys.groqKey : this.#keys.openrouterKey) === key) this.#keyStates[provider] = state; };
+    const headers: Record<string, string> = { Authorization: `Bearer ${key}` };
     let body: FormData | string;
     if (provider === 'openrouter') {
       headers['Content-Type'] = 'application/json';
@@ -275,6 +319,10 @@ export class SpeechStore {
     catch { signal.throwIfAborted(); throw refused(`speech: ${provider} could not be reached`); }
     if (!response.ok) {
       await response.body?.cancel();
+      if (response.status === 401 || response.status === 403) {
+        judge('rejected');
+        throw refused(`speech: ${provider} refused the key (HTTP ${response.status}); save a working key in Voice settings`);
+      }
       throw refused(`speech: ${provider} returned HTTP ${response.status}${response.status === 429 ? '; rate limit reached, try again later' : ''}`);
     }
     let result: unknown;
@@ -295,6 +343,7 @@ export class SpeechStore {
       result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch { signal.throwIfAborted(); throw refused(`speech: ${provider} returned an invalid transcript`); }
     if (!result || typeof result !== 'object' || !('text' in result) || typeof result.text !== 'string' || result.text.length > 100_000) throw refused(`speech: ${provider} returned an invalid transcript`);
+    judge('working');
     return result.text;
   }
 }
@@ -304,7 +353,7 @@ export function registerSpeechMethods(core: Core): void {
   core.router.register('speech.config', () => core.speech.get());
   core.router.register('speech.configure', p => core.speech.configure(p));
   core.router.register('speech.install', p => core.speech.install(p));
-  core.router.register('speech.installCancel', async () => { await core.speech.local.cancel(); return core.speech.status(); });
+  core.router.register('speech.installCancel', () => core.speech.cancelInstall());
   core.router.register('speech.uninstall', p => core.speech.uninstall(p));
   core.router.register('speech.warm', () => core.speech.warm());
   core.router.register('speech.transcribe', (p, ctx) => core.speech.transcribe(ctx.connection.id, p));

@@ -114,10 +114,11 @@
     <span class="text ui-label-box"><span class="ui-label">{strings.settings.colors.title}</span><InfoTip topic={strings.settings.colors.title} text={strings.settings.colors.hint} /></span>
     {@render edits()}
   </div>
-  <!-- Each palette by its picture, its name under it, the one in use checked; edited colours check none. -->
+  <!-- Each palette by its picture, its name under it, the one in use checked; edited colours check none.
+       The second click of a double click picks nothing: on "All themes" it lands on the palette revealed under it. -->
   <div class="palettes" role="group" aria-label={strings.settings.colors.palette} data-testid="palette-current" bind:this={grid}>
     {#each front as choice (choice.id)}
-      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" onclick={() => pick(choice.id)}>
+      <button type="button" class="palette" aria-pressed={choice.id === matching} data-testid="palette-{choice.id}" onclick={(event) => { if (event.detail < 2) pick(choice.id); }}>
         {@render tile(choice.id)}
         {#if choice.id === matching}<span class="picked" aria-hidden="true"><Check size={12} strokeWidth={2.5} /></span>{/if}
         <span class="ui-label">{choice.name}</span>
@@ -166,7 +167,8 @@
   .palette { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 6px; height: auto; min-width: 0; padding: var(--space-1); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 400; transition: transform var(--motion-duration) var(--motion-curve); }
   /* The picture keeps its proportions as the row widens: 46 px tall at the narrowest. */
   .palette .tile { width: 100%; height: auto; aspect-ratio: 1.8; }
-  .palette .ui-label { text-align: center; }
+  /* A button keeps its words on one line; a name longer than its picture ("Tous les thèmes" at the narrowest window) wraps under it instead of running past the row. */
+  .palette .ui-label { text-align: center; white-space: normal; }
   /* A tile lifts under the pointer: a picture invites the click. */
   @media (hover: hover) { .palette:hover { background: var(--color-hover); color: var(--color-foreground); transform: translateY(-1px); } }
   .palette .tile { transition: box-shadow var(--motion-duration) var(--motion-curve); }
@@ -217,7 +219,7 @@
   .contrast > span:first-child { color: var(--color-danger); }
   .contrast > span:first-child { display: flex; align-items: center; }
   .heading .text { color: var(--color-foreground); font-size: var(--text-base); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The label and its edits on one line while they fit, the edits under it at 360 px in French. */
     .heading { flex-wrap: wrap; gap: 0 var(--space-3); }
     .palettes { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }

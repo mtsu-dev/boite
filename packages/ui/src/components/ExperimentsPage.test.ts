@@ -59,6 +59,9 @@ test('desktop and phone hide experimental settings in Release and offer them on 
         if (version === RELEASE) expect(get('experiments-page')).toBeNull();
         else {
           for (const id of ids) expect(get(`experiment-${id}`)).not.toBeNull();
+          // One card of this device and one of the machine: neither is the page's, so each says where it applies.
+          const tags = [...document.querySelectorAll<HTMLElement>('[data-testid=experiments-page] [data-testid=card-scope]')];
+          expect(tags.map((tag) => tag.dataset.kind), phone ? 'phone' : 'desktop').toEqual(['device', 'machine']);
           setExperiment('auto-goal', true);
           expect(isExperimentEnabled('auto-goal')).toBe(false);
           get<HTMLInputElement>('experiment-auto-goal')!.click();

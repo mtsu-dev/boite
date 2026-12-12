@@ -263,15 +263,15 @@ test('a watched pull request whose checks start to fail, then merges, wakes the 
 
 test('its status names the step it is on and what it waits on, and counts today\'s turns, wakes, quiet ones and spend', async () => {
   const status = () => h.core.workforce.snapshot().status[0]!;
-  // The introduction was a quiet wake.
-  expect(status()).toMatchObject({ state: 'idle', activity: null, last: null, today: { turns: 1, wakes: 1, quiet: 1, costUsd: 0.25 } });
+  // The introduction was a quiet turn the owner's creation started, not a wake on its own.
+  expect(status()).toMatchObject({ state: 'idle', activity: null, last: null, today: { turns: 1, wakes: 0, quiet: 1, costUsd: 0.25 } });
   await owner.call('turns.start', { threadId: self, prompt: 'HOLD and run the tests' });
   await waitFor(() => status().activity === 'Run the core tests');
   expect(status().state).toBe('working');
   release();
   await waitFor(() => settled(h, self));
   const after = status();
-  expect(after).toMatchObject({ state: 'idle', activity: null, today: { turns: 2, wakes: 1, quiet: 1, costUsd: 0.5 } });
+  expect(after).toMatchObject({ state: 'idle', activity: null, today: { turns: 2, wakes: 0, quiet: 1, costUsd: 0.5 } });
   expect(after.last?.text).toBe('Tests pass.');
 
   const asker = await connect(h.url, h.core.agents.tokenFor(self));

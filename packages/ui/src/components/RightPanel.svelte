@@ -6,14 +6,15 @@
   import { browserBridge } from '../lib/browser-bridge';
   import { stripOverflows } from '../lib/strip-overflow';
   import { longPress } from '../lib/long-press';
-  import { dragTab, openTabMenu, tabMentions } from '../lib/tab-menu';
+  import { dragTab, openTabMenu, tabMentions, walkTabs } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
   import type { ControlId } from '../lib/work-prefs.svelte';
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
-  import { clampPanel, panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
-  import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
+  import { phoneMedia } from '../lib/viewport';
+  import { composerLift } from '../lib/panel-lift.svelte';
+  import { clampPanel, panelOverChat, panelSibling, rightPanel, type BoundPanel, type Surface, type SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
@@ -64,7 +65,8 @@
   const inShell = desktopShell();
   /** The showing surface's way back, which a phone's head arrow takes first (`lib/panel-tools.svelte.ts`). */
   const tools = providePanelTools();
-  const phone = $derived((innerWidth.current ?? window.innerWidth) <= 720);
+  const phoneQuery = phoneMedia();
+  const phone = $derived(phoneQuery.current || (innerWidth.current ?? window.innerWidth) <= 720);
   /**
    * The docked width: the one asked for, within the room the chat keeps once
    * the thread list and the contacts column take theirs. The asked width stays
@@ -80,6 +82,8 @@
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
   let root = $state<HTMLElement | undefined>(undefined);
+  /** Over the chat, the panel stops above the composer (`lib/panel-lift.svelte.ts`). */
+  const lift = composerLift(() => ({ frame: root?.parentElement, over: over && !phone && !rightPanel.floating && !rightPanel.maximized }));
   let overflowing = $state(false);
   let dragging = $state(false);
   let near = $state(false);
@@ -236,19 +240,6 @@
     }
   }
 
-  /** The arrows walk the strip, the way a tablist is expected to answer them. */
-  function onTabsKey(event: KeyboardEvent): void {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const node = tabs;
-    if (!node) return;
-    const list = Array.from(node.querySelectorAll<HTMLElement>('[role="tab"]'));
-    const index = list.indexOf(document.activeElement as HTMLElement);
-    if (list.length === 0 || index < 0) return;
-    event.preventDefault();
-    const step = event.key === 'ArrowRight' ? 1 : -1;
-    list[(index + step + list.length) % list.length]?.focus();
-  }
-
   function launch(kind: SurfaceKind): void {
     // A key reaches this with no card to disable, and a surface a paired device
     // may not read would open empty.
@@ -306,6 +297,9 @@
     ...(phone && active ? [separator('sep-close'), { id: CLOSE_TAB, label: fill(strings.rightPanel.closeTab, { title: label(active) }), glyph: X }] : [])
   ]);
 
+  /** Customize lands on the buttons' side panel row, lit, not on the card's top. */
+  const customizePanels = () => store.showSettings('appearance', `${CONTROLS_SECTION}-panel`, { flash: true });
+
   // The switcher (the strip's "+", the phone's door) lists the panels and names the showing one: the panel tells it what to say while it is here.
   $effect(() => {
     panelSwitch.store = store;
@@ -328,13 +322,13 @@
     const thread = store.openThread;
     if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') note(id);
     if (id === CLOSE_TAB) { if (active) void closeTabs(panel, 'close', active.id); }
-    else if (id === CUSTOMIZE) store.showSettings('appearance', CONTROLS_SECTION);
+    else if (id === CUSTOMIZE) customizePanels();
     else if (id.startsWith(PLUGIN_TAB)) { const tab = pluginUi.tab(id.slice(PLUGIN_TAB.length)); if (tab) panel.openPluginTab(tab.key, tab.title); }
-    else if (id === 'terminal-toggle') store.toggleTerminal();
-    else if (id === 'board-toggle' || id === 'coordination') {
-      // A phone's sheet covers the chat the board and the dialog belong to.
+    else if (id === 'terminal-toggle' || id === 'board-toggle' || id === 'coordination') {
+      // A phone's sheet covers the chat the drawers and the dialog belong to.
       if (phone) panel.hide();
-      if (id === 'board-toggle') store.toggleBoard();
+      if (id === 'terminal-toggle') store.toggleTerminal();
+      else if (id === 'board-toggle') store.toggleBoard();
       else if (thread) openCoordination(store, thread.id);
     } else {
       // A kind already open is gone back to, not opened twice.
@@ -354,6 +348,7 @@
   class:over
   class:floating={rightPanel.floating}
   class:closing
+  style:--over-lift={lift.current ? `${lift.current}px` : undefined}
   aria-label={strings.common.close}
   data-preload-view="panel" onclick={() => panel.toggle()}
 ></button>
@@ -367,6 +362,7 @@
   class:closing
   class:entered
   style="--panel-width: {deskOnly ? Math.min(docked, DESK_MAX) : docked}px"
+  style:--over-lift={lift.current ? `${lift.current}px` : undefined}
   data-testid="right-panel"
   bind:this={root}
   use:attach
@@ -410,7 +406,7 @@
       bind:this={tabs}
       {onwheel}
       onscroll={readEdges}
-      onkeydown={onTabsKey}
+      onkeydown={(event) => walkTabs(event, tabs)}
       data-testid="panel-tabs"
     >
       {#each surfaces as surface (surface.id)}
@@ -445,7 +441,7 @@
               event.stopPropagation();
               void closeTabs(panel, 'close', surface.id);
             }}
-          ><X size={10} strokeWidth={2.5} /></button>
+          ><X size={8} strokeWidth={2.5} /></button>
         </div>
       {/each}
     </div>
@@ -548,7 +544,7 @@
         {available}
         onlaunch={launch}
         onmenu={(event, kind) => controlMenu(event, store, `panel.${kind}` as ControlId)}
-        oncustomize={() => store.showSettings('appearance', CONTROLS_SECTION)}
+        oncustomize={customizePanels}
       />
     {/if}
     </div>
@@ -674,24 +670,27 @@
     color: var(--color-foreground);
   }
 
+  /* The showing tab is raised like a segment that is on, with its edge: in the dark a fill alone read as the others' hover. */
   .tab.active {
-    background: var(--color-active);
+    background: var(--segment-on);
+    box-shadow: inset 0 0 0 1px var(--color-border);
     color: var(--color-foreground);
   }
 
   .solo { display: inline-flex; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  /* Its close, a small cross on its corner, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
+  /* Its close, a small cross at its right, under the pointer or a focused tab only; hidden, a tap there picks the tab. */
   .corner {
     position: absolute;
-    /* Inside the square: the strip clips what leaves it. */
-    top: 0;
-    right: 0;
+    /* Centred on the straight part of the right edge, clear of the rounded
+       corners: on a corner it hung past the pill and read as a second tab. */
+    top: calc(50% - 6px);
+    right: 3px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     padding: 0;
     border: 1px solid var(--color-edge);
     border-radius: var(--radius-full);
@@ -701,6 +700,8 @@
     visibility: hidden; pointer-events: none;
   }
   .tab:hover .corner, .tab:focus-within .corner { opacity: 1; visibility: visible; pointer-events: auto; }
+  /* The glyph steps left while its close shows, the two side by side: the cross never covers it. */
+  .tab:hover .glyph, .tab:focus-within .glyph { transform: translateX(-6px) scale(0.86); }
   .corner:hover:not(:disabled) { background: var(--color-surface-2); }
 
   .chev {
@@ -742,7 +743,7 @@
   @media (prefers-reduced-motion: reduce) { .surface:global([data-arriving]) { animation: none; } }
   :global(html[data-motion='reduced']) .surface:global([data-arriving]) { animation: none; }
 
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .body {
       overflow: clip;
       border-radius: 0 0 calc(var(--radius-frame) - 1px) calc(var(--radius-frame) - 1px);
@@ -759,7 +760,7 @@
     position: absolute;
     right: var(--frame-gap);
     top: 0;
-    bottom: var(--frame-gap);
+    bottom: calc(var(--over-lift, 0px) + var(--frame-gap));
     z-index: 30;
     width: min(42vw, 448px);
     min-width: 320px;
@@ -770,6 +771,12 @@
     animation: slide-over-left var(--motion-duration) var(--motion-curve);
   }
 
+  /* Maximized over the chat, it covers the chat whole: at the over width it left a strip of scrim where the chat was. */
+  .panel.maximized:where(.over) {
+    left: var(--frame-gap);
+    width: auto;
+  }
+
   .panel.closing:where(.over),
   .panel.maximized.closing:where(.over) {
     animation: slide-over-right-out var(--motion-duration) var(--motion-curve);
@@ -778,7 +785,7 @@
   .sheet-scrim:where(.over) {
     display: block;
     position: absolute;
-    inset: 0;
+    inset: 0 0 var(--over-lift, 0px);
     z-index: 29;
     height: auto;
     padding: 0;
@@ -793,9 +800,10 @@
     pointer-events: none;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* One back arrow, the thread's title, then the door that names the panel and switches it. */
-    .panel-close { order: -1; margin-left: -2px; }
+    /* A finger's target, as the chat header's back beside it. */
+    .panel-close { order: -1; margin: 0; width: var(--touch-target); height: var(--touch-target); }
     .tabs, .chev, .spacer { display: none; }
     .strip { gap: 6px; }
     .strip :global(.panel-door) { margin-left: auto; }
@@ -878,7 +886,7 @@
   }
   .float-resize:active { transform: none; }
   .float-resize:hover:not(:disabled), .float-resize:active { background: transparent; box-shadow: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .move-handle, .float-resize { display: none; }
   }
 </style>

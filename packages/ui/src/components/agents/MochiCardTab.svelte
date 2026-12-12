@@ -63,6 +63,8 @@
     {#if view.error}<div class="desk-error"><Notice icon={CircleAlert} tone="danger" role="alert" detail={view.error} ondismiss={() => { view.error = ''; }} /></div>{/if}
 
     <section class="desk-card desk-schedule" data-testid="desk-schedule">
+      <!-- Paused, nothing listed here wakes it: said once above the routines and triggers it keeps. -->
+      {#if agent.status === 'paused'}<p class="desk-empty" data-testid="desk-schedule-paused">{t.pausedHint}</p>{/if}
       {#key agent.id}
         <AgentRoutines {view} agentId={agent.id} compact />
         <AgentTriggers {view} agentId={agent.id} compact />

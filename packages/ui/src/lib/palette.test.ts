@@ -88,7 +88,10 @@ describe('threadGroup', () => {
     expect(threadGroup({ archived: true, doneAt: null }, 'working')).toBe('archived');
     expect(threadGroup({ doneAt: 5 }, 'working')).toBe('done');
     for (const state of ['working', 'queued', 'waiting', 'delegating', 'monitoring', 'background', 'watching']) expect(threadGroup({}, state)).toBe('running');
-    for (const state of [null, 'done', 'error', 'interrupted']) expect(threadGroup({ doneAt: null }, state)).toBe('finished');
+    for (const state of [null, 'error', 'interrupted']) expect(threadGroup({ doneAt: null }, state)).toBe('finished');
+    // A turn its agent ended, unread: the green Done of the lists, the palette's Done.
+    expect(threadGroup({ doneAt: null }, 'done')).toBe('done');
+    expect(threadGroup({ archived: true, doneAt: null }, 'done')).toBe('archived');
   });
 });
 
@@ -140,10 +143,38 @@ describe('paletteSections', () => {
     ]);
   });
 
+  test('a query that is a row\'s whole name puts that row first, ahead of the threads', () => {
+    const named = [...items, thread('run-show', 'running', 60, 'Show the subagents in the docs'), { id: 'show-team', kind: 'command' as const, label: 'Show the subagents' }];
+    const sections = paletteSections('show the subagents', named);
+    expect(sections[0]).toMatchObject({ id: 'command', items: [{ id: 'show-team' }] });
+    expect(sections.map((section) => section.id)).toEqual(['command', 'running']);
+  });
+
+  test('at an equal match a query puts a conversation before the threads it handed work to, however recent', () => {
+    // A council's salon and its members' threads: the members' prompts came after the salon was made.
+    const row = (id: string, at: number, title: string, parent?: string): PaletteItem => ({
+      id, kind: 'thread', label: title, section: 'finished', at,
+      fields: [{ field: 'title', text: title }, ...(parent ? [{ field: 'parent' as const, text: parent }] : [])]
+    });
+    const rows = [
+      row('salon', 10, 'Council · Review the checkout flow'),
+      row('member-1', 11, 'Council · Echo · Review the checkout flow', 'Echo: hello'),
+      row('member-2', 12, 'Council · Echo 2 · Review the checkout flow', 'Echo: hello')
+    ];
+    expect(paletteSections('council', rows)[0]!.items.map((item) => item.id)).toEqual(['salon', 'member-2', 'member-1']);
+    // Nothing typed, the list stays most recent first.
+    expect(paletteSections('', rows)[0]!.items.map((item) => item.id)).toEqual(['member-2', 'member-1', 'salon']);
+  });
+
   test('a group is cut at its cap, so a long one never pushes the next out', () => {
     const many = Array.from({ length: 20 }, (_, n) => thread(`r${n}`, 'running', n));
     const sections = paletteSections('', [...many, thread('f', 'finished', 1)]);
     expect(sections.map((section) => [section.id, section.items.length])).toEqual([['running', 8], ['finished', 1]]);
     expect(sections[0]!.items[0]!.id).toBe('r19');
+    // The heading counts what its cap left out; a group shown whole counts nothing.
+    expect(sections.map((section) => section.more)).toEqual([12, undefined]);
+    // Under a query too: twelve matches show eight rows and count the four left out.
+    const echoes = Array.from({ length: 12 }, (_, n) => thread(`e${n}`, 'finished', n, `Echo: reply ${n}`));
+    expect(paletteSections('echo', echoes).map((section) => [section.items.length, section.more])).toEqual([[8, 4]]);
   });
 });

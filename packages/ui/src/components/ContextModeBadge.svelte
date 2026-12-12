@@ -2,7 +2,7 @@
   // A conversation that started without part of the user's setup says so
   // wherever it is named: the chat header and the Subagents list. The label is
   // the preset; its tip lists what it left out, in full or in part, its tools
-  // and its rules. In the header the mark opens it on hover, focus or a tap;
+  // and its rules. In the header the chip, mark and words, opens it on hover, focus or a tap;
   // a list row is itself a button, so there it stays the row's tooltip and the
   // thread's header has the rest.
   import { Feather, Scale, SlidersHorizontal } from '@lucide/svelte';
@@ -26,9 +26,10 @@
 </script>
 
 <span class="ui-chip context-mode" class:compact data-testid={testid} data-mode={mode.label} title={compact ? detail : undefined} aria-label={compact ? detail : undefined}>
-  {#if compact}<Icon size={11} strokeWidth={1.75} />{:else}<InfoTip icon={Icon} topic={label} text={detail} lines testid="{testid}-detail" />{/if}
-  <span class="label ui-label">{label}{#if mode.rules}<span class="rules">{` + ${strings.contextMode.rules}`}</span>{/if}</span>
+  {#if compact}<Icon size={11} strokeWidth={1.75} />{@render words()}{:else}<InfoTip icon={Icon} topic={label} text={detail} lines testid="{testid}-detail">{@render words()}</InfoTip>{/if}
 </span>
+
+{#snippet words()}<span class="label ui-label">{label}{#if mode.rules}<span class="rules">{` + ${strings.contextMode.rules}`}</span>{/if}</span>{/snippet}
 
 <style>
   .context-mode {

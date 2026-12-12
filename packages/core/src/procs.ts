@@ -8,7 +8,7 @@ import type { MemoryProcess } from './memory-guard-logic.ts';
 import { registryPlatform } from './platform/index.ts';
 import { type KnownProcess, type ProcessIdentity, unseenIdentity } from './process-identity.ts';
 import type { CapturedProcessTree, GuardStatus, NativeProcessExit, NativeProcessInfo, ProcessPlatform, SubtreeLineage } from './platform/types.ts';
-import { bunUsage, ResourceCollection } from './resource-usage.ts';
+import { bunUsageOf, ResourceCollection, resourceOwners } from './resource-usage.ts';
 import { traceWrite } from './trace-writes.ts';
 import { orphansOf, parentAtStart } from './process-orphans.ts';
 import { forgetOnMissing, resolveSpawnCommand, startResolved } from './spawn-command.ts';
@@ -20,6 +20,7 @@ import { closeProcessResources, protectionRunner } from './protection-runner.ts'
 import { processEventDiagnostic } from './process-event-diagnostics.ts';
 import { guardEvents, platformNotes } from './process-sinks.ts';
 import { killEntry, lineageOf, running, stopProcess } from './process-entry.ts';
+import { measureLoad } from './process-load.ts';
 
 import type { ChildProcess, ManagedStop, ProcessEntry as Entry, SpawnedChild, SpawnedPipedProcess, SpawnedProcess, SpawnedTerminal, SpawnOptions, TerminalSpawnOptions, ProcRegistryOptions } from './process-spawn-types.ts';
 export type { ProcRegistryOptions, ManagedStop, SpawnedChild, SpawnedPipedProcess, SpawnedProcess, SpawnedTerminal, SpawnOptions, TerminalSpawnOptions } from './process-spawn-types.ts';
@@ -153,9 +154,9 @@ export class ProcRegistry {
     this.#resources.unwatch(connectionId);
   }
 
-  /** Paths, commands and account identifiers never enter this paired-device DTO. */
+  /** Paths, commands and account identifiers never enter this paired-device DTO; a sign-in reads as its provider's. */
   resourceUsage(): AgentResourceSnapshot {
-    return this.#resources.snapshot(this.liveThreads(), id => this.#journal.getThread(id), id => this.loadOf(id));
+    return this.#resources.snapshot(this.liveThreads(), resourceOwners(this.#journal), id => this.loadOf(id));
   }
 
   applySettings(settings: Settings): void {
@@ -214,7 +215,8 @@ export class ProcRegistry {
       startup: opts.startup === true,
       kill,
       running: running(proc),
-      usage: () => bunUsage(proc),
+      usage: bunUsageOf(proc),
+      ...(opts.untraced ? { untraced: true } : {}),
     });
 
     const exited = proc.exited.then((code) => {
@@ -266,7 +268,8 @@ export class ProcRegistry {
       startup: opts.startup === true,
       kill,
       running: running(proc),
-      usage: () => bunUsage(proc),
+      usage: bunUsageOf(proc),
+      ...(opts.untraced ? { untraced: true } : {}),
     });
 
     const exited = proc.exited.then((code) => { this.onExit(threadId, record.pid, code, undefined, record); return code; });
@@ -304,7 +307,7 @@ export class ProcRegistry {
       root: false,
       running: running(proc),
       kill: () => hangUpShell(this.platform, threadId, proc.pid, signal => proc.kill(signal), proc.exited),
-      usage: () => bunUsage(proc),
+      usage: bunUsageOf(proc),
     });
 
     const exited = proc.exited.then((code) => {
@@ -510,6 +513,7 @@ export class ProcRegistry {
     if (identity.incarnation !== null) incarnations.add(identity.incarnation);
     seen.set(record.pid, { identity, incarnations, recordedAt: record.startedAt, entry });
 
+    if (entry.untraced) return;
     // The trace row only: a copy in the event log would be read by nothing.
     traceWrite(this.#bus, threadId, () => this.#journal.putProcess(record));
     this.#bus.emit('process.started', { ...record });
@@ -791,6 +795,7 @@ export class ProcRegistry {
       if (fromJob.peakMemoryBytes !== null) record.peakMemoryBytes = fromJob.peakMemoryBytes;
       if (fromJob.ioBytes !== null) record.ioBytes = fromJob.ioBytes;
     }
+    if (entry.untraced) return;
     traceWrite(this.#bus, threadId, () => this.#journal.finishProcess(record));
 
     this.#bus.emit('process.exited', { ...record });
@@ -838,15 +843,7 @@ export class ProcRegistry {
   }
 
   #measure(threadId: ThreadId, processes: number, memory?: MemoryProcess[]): ThreadLoad {
-    const sample = this.platform.sample(threadId);
-    this.#resources.sample(threadId, sample);
-    if (sample === null) return { processes, cpuPercent: 0, memoryBytes: 0 };
-    for (const measured of sample.workingSets ?? []) {
-      const entry = this.#live.get(threadId)?.get(measured.pid);
-      if (entry !== undefined) memory?.push({ threadId, pid: measured.pid, exe: entry.record.exe, bytes: measured.committedBytes ?? measured.bytes, root: entry.root });
-      else if (!this.platform.memoryVictimsMustBeRegistered) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
-    }
-    return { processes, cpuPercent: sample.cpuPercent, memoryBytes: sample.memoryBytes };
+    return measureLoad(this.platform, this.#resources, this.#live.get(threadId), threadId, processes, memory);
   }
 
   private sampleLoad(): void {

@@ -32,6 +32,10 @@ export const strings = {
     contextTokens: 'tokens',
     contextRemaining: (tokens: string) => `${tokens} tokens available`,
     contextRemainingCompact: (tokens: string) => `${tokens} tokens before auto-compaction`,
+    contextOver: (tokens: string) => `${tokens} tokens over the limit`,
+    contextOverCompact: (tokens: string) => `${tokens} tokens past the auto-compaction threshold`,
+    /** The popup's heading: the share used, where the meter's chip says the share left. */
+    contextPercentUsed: (percent: string) => `${percent}% used`,
     contextAutoCompact: 'Auto-compaction threshold.',
     contextAutoCompactWindow: (window: string) => `Auto-compaction threshold. The model supports ${window} tokens.`,
     contextNoBreakdown: 'This agent does not report a breakdown.',
@@ -44,24 +48,27 @@ export const strings = {
     cacheChipWarm: (left: string) => `Prompt cache warm, about ${left} left`,
     cacheChipMaybe: (most: string) => `Prompt cache maybe still warm, ${most} at most`,
     cacheChipCold: 'Prompt cache cold',
+    cacheColdNote: 'The provider no longer keeps this conversation: the next message pays its full input again.',
     cacheCold: 'cold',
+    /** The composer's chip, which has no heading to say what is cold. */
+    cacheColdChip: 'cache cold',
     cacheLeft: (left: string) => `${left} left`,
     cacheMaybe: (left: string) => `maybe · ${left}`,
     cacheSwitched: 'Model or account changed.',
-    cacheLifetime: 'Lifetime',
+    cacheLifetime: 'Cache lifetime',
     cacheSourceReported: 'API',
     cacheSourceDocumented: 'docs',
     cacheRange: (lifetime: string, most: string) => `${lifetime} to ${most}`,
     cacheReadLast: 'Read last turn',
     minutes: (n: number) => `${n} min`,
     hours: (n: number) => `${n} h`,
-    none: 'No thread open',
+    none: 'No conversation open',
     noneBody: 'Pick one on the left, or start a new one.',
     trace: 'Trace',
     /** The header's button: it shows or hides the panel, whatever surface is in it. */
     panel: 'Panel',
     /** The closed door's tooltip: what a panel is, before its key. */
-    panelHint: "Panels: this thread's changes, files, browser and tools, beside the chat",
+    panelHint: "Panels: this conversation's changes, files, browser and tools, beside the chat",
     panelMenu: 'Panels',
     /** The open door, which names the panel and switches it. */
     panelSwitch: '{name}: switch or close the panel',
@@ -73,29 +80,27 @@ export const strings = {
     manageNoFolder: 'Give to a mochi',
     /** The same with neither: the folder's branch, path and pull request. */
     manageTitle: 'Folder and branch',
+    /** `manage` when the header's branch row is in it: named after the move alone, nobody looks there for the branch. */
+    manageBranch: 'Branch, or move to a project or a mochi',
+    /** `manageNoBot` with the branch row. */
+    manageBranchNoBot: 'Branch, or move to a project',
+    /** `manageNoFolder` with the branch row. */
+    manageBranchNoFolder: 'Branch, or give to a mochi',
     /** A desktop header's project crumb: back to the thread list, at this thread. */
-    backToList: 'Back to the {project} threads',
-    terminalHint: "Terminal in this thread's folder",
+    backToList: 'Back to the {project} conversations',
+    terminalHint: "Terminal in this conversation's folder",
     cwd: 'Working directory',
     model: 'Model',
     defaultModel: 'Default model',
-    renamePlaceholder: 'Thread title',
+    renamePlaceholder: 'Conversation title',
     /** The draft's own heading, the project's name in the dropdown after it. */
-    start: 'Start a thread',
+    start: 'Start a conversation',
     inWorktree: 'in a worktree',
     inProject: 'in',
     /** Before the machine the draft's project is on, which ends the heading. */
     onMachine: 'on',
     /** Under a desktop draft's heading, before the folder's whole path: where the agent works. The box says the rest. */
     startIn: 'in',
-    draftMode: {
-      default: 'with approval requests',
-      acceptEdits: 'with edits allowed',
-      bypassPermissions: 'with all permissions',
-      yolo: 'with tool approvals bypassed',
-      plan: 'in plan mode',
-      dontAsk: 'with automatic denial of approval requests'
-    },
     changeProject: 'Change project',
     /** The project dropdown's search field and what it says when no project matches. */
     searchProjects: 'Search projects',

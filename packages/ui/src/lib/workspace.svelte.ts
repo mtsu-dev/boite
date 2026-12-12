@@ -34,6 +34,7 @@ import { pictureSources } from './agent-pictures.svelte';
 import { bootWorkspace, byHand, endpointIdentity, hostOf, primaryMachine, takePreview, visibleMachines } from './workspace-boot';
 import { distinctLabel, localDefault, machineIcons, namedByUser, PROFILE_KEY, profileKey, profileName, profiles, typedName, type MachineIconName } from './machine-names';
 import { desktopShell, mobileApp } from './shell-platform';
+import { isolated } from './bidi';
 
 export { machineIcons, type MachineIconName } from './machine-names';
 
@@ -61,13 +62,18 @@ export function isThisPC(machine: Machine): boolean {
  * which tells nobody apart, and a phone or a browser that reaches a computer is not that computer.
  */
 export function machineName(machine: Machine): string {
-  return localDefault(machine.label) && machine.store.core?.hostname ? machine.store.core.hostname : machine.label;
+  // Out of reach since launch, it keeps the name it last gave, from the copy this device kept of its list.
+  const own = machine.store.core?.hostname ?? machine.store.startupProjectIdentity?.hostname;
+  // A machine listed under the address it was reached at, as a paired phone lists it, is shown by the name it says.
+  if (own && (localDefault(machine.label) || machine.label === hostOf(machine.store.endpointUrl))) return own;
+  // A default saved in another language speaks the app's language now.
+  return localDefault(machine.label) ? strings.machines.local : machine.label;
 }
 
 /** A machine in a list of machines: this computer by its name and "(you)", once it has a name of its own. */
 export function listedName(machine: Machine): string {
   const name = machineName(machine);
-  return isThisPC(machine) && !localDefault(name) ? fill(strings.machines.you, { machine: name }) : name;
+  return isThisPC(machine) && !localDefault(name) ? fill(strings.machines.you, { machine: isolated(name) }) : name;
 }
 
 /**

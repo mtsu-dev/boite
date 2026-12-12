@@ -3,7 +3,7 @@ export const strings = {
   /** The tasks surface: the thread's activity, the agent's tasks, the project's todos. */
   tasks: {
     goalSection: 'Goal and loop',
-    noActivity: 'No goal and no loop on this thread',
+    noActivity: 'No goal and no loop on this conversation: /goal sets an objective, /loop repeats a prompt',
     nextRun: 'Next run {time}',
     iterations: '{count} iterations',
     agentSection: 'Agent tasks',
@@ -13,8 +13,11 @@ export const strings = {
     headOpen: '{count} to do',
     headWaiting: '{count} awaiting you',
     headDone: '{count} done',
+    headDoneOne: '{count} done',
     addPlaceholder: 'Add a todo',
     add: 'Add',
+    /** Under the field while its title is over the limit: Enter and + add nothing until it is shorter. */
+    tooLong: 'A todo holds at most {max} characters; this one has {count}.',
     // The chip on a claimed card. Short enough to leave the card's own text
     // readable on a narrow panel; the whole sentence is its tooltip.
     awaiting: 'Awaiting you',

@@ -3,6 +3,7 @@ import { test } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import { DEFAULT_DELEGATION_CONFIG, type AgentLetter, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { strings } from '../lib/strings';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import MessageList from './MessageList.svelte';
 import JumpLatest from './JumpLatest.svelte';
 import { OVERSCAN, slotClasses, windowStats } from '../lib/message-window';
@@ -17,6 +18,7 @@ import AgentMessagesSurface from './AgentMessagesSurface.svelte';
 import { AgentsView, openAgent } from '../lib/agents.svelte';
 import * as messageOrder from '../lib/message-order';
 import { TimelineRows } from '../lib/timeline-rows';
+import { reactive } from '../test/reactive.svelte';
 
 /**
  * jsdom has no layout, so the three numbers the window is computed from are
@@ -266,6 +268,45 @@ test('the top fade is told the padding a sent prompt gets, so it stays at the he
   expect(timeline.style.getPropertyValue('--scroll-edge-top')).toBe(timeline.style.paddingTop);
 });
 
+test('a press inside a sent prompt\'s answer that already took the bottom keeps following it, as Allow once on a card under a long message', async ({ createStore }) => {
+  const { store: owner, client } = createStore({ delayMs: 0 });
+  owner.attach(client); await owner.connect(); await owner.open('t-trace');
+  const threadId = owner.openThread!.id;
+  const messages: Message[] = [
+    { id: 'm-prompt', threadId, turnId: 'turn-prompt', role: 'user', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: '[permission]' }] },
+    ...Array.from({ length: 12 }, (_, at): Message => ({ id: `m-long-${at}`, threadId, turnId: 'turn-prompt', role: 'assistant', state: 'complete', createdAt: 2 + at, parts: [{ type: 'text', text: `Line ${at} of a long answer` }] })),
+  ];
+  stubLayout(messages.length * ESTIMATE);
+  // The prompt stands at the top of the list, wherever it is scrolled: the lift reads where it is drawn.
+  const rect = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const box = this.closest('[data-testid=timeline]');
+    return box && box !== this && (this.matches('[data-mid="m-prompt"]') || this.querySelector('[data-mid="m-prompt"]')) ? new DOMRect(0, 20 - box.scrollTop, 100, ESTIMATE) : rect.call(this);
+  };
+  onTestFinished(() => { Element.prototype.getBoundingClientRect = rect; });
+  // The store's prompt focus, as Send sets it, without sending.
+  const focus = reactive({ value: null as Store['promptFocus'] });
+  const sent = new Proxy(owner, { get: (target, key) => {
+    if (key === 'promptFocus') return focus.value;
+    const value: unknown = Reflect.get(target, key, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  running = mount(MessageList, { target: document.body, props: { store: sent, threadId, messages } });
+  const box = document.querySelector<HTMLDivElement>('[data-testid=timeline]')!;
+  const frames = async () => { for (let frame = 0; frame < 4; frame += 1) { flushSync(); await new Promise(resolve => requestAnimationFrame(resolve)); } flushSync(); };
+  await frames();
+  // The prompt was just sent: it lifts to the top, and its answer outgrew the room under it, so the list took its bottom.
+  focus.value = { threadId, turnId: 'turn-prompt', after: null };
+  await frames();
+  expect(box.classList.contains('below')).toBe(false);
+  expect(box.scrollTop).toBe(box.scrollHeight);
+  // A button pressed in the answer (the card's Allow once) is no reader leaving the bottom.
+  box.querySelector('[data-mid="m-long-11"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', buttons: 1 }));
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse' }));
+  flushSync();
+  expect(box.classList.contains('below')).toBe(false);
+});
+
 test('system coordination messages show their display text outside the user bubble', () => {
   stubLayout(200);
   const messages: Message[] = [{
@@ -332,6 +373,26 @@ test('cache pings are one quiet line between the turns they sit in, with no answ
   expect(document.querySelectorAll('[data-testid="message"]')).toHaveLength(2);
   expect(document.querySelector('[data-testid="timeline"]')?.textContent).not.toContain('ok');
   expect(document.querySelector('[data-testid="message-system"]')).toBeNull();
+});
+
+test('the turn that brings a council round back to its thread names it in the reader\'s language and opens its salon', async () => {
+  await setLocaleSetting('fr');
+  onTestFinished(() => setLocaleSetting('en'));
+  stubLayout(400);
+  const turn = { id: 'turn-round', threadId: 't-short', status: 'done', queuedAt: 2, startedAt: 2, finishedAt: 3, usage: null, error: null, execution: { operation: 'delegation', automatic: true } };
+  const messages: Message[] = [
+    { id: 'm-answer', threadId: 't-short', turnId: 'turn-real', role: 'assistant', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'Started the council' }] },
+    { id: 'm-round', threadId: 't-short', turnId: 'turn-round', role: 'system', state: 'complete', createdAt: 20, parts: [{ type: 'text', text: 'Council cnl_1, round 1: the answers.', displayText: 'Council round 1: Review the plan', council: { councilId: 'cnl_1', topic: 'Review the plan', round: 1 } }] },
+  ];
+  const openCouncil = vi.fn();
+  const council = { ...store, composerStates: {}, panel: { openCouncil }, openThread: { id: 't-short', cwd: '/work', turns: [turn], messages } } as unknown as Store;
+  running = mount(MessageList, { target: document.body, props: { store: council, threadId: 't-short', messages } });
+  flushSync();
+  const marker = document.querySelector<HTMLElement>('[data-testid="wake-marker"]')!;
+  expect(marker.textContent).toContain('Conseil, tour 1 : Review the plan');
+  expect(marker.textContent).not.toContain('Council round');
+  marker.querySelector<HTMLButtonElement>('[data-testid="wake-council-open"]')!.click();
+  expect(openCouncil).toHaveBeenCalledWith('cnl_1', 'Review the plan');
 });
 
 test('an agent thread folds a finished turn\'s steps behind the count on its summary line and a quiet wake to one line, each opening on a click', async ({ ready }) => {
@@ -425,7 +486,7 @@ test.for([false, true])('the outline rail is left of the bubbles on a desktop an
   await owner.connect();
   stubLayout(400);
   const query = vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
-    media, matches: phone && media === '(max-width: 720px)', onchange: null, addListener() {}, removeListener() {}
+    media, matches: phone && media.includes('max-width: 720px'), onchange: null, addListener() {}, removeListener() {}
   }));
   onTestFinished(() => query.mockRestore());
   const messages: Message[] = ['first', 'second'].map((text, index) => ({
@@ -2153,6 +2214,39 @@ test('mounting a thread with a pending messageSearchJump lands on the target mes
     expect(box.scrollTop).toBeLessThan(box.scrollHeight - box.clientHeight - 100);
     expect(document.querySelector(`[data-mid="${target.id}"]`)).not.toBeNull();
     expect(painted.get('boite-message-search')?.size).toBeGreaterThan(0);
+  } finally {
+    (globalThis as { CSS?: unknown }).CSS = prevCss;
+    (globalThis as { Highlight?: unknown }).Highlight = prevHighlight;
+  }
+});
+
+test('a message search mark follows the row when its text draws again after the jump', async ({ ready }) => {
+  window.localStorage.clear();
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  const messages = live.openThread!.messages;
+  const target = messages[10]!;
+  const textPart = target.parts.find(part => part.type === 'text')!;
+  const word = (textPart.type === 'text' ? textPart.text : '').match(/[A-Za-z]{4,}/)?.[0] ?? 'scheduler';
+  const painted = new Map<string, { ranges: Range[] }>();
+  const prevCss = (globalThis as { CSS?: unknown }).CSS;
+  const prevHighlight = (globalThis as { Highlight?: unknown }).Highlight;
+  (globalThis as { CSS?: unknown }).CSS = { ...(prevCss as object | undefined), highlights: painted };
+  (globalThis as { Highlight?: unknown }).Highlight = class FakeHighlight {
+    ranges: Range[];
+    constructor(...ranges: Range[]) { this.ranges = ranges; }
+  };
+  try {
+    live.messageSearchJump = { threadId: 't-long', messageId: target.id, query: word };
+    stubLayout(400 * ESTIMATE);
+    running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+    await settle();
+    expect(painted.get('boite-message-search')?.ranges.length).toBeGreaterThan(0);
+    // A long message's markdown lands after the jump: its text nodes are new, the mark is drawn on them again.
+    const part = document.querySelector<HTMLElement>(`[data-mid="${target.id}"] [data-testid=text-part]`)!;
+    part.replaceChildren(document.createTextNode(`drawn again: ${word}`));
+    await vi.waitFor(() => expect(painted.get('boite-message-search')?.ranges[0]?.startContainer.isConnected).toBe(true));
+    expect(painted.get('boite-message-search')?.ranges[0]?.toString()).toBe(word);
   } finally {
     (globalThis as { CSS?: unknown }).CSS = prevCss;
     (globalThis as { Highlight?: unknown }).Highlight = prevHighlight;

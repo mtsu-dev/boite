@@ -4,7 +4,7 @@ import { chmod, mkdir, open, readdir, unlink, writeFile } from 'node:fs/promises
 import { arch, cpus, freemem, homedir, hostname, platform, release, totalmem, userInfo, version as osVersion } from 'node:os';
 import { join } from 'node:path';
 import {
-  AGENT_SUBMIT_REFUSED, createLogAnonymizer, deviceBound, FILE_ROUTE, formatLogDuration, formatLogLine, formatLogTime, ISSUE_REPOSITORY, logMatches, summarizeDiagnosticRecords, validateDiagnosticsLogsQuery, validateDiagnosticsParams,
+  AGENT_SUBMIT_REFUSED, buildTrack, createLogAnonymizer, deviceBound, FILE_ROUTE, formatLogDuration, formatLogLine, formatLogTime, ISSUE_REPOSITORY, logMatches, summarizeDiagnosticRecords, validateDiagnosticsLogsQuery, validateDiagnosticsParams,
   type CoreLogRecord, type DiagnosticEnvironment, type DiagnosticProblem, type DiagnosticReportRecord, type DiagnosticsExport, type DiagnosticsExportParams, type DiagnosticsFileExport,
   type DiagnosticsIssue, type DiagnosticsIssueParams, type DiagnosticSummary, type DiagnosticThread, type LogAnonymizer, type LogData, type ThreadSummary,
 } from '@boite/contracts';
@@ -19,7 +19,9 @@ const EXPORTS_KEPT = 10;
 const EXPORT_MIME = 'text/plain; charset=utf-8';
 const TAIL_BYTES = 64 * 1024;
 const ISSUE_BODY_CHARS = 60_000;
-const PREFILL_BODY_CHARS = 6_000;
+const PREFILL_BODY_CHARS = 2_000;
+/** GitHub's sign-in redirect carries the form's address: a longer one ends on its error page, never on the form. */
+const PREFILL_URL_CHARS = 3_000;
 const REPORTS_PER_MINUTE = 300;
 const GH_TIMEOUT_MS = 30_000;
 
@@ -283,8 +285,10 @@ export class Diagnostics {
     let exported: DiagnosticsExport | null = null;
     if (params.includeLogs !== false) exported = await this.export({ ...(params.threadId ? { threadId: params.threadId } : {}), since: Date.now() - DAY_MS }, connection);
     const body = renderIssueBody(safeDescription, exported, ISSUE_BODY_CHARS);
-    const short = renderIssueBody(safeDescription, exported, PREFILL_BODY_CHARS);
-    const prefillUrl = `https://github.com/${ISSUE_REPOSITORY}/issues/new?${new URLSearchParams({ title: safeTitle, body: short }).toString()}`;
+    // Encoded, a character can take up to nine: the body shrinks until the address fits.
+    const prefill = (chars: number) => `https://github.com/${ISSUE_REPOSITORY}/issues/new?${new URLSearchParams({ title: safeTitle, body: renderIssueBody(safeDescription, exported, chars) }).toString()}`;
+    let prefillUrl = prefill(PREFILL_BODY_CHARS);
+    for (let chars = PREFILL_BODY_CHARS; prefillUrl.length > PREFILL_URL_CHARS && chars > 0;) prefillUrl = prefill(chars = Math.floor(chars * 0.8));
     const gh = await this.ghStatus();
     let url: string | null = null;
     let error: string | null = null;
@@ -422,7 +426,7 @@ function renderExport(summary: DiagnosticSummary, records: readonly CoreLogRecor
     'Anonymized: paths, project and account names, e-mails, addresses and private hosts are placeholders. Thread, turn and run ids are real.',
     '',
     '## Environment',
-    `Boite ${environment.version} (${environment.channel})${environment.bundleHash ? ` bundle ${environment.bundleHash}` : ''}`,
+    `Boite ${environment.version} (${buildTrack(environment.version, environment.channel)})${environment.bundleHash ? ` bundle ${environment.bundleHash}` : ''}`,
     `OS ${environment.platform} ${environment.osRelease}${environment.osVersion ? ` (${environment.osVersion})` : ''} ${environment.arch}, ${environment.cpus} logical CPUs, ${environment.memoryMb} MB RAM (${environment.freeMemoryMb} MB free)`,
     `Core pid ${environment.pid}, ${environment.runtime}, started ${formatLogTime(environment.startedAt)}, up ${formatLogDuration(environment.uptimeMs)}, process trace ${environment.trace}`,
     '',
@@ -457,7 +461,7 @@ export function renderIssueBody(description: string, exported: DiagnosticsExport
   const environment = summary.environment;
   head.push(
     '### Environment', '',
-    `- Boite ${environment.version} (${environment.channel})`,
+    `- Boite ${environment.version} (${buildTrack(environment.version, environment.channel)})`,
     `- ${environment.platform} ${environment.osRelease}${environment.osVersion ? ` (${environment.osVersion})` : ''} ${environment.arch}, ${environment.cpus} CPUs, ${environment.memoryMb} MB RAM`,
     `- Agents: ${environment.providers.filter(provider => provider.state === 'available').map(provider => `${provider.id} ${provider.version ?? ''}`.trim()).join(', ') || 'none available'}`,
     '',

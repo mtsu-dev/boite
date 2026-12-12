@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Download, ExternalLink, Puzzle, RefreshCw, Settings } from '@lucide/svelte';
   import type { PluginState } from '@boite/contracts';
-  import { hasFiles, isOn, pluginAuthor, pluginChips } from '../lib/plugin-card';
+  import { hasFiles, isOn, pluginAuthor, pluginChips, pluginDescription } from '../lib/plugin-card';
   import { fill, strings } from '../lib/strings';
   import InfoTip from './InfoTip.svelte';
 
@@ -26,6 +26,7 @@
   const on = $derived(isOn(plugin));
   const author = $derived(pluginAuthor(plugin));
   const chips = $derived(pluginChips(plugin));
+  const description = $derived(pluginDescription(plugin));
   const update = $derived(plugin.status === 'installed' && plugin.availableVersion !== null && plugin.availableVersion !== plugin.version ? plugin.availableVersion : null);
   /** Only an installed plugin turns off; one that failed to update still has the files that run. */
   const switchable = $derived(plugin.status === 'installed' || (plugin.status === 'error' && plugin.version !== null));
@@ -71,7 +72,7 @@
     </div>
   </header>
 
-  {#if plugin.description}<p class="description" title={plugin.description}>{plugin.description}</p>{/if}
+  {#if description}<p class="description" title={description}>{description}</p>{/if}
 
   {#if plugin.status === 'installing'}
     <div class="track" role="progressbar" aria-label={t.stateInstalling} aria-valuemin={0} aria-valuemax={100} aria-valuenow={plugin.progress} data-testid="plugin-progress" data-plugin={plugin.id}>
@@ -157,7 +158,8 @@
 
   .chips { margin: auto 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px; }
   .chips .ui-chip { height: auto; padding: 1px 6px; font-size: var(--text-xs); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .chips .ui-chip.accent { border-color: transparent; background: var(--color-accent-soft); color: var(--color-accent); }
+  /* The accent's own lightness is for fills: on its soft tint the words take it toward the ink, or a light theme drops them near 2:1. */
+  .chips .ui-chip.accent { border-color: transparent; background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 45%, var(--color-foreground)); }
   .chips .ui-chip.danger { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 40%, transparent); }
 
   .act { display: flex; flex-wrap: wrap; gap: 4px; }

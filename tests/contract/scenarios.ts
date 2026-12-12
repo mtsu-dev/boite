@@ -27,6 +27,9 @@ import { MOCHI_MAIL_SCENARIOS } from './mochi-mail.ts';
 import { MERGE_SCENARIOS } from './merge.ts';
 import { DOMAIN_SCENARIOS } from './domains.ts';
 import { MOVE_PREVIEW_SCENARIOS } from './move-preview.ts';
+import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
+import { REWIND_SCENARIOS } from './rewind.ts';
+import { AGENT_CHANGES_SCENARIOS } from './agent-changes.ts';
 import { REASONING_SCENARIOS } from './reasoning.ts';
 import {
   GROUP_INVITE_PREFIX,
@@ -194,6 +197,27 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
   ...TEAM_SCENARIOS,
+  'terminals.run records a command as a system message of the last turn, without a turn of its own, and refuses what it cannot run': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    await refusedWith(env.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused);
+    await env.call('threads.subscribe', { threadId });
+    const turn = await env.call('turns.start', { threadId, prompt: 'hello' });
+    await until('turn finish', async () => (await env.call('threads.get', { threadId })).turns.find(entry => entry.id === turn.id)?.status === 'done');
+    await refusedWith(env.call('terminals.run', { threadId, command: '  ' }), RpcErrorCode.InvalidParams, ['field']);
+    await refusedWith(env.call('terminals.run', { threadId: 'thr_contract_missing', command: 'echo contract' }), RpcErrorCode.NotFound);
+    const agent = await env.peer({ agentThreadId: threadId });
+    try { await refusedWith(agent.call('terminals.run', { threadId, command: 'echo contract' }), RpcErrorCode.Refused); } finally { agent.disconnect(); }
+    const { messageId } = await env.call('terminals.run', { threadId, command: 'echo contract' });
+    await until('the run message', async () => (await env.call('threads.get', { threadId })).messages.some(message => message.id === messageId), 20_000);
+    const current = await env.call('threads.get', { threadId });
+    same(current.turns.map(entry => entry.id), [turn.id], 'the turns after a run');
+    const message = current.messages.find(entry => entry.id === messageId)!;
+    same([message.role, message.turnId, message.state], ['system', turn.id, 'complete'], 'the run message');
+    const part = message.parts[0];
+    check(part?.type === 'tool' && part.userRun !== undefined, 'the run is a tool part the user ran');
+    same([part.status, part.exitCode, part.input], ['done', 0, { command: 'echo contract' }], 'the run part');
+    same(await env.call('terminals.runStop', { threadId, runId: 'run-contract-gone' }), { stopped: false }, 'stopping a run that ended');
+  },
   'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');
@@ -316,6 +340,13 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MERGE_SCENARIOS,
   ...DOMAIN_SCENARIOS,
   ...MOVE_PREVIEW_SCENARIOS,
+  ...THREAD_SNOOZE_SCENARIOS,
+  ...REWIND_SCENARIOS,
+  ...AGENT_CHANGES_SCENARIOS,
+  'group.cancelDevice answers a link nobody issued and refuses what is no Add a device link by its field': async env => {
+    same(await env.call('group.cancelDevice', { url: 'http://127.0.0.1:1/?grant=never-issued#join=boite-invite-none' }), { ok: true }, 'a link this core never issued');
+    same((await refusedWith(env.call('group.cancelDevice', { url: 'not a link' }), RpcErrorCode.InvalidParams))['field'], 'url', 'the refused field');
+  },
   ...REASONING_SCENARIOS,
   'worktree recovery paths are visible to the owner only': async env => {
     same(await env.call('worktrees.recoveries', {}), [], 'the empty recovery inventory');
@@ -1167,14 +1198,14 @@ export const SCENARIOS: Record<string, Scenario> = {
       message.parts.some(part => part.type === 'text' && part.text === 'Keep this conversation')), 'the restored project lost its conversation');
     same((await env.call('threads.get', { threadId: done.id })).doneAt, done.doneAt, 'the re-added conversation keeps its Done time');
   },
-  'projects.drafts reopens the same drafts project and its open threads after removal': async (env) => {
+  'projects.remove refuses the drafts project, which keeps its open threads': async (env) => {
     const setup = await echo(env);
     const drafts = await env.call('projects.drafts', {});
     const created = await thread(env, { ...setup, projectId: drafts.id });
-    await env.call('projects.remove', { projectId: drafts.id });
-    const restored = await env.call('projects.drafts', {});
-    same([restored.id, restored.kind], [drafts.id, 'drafts'], 'the restored drafts project');
-    same((await summary(env, created.id)).archived, false, 'the restored thread');
+    await refusedWith(env.call('projects.remove', { projectId: drafts.id }), RpcErrorCode.Refused, ['field', 'projectId']);
+    const again = await env.call('projects.drafts', {});
+    same([again.id, again.kind], [drafts.id, 'drafts'], 'the drafts project');
+    same((await summary(env, created.id)).archived, false, 'its open thread');
   },
   'a group is created, invites, refuses what names the wrong machine, and is left': async (env) => {
     same(await env.call('group.get', {}), null, 'the group before any');

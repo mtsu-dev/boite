@@ -10,11 +10,14 @@ files and commands the agent names until then.
 1. The agent opens Secret Drop when it needs a secret or you tell it you're
    ready to provide one. The card above the message box shows its name and
    why it's needed.
-2. Type or paste the value in the field, up to 16 KiB. It is never shown to
-   the agent.
+2. Type or paste the value in the field, up to 16 KiB. It is a password
+   field: masked on screen and for screen readers, and never shown to the
+   agent. Your password manager may offer to save it. Near the limit the card
+   counts the size; a longer value is marked and cannot be sent.
 3. Pick how long the agent may use it: Once, This turn, 1 hour (the default)
-   or Conversation.
-4. Press Send, or Decline to refuse.
+   or Conversation. The arrow keys move between the four.
+4. Press Send, or Decline to refuse. On a wide screen Send names the time you
+   picked, such as Send for 1 hour.
 5. The conversation shows a receipt, such as "API_KEY kept until 14:32", with
    a Revoke button while the key is held. The value itself never enters the
    history.
@@ -57,7 +60,9 @@ spend a Once key: the agent fixes the call and uses the same key again.
 ## See and revoke keys
 
 The receipt in the conversation says until when the key is kept, and its
-Revoke button erases it at once. Settings, Providers, Keys for agents lists
+Revoke button erases it at once; the receipt then reads "API_KEY erased". A
+card closed unanswered reads "API_KEY: request closed, nothing kept". Settings,
+Providers, Keys for agents (search "secret" in Settings) lists
 every key a conversation holds, with the conversation, its limit and how many
 times it was used, each with its own Revoke. The agent sees the same list for
 its own conversation with `boite secret list` and can revoke a key it no
@@ -67,6 +72,9 @@ longer needs.
 
 Boite keeps nothing for the project. There is no key store and no option to
 keep a value.
+A project's menu, Manage project, Keys for agents, opens that same list: a line
+above it says the keys are shared by every project, with a Back button to the
+view you came from.
 
 ## From a phone or another device
 

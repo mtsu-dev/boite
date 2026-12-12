@@ -3,6 +3,7 @@ import { mount, tick, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AgentDock from './AgentDock.svelte';
+import { confirm } from '../lib/confirm.svelte';
 import { AgentsView } from '../lib/agents.svelte';
 import { FakeAgents } from '../lib/fake-agents';
 
@@ -40,9 +41,18 @@ test('a running workflow puts the waiting line up by name, and Stop stops it', a
   expect(label()).toBe('Waiting on 1 workflow');
   expect(names()).toEqual([run!.name]);
   const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
+  // Stopping a run asks first, as the run's own Stop does: Cancel stops nothing.
   stop()!.click();
   await tick();
-  expect(control).toHaveBeenCalledWith(expect.objectContaining({ id: run!.id }), 'stop');
+  expect(confirm.current?.title).toBe(`Stop "${run!.name}"?`);
+  expect(document.activeElement).toBe(stop());
+  confirm.answer(false);
+  await tick();
+  expect(control).not.toHaveBeenCalled();
+  stop()!.click();
+  await tick();
+  confirm.answer(true);
+  await vi.waitFor(() => expect(control).toHaveBeenCalledWith(expect.objectContaining({ id: run!.id }), 'stop'));
 
   // Finished, it no longer holds the conversation: the line leaves at once.
   store.workflows[0]!.status = 'done';
@@ -108,13 +118,15 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   await tick();
   expect([...document.querySelectorAll('[data-testid=agent-dock-model]')].map(node => node.textContent)).toEqual(['Opus 5.5']);
   expect([...document.querySelectorAll('[data-testid=agent-dock-effort]')].map(node => node.textContent)).toEqual(['High']);
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=agent-dock-effort]')].map(node => node.title)).toEqual(['Reasoning level: High']);
 
   // At the root, one call stops every subagent of the team.
   const stopAll = vi.spyOn(store, 'stopDelegatedAgent').mockResolvedValue();
   const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
   stop()!.click();
   await tick();
-  expect(stopAll).toHaveBeenCalledTimes(1);
+  confirm.answer(true);
+  await vi.waitFor(() => expect(stopAll).toHaveBeenCalledTimes(1));
   expect(stopAll).toHaveBeenCalledWith();
   expect(control).toHaveBeenCalledWith(expect.objectContaining({ rootThreadId: parent }), 'stop');
   await vi.waitFor(() => expect(stop()?.disabled).toBe(false));
@@ -124,6 +136,36 @@ test('the work a thread waits on reads "Waiting on N" with its names, and Stop s
   await vi.waitFor(() => expect(store.delegation?.rootThreadId).toBe(parent));
   await tick();
   expect(line()).toBeNull();
+});
+
+test('the line names its count and View in words, unfolds its rows over itself, and marks a child that waits on the user', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store();
+  store.attach(client);
+  await store.connect();
+  const parent = store.threads.find(thread => thread.id === 't-team-running')!.parentThreadId!;
+  await store.open(parent);
+  const props = $state({ store, threadId: parent, open: false, ontoggle: () => { props.open = !props.open; } });
+  component = mount(AgentDock, { target: document.body, props });
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
+  const fold = document.querySelector<HTMLButtonElement>('[data-testid=composer-foot-fold]')!;
+  // Cut short on a narrow line, the count keeps its whole words in the tooltip.
+  expect(fold.title).toBe('Waiting on 3 subagents and workflows · Show each one');
+  const view = document.querySelector<HTMLButtonElement>('[data-testid=agent-dock-panel]')!;
+  expect(view.textContent?.trim()).toBe('View subagents');
+  store.delegation!.agents.find(agent => agent.thread.id === 't-team-waiting')!.needsInput = [{} as never];
+
+  fold.click();
+  await tick();
+  const rows = document.querySelector<HTMLElement>('[data-testid=agent-dock-rows]')!;
+  // Over the line: a second click on the same spot folds it rather than opening the row that took its place.
+  expect(rows.compareDocumentPosition(line()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const asking = [...rows.querySelectorAll('[data-testid=agent-dock-row]')].filter(row => row.querySelector('[data-testid=agent-dock-asking]'));
+  expect(asking.map(row => row.getAttribute('title'))).toEqual([store.delegation!.agents.find(agent => agent.thread.id === 't-team-waiting')!.thread.title]);
+  expect(asking[0]!.querySelector('[data-testid=agent-dock-asking]')!.getAttribute('aria-label')).toBe('Needs you');
+  fold.click();
+  await tick();
+  expect(document.querySelector('[data-testid=agent-dock-rows]')).toBeNull();
 });
 
 test('a command\'s own agent keeps the line up without a Stop that could never reach it', async () => {

@@ -85,7 +85,7 @@
 <span class="headline" class:unread={thread.unread} class:hot={open || kind !== null} class:offline>
   {#if tile}<ProjectTile project={tile} store={owner} size={16} />{/if}
   {#if !tile || showProvider}<span class="provider" title={agentLabel(owner, thread)} data-testid="thread-provider"><ProviderLogo providerId={thread.providerId} size={14} /></span>{/if}
-  {#if ask}<span class="lead"><span class="title ui-label" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" use:wordFit={thread.title}></span>{/if}
+  {#if ask}<span class="lead"><span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{@render ask()}</span>{:else}<span class="title ui-label" dir="auto" use:wordFit={thread.title}></span>{/if}
   {#if draft}<span class="draft" data-testid="thread-draft" title={strings.sidebar.unsentDraft} aria-label={strings.sidebar.unsentDraft}><PencilLine size={12} /></span>{/if}
   {#if thread.pinned}<span class="pin"><Pin size={12} /></span>{/if}
   {#if pullRequest}
@@ -115,6 +115,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* A right-to-left title reads from its own first letter, cut at its own end. dir="auto" alone stayed left to
+       right on a row whose text word-fit writes after it mounts; the layout reads the direction from the text. */
+    unicode-bidi: plaintext;
     /* The row's primary line at full ink on every row; time and place are its secondary, a size down in the subtle
        ink. The body's weight: bold is for the card's title above it. */
     color: var(--color-foreground);

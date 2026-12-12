@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { Check, ChevronRight, Sun, TriangleAlert } from '@lucide/svelte';
   import type { AgentProfile, AgentStatus, Thread } from '@boite/contracts';
@@ -23,9 +23,15 @@
    * it is done with, which the desktop's sidebar no longer lists.
    */
   let { store, view, agent, status, thread }: { store: Store; view: AgentsView; agent: AgentProfile; status: AgentStatus | null; thread: Thread | null } = $props();
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   const t = $derived(strings.agents.deskPanel);
+  /** A task is written in the message box. A phone's panel covers it: the panel steps aside first. */
+  function giveTask(): void {
+    if (!phone.current) { focusComposer({ typing: true }); return; }
+    store.panel.hide();
+    void tick().then(() => focusComposer({ typing: true }));
+  }
   const pending = $derived(waitingOn(store, thread?.id));
   const standing = $derived(liveState(agent, status, thread, !!pending));
   /** A removed account: the thread's banner (AgentProblem.svelte) says it with its remedy, so Now only names it. */
@@ -102,7 +108,7 @@
   </section>
 {/if}
 
-<section class="desk-card desk-work-card"><BotWorkList {view} agentId={agent.id} ontask={phone.current ? undefined : () => focusComposer({ typing: true })} /></section>
+<section class="desk-card desk-work-card"><BotWorkList {view} agentId={agent.id} ontask={giveTask} /></section>
 
 <style>
   .desk-day { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.45; }

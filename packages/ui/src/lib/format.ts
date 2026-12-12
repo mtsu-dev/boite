@@ -19,6 +19,8 @@ interface Formatters {
   tenths: Intl.NumberFormat;
   whole: Intl.NumberFormat;
   credits: Intl.NumberFormat;
+  /** A share with the language's own percent sign and spacing: `19%`, `19 %`. */
+  share: Intl.NumberFormat;
   weekday: Intl.DateTimeFormat;
   quotaDay: Intl.DateTimeFormat;
   quotaYear: Intl.DateTimeFormat;
@@ -30,12 +32,22 @@ interface Formatters {
 
 const sets = new Map<string, Formatters>();
 
+/**
+ * French groups thousands with a narrow no-break space, a character none of the
+ * bundled faces draws: each run fell back to a system face its own way, and
+ * "1 700" lost its gap beside a "2 000" that kept it. The plain no-break space
+ * every face has groups them alike and never breaks the number.
+ */
+class Grouped extends Intl.NumberFormat {
+  override format(value: number | bigint): string { return super.format(value).replaceAll('\u202f', '\u00a0'); }
+}
+
 function formatters(): Formatters {
   const tag = formatLocale();
   const known = sets.get(tag);
   if (known) return known;
   const date = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, options);
-  const number = (options: Intl.NumberFormatOptions = {}) => new Intl.NumberFormat(tag, options);
+  const number = (options: Intl.NumberFormatOptions = {}) => new Grouped(tag, options);
   const made: Formatters = {
     clock: date({ hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     dayClock: date({ hour: '2-digit', minute: '2-digit' }),
@@ -46,6 +58,7 @@ function formatters(): Formatters {
     tenths: number({ minimumFractionDigits: 1, maximumFractionDigits: 1 }),
     whole: number({ maximumFractionDigits: 0 }),
     credits: number({ maximumSignificantDigits: 6 }),
+    share: number({ style: 'percent', maximumFractionDigits: 1 }),
     weekday: date({ weekday: 'short', hour: '2-digit', minute: '2-digit' }),
     quotaDay: date({ weekday: 'long' }),
     quotaYear: date({ year: 'numeric', month: 'short', day: 'numeric' }),
@@ -175,16 +188,17 @@ export function clockTime(value: number, now = Date.now()): string {
   return `${set.calendar.format(then)} ${set.dayClock.format(then)}`;
 }
 
-/** `12s`, `4m 41s`, `1h 02m`: the one duration style, a turn's footer, a tool, a subagent and a trace alike. */
+/** `12s`, `4m 41s`, `1h 02m` (`3 min 30 s` in French): the one duration style, a turn's footer, a tool, a subagent and a trace alike. */
 export function elapsed(ms: number): string {
+  const units = strings.units.elapsed;
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return fill(units.seconds, { s: String(seconds) });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+  if (minutes < 60) return fill(units.minutes, { m: String(minutes), s: String(seconds % 60).padStart(2, '0') });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`;
+  if (hours < 24) return fill(units.hours, { h: String(hours), m: String(minutes % 60).padStart(2, '0') });
   // A day of work reads in days: `70d 16h`, never `1696h 04m`.
-  return `${Math.floor(hours / 24)}${strings.units.day} ${String(hours % 24).padStart(2, '0')}h`;
+  return fill(units.days, { d: String(Math.floor(hours / 24)), h: String(hours % 24).padStart(2, '0') });
 }
 
 /** A day and an hour: what a quota window's reset reads as. */
@@ -227,8 +241,9 @@ export function json(value: unknown): string {
   }
 }
 
-export function percent(value: number): string {
-  return `${Math.round(value)}%`;
+/** A share out of 100, whole or to a tenth, written as the language writes it: `19%`, `19 %` in French. */
+export function percent(value: number, tenths = false): string {
+  return formatters().share.format((tenths ? Math.round(value * 10) / 10 : Math.round(value)) / 100);
 }
 
 /**
@@ -258,11 +273,13 @@ function calendarDay(value: number, now: number): string {
   return new Date(value).getFullYear() === new Date(now).getFullYear() ? set.calendar.format(value) : set.quotaYear.format(value);
 }
 
-/** The first line of a prompt, cut for a sidebar row. */
+/** The first line of a prompt, cut at a word for a sidebar row (the core's cut): `...` marks it, so it never reads as the whole sentence. */
 export function titleFrom(prompt: string, max = 60): string {
   const line = prompt.trim().split('\n')[0]?.trim() ?? '';
   if (line.length <= max) return line;
-  return line.slice(0, max).trimEnd();
+  const cut = line.slice(0, max);
+  const atWord = cut.lastIndexOf(' ');
+  return `${(atWord > max / 2 ? cut.slice(0, atWord) : cut).trimEnd()}...`;
 }
 
 /** A folder with the user's home folded to `~`, the part that tells two projects apart. */
@@ -292,6 +309,20 @@ export function projectName(project: { name: string; kind?: 'drafts' } | null | 
   return project.kind === 'drafts' ? strings.drafts.name : project.name;
 }
 
+/** A project's name for a line that cannot cut it itself, a toast or a tooltip: past `max` characters it ends in an ellipsis. */
+export function shortProjectName(project: { name: string; kind?: 'drafts' } | null | undefined, max = 40): string {
+  const chars = Array.from(projectName(project));
+  return chars.length <= max ? chars.join('') : `${chars.slice(0, max - 1).join('').trimEnd()}\u2026`;
+}
+
+/** How the core names a council's salon (`council/store.ts`), in English whatever the reader's language. */
+const SALON_TITLE = 'Council · ';
+
+/** A thread's title as the app shows it: a council's salon is named in the reader's language. */
+export function threadTitle(thread: { title: string; councilId?: string | null }): string {
+  return thread.councilId && thread.title.startsWith(SALON_TITLE) ? fill(strings.council.title, { topic: thread.title.slice(SALON_TITLE.length) }) : thread.title;
+}
+
 /** A provider's name as the owning machine lists it; its id once the machine no longer lists it. */
 export function providerName(owner: { providers: readonly { id: string; name: string }[] }, providerId: string): string {
   return owner.providers.find((entry) => entry.id === providerId)?.name ?? providerId;
@@ -309,5 +340,6 @@ export function agentLabel(
   const provider = providerName(owner, thread.providerId);
   if (!thread.model) return provider;
   const model = owner.modelsOf(thread.providerId, thread.accountId).find((entry) => entry.id === thread.model)?.name ?? thread.model;
-  return `${provider} · ${model}`;
+  // An agent whose one model bears its own name (Echo) reads once, not "Echo · Echo".
+  return model === provider ? provider : `${provider} · ${model}`;
 }

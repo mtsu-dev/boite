@@ -129,8 +129,10 @@ test('a newly started workflow appears above the composer without reopening the 
   await page.waitFor(`document.querySelector('[data-testid=delegation-run][data-run-id="${run.id}"]')`);
   await page.click('[data-testid="panel-close"]');
   await page.waitFor('!document.querySelector("[data-testid=right-panel]")');
-  // Stop on the waiting line stops the run.
+  // Stop on the waiting line asks first, as the run's own Stop does, then stops the run.
   await page.click('[data-testid="agent-dock-stop"]');
+  await page.waitFor('document.querySelector("[data-testid=confirm-dialog]")');
+  await page.click('[data-testid="confirm-ok"]');
   await page.waitFor('!document.querySelector("[data-testid=agent-dock]")');
   expect(page.errors()).toEqual([]);
 }, 25_000);

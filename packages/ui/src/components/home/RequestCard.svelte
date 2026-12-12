@@ -161,7 +161,7 @@
   .by[data-by='match'] { background: color-mix(in oklch, var(--color-success) 14%, transparent); color: var(--color-success); }
   @media (prefers-reduced-motion: reduce) { .request { animation: none; } }
   :global(html[data-motion='reduced']) .request { animation: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .buttons > button, .more :global(.trigger) { min-height: var(--touch-target); min-width: var(--touch-target); }
   }
 </style>

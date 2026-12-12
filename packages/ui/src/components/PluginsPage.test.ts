@@ -56,6 +56,18 @@ test('closing plugin details returns keyboard focus to the card that opened them
   await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test('Shift+Tab stays inside the gear dialog when the engine names only the Tab key\'s code', async () => {
+  await open();
+  const details = await gear('bots');
+  await vi.waitFor(() => expect(document.activeElement).toBe(details));
+  const stops = [...details.querySelectorAll<HTMLElement>('button, a[href], input')].filter(element => element.tabIndex >= 0 && !element.matches(':disabled'));
+  // Linux's WebKit reports Shift+Tab as the Tab key's code with no key name.
+  const back = new KeyboardEvent('keydown', { key: 'Unidentified', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  details.dispatchEvent(back);
+  expect(back.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(stops.at(-1));
+});
+
 /** The URL form sits behind its button. */
 function openAdd(): void {
   q('[data-testid="plugins-from-url"]')!.click();
@@ -248,9 +260,9 @@ test('a core from before the permission domains lists todos as written, on the c
     delete standup.granted;
     standup.permissions = ['threads.read', 'todos'] as never;
   });
-  expect([...row('standup')!.querySelectorAll('[data-testid="plugin-permission"]')].map((el) => el.textContent)).toEqual(['Read your threads', 'todos']);
+  expect([...row('standup')!.querySelectorAll('[data-testid="plugin-permission"]')].map((el) => el.textContent)).toEqual(['Read your conversations', 'todos']);
   const standup = await gear('standup');
-  expect([...standup.querySelectorAll('[data-testid="plugin-authorization"]')].map((el) => el.textContent)).toEqual(['Read your threads', 'todos']);
+  expect([...standup.querySelectorAll('[data-testid="plugin-authorization"]')].map((el) => el.textContent)).toEqual(['Read your conversations', 'todos']);
 });
 
 test('the gear shows what the plugin\'s token may call, and no settings section when it declares none', async () => {
@@ -483,8 +495,19 @@ test('a refused manifest shows the file, the field and what was expected, with n
   // Anything but https is refused before the core fetches.
   type('[data-testid="plugin-url"]', 'http://github.com/example/pi-pool');
   q('[data-testid="plugin-inspect"]')!.click();
-  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toContain('plugin url must be an https URL'));
+  // In the page's words, not the field and value the machine names for a developer.
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Enter the https address of a Git repository, or owner/repo for one on GitHub.'));
+  type('[data-testid="plugin-url"]', 'not a url');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Enter the https address of a Git repository, or owner/repo for one on GitHub.'));
   expect(q('[data-testid="plugin-preview"]')).toBeNull();
+
+  // A repository git cannot fetch: one sentence, not git's own lines.
+  await vi.waitFor(() => expect((q('[data-testid="plugin-inspect"]') as HTMLButtonElement).disabled).toBe(false));
+  type('[data-testid="plugin-url"]', 'https://github.com/example/unreachable');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-inspect-error"]')?.textContent).toBe('Boite could not read this repository. Check the address, and that the repository is public.'));
+  expect(q('[data-testid="plugin-inspect-error"]')?.textContent).not.toContain('fatal');
 });
 
 test('uninstalling a URL plugin takes its card away; the recommended one becomes a card to install again', async () => {
@@ -688,4 +711,32 @@ test('a recommended schema 1 plugin asks too, saying it gets the owner\'s own ac
   q('[data-testid="plugin-consent-allow"]')!.click();
   await vi.waitFor(() => expect(calls.mock.calls.some(([method]) => method === 'plugins.install')).toBe(true));
   expect(calls.mock.calls.find(([method]) => method === 'plugins.install')?.[1]).toEqual({ id: 'bots' });
+});
+
+test('the URL form takes the focus and closes on Escape; an edited address drops the old preview; refusals a person can act on read as one sentence', async () => {
+  await open();
+  openAdd();
+  await vi.waitFor(() => expect(document.activeElement).toBe(q('[data-testid="plugin-url"]')));
+  type('[data-testid="plugin-url"]', 'https://github.com/example/bots');
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-preview"] [data-testid="plugin-rejected"]')).not.toBeNull());
+  expect(q('[data-testid="plugin-rejected"]')!.textContent).toContain('is in the recommended plugins: install it with Install on its card below.');
+  expect(q('[data-testid="plugin-rejected"]')!.textContent).not.toContain('an id no recommended plugin uses');
+
+  type('[data-testid="plugin-url"]', 'https://github.com/example/no-manifest');
+  expect(q('[data-testid="plugin-preview"]')).toBeNull();
+  q('[data-testid="plugin-inspect"]')!.click();
+  await vi.waitFor(() => expect(q('[data-testid="plugin-rejected"]')?.textContent).toContain('This repository has no boite-plugin.json at its root'));
+
+  q('[data-testid="plugin-url"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(q('[data-testid="plugins-add"]')).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(q('[data-testid="plugins-from-url"]')));
+});
+
+test('a filter with nothing in it says what it shows, not that a search failed', async () => {
+  await open(rows => { for (const row of rows) row.enabled = false; });
+  q('[data-testid="plugins-filter-enabled"]')!.click();
+  flushSync();
+  await vi.waitFor(() => expect(q('[data-testid="plugins-empty"]')?.textContent).toBe('No plugin is on.'));
 });

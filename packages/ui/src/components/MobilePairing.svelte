@@ -4,14 +4,8 @@
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import MobileConnect from './MobileConnect.svelte';
-  import MobileTabs from './MobileTabs.svelte';
 
-  let { store, screen, navigate, onpaired }: {
-    store: Store;
-    screen: 'chat' | 'threads' | 'activity';
-    navigate: (screen: 'threads' | 'activity') => void;
-    onpaired: () => void;
-  } = $props();
+  let { store, onpaired }: { store: Store; onpaired: () => void } = $props();
 </script>
 
 <header class="mobile-header" data-testid="mobile-header">
@@ -26,7 +20,7 @@
   <MobileConnect {store} {onpaired} />
 </section>
 
-<MobileTabs {store} {screen} waiting={0} {navigate} />
+<!-- No bottom bar: before pairing, no place it names has anything to show. -->
 
 <style>
   header { grid-row: 1; grid-column: 1; display: flex; align-items: center; gap: 10px; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { Check, ChevronRight, Star, RefreshCw } from '@lucide/svelte';
+  import { Check, ChevronRight, Star, RefreshCw, Zap } from '@lucide/svelte';
   import { orderedModels } from '../lib/model-order';
   import { resolveModelSelection, type Account, type ModelInfo } from '@boite/contracts';
   import AccountSeats from './AccountSeats.svelte';
@@ -18,6 +18,7 @@
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
   import type { ResolvedFavorite } from '../lib/model-favorites.svelte';
   import { desktopSettings } from '../lib/settings-tabs';
+  import { levelName } from '../lib/format';
 
   /**
    * The model picker's popover, its own chunk: only a click on the chip
@@ -94,7 +95,9 @@
       const native = agentListed(provider.protocol);
       const select = (rows: ModelInfo[], id: string | null) => {
         const resolved = resolveModelSelection(rows, id, effort);
-        return { ...instance, model: resolved?.model.id ?? id, ...(resolved?.effort ? { effort: resolved.effort } : {}) };
+        // A level the landing model does not offer (another login's) leaves it on its default.
+        const level = resolved?.effort && (resolved.effort !== effort || resolved.model.effort?.levels.some(entry => entry.id === effort)) ? resolved.effort : null;
+        return { ...instance, model: resolved?.model.id ?? id, ...(level ? { effort: level } : {}) };
       };
       // A row from a list the core already gave lands now: a refresh still
       // reading behind it changes nothing, and the core keeps that list meanwhile.
@@ -164,8 +167,13 @@
   let refreshingFavorites = $state(false);
   /** The refresh reads the view on screen: the favorites', or the shown provider's column. */
   let refreshing = $derived(favoritesOpen ? refreshingFavorites : probing);
+  /** The view whose refresh was pressed: its icon turns round once at least, as a read can end before a frame shows. */
+  let pressed = $state<string | null>(null);
+  let view = $derived(favoritesOpen ? 'favorites' : `${shown?.id}::${shownAccountId}`);
+  let turning = $derived(pressed === view);
 
   async function refreshModels() {
+    pressed = view;
     if (favoritesOpen) {
       refreshingFavorites = true;
       try {
@@ -221,7 +229,7 @@
     if (!rail || !tile) return;
     const railBox = rail.getBoundingClientRect();
     const tileBox = tile.getBoundingClientRect();
-    if (!window.matchMedia('(max-width: 720px)').matches) {
+    if (!window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
       if (tileBox.bottom > railBox.bottom) rail.scrollTop += tileBox.bottom - railBox.bottom;
       else if (tileBox.top < railBox.top) rail.scrollTop -= railBox.top - tileBox.top;
       return;
@@ -267,10 +275,36 @@
     return shown !== null && choice?.providerId === shown.id && choice.accountId === shownAccountId && store.modelOf(choice)?.id === model.id;
   }
 
-  // Desktop can type immediately. Phones keep their keyboard closed until tapped.
+  // Desktop can type immediately. Phones keep their keyboard closed until tapped. A view without
+  // the field (the favorites, a list still being read) gives the frame the keys: opened from the
+  // message box, they went on into the draft behind the picker.
   $effect(() => {
-    if (!popover.open || !searchable) return;
-    focusInitial(searchBox, menu);
+    if (!popover.open) return;
+    focusInitial(searchable && searchBox ? searchBox : menu, menu);
+  });
+
+  /**
+   * A pick disables the rows and levels until it applies, and a disabled
+   * button drops the focus to the page, where Escape no longer reaches the
+   * picker. The frame holds the focus meanwhile and hands it back after.
+   */
+  let parked: HTMLElement | null = null;
+  $effect.pre(() => {
+    if (!disabled && !pickPending) return;
+    untrack(() => {
+      const active = document.activeElement;
+      if (!popover.open || !menu || !(active instanceof HTMLButtonElement) || !menu.contains(active)) return;
+      parked = active;
+      menu.focus({ preventScroll: true });
+    });
+  });
+  $effect(() => {
+    if (disabled || pickPending) return;
+    untrack(() => {
+      const back = parked;
+      parked = null;
+      if (back?.isConnected && document.activeElement === menu) back.focus({ preventScroll: true });
+    });
   });
 
   /** Each opening starts on the favorites when there are some, else on the choice's provider. */
@@ -293,10 +327,12 @@
     modelQuery = '';
   }
 
+  /** Another login of the same agent keeps the level picked, where its model offers it. */
   function pickSeat(seat: Account) {
     if (!shown) return;
     modelQuery = '';
-    return applyPick({ providerId: shown.id, accountId: seat.id }, undefined, false);
+    const level = choice?.providerId === shown.id ? choice.effort ?? undefined : undefined;
+    return applyPick({ providerId: shown.id, accountId: seat.id }, undefined, false, level);
   }
 
   /** A signed-out account signs in again where the composer's reconnect chip sends it. */
@@ -320,7 +356,7 @@
    * Installing and signing in happen on the Providers page, so the picker sends
    * the owner there; a phone has no such page, so it offers no way to it.
    */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let providersReachable = $derived(store.owner && desktopSettings(phoneWidth.current));
   function openInstall() {
     popover.hide();
@@ -332,6 +368,20 @@
     if (!entry || !entry.available || !store.providerOn(providerId)) return null;
     const seat = store.usableAccountOf(providerId) ?? store.accountsOf(providerId)[0];
     return seat ? { providerId, accountId: seat.id } : null;
+  }
+
+  /**
+   * The current model's levels sit under its row, so the model and its effort
+   * are set in one place: a level is picked there without closing the picker.
+   * Another model's row only marks that it has levels, naming them on hover.
+   */
+  function activeLevel(model: ModelInfo): string | null {
+    const id = choice?.effort ?? model.effort?.default ?? null;
+    return model.effort?.levels.some(level => level.id === id) ? id : null;
+  }
+
+  function pickLevel(level: string) {
+    if (!disabled && !pickPending) onpick({ effort: level });
   }
 
   /** It hangs off its own chip, its start edge on the chip's. In the composer it opens up over the chip, as the
@@ -372,13 +422,13 @@
   {onkeydown}
 >
   {#snippet refresh()}
-    <button class="refresh" type="button" data-testid="picker-refresh" aria-label={strings.composer.refreshModels} title={strings.composer.refreshModels} disabled={disabled || refreshing || pickPending || (!favoritesOpen && needsInstall)} onclick={() => void refreshModels()}><RefreshCw size={14} class={refreshing || pickPending ? 'spin' : ''} /></button>
+    <button class="refresh" type="button" data-testid="picker-refresh" aria-label={strings.composer.refreshModels} title={strings.composer.refreshModels} disabled={disabled || refreshing || pickPending || (!favoritesOpen && needsInstall)} onclick={() => void refreshModels()} onanimationiteration={() => { if (!refreshing) pressed = null; }}><RefreshCw size={14} class={refreshing || pickPending || turning ? 'spin' : ''} /></button>
   {/snippet}
   {#if single}
     {@render refresh()}
   {:else}
     <div class="rail-cell">
-      <ProviderTiles {store} {choice} {locked} current={shown?.id ?? null} {favoritesOpen} onfavorites={() => { favoritesOpen = true; modelQuery = ''; }} onpick={pickTile} onmore={providersReachable ? openInstall : undefined} foot={refresh} />
+      <ProviderTiles {store} {choice} {locked} current={shown?.id ?? null} {favoritesOpen} onfavorites={favorites.length > 0 || favoritesOpen ? () => { favoritesOpen = true; modelQuery = ''; } : undefined} onpick={pickTile} onmore={providersReachable ? openInstall : undefined} foot={refresh} />
     </div>
   {/if}
 
@@ -402,13 +452,28 @@
         {#if model.badge === 'new'}
           <span class="badge ui-label-box"><span class="ui-label">{strings.composer.newBadge}</span></span>
         {/if}
+        {#if model.effort?.levels.length && !isCurrentModel(model)}
+          <span class="levels-mark" data-testid="model-levels-mark" title={fill(strings.composer.modelLevels, { levels: model.effort.levels.map(levelName).join(', ') })}><Zap size={12} /></span>
+        {/if}
       </button>
       {#if store.owner}
-        <button type="button" class="favorite-button" data-testid="model-favorite" data-favorite-model={model.id} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
+        <button type="button" class="favorite-button" data-testid="model-favorite" data-favorite-model={model.id} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} title={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
       {:else if favorite(model)}
         <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
       {/if}
       </div>
+      {#if isCurrentModel(model)}
+        {#if model.effort?.levels.length}
+          <div class="levels" role="group" aria-label={strings.composer.effortTitle} data-testid="model-levels">
+            <span class="levels-label"><Zap size={12} /><span class="ui-label">{strings.composer.effortTitle}</span></span>
+            {#each model.effort.levels as level (level.id)}
+              <button type="button" class="ghost small level" class:active={activeLevel(model) === level.id} aria-pressed={activeLevel(model) === level.id} data-level={level.id} title={level.description} disabled={disabled || pickPending} onclick={() => pickLevel(level.id)}><span class="ui-label">{levelName(level)}</span></button>
+            {/each}
+          </div>
+        {:else}
+          <p class="levels none subtle" data-testid="model-levels-none">{strings.composer.modelNoLevels}</p>
+        {/if}
+      {/if}
     {/snippet}
 
     {#if favoritesOpen}
@@ -420,7 +485,7 @@
             <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if favorites.some(other => other.providerId === entry.providerId && other.model.id === entry.model.id && other.accountId !== entry.accountId)}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
           </button>
           {#if store.owner}
-            <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
+            <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} title={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
           {:else}
             <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
           {/if}
@@ -531,7 +596,7 @@
                 <span class="name ui-label">{model.name}</span>
               </button>
               {#if store.owner}
-                <button type="button" class="favorite-button" tabindex={legacyOpen ? 0 : -1} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
+                <button type="button" class="favorite-button" tabindex={legacyOpen ? 0 : -1} aria-label={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} title={favorite(model) ? strings.composer.unfavorite : strings.composer.favorite} aria-pressed={favorite(model)} onclick={() => { if (shown && shownAccountId) store.toggleFavorite(shown.id, shownAccountId, model); }}><Star size={14} fill={favorite(model) ? 'currentColor' : 'none'} /></button>
               {:else if favorite(model)}
                 <span class="favorite-button favorite-mark" aria-hidden="true"><Star size={14} fill="currentColor" /></span>
               {/if}
@@ -557,6 +622,13 @@
   .favorite-button[aria-pressed='true'] { color: var(--color-foreground); }
   /** A paired device reads the owner's stars without changing them. */
   .favorite-mark { display: inline-flex; align-items: center; justify-content: center; color: var(--color-foreground); }
+  /* The current model's effort levels, under its row: one line of small chips, wrapping on a narrow column. */
+  .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 8px 6px 30px; margin: 0; }
+  .levels-label { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  /* The level in use reads in the ink on the accent's tint: the accent itself on its own tint was the faintest word of the row. */
+  .levels .level.active { background: var(--color-accent-soft); color: var(--color-foreground); }
+  .levels.none { font-size: var(--text-xs); }
+  .levels-mark { display: inline-flex; margin-left: auto; padding-left: 8px; color: var(--color-muted-foreground); }
   .account-label { margin-left: 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .row.favorite-row { min-height: 42px; }
   .popover.legacy-menu { width: min(320px, calc(100vw - 24px)); height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); z-index: 41; }
@@ -587,6 +659,8 @@
     animation-name: pop-out;
     pointer-events: none;
   }
+  /* The frame holds the keys for a view without a field, or while a pick applies: its rows show the ring. */
+  .popover:focus { outline: none; }
 
   .column {
     display: flex;
@@ -627,6 +701,8 @@
   .single .main-models .head { padding-right: 44px; }
   .single .refresh { position: absolute; top: 4px; right: 4px; margin: 0; width: var(--control); height: var(--control); padding: 0; border: none; background: transparent; }
   .refresh { position: relative; z-index: 3; display: grid; place-items: center; width: var(--control-lg); height: var(--control-lg); margin-top: 2px; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-muted-foreground); }
+  .refresh :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
+  @media (prefers-reduced-motion: reduce) { .refresh :global(.spin) { animation: none; } }
   @media (hover: hover) { .refresh:hover:not(:disabled) { background: linear-gradient(var(--color-hover) 0 0), var(--color-surface); color: var(--color-foreground); } }
   .head {
     display: flex;
@@ -761,7 +837,7 @@
   @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
   :global(html[data-motion='reduced']) .skeleton { animation: none; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .popover {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);
@@ -778,15 +854,9 @@
       border-bottom: 1px solid var(--color-border);
     }
 
-    /* The rail is the finger's first stop on a phone, so its tiles (ProviderTiles)
-       and the refresh button take a full touch target like every other control. */
     .main-models { grid-area: 2 / 1; border-left: none; }
-    .row { min-height: 48px; padding: 8px 10px; font-size: var(--text-reading); }
-    .favorite-button { width: var(--touch-target); height: var(--touch-target); }
     /* The refresh ends the logo strip on its ground, no box of its own. */
     .refresh {
-      width: var(--touch-target);
-      height: var(--touch-target);
       margin: 0;
       border: none;
       border-radius: var(--radius-md);
@@ -795,8 +865,17 @@
     .popover.single { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: auto; max-height: min(520px, 68dvh); }
     .single .main-models { grid-area: 1 / 1; }
     .single .main-models .head { padding-right: calc(var(--touch-target) + 8px); }
-    /* Show all and Legacy models are rows a finger takes like any other. */
-    .fold { min-height: 48px; }
     .single .refresh { top: 0; right: 0; }
+  }
+
+  /* A finger's sizes on a phone held either way: turned sideways it keeps the desktop popover, never its hit
+     sizes. The rows, the star, the levels and the refresh take a full touch target like every other control;
+     Show all and Legacy models are rows a finger takes like any other. */
+  @media (max-width: 720px), (pointer: coarse) {
+    .row { min-height: 48px; padding: 8px 10px; font-size: var(--text-reading); }
+    .favorite-button { width: var(--touch-target); height: var(--touch-target); }
+    .levels .level { height: var(--touch-target); padding: 0 14px; }
+    .refresh { width: var(--touch-target); height: var(--touch-target); }
+    .fold { min-height: 48px; }
   }
 </style>

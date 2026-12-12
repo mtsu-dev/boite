@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ setZoom: () => Promise.resolve() }) }));
 import { strings } from '../lib/strings';
@@ -8,7 +8,7 @@ import { FONT_KEY, MONO_KEY } from '../lib/fonts';
 import type { Store } from '../lib/store.svelte';
 import { chatPrefs, readChatPrefs } from '../lib/chat-prefs.svelte';
 import { phoneWidth } from '../test/phone-width';
-import { setLocaleSetting } from '../lib/i18n.svelte';
+import { activeLocale, CLOCK_STORAGE_KEY, clockSetting, onLocaleSwitch, setClockSetting, setLocaleSetting } from '../lib/i18n.svelte';
 import { presetPalette, setPalette } from '../lib/theme-colors';
 import { appCss } from '../test/app-css';
 import { BACKDROP_STORAGE_KEY, backdrop } from '../lib/backdrop/choice.svelte';
@@ -26,8 +26,10 @@ afterEach(() => {
   Object.assign(chatPrefs, readChatPrefs());
 });
 
+/** Whether a choice is the one in use: a segment is a radio, a scene tile a pressed button. */
 function pressed(testid: string): string | null {
-  return document.querySelector(`[data-testid=${testid}]`)?.getAttribute('aria-pressed') ?? null;
+  const choice = document.querySelector(`[data-testid=${testid}]`);
+  return choice?.getAttribute('aria-checked') ?? choice?.getAttribute('aria-pressed') ?? null;
 }
 
 test('Appearance keeps visual choices only: the behaviour switches live under General', () => {
@@ -100,6 +102,26 @@ for (const phone of [false, true]) {
     } finally { restore(); }
   });
 }
+
+test('the second click of a double click on "All themes" lands on the palette revealed under it and picks nothing', () => {
+  for (const match of appCss().matchAll(/(--palette-[\w-]+):\s*(#[0-9a-f]{6});/gi)) {
+    document.documentElement.style.setProperty(match[1]!, match[2]!.replace(/^#(.)\1(.)\2(.)\3$/i, '#$1$2$3'));
+  }
+  onTestFinished(() => document.documentElement.removeAttribute('style'));
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const click = (testid: string, detail: number) => document.querySelector(`[data-testid=${testid}]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  click('palette-all', 1);
+  flushSync();
+  click('palette-nord', 2);
+  flushSync();
+  expect(pressed('palette-default')).toBe('true');
+  expect(pressed('palette-nord')).toBe('false');
+  // A click of its own still picks it.
+  click('palette-nord', 1);
+  flushSync();
+  expect(pressed('palette-nord')).toBe('true');
+});
 
 test('with the palette in use past the first row, "All themes" focuses the first palette it revealed', async () => {
   // The real palette tokens, which jsdom cannot load from app.css, so each preset is its own colors.
@@ -191,12 +213,12 @@ test('a phone shows each short choice in place as a desktop does: every option o
     running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store, phone: true } });
     flushSync();
     // A value row hid three or four options behind a sheet; the segments show them all, the one in use lit.
-    for (const [group, options] of [['locale-current', ['locale-system', 'locale-en', 'locale-fr']], ['theme-current', ['theme-system', 'theme-light', 'theme-dark']]] as const) {
+    for (const [group, options] of [['locale-current', ['locale-system', 'locale-en', 'locale-fr']], ['clock-current', ['clock-system', 'clock-12', 'clock-24']], ['theme-current', ['theme-system', 'theme-light', 'theme-dark']]] as const) {
       const box = document.querySelector(`[data-testid=${group}]`)!;
       expect(box.classList.contains('segmented'), group).toBe(true);
       expect(box.closest('.value'), group).toBeNull();
       for (const option of options) expect(box.querySelector(`[data-testid=${option}]`), option).not.toBeNull();
-      expect(box.querySelectorAll('[aria-pressed=true]'), group).toHaveLength(1);
+      expect(box.querySelectorAll('[aria-checked=true]'), group).toHaveLength(1);
     }
     document.querySelector<HTMLButtonElement>('[data-testid=theme-light]')!.click();
     flushSync();
@@ -233,6 +255,33 @@ test('the language segment lights the language set elsewhere (another window, a 
   expect(pressed('locale-system')).toBe('true');
 });
 
+test('quick presses through the languages light each at once and redraw the screen once, in the last one', async () => {
+  await setLocaleSetting('fr');
+  await setLocaleSetting('en');
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  let swaps = 0;
+  const stop = onLocaleSwitch(() => { swaps += 1; });
+  try {
+    for (let round = 0; round < 6; round += 1) {
+      for (const id of ['locale-en', 'locale-fr'] as const) {
+        document.querySelector<HTMLButtonElement>(`[data-testid=${id}]`)!.click();
+        flushSync();
+        expect(pressed(id)).toBe('true');
+      }
+    }
+    await vi.waitFor(() => expect(activeLocale()).toBe('fr'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    flushSync();
+    expect(swaps).toBe(1);
+    expect(activeLocale()).toBe('fr');
+    expect(pressed('locale-fr')).toBe('true');
+  } finally {
+    stop();
+    await setLocaleSetting('system');
+  }
+});
+
 test('round 20: each face shows a sample line in itself, and the chat width a paragraph at the width pointed at before it is picked', () => {
   running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
   flushSync();
@@ -254,7 +303,7 @@ test('round 20: each face shows a sample line in itself, and the chat width a pa
   wide.dispatchEvent(new PointerEvent('pointerenter'));
   flushSync();
   expect(width(), 'pointed at, not picked').toBe('wide');
-  expect(wide.getAttribute('aria-pressed')).toBe('false');
+  expect(wide.getAttribute('aria-checked')).toBe('false');
   wide.dispatchEvent(new PointerEvent('pointerleave'));
   flushSync();
   expect(width()).toBe('comfortable');
@@ -305,4 +354,58 @@ test('the zoom hint names the wheel chord once one is bound, and keeps its own w
   } finally {
     delete shell.__TAURI_INTERNALS__;
   }
+});
+
+test('the time format picks 12 or 24 hours for every time shown, and System gives the choice back to the machine', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const box = document.querySelector('[data-testid=clock-current]')!;
+  expect(box.getAttribute('aria-label')).toBe(strings.settings.clock);
+  expect([...box.querySelectorAll('button')].map((button) => button.textContent?.trim())).toEqual([
+    strings.settings.clockNames.system, strings.settings.clockNames['12'], strings.settings.clockNames['24'],
+  ]);
+  expect(pressed('clock-system')).toBe('true');
+  try {
+    document.querySelector<HTMLButtonElement>('[data-testid=clock-24]')!.click();
+    flushSync();
+    expect(clockSetting()).toBe('24');
+    expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBe('24');
+    expect(pressed('clock-24')).toBe('true');
+    expect(pressed('clock-system')).toBe('false');
+    document.querySelector<HTMLButtonElement>('[data-testid=clock-system]')!.click();
+    flushSync();
+    expect(clockSetting()).toBe('system');
+    expect(localStorage.getItem(CLOCK_STORAGE_KEY)).toBeNull();
+  } finally { setClockSetting('system'); }
+});
+
+test('a segmented choice is one Tab stop, the arrows pick the next value and keep the focus on it', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const box = document.querySelector<HTMLElement>('[data-testid=clock-current]')!;
+  expect(box.getAttribute('role')).toBe('radiogroup');
+  const radios = [...box.querySelectorAll<HTMLButtonElement>('button')];
+  expect(radios.map((radio) => [radio.getAttribute('role'), radio.tabIndex])).toEqual([['radio', 0], ['radio', -1], ['radio', -1]]);
+  try {
+    radios[0]!.focus();
+    radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(clockSetting()).toBe('12');
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1]);
+    // From the first one Left goes round to the last.
+    radios[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    radios[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(clockSetting()).toBe('24');
+    expect(document.activeElement).toBe(radios[2]);
+  } finally { setClockSetting('system'); }
+});
+
+test('each place of the buttons is a target a link can land on', () => {
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const row = document.getElementById('settings-buttons-panel')!;
+  expect(row.dataset['testid']).toBe('control-group-panel');
+  expect(row.querySelector('[data-testid="control-panel.trace"]')).not.toBeNull();
 });

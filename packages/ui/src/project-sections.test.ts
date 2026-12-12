@@ -161,7 +161,7 @@ test('a project where nothing runs and nothing waits sits under Inactive; one wi
 
   // No threads starts closed; open, it lists both projects, each with its history's count.
   const shelf = document.querySelector<HTMLButtonElement>('[data-testid=project-shelf-toggle]')!;
-  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No threads']);
+  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No conversations']);
   shelf.click();
   const row = (id: string) => document.querySelector(`[data-testid=project-shelf] [data-testid=idle-project][data-project-id="${id}"]`);
   await waitFor(() => row(archivedOnly.id) !== null && row(finished.id) !== null);
@@ -173,13 +173,14 @@ test('a project where nothing runs and nothing waits sits under Inactive; one wi
   await waitFor(() => row(archivedOnly.id) === null && card('[data-testid=sidebar]', archivedOnly.id) !== null);
 });
 
-test('an unsent new draft keeps its project among the open ones; without a grouping, its projects stay open cards', () => {
-  const entry = (id: string, threads: Partial<ThreadSummary>[], counts: Partial<Project> = {}, drafts: { projectId: string; text: string }[] = [], open = false): ProjectEntry => ({
+test('an unsent new draft or the conversation on screen keeps its project among the open ones; without a grouping, its projects stay open cards', () => {
+  const entry = (id: string, threads: Partial<ThreadSummary>[], counts: Partial<Project> = {}, drafts: { projectId: string; text: string }[] = [], open = false, reading = false): ProjectEntry => ({
     machine: {
       id: 'local', label: 'local',
       store: {
         threadsOf: () => threads.map((t, i) => ({ id: `${id}-${i}`, status: 'idle', pinned: false, ...t })),
-        subagents: () => null, composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts
+        subagents: () => null, composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts,
+        openThread: reading ? { id: `${id}-0`, projectId: id } : null
       }
     } as never,
     project: { id, name: id, path: `/${id}`, createdAt: 0, ...counts }
@@ -192,11 +193,17 @@ test('an unsent new draft keeps its project among the open ones; without a group
     entry('opened', [{ status: 'running' }], {}, [], true),
     // A reply to read waits on the user; a read one at rest does not.
     entry('news', [{ unread: true }]), entry('resting', [{}]),
+    // The conversation on screen, its turn just over: its card stays where the reader is, not under Inactive.
+    entry('reading', [{}], {}, [], false, true),
     // Without a thread, archived or done history or none, a project has no card.
     entry('archived', [], { archivedThreads: 2 }), entry('quiet', [], { archivedThreads: 1, doneThreads: 1 })
   ];
   const ids = (sections: Record<string, ProjectEntry[]>) => Object.fromEntries(Object.entries(sections).map(([key, list]) => [key, list.map((e) => e.project.id)]));
-  expect(ids(projectSections(entries, true, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
-  expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'archived', 'quiet'], paused: [], idle: [] });
-  expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  expect(ids(projectSections(entries, true, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'reading'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'reading', 'archived', 'quiet'], paused: [], idle: [] });
+  expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news', 'reading'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  // With no project at work or waiting, as after a first conversation, the list keeps its cards on top instead of
+  // folding every one under Inactive.
+  const resting = [entry('first', [{}]), entry('second', [{}]), entry('quiet', [], { archivedThreads: 1 })];
+  expect(ids(projectSections(resting, true, true))).toEqual({ working: [], open: ['first', 'second'], paused: [], idle: ['quiet'] });
 });

@@ -13,6 +13,8 @@
   let { store }: { store: Store } = $props();
   const uid = $props.id();
   let checking = $state(false);
+  /** A check the owner asked for: each row then says where it stands. */
+  let checked = $state(false);
   const connected = $derived(store.owner && store.connection === 'ready');
   const busy = $derived(checking || store.harnessUpdates.some(update => update.state === 'checking'));
   /** The admin policy's `updates.agents`: `off` checks and updates nothing, any value holds the automatic update. */
@@ -27,9 +29,9 @@
       || install?.state === 'verifying' || install?.state === 'downloading' || install?.state === 'extracting' || install?.state === 'failed';
   }));
 
-  async function check() {
+  async function check(asked = false) {
     checking = true;
-    try { await store.loadHarnessUpdates(true); }
+    try { await store.loadHarnessUpdates(true); if (asked) checked = true; }
     finally { checking = false; }
   }
 
@@ -44,7 +46,7 @@
 <section class="card agent-updates" id="settings-agent-updates" data-testid="harness-updates-card">
   <header>
     <h2 class="ui-label-box"><span class="ui-label">{strings.harnessUpdates.heading}</span><InfoTip topic={strings.harnessUpdates.heading} text={strings.harnessUpdates.intro} />{#if updatesOff}<PolicyLock {store} keys={['updates.agents']} />{/if}</h2>
-    <button type="button" class="ghost small" data-testid="harness-updates-check" disabled={!connected || busy || updatesOff} onclick={() => void check()}>
+    <button type="button" class="ghost small" data-testid="harness-updates-check" disabled={!connected || busy || updatesOff} onclick={() => void check(true)}>
       <RefreshCw size={13} /><span class="ui-label">{busy ? strings.harnessUpdates.checking : strings.providerSettings.checkUpdates}</span>
     </button>
   </header>
@@ -56,7 +58,7 @@
       <div class="agent" data-testid="machine-agent-update" data-provider-id={provider.id}>
         <div class="agent-row">
           <span class="name"><ProviderLogo providerId={provider.id} size={16} /><span class="ui-label">{provider.name}</span></span>
-          <ProviderVersion {store} {provider} controls main {installing} disabled={!connected || busy || updatesOff}
+          <ProviderVersion {store} {provider} controls main {installing} {checked} disabled={!connected || busy || updatesOff}
             oninstall={() => void store.installProvider(provider.id)} />
           {#if installing}
             <span class="progress ui-label" role="status">{strings.providerSettings.updating}</span>
@@ -82,7 +84,7 @@
     {/each}
   </div>
   <label class="auto" for="{uid}-auto-update">
-    <span class="words"><span class="ui-label-box"><span class="ui-label">{strings.providerSettings.autoUpdate}</span><InfoTip topic={strings.providerSettings.autoUpdate} text={strings.harnessUpdates.autoHint} /><PolicyLock {store} keys={['updates.agents']} /></span><span class="effect" id="{uid}-auto-update-effect">{strings.settings.effects.harnessAutoUpdate}</span></span>
+    <span class="words"><span class="ui-label-box"><span class="ui-label">{strings.harnessUpdates.auto}</span><InfoTip topic={strings.harnessUpdates.auto} text={strings.harnessUpdates.autoHint} /><PolicyLock {store} keys={['updates.agents']} /></span><span class="effect" id="{uid}-auto-update-effect">{strings.settings.effects.harnessAutoUpdate}</span></span>
     <input id="{uid}-auto-update" aria-describedby="{uid}-auto-update-effect" type="checkbox" role="switch" data-testid="setting-auto-update-harnesses"
       checked={store.settings?.autoUpdateHarnesses ?? false} disabled={!connected || !store.settings || agentsPolicy !== null}
       onchange={(event) => void toggleAuto(event.currentTarget)} />
@@ -110,7 +112,7 @@
   .auto > .words { display: grid; gap: 2px; min-width: 0; }
   .auto .ui-label-box { display: inline-flex; align-items: center; }
   .effect { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.4; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     header button { min-height: var(--touch-target); }
     /* The version stays at the end of its agent's line, in one column with the others: the
        version's actions (Update, Skip, Run its updater) join the row and start a line of their own. */

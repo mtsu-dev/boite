@@ -15,10 +15,14 @@ first.
    changed file of the parser, fixes what the reviews confirm, then writes a
    report".
 2. The agent writes the plan and starts it. Boite checks the whole plan before
-   anything starts, and refuses a bad one with the field named.
+   anything starts, and refuses a bad one with the field named: a field a
+   step does not know, such as a misspelled one, or more steps than the run's
+   execution limit allows.
 3. The run opens in the Subagents tab of the [right panel](panel.md), and the
    chat shows a Workflow card where it started, with its status, steps done out
-   of the total and the elapsed time.
+   of the total, when it started and the elapsed time. Each run's row in the Subagents tab also
+   says when it started, so runs of the same plan stay apart; hovering it shows
+   the full date and the run ID.
 4. When the run ends, its results come back to the conversation as one
    message.
 
@@ -64,20 +68,33 @@ it read the first results.
 - A phase with more steps than fit turns the run into a plain list of phases.
 - The header totals the reported tokens. It marks a total as partial when some
   started executions still have no measurement, or unknown when none reported.
+- The header's time counts only while steps work: a pause, a restart or the
+  wait before a retry is left out. A step's card and its executions count
+  the same way, earlier attempts and rounds included. The header also shows when the run started
+  and its run ID, which tells runs of one plan apart on a phone too.
+- A step that waits, or that never started because the run stopped or another
+  step failed, says so on its card.
 
-Click a step run by one agent to open its conversation. A step with several
-executions opens its detail: dependencies, condition, loop, each execution and
-its output, with Open conversation. Back to the graph returns to the run.
+Click a step to open its detail: dependencies, condition, loop, each
+execution with the task it was given and its output (its answer when the step
+asked for no data shape), and Open conversation to go to its conversation. In a loop past its
+first round, the detail also lists the previous round's execution and its
+output. Back to the graph returns to the run.
 
 ## Pause, stop and retry
 
 - Pause starts nothing new; steps already running finish. Resume picks up.
-- Stop asks first, then stops the running steps. The rest never starts and
-  finished steps keep their results.
+- Pause, Resume and Stop are named in words in the run's header. Stop asks
+  first, then stops the running steps. The rest never starts and finished
+  steps keep their results. The question closes by itself if the run ends
+  first. Stop workflows on the line above the message box asks the same way.
+- Stop subagents in the Subagents tab pauses the team, which holds the runs; a
+  paused run counts as paused in the tab's header, not at work.
 - A failed step blocks steps that depend on it. Independent steps and other
   items keep running. Retry starts a fresh conversation for a failed or
   stopped step with the previous error and keeps the earlier conversation's
-  history.
+  history. The red banner of a failed or stopped run says why in your language
+  and carries a Retry button.
 - Stopping or archiving the conversation stops its runs too.
 - An update or a restart from the app hands the run over: the next start of
   Boite runs the cut steps again. After a crash, or when Boite stayed stopped
@@ -92,13 +109,16 @@ its output, with Open conversation. Back to the graph returns to the run.
 A plan can be kept as a template under a name and started again later.
 Templates are saved, listed and started by the agent from the command line,
 not from the panel: ask the agent to save the plan, or to start a template by
-name. An agent never replaces a template already saved under that name.
+name. An agent never replaces a template already saved under that name. A
+save of yours under a used name replaces that template and says so.
 
 ## Limits
 
 | Limit | Default | Maximum |
 | --- | --- | --- |
 | Steps in a plan | | 32 |
+| A plan's name | | 80 characters |
+| A step's ID: a letter, then letters, digits, `_` or `-` | | 32 characters |
 | Executions in a run, items and loop rounds included | 24 | 64 |
 | Rounds of a loop, the first included | 3 | 10 |
 | Executions running at once | 3 | 8 |

@@ -10,7 +10,7 @@ import MemoryRow from './MemoryRow.svelte';
 import MessageList from './MessageList.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
-/** The reason and stopped processes sit behind the row's "i". */
+/** Several stopped processes sit behind the row's "i". */
 function tipText(row: Element): string {
   row.querySelector<HTMLButtonElement>('[data-testid=memory-row-info]')!.click();
   flushSync();
@@ -24,11 +24,11 @@ test.each([['en', 'thread-quota'], ['en', 'budget'], ['en', 'machine'], ['fr', '
   mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason, limitBytes: 9728 * 1048576, state: 'critical', exe: 'C:\\bin\\cargo.exe', bytes: 2147483648, at: 1 } } });
   flushSync();
   const row = document.querySelector('[data-testid=memory-row]')!;
-  // What happened in plain words first, the process and its size second.
+  // What happened in plain words first, then the process, its size and the limit it crossed, on the card itself.
   expect(row.querySelector('.title')?.textContent).toBe(strings.resources.killTitle);
-  expect(row.querySelector('.detail')?.textContent).toBe(locale === 'fr' ? 'cargo.exe, 2,0 Go' : 'cargo.exe, 2.0 GB');
+  expect(row.querySelector('.detail')?.textContent).toBe(`${locale === 'fr' ? 'cargo.exe, 2,0 Go' : 'cargo.exe, 2.0 GB'}. ${strings.resources.killReason[reason](locale === 'fr' ? '9,5 Go' : '9.5 GB')}`);
   expect(row.textContent).not.toContain('C:\\bin');
-  expect(tipText(row)).toBe(strings.resources.killReason[reason](locale === 'fr' ? '9,5 Go' : '9.5 GB'));
+  expect(row.querySelector('[data-testid=memory-row-info]')).toBeNull();
 });
 
 test('unknown process and size are omitted', () => {
@@ -96,6 +96,7 @@ test('live stops share one corner card, open the memory settings and stay dismis
     expect(document.querySelectorAll('[data-testid=memory-corner] [data-testid=memory-row]')).toHaveLength(1);
     expect(row()!.textContent).toContain(strings.resources.killCount(3));
     expect(row()!.textContent).not.toContain('rustc.exe');
+    expect(row()!.querySelector('.detail')?.textContent).toBe(strings.resources.killReason.machine('3.0 GB'));
     expect(tipText(row()!)).toContain('cargo.exe (100 MB), rustc.exe (100 MB), node.exe (100 MB)');
     row()!.querySelector<HTMLButtonElement>('.configure')!.click();
     flushSync();
@@ -128,6 +129,38 @@ test('a stop in a thread off screen, or on another page, still reaches the corne
     flushSync();
     expect(document.querySelector('[data-testid=memory-corner]')).toBeNull();
     expect(store.memoryStop).toBeNull();
+  } finally { store.detach(); client.close(); }
+});
+
+test.each([true, false])('the same program stopped again soon after a card is put away does not bring it back (chat %s)', async chat => {
+  const client = new FakeClient({ delayMs: 0 }); const store = new Store(); store.attach(client);
+  try {
+    await store.connect(); await store.open('t-trace');
+    const threadId = chat ? store.openThread!.id : store.threads.find(thread => thread.id !== 't-trace')!.id;
+    store.openThread!.memoryEvents = [];
+    mounted = mount(MemoryCorner, { target: document.body, props: { store, chat } });
+    flushSync();
+    const at = Date.now();
+    const stop = (exe: string, after: number) => {
+      client.emitMemory({ threadId, kind: 'killed', reason: 'thread-quota', limitBytes: 256 * 1048576, bytes: 70 * 1048576, exe, state: 'critical', at: at + after });
+      flushSync();
+    };
+    const corner = () => document.querySelector('[data-testid=memory-corner]');
+    stop('chromium', 0);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!.click();
+    flushSync();
+    stop('chromium', 3000);
+    stop('chromium', 6000);
+    await new Promise(resolve => setTimeout(resolve, 20)); flushSync();
+    expect(corner()).toBeNull();
+    // Another program, or the same one a minute after its last stop, is news again.
+    stop('chromium', 66_000);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
+    document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!.click();
+    flushSync();
+    stop('cargo', 67_000);
+    await vi.waitFor(() => expect(corner()).not.toBeNull());
   } finally { store.detach(); client.close(); }
 });
 
@@ -190,4 +223,22 @@ test('neither a stop the thread had nor a live one becomes a row of the timeline
     expect(rows()).toHaveLength(0);
     expect(document.querySelectorAll('[data-testid=timeline] [data-testid=message]').length).toBeGreaterThan(0);
   } finally { store.detach(); client.close(); }
+});
+
+test('a floating memory card goes on Escape from one of its buttons', () => {
+  const ondismiss = vi.fn();
+  mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason: 'machine', limitBytes: 1048576, state: 'critical', at: 1 }, ondismiss, onconfigure: () => {} } });
+  flushSync();
+  const configure = document.querySelector<HTMLButtonElement>('[data-testid=memory-row] .configure')!;
+  configure.focus();
+  configure.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  expect(ondismiss).toHaveBeenCalledTimes(1);
+});
+
+test('the card\'s X is a close button in French too', async () => {
+  await setLocaleSetting('fr');
+  mounted = mount(MemoryRow, { target: document.body, props: { event: { threadId: 't', kind: 'killed', reason: 'machine', limitBytes: 1048576, state: 'critical', at: 1 }, ondismiss: () => {} } });
+  flushSync();
+  const close = document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!;
+  expect([close.title, close.getAttribute('aria-label')]).toEqual(['Fermer', 'Fermer']);
 });

@@ -163,7 +163,7 @@
     {/if}
   {/each}
   {#if images.length > 0}
-    <div class="images" class:unfolded bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
+    <div class="images" class:unfolded class:named={images.some(({ image }) => image.alt)} bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
       {#each images as { image, index }, at (at)}
         <!-- One box from the blur to the light copy to the original: nothing changes size. -->
         <button
@@ -176,6 +176,8 @@
           data-testid="image-open"
         >
           <ChatImage {store} threadId={message.threadId} messageId={message.id} partIndex={index} {image} tile={THUMB_HEIGHT} />
+          <!-- The file it came from, so a reader tells the pictures apart; a pasted one has no name to show. -->
+          {#if image.alt}<span class="name" data-testid="image-name">{image.alt}</span>{/if}
         </button>
       {/each}
       {#if cover}
@@ -231,7 +233,7 @@
   .agent-link:hover { text-decoration: underline; }
   .agent-project { overflow-wrap: anywhere; }
 
-  @media (max-width: 720px) { .bubble { max-width: 90%; padding: 10px 14px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .bubble { max-width: 90%; padding: 10px 14px; } }
 
   /* A prompt reads at the answer's size (Prose). */
   .user-text {
@@ -252,7 +254,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    max-height: calc(var(--thumb) + 2px);
+    /* A tile's height: the picture, its border and, when one of them has a file name, the name's line. */
+    --tile: calc(var(--thumb) + 2px + var(--name-line, 0px));
+    max-height: var(--tile);
     overflow: hidden;
     margin-top: 8px;
   }
@@ -261,8 +265,16 @@
     max-height: none;
   }
 
+  .images.named {
+    --name-line: var(--space-5);
+  }
+
   .shot {
     flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
     height: auto;
     width: auto;
     padding: 0;
@@ -278,11 +290,26 @@
     border-color: var(--color-edge);
   }
 
+  /* Under the picture, as wide as it and no wider: a long name ends in an ellipsis, whole in the tooltip. */
+  .name {
+    width: 0;
+    min-width: 100%;
+    height: var(--name-line);
+    padding: 0 6px;
+    overflow: hidden;
+    color: var(--color-muted-foreground);
+    font-size: var(--text-xs);
+    line-height: var(--name-line);
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   /* Over the row's last thumbnail, which still shows through. */
   .more {
     position: absolute;
     top: 0;
-    height: calc(var(--thumb) + 2px);
+    height: var(--tile);
     padding: 0;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);

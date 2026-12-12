@@ -367,6 +367,11 @@ test('agent tokens can only delegate inside their own owner-enabled family, neve
     expect(await thrown(worker.call('delegation.get', { threadId }))).toThrow('not thread');
     const other = (await echoThread(h, owner, 'Unrelated')).threadId;
     expect(await thrown(agent.call('delegation.send', { threadId, toThreadId: other, text: 'no', requestId: 'outside' }))).toThrow('direct child');
+    expect(await thrown(agent.call('delegation.resume', { threadId, agentId: other }))).toThrow(`agentId: ${other} is not a direct child`);
+    // A mistyped id says so instead of calling a stranger's thread not a child.
+    const typo = child.thread.id.slice(0, 6) + child.thread.id.slice(7);
+    expect(await thrown(agent.call('delegation.resume', { threadId, agentId: typo }))).toThrow(`agentId: ${typo} matches no conversation`);
+    expect(await agent.call('delegation.resume', { threadId, agentId: child.thread.id })).toMatchObject({ unpaused: false, runs: [] });
     expect(await thrown(worker.call('delegation.stop', { threadId: child.thread.id, agentId: other }))).toThrow('only itself');
     expect(await thrown(owner.call('delegation.spawn', { threadId: other, profileId: 'worker', task: 'Off', requestId: 'off' }))).toThrow('profileId: expected conversation');
     const letter = await worker.call('delegation.send', { threadId: child.thread.id, toThreadId: threadId, text: 'Need a path', requestId: 'ask' });

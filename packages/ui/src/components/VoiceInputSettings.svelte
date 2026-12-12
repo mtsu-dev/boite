@@ -4,15 +4,20 @@
   import { MicrophoneMonitor } from '../lib/microphone';
   import { microphoneError } from '../lib/speech-recorder';
   import { voice, VOICE_STORAGE_KEY } from '../lib/voice-prefs.svelte';
+  import { linuxShell } from '../lib/shell-platform';
   import { fill, strings } from '../lib/strings';
   import Menu from './Menu.svelte';
   import InfoTip from './InfoTip.svelte';
 
+  /** Opens the page where a phone joins, for the Linux app that cannot record itself. */
+  let { onpair }: { onpair?: () => void } = $props();
   const uid = $props.id();
   let devices = $state<MediaDeviceInfo[]>([]);
   let phase = $state<'idle' | 'opening' | 'listening'>('idle');
   let level = $state(0), error = $state('');
   let monitor: MicrophoneMonitor | null = null;
+  /** The Linux app's webview grants no microphone: the test and the picker stay off, with the reason in view. */
+  const blocked = linuxShell();
   let generation = 0, deviceRead = 0, disposed = false;
 
   const inputs = $derived([
@@ -85,17 +90,18 @@
   <div class="switch-row microphone-row">
     <span class="text ui-label">{strings.speech.microphone}</span>
     <div class="picker">
-      <Menu items={inputs} onpick={pick} label={strings.speech.microphone} placement="bottom" align="end" testid="voice-microphone">
+      <Menu items={inputs} onpick={pick} label={fill(strings.speech.microphoneNamed, { input: selected })} heading={strings.speech.microphone} placement="bottom" align="end" testid="voice-microphone" disabled={blocked}>
         <Mic size={15} /><span class="selected ui-label">{selected}</span><ChevronDown size={14} />
       </Menu>
     </div>
   </div>
   <div class="test-row">
-    <button type="button" data-testid="voice-microphone-test" onclick={() => phase === 'idle' ? void start() : stop()}>
+    <button type="button" data-testid="voice-microphone-test" disabled={blocked} onclick={() => phase === 'idle' ? void start() : stop()}>
       <span class="ui-label">{phase === 'idle' ? strings.speech.testMicrophone : strings.speech.stopMicrophoneTest}</span>
     </button>
     <meter min="0" max="1" value={level} aria-label={strings.speech.inputLevel} data-testid="voice-microphone-level"></meter>
   </div>
+  {#if blocked}<p class="hint" data-testid="voice-linux-app">{strings.speech.linuxApp}{#if onpair}{' '}<button type="button" class="text" data-testid="voice-pair-phone" onclick={onpair}>{strings.speech.pairPhone}</button>{/if}</p>{/if}
   {/if}
   {#if phase !== 'idle'}<p class="hint" role="status">{phase === 'opening' ? strings.speech.opening : strings.speech.microphoneTestHint}</p>{/if}
   {#if error}<p class="error" role="alert" data-testid="voice-microphone-error">{error}</p>{/if}

@@ -7,19 +7,26 @@ export const strings = {
     hide: 'Hide the board',
     columns: { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' },
     /** The "i" after In progress. */
-    doingHint: 'A card put here starts a /goal2 conversation with the card as its objective. Its bar is that goal\'s checklist.',
+    doingHint: 'A card put here starts a new conversation where the agent works on it until it is done, and a reviewer checks the work. The bar on the card shows what is checked off.',
     add: 'Add a card',
     addPlaceholder: 'What needs doing',
+    /** Under Add a card past the machine's limit: the text stays in the field. */
+    tooLong: 'A card holds at most {max} characters; this one has {count}.',
     actions: 'Card actions',
     moveTo: 'Move to {column}',
     openThread: 'Open its conversation',
     remove: 'Remove the card',
+    /** The toast after a removal, with its Undo. */
+    removed: 'Removed "{text}"',
     reviewing: 'Under review',
     awaiting: 'Awaiting you',
     starting: 'Starting',
     /** A card in progress whose conversation has no goal: a start cut short, or the goal removed there. */
     stalled: 'Goal not running',
     resume: 'Start its goal',
+    /** A card in progress whose goal was paused, or marked complete by hand: it waits for you to move it. */
+    goalPaused: 'Goal paused',
+    goalComplete: 'Goal complete',
     /** The dots under a phone's board, one per column. */
     pages: 'Columns',
     page: '{column}, {count}'

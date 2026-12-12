@@ -4,12 +4,15 @@ import type { ThreadSummary } from '@boite/contracts';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
+import { snoozeThread } from '../lib/snooze';
 import { workspace } from '../lib/workspace.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
+import { takePaletteKeys } from '../lib/palette-typeahead';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -163,18 +166,25 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(list()).toBe('Activity');
   // Activity answers what is asked: it creates nothing, the thread list's "+" is one tab away.
   expect(id('mobile-new')).toBeNull();
-  // The Whip waits in Activity's header: the thread list's row is full with its views, three squares, "New" and the gear.
+  // The Whip stays off the phone's headers, loaded and on: a bare icon there read as a list action.
   whipEntry.need(error => { throw error; });
   await vi.waitFor(() => expect(whipEntry.feature).toBeDefined());
   await settle();
-  expect(id('whip-button-mobile')).not.toBeNull();
+  expect(document.querySelector('.whip')).toBeNull();
   id('mobile-conversations')!.click(); await settle();
-  expect(list()).toBe('Threads');
-  expect(id('whip-button-mobile')).toBeNull();
-  // The new thread is the header's one labelled action, filled, its short word in sight at a phone's width.
+  expect(list()).toBe('Conversations');
+  expect(document.querySelector('.whip')).toBeNull();
+  // "New" is the header's one labelled action, filled, its short word in sight at a phone's width; it opens its menu,
+  // a thread first, then Add a project.
   expect(id('mobile-new')?.classList.contains('primary')).toBe(true);
-  expect(id('mobile-new')?.getAttribute('aria-label')).toBe('New thread');
+  expect(id('mobile-new')?.getAttribute('aria-label')).toBe('New');
+  expect(id('mobile-new')?.getAttribute('aria-haspopup')).toBe('menu');
   expect(id('mobile-new')?.querySelector('.short')?.textContent).toBe('New');
+  id('mobile-new')!.click(); await settle();
+  expect(contextMenu.current?.items.map(item => item.label)).toEqual(['New conversation', 'Add a project']);
+  contextMenu.current!.onpick('project'); contextMenu.current = null; await settle();
+  expect(store.projectPickerOpen).toBe(true);
+  store.projectPickerOpen = false; await settle();
   // The header names the list's two views, the one on marked, a press switching them; the display menu is beside them.
   const views = () => [...id('mobile-view-switch')!.querySelectorAll('[role=radio]')].map(side => `${side.textContent?.trim()}:${side.getAttribute('aria-checked')}`);
   expect(views()).toEqual(['Projects:true', 'Recent:false']);
@@ -195,7 +205,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(id('mobile-conversations')).toBeNull();
   id('mobile-settings-leave')!.click(); await settle();
   expect(store.page).toBe('chat');
-  expect(list()).toBe('Threads');
+  expect(list()).toBe('Conversations');
 
   // The magnifier swaps the title for the field; closing it clears the filter.
   expect(id('mobile-search')).toBeNull();
@@ -218,10 +228,11 @@ test('the header holds the search, opened in place, the new thread and the Setti
   const threadId = row.dataset['threadId'];
   row.querySelector('[data-testid^=mobile-thread-]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await settle();
   expect(id(`mobile-thread-menu-${threadId}-menu`)?.querySelector('[data-value=rename]')).not.toBeNull();
-  // A short first level, a new title beside Rename; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
+  // A short first level, Open in a new tab on top, a new title beside Rename, Hide until later by Archive; with no bot to give it to, the move is a row of its own and the path stays on the desktop.
   const menuValues = () => Array.from(id(`mobile-thread-menu-${threadId}-menu`)?.querySelectorAll<HTMLElement>('[data-value]') ?? []).map(item => item.dataset['value']);
   const first = menuValues();
-  expect(first.length).toBeLessThanOrEqual(8);
+  expect(first.length).toBeLessThanOrEqual(10);
+  expect(first[0]).toBe('open-tab');
   expect(first.indexOf('retitle')).toBe(first.indexOf('rename') + 1);
   expect(first).toContain('move');
   expect(first).not.toContain('more');
@@ -232,6 +243,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // The new thread is the header's neutral "+", out of the bottom bar.
   expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-new]')).toBeNull();
   id('mobile-new')!.click(); await settle();
+  contextMenu.current!.onpick('thread'); contextMenu.current = null; await settle();
   expect(store.draft).not.toBeNull();
   expect(document.querySelector('.mobile-list:not(.covered)')).toBeNull();
   expect(id('mobile-back')).not.toBeNull();
@@ -350,7 +362,6 @@ test("a project header's menu starts a thread there and leaves the list for its 
   await settle();
   const group = document.querySelector<HTMLElement>('[data-testid=mobile-project-group][data-project-id=p-boite]')!;
   group.querySelector<HTMLButtonElement>('[data-testid=mobile-project-menu]')!.click(); await settle();
-  const { contextMenu } = await import('../lib/context-menu.svelte');
   expect(contextMenu.current?.items.map(item => item.id)).toContain('new');
   contextMenu.current!.onpick('new'); await settle();
   // The draft was made, yet the list stayed over it.
@@ -540,7 +551,7 @@ test('a phone opened on a machine with no AI keeps its Back to the list, where t
     const back = document.querySelector<HTMLButtonElement>('[data-testid=mobile-back]');
     expect(back).not.toBeNull();
     back!.click(); await settle();
-    expect(document.querySelector('[data-testid=mobile-list]:not(.covered)')?.getAttribute('aria-label')).toBe('Threads');
+    expect(document.querySelector('[data-testid=mobile-list]:not(.covered)')?.getAttribute('aria-label')).toBe('Conversations');
     const row = other.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null)!;
     expect(document.querySelector(`[data-testid=mobile-row][data-thread-id="${row.id}"]`)).not.toBeNull();
   } finally {
@@ -551,7 +562,6 @@ test('a phone opened on a machine with no AI keeps its Back to the list, where t
 test("a tap on a project's header folds it as the sidebar does, and the fold outlives a restart", async () => {
   everyQueryMatches();
   const { projectView } = await import('../lib/project-view.svelte');
-  const { contextMenu } = await import('../lib/context-menu.svelte');
   const order = projectView.order;
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -658,4 +668,123 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-search]')).not.toBeNull();
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
+});
+
+test('a phone\'s Recent heads its rows by day as the sidebar does; a project card keeps none', async () => {
+  await onPhone();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const listed = store.threads.filter(t => !t.parentThreadId && !t.archived && t.projectId !== null);
+  store.threads = store.threads.map(t => {
+    const index = listed.indexOf(t);
+    return index < 0 ? t : { ...t, pinned: false, lastUserMessageAt: today.getTime() + (index % 2 ? -6 : 6) * 3_600_000 - index * 1000 };
+  });
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const heads = () => [...document.querySelectorAll('.mobile-list [data-testid=list-day]')].map(head => head.textContent?.trim());
+  expect(heads()).toEqual(['Today', 'Yesterday']);
+  workspace.view = 'projects';
+  await settle();
+  expect(heads()).toEqual([]);
+});
+
+test('on a phone a thread hidden until later leaves Recent and Activity for the Recent fold, until it is shown again', async () => {
+  await onPhone();
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null && !t.incognito && !t.agentSessionId)!;
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('recent');
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const row = () => document.querySelector<HTMLElement>(`[data-testid=mobile-row][data-thread-id="${thread.id}"]`);
+  expect(row()).not.toBeNull();
+  expect(await snoozeThread(store, thread.id, Date.now() + 3_600_000)).toBe(true);
+  // The row follows the core's thread.updated, sent before its answer.
+  await vi.waitFor(async () => { await settle(); expect(row()).toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=recent-snoozed-toggle]')!.click(); await settle();
+  expect(row()?.closest('[data-testid=recent-snoozed]')).not.toBeNull();
+  expect(row()?.querySelector('[data-testid=thread-snoozed]')?.textContent).toMatch(/^Back /);
+  expect(await snoozeThread(store, thread.id, null)).toBe(true);
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=recent-snoozed]')).toBeNull(); });
+  expect(row()?.closest('[data-testid=recent-snoozed]') ?? null).toBeNull();
+  expect(row()).not.toBeNull();
+});
+
+test('a conversation archived or marked done while read leaves the phone on its list, not on an empty new conversation', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null && t.status === 'idle')!;
+  await store.open(thread.id);
+  let screen: 'chat' | 'threads' | 'activity' = 'chat';
+  const props = { store, get screen() { return screen; }, set screen(next) { screen = next; } };
+  mounted = mount(MobileNavigation, { target: document.body, props });
+  await settle();
+  expect(screen).toBe('chat');
+  // Another conversation opened stays on screen.
+  const other = store.threads.find(t => t.id !== thread.id && !t.parentThreadId && !t.archived && t.projectId !== null)!;
+  await store.open(other.id);
+  await settle();
+  expect(store.openThread?.id).toBe(other.id);
+  expect(screen).toBe('chat');
+  await store.archive(other.id);
+  await settle();
+  expect([store.openThread?.id === other.id, store.threads.some(t => t.id === other.id)]).toEqual([false, false]);
+  expect(screen).toBe('threads');
+});
+
+test('Search all opens the whole search on the words typed in the list filter, from Threads and from Activity', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  for (const screen of ['threads', 'activity'] as const) {
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen } });
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=mobile-search-open]')!.click(); await settle();
+    const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
+    field.value = 'orchard'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=mobile-global-search]')!.click(); await settle();
+    expect(store.paletteOpen).toBe(true);
+    expect(takePaletteKeys().text).toBe('orchard');
+    expect(document.querySelector('[data-testid=mobile-search]')).toBeNull();
+    store.paletteOpen = false;
+    await unmount(mounted); mounted = undefined;
+  }
+});
+
+test('the phone Filter sheet sorts projects, says under each switch what it does, and closes once the focus leaves it', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.setView('projects');
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=mobile-grouping-options]')!;
+  button.click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=mobile-grouping-options-menu]')).not.toBeNull());
+  await settle();
+  const menu = document.querySelector<HTMLElement>('[data-testid=mobile-grouping-options-menu]')!;
+  const sort = menu.querySelector<HTMLElement>('[data-testid=mobile-project-sort]');
+  expect([...sort?.querySelectorAll('[role=radio]') ?? []].map(radio => radio.textContent?.trim())).toEqual(['Last activity', 'Custom order']);
+  expect([...menu.querySelectorAll('[data-testid=display-switch-line]')].map(line => line.textContent)).toEqual([
+    'Folds conversations at work', 'Lists conversations marked done', 'Folds projects at rest',
+  ]);
+  // Tab past the last row: the focus lands outside, and the sheet goes with it.
+  const outside = document.body.appendChild(document.createElement('button'));
+  const last = [...menu.querySelectorAll<HTMLButtonElement>('button')].at(-1)!;
+  last.focus();
+  outside.focus(); await settle();
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+});
+
+test("a phone's Recent names each row's project in words, even when every row is in one project", async () => {
+  await onPhone();
+  const thread = store.threads.find(t => !t.parentThreadId && !t.archived && t.projectId !== null)!;
+  const project = store.projects.find(p => p.id === thread.projectId)!;
+  // One project and no repeated title: the rows alone used to carry its one-letter tile only.
+  store.threads = store.threads.filter(t => t.projectId === project.id && !t.parentThreadId).map((t, index) => ({ ...t, title: `Thread ${index}` }));
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  workspace.view = 'recent';
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const rows = [...document.querySelectorAll<HTMLElement>('.mobile-list [data-testid=mobile-row]')];
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) expect(row.querySelector('[data-testid=mobile-row-where]')?.textContent).toContain(projectName(project));
 });

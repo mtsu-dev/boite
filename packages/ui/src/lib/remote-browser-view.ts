@@ -23,6 +23,19 @@ export function dragScroll(dx: number, dy: number, drawnWidth: number, frameWidt
   return { x: clamp(-dx), y: clamp(-dy) };
 }
 
+/**
+ * Where a preview drawn `from` one size and now `to` another scrolls, so the
+ * point at the middle of the view stays there. Without it a zoom showed the
+ * page's top left corner, often empty, and the preview looked blank.
+ */
+export function zoomScroll(view: { left: number; top: number; width: number; height: number }, from: { width: number; height: number }, to: { width: number; height: number }): { left: number; top: number } {
+  const keep = (start: number, seen: number, before: number, after: number) => {
+    const middle = before > 0 ? Math.min(1, Math.max(0, (start + Math.min(seen, before) / 2) / before)) : 0.5;
+    return Math.max(0, Math.round(middle * after - Math.min(seen, after) / 2));
+  };
+  return { left: keep(view.left, view.width, from.width, to.width), top: keep(view.top, view.height, from.height, to.height) };
+}
+
 /** No more pixels than the screen shows: the drawn width at the phone's density, capped at 2x. */
 export function frameMaxWidth(drawnWidth: number, pixelRatio: number): number | undefined {
   if (!(drawnWidth > 0)) return undefined;

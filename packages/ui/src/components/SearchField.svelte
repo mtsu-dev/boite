@@ -22,7 +22,7 @@
   label.compact { gap: 6px; padding: 0 8px; height: var(--control-sm); }
   input { flex: 1; min-width: 0; height: 100%; padding: 0; border: none; background: transparent; color: var(--color-foreground); font-size: var(--text-sm); }
   input:focus { outline: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     label { height: var(--control-touch); }
     .compact { height: var(--touch-target); border: 0; box-shadow: inset 0 0 0 1px var(--color-border); }
     .compact:focus-within { box-shadow: inset 0 0 0 1px var(--color-edge); }

@@ -3,7 +3,7 @@ import type { AgentRoutine, AgentSchedule, RpcParams, Turn } from '@boite/contra
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 import { checkPrompt, runCheck, type CheckResult } from './checks.ts';
-import { finalText, midnight } from './runtime.ts';
+import { finalText, midnight, OWNER_REQUEST } from './runtime.ts';
 import { boolean, integer, object, oneOf, text } from './validation.ts';
 
 export function checkSchedule(value:AgentSchedule):AgentSchedule {
@@ -199,7 +199,7 @@ export class AgentRoutines {
     const routine=this.#r.get('routine',text(params.routineId,'routineId',160));
     const agent=this.#r.get('profile',routine.agentId);
     if(agent.status==='archived')throw refused(`routine: ${agent.name} is archived`,{field:'routineId'});
-    const requestId=`run-${text(params.requestId,'requestId',100)}`;
+    const requestId=`${OWNER_REQUEST}${text(params.requestId,'requestId',100)}`;
     // A retried Run now answers the turn it started, whatever that turn is doing now.
     const prior=this.#core.journal.turnRequest(this.#core.workforce.open(agent.id).threadId,requestId);
     if(prior)return {turnId:prior.turn_id};

@@ -110,6 +110,57 @@ test('the council answers before any app reported its switches, as after a core 
   expect(h.core.delegation.instructions(threadId, 'ask the council about it')).toContain('delegate council');
 });
 
+test('a council the owner starts between turns, from the app or a terminal, still leaves its card in the thread', async () => {
+  const d = driver(() => 'Fine.\nScore: 8/10');
+  const { h, threadId, start } = await setup();
+  h.core.threads.startTurn(threadId, 'First');
+  await waitFor(() => d.runs.some(run => run.threadId === threadId && run.status === 'done'));
+  await waitFor(() => h.core.journal.runningTurn(threadId) === null);
+  const last = h.core.journal.lastTurn(threadId, true)!;
+  const council = await start();
+  const card = h.core.journal.listMessages(threadId).find(message => message.parts.some(part => part.type === 'council'));
+  expect(card?.parts).toEqual([{ type: 'council', councilId: council.id, topic: REQUEST }]);
+  expect(card?.turnId).toBe(last.id);
+  // Its report opens a request of its own: the time the thread sat at rest before it is no one's work.
+  await waitFor(() => d.delivered().some(run => run.threadId === threadId));
+  const report = h.core.journal.listTurns(threadId).find(turn => turn.execution?.operation === 'delegation');
+  expect(report?.execution?.opensRequest).toBe(true);
+});
+
+test('a council started while a cache keepalive runs puts its card on the last turn the thread draws', async () => {
+  const d = driver(run => run.prompt.includes('ping') ? null : 'Fine.\nScore: 8/10');
+  const { h, threadId, start } = await setup();
+  h.core.threads.startTurn(threadId, 'First');
+  await waitFor(() => d.runs.some(run => run.threadId === threadId && run.status === 'done'));
+  await waitFor(() => h.core.journal.runningTurn(threadId) === null);
+  const last = h.core.journal.lastTurn(threadId, true)!;
+  h.core.threads.startTurn(threadId, 'ping', { kind: 'keepalive' });
+  await waitFor(() => h.core.journal.runningTurn(threadId)?.execution?.operation === 'keepalive');
+  const council = await start();
+  const card = h.core.journal.listMessages(threadId).find(message => message.parts.some(part => part.type === 'council'));
+  expect(card?.turnId).toBe(last.id);
+  d.runs.find(run => run.prompt.includes('ping'))?.finish();
+  // Each round reaches the thread on a turn whose prompt names the council, so the salon opens from the thread's end.
+  await waitFor(() => h.core.journal.listMessages(threadId).some(message => message.parts.some(part => part.type === 'text' && part.council)));
+  const delivered = h.core.journal.listMessages(threadId).flatMap(message => message.parts).find(part => part.type === 'text' && part.council);
+  expect(delivered?.type === 'text' && delivered.council).toEqual({ councilId: council.id, topic: REQUEST, round: 1 });
+});
+
+test('deleting the conversation hides its council\'s salon with it, and undoing the delete brings both back', async () => {
+  driver(() => 'Fine.\nScore: 8/10');
+  const { h, owner, threadId, start, read } = await setup();
+  const council = await start();
+  const visible = () => h.core.journal.listThreads().map(thread => thread.id);
+  expect(visible()).toContain(council.salonThreadId);
+  await h.core.threads.remove(threadId);
+  expect(visible()).not.toContain(threadId);
+  expect(visible()).not.toContain(council.salonThreadId);
+  h.core.threads.restoreDeleted(threadId);
+  expect(visible()).toEqual(expect.arrayContaining([threadId, council.salonThreadId]));
+  expect((await read(council.id)).council.salonThreadId).toBe(council.salonThreadId);
+  expect((await owner.call('council.list', {})).councils.map(entry => entry.id)).toContain(council.id);
+});
+
 test('a member\'s guide lists neither the council skill nor the one about proving a change; its parent\'s lists both', async () => {
   const d = driver(() => 'Fine.\nScore: 8/10');
   const { h, owner, threadId, start } = await setup();
@@ -194,6 +245,8 @@ test('each member reviews alone, in parallel; the parent gets one message; again
   expect(message.threadId).toBe(threadId);
   for (const line of ['### Alpha · 7/10', 'ALPHA-FIRST', '### Beta · 8/10', 'BETA-FIRST', '### Gamma · no score', 'GAMMA-FIRST', '## Council review', 'it grants no approval', `boite delegate council again ${councilId}`]) expect(message.prompt).toContain(line);
   await waitFor(() => h.core.council.get({ councilId }).council.delivered);
+  // Asked during the parent's turn, the report carries that request on.
+  expect(h.core.journal.listTurns(threadId).find(turn => turn.execution?.operation === 'delegation')?.execution?.opensRequest).toBeUndefined();
 
   // The section, exactly as a pull request description takes it.
   const table = await boite(h, threadId, ['delegate', 'council', 'table', councilId]);

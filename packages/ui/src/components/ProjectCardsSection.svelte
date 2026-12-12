@@ -32,5 +32,5 @@
   /* Clipped for the fold without being a scroll box: a card's head inside sticks to the list's scroll, not to this. */
   .cards { padding-top: 2px; overflow: clip; }
   .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
-  @media (max-width: 720px) { .working { margin-bottom: 12px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .working { margin-bottom: 12px; } }
 </style>

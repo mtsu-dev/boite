@@ -150,7 +150,7 @@ test('an update asked for while a turn of that agent runs says how many threads 
   const claude = row('claude');
   await page.waitFor(`document.querySelector('${claude} ${id('harness-update-row-run')}') !== null`);
   await page.click(`${claude} ${id('harness-update-row-run')}`);
-  const waiting = `document.querySelector('${claude} ${id('harness-update-progress')}')?.textContent === 'Waits for a thread to pause'`;
+  const waiting = `document.querySelector('${claude} ${id('harness-update-progress')}')?.textContent === 'Waits for a conversation to pause'`;
   await page.waitFor(waiting);
   await page.evaluate(`document.querySelector('${claude}').scrollIntoView({ block: 'center' })`);
   await capture('harness-update-waiting-desktop');
@@ -163,6 +163,6 @@ test('an update asked for while a turn of that agent runs says how many threads 
   await page.waitFor(`document.querySelector('${id('nav-updates')}')?.getClientRects().length > 0`);
   await page.click(id('nav-updates'));
   const part = `[role=dialog]${id('updates-card')} ${id('updates-part')}[data-part="claude"]`;
-  await page.waitFor(`[...document.querySelectorAll('${part}')].some(item => item.textContent.includes('Waits for a thread to pause'))`);
+  await page.waitFor(`[...document.querySelectorAll('${part}')].some(item => item.textContent.includes('Waits for a conversation to pause'))`);
   await capture('harness-update-waiting-phone');
 }, 30_000);

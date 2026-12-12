@@ -54,6 +54,21 @@ export class Autosave {
     return this.running;
   }
 
+  /**
+   * Forgets a change the form took back, and what the last save said: a field
+   * put back on its saved value has nothing to report. A save on its way still
+   * finishes and reports.
+   */
+  discard(): void {
+    if (this.running) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.held = false;
+    this.dirty = false;
+    this.state = 'idle';
+    this.error = '';
+  }
+
   /** Sends the form again after an error. */
   retry(): Promise<void> {
     this.dirty = true;

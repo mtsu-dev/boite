@@ -474,11 +474,17 @@ test("the Mochis head's + says its menu is open only while the menu is its own",
   try {
     await waitFor(() => document.querySelector('[data-testid=sidebar-mochi]') !== null);
     const add = query<HTMLButtonElement>('[data-testid=sidebar-mochis-add]');
-    expect(add.getAttribute('aria-label')).toBe(strings.sidebar.mochis.add);
+    // Teams are off: it promises the mochi its menu offers, not a team.
+    expect(add.getAttribute('aria-label')).toBe(strings.agents.newAgent);
+    expect(add.getAttribute('title')).toBe(strings.agents.newAgent);
     expect(add.getAttribute('aria-expanded')).toBe('false');
     add.click();
     await waitFor(() => document.querySelector('[data-testid=context-menu]') !== null);
     expect(add.getAttribute('aria-expanded')).toBe('true');
+    // Its tooltip leaves while the menu is open, never over the first item.
+    expect(add.hasAttribute('title')).toBe(false);
+    // Engine settings says it reaches every mochi of the machine, not this one alone.
+    expect(query('[data-testid=context-menu]').textContent).toContain(strings.agents.engineSettingsHint);
     // Another opener's menu is not Add's.
     const bot = query<HTMLButtonElement>('[data-testid=sidebar-mochi][data-kind=bot]');
     bot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 80 }));
@@ -579,10 +585,17 @@ test('typed confirmation supports Enter and cancellation restores focus', async 
   press(field, 'Enter');
   expect(confirm.current).not.toBeNull();
   expect(query<HTMLButtonElement>('[data-testid=confirm-ok]').disabled).toBe(true);
+  expect(query('[data-testid=confirm-mismatch]').textContent).toBe(strings.common.typedMismatch);
+  // A click beside the dialog keeps what was typed.
+  query('[data-testid=confirm-dialog]').parentElement!.click();
+  flushSync();
+  expect(confirm.current).not.toBeNull();
+  expect(field.value).toBe('Mirax');
   field.value = 'Mira';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   expect(query<HTMLButtonElement>('[data-testid=confirm-ok]').disabled).toBe(false);
+  expect(query('[data-testid=confirm-mismatch]').textContent).toBe('');
   field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
   expect(confirm.current).not.toBeNull();
   press(field, 'Enter');
@@ -697,12 +710,12 @@ test('Escape on an open context popover closes it and leaves a busy turn running
   await waitFor(() => document.querySelector('[data-testid=context-popup]') === null);
 });
 
-test('leaving a header rename with Escape hands the focus back to the title, not the page', async () => {
+test('leaving a header rename with Escape hands the focus to the message box, not the page', async () => {
   await mountOnFake();
   query<HTMLButtonElement>('[data-testid=thread-title]').click();
   await waitFor(() => document.querySelector('[data-testid=thread-rename-input]') !== null);
   press(query('[data-testid=thread-rename-input]'), 'Escape');
-  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'thread-title');
+  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'composer-input');
 });
 
 test('archiving a thread that waits on the user goes at once, with no dialog, and Undo brings it back', async () => {
@@ -849,8 +862,9 @@ test('the scheduler saves a valid value by itself, never sends an out-of-range o
   field.value = '-1';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   field.dispatchEvent(new Event('change', { bubbles: true }));
-  await waitFor(() => document.querySelector('[data-testid=setting-error-warmProcessMinutes]') !== null);
-  await waitFor(() => status()?.dataset.state === 'invalid');
+  // Left on a value it refuses, the field goes back to the saved number and says so; nothing waits unsaved.
+  await waitFor(() => document.querySelector('[data-testid=setting-error-warmProcessMinutes]')?.textContent?.includes('-1 was refused') === true);
+  expect(status()?.dataset.state).not.toBe('saved');
   expect(spy.mock.calls.some(([method]) => method === 'settings.set')).toBe(false);
 
   field.value = '7';
@@ -1002,7 +1016,11 @@ test('a folded project counts its threads and keeps their state until it unfolds
   if (!store.isCollapsed(project.id)) store.toggleProject(project.id);
   flushSync();
   expect(counter()?.textContent).toBe(String(total));
-  expect(counter()?.getAttribute('aria-label')).toBe(`${total} threads`);
+  expect(counter()?.getAttribute('aria-label')).toBe(`${total} conversations`);
+  // The count's words are the one tooltip over it: the folder sits on the name, not on the whole head around the count.
+  expect(counter()?.getAttribute('title')).toBe(`${total} conversations`);
+  expect(head().hasAttribute('title')).toBe(false);
+  expect(head().querySelector('.name')!.getAttribute('title')).toBe(`${head().querySelector('.name')!.textContent}\n${project.path}`);
   expect(counter()?.parentElement).toBe(head());
   expect(counter()?.previousElementSibling).toBe(head().querySelector('.name'));
   expect(head().querySelector('[data-testid=project-rollup]')).toBeNull();
@@ -1045,7 +1063,7 @@ test('a folded project counts its threads and keeps their state until it unfolds
   expect(counter()?.textContent).toBe('0');
   first!.archived = false;
   flushSync();
-  expect(counter()?.getAttribute('aria-label')).toBe('1 thread');
+  expect(counter()?.getAttribute('aria-label')).toBe('1 conversation');
 });
 
 async function openIdleThread(): Promise<string> {

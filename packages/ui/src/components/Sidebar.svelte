@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import WindowList from './WindowList.svelte';
+  import ListDay from './ListDay.svelte';
+  import { dayDate } from '../lib/day-breaks';
   import { ChevronRight, Ellipsis, FolderPlus, FolderX, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
   import BackgroundBrowser from './BackgroundBrowser.svelte';
   import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
@@ -10,6 +12,7 @@
   import { fill, strings } from '../lib/strings';
   import { projectName } from '../lib/format';
   import { compareRecent } from '../lib/thread-order';
+  import { recentDays } from '../lib/recent-days';
   import { rowPlaces } from '../lib/row-place';
   import { hostName } from '../lib/machine-host';
   import { projectRollup, threadState } from '../lib/thread-state';
@@ -19,7 +22,7 @@
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { sidebarRows } from '../lib/sidebar-rows.svelte';
-  import { projectMenu } from '../lib/project-menu';
+  import { projectMenu, renameProject } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
@@ -46,14 +49,13 @@
   import { minuteClock } from '../lib/clock.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { needsAnAI } from '../lib/first-run';
-  import { listAbsent } from '../lib/list-absent';
+  import { listGone } from '../lib/list-absent';
   import { contactsRail, contactsShown } from '../lib/contacts-rail.svelte';
   import { contactsParts } from '../lib/contacts-entry';
   import SideHead from './agents/SideHead.svelte';
   import SidebarMochis from './SidebarMochis.svelte';
-  import { mochisListed } from '../lib/sidebar-mochis';
   let { store, browserBackground, onbrowser }: { store: Store; browserBackground?: boolean; onbrowser?: () => void } = $props();
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let scrollRoot = $state<HTMLDivElement>();
   let savedScroll = 0;
   const measuredRows = new Map<string, Map<string, number>>();
@@ -89,6 +91,15 @@
   });
   const foldLabel = $derived(contactsRail.folded ? strings.contacts.rail.show : strings.contacts.rail.hide);
   $effect(() => { if (showRows && scrollRoot) void tick().then(() => { if (scrollRoot && showRows) scrollRoot.scrollTop = savedScroll; }); });
+  /** The open thread's id alone: a reply that updates the thread must not pull the list back to it. */
+  const openId = $derived(store.openThread?.id ?? null);
+  // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
+  // could land under the fold. A row already in sight does not move.
+  $effect(() => {
+    const id = openId;
+    if (id === null) return;
+    void tick().then(() => scrollRoot?.querySelector(`[data-testid=thread-row][data-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+  });
   /** The clock the rows' times read: a minute's precision is all they show. */
   const now = $derived(minuteClock.now);
   let machines = $derived(workspace.machinesOr(store));
@@ -162,6 +173,12 @@
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
   let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
+  let snoozed = $derived(workspace.view === 'recent'
+    ? recentGroups
+        .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
+        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+    : []);
   let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
   const listsFor = projectListMap();
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
@@ -197,7 +214,7 @@
   // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history.
   $effect(() => {
     sidebarRows.list = (workspace.view === 'recent'
-      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
+      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
       : projectRows().concat(idleRows)
     ).slice(0, 9);
   });
@@ -235,7 +252,7 @@
   }
 </script>
 
-<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listAbsent(workspace.machinesOr(store).map(machine => machine.store), mobile.current) && !mochisListed(workspace.machinesOr(store).map(machine => machine.store))} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
+<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listGone(store, mobile.current)} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
   {#snippet head()}
     {#if contactsSide}
       <SideHead {store} current="home">
@@ -272,8 +289,8 @@
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList items={attention} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
-        {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
       {#if doneFilter.shown}
@@ -281,7 +298,7 @@
           <RecentDone entries={recentGroups} {scrollRoot} {now} open header={false} onrows={rows => doneRows = rows} />
         </div>
       {/if}
-      {#if groups.length > 0 && recent.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
+      {#if groups.length > 0 && recent.length === 0 && snoozed.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
           {strings.sidebar.noThreads}
         </p>{/if}
       <div class="recent-folds">
@@ -289,6 +306,13 @@
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
             <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+            </WindowList>
+          </RecentGroup>
+        {/if}
+        {#if snoozed.length > 0}
+          <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
+            <WindowList items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+              {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
@@ -344,12 +368,12 @@
               ondragstart={(event) => event.preventDefault()}
               aria-expanded={!collapsed}
               aria-controls="{controls}-body"
-              title={multi ? `${project.path} · ${machine.label}` : project.path}
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
+              onkeydown={(event) => { if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); void renameProject(owner, project); } }}
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
-                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}<span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span
+                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}<span class="name project-title ui-label" class:gone={project.missing === true} title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{projectName(project)}</span
               >{#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
             </button>
             <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} failed={needs.failed} {listed} {controls} {collapsed} {away} />
@@ -391,7 +415,7 @@
                 <RecentDone kind="archived" entries={[entry]} {scrollRoot} {now} open={archivedOpen && !collapsed} header={false} cap={10}
                   onrows={doneObserver(entry, 'archived')} />
               </div>
-              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<p class="none">{strings.sidebar.noThreads}</p>{/if}
+              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<!-- svelte-ignore a11y_no_noninteractive_element_interactions --><p class="none" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>{strings.sidebar.noThreads}</p>{/if}
               </SharedProjectThreads>
             </div>
           </div>
@@ -617,7 +641,7 @@
       transform: translateY(4px);
     }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .project-actions {
       opacity: 1;
     }

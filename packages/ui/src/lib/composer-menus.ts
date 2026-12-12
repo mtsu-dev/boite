@@ -10,16 +10,30 @@ import { AGENT_PREFIX, isAgentCommand } from './commands.svelte';
 import type { PaletteItem } from './palette';
 import { strings } from './strings';
 
+export { redoableUndo, undoablePrompt } from './undo-turn';
+
 /** A command the composer runs itself: the testid of the chip whose menu it opens, and its line. */
 export type ChipCommand = { testid: string; description: string };
+/** The three commands the composer runs itself: each one opens a chip's menu. Read as the composer mounts, in the language of the moment. */
+export function chipCommands(): Record<string, ChipCommand> {
+  return {
+    model: { testid: 'composer-picker', description: strings.slash.model },
+    effort: { testid: 'composer-effort', description: strings.slash.effort },
+    mode: { testid: 'composer-mode', description: strings.slash.mode }
+  };
+}
 export const SKILL_PREFIX = 'skill:';
-const PROMPT_COMMANDS = ['goal', 'goal2', 'loop', 'btw'];
+/** Boite's own prompt commands: `goal2` is the row of `/goal-reviewed`, and its old name `/goal2` still works when typed. */
+const PROMPT_COMMANDS = ['goal', 'goal2', 'goal-reviewed', 'loop', 'btw'];
+/** The row that starts a command run on the machine: it writes the `!` the box reads (`lib/user-run.ts`). */
+export const RUN_ITEM = 'shell-run';
 
 /** Prompt rows insert their token; control rows return null to open their picker. */
 export function slashCompletion(item: PaletteItem): string | null {
   if (item.id.startsWith(SKILL_PREFIX)) return `${item.label} `;
   if (isAgentCommand(item)) return `/${item.id.slice(AGENT_PREFIX.length)} `;
-  return PROMPT_COMMANDS.includes(item.id) ? `/${item.id} ` : null;
+  if (item.id === RUN_ITEM) return '!';
+  return PROMPT_COMMANDS.includes(item.id) ? `${item.label} ` : null;
 }
 
 /** Global manual skills are prompt text, with native and Boite commands taking name collisions. */
@@ -57,19 +71,39 @@ export function agentSlashItems(commands: AgentCommand[]): PaletteItem[] {
 }
 
 /**
+ * `/undo` or `/redo` typed alone, when the agent offers no command of that
+ * name: the composer runs it, and it says there is nothing to take back or put
+ * back instead of reaching the agent as words.
+ */
+export function ownSlashCommand(prompt: string, pictures: number, agentItems: PaletteItem[]): 'undo' | 'redo' | null {
+  const own = pictures ? null : /^\/(undo|redo)$/.exec(prompt.trim())?.[1] as 'undo' | 'redo' | undefined;
+  return own && !agentItems.some(item => item.label === `/${own}`) ? own : null;
+}
+
+/**
  * Only actions for the current prompt. Application navigation stays in the
  * command palette rather than competing with the agent's slash commands.
  */
-export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false): PaletteItem[] {
+/**
+ * `keyOf` names the key of a chip's command, printed at the row's end when it
+ * has one. `undo`: the thread has a last exchange `/undo` can take back;
+ * `redo`: an exchange `/undo` took back that `/redo` can put back; `runs`
+ * adds the `!` row where the box can run a command.
+ */
+export function boiteSlashItems(chips: Record<string, ChipCommand>, sideQuestions = false, keyOf: (name: string) => string | null = () => null, { undo = false, redo = false, runs = false }: { undo?: boolean; redo?: boolean; runs?: boolean } = {}): PaletteItem[] {
   return [
     ...(sideQuestions ? [{ id: 'btw', kind: 'command' as const, label: '/btw', hint: '<question>', description: strings.btw.description }] : []),
+    ...(redo ? [{ id: 'redo', kind: 'command' as const, label: '/redo', description: strings.composer.redoDescription }] : []),
+    ...(undo ? [{ id: 'undo', kind: 'command' as const, label: '/undo', description: strings.composer.undoDescription }] : []),
+    ...(runs ? [{ id: RUN_ITEM, kind: 'command' as const, label: '!', hint: strings.terminal.run.hint, keywords: strings.terminal.run.keywords, description: strings.terminal.run.menu }] : []),
     { id: 'goal', kind: 'command', label: '/goal', description: strings.activity.goalDescription },
-    { id: 'goal2', kind: 'command', label: '/goal2', description: strings.activity.goal2Description },
+    { id: 'goal2', kind: 'command', label: '/goal-reviewed', description: strings.activity.goal2Description },
     { id: 'loop', kind: 'command', label: '/loop', description: strings.activity.loopDescription },
     ...Object.entries(chips).map(([name, chip]) => ({
       id: name,
       kind: 'command' as const,
       label: `/${name}`,
+      ...(keyOf(name) ? { keys: keyOf(name)! } : {}),
       description: chip.description
     }))
   ];

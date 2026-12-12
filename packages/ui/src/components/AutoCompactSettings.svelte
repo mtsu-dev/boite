@@ -154,6 +154,17 @@
   }
 
   /**
+   * A number field takes no `maxlength`: 50 digits went in and the field showed a fragment of them. Digits past the
+   * largest limit's are dropped as they come. True when it cut some.
+   */
+  function capDigits(input: HTMLInputElement): boolean {
+    const digits = input.value.replace(/\D/g, '');
+    if (digits.length <= String(AUTO_COMPACT_TOKENS.max).length) return false;
+    input.value = digits.slice(0, String(AUTO_COMPACT_TOKENS.max).length);
+    return true;
+  }
+
+  /**
    * The shortest prompt cache compacted at cache expiry
    * (`AutoCompact.cacheExpiryMinCacheSeconds`), beside the floor and shown when
    * it is. A chip saves at once; a lifetime saved elsewhere gets a chip of its own.
@@ -225,7 +236,7 @@
                   <input id="{uid}-tokens" type="number" inputmode="numeric" min={AUTO_COMPACT_TOKENS.min} max={AUTO_COMPACT_TOKENS.max} step="1000"
                     data-testid="auto-compact-tokens" aria-label={strings.settings.autoCompactThreshold} aria-invalid={!valid}
                     aria-describedby={valid ? undefined : `${uid}-tokens-error`} bind:value={tokens}
-                    oninput={() => typeTokens(TYPING_MS)} onchange={() => void sizeSave.flush()} />
+                    oninput={(event) => { if (capDigits(event.currentTarget)) tokens = Number(event.currentTarget.value); typeTokens(TYPING_MS); }} onchange={() => void sizeSave.flush()} />
                   <span class="unit ui-label">{strings.settings.autoCompactUnit}</span>
                 </span>
               </span>
@@ -324,7 +335,7 @@
   .unit { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .field-error { color: var(--color-danger); font-size: var(--text-sm); }
   /* The threshold controls use the whole tile on a phone. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .size, .field-error { grid-column: 1 / -1; }
   }
 </style>

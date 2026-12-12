@@ -29,3 +29,25 @@ export function deviceLabel(): string | null {
   if (desktopShell()) return computer;
   return touchScreen() || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 'phone' : 'browser';
 }
+
+/**
+ * The name this device joins a group under, which its list shows on every
+ * member: its system and its browser (`Android · Chrome`), so two phones read
+ * apart. Proper names in every language. The shell keeps its computer's name;
+ * an agent string that names neither falls back to `phone` or `browser`.
+ */
+export function deviceName(): string | null {
+  if (desktopShell()) return computer;
+  return systemAndBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0) ?? deviceLabel();
+}
+
+/** `iPad · Safari` from a browser's agent string; an iPad asks for desktop pages as a Mac, which has no touch screen. */
+export function systemAndBrowser(agent: string, touchPoints: number): string | null {
+  const system = /iPhone|iPod/.test(agent) ? 'iPhone' : /iPad/.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1) ? 'iPad'
+    : /Android/.test(agent) ? 'Android' : /CrOS/.test(agent) ? 'ChromeOS' : /Windows/.test(agent) ? 'Windows'
+    : /Macintosh|Mac OS X/.test(agent) ? 'macOS' : /Linux/.test(agent) ? 'Linux' : null;
+  // The ones built on another's engine say so after its token: they are tested first.
+  const browser = /\bEdg(e|A|iOS)?\//.test(agent) ? 'Edge' : /\b(OPR|OPiOS)\//.test(agent) ? 'Opera' : /\bSamsungBrowser\//.test(agent) ? 'Samsung Internet'
+    : /\b(Firefox|FxiOS)\//.test(agent) ? 'Firefox' : /\b(Chrome|CriOS|Chromium)\//.test(agent) ? 'Chrome' : /\bSafari\//.test(agent) ? 'Safari' : null;
+  return system && browser ? `${system} · ${browser}` : system ?? browser;
+}

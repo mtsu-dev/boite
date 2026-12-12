@@ -17,5 +17,7 @@ export const strings = {
     delete: 'Delete',
     copy: 'Copy',
     open: 'Open',
+    /** Under a field that must repeat a name exactly, while what is typed differs. */
+    typedMismatch: 'Not a match yet: type it exactly as shown.',
   }
 } as const;

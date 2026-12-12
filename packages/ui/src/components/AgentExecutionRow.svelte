@@ -4,7 +4,7 @@
   import type { ThreadContextMode } from '@boite/contracts';
   import type { executionRoute } from '../lib/execution-route';
   import type { StatusMarkProps } from '../lib/status-tone';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import ContextModeBadge from './ContextModeBadge.svelte';
   import Elapsed from './Elapsed.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
@@ -30,12 +30,13 @@
     {#if mark}<StatusMark {...mark} corner />{/if}
   </span>
   <span class="member-main">
-    <strong class="title"><span class="ui-label">{title}</span>{@render titleAside?.()}</strong>
+    <!-- dir="auto": a right-to-left title is cut at its own end, not at its start. -->
+    <strong class="title"><span class="ui-label" dir="auto">{title}</span>{@render titleAside?.()}</strong>
     {#if route || subtitle || context || chips}
       <span class="route" data-testid={routeTestId} title={route?.label}>
         {#if route}
           <span class="model ui-label">{route.name}</span>
-          {#if route.effort}<span class="effort ui-label" data-testid={effortTestId}>{route.effort}</span>{/if}
+          {#if route.effort}<span class="effort ui-label" data-testid={effortTestId} title={fill(strings.delegation.effortTitle, { level: route.effort })}>{route.effort}</span>{/if}
         {:else if subtitle}
           <span class="ui-label">{subtitle}</span>
         {/if}
@@ -73,5 +74,8 @@
   .compact .route { flex-wrap: wrap; gap: 4px; }
   .compact .route > .model { text-box: normal; padding: 0; margin: 0; }
   .compact .effort { text-box: normal; line-height: 1; }
-  .compact .meta { grid-column: 2; display: flex; flex-wrap: wrap; gap: 2px 6px; padding-top: var(--space-2); white-space: normal; }
+  /* One line in a narrow card too: the token count gives way first, with an ellipsis. */
+  .compact .meta { grid-column: 2; min-width: 0; display: flex; gap: 6px; padding-top: var(--space-2); overflow: hidden; }
+  .compact .meta > * { flex: none; }
+  .compact .meta > .tokens { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 </style>

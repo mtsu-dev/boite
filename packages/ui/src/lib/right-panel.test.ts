@@ -5,6 +5,7 @@ import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
 import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat } from './right-panel.svelte';
 import { ZOOM_DEFAULT, ZOOM_STEPS, stepZoom } from './zoom';
+import { label, tooltip } from './surface-labels';
 
 function panel(threadId = 't-1') {
   const root = new RightPanelStore();
@@ -69,9 +70,14 @@ describe('the right panel', () => {
     const bound = new RightPanelStore().for('t-1');
 
     expect(bound.active).toMatchObject({ id: 'council', kind: 'council', councilId: 'dbt_1' });
-    bound.openCouncil('cnl_2');
+    bound.openCouncil('cnl_2', 'Review the cache plan');
     expect(bound.surfaces.filter((surface) => surface.kind === 'council')).toHaveLength(1);
     expect(bound.active).toMatchObject({ kind: 'council', councilId: 'cnl_2' });
+    // The one tab names the council it now shows, so a second council's salon does not pass for the first.
+    expect(label(bound.active!)).toBe('Review the cache plan');
+    expect(tooltip(bound.active!)).toBe('Council · Review the cache plan');
+    bound.openCouncil('cnl_3', 'Pick the queue');
+    expect(tooltip(bound.active!)).toBe('Council · Pick the queue');
   });
 
   test('a plugin tab is one tab per plugin tab, keeps its title across a reload, and a stored one that names no tab is dropped', () => {
@@ -380,7 +386,7 @@ describe('the right panel', () => {
     const first = panel('t-1');
     first.bound.open('trace');
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
     try {
       const again = new RightPanelStore().for('t-1');
       expect(again.isOpen).toBe(false);
@@ -391,12 +397,24 @@ describe('the right panel', () => {
     }
   });
 
+  test('the desktop shell, read before its window is laid out, keeps an open panel open', () => {
+    panel('t-1').bound.open('trace');
+    const matchMedia = window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
+    vi.stubGlobal('__TAURI_INTERNALS__', {});
+    try {
+      expect(new RightPanelStore().for('t-1').isOpen).toBe(true);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   test('a panel write after a phone load keeps every desktop panel stored open', () => {
     const first = panel('t-1');
     first.bound.open('trace');
     first.root.for('t-2').open('changes');
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
     try {
       const phone = new RightPanelStore();
       const stored = () => JSON.parse(window.localStorage.getItem(PANEL_STORAGE_KEY) ?? '{}').threads as Record<string, { isOpen: boolean }>;
@@ -582,6 +600,27 @@ describe('the right panel', () => {
     const changes = bound.openChanges('notes.md');
     bound.close(changes.id);
     expect(bound.disk('notes.md')).toBe('on disk');
+  });
+
+  test('a file tab\'s unsaved text survives a restart, and goes once saved or its tab closed', async () => {
+    const { bound } = panel();
+    const readme = bound.openFile('README.md');
+    const main = bound.openFile('src/main.ts');
+    bound.keepDraft(readme.id, 'edited readme');
+    bound.keepDraft(main.id, 'edited main');
+    // The app starts again: a new panel store reads the device's storage.
+    const restarted = new RightPanelStore().for('t-1');
+    expect(restarted.draft(readme.id)).toBe('edited readme');
+    expect(restarted.draft(main.id)).toBe('edited main');
+    expect(restarted.unsaved([readme.id, main.id])).toHaveLength(2);
+    // Saved, the disk holds it: nothing waits for the next start.
+    await restarted.save('README.md', 'edited readme', async () => ({ ok: true, value: { bytes: 13, modifiedAt: 1 } }));
+    expect(restarted.draft(readme.id)).toBeUndefined();
+    restarted.close(main.id);
+    const again = new RightPanelStore().for('t-1');
+    expect(again.draft(readme.id)).toBeUndefined();
+    expect(again.draft(main.id)).toBeUndefined();
+    expect(Object.keys(window.localStorage).filter((line) => line.startsWith('boite:file-draft:'))).toEqual([]);
   });
 
   test('a file tab keeps its unsaved text until it is closed, and each close names what it takes', () => {

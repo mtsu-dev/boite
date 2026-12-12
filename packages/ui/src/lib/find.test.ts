@@ -47,3 +47,8 @@ test('the drawn ranges follow reading order across elements, one per occurrence'
   expect(ranges[1]!.startContainer.parentElement?.tagName).toBe('B');
   expect(findRanges(root, '')).toEqual([]);
 });
+
+test('a council card is searched by its title, as the page draws it', () => {
+  const messages = [message('m-1', 'assistant', [{ type: 'text', text: 'Asked.' }, { type: 'council', councilId: 'cnl_1', topic: 'Review the idempotency plan' }])];
+  expect(findHits(messages, 'idempotency')).toEqual([{ messageId: 'm-1', nth: 0, part: 1, at: 'Council · Review the '.length }]);
+});

@@ -8,6 +8,7 @@
   import { Check, ChevronDown, ChevronRight } from '@lucide/svelte';
   import { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { floating } from '../lib/floating';
+  import { isTab } from '../lib/focus';
   import { menuRows, moveMenuFocus } from '../lib/menu';
 
   let { label, options, value, onpick, testid, optionTestid, face, row = false }: {
@@ -60,7 +61,7 @@
     }
     // Tab moves the focus on: the list closes behind it rather than stay open out of reach. Its
     // options stay in the page while it fades, so they leave the tab order first.
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       const current = document.activeElement;
       for (const option of menuRows(root)) if (option !== current) option.tabIndex = -1;
       popover.hide();
@@ -123,7 +124,7 @@
   .row .trigger .name { flex: 0 1 auto; }
   .row .trigger > :global(svg) { color: var(--color-subtle); }
   .row .trigger[aria-expanded='true'] > :global(svg) { transform: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .choice-select:not(.row), .choice-select:not(.row) .trigger { width: 100%; }
     .choice-select:not(.row) .trigger { min-height: var(--touch-target); }
     .option { min-height: var(--touch-target); padding-inline: var(--space-4); }

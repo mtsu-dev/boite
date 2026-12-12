@@ -330,7 +330,8 @@ test('an invitation makes two machines members of one group, and a third joins t
   expect(invite.startsWith(GROUP_INVITE_PREFIX)).toBe(true);
   expect(expiresAt).toBeGreaterThan(Date.now());
   expect(parseInvite(invite)).toMatchObject({ n: 'Home', c: id(a), a: [a.url], x: (a.core.journal.getSetting('group') as Roster).cores[0]!.box });
-  expect(await thrown(a.core.group.join(invite))).toThrow('already belongs');
+  // Its own link, pasted on itself, says where it belongs rather than that this machine is in a group.
+  expect(await thrown(a.core.group.join(invite))).toThrow('this invitation was made on this machine');
 
   const joined = await b.core.group.join(invite);
   expect(joined.name).toBe('Home');

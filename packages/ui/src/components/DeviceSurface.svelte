@@ -7,6 +7,7 @@
   import { canDecode, playDeviceStream, streamSize, type StreamFallback, type StreamPicture } from '../lib/device-stream';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
+  import { localDefault } from '../lib/machine-names';
   import { FRAME_INTERVAL, frameMaxWidth, framePoint, frameQuality, nextPollDelay } from '../lib/remote-browser-view';
   import { liveViews, machineName } from '../lib/live-view.svelte';
   import { SnapshotFeed } from '../lib/snapshot-feed';
@@ -44,7 +45,8 @@
   const session = $derived(sessions.find(one => one.deviceId === selected) ?? sessions[0] ?? null);
   const key = $derived(store.threadKey(threadId));
   const revealed = $derived(liveViews.shown('device', key));
-  const machine = $derived(machineName(store));
+  // Named in a sentence: this computer's own name reads in lower case there ("on this computer").
+  const machine = $derived.by(() => { const name = machineName(store); return localDefault(name) ? strings.group.thisComputer : name; });
   const showing = $derived(session?.state === 'ready' && revealed ? session : null);
   const live = $derived(!!stream && !!showing);
   const streamDevice = $derived(showing?.platform === 'android' ? showing.deviceId : null);
@@ -403,16 +405,16 @@
 
   {#if sessions.length === 0 || picking}
     <div class="picker" data-testid="device-picker">
-      {#if sessions.length === 0}<p class="muted">{strings.devicePanel.empty}</p>{/if}
-      <div class="heading"><span class="section-label">{strings.devicePanel.onMachine}</span>
+      {#if sessions.length === 0}<p class="muted" data-testid="device-empty">{list?.devices.length ? strings.devicePanel.empty : strings.devicePanel.emptyNone}</p>{/if}
+      <div class="heading"><span class="section-label">{fill(strings.devicePanel.onMachine, { machine })}</span>
         <button type="button" class="ui-chip" disabled={loading} onclick={() => void refresh()}><RefreshCw size={14} /><span class="ui-label">{strings.common.refresh}</span></button></div>
       {#if list}
         {#each list.hosts as host (host.id)}
           {#each host.platforms.filter(one => one.reason) as platform (platform.platform)}
-            <p class="muted reason" data-testid="device-reason">{platform.platform === 'ios' ? 'iOS' : 'Android'}: {platform.reason}</p>
+            <p class="muted reason" data-testid="device-reason">{platform.missing ? fill(strings.devicePanel.missing[platform.missing], { machine }) : `${platform.platform === 'ios' ? 'iOS' : 'Android'}: ${platform.reason}`}</p>
           {/each}
         {/each}
-        {#if list.devices.length === 0}<p class="muted">{strings.devicePanel.none}</p>{/if}
+        {#if list.devices.length === 0}<p class="muted">{fill(strings.devicePanel.none, { machine })}</p>{/if}
         <ul>
           {#each list.devices as device (device.id)}
             {@const shown = sessions.some(one => one.deviceId === device.id)}
@@ -511,7 +513,7 @@
   .note { margin: 0; overflow-wrap: anywhere; }
   footer { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); display: grid; gap: 8px; }
   form { display: flex; gap: 8px; } input { min-width: 0; flex: 1; font-size: 16px; min-height: var(--control); }
-  @media (max-width: 720px) { footer small { display: none; } .toolbar, footer, .picker { padding-inline: 12px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { footer small { display: none; } .toolbar, footer, .picker { padding-inline: 12px; } }
   /* Last, so it outranks the desktop sizes of the same weight above. */
   @media (pointer: coarse) { .ui-chip { min-height: var(--touch-target); min-width: var(--touch-target); } .card button, input { min-height: var(--touch-target); } }
 </style>

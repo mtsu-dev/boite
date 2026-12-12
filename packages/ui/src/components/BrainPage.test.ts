@@ -2,6 +2,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import BrainPage from './BrainPage.svelte';
 import type { Store } from '../lib/store.svelte';
+import { RpcErrorCode } from '@boite/contracts';
+import { RpcFailure } from '../lib/client';
 
 let mounted: Record<string, unknown> | null = null;
 
@@ -142,4 +144,94 @@ test('the Boite instructions card shows only on a core that announces it', async
   mounted = mount(BrainPage, { target: document.body, props: { store: current } });
   flushSync();
   expect(document.querySelector('[data-testid="boite-instructions"]')).not.toBeNull();
+});
+
+test('a folder the core cannot read is refused under the field in the user\'s words, and editing the field clears it', async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === 'brain.configure') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'brain.path /does/not/exist: expected an existing, readable folder' });
+    return { config: { path: null, enabled: false }, entries: [], problems: [], git: null, lastSync: null };
+  });
+  const store = { client: client(call), owner: true, connection: 'ready' } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-path"]')).not.toBeNull(); });
+  const field = document.querySelector<HTMLInputElement>('[data-testid="brain-path"]')!;
+  field.value = '/does/not/exist';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-save"]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-path-error"]')?.textContent).toBe('This folder does not exist or cannot be read on this machine.'); });
+  // The page-wide line stays quiet: the field says it, without the setting's key.
+  expect(document.querySelector('[data-testid="brain-error"]')).toBeNull();
+  expect(document.body.textContent).not.toContain('brain.path');
+  field.value = '';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector('[data-testid="brain-path-error"]')).toBeNull();
+});
+
+test('a plain folder says why Synchronize is off, and the button points to that line', async () => {
+  const call = vi.fn(async () => ({ config: { path: '/tmp/brain2', enabled: true }, entries: [], problems: [], git: null, lastSync: null, links: [] }));
+  const store = { client: client(call), owner: true, connection: 'ready', keep: vi.fn() } as unknown as Store;
+  mounted = mount(BrainPage, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-sync"]')).not.toBeNull(); });
+  const sync = document.querySelector<HTMLButtonElement>('[data-testid="brain-sync"]')!;
+  const reason = 'This folder is not a Git checkout, so Synchronize is off. Use a Git checkout with an upstream branch to sync between computers.';
+  expect(sync.disabled).toBe(true);
+  expect(sync.title).toBe(reason);
+  expect(document.getElementById(sync.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe(reason);
+});
+
+test('a brain without AGENTS.md says so once with what to do, and offers no Try again', async () => {
+  const config = { path: '/work/brain', enabled: true, globalInstructions: true };
+  const error = '/work/brain/AGENTS.md: expected a readable AGENTS.md for global instructions';
+  const call = vi.fn(async () => ({ config, entries: [], problems: [], git: null, lastSync: null,
+    links: ['Codex', 'Grok'].map(name => ({ name, path: `/home/user/.${name}/AGENTS.md`, state: 'blocked', error, remedy: 'brain-agents-md' })) }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-no-agents"]')?.textContent).toContain('Add one at the top of the folder'); });
+  expect(document.querySelector('[data-testid="brain-link-retry"]')).toBeNull();
+  expect(document.body.textContent).not.toContain(error);
+  expect(document.querySelector('[data-testid="brain-empty-category"]')?.textContent).toContain('No AGENTS.md');
+});
+
+test('Change folder opens the field in the card with the path selected, entry errors read as advice, and greyed switches say why', async () => {
+  const config = { path: '/work/my-brain', enabled: false };
+  const call = vi.fn(async () => ({ config, git: null, lastSync: null,
+    problems: ['Brain instructions and skill catalog exceed 131072 bytes; reduce the entry files or catalog', '/work/my-brain/skills/out: link points outside the brain folder'],
+    entries: [{ kind: 'instructions', name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: 'AGENTS.md: expected a file of at most 65536 bytes' }] }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-change"]')).not.toBeNull(); });
+  expect(document.querySelector('[data-testid="brain-sync-card"] code.path')?.querySelectorAll('wbr').length).toBe(3);
+  expect(document.querySelector('[data-testid="brain-entry-error"]')?.textContent).toContain('larger than 64 KB');
+  expect(document.body.textContent).toContain('larger than 128 KB together');
+  expect(document.body.textContent).toContain('/work/my-brain/skills/out links outside the brain folder');
+  expect(document.body.textContent).toContain('Turn on Share instructions automatically to change this.');
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-change"]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.activeElement).toBe(document.querySelector('[data-testid="brain-path"]')); });
+  const input = document.querySelector<HTMLInputElement>('[data-testid="brain-path"]')!;
+  expect(input.closest('[data-testid="brain-sync-card"]')).not.toBeNull();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, config.path.length]);
+});
+
+test('Contents filters the open tab by name, path or description, and says when nothing matches', async () => {
+  const skill = (name: string, description: string) => ({ kind: 'skill', name, path: `skills/${name}/SKILL.md`, description, error: null });
+  const call = vi.fn(async () => ({ config: { path: '/work/brain', enabled: true }, git: null, lastSync: null, problems: [], links: [],
+    entries: [{ kind: 'instructions', name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: null },
+      ...Array.from({ length: 40 }, (_, index) => skill(`skill-${index}`, 'Plain helper')), skill('release-notes', 'Writes the changelog')] }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-filter"]')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid="brain-category-skill"]')!.click();
+  flushSync();
+  const names = () => [...document.querySelectorAll('[data-testid="brain-entry"] summary')].map(row => row.textContent?.trim());
+  expect(names()).toHaveLength(41);
+  const field = document.querySelector<HTMLInputElement>('[data-testid="brain-filter"]')!;
+  const type = (text: string) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+  type('CHANGELOG');
+  expect(names()).toEqual(['release-notes']);
+  type('skill-1 helper');
+  expect(names()).toHaveLength(11);
+  type('nothing like this');
+  expect(names()).toEqual([]);
+  expect(document.querySelector('[data-testid="brain-empty-category"]')?.textContent).toBe('Nothing here matches the filter.');
+  // The counts stay the folder's, whatever the filter hides.
+  expect(document.querySelector('[data-testid="brain-category-skill"]')?.textContent).toContain('41');
 });

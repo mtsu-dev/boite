@@ -6,13 +6,19 @@ page shows what each looks like and where its limits are.
 
 ## Attach files to a message
 
-1. Press Attach files under the message box, or drop files on the
-   conversation.
+1. Press + under the message box, then Attach files, or drop files on the
+   conversation. On a computer, Attach a folder in the same menu adds every
+   file of the folder you pick; the Linux app does not offer it yet, so drop
+   or pick the files themselves there.
 2. Remove any file you added by mistake before you send.
 3. Send the message.
 
+A picture you sent shows its file name under it in the message, and a new
+conversation you start with pictures alone is first titled after the first one.
+
 A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
-message holds at most 50 files and 10 MB in all. Some agents take no images: the
+message holds at most 50 files and 10 MB in all. A PDF you attached shows its
+preview in the message, as one the agent sends: click its name or Preview. Some agents take no images: the
 composer says so, and [supported agents](supported-agents.md) lists them.
 
 Sounds and videos reach every agent as files it can open with its tools. A
@@ -33,8 +39,8 @@ most 512 MB.
   Click the preview to load the original in a viewer with zoom, fit and
   download. Animated images play in the viewer. If a preview is unavailable,
   open the image from its card.
-- A PDF has an inline preview while Chat files and previews is on (below).
-  Other files are a download.
+- A PDF has an inline preview while Chat files and previews is on (below):
+  click its name or Preview. Other files are a download.
 - The file is a copy taken when the agent sent it. It stays downloadable after
   the agent edits or deletes the original, and after a restart.
 - A paired phone downloads it too.
@@ -74,6 +80,9 @@ file is not there loses its underline.
 - Right-click a file link, or press and hold it on a phone, for Open and Copy
   path. Copy relative path appears for a file of the conversation's project,
   and Show in folder in the desktop app on the owner's computer.
+- Right-click a web link for Open and Copy link. In the desktop app, a right
+  click where Boite has no menu opens nothing, except in a text field or on
+  selected text, which keep Cut, Copy and Paste.
 - A relative path that is not found as written is looked up by its end, so
   `core.md` can open `.local/core.md`. When two files match, Boite names both
   instead of guessing.
@@ -100,8 +109,11 @@ than text. The page takes the app's theme and colors, and nothing turns it off.
 
 ![A page with sliders, placed between two paragraphs](images/inline-view-placed-desktop.png)
 
-- Pointing at a page shows Play again, View full size and Download over its
-  corner. On a phone the same actions sit in a row under it.
+- A page written in the answer has the bar of a diagram: Code shows its HTML
+  and Copy copies it.
+- A page the agent keeps as a file (`boite view`) shows Play again, View full
+  size and Download over its corner when you point at it. On a phone the same
+  actions sit in a row under it.
 - You can open Settings and return to the same conversation without losing
   your answers or slider positions. The page starts over if you select
   Play again or restart Boite.
@@ -126,14 +138,16 @@ Answers, plans and Markdown previews draw these blocks:
 | `$...$` | Text, so a price or `$PATH` stays as written |
 
 - A diagram has a bar with a copy button, a switch between Diagram and Code,
-  and Enlarge. On a touch screen the bar sits above the diagram.
+  and Enlarge. On a touch screen the bar sits above the diagram. Enlarge
+  opens it fitted to the screen, over a plain background.
 - A diagram wider than the column shrinks to fit, then scrolls. A wide formula
   scrolls sideways.
 - Copying a selection that holds a diagram or a formula copies its source.
   A `steps`, `options`, `bars` or `stats` block copies its source only when
   the whole block is selected; a part of it copies the text you selected.
 - A diagram that cannot be read shows its code and the reason. A formula that
-  cannot be read stays underlined, with the reason as a tooltip.
+  cannot be read stays as written under a red wavy line, with the reason as a
+  tooltip.
 - `steps`, `options`, `bars` and `stats` are built from one line per item in
   answers, plans and Markdown previews (in reasoning they stay code):
   `title | detail`, or `label | value | note` for bars and figures. A line that

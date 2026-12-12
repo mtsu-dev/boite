@@ -1,18 +1,18 @@
 # Conversations and projects
 
-A project is a folder on your machine. Each conversation (a thread) runs an
+A project is a folder on your machine. Each conversation runs an
 agent in a project, in that folder, in a git worktree of its own, or in a
 draft folder when you have no project yet.
 
 ## Start a conversation
 
-1. Press New thread at the top of the sidebar, or pick New thread in a
+1. Press New conversation at the top of the sidebar, or pick New conversation in a
    project's menu.
-2. The heading reads Start a thread, followed by the project. Open the project
+2. The heading reads Start a conversation, followed by the project. Open the project
    name to change it, or pick Open a folder to add one. What you already typed
    moves with it, even to a project on another machine.
-3. Turn on Worktree under the message box to work in a git worktree on its own
-   branch instead of the project folder.
+3. Turn on Worktree in the + menu of the message box (Add to the message) to
+   work in a git worktree on its own branch instead of the project folder.
 4. Type your request and send it.
 
 The chat shows Starting agent while the agent launches, then Working for once
@@ -21,7 +21,10 @@ Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
 Your message stays near the top while the reply fits below it. When the reply
 outgrows that space, the chat follows the latest text until you scroll up.
-Once the thread is done, its last reply ends on one quiet line, Worked for and
+Scrolled up, the chat shows Jump to newest, or how many messages arrived
+meanwhile, between the conversation and the message box, never over its last
+lines. Press it to go back to the end.
+Once the conversation is done, its last reply ends on one quiet line, Worked for and
 the time. Point at the reply, or move the keyboard into it, to see when it
 finished, the tokens it spent and its buttons (Copy, and Retry or Fork where
 the reply allows them). An earlier reply's line shows at rest only its marks,
@@ -29,12 +32,16 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+A reply you stopped keeps its line at rest, with a square and Stopped after
+and the time, so a cut-short answer never reads as a finished one.
 A finished reasoning step in a reply shows as one folded line, its title.
 Opening a long one shows its first words and Loading the rest of the
 reasoning until the rest arrives, on desktop and phone. A step still being
 written shows whole as it arrives.
+Time a reply spent waiting on your answer to a card is left out of its time
+and shown apart on the same line, as waited 2m 30s for you.
 The conversation header names what it is waiting on and how long the wait has
-lasted when the start time is available. In the thread list, rows waiting on
+lasted when the start time is available. In the conversation list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or
 background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
@@ -86,55 +93,69 @@ screen lit while the conversation you look at, or one of its agents, works.
 It is off by default and set on each device; the desktop app does not offer
 it. See [Phone](phone.md) for when the screen may turn off again.
 
-Add a project with Add a project at the bottom of the sidebar. The sidebar
-lists threads by project or by recent activity: on a desktop, switch between
+Add a project with the folder button at the top of the sidebar, beside New
+conversation, or with Add a project at the end of the Filter menu. Before it adds
+your whole home folder or a disk root, Boite asks you to confirm: an agent there
+could reach every file of the machine, so a folder inside it is usually enough.
+The sidebar lists conversations by project or by recent activity: on a desktop, switch between
 Projects and Recent under View in the Filter menu; on a phone, in the list's
-title. On a desktop, your mochis and teams head the sidebar, above the threads
-([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
+title. Recent puts pinned conversations on top, then groups the rest under Today,
+Yesterday and older dates, by when you last wrote in each; a list from a
+single day has no headings. On a phone, each Recent row names its project
+under its title. On a desktop, your mochis and teams head the
+sidebar, above the conversations ([mochis](mochis.md)), and Activity, Contacts, the work at hand, machines, updates, limits and
 Settings sit in a compact bar at its foot. The two arrows at the start of the
 list's head go back and forward through the conversations and pages you opened,
 as a mouse's side buttons do.
 
 When you reopen Boite on a device you have used before, your projects, pinned
-threads and last conversation can appear while it connects. Boite updates them
+conversations and the last one you opened can appear while it connects. Boite updates them
 when the machine answers.
 
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
-Fold a project to hide its threads. Its heading shows the thread count just
-after the project name, on desktop and phone.
+Fold a project to hide its conversations. Only while it is folded, its heading shows
+how many conversations it holds, just after the project name, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
-Below them, Inactive gathers the projects where no thread runs and nothing
-waits on you; fold it to hide them. No threads, closed at launch, lists the
-projects without a single thread: choose one to start a thread there. Archived
-projects come last, closed too. Turn off Inactive projects in the Filter menu
-to keep every project in the main list.
+Below them, Inactive gathers the projects where no conversation runs and nothing
+waits on you; fold it to hide them. The project of the conversation you have
+open stays among the others until you leave it. When no project has anything
+running or waiting, they stay at the top instead. No conversations, closed at launch, lists the
+projects without a single conversation: choose one to start a conversation there. Archived
+projects come last, closed too: choosing one restores it and starts a conversation
+there, and a toast says it was restored, with Undo. A project in either list keeps its menu (Rename,
+Copy path, Manage project) on the dots at the end of its row; Copy path says in
+a toast that the path is copied. Turn off Inactive projects in the Filter menu
+to keep every project in the main list. Each switch of the menu says under its
+name what it does. Under Sort by, on desktop and phone, choose Last activity or
+Custom order; with Custom order, drag a project on a desktop, or use the arrows
+beside its name on a phone.
 
-A thread with a pull request keeps its last badge on this device. When you
-reopen Boite, the badge can appear as soon as the thread is listed, and Boite
+A conversation with a pull request keeps its last badge on this device. When you
+reopen Boite, the badge can appear as soon as the conversation is listed, and Boite
 updates it when it checks again.
 
-The Threads tab on a phone shows how many threads are at work across your
+The Conversations tab on a phone shows how many conversations are at work across your
 machines. When subagents are at work too, a second, lighter number beside it
 counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
-for the threads at work, mochis at work included, then a bot for their
+for the conversations at work, mochis at work included, then a bot for their
 subagents. They show only while something runs; point at them to read them in
-words, or click them to see those threads with their project, their machine and
+words, or click them to see those conversations with their project, their machine and
 their subagents, and open one. When the sidebar is too narrow for them, the
 foot drops the limits' time left first, then the subagents' number; both stay
 in the cards you see on hover.
 
 Activity lists four things: the questions and permissions that wait on you,
-failures you have not opened, the threads their agent put in Done before you
-read its last answer (Done by their agent), then News from Boite. Such a thread
+failures you have not opened, the conversations their agent put in Done before you
+read its last answer (Done by their agent), then News from Boite. Such a conversation
 stays in your list until you read it, then goes to Done. A turn that only
-finished is not listed: its row in the thread list shows it. A helper's failure
-belongs to the thread that started it, and leaves Activity once that thread is
+finished is not listed: its row in the conversation list shows it. A helper's failure
+belongs to the conversation that started it, and leaves Activity once that conversation is
 in Done.
 
-A middle click on the Activity button sends the threads under Done by their
+A middle click on the Activity button sends the conversations under Done by their
 agent to Done on every machine, without opening it. Failures, questions and
 permissions stay, and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
@@ -143,13 +164,49 @@ failures and News from Boite too.
 ## Find conversations and messages
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
-thread list and choose Search all. Search by thread title, project, model,
-branch or pull request number. For example,
+conversation list or Activity and choose Search all: what you typed there is the
+first search, or tap the three dots in a conversation, then Search all.
+Search by conversation title, project, model, branch or pull request number. For example,
 type `opus orchard` to find Orchard conversations that used Opus.
+You can type right after the shortcut: the keys go to the search, not to
+the message box, even while it opens.
 
-Mentions in messages shows the best matching message in each conversation,
-including archives. Put a phrase in double quotes to find its words together.
-Choose a mention to open the conversation at that message.
+Mentions in messages, at the end of the list, shows the best matching message
+in each conversation, including archives. It arrives last, so the rows above
+never move under the pointer or Enter. Put a phrase in double quotes, or in « » guillemets, to find its words together.
+Choose a mention to open the conversation at that message. Type a command's
+whole name, such as `Show the subagents`, and it comes first, so Enter runs it.
+
+The same list runs commands, found by their name or by other words for what
+they do, in the app's language: in French, `parametres` finds Open settings.
+With a conversation or a draft open, it also holds Send the message and Stash
+the composer text, which act on the message box as their shortcuts do, and
+the model, effort, permissions and Attach files of the box the chat shows.
+Stashing empties the box and a note says so, with Take it back.
+
+- With a conversation open, Files lists the files of its project whose name
+  matches what you typed, such as `readme`. Choose one to open it in the side
+  panel.
+- Color themes lists every theme of Appearance, each with a swatch of its
+  colors and In use beside the current one. Type `theme` or a theme's name,
+  such as `nord`, and choose one to apply it.
+- On a computer, the foot of the list names its keys: the arrows move, Enter
+  opens, Esc closes.
+
+## Several conversations open
+
+Keep a few conversations open as tabs above the chat and switch between them
+in one click. To open one beside the conversation you are reading, choose Open
+in a new tab in its row's menu, or Ctrl+click it (Cmd+click on Mac) or click
+it with the middle button. On a phone, press and hold the row and choose Open
+in a new tab.
+
+Each tab keeps its place in the conversation and what you were typing. A dot
+before a title means something arrived there that you have not read. A
+conversation opened the usual way, from the list, a link or Ctrl+K, takes the
+place of the tab you are on; a new conversation joins the tabs beside it. Close
+a tab with its cross or a middle click; the tabs go once only one is left. They
+stay on this device after a restart.
 
 ## Drafts without a project
 
@@ -159,11 +216,18 @@ Drafts live in `Documents/Boite`, and each
 conversation started there gets a folder of its own, named after the day and
 the first words of its title, such as `2026-09-23 Plan the trip to Lisbon`.
 The agent works in that folder, so what it writes stays with the conversation.
-The folder keeps its name when the title changes later.
+The folder keeps its name when the title changes later. A folder Boite made
+ready while you were still typing the first message keeps a provisional name,
+the day then `Draft-` and a code, since the agent already works there.
 
 - The drafts folder is not a git repository, so the Worktree switch is hidden
   there.
 - Under the message box, Work in a folder of mine opens a folder instead.
+- A draft that grew can become a project: right-click its row, or press and
+  hold it on a phone, then Make its folder a project. Its folder is added as
+  a project named after the folder, or after the day and the first words of
+  the title when the folder still has its provisional name, and the
+  conversation moves into it.
 - On Windows, Boite follows a Documents folder that OneDrive or you moved. On
   Linux it reads the Documents folder your desktop sets.
 - A paired phone can start a draft too.
@@ -172,7 +236,7 @@ The folder keeps its name when the title changes later.
 
 Turn on Incognito at the right of the draft's header before the first send.
 The conversation and its folder are erased as soon as you leave it: open
-another thread, start a new draft, archive it or delete it. It never shows in
+another conversation, start a new draft, archive it or delete it. It never shows in
 the sidebar, the command palette or the phone's lists, and its usage leaves
 the Usage page with it. You cannot fork it or move it to a project. Files the
 agent's own CLI writes elsewhere, such as its session transcripts in your home
@@ -184,13 +248,15 @@ A new worktree conversation starts from the project's default branch. Boite
 checks the remote for its latest commit and uses the local default branch when
 offline. Boite renames the temporary branch after the conversation's title
 while the first turn runs. A branch you named yourself, or one with a remote,
-keeps its name. The header shows the branch.
+keeps its name. With Branch on in Settings, Appearance, Buttons (Every button
+turns it on), the menu under the conversation's title shows the branch in its
+group whose name starts with Branch; pick it to copy the name. The conversation's row in the sidebar shows it on hover.
 
 - Worktree by default, in a project's Manage project menu, turns the switch on
-  for every new thread there.
+  for every new conversation there.
 - Settings, General, Worktrees sets where new worktrees go: In each project
   (under `.boite/worktrees`) or One shared folder.
-- A worktree stays on disk after its thread is archived. Show worktrees lists
+- A worktree stays on disk after its conversation is archived. Show worktrees lists
   them; Remove deletes the folder and its branch, and Remove the clean ones
   clears those with nothing to lose.
 - When a worktree's folder is deleted by hand or by a script while its branch
@@ -229,21 +295,24 @@ keeps its name. The header shows the branch.
 
 ## Titles
 
-A thread first takes the first line of your prompt. While the first turn runs,
+A conversation first takes the first line of your prompt. While the first turn runs,
 the agent's small model writes a short title of 2 to 6 words. When your request
 leaves the subject unclear ("fix this", a bare link or image), the title is
 refined once the first answer is done. A title you set yourself is never
 replaced.
 
-- Rename a thread with Rename in its thread menu, or in the header.
-- Choose Copy thread ID in the thread menu to put the thread's ID on the clipboard.
-- Pin and Unpin, in the thread menu, pin a thread in the sidebar or release
+- Rename a conversation with Rename in its conversation menu, in the header, or with F2:
+  on its row in the sidebar it renames that row, anywhere else the open conversation. In the header, Enter keeps the new title; Escape keeps the old
+  one and puts the cursor back in the message box. A double click on a row opens the conversation and puts
+  the cursor in its message box.
+- Choose Copy conversation ID in the conversation menu to put the conversation's ID on the clipboard.
+- Pin and Unpin, in the conversation menu, pin a conversation in the sidebar or release
   it. Move to a project, in the same menu, moves a conversation to another
   project, on a computer or a phone.
-- Regenerate title, in the thread menu or the title menu, asks again. The item
+- Regenerate title, in the conversation menu or the title menu, asks again. The item
   reads Writing a title while it works.
 - Settings, General, Agent replies, Title model picks the model. Automatic
-  uses the thread's own agent on its small model.
+  uses the conversation's own agent on its small model.
 - Muse Code, OpenCode, Antigravity and Grok keep the prompt's title under
   Automatic.
 
@@ -262,23 +331,53 @@ conversations are not exported.
 
 On a desktop, notifications appear in the top-right corner, under the top bar,
 without moving the conversation. On a phone, they sit
-above the message box or the bottom tabs.
+above the message box or the bottom tabs. In Settings, they sit at the foot of
+the page, which makes room for them, so they never cover a setting. The
+Getting started tour moves them out beside it.
+
+An error stays until you close it. A minor one, and the one a failed subagent
+raises, clear after five seconds; the subagent's row in Subagents still says
+Failed.
 
 On macOS, the installed app sends system notifications as Boite. macOS asks
 for permission on the first system notification. Change that permission in
 System Settings > Notifications > Boite.
 
+## Hide a conversation until later
+
+Choose Hide until later in the conversation menu, on a computer or a phone, then pick
+when the conversation comes back: In an hour, This evening, Tomorrow morning
+(9:00), Next week (Monday at 9:00), or Pick a date and time. Each choice shows
+the time it stands for. This evening is offered until an hour before 18:00.
+Pick a date and time opens a dialog with a date and time field; choose Hide.
+The time must be in the future and within a year.
+
+- The conversation leaves Recent, the project lists and Activity. Its row waits
+  in Hidden until later, a fold under the Recent list, with the time it comes
+  back. Select the row to read the conversation.
+- When the time comes, the conversation is listed again, marked unread. The
+  time is kept by the machine that holds the conversation, so it comes back even
+  if Boite was closed, on every device.
+- It comes back early when you send a message in it, or when its agent asks for
+  a permission or asks a question.
+- Show now, in the same menu, lists it again at once. Archiving the conversation
+  or moving it to another machine cancels the hide.
+- Incognito and archived conversations cannot be hidden.
+
 ## Done, archived and deleted
 
-- Mark done moves a thread to the Done group. Archive puts it aside to pick up
-  later; the toast offers Undo, or press Ctrl+Z.
-- A project's archived threads open under its card from the archive count in
+- Mark done moves a conversation to the Done group; its toast says the day the
+  conversation will be deleted (Settings, General, Delete done conversations after).
+  Archive keeps it in the Archived list to pick up later; the toast offers Undo,
+  or press Ctrl+Z. An archived conversation says so over the message box.
+- A project's archived conversations open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.
-- Archived threads is also a section of Settings, General, for every project.
+- Archived conversations is also a section of Settings, General, for every project.
   Filter and the command palette open it there. Each row shows the
-  project, why the thread was archived and when it will be deleted, with
-  Restore and Delete. Select a title to read the conversation. Restore it from
+  project, why the conversation was archived (marked done, archived by you, a merged
+  pull request or a plugin) and when it will be deleted, with Restore and
+  Delete. A conversation you archived yourself says it is kept until you delete it. Select a title to read the conversation. Restore it from
   the row or from the open conversation before sending a message. Restoring brings back your message
   draft. Its agent starts again with your first message.
 - A project's Done list opens from the Done count in its heading, on desktop
@@ -286,21 +385,24 @@ System Settings > Notifications > Boite.
   The row shows when each conversation was put away. To reveal Restore on
   desktop, point to the row or focus it with the keyboard. Restore is visible
   on touch screens.
-- Delete done threads after (days) defaults to 3. Manual archives are kept.
-- Delete shows how long the conversation's machine keeps its history. Choose
-  Archive in the same dialog to put a current conversation aside.
+- Delete done conversations after (days) defaults to 3. Manual archives are kept.
+- Delete shows how long the conversation's machine keeps its history and where
+  to restore it. Choose Archive in the same dialog to put a current
+  conversation aside. Its toast offers Undo for a few seconds.
 - The owner can restore a deleted conversation from Show deleted conversations
   for the number of days set in Keep deleted conversations for. Find both under
-  Settings, General on desktop and Settings, General, Archived threads on
-  a phone. Pick a machine in Archived threads to change its retention settings.
+  Settings, General on desktop and Settings, General, Archived conversations on
+  a phone. Pick a machine in Archived conversations to change its retention settings.
   On a paired phone, use Undo in the confirmation toast immediately after
-  deleting a conversation.
+  deleting a conversation; later, restore it from the machine the dialog and
+  the toast name.
 - Once a mode is picked in Conversation storage, it replaces Keep deleted
   conversations for: see [Conversation storage](#conversation-storage).
-- Archive project takes a project out of the list. Its threads keep running,
-  and a new thread brings it back. Remove from Boite stops its conversations
+- Archive project takes a project out of the list. Its conversations keep running,
+  and a new conversation in it, or adding its folder again, brings it back. Remove from Boite stops its conversations
   and hides the project. Add the same folder again to recover its history and
   reopen the conversations that were open. Files on disk stay in place.
+  Drafts offers neither: it is where a conversation without a folder lands.
 
 ## Import a Claude Code or Codex session
 
@@ -311,7 +413,7 @@ Conversations you've already imported stay available in a Release.
    Manage project, Import a session.
 2. Pick a session started in that folder. One already imported shows
    Imported.
-3. Boite opens a thread with its history, and your next message continues the
+3. Boite opens a conversation with its history, and your next message continues the
    same session.
 
 The list holds the Claude Code and the Codex sessions of that folder, for
@@ -331,7 +433,7 @@ logo, pick Refresh icon in Manage project.
 - [First steps](first-steps.md): your first project and conversation.
 - [Models](models.md): change the agent or model in a conversation.
 - [Secrets](secrets.md): give an agent a key without pasting it in the chat.
-- [Experiments](experiments.md): unfinished features, in Nightly builds, such as the animated background of a new thread.
+- [Experiments](experiments.md): unfinished features, in Nightly builds, such as the animated background of a new conversation.
 - Technical reference: [drafts](internals/drafts.md),
   [titles](internals/titles.md), [imports](internals/imports.md),
   [project icons](internals/project-icons.md).
@@ -340,7 +442,7 @@ logo, pick Refresh icon in Manage project.
 ## Conversation storage
 
 Agents write a lot to disk as they work. Conversation storage, under
-Settings, General (Settings, General, Archived threads on a phone), decides
+Settings, General (Settings, General, Archived conversations on a phone), decides
 what the machine keeps as a conversation ages. Nothing changes until you pick
 a mode and press Apply.
 

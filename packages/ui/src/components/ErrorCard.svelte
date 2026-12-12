@@ -56,7 +56,7 @@
   details[open] summary :global(svg) { transform: rotate(90deg); }
   /* The log on the page's own ground, no second frame inside the notice. */
   pre { margin: 6px 0 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-muted-foreground); font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     summary { min-height: var(--control-touch); }
   }
 </style>

@@ -7,7 +7,7 @@
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial } from '../lib/focus';
   import { bytes, percent } from '../lib/format';
-  import { nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -125,12 +125,13 @@
       const named = accountId ? accounts.find((a) => a.id === accountId) ?? null : null;
       // In a terminal the user's own CLI signs in, the way they would have typed it.
       const own = terminal ? accounts.find((a) => a.isolationDir === null && a.status !== 'ok') : undefined;
-      const account = (named && (named.isolationDir !== null || terminal) ? named : own ?? signInTarget(accounts))
-        ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
+      const existing = named && (named.isolationDir !== null || terminal) ? named : own ?? signInTarget(accounts);
+      const account = existing ?? await store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: false });
       if (account) {
         accountId = account.id;
         if (terminal) store.showLoginTerminal(account.id);
-        else await store.loginAccount(account.id);
+        // An account made for this sign-in leaves with it when the sign-in cannot start.
+        else if (!await store.loginAccount(account.id) && !existing) { await store.removeAccount(account.id); accountId = null; }
       }
     } finally { busy = false; }
   }
@@ -289,8 +290,13 @@
               <p>{fill(strings.connect.external, { provider: provider.name })}</p>
               <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
             {:else if step === 'ready'}
-              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(strings.connect.ready, { provider: provider.name })}</span></p>
-              <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
+              {@const free = freeOnly(provider, accounts)}
+              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(free ? strings.connect.readyFree : strings.connect.ready, { provider: provider.name })}</span></p>
+              <div class="row-actions">
+                <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
+                <!-- No account needed: a sign-in only adds models, offered after the way to start. -->
+                {#if free && provider.login}<button type="button" class="quiet" data-testid="connect-sign-in-more" disabled={busy} onclick={() => void signIn()}><span class="ui-label">{strings.connect.signInMore}</span></button>{/if}
+              </div>
             {/if}
           </div>
         {/if}
@@ -394,7 +400,7 @@
   .bar.indeterminate { width: 30% !important; animation: slide 1.2s var(--ease-out-quint) infinite var(--loops); }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(330%); } }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { align-items: flex-end; padding: 0; }
     .dialog { width: 100%; max-height: calc(90dvh - env(safe-area-inset-top, 0px)); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; }
     .body { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }

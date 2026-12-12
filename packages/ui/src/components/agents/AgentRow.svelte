@@ -6,6 +6,7 @@
   import type { ThreadWait } from '../../lib/background';
   import { fill, strings } from '../../lib/strings';
   import { ago, elapsed, exactTime } from '../../lib/format';
+  import { nextWakeLine } from '../../lib/schedule';
   import { secondClock } from '../../lib/clock.svelte';
   import { wordFit } from '../../lib/word-fit';
   import type { Machine } from '../../lib/workspace.svelte';
@@ -78,7 +79,7 @@
 
   const missed = $derived(fill(unread === 1 ? strings.agents.missedOne : strings.agents.missedMany, { count: String(unread) }));
   /** The next wake in words, for the row's tooltip and assistive tech. */
-  const wakeText = $derived(wake ? fill(strings.agents.nextWake, { name: wake.label, when: exactTime(wake.at) }) : '');
+  const wakeText = $derived(wake ? nextWakeLine(wake) : '');
   /** Counting time reads the second clock, only while it works: the list's clock ticks far slower. */
   /** The one coloured mark a state wears; rest and sleep wear none. */
   const mark = $derived(tone === 'working' ? 'running' as const : tone === 'waiting' || tone === 'error' ? tone : null);
@@ -215,7 +216,7 @@
   .rename { flex: 1; min-width: 0; height: 22px; padding: 0 6px; }
   /* A long press opens the menu, not the system's link and text callout. */
   .row { -webkit-touch-callout: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .row { min-height: 60px; padding: 10px 12px 10px 10px; gap: 12px; }
     .title { font-size: var(--text-reading); }
     .detail-line { font-size: var(--text-sm); }

@@ -38,8 +38,9 @@ export function originalSearchRange(text: string, folded: string, start: number,
   return { start: originalStart, end: offset };
 }
 
+/** A phrase sits in straight quotes, typographic ones or French guillemets, whatever the keyboard types. */
 export function messageSearchTerms(query: string): MessageSearchTerm[] {
-  return Array.from(query.matchAll(/"([^"]*)"|([^\s"]+)/gu)).flatMap<MessageSearchTerm>(match => {
+  return Array.from(query.matchAll(/["“”«»]([^"“”«»]*)["“”«»]|([^\s"“”«»]+)/gu)).flatMap<MessageSearchTerm>(match => {
     const words = Array.from((match[1] ?? match[2] ?? '').matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu), word => foldSearch(word[0]));
     return words.length && match[1] !== undefined ? [{ words, exact: true }] : words.map(word => ({ words: [word], exact: false }));
   });
@@ -91,7 +92,11 @@ export function messageMatchRanges(text: string, terms: readonly MessageSearchTe
 export function gradeMessage(text: string, terms: readonly MessageSearchTerm[]): Pick<ThreadMessageMatch, 'score' | 'snippet'> | null {
   if (!terms.length) return null;
   const body = text.replace(/\s+/gu, ' ').trim();
-  const matches = rangesOf(body, terms).sort((a, b) => a.start - b.start);
+  const found = rangesOf(body, terms);
+  // The window stands on each term's best kind of match: a whole word typed is shown, not a word that only holds it.
+  const finest = new Map<number, number>();
+  for (const { term, quality } of found) finest.set(term, Math.max(finest.get(term) ?? 0, quality));
+  const matches = found.filter(match => match.quality === finest.get(match.term)).sort((a, b) => a.start - b.start);
   const counts = new Map<number, number>();
   let left = 0;
   let best: (SearchRange & { width: number }) | undefined;

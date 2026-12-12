@@ -59,7 +59,7 @@
       "close": { "processes": ["opencode.exe", "opencode2"] }
     }
   },
-  "auth": { "kind": "oauth-cli", "sqlite": { "file": "opencode/opencode.db", "tables": ["credential", "account", "control_account"] } },
+  "auth": { "kind": "oauth-cli", "sqlite": { "file": "opencode/opencode.db", "tables": ["credential", "account", "control_account"] }, "optional": true },
   "login": { "command": ["opencode2", "auth", "login", "--standalone"], "terminal": true },
   "shared": [
     {

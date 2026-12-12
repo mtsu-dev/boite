@@ -380,7 +380,11 @@ keeps its size: a running scene compares the density at each frame, a still
 one listens to a `resolution` media query. The words of the
 empty screen (the pieces marked `data-backdrop-calm`) are measured, and the
 shader dims the scene in an oval around them. A device that asks for reduced
-motion gets one still frame. A phone keeps the draft mounted under its list
+motion gets one still frame. A page left alone for 30 seconds (no key, click,
+wheel or mouse move) slows the scene to a stop on its last frame, and the
+next of them sets it going again: an empty screen left open costs nothing.
+The window hidden, behind another application or at rest stops it too
+(`data-at-rest`, `lib/at-rest.ts`). A phone keeps the draft mounted under its list
 and its settings: `App.svelte` says so to `ChatView` (`covered`), which stops
 the loop there and starts it again on the way back, on a browser without
 `content-visibility` too. A

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ago, bytes, clockTime, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath } from './format';
+import { agentLabel, ago, bytes, clockTime, count, dayClock, effortName, elapsed, formatTokens, levelName, longDay, millis, percent, quotaLimitName, quotaResetTime, quotaWindowName, relativeTime, shortPath, shortProjectName, threadTitle, titleFrom } from './format';
 import { setLocaleSetting } from './i18n.svelte';
 
 test('elapsed reads like a stopwatch', () => {
@@ -11,6 +11,16 @@ test('elapsed reads like a stopwatch', () => {
   expect(elapsed(86_399_000)).toBe('23h 59m');
   expect(elapsed((70 * 24 + 16) * 3_600_000 + 4 * 60_000)).toBe('70d 16h');
   expect(elapsed(-5)).toBe('0s');
+});
+
+test('elapsed takes the language\'s units: French reads minutes as min, beside the sidebar\'s "6 min"', async () => {
+  await setLocaleSetting('fr');
+  try {
+    expect(elapsed(12_900)).toBe('12\u00a0s');
+    expect(elapsed(210_000)).toBe('3\u00a0min\u00a030\u00a0s');
+    expect(elapsed(3_720_000)).toBe('1\u00a0h\u00a002');
+    expect(elapsed((70 * 24 + 16) * 3_600_000)).toBe('70\u00a0j\u00a016\u00a0h');
+  } finally { await setLocaleSetting('en'); }
 });
 
 test('one time rule everywhere: now, minutes and hours under a day, then the date, clock skew clamped to now', async () => {
@@ -58,7 +68,7 @@ test('durations, sizes, effort levels and quota windows follow the language the 
   expect(quotaLimitName('5 hours')).toBe('5-hour');
   await setLocaleSetting('fr');
   try {
-    expect(millis(38_000)).toBe('38s');
+    expect(millis(38_000)).toBe('38\u00a0s');
     expect(bytes(3.5 * 1024 ** 3)).toBe('3,5 Go');
     expect(levelName({ id: 'high', label: 'High' })).toBe('Élevé');
     expect(levelName({ id: 'fast', label: 'Fast' })).toBe('Rapide');
@@ -129,4 +139,56 @@ test('a project folder keeps its root and last two folders, the home folded to ~
   expect(shortPath('/srv/app')).toBe('/srv/app');
   expect(shortPath('/home/chris')).toBe('~');
   expect(shortPath('C:\\')).toBe('C:\\');
+});
+test('an agent whose one model carries its own name is named once, a distinct model follows its agent', () => {
+  const owner = {
+    providers: [{ id: 'echo', name: 'Echo' }, { id: 'claude', name: 'Claude' }],
+    modelsOf: (providerId: string) => (providerId === 'echo' ? [{ id: 'echo-1', name: 'Echo' }] : [{ id: 'opus', name: 'Opus' }])
+  };
+  expect(agentLabel(owner, { providerId: 'echo', accountId: 'a', model: 'echo-1' })).toBe('Echo');
+  expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: 'opus' })).toBe('Claude · Opus');
+  expect(agentLabel(owner, { providerId: 'claude', accountId: 'a', model: null })).toBe('Claude');
+});
+
+test('a council\'s salon is named in the reader\'s language; any other title stays as written', async () => {
+  await setLocaleSetting('fr');
+  try {
+    expect(threadTitle({ title: 'Council · Review the plan', councilId: 'cnl_1' })).toBe('Conseil · Review the plan');
+    expect(threadTitle({ title: 'Council · Review the plan' })).toBe('Council · Review the plan');
+  } finally { await setLocaleSetting('en'); }
+  expect(threadTitle({ title: 'Council · Review the plan', councilId: 'cnl_1' })).toBe('Council · Review the plan');
+});
+
+// The bundled faces have no narrow no-break space: French "1 700" lost its gap beside a "2 000" that kept it.
+test('French thousands are grouped with a space every bundled face draws', async () => {
+  await setLocaleSetting('fr');
+  try {
+    expect(count(1_700)).toBe('1\u00a0700');
+    expect(count(2_000_000)).toBe('2\u00a0000\u00a0000');
+  } finally { await setLocaleSetting('en'); }
+});
+
+test('a share reads as the language writes it, French with its space before the sign', async () => {
+  expect(percent(19.4)).toBe('19%');
+  expect(percent(19.44, true)).toBe('19.4%');
+  await setLocaleSetting('fr');
+  try {
+    expect(percent(19.4)).toBe('19\u00a0%');
+    expect(percent(0.04, true)).toBe('0\u00a0%');
+  } finally { await setLocaleSetting('en'); }
+});
+
+test('a title cut from a long prompt ends with a mark, a short one stays whole', () => {
+  const long = 'orchard planning meeting notes for the big autumn harvest with all the growers';
+  expect(titleFrom(long)).toBe('orchard planning meeting notes for the big autumn harvest...');
+  expect(titleFrom('Fix the scheduler\nmore lines')).toBe('Fix the scheduler');
+});
+
+test('a long project name is cut for a toast or a tooltip, a short one stays whole', () => {
+  expect(shortProjectName({ name: 'boite' })).toBe('boite');
+  const long = shortProjectName({ name: 'Quarterly-planning-workspace-'.repeat(7) });
+  expect(Array.from(long)).toHaveLength(40);
+  expect(long.endsWith('…')).toBe(true);
+  // A character outside the basic plane is never split in two.
+  expect(shortProjectName({ name: '\u{1F680}'.repeat(50) }, 5)).toBe('\u{1F680}'.repeat(4) + '…');
 });

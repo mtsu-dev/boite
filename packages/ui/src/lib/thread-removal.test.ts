@@ -80,6 +80,18 @@ test.each([['archive', false], ['removeThread', false], ['removeThread', true]] 
   } finally { releaseMutation(); releaseOpen(); await Promise.all([mutation, opening]); }
 });
 
+test('reopening with nothing archived says so', async () => {
+  const store = await ready();
+  const client = store.client!, call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    const answer = await call(method, params as never);
+    return method === 'threads.list' ? (answer as { archived?: boolean }[]).filter(thread => !thread.archived) as never : answer;
+  });
+  expect(await reopenLastArchived(store)).toBe(false);
+  expect(store.error).toBe('No archived conversation to reopen.');
+  expect(store.errorSeverity).toBe('minor');
+});
+
 test('deleting a just-archived thread removes its undo offer and reopening skips it', async () => {
   const store = await ready();
   expect(await archiveThread(store, 't-trace')).toBe(true);
@@ -185,6 +197,8 @@ test.each([0, 12])('deletion shows the owning machine’s retention (%s days) an
   const removal = deleteThread(store, thread);
   try {
     expect(confirm.current?.body).toContain(days === 0 ? 'indefinitely' : '12 days');
+    // It names where they come back.
+    expect(confirm.current?.body).toContain('Deleted conversations, in Settings, General.');
     expect(confirm.current?.altLabel).toBe(strings.sidebar.archive);
   } finally { confirm.answer('alt'); await removal; }
   expect(await store.client!.call('threads.deleted', {})).toEqual([]);
@@ -197,9 +211,13 @@ test('a paired phone deletes a conversation and undo brings it back', async () =
   store.attach(new FakeClient({ delayMs: 0, principal: 'session' }));
   await store.connect();
   expect(store.owner).toBe(false);
-  vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
+  const choose = vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
   expect(await deleteThread(store, store.threads.find(t => t.id === 't-trace')!)).toBe(true);
   expect(store.threads.some(t => t.id === 't-trace')).toBe(false);
+  // Its own Settings have no list of deleted conversations: both lines name the machine that has it.
+  const host = store.core!.hostname;
+  expect(choose.mock.calls[0]![0].body).toContain(`in Settings, General, on ${host}.`);
+  expect(undo.current?.message).toContain(`in Settings, General, on ${host}.`);
   await undo.take();
   expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
   expect(store.error).toBeNull();

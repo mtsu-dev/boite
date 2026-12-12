@@ -156,7 +156,8 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     await requireCwd(core, params.threadId);
     return core.threads.compact(params.threadId, params.expectedSelectionVersion);
   });
-  core.router.register('threads.rewind', (params) => core.threads.rewind(params.threadId, params.messageId, params.images === true));
+  core.router.register('threads.rewind', (params) => core.threads.rewind(params.threadId, params.messageId, params.images === true, params.keep === true));
+  core.router.register('threads.unrewind', (params) => core.threads.unrewind(params.threadId, params.messageId));
   core.router.register('threads.mergeBack', params => core.threads.branching.mergeBack(params));
   core.router.register('threads.fork', (params) => core.threads.fork(params.threadId, params.messageId, params.worktree === true));
   core.router.register('threads.list', (params) => core.threads.list(params));
@@ -267,6 +268,9 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (principal === 'plugin' && pluginId !== undefined) {
       return archiveForPlugin(core, params.threadId, pluginId);
     }
+    // A mochi's thread comes back with its mochi: its profile rules the thread's archive state (`AgentStore.#edited`).
+    const agent = params.archived === false ? core.workforce.agentOfThread(params.threadId) : null;
+    if (agent?.status === 'archived' && agent.builtin === undefined) core.workforce.setStatus(agent, 'active');
     const thread = core.threads.archive(params.threadId, params.archived !== false, params.onlyIfIdle === true);
     if (!thread.archived) return thread;
     const { pending } = await core.delegation.remote.pendingQuotaStops(thread.id);
@@ -285,6 +289,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('threads.moveMachineCancel', params => core.threads.machineMoves.cancel(params.threadId));
   core.router.register('threads.recoverFolder', (params) => recoverFolder(core, params));
   core.router.register('threads.pin',(params) => core.threads.pin(params.threadId, params.pinned !== false));
+  core.router.register('threads.snooze', (params) => core.snoozes.set(params.threadId, params.until));
   core.router.register('threads.markRead', (params) => {
     core.threads.markRead(params.threadId, params.interruptionAt);
     return { ok: true } as const;
@@ -347,7 +352,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('turns.steer', (params, ctx) => steerUser(core, core.threads, params, promptOrigin(ctx.connection, core.clients.use(ctx.connection)), pluginActor(core, ctx.connection.identity)));
   core.router.register('permissions.list', (params) => core.threads.listPermissions(params.threadId));
   core.router.register('permissions.answer', (params) => {
-    core.threads.answerPermission({ requestId: params.requestId, decision: params.decision });
+    core.threads.answerPermission({ requestId: params.requestId, decision: params.decision, ...(params.always !== undefined ? { always: params.always } : {}) });
     return { ok: true } as const;
   });
   core.router.register('questions.list', (params) => core.threads.listQuestions(params.threadId));

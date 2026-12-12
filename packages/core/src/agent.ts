@@ -16,6 +16,7 @@ import type { Core } from './core.ts';
 import { refused } from './errors.ts';
 import { newToken } from './ids.ts';
 import { registerGitMethods } from './git.ts';
+import { registerAgentChangeMethods } from './agent-changes.ts';
 import { registerTodoMethods } from './todos.ts';
 import { existingInside, registerWorkdirMethods, resolveInside } from './workdir.ts';
 import { publishArtifact, publishProof, readArtifact } from './artifacts.ts';
@@ -88,13 +89,25 @@ export function agentEnvFor(
   for (const key of Object.keys(env)) {
     if ((platform === 'win32' ? key.toUpperCase() : key) === 'BOITE_DATA_DIR') delete env[key];
   }
-  if (fields.cliDir === null) return env;
+  return cliOnPath(env, fields.cliDir, platform);
+}
+
+/**
+ * `env` with the directory of the `boite` shim in front of its PATH, written in place: a thread's agents and the
+ * shells of its terminal panel both run `boite`. Null leaves it as it is.
+ */
+export function cliOnPath(
+  env: Record<string, string | undefined>,
+  cliDir: string | null,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string | undefined> {
+  if (cliDir === null) return env;
   const key = platform === 'win32'
     ? Object.keys(env).find((name) => name.toLowerCase() === 'path') ?? 'PATH'
     : 'PATH';
   const current = env[key] ?? '';
-  if ((current.split(delimiter)[0] ?? '') === fields.cliDir) return env;
-  env[key] = current.length === 0 ? fields.cliDir : `${fields.cliDir}${delimiter}${current}`;
+  if ((current.split(delimiter)[0] ?? '') === cliDir) return env;
+  env[key] = current.length === 0 ? cliDir : `${cliDir}${delimiter}${current}`;
   return env;
 }
 
@@ -330,6 +343,7 @@ export function registerAgentMethods(core: Core): void {
   });
   registerTodoMethods(core);
   registerGitMethods(core);
+  registerAgentChangeMethods(core);
   registerWorkdirMethods(core);
 
   // A manual archive stops its processes. Automatic merged-PR Done lets the

@@ -94,6 +94,24 @@ test('a PC drive path in a thread on a Linux machine opens on this computer, and
   expect(calls('open_client_path')).toHaveLength(1);
 });
 
+test('a path into a thread folder whose name holds a space links whole and opens that file', async () => {
+  const cwd = '/home/ada/Documents/Boite/2026-12-10 Draft-s2rb';
+  const { store, panel } = storeOf({ cwd });
+  show(`Voici ${cwd}/rapport.md et ${cwd}/notes/plan.md.`, store);
+  await vi.waitFor(() => expect(document.querySelectorAll('a.file-link')).toHaveLength(2));
+  const [report, plan] = document.querySelectorAll<HTMLAnchorElement>('a.file-link');
+  expect(report!.textContent).toBe(`${cwd}/rapport.md`);
+  expect(report!.dataset.filePath).toBe(`${cwd}/rapport.md`);
+  expect(plan!.dataset.filePath).toBe(`${cwd}/notes/plan.md`);
+  // The words around stay as written, the sentence's full stop outside the link.
+  expect(query('[data-testid=text-part]').textContent).toBe(`Voici ${cwd}/rapport.md et ${cwd}/notes/plan.md.`);
+  report!.click();
+  await vi.waitFor(() => expect(panel.openFile).toHaveBeenCalledWith('rapport.md', undefined));
+  // A file of the conversation's folder: its menu copies the path relative to it.
+  report!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  expect(contextMenu.current?.items.map(item => item.id)).toContain('copy-relative');
+});
+
 test('a file found nowhere drops its underline and says where it was looked for, with the path to copy', async () => {
   const { calls } = shell({ 'N:\\dev\\notes.md': 'document' });
   const { store } = storeOf({ os: 'linux', locateFile: async (_thread, path) => ({ ok: true, value: path === 'here.txt' ? [path] : [] }) });
@@ -526,4 +544,19 @@ test('file link lookups keep the newest entries within the per-store cache bound
   // The slow in-flight lookup was not evicted and still marks its link when it settles.
   finishSlow({ ok: true, value: [] });
   await vi.waitFor(() => expect(query<HTMLAnchorElement>('a.file-link').hasAttribute('data-missing')).toBe(true));
+});
+
+test('a web link in an answer opens Open and Copy link on a right click', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const { store } = storeOf({});
+  show('Read https://example.com/docs first.', store);
+  const link = query<HTMLAnchorElement>('[data-testid=text-part] a[href^="https:"]');
+  const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+  link.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(contextMenu.current?.items.map(item => [item.id, item.label])).toEqual([['open', 'Open'], ['copy', 'Copy link']]);
+  contextMenu.current!.onpick('copy');
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://example.com/docs'));
+  contextMenu.close();
 });

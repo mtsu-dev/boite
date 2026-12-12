@@ -79,6 +79,11 @@
   });
   let memberRepair = $state(false);
   let customizing = $state<string | null>(null);
+  /** The machine whose name was emptied: the row says it keeps its name instead of reverting in silence. */
+  let nameRefused = $state<string | null>(null);
+  /** The machine whose name field holds as much as a name may: the row says so rather than drop what is typed past it. */
+  let nameFull = $state<string | null>(null);
+  const NAME_MAX = 80;
   let pairingForm = $state<{ startAdding: () => void }>();
   /**
    * A machine that tried and did not answer is out of reach, a laptop shut or
@@ -253,12 +258,19 @@
             ><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={18} /></button>
             <div class="identity">
               <span class="title">
-                <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength="80" size={Math.max(4, machineName(machine).length)}
-                  onchange={(event) => { workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }} />
+                <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength={NAME_MAX} size={Math.max(4, machineName(machine).length)}
+                  dir="auto" title={machineName(machine)}
+                  aria-invalid={nameRefused === machine.id} aria-describedby={nameRefused === machine.id ? `machine-name-refused-${machine.id}` : undefined}
+                  oninput={(event) => { if (nameRefused === machine.id) nameRefused = null; nameFull = event.currentTarget.value.length >= NAME_MAX ? machine.id : null; }}
+                  onchange={(event) => { nameRefused = event.currentTarget.value.trim() ? null : machine.id; workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }}
+                  onblur={() => { nameFull = null; if (nameRefused === machine.id) nameRefused = null; }}
+                  onkeydown={(event) => { if (event.key === 'Escape' && (nameRefused === machine.id || event.currentTarget.value !== machineName(machine))) { event.preventDefault(); event.currentTarget.value = machineName(machine); nameRefused = null; nameFull = null; } }} />
                 {#if listedName(machine) !== machineName(machine)}<span class="you" data-testid="machine-you">{strings.machines.youTag}</span>{/if}
                 {#if home}<span class="badge" data-testid="machine-home">{strings.machines.homeBadge}</span>{/if}
                 {#if bots}<span class="badge" data-testid="machine-bots">{strings.machines.botsBadge}</span>{/if}
               </span>
+              {#if nameRefused === machine.id}<span class="name-refused" id="machine-name-refused-{machine.id}" role="alert" data-testid="machine-rename-empty">{fill(strings.machines.nameEmpty, { machine: machineName(machine) })}</span>
+              {:else if nameFull === machine.id}<span class="name-full" role="status" data-testid="machine-rename-full">{fill(strings.machines.nameMax, { count: String(NAME_MAX) })}</span>{/if}
               <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
                 <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
                 <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
@@ -333,7 +345,8 @@
               <button class="ghost small" data-testid="machine-thread-failed-open" onclick={() => openFailedThread(machine)}><span class="ui-label">{strings.notify.openThread}</span><ArrowUpRight size={13} /></button>
             </div>
           <!-- A remote machine switched off has nothing to explain; this PC's own core failing to start does. A call that found it away repeats its status. -->
-          {:else if machine.store.error && away(machine) !== 'offline' && !(away(machine) === 'lost' && machine.store.errorOffline)}<p class="error">{machine.store.error}</p>{/if}
+          <!-- A notice about this device, not this machine, stays in its toast. -->
+          {:else if machine.store.error && !machine.store.errorDevice && away(machine) !== 'offline' && !(away(machine) === 'lost' && machine.store.errorOffline)}<p class="error">{machine.store.error}</p>{/if}
         </li>
       {/each}
     </ul>
@@ -357,6 +370,8 @@
   .machines-page > :global(*) { max-width: var(--settings-width); }
   /* The windows cards' machine, over their first title's room. */
   .cards-scope { display: flex; margin: var(--space-8) 0 0; }
+  /* A phone wraps that title onto a second line, which grows up over the caption: leave it a line of its own. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .cards-scope { padding-bottom: var(--card-head); } }
   .connections-section { scroll-margin-top: 24px; }
   .connections-section > :global(.card) { margin-bottom: 20px; }
 
@@ -422,7 +437,12 @@
     background: transparent;
     border-color: transparent;
     field-sizing: content;
+    /* A name wider than the row ends in an ellipsis until it is edited; its title holds it whole. */
+    text-overflow: ellipsis;
   }
+  .machine-name:focus { text-overflow: clip; }
+  .name-refused { font-size: var(--text-xs); color: var(--color-danger); }
+  .name-full { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .machine-name:hover {
     border-color: var(--color-border);
   }
@@ -529,7 +549,7 @@
   .thread-failed p { margin: 0; min-width: 0; }
   .thread-failed button { flex: none; }
   .pair-hint { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.6; margin: 12px 0 0; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .machines-page {
       padding: 16px;
     }

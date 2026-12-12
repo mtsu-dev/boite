@@ -26,7 +26,10 @@ settings enable them.
 
 The registry owns spawn, exit, journal process rows and thread events. A process
 row is written whole at start; the exit updates its exit columns only, without
-copying it into the operational event journal. On a full disk a row is skipped
+copying it into the operational event journal. Boite's own Git reads
+(`git/read.ts`, spawned with `untraced`) run under the thread's id, so its caps
+and stops apply to them, but write no row and emit no `process.*` event: the
+conversation's Processes lists what the agent ran. On a full disk a row is skipped
 instead of stopping the core: the process runs untraced, and a `trace.disk-full`
 warning is logged at most once a minute (`trace-writes.ts`). A thread keeps its newest 2,000
 rows, every live row and the rows a process agent card reads (the agent CLI and
@@ -141,7 +144,7 @@ as many as `trace.get` returns without a `limit`.
 | --- | --- |
 | `trace.get` | One thread's recorded processes, newest first |
 | `resources.list` | Threads with live processes, their last sampled `ThreadLoad`, busiest first |
-| `resources.usage` | Agent identity and cached CPU, memory, storage and TCP readings, without process arguments or paths |
+| `resources.usage` | Agent identity and cached CPU, memory, storage and TCP readings, without process arguments or paths; a sign-in (`login:<accountId>`) reads as `login:<providerId>`, without the account |
 | `resources.machine` | The machine's own CPU, memory, GPUs and fixed disks, and on Windows each agent's GPU share; model names, sizes and loads, no path beyond a drive letter or mount point |
 | `resources.killTree` | Stops the registered thread tree or groups; wait for live count zero before treating exits as observed |
 | `ThreadLoad` | Sampled process count, CPU percentage and memory on each thread summary |
@@ -378,6 +381,9 @@ root) hold at least an eighth of the reserve, capped at 256 MB. Otherwise other
 programs hold the memory: stopping a small helper, such as the process an agent
 starts for its sign-in, would break the agent and free nothing. The pressure
 state still reads critical. Thread quotas and the agent budget have no floor.
+A sign-in the user is answering (its `login:<accountId>` processes, in a
+terminal or over ACP) is never a target: the guard looks past it to the
+heaviest conversation.
 
 Memory stops appear beside the interrupted tool. Persisted message/part
 boundaries keep later output from relocating the notice. Repeated notices at
@@ -574,7 +580,10 @@ roots and their descendants, once per PID. A separately registered conversation
 owns its subtree. CPU still reports zero, with `cpuMeasured: false`:
 `resources.list` and `resources.usage` carry it as `loadAvailable.cpu`, and
 Resources, the Task manager and the Trace surface print Not available. The automatic memory guard can
-stop the heaviest child tree when a thread exceeds its share. CPU job caps,
+stop the heaviest child tree when a thread exceeds its share, at most once
+every 3 s per thread and 3 times in a row for the same executable; after the
+third it leaves that executable running until the thread has stayed a minute
+without a stop of it (`memory-guard-logic.ts`, log `memory.left-running`). CPU job caps,
 focus guard and audio mute remain Windows-only; Settings and the tour grey
 their controls out when `core.os` is not `windows`.
 

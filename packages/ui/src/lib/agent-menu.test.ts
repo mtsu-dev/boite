@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { RpcErrorCode, type AgentProfile } from '@boite/contracts';
 import { agentMenuItems, pickAgentAction } from './agent-menu';
 import { agentMerge, closeAgentMerge } from './agent-merge.svelte';
+import { agentDirectory } from './agent-directory.svelte';
 import { AgentsView } from './agents.svelte';
 import { confirm } from './confirm.svelte';
 import { contextMenu } from './context-menu.svelte';
@@ -10,6 +11,7 @@ import { RpcFailure } from './rpc-error';
 import { Store, store as primary } from './store.svelte';
 import { fill, strings } from './strings';
 import { threadMenuItems, threadToolItems } from './thread-menu';
+import { undo } from './undo.svelte';
 import { workspace } from './workspace.svelte';
 
 const opened: { store: Store; client: FakeClient }[] = [];
@@ -55,7 +57,7 @@ test('the desktop menu has the thread menu\'s groups, words and glyphs, cut to w
   const items = agentMenuItems(alone(), agent(), { open: false });
   expect(items.map(item => item.id)).toEqual(['open', 'sep-open', 'rename', 'pin', 'edit', 'sep-archive', 'pause', 'archive', 'sep-tools', 'copy']);
   // Where a thread has the same action, the bot's row reads and looks the same.
-  const owner = { owner: true, retitling: [], composerStates: {}, threads: [], moveBlocked: () => false } as unknown as Store;
+  const owner = { owner: true, retitling: [], composerStates: {}, threads: [], projects: [], moveBlocked: () => false } as unknown as Store;
   const row = { id: 't1', title: 'Port', cwd: '/w', projectId: null, parentThreadId: null, agentSessionId: null, archived: false, incognito: false, pinned: false, status: 'idle' } as never;
   // A thread's Copy path sits in its named group, or on the first level when it is the group's only row.
   const thread = [...threadMenuItems(owner, row, { open: false }), ...threadToolItems(owner, row, { open: false })];
@@ -109,6 +111,11 @@ test('archive asks for the mochi\'s exact name first, and a refused save says wh
   pickAgentAction(view, profile, 'archive', actions);
   await flush();
   expect((sent[0] as [string, { value: AgentProfile }])[1].value.status).toBe('archived');
+  // Archived, the Undo toast threads get brings it back as it was.
+  expect(undo.current?.message).toBe(fill(strings.sidebar.archivedToast, { title: 'Mira' }));
+  await undo.current!.run();
+  expect((sent[1] as [string, { value: AgentProfile }])[1].value.status).toBe('active');
+  undo.dismiss();
   vi.mocked(view.save).mockRejectedValueOnce(new Error('profile revision changed'));
   pickAgentAction(view, profile, 'pin', actions);
   await flush();
@@ -241,7 +248,15 @@ test('an owner merges a mochi from its menu, after Move; a merged one offers its
   const ids = (items: { id: string }[]) => items.map(item => item.id);
   const words = strings.agents.merge;
   expect(ids(agentMenuItems(merging(), agent(), { open: false }))).toEqual(['open', 'sep-open', 'rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive', 'sep-tools', 'copy']);
-  expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu });
+  // Alone on its machine, it has nothing to merge with: the entry waits, greyed with the reason.
+  expect(agentMenuItems(merging(), agent(), { open: false }).find(item => item.id === 'merge')).toMatchObject({ label: words.menu, disabled: true, hint: words.needsTwo });
+  const two = merging();
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'bea', name: 'Bea' }), agent({ id: 'old', status: 'archived' })] } as never, two.client);
+  const ready = agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge');
+  expect(ready).toMatchObject({ label: words.menu });
+  expect(ready?.disabled).toBeUndefined();
+  agentDirectory(two).adopt({ profiles: [agent(), agent({ id: 'old', status: 'archived' }), agent({ id: 'op', builtin: 'contacts' })] } as never, two.client);
+  expect(agentMenuItems(two, agent(), { open: false }).find(item => item.id === 'merge')?.disabled).toBe(true);
   expect(ids(agentMenuItems(merging(), agent(), { open: false, phone: true }))).toEqual(['rename', 'pin', 'edit', 'merge', 'sep-archive', 'pause', 'archive']);
   expect(ids(agentMenuItems(alone(), agent(), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);
   expect(ids(agentMenuItems(merging(), agent({ builtin: 'contacts' }), { open: false })).filter(id => id.startsWith('merge'))).toEqual([]);

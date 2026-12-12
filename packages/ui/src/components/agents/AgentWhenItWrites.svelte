@@ -102,8 +102,9 @@
   .text .hint { font-weight: 400; }
   .agent-writes-morning { display: flex; flex: none; align-items: center; gap: 12px; }
   .agent-writes .agent-writes-morning input[type='time'] { width: auto; }
-  /* A phone: the control goes under its name rather than squeezing it. */
+  /* A phone: the control goes under its name and line rather than squeezing them to a word per line. */
   @media (max-width: 640px) {
     .agent-writes-row { flex-wrap: wrap; gap: 8px; }
+    .text { flex-basis: 100%; }
   }
 </style>
