@@ -710,12 +710,12 @@ test('Escape on an open context popover closes it and leaves a busy turn running
   await waitFor(() => document.querySelector('[data-testid=context-popup]') === null);
 });
 
-test('leaving a header rename with Escape hands the focus back to the title, not the page', async () => {
+test('leaving a header rename with Escape hands the focus to the message box, not the page', async () => {
   await mountOnFake();
   query<HTMLButtonElement>('[data-testid=thread-title]').click();
   await waitFor(() => document.querySelector('[data-testid=thread-rename-input]') !== null);
   press(query('[data-testid=thread-rename-input]'), 'Escape');
-  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'thread-title');
+  await waitFor(() => document.activeElement?.getAttribute('data-testid') === 'composer-input');
 });
 
 test('archiving a thread that waits on the user goes at once, with no dialog, and Undo brings it back', async () => {
