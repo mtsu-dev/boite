@@ -39,7 +39,9 @@ async function open(): Promise<{ ms: number; loaded: boolean }> {
     window.__loaded = false;
     const store = globalThis.__boiteTest.workspace.active;
     const look = () => {
-      if (store.loadingThreadId === '${THREAD}') window.__loaded = true;
+      // Seen, not only asked for: the view fades in after a moment, so a snapshot read that quick never shows it.
+      const view = document.querySelector('[data-testid=thread-loading]');
+      if (view && Number(getComputedStyle(view).opacity) > 0) window.__loaded = true;
       if (store.openThread?.id === '${THREAD}' && document.querySelector('[data-testid=timeline] [data-testid=message]')) window.__shownAt = performance.now();
       else requestAnimationFrame(look);
     };

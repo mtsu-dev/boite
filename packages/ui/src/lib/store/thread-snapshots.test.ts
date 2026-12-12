@@ -77,7 +77,8 @@ test('a thread opened before a reload paints a summary and starts the network be
   const second = await load(new Promise<void>(resolve => { release = resolve; }));
   const opening = second.store.open('t-descriptors');
   expect(second.gets.some(params => params.threadId === 't-descriptors')).toBe(true);
-  expect(second.store.loadingThreadId).toBeNull();
+  // While the device reads its copy the chat says the page is coming, rather than stand blank under the title.
+  expect(second.store.loadingThreadId).toBe('t-descriptors');
   await until(() => (second.store.openThread?.messages.length ?? 0) > 0);
   expect(second.store.openThread?.id).toBe('t-descriptors');
   expect(second.store.loadingThreadId).toBeNull();

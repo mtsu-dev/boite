@@ -397,32 +397,33 @@ export class Composer {
     choice = input.choice;
     attachments = input.attachments;
     previewReferences = input.previewReferences;
-    const reservation = s.draft && !s.openThread ? this.ctx.draftStartup.take(s.draft, choice) : null;
+    // The draft and its box are taken now: a draft opened while this one is made into a thread (Ctrl+N) is another one.
+    const draft = s.openThread ? null : s.draft;
+    const composer = this.composerStates[DRAFT_STASH_KEY];
+    const reservation = draft ? this.ctx.draftStartup.take(draft, choice) : null;
     if (reservation) choice = reservation.choice;
-    if (s.draft && !s.openThread && !reservation) {
-      const draft = s.draft;
+    if (draft && !reservation) {
       const selection = s.draftChoice;
       const prepared = await s.prepareDraftChoice(choice);
-      if (!prepared || !this.currentDraftSelection(draft, selection, current)) return null;
+      // A new choice on this draft takes the prompt back; leaving it does not, as the prompt already left its box.
+      if (!prepared || !owner() || (s.draft === draft && !this.currentDraftSelection(draft, selection, current))) return null;
       choice = prepared;
     }
     // A first message no account of its agent can run makes no empty conversation: the draft keeps it, as the core
     // would refuse the turn (`usableAccountOf`), and the chip beside it offers the sign-in.
-    if (!s.openThread && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
+    if (draft && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
       const name = s.providerOf(choice.providerId)?.name ?? choice.providerId;
       this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
       return null;
     }
     s.remember(choice);
-    if (s.openThread) {
+    if (!draft) {
+      if (!s.openThread) return null;
       const threadId = s.openThread.id;
       return await s.send(prompt, threadId, attachments, previewReferences) ? { navigation, threadId } : null;
     }
-    const draft = s.draft;
-    if (!draft) return null;
     const projectId = reservation?.projectId ?? draft.projectId ?? (await this.ctx.projects.ensureDrafts());
-    if (projectId === null || !current() || s.draft !== draft) return null;
-    const composer = this.composerStates[DRAFT_STASH_KEY];
+    if (projectId === null || !owner()) return null;
     const overlap = s.core?.features?.draftPreparation === true;
     const created = await this.createDraftThread(projectId, prompt, choice, draft, {
       ...(reservation ? { preparationId: reservation.preparationId } : {}),
@@ -524,8 +525,13 @@ export class Composer {
     const sent = await this.submitOwned(prompt, choice, attachments, previewReferences);
     if (!sent) return false;
     if (projectId !== undefined && client === this.ctx.client && clientGeneration === this.ctx.clientGeneration && sent.navigation === s.navigationGeneration) {
+      // Words typed while the thread was being made were meant for the next draft: the box emptied at the send.
+      const sentBox = this.composerStates[sent.threadId];
+      const typed = sentBox && !sentBox.editing && sentBox.text !== prompt ? sentBox.text : '';
       // Null names the drafts, which the send has made by now.
       s.startDraft(projectId, { fresh: true });
+      const next = this.composerStates[DRAFT_STASH_KEY];
+      if (typed && next && next !== sentBox && !next.text) { next.text = typed; sentBox!.text = ''; }
       s.draftChoice = { ...choice };
       // The window left the thread the message went to: the toast says it went, and leads back.
       const threadId = sent.threadId;
