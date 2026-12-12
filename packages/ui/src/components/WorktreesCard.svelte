@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { errorText } from '../lib/errors';
   import type { Project, ProjectId, WorktreeEntry } from '@boite/contracts';
-  import InfoTip from './InfoTip.svelte';
+  import SettingsSection from './SettingsSection.svelte';
   import WorktreeStorageSetting from './WorktreeStorageSetting.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { projectName } from '../lib/format';
@@ -14,7 +15,7 @@
    * card is where a person clears them. The sweep takes only the ones with
    * nothing to lose; one holding changes or lone commits asks first.
    */
-  let { store }: { store: Store } = $props();
+  let { store, showTitle = true }: { store: Store; showTitle?: boolean } = $props();
   const s = strings.settings.worktrees;
 
   let projects = $derived(store.projects.filter((p) => p.kind !== 'drafts' && p.repository !== false));
@@ -33,7 +34,7 @@
     try {
       return (await store.client?.call('worktrees.list', { projectId: project.id })) ?? [];
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return errorText(error);
     }
   }
 
@@ -54,7 +55,7 @@
       await store.client?.call('worktrees.remove', { projectId: project.id, path: entry.path, ...(force ? { force: true } : {}) });
       return true;
     } catch (error) {
-      store.error = error instanceof Error ? error.message : String(error);
+      store.error = errorText(error);
       return false;
     }
   }
@@ -90,6 +91,7 @@
       ...(entry.missing ? [{ text: s.missing, tone: 'muted' as const }] : []),
       ...(entry.dirty ? [{ text: s.dirty, tone: 'warn' as const }] : []),
       ...(entry.unmerged ? [{ text: s.unmerged, tone: 'warn' as const }] : []),
+      ...(entry.applied ? [{ text: s.applied, tone: 'muted' as const }] : []),
       ...(entry.threadTitle !== null
         ? [{ text: fill(entry.threadArchived ? s.archivedThread : s.heldBy, { title: entry.threadTitle }), tone: 'muted' as const }]
         : [])
@@ -98,11 +100,10 @@
 </script>
 
 {#if store.owner}
-  <section class="card" id="settings-worktrees" data-testid="worktrees-card">
-    <h2>{s.heading}<InfoTip topic={s.heading} text={s.intro} /></h2>
+  <SettingsSection id="settings-worktrees" testid="worktrees-card" title={showTitle ? s.heading : undefined} info={s.intro}>
     <WorktreeStorageSetting {store} />
     {#if lists === null}
-      <button type="button" data-testid="worktrees-show" disabled={busy || store.connection !== 'ready'} onclick={() => void load()}>{s.show}</button>
+      <button type="button" data-testid="worktrees-show" disabled={busy || store.connection !== 'ready'} onclick={() => void load()}><span class="ui-label">{s.show}</span></button>
     {:else if projects.length === 0}
       <p class="muted">{s.noProject}</p>
     {:else}
@@ -113,7 +114,7 @@
             <h3>{projectName(project)}</h3>
             {#if Array.isArray(list) && list.some(sweepable)}
               <button type="button" class="small" data-testid="worktrees-sweep" disabled={busy} onclick={() => void sweep(project, list)}
-                >{fill(s.sweep, { count: String(list.filter(sweepable).length) })}</button
+                ><span class="ui-label">{fill(s.sweep, { count: String(list.filter(sweepable).length) })}</span></button
               >
             {/if}
           </div>
@@ -126,7 +127,7 @@
               {#each list as entry (entry.path)}
                 <li data-path={entry.path}>
                   <span class="what">
-                    <span class="name" title={entry.path}>{entry.branch ?? folderName(entry.path)}</span>
+                    <span class="name ui-label" title={entry.path}>{entry.branch ?? folderName(entry.path)}</span>
                     <span class="flags">
                       {#each flags(entry) as flag (flag.text)}<span class="flag {flag.tone}">{flag.text}</span>{/each}
                     </span>
@@ -137,7 +138,7 @@
                     data-testid="worktrees-remove"
                     disabled={busy || heldByLive(entry)}
                     title={heldByLive(entry) ? s.heldHint : entry.path}
-                    onclick={() => void remove(project, entry)}>{s.remove}</button
+                    onclick={() => void remove(project, entry)}><span class="ui-label">{s.remove}</span></button
                   >
                 </li>
               {/each}
@@ -146,7 +147,7 @@
         </div>
       {/each}
     {/if}
-  </section>
+  </SettingsSection>
 {/if}
 
 <style>
@@ -208,7 +209,7 @@
     color: var(--color-subtle);
   }
   .flag.warn {
-    color: var(--color-live);
+    color: var(--color-caution);
   }
   li button {
     flex: none;

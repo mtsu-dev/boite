@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ThreadSummary, Turn } from '../../../packages/contracts/src/index.ts';
 import { connect } from '../../../packages/core/src/client.ts';
-import { agentGuide } from '../../../packages/core/src/agent-guide.ts';
 import { freshDataDir, startCore } from '../../e2e/lib/core.ts';
 import { pidAlive, snapshot, tree } from '../../../bench/lib/proc.ts';
 
@@ -13,15 +12,15 @@ const providers = [
   { protocol: 'pi', fixture: 'pi-agent.ts' },
 ] as const;
 
-async function until(predicate: () => boolean, timeout = 30_000): Promise<void> {
-  const end = Date.now() + timeout;
+async function until(stage: string, predicate: () => boolean): Promise<void> {
+  const end = Date.now() + 30_000;
   while (!predicate()) {
-    assert(Date.now() < end, 'driver load did not settle');
+    assert(Date.now() < end, `driver load timed out waiting for ${stage}`);
     await Bun.sleep(20);
   }
 }
 
-export async function protocolLoad(perProvider: number): Promise<void> {
+export async function protocolLoad(perProvider: number, { measureMemory = false } = {}): Promise<void> {
   const total = perProvider * providers.length;
   const dataDir = freshDataDir();
   mkdirSync(join(dataDir, 'providers'));
@@ -44,7 +43,8 @@ export async function protocolLoad(perProvider: number): Promise<void> {
   });
   const pids = new Set<number>();
   try {
-    await client.call('settings.set', { warmProcessMinutes: 1, asyncQuestions: false });
+    await client.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
+    await client.call('settings.set', { warmProcessMinutes: 1, asyncQuestions: false, shortAnswers: false });
     const project = await client.call('projects.add', { path: dataDir, name: 'Protocol stress' });
     const threads: ThreadSummary[] = [];
     for (const { protocol } of providers) {
@@ -52,7 +52,6 @@ export async function protocolLoad(perProvider: number): Promise<void> {
       for (let i = 0; i < perProvider; i++) {
         const thread = await client.call('threads.create', { projectId: project.id, providerId: `${protocol}-stress`, accountId: account.id });
         await client.call('threads.update', { threadId: thread.id, title: `Protocol ${protocol} ${i}` });
-        await client.call('collaboration.configure', { threadId: thread.id, config: { mode: 'off', resources: '', remote: false, paused: false } });
         await client.call('threads.subscribe', { threadId: thread.id });
         threads.push(thread);
       }
@@ -66,21 +65,28 @@ export async function protocolLoad(perProvider: number): Promise<void> {
       const turns = await Promise.all(selected.map(thread => client.call('turns.start', {
         threadId: thread.id, prompt: `${prefix}-${thread.id}${directive}`,
       })));
-      await until(() => turns.every(turn => finished.has(turn.id)));
+      await until(`${prefix} turns to finish`, () => turns.every(turn => finished.has(turn.id)));
       for (const turn of turns) {
         assert.equal(finished.get(turn.id)?.status, status, `${turn.threadId}: ${finished.get(turn.id)?.error}`);
         if (status === 'done') {
           const thread = await client.call('threads.get', { threadId: turn.threadId });
           const answer = thread.messages.filter(m => m.turnId === turn.id && m.role === 'assistant')
             .flatMap(m => m.parts).filter(p => p.type === 'text').map(p => p.text).join('');
-          assert.equal(answer, `${agentGuide(false)}User request:\n${prefix}-${turn.threadId}`, 'cross-thread or duplicated stream');
+          const marker = 'Current user request:\n';
+          const current = answer.includes(marker) ? answer.slice(answer.lastIndexOf(marker) + marker.length) : answer;
+          assert.equal(current, `${prefix}-${turn.threadId}`, 'cross-thread or duplicated stream');
+          for (const other of threads) {
+            if (other.id !== turn.threadId) assert(!answer.includes(other.id), 'history crossed threads');
+          }
         }
       }
     };
     await run(threads, 'cold');
-    await until(() => pids.size === total);
+    await until(`${total} cold process starts`, () => pids.size === total);
     const warmPids = [...pids];
-    const memory = process.platform === 'win32'
+    // The stress run measures RSS. The concurrency test needs no system-wide
+    // WMI scan while the warm agents' idle timers are running.
+    const memory = measureMemory && process.platform === 'win32'
       ? tree(core.pid, snapshot()).reduce((bytes, process) => bytes + process.workingSetBytes, 0) : null;
     assert(warmPids.every(pidAlive), 'warm process ended early');
     await run(threads, 'warm');
@@ -88,14 +94,21 @@ export async function protocolLoad(perProvider: number): Promise<void> {
     assert(warmPids.every(pidAlive), 'warm session replaced its agent');
 
     peakRunning = 0;
+    const responding = new Set<string>();
+    const watchResponses = client.on('message.started', message => {
+      if (message.role === 'assistant' && message.turnId !== null) responding.add(message.turnId);
+    });
     const blocked = await Promise.all(threads.map(thread => client.call('turns.start', {
       threadId: thread.id, prompt: `blocked-${thread.id}[slow]`,
     })));
-    await until(() => peakRunning === total);
+    // The scheduler marks a turn running before its driver sends the prompt.
+    // Stopping then can leave the previous warm process idle and still alive.
+    await until('all slow turns to reach their drivers', () => peakRunning === total && blocked.every(turn => responding.has(turn.id)));
+    watchResponses();
     const stopped = await Promise.all(threads.map(thread => client.call('turns.stop', { threadId: thread.id })));
     assert(stopped.every(result => result.stopped));
-    await until(() => blocked.every(turn => finished.get(turn.id)?.status === 'stopped'));
-    await until(() => warmPids.every(pid => !pidAlive(pid)));
+    await until('slow turns to finish as stopped', () => blocked.every(turn => finished.get(turn.id)?.status === 'stopped'));
+    await until('the stopped agents to exit', () => warmPids.every(pid => !pidAlive(pid)));
     const crash = [threads[0]!, threads[perProvider]!, threads[perProvider * 2]!];
     await run(crash, 'crash', '[crash]', 'error');
     await run(crash, 'recovered');
@@ -106,6 +119,6 @@ export async function protocolLoad(perProvider: number): Promise<void> {
   } finally {
     client.close();
     await core.stop();
-    await until(() => [...pids].every(pid => !pidAlive(pid)));
+    await until('all test agents to exit after shutdown', () => [...pids].every(pid => !pidAlive(pid)));
   }
 }

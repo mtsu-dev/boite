@@ -1,39 +1,46 @@
 <script lang="ts">
+  import Notice from './Notice.svelte';
   // The working directory as a tree. One `files.list` per directory, on the
   // expand and never before: a repository with ten thousand files costs the
   // same as a small one until someone opens a folder.
   import { tick, untrack } from 'svelte';
-  import {
-    ChevronRight,
-    File,
-    FileAudio,
-    FileImage,
-    FileText,
-    FileVideo,
-    Folder,
-    FolderOpen,
-    FolderTree,
-    RefreshCw
-  } from '@lucide/svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { ChevronRight, File, FileAudio, FileImage, FileText, FileVideo, Folder, FolderOpen, FolderTree, RefreshCw, CircleAlert } from '@lucide/svelte';
   import { FILES_LIST_MAX, type FileEntry } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { atOrUnder, fileListings } from '../lib/file-listings';
+  import { whenIdle } from '../lib/idle';
+  import SurfaceHead from './SurfaceHead.svelte';
+  import PanelListRow from './PanelListRow.svelte';
+  import EmptyState from './EmptyState.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { longPress } from '../lib/long-press';
+  import { separator } from '../lib/menu';
+  import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
   /** One entry per directory already read, keyed by its path. The root is the empty key. */
-  let loaded = $state<Record<string, FileEntry[]>>({});
+  const loaded = new SvelteMap<string, FileEntry[]>();
   let expanded = $state<Record<string, boolean>>({});
   let reading = $state(0);
   /** What the last refused directory answered, shown in the surface rather than as a toast. */
   let problem = $state<string | null>(null);
   let filter = $state('');
   let cursor = $state(0);
+  /**
+   * The tree is still opening on the path it was asked for: no row is marked
+   * until that one is, so the mark lands once instead of moving from the
+   * first row while the panel fades in.
+   */
+  let placing = $state(0);
   let list = $state<HTMLDivElement | undefined>(undefined);
-  /** The thread whose directories `loaded` holds. */
-  let shownFor: string | null = null;
+  type Visit = { id: string; cwd: string; listings: ReturnType<typeof fileListings> };
+  let visit: Visit | null = null;
+  const refreshing = new Map<string, () => void>();
 
   let threadId = $derived(store.openThread?.id ?? null);
 
@@ -45,7 +52,7 @@
   });
 
   /** A directory the core cut at its own limit: the footer says so once. */
-  let capped = $derived(Object.values(loaded).some((entries) => entries.length >= FILES_LIST_MAX));
+  let capped = $derived([...loaded.values()].some((entries) => entries.length >= FILES_LIST_MAX));
 
   interface Row {
     entry: FileEntry;
@@ -75,7 +82,7 @@
   /** The loaded rows, narrowed by the filter. A directory stays for a match under it. */
   function collect(path: string, depth: number, word: string): Row[] {
     const out: Row[] = [];
-    for (const entry of loaded[path] ?? []) {
+    for (const entry of loaded.get(path) ?? []) {
       const children =
         entry.kind === 'dir' && expanded[entry.path] === true ? collect(entry.path, depth + 1, word) : [];
       const hit = word === '' || entry.name.toLowerCase().includes(word);
@@ -88,52 +95,96 @@
 
   let rows = $derived(collect('', 0, filter.trim().toLowerCase()));
 
-  async function read(path: string, again = false): Promise<void> {
-    const id = threadId;
-    if (id === null) return;
-    if (!again && loaded[path] !== undefined) return;
-    reading += 1;
-    const answer = await store.listFiles(id, path === '' ? undefined : path);
-    reading -= 1;
-    // The thread may have changed while the call was out: another working
-    // directory's answer must not land in this tree.
-    if (threadId !== id) return;
-    if (answer.ok) {
-      loaded = { ...loaded, [path]: answer.value };
-      problem = null;
-    } else {
-      problem = answer.error;
-    }
+  function refreshAtIdle(path: string): void {
+    if (refreshing.has(path)) return;
+    refreshing.set(path, whenIdle(() => {
+      refreshing.delete(path);
+      void read(path, true);
+    }));
   }
 
-  /** The root, then every ancestor of the directory the tab was opened on. */
-  async function openAt(path: string): Promise<void> {
-    await read('');
-    if (path === '') return;
+  async function read(path: string, again = false): Promise<void> {
+    const owner = visit;
+    if (!owner || (!again && loaded.has(path))) return;
+    const cached = !again && owner.listings.peek(owner.id, owner.cwd, path);
+    if (cached) {
+      loaded.set(path, cached);
+      refreshAtIdle(path);
+      return;
+    }
+    reading += 1;
+    try {
+      const answer = await owner.listings.read(owner.id, owner.cwd, path);
+      if (visit !== owner || threadId !== owner.id || (store.openThread?.cwd ?? '') !== owner.cwd || fileListings(store) !== owner.listings) return;
+      if (answer.ok) { loaded.set(path, answer.value); problem = null; }
+      else {
+        if (answer.inaccessible) for (const directory of loaded.keys()) if (atOrUnder(directory, path)) loaded.delete(directory);
+        problem = answer.error;
+      }
+    } finally { reading -= 1; }
+  }
+
+  /** Every ancestor is already known from the path. Ask for missing directories together. */
+  function openAt(path: string): () => void {
+    const owner = visit;
+    const paths = [''];
+    const opened = { ...expanded };
     let at = '';
     for (const part of path.split('/').filter((one) => one !== '')) {
       at = at === '' ? part : `${at}/${part}`;
-      expanded = { ...expanded, [at]: true };
-      await read(at);
+      opened[at] = true;
+      paths.push(at);
     }
-    await tick();
-    const node = list?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`);
-    // jsdom lays nothing out, so it scrolls nothing either.
-    node?.scrollIntoView?.({ block: 'nearest' });
-    const index = rows.findIndex((row) => row.entry.path === path);
-    if (index >= 0) cursor = index;
+    expanded = opened;
+    let live = true;
+    for (const dir of paths) if (loaded.has(dir)) refreshAtIdle(dir);
+    placing += 1;
+    void Promise.all(paths.map(dir => read(dir))).then(async () => {
+      if (path === '') return;
+      await tick();
+      if (!live || visit !== owner) return;
+      const node = list?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`);
+      node?.scrollIntoView?.({ block: 'nearest' });
+      const index = rows.findIndex((row) => row.entry.path === path);
+      if (index >= 0) cursor = index;
+    }).finally(() => { placing -= 1; });
+    return () => {
+      live = false;
+      for (const cancel of refreshing.values()) cancel();
+      refreshing.clear();
+    };
   }
 
   function toggle(path: string): void {
     const on = expanded[path] === true;
     expanded = { ...expanded, [path]: !on };
-    if (!on) void read(path);
+    if (!on) { problem = null; void read(path); }
   }
 
   function activate(row: Row | undefined): void {
     if (!row) return;
     if (row.entry.kind === 'dir') toggle(row.entry.path);
     else panel.openFile(row.entry.path);
+  }
+
+  /**
+   * A row's menu, from a right click, a long press or the menu key: open it,
+   * or name it in the message box as the `@` menu would. A mouse drags it there too.
+   */
+  function rowMenu(event: MouseEvent, row: Row, index: number): void {
+    cursor = index;
+    const source: MentionSource = { kind: 'file', store, path: row.entry.path };
+    contextMenu.open(event, [
+      { id: 'open', label: strings.common.open, glyph: row.entry.kind === 'dir' ? FolderOpen : File },
+      ...mentionItems(store, source).flatMap((item) => [separator('sep-mention'), item])
+    ], (action) => {
+      if (action === 'open') activate(row);
+      else if (action === ADD_MENTION) addMentionFromPanel(store, source, panel);
+    });
+  }
+
+  function dragRow(event: PointerEvent, row: Row): void {
+    startMentionDrag(event, store, { kind: 'file', store, path: row.entry.path }, { label: row.entry.name, kind: row.entry.kind === 'dir' ? 'dir' : 'file' });
   }
 
   function focusRow(index: number): void {
@@ -185,36 +236,41 @@
   }
 
   function refresh(): void {
-    for (const path of Object.keys(loaded)) void read(path, true);
+    problem = null;
+    const directories = new Set(['', ...loaded.keys()]);
+    for (const [path, open] of Object.entries(expanded)) if (open) directories.add(path);
+    for (const path of directories) void read(path, true);
   }
 
   // On mount, and again whenever the tab is asked for another directory: the
   // path it carries is what the tree opens on and scrolls to.
   $effect(() => {
     const id = threadId;
+    const cwd = store.openThread?.cwd ?? '';
+    // A replaced connection can point at a different filesystem even for the same thread id.
+    void store.connection;
+    const listings = fileListings(store);
     const wanted = surface.path ?? '';
     if (id === null) return;
-    untrack(() => {
-      // The panel is not remounted between threads, and the cache is keyed by
-      // path alone: another thread's tree must not answer for this one.
-      if (shownFor !== id) {
-        shownFor = id;
-        loaded = {};
+    return untrack(() => {
+      if (!visit || visit.id !== id || visit.cwd !== cwd || visit.listings !== listings) {
+        visit = { id, cwd, listings };
+        loaded.clear();
         expanded = {};
-        problem = null;
         cursor = 0;
         filter = '';
       }
-      void openAt(wanted);
+      problem = null;
+      return openAt(wanted);
     });
   });
 </script>
 
 <div class="files-surface" data-testid="files-panel" data-path={surface.path ?? ''}>
-  <div class="panel-toolbar">
+  <SurfaceHead>
     <span class="root" title={store.openThread?.cwd ?? ''} data-testid="files-root">
       <FolderTree size={13} strokeWidth={1.75} />
-      {rootName}
+      <span class="ui-label">{rootName}</span>
     </span>
     <span class="spacer"></span>
     <input
@@ -227,19 +283,19 @@
     />
     <button
       type="button"
-      class="ghost small icon"
+      class="icon-button"
       title={strings.common.refresh}
       aria-label={strings.common.refresh}
       data-testid="files-refresh"
       disabled={reading > 0}
       onclick={refresh}
     >
-      <RefreshCw size={13} strokeWidth={1.75} />
+      <RefreshCw size={14} strokeWidth={1.75} />
     </button>
-  </div>
+  </SurfaceHead>
 
   {#if problem !== null}
-    <p class="notice" data-testid="files-error">{fill(strings.files.failed, { reason: problem })}</p>
+    <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="files-error" detail={fill(strings.files.failed, { reason: problem })} /></div>
   {/if}
 
   <div
@@ -249,12 +305,12 @@
     aria-label={strings.files.tree}
     bind:this={list}
     {onkeydown}
+    use:longPress={(target) => target.closest('[data-testid="files-row"]') !== null}
   >
     {#each rows as row, index (row.entry.path)}
-      <button
-        type="button"
-        class="row"
-        class:on={index === cursor}
+      <PanelListRow
+        kind="file"
+        selected={placing === 0 && index === cursor}
         role="treeitem"
         aria-level={row.depth + 1}
         aria-selected={index === cursor}
@@ -271,8 +327,10 @@
           activate(row);
         }}
         onfocus={() => (cursor = index)}
+        oncontextmenu={(event) => rowMenu(event, row, index)}
+        onpointerdown={(event) => dragRow(event, row)}
       >
-        <span class="chev" data-open={row.entry.kind === 'dir' ? expanded[row.entry.path] === true : null}>
+        <span class="chev fold-caret" class:open={row.entry.kind === 'dir' && expanded[row.entry.path] === true}>
           {#if row.entry.kind === 'dir'}
             <ChevronRight size={12} strokeWidth={2} />
           {/if}
@@ -296,17 +354,15 @@
             <File size={13} strokeWidth={1.75} />
           {/if}
         </span>
-        <span class="name">{row.entry.name}</span>
+        <span class="name ui-label">{row.entry.name}</span>
         {#if row.entry.kind === 'file'}
-          <span class="size" data-testid="files-size">{bytes(row.entry.bytes)}</span>
+          <span class="size ui-label" data-testid="files-size">{bytes(row.entry.bytes)}</span>
         {/if}
-      </button>
+      </PanelListRow>
     {/each}
 
     {#if rows.length === 0 && problem === null}
-      <p class="empty" data-testid="files-empty">
-        {filter.trim() === '' ? strings.files.empty : strings.files.noMatch}
-      </p>
+      <EmptyState compact testid="files-empty" line={filter.trim() === '' ? strings.files.empty : strings.files.noMatch} />
     {/if}
   </div>
 
@@ -351,56 +407,23 @@
     font-size: var(--text-sm);
   }
 
+  /* Under 16px Safari zooms the page into the field on focus. */
+  @media (max-width: 720px) {
+    .filter { font-size: var(--text-md); }
+  }
+
   .tree {
+    --empty-inline-padding: 6px;
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding: 6px;
   }
 
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    height: var(--row);
-    /* The depth is an indent, not a nested box: every row scrolls as one line. */
-    padding: 0 6px 0 calc(6px + var(--depth) * 12px);
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-muted-foreground);
-    font-size: var(--text-sm);
-    font-weight: 400;
-    text-align: left;
-  }
-
-  .row:hover:not(:disabled),
-  .row:focus-visible {
-    background: var(--color-hover);
-  }
-
-  .row:active:not(:disabled) {
-    transform: none;
-  }
-
-  .row.on {
-    background: var(--color-active);
-    color: var(--color-foreground);
-  }
-
   .chev {
-    display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 12px;
-    flex: none;
-    color: var(--color-subtle);
-    transition: transform var(--dur-2) var(--ease-out-quint);
-  }
-
-  .chev[data-open='true'] {
-    transform: rotate(90deg);
   }
 
   .glyph {
@@ -410,7 +433,7 @@
   }
 
   .glyph[data-file-kind='dir'] {
-    color: var(--color-accent);
+    color: var(--color-muted-foreground);
   }
 
   .glyph[data-file-kind='image'],
@@ -427,31 +450,20 @@
     white-space: nowrap;
   }
 
-  .row.on .name {
-    color: var(--color-foreground);
-  }
-
   .size {
     flex: none;
     color: var(--color-subtle);
     font-variant-numeric: tabular-nums;
   }
 
-  .empty,
-  .notice,
   .footer {
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-muted-foreground);
   }
 
-  .empty {
-    padding: 10px 6px;
-  }
-
-  .notice {
-    padding: 4px 12px 6px;
-    color: var(--color-danger);
+  .problem {
+    padding: 4px 8px 6px;
   }
 
   .footer {

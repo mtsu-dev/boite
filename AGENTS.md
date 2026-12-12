@@ -1,123 +1,87 @@
 # Working on boite
 
-boite has a Bun core, a Svelte UI and a Tauri desktop shell. Read
-[architecture](docs/architecture.md) for the runtime boundaries and
-[development](docs/development.md) for setup, tests and captures.
-
-## Commands
+A Bun core, a Svelte UI and a Tauri desktop shell. Runtime boundaries:
+[architecture](docs/internals/architecture.md). Setup, tests, captures and
+shell rebuilds: [development](docs/internals/development.md). Which checks run
+where: [CI](docs/internals/ci.md).
 
 ```sh
 bun install --frozen-lockfile
 bun run check
 bun run test
 bun run test:shell
-bun run build:shell
+bun run build:shell   # builds the UI and stages the core
 bun run apps/shell/scripts/stage-sidecar.ts
 bun run e2e
 ```
 
-`build:shell` builds the UI and sidecar. The staging command after it also puts
-that sidecar beside a newly built shell for end-to-end tests.
-[CI](docs/ci.md) explains which checks run for each change.
-
 ## Boundaries
 
-- Every agent process goes through `procs.spawn`, `procs.spawnChild` or
-  `procs.spawnPiped`. The launcher owns tracing, Job Objects and the guards.
-- Native process code belongs behind `ProcessPlatform` in `packages/core/src/platform/`.
-  Drivers and RPC handlers must not import an OS backend. The shell's OS
-  integration belongs in `apps/shell/src-tauri/src/platform/`.
-- Change `packages/contracts/src/index.ts` before implementing an RPC method,
-  event or shared type. Update the real core and the in-memory client together.
-- Tests and benches use a fresh temporary `BOITE_DATA_DIR`. Real data directories
-  and CLI logins are only for explicitly enabled live tests.
-- Kill only a process whose PID the test captured at spawn, or use
-  `resources.killTree`. Never kill by executable name or path pattern.
-- Launch the shell from automation only with `BOITE_SHELL_HIDDEN=1`. Browsers
-  run hidden and muted. Close the processes you start.
-- Reject bad descriptors, paths, origins and tokens with the file or field and
-  the expected value. Rejected providers remain visible to the client.
-- Keep SDKs and Workers lazy. Nothing heavy loads at core startup.
-- New RPC methods are owner-only unless `packages/core/src/access.ts` explicitly
-  permits paired devices. Record the reason beside the permission.
-- The shell owns windows, the tray, native dialogs and core startup. Execution
-  and application logic belong in the core.
-- UI colors, radii and durations come from `app.css`, strings from
-  `lib/strings.ts`, which serves them in the language the app speaks. Write
-  English in `lib/strings.en.ts` and mirror it in every translation
-  ([docs/language.md](docs/language.md)). No native `<select>`,
+- Agent processes start only through `procs.spawn`, `procs.spawnChild` or
+  `procs.spawnPiped`, which own tracing, Job Objects and the guards.
+- Native process code sits behind `ProcessPlatform` in
+  `packages/core/src/platform/`; drivers and RPC handlers never import an OS
+  backend. Shell OS code goes in `apps/shell/src-tauri/src/platform/`.
+- An RPC method, event or shared type starts in its domain file in
+  `packages/contracts/src/`. Update the real core and `lib/fake-client.ts`
+  together ([Adding an RPC method](docs/internals/development.md#adding-an-rpc-method)).
+- New RPC methods are owner-only unless `DEVICE_METHODS` or `AGENT_METHODS` in
+  `packages/contracts/src/access.ts` permit them, with the reason beside it.
+- Tests and benches use a fresh temporary `BOITE_DATA_DIR`. Real data and CLI
+  logins only in opt-in live tests, which spend tokens.
+- Kill only a PID the test captured at spawn, or use `resources.killTree`;
+  never by executable name or path. Launch the shell from automation only with
+  `BOITE_SHELL_HIDDEN=1`; browsers hidden and muted; close what you start.
+- Reject bad descriptors, paths, origins and tokens naming the file or field
+  and the expected value. Rejected providers stay visible to the client.
+- SDKs and Workers load lazily: nothing heavy at core startup.
+- The shell owns windows, the tray, native dialogs and core startup; logic
+  belongs in the core. Reach the main window through `window::main_window`
+  (`get_webview_window` returns `None` once a browser surface is its child).
+- UI colors, radii and durations come from `app.css`. Strings: English in
+  `lib/strings/en/<part>.ts`, mirrored in every translation
+  ([language](docs/internals/language.md)). No native `<select>`,
   `window.confirm` or hard-coded hex.
-- Each connected machine owns its client and Store. Route actions through the
-  owning Store; project and thread IDs can collide between machines.
+- Unfinished work carries a `release`, `nightly` or `dev` tag and stays out of
+  lower builds ([experiments](docs/internals/experiments.md)).
+- Each connected machine owns its client and Store; route actions through the
+  owning Store, since project and thread IDs collide across machines.
+- A new outbound connection updates [network flows](docs/internals/network.md)
+  and [admin policy](docs/internals/enterprise.md).
 
 ## Check the affected paths
 
-- Desktop and phone. A right-click-only action is unavailable on a phone.
-- All affected drivers. Claude, ACP, Codex, pi and echo have different limits.
-- Both transports. The real core and `lib/fake-client.ts` share one contract.
-- Reverse actions. Create/archive, install/uninstall, subscribe/unsubscribe,
-  warm session/shutdown.
-- Windows and Linux. Exact process events exist only on Windows; Linux and
-  macOS track direct children and do not promise whole-tree termination.
+Desktop and phone (no right-click-only action); every affected protocol
+(Claude, ACP, Codex, Muse, pi, echo; limits in
+[providers](docs/internals/providers.md)); the real core and the fake client;
+reverse actions (create/archive, install/uninstall, subscribe/unsubscribe,
+warm session/core shutdown);
+Windows and Linux (exact process events exist only on Windows).
 
 Run the relevant checks before claiming success. Visual changes need captures
-opened at desktop and phone widths. Performance claims need fresh measurements,
-with the command and date. Live-provider tests spend tokens and stay opt-in.
+opened at desktop and phone widths; performance claims need a fresh
+measurement with its command and date. Add a regression test only for a
+failure existing coverage cannot catch.
 
-## Follow through on pull requests
+`bun run dev:instance` runs this branch headless on the owner's Dev data
+(real quota); `bun run dev:instance stop` ends it
+([Testing in Boite Dev](docs/internals/development.md#testing-in-boite-dev)).
 
-Opening a PR triggers automated reviews. Read every finding and the failures
-from every applicable CI job before changing code. Verify findings against the
-current head, fix valid issues and explain rejected suggestions. Group related
-fixes into one verified push. Integrate the base branch when a conflict or a
-dependency requires it, not merely because another PR merged.
+## Documentation
 
-Reply with the fix commit and evidence, then resolve addressed threads. A bot's
-acknowledgement is not a new finding or a prerequisite for completion. Mention
-a bot only when a question needs its answer; do not request another review of
-a head it is already reviewing. Diagnose a failed job before retrying it and
-rerun only the failed jobs when the head is unchanged.
+- [User guide](docs/README.md): pages for people who use the app. Name
+  buttons and settings exactly as the app shows them; no RPC names, source
+  paths, implementation detail or change history. A user-visible change
+  updates its page in the same pull request.
+- [Technical reference](docs/internals/README.md): one page per subject,
+  indexed there. Verify source paths before describing behavior.
 
-Check CI and new review findings after a push. Track CI and reviews together;
-do not wait for one to finish before inspecting the other. A paused,
-quota-limited or delayed review is an explicit status to report.
-Finish when required checks pass, automatic reviews of the current head have
-finished and actionable findings are addressed. If work
-remains, report the current head, failing checks, unresolved finding links and
-the next action. Never describe an unchecked head or a confirmed unresolved bug
-as ready to merge.
+Edit tracked docs in this worktree, never through an absolute path that can
+change another checkout.
 
-Add a regression test for a distinct failure that existing coverage cannot
-detect. Extend an existing scenario when it exercises the same behavior. Do not
-multiply tests for private helpers, implementation details or equivalent inputs
-without naming the additional failure they catch. Preserve meaningful coverage
-and assertions when making the suite faster.
+## Pull requests
 
-## Documentation map
-
-- [Documentation index](docs/README.md): one page per subject.
-- [Architecture](docs/architecture.md): ownership, persistence and protocols.
-- [Providers](docs/providers.md) and [accounts](docs/accounts.md): descriptors,
-  executable detection, isolation and login.
-- [Project icons](docs/project-icons.md): what a project's folder is searched
-  for, the bounds on it and how the image reaches a client.
-- [Hooks](docs/hooks.md): the user's hooks on isolated accounts, what each
-  driver reports and the Settings view.
-- [Agent updates](docs/agent-updates.md): version checks, the agent's own
-  updater and what a remote machine does by itself.
-- [Desktop updates](docs/updates.md): signed app updates and switching nightly channels.
-- [Workflows](docs/workflows.md): JSON plans of delegated steps and their graph.
-- [Model switching](docs/model-switching.md) and [context](docs/context.md):
-  session reuse, queued turns and compaction.
-- [Phone](docs/phone.md) and [server](docs/server.md): pairing and deployment.
-- [Machines](docs/machines.md): connections, browser origins and thread views.
-- [Trace](docs/trace.md): process events, resource caps and Windows guards.
-- [Performance](docs/performance.md): what a remote client is sent, startup
-  order and the benches behind every number.
-- [Panel](docs/panel.md) and [CLI](docs/cli.md): the surfaces beside the chat
-  and the `boite` command an agent uses to reach them.
-- [Releasing](docs/releasing.md): build artifacts, channels and installers.
-
-Keep tracked docs in this worktree. Private working notes under `.claude` are
-not tracked and do not follow a worktree; writing them by an absolute path can
-change another checkout instead of this branch.
+Without write access, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Before
+pushing or answering a review, read
+[pull request reviews](docs/internals/ci.md#pull-request-reviews). Never call
+an unchecked head, or one with a confirmed open bug, ready to merge.

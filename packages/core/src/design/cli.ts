@@ -18,7 +18,7 @@ const DESIGN_HELP = `usage: boite design <action> [args]
                                            create a new design workspace
   open [slug] [--frame <id>]               open the design canvas in the panel
   inspect <slug>                           print frames, tweaks, and open pins
-  delete <slug>                            delete a design workspace from .boite/designs/
+  delete <slug>                            delete a design (owner only)
   frame add <slug> <id> [title] [--title t] [--file path] [--width 1280] [--height 800] [--device desktop|tablet|mobile|none]
                                            add or update an artboard (HTML from --file, or preserves existing file)
   frame link <slug> <from> <to> [--label text]

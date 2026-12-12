@@ -9,11 +9,12 @@ import type {
   ProcessRecord,
   Project,
   ThreadSummary,
-  Turn,
   Usage,
 } from '../../packages/contracts/src/index.ts';
 import { connect, type CoreClient } from '../../packages/core/src/client.ts';
+import corePackage from '../../packages/core/package.json';
 import { removeDirectory, startCore, type RunningCore } from './lib/core.ts';
+import { SUITE_VERSION } from './lib/suite-build.ts';
 
 const TIMEOUT = 60_000;
 
@@ -34,7 +35,7 @@ afterAll(async () => {
   client?.close();
   await core?.stop();
   if (projectDir !== undefined) await removeDirectory(projectDir);
-}, 15_000);
+}, 30_000);
 
 test(
   'hello answers with a core that can trace',
@@ -108,6 +109,25 @@ test(
     } finally {
       devClient.close();
       await dev.stop();
+    }
+  },
+  TIMEOUT,
+);
+
+// The suite's cores run as its Dev build (lib/suite-build.ts); with no build
+// named, the same sources announce the stamped number exactly, the one a
+// Release shows in Settings.
+test(
+  'a core announces the build the suite names, and the stamped version with none',
+  async () => {
+    expect(client.core.version).toBe(SUITE_VERSION);
+    const stamped = await startCore({ env: { BOITE_BUILD_VERSION: '' } });
+    const stampedClient = await connect(stamped.url, stamped.token);
+    try {
+      expect(stampedClient.core.version).toBe(corePackage.version);
+    } finally {
+      stampedClient.close();
+      await stamped.stop();
     }
   },
   TIMEOUT,
@@ -260,8 +280,11 @@ test(
   'usage totals what the turn reported',
   async () => {
     const usage = await client.call('usage.get', {});
-    expect(usage.byThread[thread.id]).toEqual(firstTurnUsage as Usage);
-    expect(usage.total).toEqual(firstTurnUsage as Usage);
+    // The normalisation marker belongs to the stored turn, never a sum of turns.
+    const { buckets, ...total } = firstTurnUsage as Usage;
+    expect(buckets).toBe(1);
+    expect(usage.byThread[thread.id]).toEqual(total);
+    expect(usage.total).toEqual(total);
   },
   TIMEOUT,
 );

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChevronDown } from '@lucide/svelte';
-  import { defaultTitleModel, type ModelInfo, type TitleModel } from '@boite/contracts';
+  import { defaultTitleModel, providerEnabled, type ModelInfo, type TitleModel } from '@boite/contracts';
   import InfoTip from './InfoTip.svelte';
   import Menu from './Menu.svelte';
   import { separator, type MenuItem } from '../lib/menu';
@@ -20,10 +20,10 @@
   const idOf = (choice: TitleModel): string => JSON.stringify([choice.providerId, choice.model]);
 
   let chosen = $derived(store.settings?.titleModel ?? null);
-  /** A provider that writes titles, is here and has an account signed in. */
+  /** A provider that writes titles, is turned on, is here and has an account signed in. */
   let writers = $derived(
-    store.providers.flatMap((provider) => {
-      const account = store.accounts.find((entry) => entry.providerId === provider.id && entry.status === 'ok');
+    store.providers.filter((provider) => providerEnabled(provider)).flatMap((provider) => {
+      const account = store.accountsOf(provider.id).find((entry) => entry.status === 'ok');
       return provider.titles === true && provider.available && account ? [{ provider, account }] : [];
     })
   );
@@ -32,7 +32,7 @@
     writers.map(({ provider, account }) => {
       const offered = store.modelsOf(provider.id, account.id).filter((model) => model.id !== 'default');
       const listed = offered.filter((model) => model.legacy !== true);
-      // The small model can be a legacy one (Haiku 4.5), which the core still picks.
+      // The newest small model, even one the picker folds away as legacy.
       const small = defaultTitleModel(provider, offered);
       const named = (id: string): ModelInfo => offered.find((model) => model.id === id) ?? { id, name: DEFAULT_MODEL_NAMES[id] ?? id };
       const ids = [small, chosen?.providerId === provider.id ? chosen.model : null, ...listed.map((model) => model.id)];
@@ -41,7 +41,7 @@
     })
   );
   let items = $derived<MenuItem[]>([
-    { id: AUTO, label: strings.settings.titleModelAuto, hint: strings.settings.titleModelAutoHint, active: chosen === null },
+    { id: AUTO, label: strings.settings.titleModelAuto, active: chosen === null },
     ...groups.flatMap(({ provider, small, models }) => [
       separator(`sep-${provider.id}`),
       ...models.map((model) => ({
@@ -69,11 +69,11 @@
 </script>
 
 <div class="switch-row">
-  <span class="text">
-    <span>{strings.settings.titleModel}</span><InfoTip topic={strings.settings.titleModel} text={strings.settings.titleModelHint} />
+  <span class="text ui-label-box">
+    <span class="ui-label">{strings.settings.titleModel}</span><InfoTip topic={strings.settings.titleModel} text={strings.settings.titleModelHint} />
   </span>
   <Menu {items} onpick={pick} label={strings.settings.titleModel} placement="bottom" align="end" testid="setting-title-model">
-    <span class="current">{current}</span><ChevronDown size={13} />
+    <span class="current ui-label">{current}</span><ChevronDown size={13} />
   </Menu>
 </div>
 

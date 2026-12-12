@@ -5,8 +5,9 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
+  import { focusInitial } from '../lib/focus';
   import { bytes, percent } from '../lib/format';
-  import { nextAccountLabel, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -26,6 +27,7 @@
     claude: 'https://code.claude.com/docs/en/setup',
     codex: 'https://developers.openai.com/codex/cli',
     opencode: 'https://opencode.ai/docs/',
+    'opencode-v2': 'https://opencode.ai/v2/docs/',
     grok: 'https://grok.com/build',
     muse: 'https://developer.meta.com/ai/products/muse-code/',
     pi: 'https://github.com/earendil-works/pi'
@@ -60,14 +62,15 @@
   async function focusFirst(unlessInside = false) {
     await tick();
     if (unlessInside && dialog?.contains(document.activeElement)) return;
-    dialog?.querySelector<HTMLElement>('.body button:not(:disabled), .body a, .body input')?.focus({ preventScroll: true });
+    focusInitial(dialog?.querySelector<HTMLElement>('.body button:not(:disabled), .body a, .body input'), dialog);
   }
 
   // A step that replaces the pressed button hands the keyboard to its own first control, not to the page behind.
   $effect(() => { void [step, login?.url]; if (overlay.open) void focusFirst(true); });
 
-  let featured = $derived(store.providers.filter((p) => FEATURED.includes(p.id)).sort((a, b) => FEATURED.indexOf(a.id) - FEATURED.indexOf(b.id)));
-  let others = $derived(store.providers.filter((p) => !FEATURED.includes(p.id)));
+  const isFeatured = (provider: ProviderSummary): boolean => !provider.deprecated && FEATURED.includes(provider.id);
+  let featured = $derived(store.offeredProviders.filter(isFeatured).sort((a, b) => FEATURED.indexOf(a.id) - FEATURED.indexOf(b.id)));
+  let others = $derived(preferCurrentProviders(store.offeredProviders.filter((provider) => !isFeatured(provider))));
   let provider = $derived(providerId ? store.providerOf(providerId) : null);
   let accounts = $derived(provider ? store.accountsOf(provider.id) : []);
   const loggingIn = (id: string): boolean => store.logins[id]?.state === 'running' || store.loginTerminals.includes(id);
@@ -200,7 +203,7 @@
           <button type="button" class="icon ghost small" data-testid="connect-back" aria-label={strings.connect.back} title={strings.connect.back} onclick={back}><ArrowLeft size={16} /></button>
         {/if}
         <h2 id="connect-title">{provider ? provider.name : strings.connect.title}</h2>
-        <button type="button" class="icon ghost small close" data-testid="connect-close" aria-label={strings.connect.close} title={strings.connect.close} onclick={() => store.closeConnect()}><X size={16} /></button>
+        <button type="button" class="icon ghost small close" data-testid="connect-close" aria-label={strings.common.close} title={strings.common.close} onclick={() => store.closeConnect()}><X size={16} /></button>
       </div>
 
       <div class="body">
@@ -223,7 +226,7 @@
               {#each others as entry (entry.id)}
                 <button type="button" class="service" data-testid="connect-service" data-provider={entry.id} onclick={() => choose(entry)}>
                   <ProviderLogo providerId={entry.id} size={18} />
-                  <span class="who"><span class="name">{entry.name}</span></span>
+                  <span class="who"><span class="name">{entry.name}{#if entry.deprecated} <span class="plan">· {strings.providerSettings.obsolete}</span>{/if}</span></span>
                   {#if ready(entry)}<Check size={14} class="ok" />{:else}<ChevronRight size={14} />{/if}
                 </button>
               {/each}
@@ -231,32 +234,32 @@
           {/if}
         {:else}
           <div class="step" data-testid="connect-step" data-step={step}>
-            <p class="plan-line"><ProviderLogo providerId={provider.id} size={20} /><span>{planOf(provider)}</span></p>
+            <p class="plan-line"><ProviderLogo providerId={provider.id} size={20} /><span class="ui-label">{planOf(provider)}</span></p>
             {#if step === 'install'}
               {#if install?.state === 'failed'}<p class="bad" role="alert">{install.message}</p>{/if}
-              <button type="button" class="primary" data-testid="connect-install" onclick={() => void startInstall()}>{fill(strings.connect.install, { provider: provider.name })}</button>
+              <button type="button" class="primary" data-testid="connect-install" onclick={() => void startInstall()}><span class="ui-label">{fill(strings.connect.install, { provider: provider.name })}</span></button>
               {#if install?.state === 'absent'}<p class="muted">{fill(strings.connect.installNote, { size: bytes(install.archiveBytes) })}</p>{/if}
             {:else if step === 'installing'}
               <div class="track" role="progressbar" aria-label={strings.install.progress} aria-valuenow={Math.round(ratio())} aria-valuemin={0} aria-valuemax={100}>
                 <span class="bar" class:indeterminate={install?.state !== 'downloading'} style="width: {ratio()}%"></span>
               </div>
               <p class="muted" role="status">{install?.state === 'downloading' ? fill(strings.install.downloading, { percent: percent(ratio()) }) : install?.state === 'verifying' ? strings.install.verifying : strings.install.extracting}</p>
-              <button type="button" class="quiet small" onclick={() => void store.cancelInstall(provider.id)}>{strings.install.cancel}</button>
+              <button type="button" class="quiet small" onclick={() => void store.cancelInstall(provider.id)}><span class="ui-label">{strings.common.cancel}</span></button>
             {:else if step === 'repair'}
-              <button type="button" class="primary" onclick={async () => { await store.uninstallProvider(provider.id); await startInstall(); }}>{strings.install.repair}</button>
+              <button type="button" class="primary" onclick={async () => { await store.uninstallProvider(provider.id); await startInstall(); }}><span class="ui-label">{strings.install.repair}</span></button>
             {:else if step === 'manual'}
               <p>{fill(strings.connect.manual, { provider: provider.name })}</p>
               <div class="row-actions">
-                {#if SETUP_URLS[provider.id]}<a class="button primary" href={SETUP_URLS[provider.id]} target="_blank" rel="noreferrer" data-testid="connect-installer">{strings.connect.manualOpen}</a>{/if}
-                <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}>{strings.connect.checkAgain}</button>
+                {#if SETUP_URLS[provider.id]}<a class="button primary" href={SETUP_URLS[provider.id]} target="_blank" rel="noreferrer" data-testid="connect-installer"><span class="ui-label">{strings.connect.manualOpen}</span></a>{/if}
+                <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
               </div>
             {:else if step === 'sign-in'}
               {#if login?.state === 'failed'}<p class="bad" role="alert" data-testid="connect-login-failed">{login.output}</p>{/if}
-              <button type="button" class="primary" data-testid="connect-sign-in" disabled={busy} onclick={() => void signIn()}>{fill(strings.connect.signIn, { provider: provider.name })}</button>
+              <button type="button" class="primary" data-testid="connect-sign-in" disabled={busy} onclick={() => void signIn()}><span class="ui-label">{fill(strings.connect.signIn, { provider: provider.name })}</span></button>
               <p class="muted">{strings.connect.signInNote}</p>
             {:else if step === 'signing-in' && loginAccount && store.loginTerminals.includes(loginAccount.id)}
               {@const terminalAccount = loginAccount}
-              <p class="muted">{strings.accounts.terminalHint}</p>
+              <p class="muted">{provider.protocol === 'pi' ? strings.accounts.piTerminalHint : strings.accounts.terminalHint}</p>
               <div class="screen" data-testid="connect-login-terminal">
                 {#await terminalView() then { default: TerminalView }}
                   <TerminalView
@@ -268,26 +271,26 @@
                   />
                 {/await}
               </div>
-              <button type="button" class="quiet small" data-testid="connect-login-terminal-close" onclick={() => void store.closeTerminal(`login:${terminalAccount.id}`)}>{strings.accounts.terminalDone}</button>
+              <button type="button" class="quiet small" data-testid="connect-login-terminal-close" onclick={() => void store.closeTerminal(`login:${terminalAccount.id}`)}><span class="ui-label">{strings.accounts.terminalDone}</span></button>
             {:else if step === 'signing-in' && loginAccount}
               {#if login?.url}
-                <a class="button primary" href={login.url} target="_blank" rel="noreferrer" data-testid="connect-login-url">{strings.accounts.loginOpen}</a>
+                <a class="button primary" href={login.url} target="_blank" rel="noreferrer" data-testid="connect-login-url"><span class="ui-label">{strings.accounts.loginOpen}</span></a>
                 <p class="muted">{strings.connect.signInNote}</p>
                 {#if provider.login && provider.login.kind === 'device'}<p class="muted" style="white-space: pre-line" data-testid="connect-login-code">{login.output}</p>{/if}
                 <form class="code" onsubmit={(event) => void sendCode(event)}>
                   {#if provider.login && provider.login.kind !== 'device'}<input data-testid="connect-login-input" placeholder={provider.login && provider.login.kind === 'acp' ? strings.accounts.loginRedirectPlaceholder : strings.accounts.loginInputPlaceholder} bind:value={code} />
-                  <button type="submit" class="quiet small">{strings.accounts.loginSend}</button>{:else}<span class="muted">{strings.providerSettings.deviceHint}</span>{/if}
+                  <button type="submit" class="quiet small"><span class="ui-label">{strings.accounts.loginSend}</span></button>{:else}<span class="muted">{strings.providerSettings.deviceHint}</span>{/if}
                 </form>
               {:else}
                 <p class="muted" role="status">{strings.accounts.loginStarting}</p>
               {/if}
-              <button type="button" class="quiet small" data-testid="connect-login-cancel" onclick={() => void store.cancelLogin(loginAccount.id)}>{strings.accounts.loginCancel}</button>
+              <button type="button" class="quiet small" data-testid="connect-login-cancel" onclick={() => void store.cancelLogin(loginAccount.id)}><span class="ui-label">{strings.common.cancel}</span></button>
             {:else if step === 'external'}
               <p>{fill(strings.connect.external, { provider: provider.name })}</p>
-              <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}>{strings.connect.checkAgain}</button>
+              <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
             {:else if step === 'ready'}
-              <p class="done" role="status"><Check size={16} />{fill(strings.connect.ready, { provider: provider.name })}</p>
-              <button type="button" class="primary" data-testid="connect-use" onclick={use}>{fill(strings.connect.use, { provider: provider.name })}</button>
+              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(strings.connect.ready, { provider: provider.name })}</span></p>
+              <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
             {/if}
           </div>
         {/if}
@@ -306,7 +309,6 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    backdrop-filter: blur(4px);
     animation: fade var(--dur-2) var(--ease-out-quint);
   }
 
@@ -317,10 +319,10 @@
     max-height: min(80dvh, 600px);
     display: flex;
     flex-direction: column;
-    background: var(--color-surface);
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-e3);
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-overlay);
     overflow: hidden;
     animation: pop var(--dur-2) var(--ease-out-quint);
   }
@@ -368,7 +370,7 @@
   }
 
   .compact .service { min-height: var(--row); padding: 4px 10px; border-color: transparent; }
-  .service:hover, .service:focus-visible { background: var(--color-hover); outline: none; }
+  .service:hover, .service:focus-visible { background: var(--color-hover); }
   .service:active { transform: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .name { font-weight: 500; }
@@ -381,20 +383,7 @@
   .done { display: flex; align-items: center; gap: 8px; }
   .bad { color: var(--color-danger); white-space: pre-wrap; word-break: break-word; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  a.button {
-    display: inline-flex;
-    align-items: center;
-    height: var(--control);
-    padding: 0 14px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-md);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    color: var(--color-foreground);
-    text-decoration: none;
-  }
-  a.button.primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-accent-ink); }
-  a.button.primary:hover { background: color-mix(in oklch, var(--color-accent) 88%, var(--color-foreground)); }
+  /* A link drawn as the primary takes the same fill as button.primary. */
   /* The terminal's own height: a menu of a dozen lines fits without a scroll. */
   .screen { width: 100%; height: 280px; min-width: 0; border-radius: var(--radius-sm); overflow: hidden; }
   .code { display: flex; gap: 6px; width: 100%; }
@@ -402,12 +391,12 @@
 
   .track { width: 100%; height: 4px; border-radius: 999px; background: var(--color-hover); overflow: hidden; }
   .bar { display: block; height: 100%; background: var(--color-accent); transition: width var(--dur-2) var(--ease-out-quint); }
-  .bar.indeterminate { width: 30% !important; animation: slide 1.2s var(--ease-out-quint) infinite; }
+  .bar.indeterminate { width: 30% !important; animation: slide 1.2s var(--ease-out-quint) infinite var(--loops); }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(330%); } }
 
   @media (max-width: 720px) {
     .scrim { align-items: flex-end; padding: 0; }
-    .dialog { width: 100%; max-height: calc(90dvh - env(safe-area-inset-top, 0px)); border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+    .dialog { width: 100%; max-height: calc(90dvh - env(safe-area-inset-top, 0px)); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; }
     .body { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
     .service { min-height: var(--touch-target); }
   }

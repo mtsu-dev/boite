@@ -1,0 +1,71 @@
+export const strings = {
+  delegation: {
+    off: 'Off',
+    paused: 'Paused',
+    heading: 'Subagents',
+    headNone: 'None yet',
+    headLive: '{count} at work',
+    headDone: '{count} done',
+    hasQuestion: 'A subagent has a question',
+    answerQuestion: 'Open {title} to answer',
+    nativeHeading: 'Started by the provider',
+    nativeNoResult: 'No result reported yet.',
+    processHeading: 'Started from a command',
+    processResult: 'Progress and results are in the command output.',
+    nativeStatus: { running: 'Working', done: 'Completed', error: 'Failed', stopped: 'Stopped', unknown: 'Status unknown' },
+    parent: 'Parent thread',
+    configure: 'Settings',
+    enabled: 'Let this thread start subagents',
+    enabledHint: 'The agent can hand parts of a task to other agents. Each one works in its own thread and reports back here.',
+    anyModel: 'Let the agent choose the model',
+    anyModelHint: 'For each task the agent picks a model and how hard it thinks, for example Codex for a code review. Off, subagents use this thread\'s model or the models below.',
+    profiles: 'Suggested models',
+    profilesHint: 'The agent sees these by name. Add one to suggest a model and reasoning level for a kind of task.',
+    empty: 'No subagents yet. Ask the agent to split the work: each subagent appears here and its thread opens with one click.',
+    addProfile: 'Add a model',
+    profileName: 'Model {count}',
+    profileLabel: 'Model for the subagent',
+    removeProfile: 'Remove this model',
+    pause: 'Pause subagents',
+    resume: 'Resume subagents',
+    backToTeam: 'Back to the subagents',
+    stopAll: 'Stop all',
+    send: 'Send to the subagent',
+    /** The grouped row where subagents started: how many, then where they stand, one count per state. */
+    groupOne: '1 subagent',
+    group: '{count} subagents',
+    countWorking: '{count} working',
+    countAskingOne: '1 needs you',
+    countAsking: '{count} need you',
+    countDone: '{count} done',
+    failed: '{count} failed',
+    stopped: '{count} stopped',
+    elapsed: 'Elapsed time',
+    /** One subagent's mark in the unfolded list. */
+    rowState: { working: 'Working', asking: 'Needs you', done: 'Done', failed: 'Failed', stopped: 'Stopped' },
+    /** The line above the composer while the thread waits on work it sent, before the names. */
+    waitingOne: 'Waiting on 1 subagent',
+    waiting: 'Waiting on {count} subagents',
+    waitingWorkflowOne: 'Waiting on 1 workflow',
+    waitingWorkflows: 'Waiting on {count} workflows',
+    waitingMixed: 'Waiting on {count} subagents and workflows',
+    showTeam: 'View subagents',
+    stoppedStatus: 'Stopped',
+    failedStatus: 'Failed',
+    /** Its turn ended on its own background work, which wakes it: not finished. */
+    waitingStatus: 'Waiting',
+    /** That work ended without waking it: its result never came. */
+    interruptedStatus: 'Interrupted',
+    interrupted: '{count} interrupted',
+    resumeAgent: 'Resume',
+    resumeAgentHint: 'Ask this subagent to check how its background work ended and finish its task',
+    /** What Resume sends the interrupted subagent. */
+    resumeAgentText: 'Your background work ({what}) ended without waking you: {reason}. Check how it ended, then finish your task.',
+    activeSection: 'Active',
+    finishedSection: 'Finished',
+    /** A subagent started on another machine of the group: the chip's tooltip. */
+    runsOn: 'Runs on {machine}',
+    /** Why that subagent's row does not open: this window has no connection to its machine. */
+    machineAway: '{machine} is not connected here. Connect it in Settings, Machines and updates to open this subagent.'
+  }
+} as const;

@@ -1,49 +1,52 @@
 <script lang="ts" module>
-  import type { Component } from 'svelte';
   import type { SettingsTab } from '../lib/store.svelte';
 
-  /** One place the search can land: a page, or a card on it. */
-  export type SettingsEntry = { tab: SettingsTab; section: string | null; label: string; trail: string };
-  export type SettingsTile = { id: SettingsTab; label: string; icon: Component<{ size?: number; strokeWidth?: number }>; group: number };
+  /** A family of Home: its head and one tile per page, as `lib/settings-tabs.ts` lists them. */
+  export type SettingsHomeFamily = { id: string; label: string; pages: { id: SettingsTab; label: string }[] };
 </script>
 
 <script lang="ts">
-  import { ChevronRight, Search } from '@lucide/svelte';
   import { connected } from '../lib/provider-setup';
   import { providerRows } from '../lib/provider-family';
+  import { SETTINGS_ICONS } from '../lib/settings-icons';
   import { fill, strings } from '../lib/strings';
+  import { readTheme } from '../lib/theme';
+  import { activeLocale } from '../lib/i18n.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import type { Store } from '../lib/store.svelte';
 
   /**
-   * Where Settings opens: a search over every page and card, then one tile
-   * per page. A tile says something only when there is a state worth reading
-   * from here, how many providers answer and how many machines are paired.
+   * Where Settings opens on a desktop: one tile per page under its family's
+   * head, the nav's search beside it. A tile says something only when there is
+   * a state worth reading from here: how many providers answer, how many
+   * machines are paired, the theme and the language, whether dictation is ready.
+   * `target` is the machine the settings bar picked, the one Voice would show.
    */
-  let { store, tiles, entries, onopen }: {
+  let { store, target = store, families, onopen }: {
     store: Store;
-    tiles: SettingsTile[];
-    entries: SettingsEntry[];
-    onopen: (entry: SettingsEntry) => void;
+    target?: Store;
+    families: SettingsHomeFamily[];
+    onopen: (tab: SettingsTab) => void;
   } = $props();
 
-  let query = $state('');
+  let rows = $derived(providerRows(store.providers));
+  let ready = $derived(rows.filter((row) => row.members.some((provider) => connected(provider, store.shownAccounts()))).length);
+  let machines = $derived(Math.max(1, workspace.machines.length));
 
-  /** "Clavier" finds "clavier", "Récents" finds "recents": case and accents never decide a match. */
-  const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-
-  let results = $derived.by(() => {
-    const words = fold(query).split(/\s+/).filter(Boolean);
-    if (words.length === 0) return [];
-    return entries.filter((entry) => {
-      const text = fold(`${entry.label} ${entry.trail}`);
-      return words.every((word) => text.includes(word));
-    }).slice(0, 12);
+  /** The last answer and the machine it came from: shown only while that machine is the one picked and in reach. */
+  let voice = $state.raw<{ of: Store; ready: boolean } | null>(null);
+  let voiceReady = $derived(voice && voice.of === target && target.connection === 'ready' ? voice.ready : null);
+  $effect(() => {
+    const client = target.client, of = target;
+    if (!client || target.connection !== 'ready') return;
+    let live = true;
+    client.call('speech.status', {}).then((status) => { if (live) voice = { of, ready: status.ready }; }, () => { if (live) voice = null; });
+    return () => { live = false; };
   });
 
-  let rows = $derived(providerRows(store.providers));
-  let ready = $derived(rows.filter((row) => row.members.some((provider) => connected(provider, store.accounts))).length);
-  let machines = $derived(Math.max(1, workspace.machines.length));
+  $effect(() => {
+    if (store.connection === 'ready' && store.owner) void store.loadSessions();
+  });
 
   /** The state line under a tile, null when the page has none worth a glance. */
   function status(tab: SettingsTab): { text: string; tone?: 'call' } | null {
@@ -55,121 +58,88 @@
       if (store.sessions.length > 0) parts.push(store.sessions.length === 1 ? strings.settings.devicesOne : fill(strings.settings.devicesCount, { count: String(store.sessions.length) }));
       return parts.length > 0 ? { text: parts.join(' · ') } : null;
     }
+    if (tab === 'appearance') {
+      // Read through `strings` each time, so the theme word follows a language just picked.
+      const words = { system: strings.settings.themeSystem, dark: strings.settings.themeDark, light: strings.settings.themeLight, grain: strings.settings.themeGrain };
+      return { text: `${words[readTheme()]} · ${strings.settings.languageNames[activeLocale()]}` };
+    }
+    if (tab === 'voice' && voiceReady !== null) return { text: voiceReady ? strings.settings.homeOn : strings.settings.homeOff };
     return null;
   }
 
-  let groups = $derived(tiles.filter((tile) => tile.id !== 'home').reduce<SettingsTile[][]>((all, tile) => {
-    const last = all.at(-1);
-    if (last && last[0]!.group === tile.group) last.push(tile);
-    else all.push([tile]);
-    return all;
-  }, []));
-
-  $effect(() => {
-    if (store.connection === 'ready') void store.loadSessions();
-  });
-
-  function onkey(event: KeyboardEvent) {
-    if (event.key === 'Enter' && results[0]) {
-      event.preventDefault();
-      onopen(results[0]);
-    } else if (event.key === 'Escape' && query) {
-      event.preventDefault();
-      event.stopPropagation();
-      query = '';
-    }
-  }
 </script>
 
-<div class="page home" data-testid="settings-home">
-  <header>
-    <h1>{strings.settings.heading}</h1>
-  </header>
-
-  <label class="search">
-    <Search size={16} strokeWidth={1.75} />
-    <input type="search" bind:value={query} placeholder={strings.settings.search} aria-label={strings.settings.search} data-testid="settings-search" onkeydown={onkey} spellcheck="false" autocomplete="off" />
-  </label>
-
-  {#if query.trim()}
-    {#if results.length === 0}
-      <p class="hint" data-testid="settings-search-empty">{strings.settings.searchEmpty}</p>
-    {:else}
-      <div class="card flush results" data-testid="settings-search-results">
-        {#each results as entry (`${entry.tab}:${entry.section}:${entry.label}`)}
-          <button type="button" class="ghost result" data-testid="settings-search-result" onclick={() => onopen(entry)}>
-            <span class="label">{entry.label}</span>
-            {#if entry.trail}<span class="trail">{entry.trail}</span>{/if}
-            <ChevronRight size={15} />
-          </button>
-        {/each}
-      </div>
-    {/if}
-  {:else}
-    {#each groups as group, index (index)}
+<div class="page home" data-testid="settings-home-page">
+  {#each families as family (family.id)}
+    <section class="family" aria-labelledby="settings-home-family-{family.id}" data-testid="settings-home-family" data-family={family.id}>
+      <h2 class="ui-label" id="settings-home-family-{family.id}">{family.label}</h2>
       <div class="tiles">
-        {#each group as tile (tile.id)}
-          {@const Icon = tile.icon}
-          {@const line = status(tile.id)}
-          <button type="button" class="tile" data-testid="settings-home-{tile.id}" onclick={() => onopen({ tab: tile.id, section: null, label: tile.label, trail: '' })}>
-            <span class="glyph"><Icon size={18} strokeWidth={1.75} /></span>
+        {#each family.pages as page, index (page.id)}
+          {@const Icon = SETTINGS_ICONS[page.id]}
+          {@const line = status(page.id)}
+          <button type="button" class="tile" style:--i={index} data-testid="settings-home-{page.id}" onclick={() => onopen(page.id)}>
+            <span class="glyph"><Icon size={18} strokeWidth={1.75} aria-hidden="true" /></span>
             <span class="text">
-              <span class="label">{tile.label}</span>
-              {#if line}<span class="status" class:call={line.tone === 'call'}>{line.text}</span>{/if}
+              <span class="label ui-label">{page.label}</span>
+              {#if line}<span class="status ui-label" class:call={line.tone === 'call'} data-testid="settings-home-{page.id}-status">{line.text}</span>{/if}
             </span>
           </button>
         {/each}
       </div>
-    {/each}
-  {/if}
+    </section>
+  {/each}
 </div>
 
 <style>
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: var(--settings-width);
-    height: 40px;
-    padding: 0 12px;
-    margin-bottom: 28px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-md);
-    background: var(--color-surface-2);
-    color: var(--color-muted-foreground);
-    transition: border-color var(--dur-2);
+  /* Four tiles a row while the longest French label still fits on one line,
+     else two, else one. Every tile is as tall as the others, status line or not. */
+  .home { container-type: inline-size; }
+
+  .family { max-width: var(--settings-width); }
+  .family + .family { margin-top: var(--space-6); }
+  .family:first-child { margin-top: var(--space-2); }
+
+  h2 {
+    margin: 0 0 var(--space-3);
+    font-size: var(--text-meta);
+    font-weight: 500;
+    color: var(--color-subtle);
   }
-  .search:focus-within { border-color: var(--color-foreground); }
-  .search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; outline: none; font-size: var(--text-base); }
-  .search input::-webkit-search-cancel-button { display: none; }
 
   .tiles {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 8px;
-    max-width: var(--settings-width);
-    margin-bottom: 24px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-3);
   }
 
+  /* The glyph sits above the words, so a long French label keeps the tile's
+     whole width instead of the room left beside an icon. */
   .tile {
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-start;
     justify-content: flex-start;
-    gap: 12px;
+    gap: var(--space-4);
     height: auto;
-    min-height: 60px;
-    padding: 10px 12px;
+    padding: var(--space-4);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
-    background: var(--color-surface);
+    background: var(--color-surface-2);
     box-shadow: none;
     text-align: left;
+    white-space: normal;
     font-weight: normal;
     color: var(--color-foreground);
-    transition: background var(--dur-2), border-color var(--dur-2);
+    transition: background var(--dur-2), border-color var(--dur-2), transform var(--dur-2) var(--ease-out-quint);
+    /* Families rise together, with at most one short step of stagger per family. */
+    animation: rise var(--dur-3) var(--ease-out-quint) backwards;
+    animation-delay: min(var(--dur-1), calc(var(--i) * var(--dur-1) / 5));
   }
-  .tile:hover { background: var(--color-hover); border-color: var(--color-edge); }
-  .tile:active:not(:disabled) { transform: none; }
+  @media (hover: hover) {
+    .tile:hover:not(:disabled) { background: var(--color-surface-3); border-color: var(--color-edge); transform: translateY(calc(-2px * var(--motion))); }
+    .tile:hover .glyph { color: var(--color-foreground); background: var(--color-active); }
+  }
+  .tile:active:not(:disabled) { transform: none; background: var(--color-active); }
 
   .glyph {
     display: grid;
@@ -180,28 +150,25 @@
     border-radius: var(--radius-md);
     background: var(--color-surface-3);
     color: var(--color-muted-foreground);
+    transition: color var(--dur-2), background var(--dur-2);
   }
 
-  .text { display: grid; gap: 2px; min-width: 0; }
-  .label { font-weight: 500; overflow-wrap: anywhere; }
-  .status { font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Room for a label and one status line on every tile, so a tile with nothing
+     to report stands as tall as one that has. The labels are trimmed to their
+     letters (`.ui-label`), so the gap between the two is the whole air there. */
+  .text { display: grid; align-content: start; gap: 10px; width: 100%; min-width: 0; min-height: calc(var(--text-head) * 0.75 + 10px + var(--text-meta) * 0.75); }
+  .label { font-size: var(--text-head); font-weight: 500; line-height: 1.3; overflow-wrap: break-word; }
+  .status { font-size: var(--text-meta); line-height: 1.35; color: var(--color-muted-foreground); overflow-wrap: break-word; }
   .status.call { color: var(--color-accent); }
 
-  .results { max-width: var(--settings-width); display: grid; }
-  .result {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 10px;
-    height: auto;
-    min-height: var(--row);
-    padding: 8px 14px;
-    border-radius: 0;
-    color: var(--color-foreground);
-    text-align: left;
+  /* Two a row, the glyph goes back beside the words: a half-width tile is wide
+     enough for both and a tall one would be mostly empty. */
+  @container (max-width: 760px) {
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tile { flex-direction: row; align-items: center; }
+    .text { align-content: center; }
   }
-  .result + .result { border-top: 1px solid var(--color-border); }
-  .result .label { flex: none; max-width: 60%; }
-  .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .result :global(svg) { flex: none; color: var(--color-subtle); }
+  @container (max-width: 400px) {
+    .tiles { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

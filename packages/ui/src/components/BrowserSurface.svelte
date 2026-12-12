@@ -1,16 +1,27 @@
 <script lang="ts">
+  import { secureId } from '../lib/secure-id';
   import { untrack } from 'svelte';
-  import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, MousePointer2 } from '@lucide/svelte';
+  import { ArrowLeft, ArrowRight, ExternalLink, RotateCw, MousePointer2, PictureInPicture2, UserRound, VenetianMask } from '@lucide/svelte';
+  import { DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE } from '@boite/contracts';
+  import { browserProfiles } from '../lib/browser-profiles.svelte';
+  import { separator, type MenuItem } from '../lib/menu';
+  import Menu from './Menu.svelte';
+  import { panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
   import { browserBridge, normalizeUrl } from '../lib/browser-bridge';
+  import { policySearch } from '../lib/policy';
+  import { linuxShell } from '../lib/shell-platform';
   import { watchBrowserBounds } from '../lib/browser-bounds';
+  import { browserPresentation } from '../lib/browser-presentation';
   import { openExternal } from '../lib/links';
   import { fill, strings } from '../lib/strings';
   import { focusComposer } from '../lib/focus';
   import { ZOOM_DEFAULT, stepZoom, zoomKey } from '../lib/zoom';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import type { Store } from '../lib/store.svelte';
-  import { experimentOn } from '../lib/experiments.svelte';
+  import { featureOn } from '../lib/features.svelte';
   import { validPreviewSelection } from '../lib/preview-comments';
+  import BrowserTools from './BrowserTools.svelte';
+  import { runBrowserAction } from '../lib/browser-tools.svelte';
   const previewStrings = $derived(strings.previewComments);
 
   let { surface, panel, store }: { surface: Surface; panel: BoundPanel; store: Store } = $props();
@@ -19,12 +30,15 @@
   let notice = $state('');
   let loading = $state(false);
   let problem = $state('');
+  let viewport = $state<{ width: number; height: number } | null>(null);
   $effect(() => {
     const surfaceId = id;
+    viewport = browserBridge.viewport?.(surfaceId) ?? null;
     loading = untrack(() => !!url && !browserBridge.isReady(surfaceId));
     problem = '';
     return browserBridge.on(event => {
       if (event.id !== surfaceId) return;
+      if (event.type === 'viewport') viewport = event.size;
       if (event.type === 'loading') {
         loading = event.loading;
         if (loading) problem = '';
@@ -35,7 +49,7 @@
     });
   });
   let selectionOwner: { store: Store; threadId: string; client: Store['client']; machineId: string } | null = null;
-  const enabled = $derived(experimentOn('preview-comments'));
+  const enabled = $derived(featureOn('preview-comments'));
 
   function cancelSelection(): void {
     request = null;
@@ -48,8 +62,10 @@
     if (!enabled || !threadId) return;
     selectionOwner = { store, threadId, client: store.client, machineId: store.machineId };
     notice = '';
-    request = crypto.randomUUID();
-    browserBridge.annotate(id, request);
+    try {
+      request = secureId();
+      browserBridge.annotate(id, request);
+    } catch { request = null; notice = previewStrings.failed; }
   }
 
   $effect(() => {
@@ -65,11 +81,13 @@
           return;
         }
         if (event.selection && selectionOwner && selectionOwner.store.client === selectionOwner.client && selectionOwner.store.machineId === selectionOwner.machineId) {
-          const added = selectionOwner.store.addPreviewReference(selectionOwner.threadId, {
-            ...event.selection, id: crypto.randomUUID(), surfaceId
-          });
-          notice = added ? previewStrings.added : '';
-          if (added && window.innerWidth <= 980) panel.toggle();
+          try {
+            const added = selectionOwner.store.addPreviewReference(selectionOwner.threadId, {
+              ...event.selection, id: secureId(), surfaceId
+            });
+            notice = added ? previewStrings.added : '';
+            if (added && panelOverChat(window.innerWidth, panelSibling(store, window.innerWidth))) panel.toggle();
+          } catch { notice = previewStrings.failed; }
         }
       } else if (event.type === 'selection-failed' && event.requestId === request) {
         request = null;
@@ -89,6 +107,7 @@
   });
 
   let slot = $state<HTMLDivElement | undefined>(undefined);
+  let preview = $state<string | null>(null);
   let field = $state<HTMLInputElement | undefined>(undefined);
   let root = $state<HTMLDivElement | undefined>(undefined);
   let draft = $state<string | null>(null);
@@ -97,6 +116,25 @@
   let url = $derived(surface.url ?? '');
   let shown = $derived(draft ?? url);
   let zoom = $derived(surface.zoom ?? ZOOM_DEFAULT);
+  let profile = $derived(surface.profile ?? DEFAULT_BROWSER_PROFILE);
+  let profileName = $derived(browserProfiles.name(profile));
+
+  /** Another tab in any profile, from the profile this one shows. */
+  let profileMenu = $derived<MenuItem[]>([
+    ...[DEFAULT_BROWSER_PROFILE, ...browserProfiles.list.map((one) => one.id)].map((one) => ({
+      id: one,
+      label: fill(strings.browserProfiles.newTabIn, { name: browserProfiles.name(one) }),
+      active: one === profile
+    })),
+    { id: PRIVATE_BROWSER_PROFILE, label: strings.browserProfiles.newPrivateTab, active: profile === PRIVATE_BROWSER_PROFILE },
+    separator(),
+    { id: 'manage', label: strings.browserProfiles.manage, icon: 'settings' }
+  ]);
+
+  function pickProfile(id: string): void {
+    if (id === 'manage') store.showSettings('general', 'browser-profiles', { here: true });
+    else panel.open('browser', undefined, id);
+  }
 
   // The page is not a child of this tree: the slot is measured and the bridge
   // parks its view over that rectangle, which is what a Tauri child webview does.
@@ -110,17 +148,17 @@
     const surfaceId = id;
     if (!node) return;
     untrack(() => {
-      browserBridge.create(surfaceId, surface.url ?? '');
+      browserBridge.create(surfaceId, surface.url ?? '', surface.profile);
       // The tab remembered a zoom; the view it is about to get has not.
       if (zoom !== ZOOM_DEFAULT) browserBridge.setZoom(surfaceId, zoom);
     });
 
-    return watchBrowserBounds(node, rect => browserBridge.setBounds(surfaceId, rect));
+    return watchBrowserBounds(node, browserPresentation(browserBridge, surfaceId, image => { preview = image; }));
   });
 
   function submit(event: Event): void {
     event.preventDefault();
-    const next = normalizeUrl(draft ?? '');
+    const next = normalizeUrl(draft ?? '', policySearch(store.policy));
     if (!next) { problem = strings.browser.invalidUrl; return; }
     problem = '';
     loading = true;
@@ -199,6 +237,13 @@
       <RotateCw size={13} strokeWidth={1.75} class={loading ? 'spin' : ''} />
     </button>
 
+    <span class="profile" class:named={profile !== DEFAULT_BROWSER_PROFILE} class:private={profile === PRIVATE_BROWSER_PROFILE} data-testid="browser-profile" data-profile={profile}>
+      <Menu items={profileMenu} onpick={pickProfile} placement="bottom" variant="ghost" label={fill(strings.browserProfiles.profile, { name: profileName })} testid="browser-profile-menu">
+        {#if profile === PRIVATE_BROWSER_PROFILE}<VenetianMask size={14} strokeWidth={1.75} />{:else}<UserRound size={14} strokeWidth={1.75} />{/if}
+        {#if profile !== DEFAULT_BROWSER_PROFILE}<span class="profile-name">{profileName}</span>{/if}
+      </Menu>
+    </span>
+
     <form class="address" onsubmit={submit}>
       <input
         bind:this={field}
@@ -233,10 +278,24 @@
         <ExternalLink size={13} strokeWidth={1.75} />
       </button>
     </form>
+    {#if browserBridge.protocol && /Windows/.test(navigator.userAgent)}
+      <BrowserTools {id} onerror={message => { problem = message; }} />
+    {/if}
+    {#if browserBridge.paints && !rightPanel.floating}
+      <button type="button" class="ghost small icon" data-testid="browser-detach"
+        title={strings.browser.detach} aria-label={strings.browser.detach}
+        onclick={() => { rightPanel.floating = true; rightPanel.maximized = false; }}>
+        <PictureInPicture2 size={14} />
+      </button>
+    {/if}
+    {#if viewport}
+      <button type="button" class="ghost small zoom" title={strings.browser.resetViewport} aria-label={strings.browser.resetViewport}
+        onclick={() => void runBrowserAction(id, { kind: 'reset-viewport' }).catch(error => { problem = String(error); })}><span class="ui-label">{viewport.width}×{viewport.height}</span></button>
+    {/if}
     {#if zoom !== ZOOM_DEFAULT}
       <button type="button" class="ghost small zoom" data-testid="browser-zoom"
         title={strings.browser.resetZoom} aria-label={strings.browser.resetZoom}
-        onclick={() => { browserBridge.setZoom(id, ZOOM_DEFAULT); panel.update(id, { zoom: ZOOM_DEFAULT }); }}>{Math.round(zoom * 100)}%</button>
+        onclick={() => { browserBridge.setZoom(id, ZOOM_DEFAULT); panel.update(id, { zoom: ZOOM_DEFAULT }); }}><span class="ui-label">{Math.round(zoom * 100)}%</span></button>
     {/if}
     {#if enabled}
       <button type="button" class="ghost small icon" title={previewStrings.annotate}
@@ -255,15 +314,16 @@
   {/if}
 
   <div class="slot" bind:this={slot} data-testid="browser-slot">
+    {#if preview}<img class="overlay-preview" data-testid="browser-overlay-preview" src={preview} alt="" />{/if}
     {#if !browserBridge.paints}
-      <p class="muted note">{strings.browser.slotEmpty}</p>
+      <p class="muted note">{linuxShell() ? strings.browser.slotLinux : strings.browser.slotEmpty}</p>
     {/if}
   </div>
 </div>
 
 <style>
   .annotation-notice { margin: 0; padding: 8px 12px; font-size: var(--text-sm); color: var(--color-muted-foreground); border-bottom: 1px solid var(--color-border); }
-  .chrome button[aria-pressed="true"] { color: var(--color-accent); background: var(--color-accent-soft); }
+  .chrome button[aria-pressed="true"] { color: var(--color-foreground); background: var(--color-active); }
   .browser-surface {
     position: relative;
     display: flex;
@@ -273,6 +333,7 @@
   }
 
   .chrome {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -323,6 +384,7 @@
   }
 
   .slot {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -333,6 +395,8 @@
     background: var(--color-background);
   }
 
+  .overlay-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+
   .note {
     font-size: var(--text-sm);
     max-width: 260px;
@@ -340,9 +404,18 @@
 
   .loading { position: absolute; top: 42px; left: 0; right: 0; height: 2px; z-index: 1; background: var(--color-accent); }
   .problem { margin: 0; padding: 8px 12px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .profile { flex: none; display: flex; min-width: 0; max-width: 40%; }
+  .profile :global(.trigger) { gap: 4px; min-width: 0; }
+  .profile.named :global(.trigger) { width: auto; padding: 0 8px; color: var(--color-foreground); background: var(--color-active); }
+  .profile.private :global(.trigger) { color: var(--color-foreground); background: var(--color-surface-2); }
+  .profile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); font-weight: 500; }
+  /* A narrow bar keeps the address: the badge shows its icon and colour, its label names the profile. */
+  @container (max-width: 480px) {
+    .profile-name { display: none; }
+    .profile.named :global(.trigger) { padding: 0 6px; }
+  }
   .zoom { flex: none; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .chrome :global(.spin) { animation: reload-spin 1s linear infinite; }
-  @keyframes reload-spin { to { transform: rotate(360deg); } }
+  .chrome :global(.spin) { animation: spin 1s steps(60) infinite var(--loops); }
   @media (prefers-reduced-motion: reduce) { .chrome :global(.spin) { animation: none; } }
   @media (hover: none) { .external { opacity: 1; } }
 </style>

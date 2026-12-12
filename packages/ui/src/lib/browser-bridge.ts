@@ -4,15 +4,17 @@
  * that rectangle, which is the shape a Tauri child `Webview` takes.
  *
  * Three implementations. In the shell, `lib/browser-bridge-tauri.ts` drives a
- * real child webview the Rust side creates, moves and destroys. On `?fake=1` an
- * iframe is parked over the slot so a capture shows something. Anywhere else,
- * a phone or a plain browser, nothing paints and the slot keeps its one muted
- * line.
+ * real child webview the Rust side creates, moves and destroys. On `?fake=1`,
+ * from the dev server only, an iframe is parked over the slot so a capture
+ * shows something. Anywhere else, a phone or a plain browser, nothing paints
+ * and the slot keeps its one muted line.
  */
 import { TauriBridge } from './browser-bridge-tauri';
+import { linuxShell } from './shell-platform';
 import { installPreviewPicker, validPreviewSelection, type PreviewSelection } from './preview-comments';
 import highlightPreviewElement from './preview-highlight.js';
 import { previewReferencesError, type PreviewReference } from '@boite/contracts';
+import { desktopShell } from './shell-platform';
 
 /** A slot's place on the screen, in CSS pixels, the way `getBoundingClientRect` gives it. */
 export interface SurfaceRect {
@@ -23,6 +25,8 @@ export interface SurfaceRect {
 }
 
 export type BrowserEvent =
+  | { type: 'destroyed'; id: string }
+  | { type: 'viewport'; id: string; size: { width: number; height: number } | null }
   | { type: 'highlight-result'; id: string; requestId: string; error: string | null }
   | { type: 'selection'; id: string; requestId: string; selection: PreviewSelection | null }
   | { type: 'selection-failed'; id: string; requestId: string; reason: string }
@@ -31,13 +35,33 @@ export type BrowserEvent =
   | { type: 'loading'; id: string; loading: boolean }
   | { type: 'failed'; id: string; reason: string }
   /** A page asked for a window of its own. It gets a tab in the same panel. */
-  | { type: 'new-window'; id: string; url: string };
+  | { type: 'new-window'; id: string; url: string }
+  /**
+   * A page of the agent surface `id` opened a window, which the shell made the
+   * live agent surface `popup`, its `window.opener` still that page.
+   */
+  | { type: 'popup'; id: string; popup: string; url: string }
+  /** The page of an agent's popup called `window.close()`: the bridge destroys the surface. */
+  | { type: 'closed'; id: string };
 
 export interface BrowserBridge {
   /** Whether this bridge paints anything at all. False keeps the slot's muted line. */
   readonly paints: boolean;
+  protocol?(id: string, method: string, params: Record<string, unknown>): Promise<unknown>;
+  /** A webview's own DevTools events, for the agent browser this app hosts. Only the Windows shell has any. */
+  events?(id: string, names: readonly string[], listener: (method: string, params: Record<string, unknown>) => void): Promise<() => void>;
+  /** Streams the page's frames as JPEG bytes, at most `frameRate` a second, until the returned stop runs. */
+  screencast?(id: string, frameRate: number, frame: (jpeg: ArrayBuffer) => void): Promise<() => Promise<void>>;
+  viewport?(id: string): { width: number; height: number } | null;
   isReady(id: string): boolean;
-  create(id: string, url: string): void;
+  /** `profile` is a profile id or `private`; absent opens the default profile. Fixed for the view's life. */
+  create(id: string, url: string, profile?: string): void;
+  /** Erases a profile's cookies, storage and sign-ins on this computer. Only the shell has any. */
+  deleteProfile?(profile: string): Promise<void>;
+  /** Every cookie the profile holds on this computer, as the DevTools protocol lists them. Only the Windows shell reads any. */
+  cookies?(profile: string, view?: string): Promise<unknown[]>;
+  /** Writes DevTools cookies into the profile: the agent browser this app hosts, restoring what its core saved. */
+  setCookies?(profile: string, cookies: unknown[], view?: string): Promise<void>;
   navigate(id: string, url: string): void;
   back(id: string): void;
   forward(id: string): void;
@@ -62,8 +86,12 @@ function isLocalHost(hostname: string): boolean {
     || (first === 192 && second === 168) || (first === 169 && second === 254));
 }
 
-/** A url the field can be handed to: a scheme it already has, or a host to prefix. */
-export function normalizeUrl(input: string): string | null {
+/**
+ * A url the field can be handed to: a scheme it already has, or a host to
+ * prefix. Other text is searched, at the admin policy's address when it sets
+ * one (`search`, `{query}` where the text goes).
+ */
+export function normalizeUrl(input: string, search?: string | null): string | null {
   const text = input.trim();
   if (text === '') return null;
   const local = /^(?:localhost|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(text);
@@ -71,7 +99,7 @@ export function normalizeUrl(input: string): string | null {
   const scheme = /^[a-z][a-z0-9+.-]*:\S*$/i.test(text);
   const unqualified = local || host;
   const candidate = unqualified ? `https://${text}` : scheme ? text : null;
-  if (candidate === null) return `https://www.google.com/search?q=${encodeURIComponent(text)}`;
+  if (candidate === null) return search ? search.replace('{query}', encodeURIComponent(text)) : `https://www.google.com/search?q=${encodeURIComponent(text)}`;
   try {
     const url = new URL(candidate);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
@@ -100,10 +128,12 @@ export class FakeBridge implements BrowserBridge {
   #loaded = new Set<string>();
   isReady(id: string): boolean { return this.#loaded.has(id); }
 
-  create(id: string, url: string): void {
+  create(id: string, url: string, profile?: string): void {
     if (this.#views.has(id)) return;
     const frame = document.createElement('iframe');
     frame.dataset.browserId = id;
+    // An iframe shares the document's cookies: the profile is only recorded.
+    if (profile !== undefined) frame.dataset.browserProfile = profile;
     frame.setAttribute('title', 'Browser surface');
     frame.style.cssText =
       'position:fixed;border:0;background:#101014;z-index:35;display:none;color-scheme:dark;';
@@ -258,13 +288,14 @@ class NoBridge implements BrowserBridge {
 
 function pickBridge(): BrowserBridge {
   try {
-    if (new URLSearchParams(window.location.search).get('fake') === '1') return new FakeBridge();
+    // The fake page belongs to the dev server, like the fake client: a packaged build ignores the query.
+    if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('fake') === '1') return new FakeBridge();
   } catch {
     /* no location to read: the bridge paints nothing */
   }
   // The shell is the only host with a webview to park, and `?fake=1` above wins
   // over it so a capture of the fake client keeps working inside the shell.
-  if (window.__TAURI_INTERNALS__ !== undefined) return new TauriBridge();
+  if (desktopShell() && !linuxShell()) return new TauriBridge();
   return new NoBridge();
 }
 

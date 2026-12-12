@@ -1,30 +1,105 @@
 <script lang="ts">
+  import { onDestroy, untrack, type Snippet } from 'svelte';
+  import type { ToolDisclosure } from '../lib/store/deferred-parts';
   // The files one finished answer made or changed, at its end. A row opens the
   // file in the side panel, which already reads text, shows pictures and offers
   // a download for the rest. "Show in folder" hands the path to the system file
   // manager, only in the shell on its own core, and never opens the file itself.
-  import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, FilePenLine, FilePlus2, FileMinus2, Folder, FolderOpen, GitCompareArrows } from '@lucide/svelte';
+  import { errorText } from '../lib/errors';
+  import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, FilePenLine, FilePlus2, FileMinus2, Folder, FolderOpen, PanelRightOpen } from '@lucide/svelte';
   import { revealFile } from '../lib/links';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { countsOf, turnFileTree, turnLineCounts, type TurnDiff, type TurnFile, type TurnFileNode } from '../lib/turn-files';
-  import DiffView from './DiffView.svelte';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
+  import ChangeCount from './ChangeCount.svelte';
+  import { changeCount, changeText } from '../lib/change-count';
+  import { chatPrefs } from '../lib/chat-prefs.svelte';
 
   /**
    * `diffs` is what the answer's own calls changed, shown here on demand. What
    * the whole thread changed is the working tree against its last commit: the
    * Changes panel, one click away for whoever can read the repository.
    */
-  let { store, files, diffs = [], cwd }: { store: Store; files: TurnFile[]; diffs?: TurnDiff[]; /** The directory `files` were read against. */ cwd: string } = $props();
-  let showDiff = $state(false);
+  type Source = { messageId: string; toolId: string };
+  let { store, files, diffs = [], cwd, deferred = [], sources = [], acquireDiff, loadDiffs, inline = false, between, after, beforeAnchor, afterAnchor }: {
+    store: Store; files: TurnFile[]; diffs?: TurnDiff[];
+    /** The directory `files` were read against. */ cwd: string;
+    deferred?: Source[]; sources?: Source[];
+    acquireDiff?: (source: Source) => ToolDisclosure;
+    loadDiffs?: () => Promise<void>;
+    /** On the tool line of the turn's last change (ToolGroup), which already names the files: the lines it adds, no title or card of its own. */
+    inline?: boolean;
+    /** Inline summary items placed between the change count and the diff controls so DOM Tab order matches visual order. */
+    between?: Snippet;
+    /** Inline summary items placed at the end of the line after the diff controls and before the expanded tree/diffs (e.g. phone details "i"). */
+    after?: Snippet;
+    /** Optional DOM anchors when `TurnFilesLoader` keeps inline siblings mounted across the async load. */
+    beforeAnchor?: HTMLElement;
+    afterAnchor?: HTMLElement;
+  } = $props();
+  function slotBefore(node: HTMLElement, anchor: HTMLElement | undefined) {
+    let moved = false;
+    const place = (target: HTMLElement | undefined) => { if (!target?.parentNode) return; target.before(node); moved = true; };
+    place(anchor);
+    return { update: place, destroy() { if (moved) node.remove(); } };
+  }
+  const uid = $props.id();
+  let diffToggled = $state<boolean | null>(null);
+  let showDiff = $derived(diffToggled ?? chatPrefs.expandDiffs);
   /** Folded by default: the count and the lines added and removed say enough until the list is wanted. */
   let open = $state(false);
   let lines = $derived(turnLineCounts(diffs, cwd));
-  let repository = $derived(store.owner && store.openProject?.repository === true);
+  let total = $derived(changeCount(files.length, diffs.length > 0 ? lines.total.added : null, diffs.length > 0 ? lines.total.removed : null));
+  let repository = $derived(store.openProject?.repository === true);
   let tree = $derived(turnFileTree(files));
   let expanded = $state<Record<string, boolean>>({});
   let allExpanded = $state(false);
   let hasFolders = $derived(tree.some((node) => node.kind === 'folder'));
+  let loading = $state(false);
+  let loadError = $state<string | null>(null);
+  let attempt = $state(0);
+  let attempted = '';
+  const held = new Map<string, ToolDisclosure>();
+  let loadVersion = 0;
+  const sourceKey = (source: Source) => JSON.stringify([source.messageId, source.toolId]);
+  function releaseDiffs(): void {
+    loadVersion++;
+    for (const owner of held.values()) owner.release();
+    held.clear();
+  }
+  $effect(() => {
+    const visible = showDiff;
+    const wanted = visible ? sources.map(source => ({ source, key: sourceKey(source) })) : [];
+    untrack(() => {
+      if (!visible) { releaseDiffs(); loading = false; return; }
+      const keys = new Set(wanted.map(({ key }) => key));
+      for (const [key, owner] of held) if (!keys.has(key)) { owner.release(); held.delete(key); }
+      if (!acquireDiff) return;
+      for (const { key, source } of wanted) if (!held.has(key)) {
+        const owner = acquireDiff(source);
+        held.set(key, owner);
+        // The load effect reports errors and retries for the deferred subset.
+        void owner.ready.catch(() => {});
+      }
+    });
+  });
+  onDestroy(releaseDiffs);
+  $effect(() => {
+    const key = `${attempt}:${deferred.map(source => `${source.messageId}/${source.toolId}`).join(',')}`;
+    if (!deferred.length) { attempted = ''; return; }
+    if (!showDiff || loading || attempted === key) return;
+    const load = untrack(() => acquireDiff
+      ? () => Promise.all(deferred.map(source => held.get(sourceKey(source))?.refresh())).then(() => {})
+      : loadDiffs);
+    if (!load) return;
+    attempted = key;
+    loadError = null;
+    loading = true;
+    const version = ++loadVersion;
+    void load().catch(reason => { if (loadVersion === version) loadError = errorText(reason); }).finally(() => { if (loadVersion === version) loading = false; });
+  });
 
   function toggleAll(): void {
     allExpanded = !allExpanded;
@@ -37,9 +112,9 @@
     deleted: () => strings.chat.fileDeleted
   } satisfies Record<TurnFile['change'], () => string>;
 
-  /** A paired device cannot read files, so its rows stay plain text instead of opening a refusal. */
+  /** A paired device reads files too (read-only); a deleted one has nothing left to open. */
   function openable(file: TurnFile): boolean {
-    return store.owner && file.relative !== null && file.change !== 'deleted';
+    return file.relative !== null && file.change !== 'deleted';
   }
 
   async function reveal(file: TurnFile): Promise<void> {
@@ -47,51 +122,61 @@
     try {
       await revealFile(file.absolute);
     } catch (error) {
-      store.error = fill(strings.chat.revealFailed, { reason: error instanceof Error ? error.message : String(error) });
+      store.reportError(fill(strings.chat.revealFailed, { reason: errorText(error) }), 'minor');
     }
   }
 </script>
 
-<section class="turn-files" data-testid="turn-files" aria-label={strings.chat.turnFiles}>
+<section class="turn-files" class:inline data-testid="turn-files" aria-label={beforeAnchor ? undefined : strings.chat.turnFiles}>
   <header>
-    <button type="button" class="ghost small fold" data-testid="turn-files-toggle" aria-expanded={open} onclick={() => (open = !open)}>
-      <ChevronRight size={14} class={open ? 'chevron expanded' : 'chevron'} />
-      <span>{strings.chat.turnFiles}</span>
-      <span class="count">{files.length}</span>
-      {#if diffs.length > 0}{@render counts(lines.total)}{/if}
+    <button type="button" class="ghost small fold" class:inline use:slotBefore={beforeAnchor} data-testid="turn-files-toggle" aria-expanded={open} aria-controls={open ? `${uid}-tree` : undefined} title={`${strings.chat.turnFiles}: ${changeText(total)}`} onclick={() => (open = !open)}>
+      <!-- On the tool line the count is the opener: the run's own caret is just before it. -->
+      {#if !inline}<ChevronRight size={14} class={open ? 'fold-caret open' : 'fold-caret'} /><span class="ui-label">{strings.chat.turnFiles}</span>{/if}
+      <!-- "1 file, +7 −2": the one count of changes (lib/change-count.ts). On the tool line, whose words already count the files, the lines alone when known. -->
+      <span class="count"><ChangeCount files={inline && diffs.length > 0 ? null : files.length} added={diffs.length > 0 ? lines.total.added : null} removed={diffs.length > 0 ? lines.total.removed : null} testid="turn-lines" /></span>
     </button>
-    {#if open && hasFolders}
-      <button type="button" class="ghost small icon expand" data-testid="turn-files-expand"
-        title={allExpanded ? strings.chat.collapseFileFolders : strings.chat.expandFileFolders}
-        aria-label={allExpanded ? strings.chat.collapseFileFolders : strings.chat.expandFileFolders}
-        onclick={toggleAll}>
-        {#if allExpanded}<ChevronsDownUp size={14} />{:else}<ChevronsUpDown size={14} />{/if}
-      </button>
-    {/if}
-    <span class="tools">
-      {#if diffs.length > 0}
-        <button type="button" class="ghost small" data-testid="turn-diff-toggle" aria-expanded={showDiff} onclick={() => (showDiff = !showDiff)}>
-          <FileDiff size={14} />{showDiff ? strings.chat.hideTurnDiff : strings.chat.showTurnDiff}
+    {@render between?.()}
+    <span class="controls" use:slotBefore={afterAnchor}>
+      {#if open && hasFolders}
+        <button type="button" class="ghost small icon expand" class:inline data-testid="turn-files-expand"
+          title={allExpanded ? strings.chat.collapseFileFolders : strings.chat.expandFileFolders}
+          aria-label={allExpanded ? strings.chat.collapseFileFolders : strings.chat.expandFileFolders}
+          onclick={toggleAll}>
+          {#if allExpanded}<ChevronsDownUp size={14} />{:else}<ChevronsUpDown size={14} />{/if}
         </button>
       {/if}
-      {#if repository}
-        <button type="button" class="ghost small icon" data-testid="turn-all-changes" title={strings.chat.allChanges} aria-label={strings.chat.allChanges}
-          onclick={() => store.panel.openChanges()}><GitCompareArrows size={14} /></button>
+      <!-- One action: the answer's own diff, the same rows its counts are read from. The folder's whole change set is offered under it. -->
+      {#if diffs.length > 0 || deferred.length > 0}
+        <span class="tools" class:inline>
+          <button type="button" class="ghost small" data-testid="turn-diff-toggle" aria-expanded={showDiff} aria-controls={showDiff ? `${uid}-diff` : undefined} onclick={() => { if (!showDiff) { attempt += 1; loadError = null; } diffToggled = !showDiff; }}>
+            <FileDiff size={14} /><span class="ui-label">{showDiff ? strings.chat.hideTurnDiff : strings.chat.showTurnDiff}</span>
+          </button>
+        </span>
+      {:else if repository}
+        <span class="tools" class:inline>{@render allChanges()}</span>
       {/if}
     </span>
+    {@render after?.()}
   </header>
-  {#if open}<div class="tree" data-testid="turn-files-tree">{@render branch(tree, 0)}</div>{/if}
+  {#if open}<div class="tree" id={`${uid}-tree`} data-testid="turn-files-tree">{@render branch(tree, 0)}</div>{/if}
   {#if showDiff}
-    <div class="diffs" data-testid="turn-diff">
+    <div class="diffs" id={`${uid}-diff`} data-testid="turn-diff">
+      {#if loading}<p data-testid="turn-diff-loading">{strings.app.loading}</p>{/if}
+      {#if loadError}<p role="alert">{loadError}</p>{/if}
       {#each diffs as doc, index (index)}
-        <DiffView path={doc.path} oldText={doc.oldText} newText={doc.newText} />
+        <Deferred part={parts.DiffView}>{#snippet children(DiffView)}<DiffView path={doc.path} oldText={doc.oldText} newText={doc.newText} {doc} />{/snippet}</Deferred>
       {/each}
+      {#if repository}<span class="all">{@render allChanges()}</span>{/if}
     </div>
   {/if}
 </section>
 
-{#snippet counts(value: { added: number; removed: number })}
-  <span class="lines" data-testid="turn-lines"><span class="added">+{value.added}</span><span class="removed">-{value.removed}</span></span>
+{#snippet allChanges()}
+  <!-- The working tree against its last commit, in the side panel, on this answer's first file. -->
+  <button type="button" class="ghost small" data-testid="turn-all-changes" title={strings.chat.allChanges}
+    onclick={() => store.panel.openChanges(files.find(openable)?.relative ?? undefined)}>
+    <PanelRightOpen size={14} /><span class="ui-label">{strings.chat.allChanges}</span>
+  </button>
 {/snippet}
 
 {#snippet fileIcon(file: TurnFile)}
@@ -112,10 +197,10 @@
           <button type="button" class="folder-row" data-testid="turn-file-folder" aria-expanded={open}
             style:--depth={depth} title={node.name}
             onclick={() => expanded[node.key] = !open}>
-            <ChevronRight size={14} class={open ? 'chevron expanded' : 'chevron'} />
+            <ChevronRight size={14} class={open ? 'fold-caret open' : 'fold-caret'} />
             {#if open}<FolderOpen size={14} strokeWidth={1.75} />{:else}<Folder size={14} strokeWidth={1.75} />{/if}
-            <span class="folder">{node.name}</span>
-            <span class="count">{node.count}</span>
+            <span class="folder ui-label">{node.name}</span>
+            <span class="count ui-label">{node.count}</span>
           </button>
           {#if open}{@render branch(node.children, depth + 1)}{/if}
         </li>
@@ -132,15 +217,15 @@
             onclick={() => store.panel.openFile(file.relative!)}
           >
             {@render fileIcon(file)}
-            <span class="name">{file.name}</span>
+            <span class="name ui-label">{file.name}</span>
           </button>
         {:else}
           <span class="open" data-testid="turn-file">
             {@render fileIcon(file)}
-            <span class="name">{file.name}</span>
+            <span class="name ui-label">{file.name}</span>
           </span>
         {/if}
-        {#if fileLines}{@render counts(fileLines)}{/if}
+        {#if fileLines}<span class="lines"><ChangeCount added={fileLines.added} removed={fileLines.removed} /></span>{/if}
         {#if store.pickerAvailable && file.absolute !== null && file.change !== 'deleted'}
           <button
             type="button"
@@ -163,22 +248,26 @@
   .turn-files {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     /* The answer's parts sit 4px in; the card lines up with them. */
-    margin: 12px 0 0 4px;
+    margin: var(--chat-block-gap) 0 0 4px;
     background: var(--color-surface);
     border-radius: var(--radius-md);
     overflow: hidden;
   }
 
+  /* One row at every width: the fold shrinks, its action stays whole. */
   header {
     display: flex;
     align-items: center;
     gap: 8px;
     min-height: var(--row);
-    padding: 6px 12px;
+    padding: 3px 12px;
     font-size: var(--text-xs);
     font-weight: 500;
   }
+  /* A pointer gets 28 px on the head's buttons; the row keeps its height. */
+  header button.small, .fold.inline, .expand.inline, .tools.inline button.small { min-height: 28px; }
 
   .count {
     flex: none;
@@ -189,31 +278,39 @@
   }
   .fold {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
     margin-left: -6px;
     padding: 0 6px;
     font-weight: 500;
   }
-  .fold :global(.chevron) { flex: none; color: var(--color-muted-foreground); transition: transform var(--dur-2); }
-  .fold :global(.expanded) { transform: rotate(90deg); }
+  .fold :global(.fold-caret) { color: var(--color-muted-foreground); }
   .lines {
     display: inline-flex;
     flex: none;
-    gap: 4px;
     font-size: var(--text-xs);
-    font-variant-numeric: tabular-nums;
     font-weight: 400;
   }
-  .added { color: var(--color-success); }
-  .removed { color: var(--color-danger); }
   .row .lines { padding-right: 6px; }
   .expand, .tools { margin-left: auto; }
   .expand ~ .tools { margin-left: 0; }
-  .tools { display: flex; align-items: center; gap: 2px; }
-  .tools button:not(.icon) { display: inline-flex; align-items: center; gap: 6px; }
+  .tools { display: flex; flex: none; align-items: center; gap: 2px; }
+  .tools button, .all button { display: inline-flex; align-items: center; gap: 6px; }
+  .all { display: flex; }
   .tree { padding: 0 6px 6px; }
   .diffs { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+
+  /* On the tool line: its buttons join the line's row, the list and diffs open
+     under it at full width, with no surface of their own. */
+  .turn-files.inline, .turn-files.inline header, .controls { display: contents; }
+  .turn-files.inline header { font-weight: inherit; }
+  .turn-files.inline .fold, .fold.inline { margin-left: 0; }
+  /* Its own line on a phone, under the run's words rather than its glyph. */
+  @media (max-width: 720px) { .turn-files.inline .fold, .fold.inline { margin-left: calc(var(--activity-glyph) + var(--activity-gap)); } }
+  .turn-files.inline .tree, .turn-files.inline .diffs { flex: 1 0 100%; min-width: 0; }
+  .turn-files.inline .tree { padding: 0 0 6px; }
+  .turn-files.inline .diffs { padding: 4px 0 8px; }
 
   ul {
     list-style: none;
@@ -292,8 +389,7 @@
     color: var(--color-muted-foreground);
   }
   .folder-row :global(svg) { flex: none; }
-  .folder-row :global(.chevron) { transition: transform var(--dur-2); }
-  .folder-row :global(.expanded) { transform: rotate(90deg); }
+  .folder-row :global(.fold-caret) { color: inherit; }
   .folder-row:hover { background: var(--color-hover); }
   .folder-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 

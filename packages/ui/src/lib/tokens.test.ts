@@ -1,22 +1,13 @@
 import { describe, expect, test } from 'vitest';
-import { contextLevel, contextPercent, formatTokens } from './tokens';
-
-describe('formatTokens', () => {
-  test('reads as a count under a thousand, thousands as k, millions with one decimal', () => {
-    expect(formatTokens(0)).toBe('0');
-    expect(formatTokens(512)).toBe('512');
-    expect(formatTokens(84_400)).toBe('84k');
-    expect(formatTokens(199_600)).toBe('200k');
-    expect(formatTokens(1_240_000)).toBe('1.2M');
-    expect(formatTokens(12_400_000)).toBe('12M');
-  });
-});
+import { contextLevel, contextPercent } from './tokens';
 
 describe('contextPercent', () => {
   test('is the share of the window, whole, capped, and null without a window', () => {
     expect(contextPercent({ tokens: 84_000, window: 200_000, at: 0 })).toBe(42);
     expect(contextPercent({ tokens: 250_000, window: 200_000, at: 0 })).toBe(100);
     expect(contextPercent({ tokens: 84_000, window: null, at: 0 })).toBeNull();
+    // Compacted and not measured since: no share, whatever the window.
+    expect(contextPercent({ tokens: 0, window: 200_000, pending: true, at: 0 })).toBeNull();
   });
 
   test('the level turns high at three quarters and full at nine tenths', () => {
@@ -24,5 +15,16 @@ describe('contextPercent', () => {
     expect(contextLevel(74)).toBe('low');
     expect(contextLevel(75)).toBe('high');
     expect(contextLevel(90)).toBe('full');
+  });
+
+  test('uses the lower of the model window and configured compaction threshold', () => {
+    const rule = { tokens: 250_000, moments: ['turn-end'] as const };
+    const autoCompact = { ...rule, moments: [...rule.moments] };
+    expect(contextPercent({ tokens: 212_569, window: 1_000_000, at: 0 }, autoCompact)).toBe(85);
+    expect(contextPercent({ tokens: 100_000, window: 128_000, at: 0 }, autoCompact)).toBe(78);
+    expect(contextPercent({ tokens: 275_000, window: 1_000_000, at: 0 }, autoCompact)).toBe(100);
+    expect(contextPercent({ tokens: 212_569, window: null, at: 0 }, autoCompact)).toBe(85);
+    expect(contextPercent({ tokens: 212_569, window: 1_000_000, at: 0 }, { ...autoCompact, tokens: null })).toBe(21);
+    expect(contextPercent({ tokens: 212_569, window: 1_000_000, at: 0 }, null)).toBe(21);
   });
 });

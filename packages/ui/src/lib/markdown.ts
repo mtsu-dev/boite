@@ -1,10 +1,20 @@
-import { richInline, fileLike, linkHtml } from './chat-links';
+import { inline, mathHtml } from './markdown-inline';
+import { FenceScan, closesFence, fenceLanguage, openFence, type Fence } from './fences';
+import { workerIdle } from './worker-idle';
 /**
  * The markdown an agent answer needs: paragraphs, headings, nested and task
  * lists, block quotes, tables, rules, fenced and inline code, bold, italic,
- * strikethrough, links. Everything is escaped first, so the output is safe to
- * put in the page. No images: a `data:` picture arrives as a tool document,
+ * strikethrough, links. Inline structure follows CommonMark; rendered text and
+ * attributes are escaped. No images: a `data:` picture arrives as a tool document,
  * and an answer never fetches a remote one.
+ *
+ * A closed ```` ```mermaid ```` or ```` ```view ```` block and math between
+ * `$$…$$`, `\[…\]`, `\(…\)` or in a ```` ```math ```` block become marked
+ * elements that hold their source (`md-mermaid`, `md-view`, `md-math`);
+ * so do ```` ```steps ````, ```` ```options ````, ```` ```bars ```` and
+ * ```` ```stats ```` in rich rendering (`md-native`).
+ * `lib/rich-markdown.ts` draws them once they are in the page. A ```` ```html ````
+ * block stays code. A single `$` is never math: prices and `$PATH` stay text.
  */
 
 function escape(text: string): string {
@@ -15,55 +25,98 @@ function escape(text: string): string {
     .replaceAll('"', '&quot;');
 }
 
-function inline(text: string, rich = false): string {
-  const code: string[] = [];
-  let marker = '\0';
-  while (text.includes(marker)) marker += '\0';
-  // The lead stands in for a lookbehind (Safari before 16.4 cannot parse one): a
-  // previous span always ends on a backtick, so consuming one character is equivalent.
-  const protectedText = text.replace(/(^|[^`])(`+)(.+?)\2(?!`)/g, (_match, lead: string, _ticks: string, value: string) => {
-    code.push(`<code>${rich && fileLike(value) ? linkHtml(value, value) : escape(value)}</code>`);
-    return `${lead}${marker}${code.length - 1}${marker}`;
-  });
-  // Format around opaque spans, then restore them without parsing their contents.
-  return (rich ? richInline(protectedText, inlineFormatting) : inlineFormatting(protectedText)).split(marker).map((part, index) => index % 2 ? code[Number(part)]! : part).join('');
+
+export const HEADING = /^(#{1,6})\s+(.+)$/;
+
+/** The anchor a heading titled `title` gets: what a `#fragment` link to it names. */
+function headingId(title: string): string {
+  return title.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').trim().replace(/\s+/g, '-');
 }
 
-function inlineFormatting(text: string): string {
-  let out = escape(text);
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
-  out = out.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-  out = out.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  return out;
+/**
+ * Where the heading whose anchor is `id` starts in `text`, -1 when none: a
+ * link to it in one slice of an answer cut in rows (lib/timeline-rows.ts)
+ * opens the slice that holds it, read on the whole answer as it is now.
+ */
+export function headingAt(text: string, id: string): number {
+  const fences = new FenceScan();
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf('\n', start);
+    // A quoted heading is rendered with its anchor too (`readQuote`): its marks come off first.
+    let line = text.slice(start, end < 0 ? undefined : end);
+    for (let quoted = QUOTE.exec(line); quoted; quoted = QUOTE.exec(line)) line = quoted[1] ?? '';
+    if (!fences.line(line) && !fences.inside) {
+      const heading = HEADING.exec(line);
+      if (heading && headingId(heading[2] ?? '') === id) return start;
+    }
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return -1;
 }
-
-const FENCE = /^```([\w+-]*)\s*$/;
-const HEADING = /^(#{1,6})\s+(.+)$/;
-const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
-const BULLET_MARK = /^\s*[-*+]\s/;
+export const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+export const ITEM = /^(\s*)(?:[-*+]|(\d+)([.)]))\s+(.*)\r?$/;
+export const LIST_CONT = /^\s{2,}\S/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
-const QUOTE = /^\s*>\s?(.*)$/;
+/** A quoted line: its text is a document of its own once the mark is off (`readQuote`). */
+export const QUOTE = /^\s*>\s?(.*)$/;
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 
-interface ListItem {
+export interface ListMarker {
   indent: number;
-  kind: 'ul' | 'ol';
+  delimiter: string | undefined;
+}
+
+interface ListLine extends ListMarker {
+  ordinal: string | undefined;
   text: string;
+}
+
+export function listLine(line: string): ListLine | null {
+  const item = ITEM.exec(line);
+  return item ? { indent: item[1]!.length, ordinal: item[2], delimiter: item[3], text: item[4]! } : null;
+}
+
+export function continuesOrderedList(list: ListMarker, item: ListMarker): boolean {
+  return list.delimiter !== undefined
+    && (item.indent > list.indent || (item.indent === list.indent && item.delimiter === list.delimiter));
+}
+
+/** Strip outside space without changing the nesting of a list or the indent of a fence. */
+export function blockText(text: string): string {
+  const block = text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+  const cut = block.indexOf('\n');
+  const first = cut < 0 ? block : block.slice(0, cut);
+  return openFence(first.trimStart()) || ITEM.test(first) ? block : block.trimStart();
+}
+
+interface ListItem extends ListLine {
   task: 'open' | 'done' | null;
   children: ListItem[];
 }
 
 function renderItems(items: ListItem[], rich = false): string {
-  const kind = items[0]?.kind ?? 'ul';
-  const rows = items.map((item) => {
+  const html: string[] = [];
+  let tag: 'ul' | 'ol' | undefined;
+  let delimiter: string | undefined;
+  for (const item of items) {
+    if (!tag || item.delimiter !== delimiter) {
+      if (tag) html.push(`</${tag}>`);
+      delimiter = item.delimiter;
+      tag = delimiter === undefined ? 'ul' : 'ol';
+      const start = item.ordinal !== undefined && Number(item.ordinal) !== 1 ? ` start="${item.ordinal}"` : '';
+      html.push(`<${tag}${start}>`);
+    }
     const nested = item.children.length > 0 ? renderItems(item.children, rich) : '';
-    if (item.task === null) return `<li>${inline(item.text, rich)}${nested}</li>`;
-    const checked = item.task === 'done' ? ' checked' : '';
-    return `<li class="task"><input type="checkbox" disabled${checked}> ${inline(item.text, rich)}${nested}</li>`;
-  });
-  return `<${kind}>${rows.join('')}</${kind}>`;
+    const content = inline(item.text, rich);
+    if (item.task === null) html.push(`<li>${content}${nested}</li>`);
+    else {
+      const checked = item.task === 'done' ? ' checked' : '';
+      html.push(`<li class="task"><input type="checkbox" disabled${checked}> ${content}${nested}</li>`);
+    }
+  }
+  if (tag) html.push(`</${tag}>`);
+  return html.join('');
 }
 
 /** Cells of one table row, the outer pipes optional, a `\|` kept as a pipe. */
@@ -107,19 +160,150 @@ function renderTable(head: string, delimiter: string, body: string[], rich = fal
   return `<table><thead>${row(head, 'th')}</thead><tbody>${rows}</tbody></table>`;
 }
 
+/**
+ * Finished blocks by source. A message the window mounts again as a scroll
+ * brings it back, or a paragraph above the one an answer is still writing, is
+ * not parsed a second time. Bounded by the characters it holds, oldest first.
+ */
+const rendered = new Map<string, string>();
+const RENDERED_CHARS = 4_000_000;
+let renderedChars = 0;
+
+/** `renderMarkdown` for a block that will not change again. */
+export function renderBlock(source: string, rich = false): string {
+  const key = (rich ? 'r' : 'p') + source;
+  const known = rendered.get(key);
+  if (known !== undefined) {
+    rendered.delete(key);
+    rendered.set(key, known);
+    return known;
+  }
+  const html = renderMarkdown(source, rich);
+  keep(key, html);
+  return html;
+}
+
+/** Keeps `html` for a block, oldest first out past `RENDERED_CHARS`: what `renderBlock` and a prepared page both fill. */
+function keep(key: string, html: string): void {
+  rendered.set(key, html);
+  renderedChars += key.length + html.length;
+  for (const [oldest, value] of rendered) {
+    if (renderedChars <= RENDERED_CHARS || rendered.size === 1) break;
+    rendered.delete(oldest);
+    renderedChars -= oldest.length + value.length;
+  }
+}
+
+/** How long a page waits for the worker before its rows render here, as they did before it. */
+export const PREPARE_WAIT_MS = 50;
+
+/** The worker, made on the first page worth preparing; null once it could not start. */
+let preparer: Worker | null | undefined;
+let lastPrepare = 0;
+const preparing = new Map<number, (html: string[] | null) => void>();
+const idle = workerIdle(() => stopPreparer(undefined));
+
+function stopPreparer(next: null | undefined): void {
+  idle.stop();
+  preparer?.terminate();
+  preparer = next;
+  const waiting = [...preparing.values()];
+  preparing.clear();
+  for (const done of waiting) done(null);
+}
+
+function prepareWorker(): Worker | null {
+  if (preparer !== undefined) return preparer;
+  if (typeof Worker === 'undefined') return preparer = null;
+  try {
+    preparer = new Worker(new URL('./markdown-prepare.worker.ts', import.meta.url), { type: 'module' });
+  } catch {
+    return preparer = null;
+  }
+  const active = preparer;
+  active.onmessage = ({ data }: MessageEvent<{ id: number; html?: string[] }>) => {
+    if (preparer !== active) return;
+    const done = preparing.get(data.id);
+    preparing.delete(data.id);
+    idle.touch();
+    done?.(data.html ?? null);
+  };
+  // A worker that failed to load answers nothing: the rows render here, as without one.
+  active.onerror = (event) => {
+    event.preventDefault();
+    if (preparer === active) stopPreparer(null);
+  };
+  return preparer;
+}
+
+/**
+ * Renders the finished blocks of a page of history in a worker and keeps their
+ * HTML in the block cache, so the rows that draw them later only insert it.
+ * Answers how the page went: `worker` when its HTML came back within `wait`
+ * ms, `here` when there is no worker or it was slower, the rows then rendering
+ * their blocks on the main thread as `renderBlock` always did (an answer that
+ * comes later still fills the cache), `known` when every block was cached.
+ */
+export function prepareBlocks(sources: readonly string[], rich = false, wait = PREPARE_WAIT_MS, make: () => Worker | null = prepareWorker): Promise<'worker' | 'here' | 'known'> {
+  const prefix = rich ? 'r' : 'p';
+  const blocks = [...new Set(sources)].filter((source) => !rendered.has(prefix + source));
+  if (blocks.length === 0) return Promise.resolve('known');
+  const away = make();
+  if (!away) return Promise.resolve('here');
+  return new Promise((settle) => {
+    const id = ++lastPrepare;
+    const late = setTimeout(() => settle('here'), wait);
+    preparing.set(id, (html) => {
+      clearTimeout(late);
+      if (html) blocks.forEach((block, index) => { const value = html[index]; if (value !== undefined && !rendered.has(prefix + block)) keep(prefix + block, value); });
+      settle(html ? 'worker' : 'here');
+    });
+    if (away === preparer) idle.touch();
+    try { away.postMessage({ id, blocks, rich }); }
+    catch {
+      if (away === preparer) stopPreparer(null);
+      else { preparing.get(id)?.(null); preparing.delete(id); }
+    }
+  });
+}
+
+/** Whether `renderBlock` has this block's HTML already. */
+export function knownBlock(source: string, rich = false): boolean {
+  return rendered.has((rich ? 'r' : 'p') + source);
+}
+
 export function renderMarkdown(source: string, rich = false): string {
-  const lines = source.replaceAll('\r\n', '\n').split('\n');
   const html: string[] = [];
+  walkMarkdown(source, rich, html);
+  return html.join('');
+}
+
+interface OrderedListTail {
+  startLine: number;
+  marker: ListMarker;
+}
+
+/** Locate the list that can continue in the next paragraph, using the rendering grammar. */
+export function trailingOrderedList(source: string, previous: ListMarker | null): OrderedListTail | null {
+  return walkMarkdown(source, false, null, previous);
+}
+
+function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null): OrderedListTail | null {
+  const lines = source.replaceAll('\r\n', '\n').split('\n');
   let paragraph: string[] = [];
-  const list = new MarkdownList(rich);
+  const list = html ? new MarkdownList(rich) : null;
+  let root = previous;
+  let listStart = 0;
+  let blank = false;
 
   const flushParagraph = (): void => {
-    if (paragraph.length === 0) return;
-    html.push(`<p>${paragraph.map(text => inline(text, rich)).join('\n')}</p>`);
+    if (!html || paragraph.length === 0) return;
+    html.push(`<p>${inline(paragraph.join('\n'), rich)}</p>`);
     paragraph = [];
   };
   const flushList = (): void => {
-    html.push(list.flush());
+    root = null;
+    if (html && list) html.push(list.flush());
   };
   const flushAll = (): void => {
     flushParagraph();
@@ -128,39 +312,55 @@ export function renderMarkdown(source: string, rich = false): string {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
-    const fence = readFence(lines, index);
+    if (line.trim() === '') {
+      flushParagraph();
+      blank = true;
+      continue;
+    }
+    const item = listLine(line);
+    if (blank && !(root && item && continuesOrderedList(root, item))) flushList();
+    blank = false;
+
+    // An indented line under an open item belongs to the item, a fence included, as it always has.
+    const followsItem = root !== null && LIST_CONT.test(line);
+    const fence = followsItem ? null : readFence(lines, index, rich);
     if (fence) {
       flushAll();
-      html.push(fence.html);
+      html?.push(fence.html());
       index = fence.end;
       continue;
     }
 
-    if (line.trim() === '') {
+    const math = readDisplayMath(lines, index);
+    if (math) {
       flushAll();
+      html?.push(math.html());
+      index = math.end;
       continue;
     }
 
     if (RULE.test(line)) {
       flushAll();
-      html.push('<hr>');
+      html?.push('<hr>');
       continue;
     }
 
     const heading = HEADING.exec(line);
     if (heading) {
       flushAll();
-      const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
-      const title = heading[2] ?? '';
-      const id = rich ? ` id="${escape(title.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').trim().replace(/\s+/g, '-'))}"` : '';
-      html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
+      if (html) {
+        const level = Math.min(6, (heading[1]?.length ?? 1) + 2);
+        const title = heading[2] ?? '';
+        const id = rich ? ` id="${escape(headingId(title))}"` : '';
+        html.push(`<h${level}${id}>${inline(title, rich)}</h${level}>`);
+      }
       continue;
     }
 
     const quote = readQuote(lines, index, rich);
     if (quote) {
       flushAll();
-      html.push(quote.html);
+      html?.push(quote.html());
       index = quote.end;
       continue;
     }
@@ -169,39 +369,88 @@ export function renderMarkdown(source: string, rich = false): string {
     const table = readTable(lines, index, rich);
     if (table) {
       flushAll();
-      html.push(table.html);
+      html?.push(table.html());
       index = table.end;
       continue;
     }
 
-    const item = parseListItem(line);
     if (item) {
       flushParagraph();
-      html.push(list.add(item));
+      if (!root || item.indent <= root.indent) {
+        if (!root || item.delimiter !== root.delimiter) listStart = index;
+        root = item;
+      }
+      list?.add(item);
       continue;
     }
 
     // Indented text under an item continues that item.
-    if (list.continue(line)) continue;
+    if (followsItem) {
+      list?.appendText(line);
+      continue;
+    }
 
     flushList();
-    paragraph.push(line);
+    if (html) paragraph.push(line);
   }
 
+  const tail = root?.delimiter === undefined ? null
+    : { startLine: listStart, marker: { indent: root.indent, delimiter: root.delimiter } };
   flushAll();
-  return html.join('');
+  return tail;
 }
 
-interface Block { html: string; end: number }
+interface Block { html: () => string; end: number }
 
-function readFence(lines: string[], start: number): Block | null {
-  const fence = FENCE.exec(lines[start] ?? '');
+/** A fenced block under the grammar of `lib/fences.ts`, its code shifted left by the opening line's indent. */
+function readFence(lines: string[], start: number, rich: boolean): Block | null {
+  const fence = openFence(lines[start] ?? '');
   if (!fence) return null;
-  const code: string[] = [];
   let end = start + 1;
-  while (end < lines.length && !FENCE.test(lines[end] ?? '')) code.push(lines[end++] ?? '');
-  const language = fence[1] ? ` data-language="${escape(fence[1])}"` : '';
-  return { html: `<pre${language}><code>${escape(code.join('\n'))}</code></pre>`, end };
+  while (end < lines.length && !closesFence(lines[end] ?? '', fence)) end++;
+  return { html: () => renderFence(lines, start, end, fence, rich), end };
+}
+
+function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean): string {
+  const outdent = new RegExp(`^ {0,${fence.indent}}`);
+  const source = lines.slice(start + 1, end).map(line => line.replace(outdent, '')).join('\n');
+  // Only a closed block is drawn: one still being written stays code.
+  const closed = end < lines.length;
+  const name = fenceLanguage(fence);
+  const kind = name.toLowerCase();
+  if (closed && kind === 'math' && source.trim()) {
+    return mathHtml('div', source.trim(), lines.slice(start, end + 1).join('\n'), true);
+  }
+  const language = name ? ` data-language="${escape(name)}"` : '';
+  const pre = `<pre${language}><code>${escape(source)}</code></pre>`;
+  const mark = fence.marker === '```' ? '' : ` data-fence="${escape(fence.marker)}"`;
+  if (closed && (kind === 'mermaid' || kind === 'view') && source.trim()) return `<div class="md-${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
+  if (closed && rich && NATIVE.has(kind) && source.trim()) return `<div class="md-native md-native-${kind}" data-kind="${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
+  return pre;
+}
+
+/** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
+const NATIVE = new Set(['steps', 'options', 'bars', 'stats']);
+
+/**
+ * A formula on lines of its own: `$$` or `\[` opens it at the start of a
+ * line and its closing mark ends a line, the same one or a later one. With no
+ * closing mark, the lines stay text.
+ */
+function readDisplayMath(lines: string[], start: number): Block | null {
+  const first = (lines[start] ?? '').trim();
+  const close = first.startsWith('$$') ? '$$' : first.startsWith('\\[') ? '\\]' : null;
+  if (!close) return null;
+  for (let end = start; end < lines.length; end++) {
+    const line = (lines[end] ?? '').trim();
+    if (!line.endsWith(close) || (end === start && line.length < 4)) continue;
+    const source = lines.slice(start, end + 1).map(text => text.trim()).join('\n');
+    const tex = source.slice(2, -2).trim();
+    // `$$a$$ and $$b$$` on one line is two formulas in a paragraph, not one from `a` to `b`.
+    if (!tex || tex.includes(close === '$$' ? '$$' : '\\]')) return null;
+    return { html: () => mathHtml('div', tex, source, true), end };
+  }
+  return null;
 }
 
 function readQuote(lines: string[], start: number, rich: boolean): Block | null {
@@ -213,7 +462,7 @@ function readQuote(lines: string[], start: number, rich: boolean): Block | null 
     quoted.push(match[1] ?? '');
     cursor++;
   }
-  return quoted.length ? { html: `<blockquote>${renderMarkdown(quoted.join('\n'), rich)}</blockquote>`, end: cursor - 1 } : null;
+  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich)}</blockquote>`, end: cursor - 1 } : null;
 }
 
 function readTable(lines: string[], start: number, rich: boolean): Block | null {
@@ -228,21 +477,7 @@ function readTable(lines: string[], start: number, rich: boolean): Block | null 
     body.push(line);
     cursor++;
   }
-  return { html: renderTable(head, delimiter, body, rich), end: cursor - 1 };
-}
-
-function parseListItem(line: string): ListItem | null {
-  const item = ITEM.exec(line);
-  if (!item) return null;
-  const text = item[2] ?? '';
-  const task = TASK.exec(text);
-  return {
-    indent: (item[1] ?? '').length,
-    kind: BULLET_MARK.test(line) ? 'ul' : 'ol',
-    text: task ? task[2] ?? '' : text,
-    task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
-    children: []
-  };
+  return { html: () => renderTable(head, delimiter, body, rich), end: cursor - 1 };
 }
 
 /** Open ancestors retain the list nesting while blocks consume source lines. */
@@ -251,25 +486,23 @@ class MarkdownList {
   private items: ListItem[] = [];
   private stack: ListItem[] = [];
 
-  add(entry: ListItem): string {
+  add(item: ListLine): void {
+    const task = TASK.exec(item.text);
+    const entry: ListItem = {
+      ...item,
+      text: task ? task[2]! : item.text,
+      task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
+      children: [],
+    };
     while (this.stack.length && this.stack[this.stack.length - 1]!.indent >= entry.indent) this.stack.pop();
     const parent = this.stack[this.stack.length - 1];
-    let previous = '';
     if (parent) parent.children.push(entry);
-    else {
-      const first = this.items[0];
-      if (first && first.kind !== entry.kind && first.indent === entry.indent) previous = this.flush();
-      this.items.push(entry);
-    }
+    else this.items.push(entry);
     this.stack.push(entry);
-    return previous;
   }
 
-  continue(line: string): boolean {
-    const open = this.stack[this.stack.length - 1];
-    if (!open || !/^\s{2,}\S/.test(line)) return false;
-    open.text += ` ${line.trim()}`;
-    return true;
+  appendText(line: string): void {
+    this.stack[this.stack.length - 1]!.text += ` ${line.trim()}`;
   }
 
   flush(): string {
@@ -278,24 +511,4 @@ class MarkdownList {
     this.stack = [];
     return html;
   }
-}
-
-/** Where the caret goes when the text ends on a block that closes in several tags. */
-const TAILS = ['</li></ul>', '</li></ol>', '</code></pre>', '</td></tr></tbody></table>', '</p></blockquote>'];
-
-/**
- * Puts a caret inside the last block `renderMarkdown` produced, so it blinks at
- * the end of the text instead of on a line of its own under it: a sibling of a
- * `<p>` would start a new line. A part with no text yet gets a paragraph to
- * carry it. Escaped content can hold no `</`, so the last one closes the block.
- */
-export function withCaret(html: string, caret: string): string {
-  if (html.length === 0) return `<p>${caret}</p>`;
-  for (const tail of TAILS) {
-    if (html.endsWith(tail)) return `${html.slice(0, -tail.length)}${caret}${tail}`;
-  }
-  if (html.endsWith('<hr>')) return `${html}<p>${caret}</p>`;
-  const close = html.lastIndexOf('</');
-  if (close < 0) return `${html}${caret}`;
-  return `${html.slice(0, close)}${caret}${html.slice(close)}`;
 }

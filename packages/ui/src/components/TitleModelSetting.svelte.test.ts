@@ -35,6 +35,7 @@ function render(titleModel: TitleModel | null, models = MODELS) {
       { id: 'opencode-main', providerId: 'opencode', status: 'ok' },
       { id: 'pi-main', providerId: 'pi', status: 'ok' },
     ],
+    accountsOf: (providerId: string) => store.accounts.filter((account) => account.providerId === providerId),
     modelsOf: (providerId: string) => models[providerId] ?? [],
     saveSettings: vi.fn(async (patch: Partial<Settings>) => {
       store.settings = { ...store.settings, ...patch };
@@ -58,7 +59,8 @@ test('the title model lists each provider that writes titles, its small model fi
   await settle();
   // OpenCode cannot write titles and Pi is not installed; the default and legacy entries stay out.
   expect(rows()).toEqual([
-    "Automatic | The thread's agent, small model",
+    // The "i" beside the setting explains Automatic; its row carries no description.
+    'Automatic | ',
     '---',
     'Haiku 4.5 | Claude · small',
     'Opus 5 | Claude',

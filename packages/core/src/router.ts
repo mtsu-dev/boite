@@ -1,7 +1,7 @@
-import { RpcErrorCode } from '@boite/contracts';
-import type { RpcEventName, RpcEvents, RpcMethodName, RpcMethods, ThreadId } from '@boite/contracts';
+import { checkRpcParams, RpcErrorCode } from '@boite/contracts';
+import type { RpcEventName, RpcEvents, RpcMethodName, RpcMethods, SentFrom, StreamChannel, ThreadId, TransportOptions } from '@boite/contracts';
 import { assertAllowed } from './access.ts';
-import { RpcFailure } from './errors.ts';
+import { invalidParams, RpcFailure } from './errors.ts';
 import type { Identity } from './sessions.ts';
 
 /** What a handler is allowed to know about the socket it was called on. */
@@ -10,12 +10,41 @@ export interface Connection {
   readonly subscriptions: Set<ThreadId>;
   /** Who said hello: the owner, or a paired session by id. */
   readonly identity: Identity;
+  /** What the client's last opened page left on the core: live tool parts, files and pictures follow the same rule. */
+  transport?: TransportOptions;
+  /** The app behind the socket, set by hello; null for an agent, the CLI and tests. */
+  readonly sentFrom?: SentFrom | null;
+  /** Reached by a name other than this machine's loopback: a phone, a laptop, a tunnel. Unset counts as remote. */
+  readonly remote?: boolean;
+  /**
+   * The bytes cannot be read on the way: this machine's own loopback, a
+   * Tailscale peer, or HTTPS terminated on this machine. Unset counts as plain;
+   * a secret is answered or deleted only where it is true.
+   */
+  readonly encrypted?: boolean;
+  /** The client name hello gave (`shell`, `pwa`, `plugin`, `cli`); unset for tests that build a connection by hand. */
+  readonly clientName?: string;
+  /**
+   * What this socket receives of a subscribed thread's streaming messages
+   * (`threads.subscribe` `channels`), every channel when undefined; on a thread
+   * it no longer follows, the channels are forgotten. Unset on a connection
+   * that receives every event: the composer's, a test's.
+   */
+  setStreamChannels?(threadId: ThreadId, channels: readonly StreamChannel[] | undefined): void;
   sendEvent<E extends RpcEventName>(name: E, payload: RpcEvents[E]): void;
   close(code: number, reason?: string): void;
+  /** Release held requests when this socket leaves, without stopping their work. */
+  onClose?(callback: () => void): () => void;
 }
 
 export interface RpcContext {
   connection: Connection;
+  /**
+   * Aborts when the caller's connection closes before the answer. The request
+   * no longer counts against the RPC admission limits by then, so a wait that
+   * serves only this caller stops; work that must finish may go on.
+   */
+  signal?: AbortSignal;
 }
 
 export type Handler<M extends RpcMethodName> = (
@@ -26,6 +55,12 @@ export type Handler<M extends RpcMethodName> = (
 type ErasedHandler = (params: never, ctx: RpcContext) => unknown;
 
 export class Router {
+  /** Host execution policy, in addition to the static caller-role map. Local sessions have no shared binding. */
+  guard?: (method: RpcMethodName, params: unknown, ctx: RpcContext) => void;
+  /** The admin policy's refusals (`policy-gate.ts`), for every caller the owner included. */
+  policy?: (method: RpcMethodName, params: unknown) => void;
+  /** Hears every call a plugin's token made that succeeded (`plugins/actor.ts` logs the changes). */
+  pluginCall?: (method: RpcMethodName, params: unknown, ctx: RpcContext) => void;
   private readonly handlers = new Map<RpcMethodName, ErasedHandler>();
   private accepting = true;
   private active = 0;
@@ -47,14 +82,21 @@ export class Router {
   }
 
   /** RPCs and signed peer HTTP requests share idle update admission. */
-  async trackRequest<T>(work: () => T | Promise<T>): Promise<T> {
+  trackRequest<T>(work: () => Promise<T>): Promise<T>;
+  trackRequest<T>(work: () => T | Promise<T>): T | Promise<T>;
+  trackRequest<T>(work: () => T | Promise<T>): T | Promise<T> {
     if (!this.accepting) throw new RpcFailure(RpcErrorCode.InvalidRequest, 'the core is stopping; reconnect before sending another request');
     this.active += 1;
-    try { return await work(); }
-    finally { this.active -= 1; }
+    let pending = false;
+    try {
+      const result = work();
+      if (!(result instanceof Promise)) return result;
+      pending = true;
+      return result.finally(() => { this.active -= 1; });
+    } finally { if (!pending) this.active -= 1; }
   }
 
-  async dispatch(method: string, params: unknown, ctx: RpcContext): Promise<unknown> {
+  dispatch(method: string, params: unknown, ctx: RpcContext): unknown {
     if (!this.accepting) throw new RpcFailure(RpcErrorCode.InvalidRequest, 'the core is stopping; reconnect before sending another request');
     const handler = this.handlers.get(method as RpcMethodName);
     if (handler === undefined) {
@@ -64,6 +106,17 @@ export class Router {
     // until `DEVICE_METHODS` or `AGENT_METHODS` says otherwise. The params go
     // with it: an agent is held to the thread its token was minted for.
     assertAllowed(method as RpcMethodName, ctx.connection, params);
-    return await this.trackRequest(() => handler(params as never, ctx));
+    // A method with rules in contracts gets only params they accepted, as they normalized them.
+    const checked = checkRpcParams(method, params);
+    if (!checked.ok) throw invalidParams(checked.message, { field: checked.field });
+    this.policy?.(method as RpcMethodName, checked.params);
+    this.guard?.(method as RpcMethodName, checked.params, ctx);
+    const result = this.trackRequest(() => handler(checked.params as never, ctx));
+    if (ctx.connection.identity.principal !== 'plugin') return result;
+    const record = (value: unknown) => {
+      this.pluginCall?.(method as RpcMethodName, checked.params, ctx);
+      return value;
+    };
+    return result instanceof Promise ? result.then(record) : record(result);
   }
 }

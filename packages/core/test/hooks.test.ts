@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderRejected } from '@boite/contracts';
-import { countEvents, readSource } from '../src/hooks.ts';
+import { countEvents, readSource, sourcePath } from '../src/hooks.ts';
 import { Rejection, validateDescriptor } from '../src/providers/validate.ts';
 import { removeDir, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
@@ -75,6 +75,29 @@ describe('hook descriptors', () => {
     expect(refusal(descriptor({ hookSources: [{ variable: 'MINE_HOME', path: 'hooks', format: 'events' }] }, false)))
       .toMatchObject({ field: 'hookSources', expected: 'capabilities.hooks set to true' });
   });
+
+  test('model sources load as written, need no hooks, and are refused where a hook source would be', () => {
+    const sources = [{ variable: 'MINE_HOME', path: 'config.toml' }, { path: '~/.mine/models.json' }];
+    expect(validateDescriptor(descriptor({ modelSources: sources }, false), 'mine.json', new Set(), tmpdir()).modelSources).toEqual(sources);
+    expect(refusal(descriptor({ modelSources: [{ path: '/etc/mine.toml' }] }))).toMatchObject({ field: 'modelSources[0].path' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'MINE_HOME', path: '../config.toml' }] }))).toMatchObject({ field: 'modelSources[0].path' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'OTHER_HOME', path: 'config.toml' }] }))).toMatchObject({ field: 'modelSources[0].variable' });
+    expect(refusal(descriptor({ modelSources: [{ variable: 'MINE_HOME', path: 'config.toml', format: 'events' }] }))).toMatchObject({ field: 'modelSources[0].format' });
+  });
+
+  test('shared keys load as written and are refused where a share would be', () => {
+    const loaded = validateDescriptor(descriptor({
+      sharedKeys: [{ variable: 'MINE_HOME', path: 'state.json', home: '~/.mine.json', keys: ['servers', 'servers'] }],
+    }), 'mine.json', new Set(), tmpdir());
+    expect(loaded.sharedKeys).toEqual([{ variable: 'MINE_HOME', path: 'state.json', home: '~/.mine.json', keys: ['servers'] }]);
+
+    expect(refusal(descriptor({ sharedKeys: [{ variable: 'MINE_HOME', path: 'auth.json', keys: ['a'] }] }))).toMatchObject({ field: 'sharedKeys[0].path' });
+    expect(refusal(descriptor({ sharedKeys: [{ variable: 'OTHER_HOME', path: 'state.json', keys: ['a'] }] }))).toMatchObject({ field: 'sharedKeys[0].variable' });
+    expect(refusal(descriptor({ sharedKeys: [{ variable: 'MINE_HOME', path: 'state.json', keys: [] }] }))).toMatchObject({ field: 'sharedKeys[0].keys' });
+    expect(refusal(descriptor({ sharedKeys: [{ variable: 'MINE_HOME', path: 'state.json', keys: ['__proto__'] }] }))).toMatchObject({ field: 'sharedKeys[0].keys[0]' });
+    expect(refusal(descriptor({ sharedKeys: [{ variable: 'MINE_HOME', path: 'state.json', home: '/etc/state.json', keys: ['a'] }] })))
+      .toMatchObject({ field: 'sharedKeys[0].home' });
+  });
 });
 
 describe('hook sources', () => {
@@ -123,6 +146,16 @@ describe('hook sources', () => {
     writeFileSync(join(root, 'plugins', 'notify.mjs'), '');
     writeFileSync(join(root, 'plugins', 'README.md'), '');
     expect(readSource({ variable: 'MINE_HOME', path: 'plugins', format: 'modules' })).toMatchObject({ count: 3, error: null });
+  });
+
+  test('hook diagnostics read the provider\'s configured home instead of a sibling version', () => {
+    const own = join(root, 'v2');
+    mkdirSync(join(own, 'plugins'), { recursive: true });
+    writeFileSync(join(own, 'plugins', 'guard.ts'), '');
+    const source = { variable: 'MINE_HOME', path: 'plugins', format: 'modules' } as const;
+    const profile = { env: { MINE_HOME: own } };
+    expect(sourcePath(source, profile)).toBe(join(own, 'plugins'));
+    expect(readSource(source, profile)).toMatchObject({ count: 1, error: null });
   });
 
   test('a test core reads nothing of the profile it would count', () => {

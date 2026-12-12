@@ -7,9 +7,10 @@
  */
 
 import { KEYBINDING_COMMANDS, parseChord, type Chord, type KeybindingCommand, type Keybindings } from '@boite/contracts';
+import { strings } from './strings';
 
 /** What each command answers to until the file says otherwise. Null is a command with no key. */
-export const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
+const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
   'new-thread': 'mod+n',
   palette: 'mod+k',
   sidebar: 'mod+s',
@@ -36,7 +37,21 @@ export const DEFAULT_BINDINGS: Record<KeybindingCommand, string | null> = {
   'theme-system': null,
   archive: null,
   'import-session': null,
+  // Ctrl with the wheel is a pinch on a trackpad and a picture's own zoom: off until the user picks a chord.
+  'zoom-wheel': null,
   terminal: 'mod+j',
+  // T3 Code's, and only while a terminal has the keyboard: there they win over
+  // the global chord on the same keys (`TERMINAL_COMMANDS`).
+  'terminal-new': 'mod+n',
+  'terminal-split': 'mod+d',
+  'terminal-split-vertical': 'mod+shift+d',
+  'terminal-close': 'mod+w',
+  // Windows Terminal's find; the shell keeps Ctrl+F (forward a character) and Ctrl+R (its own search).
+  'terminal-find': 'mod+shift+f',
+  'terminal-history': 'mod+shift+h',
+  // VS Code's: from one command's prompt to the next, with the shell integration.
+  'terminal-previous-command': 'mod+up',
+  'terminal-next-command': 'mod+down',
   // The browser's key for the tab just closed: here the thread just archived.
   'reopen-thread': 'mod+shift+t',
   'copy-answer': 'mod+alt+c',
@@ -73,23 +88,56 @@ export function resolveBindings(overrides: Keybindings['bindings']): BindingTabl
   return table;
 }
 
-/** True while this keydown is exactly this chord: the same modifiers, no more, and the key. */
-export function matchesChord(event: KeyboardEvent, chord: Chord, mac: boolean = isMac()): boolean {
+type Modifiers = Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
+
+/** True while exactly the chord's modifiers are down, no more. */
+export function holdsModifiers(event: Modifiers, chord: Chord, mac: boolean = isMac()): boolean {
   const ctrl = chord.ctrl || (chord.mod && !mac);
   const meta = chord.meta || (chord.mod && mac);
-  if (event.ctrlKey !== ctrl || event.metaKey !== meta || event.altKey !== chord.alt || event.shiftKey !== chord.shift) {
-    return false;
-  }
+  return event.ctrlKey === ctrl && event.metaKey === meta && event.altKey === chord.alt && event.shiftKey === chord.shift;
+}
+
+/** True while this keydown is exactly this chord: the same modifiers, no more, and the key. A wheel chord is no key's. */
+export function matchesChord(event: KeyboardEvent, chord: Chord, mac: boolean = isMac()): boolean {
+  if (chord.key === 'wheel' || !holdsModifiers(event, chord, mac)) return false;
   if (event.key.toLowerCase() === chord.key) return true;
   // A digit is its key cap, not the character: on a French layout the key
   // marked 1 reports `&` unless Shift is down.
   return /^[0-9]$/.test(chord.key) && event.code === `Digit${chord.key}`;
 }
 
-/** The first command whose chord this keydown is, or null when the key belongs to no one. */
-export function commandForKey(table: BindingTable, event: KeyboardEvent, mac: boolean = isMac()): KeybindingCommand | null {
+/** True when this turn of the wheel is exactly this wheel chord: its modifiers, no more. */
+export function matchesWheel(event: Modifiers, chord: Chord, mac: boolean = isMac()): boolean {
+  return chord.key === 'wheel' && holdsModifiers(event, chord, mac);
+}
+
+/**
+ * The commands a key reaches only while a terminal has the keyboard, and ahead
+ * of every other there: Ctrl+N opens a shell in a terminal and a thread
+ * elsewhere, as in T3 Code.
+ */
+export const TERMINAL_COMMANDS: readonly KeybindingCommand[] = [
+  'terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close',
+  'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command'
+];
+
+/** Where a key was pressed: the page at large, or a terminal's screen. */
+export type KeyScope = 'app' | 'terminal';
+
+/** The scope a command answers in, and so the ones whose chord it may not share. */
+export function scopeOf(id: KeybindingCommand): KeyScope {
+  return TERMINAL_COMMANDS.includes(id) ? 'terminal' : 'app';
+}
+
+/**
+ * The first command whose chord this keydown is, or null when the key belongs
+ * to no one. In a terminal the terminal's own commands come first.
+ */
+export function commandForKey(table: BindingTable, event: KeyboardEvent, mac: boolean = isMac(), scope: KeyScope = 'app'): KeybindingCommand | null {
   if (event.isComposing) return null;
-  for (const id of KEYBINDING_COMMANDS) {
+  const order = scope === 'terminal' ? [...TERMINAL_COMMANDS, ...KEYBINDING_COMMANDS] : KEYBINDING_COMMANDS;
+  for (const id of order) {
+    if (scope === 'app' && TERMINAL_COMMANDS.includes(id)) continue;
     const chord = table[id].chord;
     if (chord !== null && matchesChord(event, chord, mac)) return id;
   }
@@ -99,7 +147,6 @@ export function commandForKey(table: BindingTable, event: KeyboardEvent, mac: bo
 const KEY_LABELS: Record<string, string> = {
   ' ': 'Space',
   enter: 'Enter',
-  escape: 'Esc',
   tab: 'Tab',
   backspace: 'Backspace',
   delete: 'Del',
@@ -114,6 +161,14 @@ const KEY_LABELS: Record<string, string> = {
   arrowright: 'Right'
 };
 
+/** Display a single key as it appears in a shortcut. */
+export function keyCap(key: string): string {
+  const normalized = key.toLowerCase();
+  if (normalized === 'escape') return strings.keyboard.escapeKey;
+  if (normalized === 'wheel') return strings.keyboard.wheelKey;
+  return KEY_LABELS[normalized] ?? normalized.toUpperCase();
+}
+
 /** `['Ctrl', 'Shift', 'K']`: one entry per key cap, what the Keyboard page draws. */
 export function chordParts(chord: Chord, mac: boolean = isMac()): string[] {
   const parts: string[] = [];
@@ -121,7 +176,7 @@ export function chordParts(chord: Chord, mac: boolean = isMac()): string[] {
   if (chord.alt) parts.push(mac ? 'Option' : 'Alt');
   if (chord.shift) parts.push('Shift');
   if (chord.meta || (chord.mod && mac)) parts.push(mac ? 'Cmd' : 'Win');
-  parts.push(KEY_LABELS[chord.key] ?? chord.key.toUpperCase());
+  parts.push(keyCap(chord.key));
   return parts;
 }
 
@@ -151,20 +206,29 @@ const MODIFIER_KEYS = new Set(['control', 'shift', 'alt', 'meta', 'os', 'altgrap
 export function chordFromEvent(event: KeyboardEvent, mac: boolean = isMac()): string | null {
   const key = event.key.toLowerCase();
   if (MODIFIER_KEYS.has(key) || key === 'dead' || key === 'unidentified' || key === 'process' || key === '') return null;
+  return [...modifierNames(event, mac), FILE_KEYS[key] ?? key].join('+');
+}
+
+/** The chord a turn of the wheel spells with the modifiers held: `mod+wheel`, or a bare `wheel` for `parseChord` to refuse. */
+export function chordFromWheel(event: Modifiers, mac: boolean = isMac()): string {
+  return [...modifierNames(event, mac), 'wheel'].join('+');
+}
+
+function modifierNames(event: Modifiers, mac: boolean): string[] {
   const parts: string[] = [];
   if (mac ? event.metaKey : event.ctrlKey) parts.push('mod');
   if (mac && event.ctrlKey) parts.push('ctrl');
   if (event.altKey) parts.push('alt');
   if (event.shiftKey) parts.push('shift');
   if (!mac && event.metaKey) parts.push('meta');
-  parts.push(FILE_KEYS[key] ?? key);
-  return parts.join('+');
+  return parts;
 }
 
 /** The Keyboard page's sections. Every command sits in exactly one; a test holds that. */
-export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'thread' | 'jump' | 'theme'; commands: KeybindingCommand[] }[] = [
-  { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session'] },
+export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'terminal' | 'thread' | 'jump' | 'theme'; commands: KeybindingCommand[] }[] = [
+  { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session', 'zoom-wheel'] },
   { id: 'surfaces', commands: ['terminal', 'browser', 'changes', 'files', 'tasks', 'trace', 'close-surface'] },
+  { id: 'terminal', commands: ['terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close', 'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command'] },
   { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find'] },
   { id: 'jump', commands: ['thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },
   { id: 'theme', commands: ['theme-dark', 'theme-light', 'theme-system'] }

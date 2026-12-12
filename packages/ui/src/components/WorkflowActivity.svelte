@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { ChevronRight, Workflow } from '@lucide/svelte';
+  import { Workflow } from '@lucide/svelte';
   import type { WorkflowRun } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { phasesOf, runProgress } from '../lib/workflow-view';
-  import AgentElapsed from './AgentElapsed.svelte';
-  import WorkflowMark from './WorkflowMark.svelte';
+  import { workflowFailure } from '../lib/failure-cause';
+  import ActivityCard from './ActivityCard.svelte';
+  import StatusMark from './StatusMark.svelte';
+  import { workflowTone } from '../lib/status-tone';
 
-  /** A run in the chat where it started: its name, one mark per phase, and the way to its graph. */
+  /** A run grouped on one row of the chat where it started, like the subagents it runs: its name over its state, steps and one tick per phase, its time, and the way to its graph. A failed run says why under them. */
   let { store, run }: { store: Store; run: WorkflowRun } = $props();
-  let progress = $derived(runProgress(run));
+  let steps = $derived(runProgress(run));
   let phases = $derived(phasesOf(run));
 
   function phaseStatus(index: number) {
@@ -27,36 +29,29 @@
   }
 </script>
 
-<button type="button" class="activity" class:live={run.status === 'running'} onclick={open} data-testid="workflow-activity" data-run-id={run.id} data-status={run.status} title={strings.workflow.show}>
-  <span class="icon" aria-hidden="true"><Workflow size={15} strokeWidth={1.75} /></span>
-  <span class="content">
-    <span class="title">{strings.workflow.card} · {run.name}</span>
-    <span class="progress">
-      <WorkflowMark status={run.status} run />
-      <span>{strings.workflow.status[run.status]}</span>
-      <span>· {fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}</span>
-    </span>
+<ActivityCard live={run.status === 'running'} tone={run.status === 'done' ? 'done' : run.status === 'failed' ? 'failed' : undefined} heading={run.name} timing={{ startedAt: run.createdAt, finishedAt: run.finishedAt, active: run.status === 'running' }} onclick={open} data-testid="workflow-activity" data-run-id={run.id} data-status={run.status} title={strings.workflow.show}
+  cause={run.status === 'failed' ? workflowFailure(run) : undefined}>
+  {#snippet mark()}<Workflow size={15} strokeWidth={1.75} />{/snippet}
+  {#snippet progress()}
+    <StatusMark {...workflowTone(run.status, true)} />
+    <span>{strings.workflow.status[run.status]} · {fill(strings.workflow.steps, { done: String(steps.done), total: String(steps.total) })}</span>
+  {/snippet}
+  {#snippet extra()}
     <span class="phases" aria-hidden="true">
       {#each phases as _, index (index)}<i class={phaseStatus(index)}></i>{/each}
     </span>
-  </span>
-  <span class="timing"><AgentElapsed startedAt={run.createdAt} finishedAt={run.finishedAt} active={run.status === 'running'} /></span>
-  <ChevronRight size={15} />
-</button>
+  {/snippet}
+</ActivityCard>
 
 <style>
-  .activity { width: 100%; min-height: var(--row); height: auto; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); box-shadow: var(--shadow-e1); text-align: left; color: var(--color-muted-foreground); font-weight: 400; }
-  .activity:hover, .activity:focus-visible { background: var(--color-hover); color: var(--color-foreground); }
-  .icon { display: grid; place-items: center; flex: none; width: var(--control-sm); height: var(--control-sm); border-radius: var(--radius-sm); border: 1px solid var(--color-edge); background: var(--color-surface-2); color: var(--color-foreground); }
-  .content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 500; }
-  .progress { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--text-xs); }
-  .phases { display: flex; gap: 3px; max-width: 220px; height: 4px; }
-  .phases i { flex: 1; border-radius: 2px; background: var(--color-surface-3); }
-  .phases i.running { background: var(--color-live); }
+  /* One tick per phase, read at a glance beside the step count; the one running breathes. */
+  .phases { display: inline-flex; flex: none; gap: 3px; height: 6px; }
+  .phases i { width: 18px; border-radius: var(--radius-full); background: color-mix(in oklab, var(--color-foreground) 14%, transparent); }
+  .phases i.running { background: var(--color-live); animation: breathe 0.9s ease-in-out infinite alternate var(--loops); }
   .phases i.done { background: var(--color-success); }
   .phases i.failed { background: var(--color-danger); }
   .phases i.stopped { background: var(--color-muted-foreground); }
   .phases i.skipped { background: transparent; border: 1px dashed var(--color-edge); }
-  .timing { flex: none; font-size: var(--text-xs); }
+  @media (prefers-reduced-motion: reduce) { .phases i.running { animation: none; } }
+  @media (max-width: 720px) { .phases i { width: 12px; } }
 </style>

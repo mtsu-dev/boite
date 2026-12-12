@@ -1,13 +1,11 @@
-import type { Account, ProviderSummary } from '@boite/contracts';
+import { providerEnabled, type Account, type ProviderSummary } from '@boite/contracts';
 import { connected } from './provider-setup';
 
 /**
- * Descriptors that are one agent to the person using them. Antigravity ships
- * twice, the server Boite downloads and the `agy` command the user installed
- * themselves; both sign in to the same Google account and answer with the
- * same models, so every list shows one Antigravity with both ways inside it.
+ * Descriptors that are one agent to the person using them, by member id to
+ * the head's: Settings shows one row with each version inside it.
  */
-const FAMILY: Record<string, string> = { 'antigravity-cli': 'antigravity' };
+const FAMILY: Record<string, string> = { 'opencode-v2': 'opencode' };
 
 /** The id of the row a provider is drawn in. */
 export function familyOf(providerId: string): string {
@@ -42,15 +40,17 @@ export function providerRows(providers: readonly ProviderSummary[]): ProviderRow
 }
 
 /**
- * The Providers page's two lists: rows something can run on now, then the
- * ones still to install or sign into, each in the core's order. One signed-in
- * member is enough for its family to count as connected.
+ * The Providers page's three lists: rows something can run on now, the ones
+ * still to install or sign into, then the ones turned off, each in the core's
+ * order. One signed-in member is enough for its family to count as connected,
+ * and a family is off only when every member is.
  */
 export function providerGroups(
   providers: readonly ProviderSummary[],
   accounts: Account[]
-): { connected: ProviderRow[]; rest: ProviderRow[] } {
+): { connected: ProviderRow[]; rest: ProviderRow[]; off: ProviderRow[] } {
   const rows = providerRows(providers);
   const on = (row: ProviderRow) => row.members.some((member) => connected(member, accounts));
-  return { connected: rows.filter(on), rest: rows.filter((row) => !on(row)) };
+  const off = (row: ProviderRow) => row.members.every((member) => !providerEnabled(member));
+  return { connected: rows.filter(on), rest: rows.filter((row) => !on(row) && !off(row)), off: rows.filter(off) };
 }

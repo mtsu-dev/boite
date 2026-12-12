@@ -1,3 +1,5 @@
+import { errorText } from '../errors';
+import { secureId } from '../secure-id';
 import type {
   AgentContact,
   CoordinationConfig,
@@ -8,13 +10,16 @@ import type {
   DelegationView,
   Thread,
   ThreadId,
+  ThreadLoad,
   ThreadSummary
 } from '@boite/contracts';
 import type { Client } from '../client';
 import { untrack } from 'svelte';
 import { strings } from '../strings';
-import { mergeResumed, patchRow, resumeRequest } from '../thread-rows';
+import { mergeResumed, patchFields, patchLoad, patchProgress, patchRow, snapshotResume } from '../thread-rows';
 import type { StoreContext } from './context';
+import { lightPage } from './reading-pages.svelte';
+import { INITIAL_MESSAGE_PAGE, INITIAL_PAGE_BYTES } from '@boite/contracts';
 
 interface RefreshJob {
   client: Client;
@@ -29,14 +34,15 @@ interface RefreshJob {
 class ViewRefresh {
   private job: RefreshJob | null = null;
 
+  /** `join`: nothing changed since the read in flight started (a second view mounting), so its answer will do. */
   request(client: Client, threadId: ThreadId, epoch: string, directory: boolean, current: () => boolean,
-    read: (directory: boolean, latest: () => boolean) => Promise<void>): Promise<void> {
+    read: (directory: boolean, latest: () => boolean) => Promise<void>, join = false): Promise<void> {
     let job = this.job;
     const fresh = !job || job.client !== client || job.threadId !== threadId || job.epoch !== epoch;
     if (fresh) this.job = job = { client, threadId, epoch, revision: 0, directory: false, waiters: [] };
     const active = job!;
     active.directory ||= directory;
-    const revision = ++active.revision;
+    const revision = join && !fresh && !directory ? active.revision : ++active.revision;
     const answer = new Promise<void>(resolve => active.waiters.push({ revision, resolve }));
     // Reads kicked off by a component effect must not subscribe that effect to the view.
     if (fresh) untrack(() => { void this.run(active, current, read); });
@@ -86,17 +92,22 @@ export class Delegation {
   delegationSubscribedThreadId: ThreadId | null = null;
   private readonly coordinationRefresh = new ViewRefresh();
   private readonly delegationRefresh = new ViewRefresh();
-  private teamRead: { client: Client; threadId: ThreadId; updates: Map<ThreadId, ThreadSummary> } | null = null;
+  private teamRead: { client: Client; threadId: ThreadId; updates: Map<ThreadId, ThreadSummary>; loads: Map<ThreadId, ThreadLoad>; progress: Map<ThreadId, NonNullable<ThreadSummary['progress']>> } | null = null;
 
   constructor(private readonly ctx: StoreContext) {}
 
-  async loadCoordination(threadId = this.ctx.store.openThread?.id, withDirectory = true): Promise<void> {
+  /** `join`: a read already in flight for the thread as it is open now will do. */
+  async loadCoordination(threadId = this.ctx.store.openThread?.id, withDirectory = true, { join = false }: { join?: boolean } = {}): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
-    if (!client || !threadId) return;
+    // A machine that dropped is not asked. The read stays untracked: an effect
+    // calling this must not rerun on each reconnect, which also resets what it
+    // holds. The reconnect's boot loads it again for the open thread.
+    if (!client || !threadId || untrack(() => s.connection) !== 'ready') return;
     const epoch = this.coordinationEpoch;
     const generation = this.ctx.threads.openGeneration;
-    const current = () => this.ctx.client === client && s.openThread?.id === threadId && this.coordinationEpoch === epoch && this.ctx.threads.openGeneration === generation;
+    const sameThread = () => this.ctx.client === client && s.openThread?.id === threadId && this.coordinationEpoch === epoch;
+    const current = () => sameThread() && this.ctx.threads.openGeneration === generation;
     await this.coordinationRefresh.request(client, threadId, `${epoch}:${generation}`, withDirectory, current, async (directory) => {
       if (this.coordination?.self.threadId !== threadId) { this.coordination = null; this.coordinationDirectory = null; }
       this.coordinationLoading = true;
@@ -110,11 +121,14 @@ export class Delegation {
           if (current()) this.coordinationDirectory = agents;
         }
       } catch (error) {
-        if (current()) this.coordinationError = error instanceof Error ? error.message : String(error);
+        if (current()) this.coordinationError = errorText(error);
       } finally {
         if (current()) this.coordinationLoading = false;
+        // The thread opened again while this read was out (a click on its row, a quiet revalidation): the answer is
+        // dropped as stale, and the views ask only when the open thread changes. The newer opening reads it instead.
+        else if (sameThread()) void this.loadCoordination(threadId, directory, { join: true });
       }
-    });
+    }, join);
   }
 
   async configureCoordination(config: CoordinationConfig): Promise<void> {
@@ -134,30 +148,40 @@ export class Delegation {
         void s.loadCoordination(threadId);
       }
     } catch (error) {
-      if (this.ctx.client === client && s.openThread?.id === threadId) this.coordinationError = error instanceof Error ? error.message : String(error);
+      if (this.ctx.client === client && s.openThread?.id === threadId) this.coordinationError = errorText(error);
     } finally {
       if (this.ctx.client === client && this.coordinationEpoch === epoch) this.coordinationSaving = false;
     }
   }
 
-  async loadDelegation(threadId = this.ctx.store.openThread?.id): Promise<void> {
+  /** `join`: a view that mounts waits for a read already in flight instead of asking for another. */
+  async loadDelegation(threadId = this.ctx.store.openThread?.id, { join = false }: { join?: boolean } = {}): Promise<void> {
     const s = this.ctx.store;
     const client = this.ctx.client;
-    if (!client || !threadId) return;
+    // A machine that dropped is not asked. The read stays untracked: an effect
+    // calling this must not rerun on each reconnect, which also resets what it
+    // holds. The reconnect's boot loads it again for the open thread.
+    if (!client || !threadId || untrack(() => s.connection) !== 'ready') return;
     const epoch = this.delegationEpoch;
     const generation = this.ctx.threads.openGeneration;
-    const current = () => this.ctx.client === client && s.openThread?.id === threadId && this.delegationEpoch === epoch && this.ctx.threads.openGeneration === generation;
+    const sameThread = () => this.ctx.client === client && s.openThread?.id === threadId && this.delegationEpoch === epoch;
+    const current = () => sameThread() && this.ctx.threads.openGeneration === generation;
     await this.delegationRefresh.request(client, threadId, `${epoch}:${generation}`, false, current, async (_directory, latest) => {
       this.delegationLoading = true;
       this.delegationError = null;
-      const pending = { client, threadId, updates: new Map<ThreadId, ThreadSummary>() };
+      const pending = { client, threadId, updates: new Map<ThreadId, ThreadSummary>(), loads: new Map<ThreadId, ThreadLoad>(), progress: new Map<ThreadId, NonNullable<ThreadSummary['progress']>>() };
       this.teamRead = pending;
       try {
         const view = await client.call('delegation.get', { threadId });
         if (!current()) return;
-        for (const agent of view.agents) {
+        // A child on another machine is that machine's report: this machine's events never patch it.
+        for (const agent of view.agents.filter(agent => !agent.machine)) {
           const summary = pending.updates.get(agent.thread.id);
           if (summary) patchRow(agent.thread, summary);
+          const load = pending.loads.get(agent.thread.id);
+          if (load) patchLoad(agent.thread, load);
+          const progress = pending.progress.get(agent.thread.id);
+          if (progress) patchProgress(agent.thread, progress);
         }
         this.delegation = view;
         const selected = this.delegationSelectedAgentId;
@@ -166,25 +190,46 @@ export class Delegation {
           await s.selectDelegatedAgent(null);
         } else if (selected && this.delegationThread?.id === selected) {
           const summary = view.agents.find(agent => agent.thread.id === selected)?.thread;
-          if (summary) Object.assign(this.delegationThread, summary);
+          if (summary) patchFields(this.delegationThread, summary);
         }
       } catch (error) {
         if (current()) this.delegationError = this.ctx.reason(error);
       } finally {
         if (this.teamRead === pending) this.teamRead = null;
         if (current()) this.delegationLoading = false;
+        // Opened again during the read, the same thread reads again: see `loadCoordination`.
+        else if (sameThread()) void this.loadDelegation(threadId, { join: true });
       }
-    });
+    }, join);
+  }
+
+  /** A `thread.load` on a team row, kept for a team read in flight like a whole row. */
+  patchLoad(threadId: ThreadId, load: ThreadLoad): void {
+    const agent = this.delegation?.agents.find(agent => !agent.machine && agent.thread.id === threadId);
+    if (agent) patchLoad(agent.thread, load);
+    const pending = this.teamRead;
+    if (pending?.client === this.ctx.client) pending.loads.set(threadId, load);
+  }
+
+  patchProgress(threadId: ThreadId, progress: NonNullable<ThreadSummary['progress']>): void {
+    const agent = this.delegation?.agents.find(agent => !agent.machine && agent.thread.id === threadId);
+    if (agent) patchProgress(agent.thread, progress);
+    const pending = this.teamRead;
+    if (pending?.client === this.ctx.client) pending.progress.set(threadId, progress);
   }
 
   /** Load-only changes update team rows without fetching the team's messages again. */
   patchThread(summary: ThreadSummary): void {
-    const agent = this.delegation?.agents.find(agent => agent.thread.id === summary.id);
+    const agent = this.delegation?.agents.find(agent => !agent.machine && agent.thread.id === summary.id);
     if (agent) patchRow(agent.thread, summary);
     const pending = this.teamRead;
     const open = this.ctx.store.openThread;
     if (pending?.client === this.ctx.client && pending?.threadId === open?.id &&
-      summary.parentThreadId === (open?.parentThreadId ?? open?.id)) pending.updates.set(summary.id, summary);
+      summary.parentThreadId === (open?.parentThreadId ?? open?.id)) {
+      pending.updates.set(summary.id, summary);
+      pending.loads.delete(summary.id);
+      pending.progress.delete(summary.id);
+    }
   }
 
   #delegationRootId(): ThreadId | null {
@@ -202,9 +247,6 @@ export class Delegation {
     const threadId = this.#delegationRootId();
     if (!client || !threadId || !s.owner || this.delegationSaving) return;
     const epoch = ++this.delegationConfigureEpoch;
-    // A snapshot requested before this mutation must not replace its saved configuration.
-    this.delegationEpoch++;
-    this.delegationLoading = false;
     this.delegationSaving = true;
     this.delegationError = null;
     try {
@@ -220,8 +262,15 @@ export class Delegation {
     }
   }
 
-  /** One child transcript in the panel, while the parent conversation keeps streaming. */
-  async selectDelegatedAgent(threadId: ThreadId | null): Promise<void> {
+  /**
+   * One child transcript in the panel, while the parent conversation keeps
+   * streaming. The selection changes before the first await, so a caller that
+   * clears it does not wait on the network. The previous child's unsubscribe
+   * leaves without being awaited, and the new child's subscribe and read leave
+   * together: one round trip, not three. `keep` is a thread about to be
+   * opened, whose subscription the open takes over and must not lose.
+   */
+  async selectDelegatedAgent(threadId: ThreadId | null, keep: ThreadId | null = null): Promise<void> {
     const threads = this.ctx.threads;
     const client = this.ctx.client;
     if (!client) return;
@@ -230,27 +279,35 @@ export class Delegation {
     this.delegationSelectedAgentId = threadId;
     this.delegationThread = null;
     this.delegationSubscribedThreadId = null;
-    if (previous && previous !== threads.subscribedThreadId && previous !== threadId) {
-      await client.call('threads.unsubscribe', { threadId: previous }).catch(() => undefined);
+    if (previous && !threads.preloads.holds(previous) && previous !== threadId && previous !== keep) {
+      void client.call('threads.unsubscribe', { threadId: previous }).catch(() => undefined);
     }
     if (threadId === null) return;
+    const current = (): boolean => epoch === this.delegationSelectionEpoch && client === this.ctx.client;
+    const subscribed = threadId !== threads.subscribedThreadId ? client.call('threads.subscribe', { threadId, ...this.ctx.streams.params(threadId) }) : null;
+    // The transcript draws a call's name and status, never its output.
+    const fetched = client.call('threads.get', { threadId, limit: INITIAL_MESSAGE_PAGE, maxBytes: INITIAL_PAGE_BYTES, ...lightPage(this.ctx),
+      ...(this.ctx.store.core?.features?.threadSnapshots ? { sync: true as const } : {}) });
+    // A run that a newer selection overtakes returns early and never awaits the read.
+    fetched.catch(() => undefined);
     try {
-      if (threadId !== threads.subscribedThreadId) {
-        await client.call('threads.subscribe', { threadId });
-        if (epoch !== this.delegationSelectionEpoch || client !== this.ctx.client) {
-          if (this.delegationSelectedAgentId !== threadId && threads.subscribedThreadId !== threadId) {
+      if (subscribed) {
+        await subscribed;
+        if (!current()) {
+          // An open that took this thread over keeps its subscription.
+          if (this.delegationSelectedAgentId !== threadId && !threads.preloads.holds(threadId) && threads.openThread?.id !== threadId) {
             await client.call('threads.unsubscribe', { threadId }).catch(() => undefined);
           }
           return;
         }
       }
-      if (epoch === this.delegationSelectionEpoch && client === this.ctx.client) this.delegationSubscribedThreadId = threadId;
-      const thread = await client.call('threads.get', { threadId });
-      if (epoch === this.delegationSelectionEpoch && client === this.ctx.client && this.delegationSelectedAgentId === threadId) {
+      if (current()) this.delegationSubscribedThreadId = threadId;
+      const thread = await fetched;
+      if (current() && this.delegationSelectedAgentId === threadId) {
         this.delegationThread = thread;
       }
     } catch (error) {
-      if (epoch === this.delegationSelectionEpoch && client === this.ctx.client) this.delegationError = this.ctx.reason(error);
+      if (current()) this.delegationError = this.ctx.reason(error);
     }
   }
 
@@ -267,7 +324,7 @@ export class Delegation {
         profileId,
         task: task.trim(),
         ...(title?.trim() ? { title: title.trim() } : {}),
-        requestId: crypto.randomUUID()
+        requestId: secureId()
       });
       if (client !== this.ctx.client || s.openThread?.id !== openThreadId) return null;
       await s.loadDelegation(openThreadId);
@@ -285,7 +342,7 @@ export class Delegation {
     if (!client || !threadId || !text.trim()) return false;
     this.delegationError = null;
     try {
-      await client.call('delegation.send', { threadId, toThreadId, text: text.trim(), requestId: crypto.randomUUID() });
+      await client.call('delegation.send', { threadId, toThreadId, text: text.trim(), requestId: secureId() });
       if (client !== this.ctx.client || this.delegation?.rootThreadId !== threadId) return false;
       await s.loadDelegation(s.openThread?.id);
       return true;
@@ -342,7 +399,9 @@ export class Delegation {
     const epoch = this.delegationSelectionEpoch;
     const current = () => epoch === this.delegationSelectionEpoch && client === this.ctx.client && this.delegationThread === held;
     try {
-      const thread = await client.call('threads.get', resumeRequest(threadId, held));
+      const features = this.ctx.store.core?.features;
+      const { sync, ...target } = snapshotResume(threadId, held, features?.threadPrefixProofs === true);
+      const thread = await client.call('threads.get', { ...target, ...(features?.threadSnapshots ? { sync } : {}), maxBytes: INITIAL_PAGE_BYTES, ...lightPage(this.ctx) });
       if (!current()) return;
       mergeResumed(held, thread);
       this.delegationThread = thread;

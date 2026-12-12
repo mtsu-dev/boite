@@ -1,6 +1,6 @@
 /**
  * Canvas geometry, camera framing, smooth flight interpolation and cubic bezier
- * flow connectors (adapted from toile's `view.ts`).
+ * flow connectors.
  */
 import type { DesignEdge, DesignFrame, DesignSide } from '@boite/contracts';
 

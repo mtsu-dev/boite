@@ -1,0 +1,98 @@
+# Council
+
+A council asks models from several providers to review one request. Each
+member reviews alone, read-only, without seeing the others, and gives a score
+out of 10 with its remarks. Use it for a second, third and fourth opinion on
+a diff, a plan or a design choice.
+
+Nobody debates and nobody votes. The answers go back to the conversation that
+started the council, which can ask the same members for one more round. Each
+full pass is one round.
+
+Boite provides the mechanism only. Which members sit, at what level, what the
+request says, how many rounds run and what the agent does with the answers
+come from your instructions to the agent.
+
+## Start a council
+
+1. In a conversation, ask the agent for a council review, for example "ask a
+   council to review this migration plan". You can name the models.
+2. The conversation shows a council card: the members' faces, the request,
+   the round or state, and Open the salon.
+3. When every member has answered, the agent gets one message with each answer
+   and its score, then a table of scores by round.
+4. The agent can ask the same members for another round. They review the
+   whole work again from scratch.
+
+Unless you or your instructions name others, the members are one model each
+from Claude Code, Codex and Antigravity, at the Xhigh reasoning level. A model
+without that level runs at its strongest level below it, or at its default
+when it has no levels. A level named for one member must exist on its model,
+or the council does not start.
+
+A council needs no Git, no pull request and no code: it works on a plan, an
+idea or a design choice as well as on a diff. A member reads the request and
+the project's folder, not your conversation.
+
+## Follow it in the salon
+
+Press Open the salon on the card. It opens in the right panel on a desktop and
+full screen on a phone. It shows each round, each member's answer with its
+score, and the table of rounds under them.
+
+- Write to every member, or type `@` to address one AI. A member reads your
+  message at the start of the next round, so it never changes a review under
+  way.
+- Close this round ends the round now. A reply still being written is
+  dropped: a member keeps only the replies it finished in this round, and one
+  with none is absent from it.
+- Stop the council ends it. A round under way then sends nothing back.
+
+## The scores
+
+| Shown | Meaning |
+| --- | --- |
+| `7/10` | The score the member wrote |
+| `none` | The member said a score means nothing for this request |
+| `no score` | The member gave no score line, or finished no reply in time |
+
+Boite never makes a score up and runs no summary of its own. What a member
+writes is an answer to read: it approves nothing in your place.
+
+## How read-only is kept
+
+| Agent | Read-only by |
+| --- | --- |
+| Claude Code, Codex, Muse Code, Grok, OpenCode, OpenCode 2 | Plan mode |
+| Antigravity, Hermes Agent, Mistral Vibe | Boite refuses every permission it asks |
+| pi | Only the instruction to change nothing |
+
+Each member is also told to change nothing and start no subagent. OpenCode's
+plan mode refuses edits but allows every command, so only that instruction
+holds its commands back. A warning says so whenever read-only is weaker than
+plan mode.
+
+## Limits
+
+- 2 to 6 members. Each round has 30 minutes by default, 1 to 120.
+- Each member can have its own reasoning level and a short text only it reads,
+  and the same provider can sit more than once
+  ([technical reference](internals/council.md#start-a-council)).
+- The request and each update hold up to 12,000 characters.
+- A member that is not installed or cannot run refuses the whole council.
+  Boite never swaps in another model.
+- A member past the time loses the reply it was still writing and keeps only
+  the replies it finished in that round. One with none is absent from that
+  round and asked again in the next.
+- Only a top-level conversation starts a council: not a subagent, a team chat,
+  an archived conversation or one whose subagents are paused.
+- Stopping the conversation's subagents or archiving it stops a round under
+  way.
+- After a crash, a running round stops and the agent is told. An update or a
+  restart from the app lets the round go on.
+
+## Going further
+
+- [Subagents](subagents.md): handing work to one child at a time.
+- [Workflows](workflows.md): plans of many steps.
+- Technical reference: [council](internals/council.md).

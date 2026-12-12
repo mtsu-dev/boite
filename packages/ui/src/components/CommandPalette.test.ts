@@ -1,8 +1,12 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { MESSAGE_SEARCH_QUERY_LIMIT, RpcErrorCode } from '@boite/contracts';
 import CommandPalette from './CommandPalette.svelte';
+import { RpcFailure } from '../lib/client';
 import { FakeClient } from '../lib/fake-client';
-import { Store } from '../lib/store.svelte';
+import { Store, store as primaryStore } from '../lib/store.svelte';
+import * as palette from '../lib/palette';
+import { followDesktopOf, setExperiment } from '../lib/experiments';
 
 let running: Record<string, unknown> | null = null;
 let store: Store;
@@ -11,6 +15,7 @@ let client: FakeClient;
 beforeEach(async () => {
   window.localStorage.clear();
   store = new Store();
+  followDesktopOf(store);
   client = new FakeClient({ delayMs: 0 });
   store.attach(client);
   await store.connect();
@@ -19,9 +24,14 @@ beforeEach(async () => {
   flushSync();
 });
 
-afterEach(() => {
-  if (running) unmount(running, { outro: false });
+afterEach(async () => {
+  if (running) await unmount(running, { outro: false });
   running = null;
+  store.detach();
+  client.close();
+  followDesktopOf(primaryStore);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
   window.localStorage.clear();
 });
@@ -52,6 +62,21 @@ function key(name: string): void {
   flushSync();
 }
 
+test.each([['2.0.0', false], ['2.0.0-test.0', true]])('session import in the palette on %s', async (version, visible) => {
+  store.detach();
+  client.close();
+  client = new FakeClient({ delayMs: 0, version });
+  store.attach(client);
+  await store.connect();
+  setExperiment('session-import', true);
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('transcript history resume');
+  expect(rows().includes('import-session')).toBe(visible);
+  setExperiment('session-import', false);
+});
+
 test('closed until asked, then the recents come first and the commands after them', async () => {
   expect(document.querySelector('[data-testid=palette]')).toBeNull();
 
@@ -62,14 +87,53 @@ test('closed until asked, then the recents come first and the commands after the
   expect(document.querySelector('[data-testid=palette]')).not.toBeNull();
   expect(document.activeElement?.getAttribute('data-testid')).toBe('palette-input');
   const ids = rows();
-  // Every seeded thread first, then the commands; nothing typed.
-  expect([...ids.slice(0, 4)].sort()).toEqual(['thread:t-bench', 'thread:t-descriptors', 'thread:t-scheduler', 'thread:t-trace']);
+  // Every seeded thread first, then the commands; nothing typed, no project rows.
+  expect(ids.slice(0, 4).sort()).toEqual(['thread:t-bench', 'thread:t-descriptors', 'thread:t-scheduler', 'thread:t-trace']);
   expect(ids).toContain('new-thread');
   expect(ids).toContain('settings');
+  expect(ids.some((id) => id.startsWith('project:'))).toBe(false);
   expect(ids.at(-1)).toBe('archive');
   expect(selectedId()).toBe(ids[0]);
-  expect(document.body.textContent).toContain('Threads');
+  // Threads stand under their state, the ones at work first (a thread that waits for the user is at work), the commands last.
+  const sections = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=palette-section]'));
+  const of = (section: HTMLElement) => Array.from(section.querySelectorAll('[data-testid=palette-row]')).map((row) => row.getAttribute('data-palette-id'));
+  expect(sections.map((section) => section.querySelector('[data-testid=palette-heading]')?.textContent)).toEqual(['Running', 'Finished', 'Commands']);
+  expect(of(sections[0]!).sort()).toEqual(['thread:t-bench', 'thread:t-scheduler']);
+  expect(of(sections[1]!).sort()).toEqual(['thread:t-descriptors', 'thread:t-trace']);
+  // A row names its project at its end, since the heading no longer does.
+  expect(document.querySelector('[data-palette-id="thread:t-descriptors"] [data-testid=palette-where]')?.textContent).toBe('notes');
+  // A row says what its thread is doing, the way the sidebar does: the amber dot in the one slot, its word in its name.
+  const asks = document.querySelector('[data-palette-id="thread:t-bench"] [data-testid=thread-state]');
+  expect([asks?.getAttribute('data-state'), asks?.getAttribute('aria-label'), asks?.textContent?.trim()]).toEqual(['waiting', 'Needs you', '']);
   expect(document.body.textContent).toContain('Commands');
+});
+
+test('a query finds a project by its name and folder, and Enter starts a thread there with the keyboard in the composer', async () => {
+  const composer = document.createElement('textarea');
+  composer.dataset['testid'] = 'composer-input';
+  document.body.append(composer);
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+
+  // "boite src" lands one word on the name, the other on the folder.
+  await type('boite src');
+  const project = rows().find((id) => id.startsWith('project:'));
+  expect(project).toBe('project:["local","p-boite"]');
+  expect(rows()).not.toContain('project:["local","p-notes"]');
+  while (selectedId() !== project) key('ArrowDown');
+  // WebKit sends the Enter that confirms an IME candidate with keyCode 229.
+  const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true }));
+  flushSync();
+  expect(store.paletteOpen).toBe(true);
+  key('Enter');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await tick();
+  expect(store.paletteOpen).toBe(false);
+  expect(store.openThread).toBeNull();
+  expect(store.draft?.projectId).toBe('p-boite');
+  expect(document.activeElement).toBe(composer);
 });
 
 test('typing filters across threads and commands, the arrows move, Enter opens the thread', async () => {
@@ -80,23 +144,122 @@ test('typing filters across threads and commands, the arrows move, Enter opens t
   await type('sched');
   expect(rows()).toEqual(['thread:t-scheduler']);
 
-  // A word the thread and a command share: both rows, the command's word
-  // start earlier in its label so it ranks first.
+  // A word the thread and a command share: both rows, and a query keeps the
+  // list's order, the thread before the command however well each matches.
   await type('trace');
-  expect(rows()).toEqual(['trace', 'thread:t-trace']);
-  expect(selectedId()).toBe('trace');
-  key('ArrowDown');
+  expect(rows()).toEqual(['thread:t-trace', 'trace']);
   expect(selectedId()).toBe('thread:t-trace');
   key('ArrowDown');
   expect(selectedId()).toBe('trace');
+  key('ArrowDown');
+  expect(selectedId()).toBe('thread:t-trace');
   key('End');
-  expect(selectedId()).toBe('thread:t-trace');
+  expect(selectedId()).toBe('trace');
+  key('Home');
   key('Enter');
 
   await tick();
   expect(store.paletteOpen).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 5));
   expect(store.openThread?.id).toBe('t-trace');
+});
+
+test('metadata and message results coexist and Enter requests a page around the mention', async () => {
+  const call = vi.spyOn(client, 'call');
+  const turn = await client.call('turns.start', { threadId: 't-trace', prompt: 'Check the Echo trace collector.' });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('echo trace');
+  expect(rows()).toContain('thread:t-trace');
+  expect(document.querySelector('[data-palette-id="thread:t-trace"] [data-testid=palette-match-hint]')?.textContent).toContain('Echo');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-section=mentions] mark')?.textContent).toBe('Echo');
+  });
+  const id = rows().find(row => row.startsWith('mention:'))!;
+  expect(rows().indexOf(id)).toBeGreaterThan(rows().indexOf('thread:t-trace'));
+  while (selectedId() !== id) key('ArrowDown');
+  key('Enter');
+  await vi.waitFor(() => expect(store.messageSearchJump).toMatchObject({ threadId: 't-trace', query: 'echo trace' }));
+  const target = store.messageSearchJump!.messageId;
+  expect(call.mock.calls).toContainEqual(['threads.get', expect.objectContaining({ threadId: 't-trace', around: target }), expect.any(Object)]);
+  expect(store.openThread?.messages.find(message => message.id === target)?.turnId).toBe(turn.id);
+});
+
+test('picking a mention calls onopen so phone navigation leaves the thread list', async () => {
+  unmount(running!);
+  const onopen = vi.fn();
+  running = mount(CommandPalette, { target: document.body, props: { store, onopen } });
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'Inspect the cedar antenna.' });
+  store.paletteOpen = true;
+  flushSync();
+  await type('cedar');
+  const mention = await vi.waitFor(() => {
+    flushSync();
+    const row = document.querySelector<HTMLButtonElement>('[data-section=mentions] [data-testid=palette-row]');
+    expect(row).not.toBeNull();
+    return row!;
+  });
+  mention.click();
+  expect(onopen).toHaveBeenCalledTimes(1);
+});
+
+test('a mention uses the same bounded query when searching and jumping', async () => {
+  const call = vi.spyOn(client, 'call');
+  await client.call('turns.start', { threadId: 't-trace', prompt: 'The cedar marker is here.' });
+  store.paletteOpen = true;
+  flushSync();
+  const query = 'cedar'.padEnd(MESSAGE_SEARCH_QUERY_LIMIT);
+  await type(query + 'absent');
+  const mention = await vi.waitFor(() => {
+    flushSync();
+    const row = document.querySelector<HTMLButtonElement>('[data-section=mentions] [data-testid=palette-row]');
+    expect(row?.querySelector('mark')?.textContent).toBe('cedar');
+    return row!;
+  });
+  expect(call.mock.calls).toContainEqual(['threads.search', { query, replacePending: true }]);
+  mention.click();
+  await vi.waitFor(() => expect(store.messageSearchJump).toMatchObject({ threadId: 't-trace', query }));
+});
+
+test('message search debounces typing, sends a newer query while an older one waits, and reports only current failures', async () => {
+  vi.useFakeTimers();
+  let rejectFirst!: (error: Error) => void;
+  const first = new Promise<never>((_, reject) => { rejectFirst = reject; });
+  const queries: string[] = [];
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'threads.search') return call(method, params);
+    const { query } = params as { query: string };
+    queries.push(query);
+    if (query === 'first search') return first;
+    if (query === 'older core') throw new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'missing' });
+    throw new Error('Search failed');
+  });
+  const hint = () => document.querySelector('[data-testid=palette-search-hint]');
+  store.paletteOpen = true;
+  flushSync();
+  await type('first search');
+  await vi.advanceTimersByTimeAsync(119);
+  expect(queries).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(queries).toEqual(['first search']);
+  await type('superseded search');
+  await vi.advanceTimersByTimeAsync(119);
+  await type('older core');
+  await vi.advanceTimersByTimeAsync(120);
+  expect(queries).toEqual(['first search', 'older core']);
+  rejectFirst(new Error('Superseded failure'));
+  await vi.advanceTimersByTimeAsync(0);
+  flushSync();
+  expect(queries).toEqual(['first search', 'older core']);
+  expect(hint()).toBeNull();
+  await type('trace');
+  await vi.advanceTimersByTimeAsync(120);
+  flushSync();
+  expect(hint()?.getAttribute('role')).toBe('status');
+  expect(rows()).toContain('thread:t-trace');
 });
 
 test('a command runs: settings opens on the tab asked, and Escape closes without picking', async () => {
@@ -109,6 +272,16 @@ test('a command runs: settings opens on the tab asked, and Escape closes without
   key('Enter');
   expect(store.page).toBe('settings');
   expect(store.settingsTab).toBe('accounts');
+  expect(store.paletteOpen).toBe(false);
+
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('task manager');
+  expect(rows()).toEqual(['task-manager']);
+  key('Enter');
+  expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('task-manager');
   expect(store.paletteOpen).toBe(false);
 
   store.paletteOpen = true;
@@ -162,6 +335,35 @@ test('a load tick leaves the row the keyboard is on where it is', async () => {
   expect(selectedId()).toBe(rows()[0]);
 });
 
+test('a closed search stops ranking live updates and reopening reads the latest titles', async () => {
+  const ranking = vi.spyOn(palette, 'paletteSections');
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('sched');
+  expect(rows()).toEqual(['thread:t-scheduler']);
+  key('Escape');
+  // Keep the result during the exit animation, then leave no live search work.
+  expect(rows()).toEqual(['thread:t-scheduler']);
+  for (let i = 0; i < 3; i++) { await tick(); flushSync(); }
+  expect(document.querySelector('[data-testid=palette]')).toBeNull();
+  ranking.mockClear();
+  for (let i = 0; i < 20; i++) {
+    client.sampleLoad('t-scheduler');
+    store.threads.find(thread => thread.id === 't-scheduler')!.status = i % 2 === 0 ? 'running' : 'idle';
+    flushSync();
+  }
+  store.threads = store.threads.map(thread => thread.id === 't-scheduler' ? { ...thread, title: 'Latest scheduler title' } : thread);
+  flushSync();
+  expect(ranking).not.toHaveBeenCalled();
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  expect(document.querySelector<HTMLInputElement>('[data-testid=palette-input]')?.value).toBe('');
+  expect(document.body.textContent).toContain('Latest scheduler title');
+  expect(ranking).toHaveBeenCalled();
+});
+
 test('Escape on a row closes, Tab stays in the search field, and closing gives the focus back', async () => {
   const before = document.createElement('button');
   document.body.append(before);
@@ -185,4 +387,103 @@ test('Escape on a row closes, Tab stays in the search field, and closing gives t
   await tick();
   expect(store.paletteOpen).toBe(false);
   expect(document.activeElement).toBe(before);
+});
+
+test('a subagent row names the thread that started it, and the parent title finds it', async () => {
+  const parent = store.threads.find((thread) => !thread.parentThreadId && thread.projectId && !thread.archived)!;
+  store.threads.push({ ...parent, id: 't-sub-explore', title: 'Explore the parser', parentThreadId: parent.id, lastUserMessageAt: Date.now() });
+  store.paletteOpen = true;
+  flushSync(); await tick();
+  await type('Explore the parser');
+  const row = document.querySelector<HTMLElement>('[data-testid=palette-row][data-palette-id$="t-sub-explore"]')!;
+  expect(row.querySelector('[data-testid=palette-parent]')?.textContent).toBe(`in ${parent.title}`);
+  // A thread of its own carries no such line.
+  await type(parent.title);
+  const own = document.querySelector<HTMLElement>(`[data-testid=palette-row][data-palette-id$="${parent.id}"]`)!;
+  expect(own.querySelector('[data-testid=palette-parent]')).toBeNull();
+  // The parent's name finds its helpers too.
+  expect(rows().some((id) => id.endsWith('t-sub-explore'))).toBe(true);
+});
+
+test('done threads follow the finished ones, archived ones answer only to a query, and a subagent stands under its own state', async () => {
+  const base = store.threads.find((thread) => thread.id === 't-descriptors')!;
+  store.threads.push({ ...base, id: 't-helper', title: 'Loader helper', parentThreadId: base.id, status: 'running', lastUserMessageAt: Date.now() });
+  const shelvedParent = store.threads.find((thread) => thread.id === 't-trace')!.title;
+  store.threads.push({ ...base, id: 't-orphan', title: 'Trace helper', parentThreadId: 't-trace', status: 'running', lastUserMessageAt: Date.now() });
+  // Marked done and archived through the client, as the app does: neither stays in the Store's list, the palette reads them.
+  await store.archive('t-trace', true);
+  await store.archive('t-bench');
+  expect(store.threads.some((thread) => thread.id === 't-trace' || thread.id === 't-bench')).toBe(false);
+  store.paletteOpen = true;
+  flushSync(); await tick();
+  const shape = () => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=palette-section]'))
+    .filter((section) => section.dataset['section'] !== 'command')
+    .map((section) => [section.dataset['section'], Array.from(section.querySelectorAll('[data-testid=palette-row]')).map((row) => row.getAttribute('data-palette-id')!.slice('thread:'.length))]);
+  await vi.waitFor(() => { flushSync(); expect(shape().map(([id]) => id)).toContain('done'); });
+  expect(shape().map(([id]) => id)).not.toContain('archived');
+  const order = shape().map(([id]) => id);
+  // Done closes the list: after what runs and what finished.
+  expect(order.at(-1)).toBe('done');
+  expect(order[0]).toBe('running');
+  expect(shape().find(([id]) => id === 'done')![1]).toEqual(['t-trace']);
+  expect(shape().find(([id]) => id === 'running')![1]).toContain('t-helper');
+  expect(document.querySelector('[data-palette-id="thread:t-helper"]')?.classList.contains('sub')).toBe(true);
+  // A helper names its parent though the parent left the Store's list.
+  expect(document.querySelector('[data-palette-id="thread:t-orphan"] [data-testid=palette-parent]')?.textContent).toBe(`in ${shelvedParent}`);
+  await type('bench');
+  expect(shape().find(([id]) => id === 'archived')![1]).toEqual(['t-bench']);
+  // An archived row opens its thread, though the Store never listed it.
+  document.querySelector<HTMLElement>('[data-palette-id="thread:t-bench"]')!.click();
+  await vi.waitFor(() => expect(store.openThread?.id).toBe('t-bench'));
+});
+
+// The keyboard's ring marked the first row after a new query or a reopen, though no key had moved there.
+test('the keyboard ring leaves with a new query and with a reopen', async () => {
+  const ringed = () => document.querySelectorAll('[data-testid=palette-row].keyed').length;
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  key('ArrowDown');
+  expect(ringed()).toBe(1);
+  await type('trace');
+  expect(ringed()).toBe(0);
+
+  key('ArrowDown');
+  expect(ringed()).toBe(1);
+  store.paletteOpen = false;
+  flushSync();
+  await tick();
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  expect(ringed()).toBe(0);
+});
+
+test('a failed follow-up message search clears stale mentions above the error hint', async () => {
+  const originalCall = client.call.bind(client);
+  let fail = false;
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'threads.search') return originalCall(method as never, params as never);
+    if (fail) throw new Error('search timeout');
+    const { query } = params as { query: string };
+    return {
+      query,
+      matches: [{ threadId: 't-trace', messageId: 'm-stale', role: 'assistant', snippet: `${query} found`, messageCreatedAt: 1, score: 3 }],
+    };
+  });
+  store.paletteOpen = true;
+  flushSync();
+  await tick();
+  await type('alpha');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(1);
+  });
+  fail = true;
+  await type('beta');
+  await vi.waitFor(() => {
+    flushSync();
+    expect(document.querySelector('[data-testid=palette-search-hint]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-section=mentions] [data-testid=palette-row]').length).toBe(0);
+  });
 });

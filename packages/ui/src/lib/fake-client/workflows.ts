@@ -1,23 +1,29 @@
 import {
+  CONVERSATION_PROFILE_ID,
+  DEFAULT_WORKFLOW_LIMITS,
   RpcErrorCode,
   WorkflowPlanError,
   WORKFLOW_LIMITS,
   checkPlan,
   checkSteps,
-  conditionHolds,
-  itemLabel,
-  renderTask,
-  resolvePath,
+  openWorkflowNode,
+  retryWorkflowSteps,
+  settleWorkflowNodes,
   shapeMismatch,
+  workflowInstance,
   workflowLevels,
+  workflowValues,
   type DelegationConfig,
-  type DelegationProfile,
+  type DelegationWorktree,
   type Principal,
   type RpcMethodName,
   type RpcParams,
   type RpcResult,
+  type SettingMachine,
   type Thread,
   type ThreadId,
+  type Turn,
+  type Usage,
   type WorkflowInstance,
   type WorkflowNode,
   type WorkflowPlan,
@@ -29,6 +35,7 @@ import {
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { refusal } from './shared';
+import type { ChildRoute } from './delegation';
 
 type WorkflowMethod = Extract<RpcMethodName, `workflows.${string}`>;
 type Handlers = { [M in WorkflowMethod]: (params: RpcParams<M>) => RpcResult<M> | Promise<RpcResult<M>> };
@@ -40,10 +47,20 @@ export interface WorkflowHost {
   /** Unpauses the delegation team, what an owner resume does in the core. */
   resumeTeam(rootId: ThreadId): void;
   /** A child thread of the root on that profile, its task as the first message. */
-  child(root: Thread, profile: DelegationProfile, title: string, task: string): ThreadId;
+  child(root: Thread, profile: ChildRoute, title: string, task: string, context?: WorkflowStepPlan['context']): ThreadId;
   /** The child's answer lands and it goes idle; `ok` false leaves an error instead. */
   answer(threadId: ThreadId, text: string, ok: boolean): void;
-  changed(rootId: ThreadId, runId: string): void;
+  /** A loop's next round in a child that already ran: the task as a new message, the child at work again. */
+  again(threadId: ThreadId, task: string): void;
+  /** A step's `machine` names another member of the group, refused in `delegate spawn --machine`'s words under `field`. */
+  member(query: string, field: string): void;
+  /** The step's subagent on that member, routed there; throws what that machine or the core refuses. */
+  there(root: Thread, profile: ChildRoute, step: WorkflowStepPlan, title: string, task: string): {
+    machine: SettingMachine; childId: ThreadId; worktree: DelegationWorktree | null;
+  } & Pick<WorkflowInstance, 'providerId' | 'accountId' | 'model' | 'effort' | 'contextMode'>;
+  /** As `answer`, for the subagent on that machine; null while the page does not reach it. Answers the turn it ended. */
+  answerThere(coreId: string, threadId: ThreadId, text: string, ok: boolean): Pick<Turn, 'id' | 'usage'> | null;
+  changed(rootId: ThreadId, runId: string, templatesProjectId?: string | null): void;
   now(): number;
   delayMs(): number;
   principal(): Principal;
@@ -55,7 +72,14 @@ const LIST_LIMIT = 20;
 const STEP_TICKS = 60;
 const ended = (status: WorkflowStepStatus) => status === 'done' || status === 'skipped';
 const broken = (status: WorkflowStepStatus) => status === 'failed' || status === 'stopped';
-const NOT_STARTED = 'Not started: another step of the run failed';
+
+function addUsage(into: Usage, from: Usage): void {
+  into.inputTokens += from.inputTokens;
+  into.outputTokens += from.outputTokens;
+  into.cacheReadTokens += from.cacheReadTokens;
+  into.cacheWriteTokens += from.cacheWriteTokens;
+  if (from.costUsdEquivalent !== null) into.costUsdEquivalent = (into.costUsdEquivalent ?? 0) + from.costUsdEquivalent;
+}
 
 function invalid(message: string): RpcFailure {
   return new RpcFailure({ code: RpcErrorCode.InvalidParams, message });
@@ -82,6 +106,25 @@ export function sampleOf(shape: WorkflowShape, key = '', depth = 0, index = 0): 
 }
 
 /**
+ * A fake reviewer approves from the second round of its loop: the sample its shape gives would never
+ * match `until`, so the loop would only ever run out of rounds on `?fake=1`.
+ */
+function approved(run: WorkflowRun, step: WorkflowStepPlan, output: unknown): unknown {
+  const until = step.repeat?.until;
+  const [head, ...rest] = until?.path.split('.') ?? [];
+  const round = run.nodes.find(node => node.id === step.id)?.round ?? 1;
+  if (!until || !('equals' in until) || head !== step.id || round < 2 || !rest.length || typeof output !== 'object' || output === null) return output;
+  let into = output as Record<string, unknown>;
+  for (const key of rest.slice(0, -1)) {
+    // A path through a plain value never matches in the core either: the loop runs out of rounds.
+    if (into[key] !== undefined && (typeof into[key] !== 'object' || into[key] === null)) return output;
+    into = (into[key] ??= {}) as Record<string, unknown>;
+  }
+  into[rest.at(-1)!] = until.equals;
+  return output;
+}
+
+/**
  * The core's `Workflows` in memory: the same refusals, states and columns, with
  * steps that answer on a timer instead of running an agent. A task that says
  * "fail" fails, so a retry has something to do on `?fake=1`.
@@ -90,7 +133,10 @@ export class FakeWorkflows {
   #runs = new Map<string, WorkflowRun>();
   #requests = new Map<string, { fingerprint: string; runId: string }>();
   #templates = new Map<string, WorkflowTemplate>();
+  /** Retain replaced children for usage; workflows.output checks the current execution's thread id. */
   #steps = new Map<ThreadId, { runId: string; key: string }>();
+  /** Retain every remote attempt for retirement when its root is archived or deleted. */
+  #remoteSteps = new Map<ThreadId, { coreId: string; threadId: ThreadId }[]>();
   #timers = new Set<ReturnType<typeof setTimeout>>();
   #seq = 0;
   /** Set while a demo is seeded: its steps wait for `finish` instead of a timer. */
@@ -116,24 +162,33 @@ export class FakeWorkflows {
   }
   /** The step threads, so the Agents panel does not drop one it is showing. */
   owns(threadId: ThreadId): boolean { return this.#steps.has(threadId); }
+  /** The subagents its runs started on other machines, which the core retires with the conversation. */
+  childrenThere(rootId: ThreadId): { coreId: string; threadId: ThreadId }[] {
+    return (this.#remoteSteps.get(rootId) ?? []).map(child => ({ ...child }));
+  }
+  /** Full retained collection, including paused runs beyond the display page. */
+  active(rootId: ThreadId): boolean { return [...this.#runs.values()].some(run => run.rootThreadId === rootId && (run.status === 'running' || run.status === 'paused' || ((run.status === 'done' || run.status === 'failed') && !run.delivered))); }
+  /** As the core: a run at work now, which Mark done waits for while it stops a paused one. */
+  atWork(rootId: ThreadId): boolean { return [...this.#runs.values()].some(run => run.rootThreadId === rootId && run.status === 'running'); }
 
   private readonly handlers: Handlers = {
     'workflows.list': ({ threadId }) => {
       const root = this.#rootOf(threadId);
       return [...this.#runs.values()].filter(run => run.rootThreadId === root.id)
-        .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)).slice(0, LIST_LIMIT).map(run => structuredClone(run));
+        .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)).slice(0, LIST_LIMIT).map(run => this.#view(run));
     },
     'workflows.get': ({ threadId, runId }) => {
       const run = this.#runs.get(runId);
       if (!run || run.rootThreadId !== this.#rootOf(threadId).id) throw invalid(`runId: no workflow run ${String(runId)} on this thread`);
-      return structuredClone(run);
+      return this.#view(run);
     },
     'workflows.check': ({ threadId, plan }) => {
       const config = this.#team(this.#rootOf(threadId).id);
       const checked = planError(() => checkPlan(plan, { profiles: config.profiles.map(p => p.id) }));
+      this.#members(checked.steps);
       return { levels: workflowLevels(checked.steps.map(s => ({ id: s.id, after: s.deps }))) };
     },
-    'workflows.start': (params) => structuredClone(this.start(params.threadId, params.plan, params.requestId, params.templateId, 'user')),
+    'workflows.start': (params) => this.#view(this.start(params.threadId, params.plan, params.requestId, params.templateId, 'user')),
     'workflows.extend': (params) => {
       const run = this.#own(params.threadId, params.runId);
       const key = `${run.id}:${params.requestId}`;
@@ -141,24 +196,25 @@ export class FakeWorkflows {
       const prior = this.#requests.get(key);
       if (prior) {
         if (prior.fingerprint !== fingerprint) throw refusal('requestId already used for different content');
-        return structuredClone(this.#runs.get(prior.runId)!);
+        return this.#view(this.#runs.get(prior.runId)!);
       }
       if (run.status !== 'running' && run.status !== 'paused') throw refusal(`the run is ${run.status}; only a running or paused run takes new steps`);
       const config = this.#team(run.rootThreadId);
-      const steps = planError(() => checkSteps(params.steps, { profiles: config.profiles.map(p => p.id), existing: run.nodes.map(n => ({ id: n.id, after: n.after })) }));
+      const steps = planError(() => checkSteps(params.steps, { profiles: config.profiles.map(p => p.id), existing: run.nodes.map(n => ({ id: n.id, after: n.after, repeat: run.plan.steps.find(s => s.id === n.id)?.repeat })) }));
+      this.#members(steps);
       run.plan.steps.push(...steps.map(({ deps: _deps, ...step }) => step));
       run.nodes.push(...steps.map(step => this.#node(step, step.deps)));
       this.#requests.set(key, { fingerprint, runId: run.id });
       this.#save(run);
       this.#advance(run.id);
-      return structuredClone(this.#runs.get(run.id)!);
+      return this.#view(this.#runs.get(run.id)!);
     },
-    'workflows.control': (params) => structuredClone(this.#control(params)),
+    'workflows.control': (params) => this.#view(this.#control(params)),
     'workflows.output': ({ threadId, value }) => {
       const entry = this.#steps.get(threadId);
       if (!entry) throw refusal('boite workflow output works only inside a workflow step');
       const run = this.#runs.get(entry.runId)!;
-      const inst = this.#instance(run, entry.key);
+      const inst = workflowInstance(run, entry.key);
       if (!inst || inst.status !== 'running' || inst.threadId !== threadId) throw refusal(`step ${entry.key} is not running`);
       const shape = run.plan.steps.find(s => s.id === entry.key.split('#')[0])?.output;
       const mismatch = shape === undefined ? null : shapeMismatch(value, shape);
@@ -185,7 +241,7 @@ export class FakeWorkflows {
       const now = this.host.now();
       const template: WorkflowTemplate = { id: previous?.id ?? `wft_${++this.#seq}`, projectId: root.projectId, name, plan: { ...plan, name }, createdAt: previous?.createdAt ?? now, updatedAt: now };
       this.#templates.set(template.id, template);
-      this.host.changed(root.id, '');
+      this.host.changed(root.id, '', root.projectId);
       return structuredClone(template);
     },
     'workflows.templates.remove': ({ threadId, templateId }) => {
@@ -193,7 +249,7 @@ export class FakeWorkflows {
       const found = this.#templates.get(templateId);
       const removed = found !== undefined && found.projectId === root.projectId;
       if (removed) this.#templates.delete(templateId);
-      this.host.changed(root.id, '');
+      this.host.changed(root.id, '', root.projectId);
       return { removed };
     },
   };
@@ -212,6 +268,7 @@ export class FakeWorkflows {
     }
     const config = this.#team(root.id);
     const checked = planError(() => checkPlan(plan, { profiles: config.profiles.map(p => p.id) }));
+    this.#members(checked.steps);
     if (templateId !== undefined && !this.#templates.has(templateId)) throw invalid(`templateId: no template ${templateId}`);
     const active = [...this.#runs.values()].filter(run => run.rootThreadId === root.id && (run.status === 'running' || run.status === 'paused')).length;
     if (active >= ACTIVE_RUNS) throw refusal(`this thread already has ${active} unfinished workflows; stop or finish one first`);
@@ -233,13 +290,23 @@ export class FakeWorkflows {
   /** Ends one running execution now, the way its timer would, for a demo that must not move. */
   finish(runId: string, key: string, ok = true): void {
     const run = this.#runs.get(runId);
-    const inst = run && this.#instance(run, key);
+    const inst = run && workflowInstance(run, key);
     if (!run || !inst || inst.status !== 'running') return;
     const step = run.plan.steps.find(s => s.id === key.split('#')[0])!;
     const failing = !ok || /\bfail\b/i.test(inst.task ?? '');
-    const output = step.output === undefined || failing ? null : sampleOf(step.output, step.id, 0, inst.index ?? 0);
+    const output = step.output === undefined || failing ? null : approved(run, step, sampleOf(step.output, step.id, 0, inst.index ?? 0));
     const answer = failing ? 'The step could not finish: the task asked it to fail.' : output === null ? `${step.title ?? step.id}: done, nothing else to report.` : `Done.\n\n\`\`\`json\n${JSON.stringify(output, null, 2)}\n\`\`\``;
     if (inst.threadId) this.host.answer(inst.threadId, answer, !failing);
+    else if (inst.machine?.childId && inst.machine.coreId) {
+      const turn = this.host.answerThere(inst.machine.coreId, inst.machine.childId, answer, !failing);
+      // Out of reach, that machine reports nothing: the step waits, as the core's does, and settles once it is back.
+      if (turn === null) return this.#arm(run.id, inst);
+      if (turn.usage && turn.id !== inst.machine.turnId) {
+        if (inst.usage) addUsage(inst.usage, turn.usage);
+        else inst.usage = { ...turn.usage };
+      }
+      inst.machine.turnId = turn.id;
+    }
     const now = this.host.now();
     if (failing) Object.assign(inst, { status: 'failed', error: 'The turn failed', finishedAt: now });
     else Object.assign(inst, { status: 'done', result: answer.slice(0, WORKFLOW_LIMITS.resultChars), output, finishedAt: now });
@@ -253,10 +320,16 @@ export class FakeWorkflows {
   }
 
   forget(rootId: ThreadId): void {
+    this.#remoteSteps.delete(rootId);
     const ids = new Set([...this.#runs.values()].filter(run => run.rootThreadId === rootId).map(run => run.id));
     for (const id of ids) this.#runs.delete(id);
     for (const [key, request] of this.#requests) if (ids.has(request.runId)) this.#requests.delete(key);
     for (const [threadId, step] of this.#steps) if (ids.has(step.runId)) this.#steps.delete(threadId);
+  }
+
+  /** As the core's `checkRoutes`: a member named, its switch and models asked only when the step starts there. */
+  #members(steps: WorkflowStepPlan[], field = 'steps'): void {
+    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, `${field}[${i}]`); });
   }
 
   #rootOf(threadId: ThreadId): Thread {
@@ -274,13 +347,39 @@ export class FakeWorkflows {
 
   #team(rootId: ThreadId): DelegationConfig {
     const config = this.host.config(rootId);
-    if (!config.enabled) throw refusal('workflows run on delegation profiles: the owner enables delegation for this thread in Agents first');
-    if (config.paused) throw refusal('delegation is paused for this thread; the owner resumes it in Agents');
+    if (config.enabled && config.paused) throw refusal('subagents are paused for this thread; the owner resumes them in Subagents > Settings');
     return config;
   }
 
   #node(step: WorkflowStepPlan, after: string[]): WorkflowNode {
-    return { id: step.id, title: step.title ?? step.id, profileId: step.profile, after, forEach: step.forEach ?? null, status: 'waiting', instances: [], error: null, startedAt: null, finishedAt: null };
+    return { id: step.id, title: step.title ?? step.id, profileId: step.profile ?? null, after, forEach: step.forEach ?? null, status: 'waiting', instances: [], error: null, startedAt: null, finishedAt: null };
+  }
+
+  #view(run: WorkflowRun): WorkflowRun {
+    const empty = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null });
+    const byKey = new Map<string, Usage>();
+    const byNode = new Map<string, Usage>();
+    const partial = new Set<string>();
+    const usage = empty();
+    for (const [threadId, step] of this.#steps) {
+      if (step.runId !== run.id) continue;
+      const id = step.key.split('#', 1)[0]!;
+      for (const turn of this.host.thread(threadId).turns) {
+        if (!turn.usage) {
+          if (turn.startedAt !== null && turn.finishedAt !== null && turn.execution?.operation !== 'compact' && turn.execution?.operation !== 'keepalive') partial.add(id);
+          continue;
+        }
+        const bucket = byKey.get(step.key) ?? empty();
+        const rounds = byNode.get(id) ?? empty();
+        addUsage(bucket, turn.usage); addUsage(rounds, turn.usage); addUsage(usage, turn.usage);
+        byKey.set(step.key, bucket); byNode.set(id, rounds);
+      }
+    }
+    const nodes = run.nodes.map(node => ({ ...node, ...((node.round ?? 1) > 1 ? { usage: byNode.get(node.id), usagePartial: partial.has(node.id) } : {}), instances: node.instances.map(inst => {
+      if (inst.machine && inst.usage) addUsage(usage, inst.usage);
+      return { ...inst, usage: inst.usage ?? byKey.get(inst.key) ?? null };
+    }) }));
+    return structuredClone({ ...run, usage, nodes });
   }
 
   #save(run: WorkflowRun): void {
@@ -290,57 +389,36 @@ export class FakeWorkflows {
     for (const node of run.nodes) for (const inst of node.instances) if (inst.threadId) this.host.changed(inst.threadId, run.id);
   }
 
-  #instance(run: WorkflowRun, key: string): WorkflowInstance | undefined {
-    for (const node of run.nodes) {
-      const found = node.instances.find(i => i.key === key);
-      if (found) return found;
-    }
-    return undefined;
-  }
-
-  #values(run: WorkflowRun): Record<string, unknown> {
-    const values: Record<string, unknown> = {};
-    const valueOf = (inst: WorkflowInstance) => inst.output ?? inst.result;
-    for (const node of run.nodes) {
-      if (node.status === 'skipped') values[node.id] = null;
-      else if (node.status === 'done') values[node.id] = node.forEach ? node.instances.map(valueOf) : node.instances[0] ? valueOf(node.instances[0]) : null;
-    }
-    return values;
-  }
-
-  #halted(run: WorkflowRun): boolean {
-    return run.nodes.some(node => broken(node.status) || node.instances.some(i => broken(i.status)));
-  }
-
   #advance(runId: string): void {
     const run = this.#runs.get(runId);
     if (!run) return;
     // Paused, nothing new launches, but the steps already out still end.
     if (run.status === 'paused') return this.#settle(run);
     if (run.status !== 'running') return;
-    this.#settleNodes(run);
+    settleWorkflowNodes(run, this.host.now());
     const config = this.host.config(run.rootThreadId);
-    if (!config.enabled || config.paused) {
-      Object.assign(run, { status: 'paused', error: 'Delegation is paused or disabled for this thread. Resume to continue.' });
+    if (config.enabled && config.paused) {
+      Object.assign(run, { status: 'paused', error: 'Subagents are paused for this thread. Resume to continue.' });
       this.#save(run);
       return;
     }
     for (let progress = true; progress;) {
       progress = false;
-      const values = this.#values(run);
+      const values = workflowValues(run);
       for (const node of run.nodes) {
         if (node.status !== 'waiting' || node.instances.length) continue;
         const deps = node.after.map(id => run.nodes.find(n => n.id === id)!);
         if (!deps.every(dep => ended(dep.status))) continue;
-        this.#open(run, node, values);
+        openWorkflowNode(run, node, values, this.host.now(), id => !this.#archived(id));
         progress = true;
       }
     }
     for (;;) {
-      if (this.#halted(run)) break;
       const running = run.nodes.reduce((n, node) => n + node.instances.filter(i => i.status === 'running').length, 0);
       if (running >= run.limits.maxConcurrent) break;
-      const node = run.nodes.find(n => n.instances.some(i => i.status === 'waiting'));
+      const localRunning = run.nodes.filter(n => !run.plan.steps.find(s => s.id === n.id)!.compute).reduce((n, node) => n + node.instances.filter(i => i.status === 'running').length, 0);
+      const localLimit = run.plan.limits?.maxConcurrent ?? DEFAULT_WORKFLOW_LIMITS.maxConcurrent;
+      const node = run.nodes.find(n => (localRunning < localLimit || run.plan.steps.find(s => s.id === n.id)!.compute) && n.instances.some(i => i.status === 'waiting'));
       if (!node) break;
       this.#launch(run, node, node.instances.find(i => i.status === 'waiting')!, config);
     }
@@ -349,10 +427,10 @@ export class FakeWorkflows {
 
   /** The core's `settle`: a run with nothing running is over, a paused one only once every step is done. */
   #settle(run: WorkflowRun): void {
-    this.#settleNodes(run);
+    settleWorkflowNodes(run, this.host.now());
     const now = this.host.now();
     const was = run.status;
-    if (!run.nodes.some(node => node.instances.some(i => i.status === 'running'))) {
+    if (!run.nodes.some(node => node.status === 'running')) {
       const failure = run.nodes.find(node => node.status === 'failed') ?? run.nodes.find(node => broken(node.status));
       // The fake has no parent turn to wait for: the summary counts as handed back at once.
       if (failure && was === 'running') Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now, delivered: true });
@@ -361,73 +439,89 @@ export class FakeWorkflows {
     this.#save(run);
   }
 
-  #open(run: WorkflowRun, node: WorkflowNode, values: Record<string, unknown>): void {
-    const step = run.plan.steps.find(s => s.id === node.id)!;
-    const now = this.host.now();
-    const fail = (error: string) => Object.assign(node, { status: 'failed', error, startedAt: now, finishedAt: now });
-    if (step.when && !conditionHolds(step.when, values)) {
-      Object.assign(node, { status: 'skipped', startedAt: now, finishedAt: now });
-      return;
-    }
-    let items: unknown[] | null = null;
-    if (step.forEach) {
-      const list = resolvePath(values, step.forEach.split('.'));
-      if (!Array.isArray(list)) return void fail(`forEach: ${step.forEach} is not a list`);
-      items = list;
-    }
-    const used = run.nodes.reduce((n, other) => n + other.instances.length, 0);
-    const count = items ? items.length : 1;
-    if (used + count > run.limits.maxSteps) return void fail(`${count} executions would pass this run's limit of ${run.limits.maxSteps} (${used} used); raise limits.maxSteps up to ${WORKFLOW_LIMITS.maxSteps} or narrow the list`);
-    if (items && items.length === 0) {
-      Object.assign(node, { status: 'done', startedAt: now, finishedAt: now });
-      return;
-    }
-    node.instances = (items ?? [undefined]).map((item, index) => ({
-      key: items ? `${node.id}#${index}` : node.id, index: items ? index : null, label: items ? itemLabel(item) : '',
-      threadId: null, providerId: null, model: null, status: 'waiting', attempts: 0,
-      task: renderTask(step.task, items ? { ...values, item, index } : values), result: null, output: null,
-      error: null, startedAt: null, finishedAt: null,
-    }));
-    Object.assign(node, { status: 'running', startedAt: now, error: null });
-  }
-
   #launch(run: WorkflowRun, node: WorkflowNode, inst: WorkflowInstance, config: DelegationConfig): void {
     const now = this.host.now();
-    if (inst.threadId === null) {
-      const profile = config.profiles.find(p => p.id === node.profileId);
+    const step = run.plan.steps.find(s => s.id === node.id)!;
+    if (step.machine !== undefined) {
+      if (!this.#launchThere(run, node, step, inst, config)) return;
+    } else if (inst.threadId === null) {
+      const root = this.host.thread(run.rootThreadId);
+      const profile = this.#route(root, config, node.profileId);
       if (!profile) {
-        Object.assign(inst, { status: 'failed', error: `profile ${node.profileId} is no longer approved for this thread`, startedAt: now, finishedAt: now });
+        Object.assign(inst, { status: 'failed', error: `profile ${node.profileId} is no longer a profile of this thread`, startedAt: now, finishedAt: now });
         return;
       }
-      const title = `${run.name} · ${node.title}${inst.label ? ` · ${inst.label}` : ''}`.slice(0, 120);
-      const threadId = this.host.child(this.host.thread(run.rootThreadId), profile, title, inst.task ?? '');
-      this.#steps.set(threadId, { runId: run.id, key: inst.key });
-      Object.assign(inst, { threadId, providerId: profile.providerId, model: profile.model });
+      const title = this.#title(run, node, inst);
+      const effort = step.effort ?? profile.effort;
+      try {
+        const threadId = this.host.child(root, { ...profile, effort }, title, inst.task ?? '', step.context);
+        this.#steps.set(threadId, { runId: run.id, key: inst.key });
+        Object.assign(inst, { threadId, providerId: profile.providerId, model: profile.model, effort });
+      } catch (error) {
+        Object.assign(inst, { status: 'failed', error: error instanceof Error ? error.message : String(error), startedAt: now, finishedAt: now });
+        return;
+      }
+    } else if ((node.round ?? 1) > 1 && inst.attempts === 0) this.host.again(inst.threadId, inst.task ?? '');
+    if (inst.threadId) {
+      const child = this.host.thread(inst.threadId);
+      Object.assign(inst, { accountId: child.accountId, contextMode: child.contextMode ?? null });
     }
     Object.assign(inst, { status: 'running', attempts: 1, error: null, result: null, output: null, startedAt: now, finishedAt: null });
+    this.#arm(run.id, inst);
+  }
+
+  /**
+   * The step's settlement timer, unless a demo holds the run. A timer of an earlier attempt there
+   * finishes nothing: a retry has a new request id.
+   */
+  #arm(runId: string, inst: WorkflowInstance): void {
     if (this.#held) return;
-    const runId = run.id, key = inst.key;
+    const key = inst.key, attempt = inst.machine?.requestId;
     const timer = setTimeout(() => {
       this.#timers.delete(timer);
+      const run = this.#runs.get(runId);
+      if (attempt !== undefined && (run && workflowInstance(run, key))?.machine?.requestId !== attempt) return;
       this.finish(runId, key);
     }, this.host.delayMs() * STEP_TICKS);
     this.#timers.add(timer);
   }
 
-  #settleNodes(run: WorkflowRun): void {
-    const halted = this.#halted(run);
+  #route(root: Thread, config: DelegationConfig, profileId: string | null): ChildRoute | undefined {
+    return config.profiles.find(p => p.id === profileId)
+      ?? (profileId === null || profileId === CONVERSATION_PROFILE_ID ? { id: CONVERSATION_PROFILE_ID, name: root.model ?? root.providerId, providerId: root.providerId, accountId: root.accountId, model: root.model, effort: root.effort ?? null } : undefined);
+  }
+
+  #title(run: WorkflowRun, node: WorkflowNode, inst: WorkflowInstance): string {
+    return `${run.name} · ${node.title}${inst.label ? ` · ${inst.label}` : ''}`.slice(0, 120);
+  }
+
+  /**
+   * As the core's `MachineWorkflowSteps.launch`: each attempt a new subagent on that machine, its id kept
+   * in `machine.childId` and never as a thread of this one. A refusal there fails the step, not the start.
+   */
+  #launchThere(run: WorkflowRun, node: WorkflowNode, step: WorkflowStepPlan, inst: WorkflowInstance, config: DelegationConfig): boolean {
     const now = this.host.now();
-    for (const node of run.nodes) {
-      if (node.status !== 'running' || !node.instances.length) continue;
-      const running = node.instances.some(i => i.status === 'running');
-      const done = node.instances.every(i => ended(i.status));
-      if (!done && (running || !halted)) continue;
-      for (const inst of node.instances) if (inst.status === 'waiting') Object.assign(inst, { status: 'stopped', error: NOT_STARTED, finishedAt: now });
-      const failed = node.instances.find(i => i.status === 'failed');
-      const stopped = node.instances.find(i => i.status === 'stopped');
-      node.status = failed ? 'failed' : stopped ? 'stopped' : 'done';
-      node.error = (failed ?? stopped)?.error ?? null;
-      node.finishedAt = now;
+    inst.machine = { name: step.machine!, coreId: null, requestId: `wf-${run.id}-${inst.key}-${++this.#seq}`, childId: null, turnId: null, corrections: 0 };
+    const fail = (error: string) => void Object.assign(inst, { status: 'failed', error: error.slice(0, 500), startedAt: inst.startedAt ?? now, finishedAt: now });
+    const root = this.host.thread(run.rootThreadId);
+    const profile = this.#route(root, config, node.profileId);
+    if (!profile) {
+      fail(`profile ${node.profileId} is no longer a profile of this thread`);
+      return false;
+    }
+    try {
+      const child = this.host.there(root, profile, step, this.#title(run, node, inst), inst.task ?? '');
+      const children = this.#remoteSteps.get(run.rootThreadId) ?? [];
+      children.push({ coreId: child.machine.coreId, threadId: child.childId });
+      this.#remoteSteps.set(run.rootThreadId, children);
+      inst.machine = { ...inst.machine, name: child.machine.name, coreId: child.machine.coreId, childId: child.childId };
+      Object.assign(inst, { providerId: child.providerId, accountId: child.accountId, model: child.model, effort: child.effort, contextMode: child.contextMode });
+      if (child.worktree) inst.worktree = child.worktree;
+      else delete inst.worktree;
+      return true;
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+      return false;
     }
   }
 
@@ -454,24 +548,9 @@ export class FakeWorkflows {
         if (principal === 'session') throw refusal('retrying a workflow step is an owner action');
         if (run.status === 'done') throw refusal('the run finished; start it again instead');
         if (run.status === 'paused' && principal !== 'owner') throw refusal('the run is paused; the owner resumes it');
-        const nodes = params.stepId === undefined ? run.nodes.filter(n => broken(n.status) || n.instances.some(i => broken(i.status))) : run.nodes.filter(n => n.id === params.stepId);
-        if (params.stepId !== undefined && !nodes.length) throw invalid(`stepId: no step ${params.stepId} in this run`);
+        if (params.stepId !== undefined && !run.nodes.some(node => node.id === params.stepId)) throw invalid(`stepId: no step ${params.stepId} in this run`);
+        if (!retryWorkflowSteps(run, params.stepId)) throw refusal('there is no failed or stopped execution to retry');
         this.#resumeTeam(run.rootThreadId);
-        for (const node of run.nodes) {
-          const target = nodes.includes(node);
-          for (const inst of node.instances) if (target && broken(inst.status)) {
-            // An archived step conversation takes no turn: the retry gets a new one.
-            const gone = inst.threadId !== null && this.#archived(inst.threadId);
-            if (gone) this.#steps.delete(inst.threadId!);
-            Object.assign(inst, { status: 'waiting', finishedAt: null, ...(gone ? { threadId: null } : {}) });
-          }
-          // Stopped only because another step failed, it never ran: it waits again with the retried one.
-          else if (inst.status === 'stopped' && inst.error === NOT_STARTED) Object.assign(inst, { status: 'waiting', error: null, finishedAt: null });
-          if (target && !node.instances.length && broken(node.status)) Object.assign(node, { status: 'waiting', error: null, startedAt: null, finishedAt: null });
-          else if (node.instances.some(i => i.status === 'waiting')) Object.assign(node, { status: 'running', error: null, finishedAt: null });
-          else if (node.status === 'stopped' && !node.instances.length) Object.assign(node, { status: 'waiting', error: null, startedAt: null, finishedAt: null });
-        }
-        if (this.#halted(run)) throw refusal('nothing to retry in that step; retry the step that failed');
         Object.assign(run, { status: 'running', error: null, finishedAt: null, delivered: false });
         break;
       }
@@ -493,9 +572,8 @@ export class FakeWorkflows {
 
   #resumeTeam(rootId: ThreadId): void {
     const config = this.host.config(rootId);
-    if (!config.enabled) throw refusal('delegation is disabled for this thread; the owner enables it in Agents');
-    if (!config.paused) return;
-    if (this.host.principal() !== 'owner') throw refusal('delegation is paused for this thread; the owner resumes it');
+    if (!config.enabled || !config.paused) return;
+    if (this.host.principal() !== 'owner') throw refusal('subagents are paused for this thread; the owner resumes them');
     this.host.resumeTeam(rootId);
   }
 
@@ -505,6 +583,7 @@ export class FakeWorkflows {
       for (const inst of node.instances) {
         if (inst.status === 'waiting' || inst.status === 'running') {
           if (inst.status === 'running' && inst.threadId) this.host.answer(inst.threadId, reason, false);
+          else if (inst.status === 'running' && inst.machine?.childId && inst.machine.coreId) this.host.answerThere(inst.machine.coreId, inst.machine.childId, reason, false);
           Object.assign(inst, { status: 'stopped', error: reason, finishedAt: now });
         }
       }

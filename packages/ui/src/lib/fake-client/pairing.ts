@@ -1,32 +1,86 @@
-/** Pairing grants, paired sessions and the Web Push the fake refuses. */
-import { RpcErrorCode } from '@boite/contracts';
+/** Pairing grants, paired sessions, the Tailscale switch and the Web Push the fake refuses. */
+import { GRANT_TTL_MS, RpcErrorCode, type TailscaleStatus } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
+import { refreshOwnCard } from './group';
+import { FAKE_LAN } from './lan';
+
+/** A tailnet ready to serve the fake core: nothing on 443 yet. */
+function fakeTailscale(): TailscaleStatus {
+  const dnsName = 'boite-pc.tail0d6070.ts.net';
+  return { state: 'off', dnsName, url: `https://${dnsName}`, servedTarget: null, target: 'http://127.0.0.1:8777', publicUrlMatches: false };
+}
 
 export function pairingMethods(ctx: FakeContext) {
+  let tailscale = fakeTailscale();
+  const setPublicUrl = (publicUrl: string | null) => {
+    ctx.settings = { ...ctx.settings, publicUrl };
+    ctx.emit('settings.updated', ctx.settingsInForce());
+  };
   return {
     'pairing.grant': async (params) => {
-      const grant = `fake-grant-${++ctx.seq}`;
+      const seq = ++ctx.seq;
+      const grant = `fake-grant-${seq}`;
+      const role = params?.role ?? 'device';
+      const expiresAt = ctx.now() + GRANT_TTL_MS;
+      // `?lan=off` is a fresh install: the core listens on itself until the setting is on.
+      const lanOff = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lan') === 'off' && !ctx.settings.listenOnLan;
+      const origin = ctx.settings.publicUrl ?? (lanOff ? 'http://127.0.0.1:8777' : FAKE_LAN);
       return {
-        url: `http://192.168.1.20:8777/?grant=${grant}`,
+        url: `${origin}/?grant=${grant}`,
         grant,
-        role: params?.role ?? 'device',
-        expiresAt: ctx.now() + 10 * 60 * 1000
+        role,
+        expiresAt
       };
     },
-    'sessions.list': async (params) => {
-      return structuredClone(ctx.sessions);
+    'tailscale.status': async () => ({ ...tailscale, publicUrlMatches: ctx.settings.publicUrl === tailscale.url }),
+    'tailscale.enable': async (params) => {
+      if (tailscale.state === 'conflict' && params?.replace !== true) return tailscale;
+      if (tailscale.state === 'off' || tailscale.state === 'conflict') tailscale = { ...tailscale, state: 'on', servedTarget: tailscale.target };
+      if (tailscale.state === 'on') setPublicUrl(tailscale.url);
+      return { ...tailscale, publicUrlMatches: tailscale.state === 'on' };
     },
-    'push.status': async (params) => {
+    'tailscale.disable': async () => {
+      if (tailscale.state === 'on') {
+        tailscale = { ...tailscale, state: 'off', servedTarget: null };
+        if (ctx.settings.publicUrl === tailscale.url) setPublicUrl(null);
+      }
+      return { ...tailscale, publicUrlMatches: false };
+    },
+    'firewall.status': async () => {
+      // The real core hears every reading: a network marked private in Windows settings opens its LAN listener.
+      refreshOwnCard(ctx);
+      return structuredClone(ctx.firewall);
+    },
+    'firewall.allow': async () => {
+      if (ctx.firewallRefuses) return { ...structuredClone(ctx.firewall), detail: 'cancelled' as const };
+      if (ctx.firewall.state === 'blocked' || ctx.firewall.state === 'unset') {
+        ctx.firewall = { ...ctx.firewall, state: 'ready', allowed: ['private'], blocked: [] };
+        // A grouped core opens its LAN listener once the private rule is in, as the real one does.
+        refreshOwnCard(ctx);
+      }
+      return structuredClone(ctx.firewall);
+    },
+    'sessions.list': async () => {
+      if (ctx.bus.principal === 'owner') return structuredClone(ctx.sessions);
+      // A paired device sees its own row only, marked current, as on the real core. The fake has no
+      // caller session, so the paired phone of the fixture stands for it.
+      const own = ctx.sessions.find(session => session.role !== 'owner');
+      return structuredClone(own === undefined ? [] : [{ ...own, current: true }]);
+    },
+    'push.status': async () => {
       return { publicKey: '', subscribed: false };
     },
-    'push.subscribe': async (params) => {
+    'push.subscribe': async () => {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Web Push needs a paired connection to a real core' });
     },
-    'push.unsubscribe': async (params) => {
+    'push.unsubscribe': async () => {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Web Push needs a paired connection to a real core' });
     },
-    'push.test': async (params) => {
+    'push.test': async () => {
+      throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Web Push needs a paired connection to a real core' });
+    },
+    'push.kinds': async () => {
       throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Web Push needs a paired connection to a real core' });
     },
     'sessions.revoke': async (params) => {

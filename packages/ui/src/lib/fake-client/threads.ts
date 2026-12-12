@@ -1,25 +1,63 @@
-/** Threads and their messages: create, read, select, archive, and the turn entry points. */
-import { attachmentError, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, RpcErrorCode, type AgentProfile, type AgentWork, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread, type Turn } from '@boite/contracts';
+import { chatPreviewSizeProblem, ownerThreadRequestKey, ownerThreadSelection, partChannel, permissionAutoDecision, projectToolDiffs, resolveModelSelection, unreadInterruptionAt, isThreadTerminal, protectedThreadIdsError, threadActive, type RpcResult, type StreamChannel, type ThreadId } from '@boite/contracts';
+import { noteUserMessage } from './checklist';
+import { fakeContextModeOn } from './context-mode';
+import { startAutoGoal, startsAutoGoal } from './activity';
+import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
+import { trustContactMail } from './contact-hold';
+import { dismissMergedPr } from './merged-pr-archive';
+import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
+import { assertIdleFamily } from './completion';
+import { DEFAULT_THREAD_DONE_RETENTION_DAYS, DEFAULT_THREAD_DELETION_RETENTION_DAYS, attachmentError, imageAttachmentBlocker, previewReferencesError, MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, RpcErrorCode, type AgentProfile, type AgentWhere, type Attachment, type Message, type MessageId, type MoveEnd, type PreviewReference, type RpcParams, type Thread } from '@boite/contracts';
+import { steerUser } from './user-steering';
+import { recoverTurn, resumeTurn } from './recovery';
+import { cancelLimitRetry, retargetLimitRetry } from './retry';
 import { RpcFailure } from '../client';
-import { checkCwd, checkEffort, checkModel, checkRunnable, defaultModel } from './checks';
-import { RETITLE_DELAY_MS } from './providers';
-import { DATA_DIR, fakeWorktree, fakeDraftFolder, refusal, toSummary } from './shared';
-import { closeTerminal } from './terminals';
-import { announceProject, archiveProject } from './project-archive';
-import { modelsOf, checkSpeed } from './provider-catalog';
+import { decodeBase64 } from '../attachment-save';
+import { checkEffort, checkModel, checkRunnable, defaultModel } from './checks';
+import { moveToAccount, usableAccount } from './account-fallback';
+import { rememberAccountSession, savedAccountSession } from './account-sessions';
+import { writeTitle } from './titles';
+import { DATA_DIR, fakeWorktree, refusal, toSummary } from './shared';
+import { closeThreadTerminals } from './terminals';
+import { announceProject } from './project-archive';
+import { modelsOf, checkSpeed, discoverSelection, threadModel } from './provider-catalog';
 import { delegationConfig, stopDelegation } from './delegation';
+import { fakeCore } from './coordination';
 import type { FakeContext, FakeMethods } from './context';
 import { registerFakeWorktree, requireFakeCwd } from './worktrees';
-import { dropWaitingMove, fakeMoveNote } from './thread-move';
+import { thinkingOf, toolOf } from './message-parts';
+import { boundedMessageWindow, pageBytes, pageBytesProblem, projectMessage, resumeAnchor, snapshotOptionsProblem, type TransportOptions } from '@boite/contracts';
+import { dropWaitingMove, fakeMoveNote, resolveProject } from './thread-move';
+import { threadListMethods } from './thread-list';
+import { cancelFamilySideQuestions, cancelSide, sideQuestionMethods } from './side-questions';
 
-export function createAgentSession(ctx: FakeContext, agent: AgentProfile, sessionId: string, work: AgentWork): string {
-  const mission = work.scope.kind === 'mission' ? ctx.agents.snapshot().missions.find(m => m.id === work.scope.id) : null;
-  const project = ctx.projects.find(p => p.id === mission?.projectId);
-  const placed = project ? fakeWorktree(project.path, `${agent.name} ${mission?.title ?? ''}`, undefined, ctx.settings.worktreeStorage, project.id) : null;
-  if (project && placed) registerFakeWorktree(ctx, project.id, placed);
+/**
+ * `ServerConnection.setStreamChannels`: the thread's channels on this socket,
+ * and what its streaming messages hold on each channel turned back on.
+ */
+function removedProject(ctx: FakeContext, projectId: string | null): boolean {
+  return projectId !== null && [...ctx.removedProjects.values()].some(entry => entry.project.id === projectId);
+}
+
+function setStreamChannels(ctx: FakeContext, threadId: ThreadId, channels: StreamChannel[] | undefined): void {
+  const enabled = ctx.bus.streams.set(threadId, channels);
+  if (enabled.length === 0) return;
+  for (const message of ctx.threads.get(threadId)?.messages ?? []) {
+    if (message.state !== 'streaming') continue;
+    message.parts.forEach((part, partIndex) => {
+      const channel = partChannel(part);
+      if (channel === null) return;
+      if (!enabled.includes(channel) && !(enabled.includes('liveOutput') && part.type === 'tool' && part.status === 'running')) return;
+      ctx.emitToThread(threadId, 'message.part', { threadId, messageId: message.id, partIndex, part: structuredClone(part) });
+    });
+  }
+}
+
+/** A persistent agent's own thread: projectless, in its workspace folder, titled with its name. */
+export function createAgentSession(ctx: FakeContext, agent: AgentProfile, sessionId: string): string {
   const now = Date.now();
-  const thread: Thread = { id: `t-${++ctx.seq}`, projectId: project?.id ?? null, agentSessionId: sessionId, ...agent.selection,
-    title: agent.name, titleSource: 'user', speed: null, cwd: placed?.path ?? `${DATA_DIR}/agent-workspaces/${agent.id}/${work.scope.id}`, branch: placed?.branch ?? null,
+  const thread: Thread = { id: `t-${++ctx.seq}`, projectId: null, agentSessionId: sessionId, ...agent.selection,
+    title: agent.name, titleSource: 'user', speed: null, cwd: `${DATA_DIR}/agent-workspaces/${agent.id}/agent-${agent.id}`, branch: null,
     status: 'idle', unread: false, archived: false, pinned: false, sessionId: null, sessionGeneration: 0, selectionVersion: 0, load: null, context: null,
     createdAt: now, updatedAt: now, messages: [], messagesBefore: null, turns: [], commands: [] };
   ctx.threads.set(thread.id, thread);
@@ -28,29 +66,129 @@ export function createAgentSession(ctx: FakeContext, agent: AgentProfile, sessio
 }
 
 /**
- * The `limit` messages that sit just before `end`, oldest first, with the
- * cursor for what is still behind them. The core reads the same window off
- * rowids; here it is a slice of the array the fake keeps.
+ * Up to `limit` complete messages before `end`, within the serialized byte
+ * budget except for one transportable message, with the cursor above them.
+ * The core iterates rowids; here it is a slice of the array the fake keeps.
  */
 function pageOf(
   messages: Message[],
   end: number,
-  limit: number
+  limit: number,
+  project?: Projection,
+  maxBytes = MESSAGE_PAGE_MAX_BYTES
 ): { messages: Message[]; before: MessageId | null } {
-  const start = Math.max(0, end - limit);
+  let start = end, bytes = 2;
+  while (start > 0 && end - start < limit && (start === end || bytes < maxBytes)) {
+    const message = messages[start - 1]!;
+    const size = sentBytes(message, project);
+    const next = bytes + size + (start < end ? 1 : 0);
+    if (size >= RPC_MAX_FRAME_BYTES) {
+      throw new RpcFailure({ code: RpcErrorCode.Refused,
+        message: `message ${message.id} is ${size} serialized UTF-8 bytes; expected a complete message below ${RPC_MAX_FRAME_BYTES} bytes`,
+        data: { threadId: message.threadId, messageId: message.id, field: 'messages', bytes: size, max: RPC_MAX_FRAME_BYTES, expected: `a complete message below ${RPC_MAX_FRAME_BYTES} serialized UTF-8 bytes` } });
+    }
+    if (start < end && next > maxBytes) break;
+    bytes = next;
+    start -= 1;
+  }
   const page = messages.slice(start, end);
   return { messages: page, before: start > 0 ? (page[0]?.id ?? null) : null };
 }
 
 /**
+ * The core's forward page: at most `limit` within the byte budget, except for
+ * one complete legal message. The cursor names its retained edge while more follow.
+ */
+function forwardOf(messages: Message[], from: number, limit: number, project: Projection, maxBytes = MESSAGE_PAGE_MAX_BYTES): { messages: Message[]; after: string | null } {
+  // Reuse the backward page's byte and single-message rules, iterating from
+  // the first newer message instead of from the last older one.
+  const candidates = messages.slice(from, from + limit).reverse();
+  const page = pageOf(candidates, candidates.length, limit, project, maxBytes).messages.reverse();
+  return { messages: page, after: from + page.length < messages.length ? (page.at(-1)?.id ?? null) : null };
+}
+
+/**
+ * A page retaining the anchor even when the byte budget cuts a short thread.
+ */
+function aroundOf(messages: Message[], around: string | undefined, limit: number, project: Projection, maxBytes: number): { messages: Message[]; before: string | null; after: string | null } | null {
+  const at = around === undefined ? -1 : messages.findIndex(message => message.id === around);
+  if (at < 0) return null;
+  const following = messages.length - at;
+  const newerCount = following <= limit ? following : Math.ceil(limit / 2);
+  const olderCount = limit - newerCount;
+  const older = olderCount > 0 ? pageOf(messages, at, olderCount, project, maxBytes)
+    : { messages: [], before: at > 0 ? around! : null };
+  const newer = forwardOf(messages, at, newerCount, project, maxBytes);
+  const candidates = [...older.messages, ...newer.messages];
+  const { start, end } = boundedMessageWindow(candidates.map(project), older.messages.length, maxBytes, limit);
+  return {
+    messages: candidates.slice(start, end),
+    before: start > 0 ? candidates[start]!.id : older.before,
+    after: end < candidates.length ? candidates[end - 1]!.id : newer.after,
+  };
+}
+
+type Projection = (message: Message) => Message;
+
+/** The core's rule: page budgets measure a message as the client receives it. */
+function projection(options: TransportOptions): Projection {
+  const cache = new WeakMap<Message, Message>();
+  return message => {
+    const held = cache.get(message);
+    if (held !== undefined) return held;
+    const sent = projectMessage(message, options);
+    cache.set(message, sent);
+    return sent;
+  };
+}
+
+/** As the core counts it: a read with no projection is internal and never measured. */
+function sentBytes(message: Message, project: Projection | undefined): number {
+  return project ? new TextEncoder().encode(JSON.stringify(project(message))).byteLength : 0;
+}
+
+function tailOf(messages: Message[], from: number, limit = MESSAGE_PAGE, project: Projection = message => message): Message[] | null {
+  if (messages.length - from > limit) return null;
+  let bytes = 2;
+  for (let at = from; at < messages.length; at += 1) {
+    bytes += sentBytes(messages[at]!, project) + (at > from ? 1 : 0);
+    if (bytes > MESSAGE_PAGE_MAX_BYTES) return null;
+  }
+  return messages.slice(from);
+}
+
+/** Opaque fixture proofs. The real core uses native SHA-256 over the same complete message data. */
+function snapshotHash(messages: Message[], options: RpcParams<'threads.get'>): string {
+  const json = `${!!options.compactTools}:${!!options.compactFiles}:${!!options.compactImages}:${!!options.compactToolParts}:${options.compactThinking ? 'ct:' : ''}${options.omitThinking ? 'nt:' : ''}${options.omitTools ? `${options.omitTools}:` : ''}` + JSON.stringify(messages);
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  for (let i = 0; i < json.length; i++) {
+    a = Math.imul(a ^ json.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ json.charCodeAt(i), 0x85ebca6b);
+  }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+
+/** The fake has no wire; check the same reply envelope before copying a page. */
+function pagingReply<T>(result: T): T {
+  const bytes = new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 0, result })).byteLength;
+  if (bytes > RPC_MAX_FRAME_BYTES) throw new RpcFailure({ code: RpcErrorCode.Refused,
+    message: `RPC response exceeds ${RPC_MAX_FRAME_BYTES} serialized UTF-8 bytes; request a smaller result`,
+    data: { field: 'response', bytes, max: RPC_MAX_FRAME_BYTES, expected: `a complete RPC response at most ${RPC_MAX_FRAME_BYTES} serialized UTF-8 bytes` } });
+  return structuredClone(result);
+}
+
+/**
  * What the core's archive does beyond the flag, from `threads.archive` and
  * `projects.remove` alike: the turn stops, nobody answers a card on the
- * thread, its background work goes, and its shell closes the way the core
- * closes `terminal:<id>`.
+ * thread, its background work goes, and its shells close the way the core
+ * closes them.
  */
 export async function putAway(ctx: FakeContext, thread: Thread): Promise<void> {
-  // A waiting move goes with the thread, before its turn ends and would apply it.
+  cancelLimitRetry(thread, 'the thread was archived');
+  cancelSide(ctx, thread.id);
+  // A waiting move or Done goes with the thread, before its turn ends and would apply it.
   dropWaitingMove(ctx, thread);
+  ctx.waitingDone.delete(thread.id);
   await ctx.stopTurn(thread.id);
   for (const [questionId, pending] of [...ctx.pendingQuestions]) {
     if (pending.request.threadId !== thread.id) continue;
@@ -58,8 +196,54 @@ export async function putAway(ctx: FakeContext, thread: Thread): Promise<void> {
     pending.resolve(null);
   }
   ctx.heldAnswers.delete(thread.id);
-  if ((thread.background?.length ?? 0) > 0) ctx.setBackground(thread, []);
-  closeTerminal(ctx, `terminal:${thread.id}`);
+  if ((thread.background?.length ?? 0) > 0) ctx.setBackground(thread, [], 'session-ended');
+  closeThreadTerminals(ctx, thread.id);
+}
+
+/**
+ * As the core's remote `retire`: a conversation archived or deleted stops and archives its subagents and
+ * workflow steps on other machines, while the page reaches them. A restore here leaves them archived there.
+ */
+async function retireThere(ctx: FakeContext, rootId: string): Promise<void> {
+  const children = [
+    ...(ctx.delegationAgents.get(rootId) ?? []).flatMap(row => (row.machine ? [{ coreId: row.machine.coreId, threadId: row.threadId }] : [])),
+    ...ctx.workflows.childrenThere(rootId),
+  ];
+  for (const { coreId, threadId } of children) {
+    const there = fakeCore(coreId);
+    const child = there?.threads.get(threadId);
+    if (!there || !child || child.archived) continue;
+    await putAway(there, child);
+    Object.assign(child, { archived: true, archivedAt: Date.now(), doneAt: null });
+    there.touch(child);
+  }
+}
+
+/** Like the resident core, expire stopped families from their deletion date. */
+export function purgeDeletedThreads(ctx: FakeContext): void {
+  // A storage mode, once picked, decides what becomes of a deleted conversation; Custom with no delay set keeps this one.
+  const storage = ctx.settings.transcriptStorage;
+  if (storage !== undefined && (storage.mode !== 'custom' || storage.custom !== undefined)) return;
+  const days = ctx.settings.threadDeletionRetentionDays ?? DEFAULT_THREAD_DELETION_RETENTION_DAYS;
+  if (days === 0) return;
+  const before = Date.now() - days * 86_400_000;
+  let changed = false;
+  for (const [id, family] of ctx.deletedThreads) {
+    if (family.deletedAt > before) continue;
+    ctx.deletedThreads.delete(id);
+    for (const thread of family.threads) {
+      ctx.composer.forgetThread(thread.id);
+      ctx.mergedPrFixtures.delete(thread.id);
+      ctx.mergedPrArchive.delete(thread.id);
+      ctx.processes = ctx.processes.filter(p => p.threadId !== thread.id && !isThreadTerminal(thread.id, p.threadId));
+      ctx.coordination.delete(thread.id);
+      ctx.delegationConfigs.delete(thread.id);
+      ctx.delegationAgents.delete(thread.id);
+      ctx.delegationLetters.delete(thread.id);
+    }
+    changed = true;
+  }
+  if (changed) ctx.emit('thread.deletionsUpdated', {});
 }
 
 /**
@@ -72,123 +256,219 @@ function checkSelection(ctx: FakeContext, thread: Thread, params: RpcParams<'thr
   const provider = account && ctx.providers.find((entry) => entry.id === account.providerId);
   if (!account || !provider) return;
   const models = modelsOf(ctx, provider.id, account.id);
+  const catalogRead = ctx.modelCatalogs.has(provider.id + '::' + account.id);
   const switched = account.id !== thread.accountId;
   let model = thread.model;
   let effort = thread.effort;
   if (switched) {
-    model = checkModel(provider, account.id, models, params.model === undefined ? defaultModel(provider) : params.model);
+    model = checkModel(provider, account.id, models, params.model === undefined ? defaultModel(provider) : params.model, catalogRead);
     effort = null;
   }
   if (params.model !== undefined && (params.model !== thread.model || switched)) {
-    model = checkModel(provider, account.id, models, params.model);
+    model = checkModel(provider, account.id, models, params.model, catalogRead);
     effort = null;
   }
   if (params.effort !== undefined) effort = params.effort;
-  checkEffort(provider, models, model, effort);
+  if (switched || model !== thread.model || effort !== thread.effort) checkEffort(provider, models, model, effort);
+}
+
+export async function deleteExpiredDoneThreads(ctx: FakeContext, remove: (id: string) => Promise<unknown>): Promise<void> {
+  for (const thread of [...ctx.threads.values()]) {
+    const days = ctx.settings.threadDoneRetentionDays ?? DEFAULT_THREAD_DONE_RETENTION_DAYS;
+    if (days === 0) return;
+    if (!thread.archived || thread.doneAt == null || thread.parentThreadId || thread.agentSessionId
+      || thread.doneAt > Date.now() - days * 86_400_000 || ctx.threads.get(thread.id) !== thread) continue;
+    try { assertIdleFamily(ctx, thread.id); }
+    catch (error) {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.Refused) continue;
+      throw error;
+    }
+    await remove(thread.id);
+  }
 }
 
 export function threadMethods(ctx: FakeContext) {
-  const removing = new Set<string>();
-  return {
-    'threads.pullRequest': async (params) => {
-      const thread = ctx.threads.get(params.threadId);
-      return thread?.pullRequest ?? null;
-    },
-    'threads.list': async (params) => {
-      return [...ctx.threads.values()]
-        .filter((t) => (params.projectId ? t.projectId === params.projectId : true))
-        .filter((t) => (params.includeArchived ? true : !t.archived))
-        .map((t) => structuredClone(toSummary(t)));
-    },
+  const creations = new Map<string, { key: string; created: Promise<string> }>();
+  const promptCreations = new Map<string, { key: string; created: Promise<string> }>();
+  const removing = ctx.removingThreads;
+  const methods = {
+    ...sideQuestionMethods(ctx, (source, messages) => writeFakeFork(ctx, source, messages)),
+    ...threadListMethods(ctx),
     'threads.create': async (params) => {
-      const project = ctx.projects.find((p) => p.id === params.projectId);
-      if (!project) throw ctx.notFound('project', params.projectId);
-      const provider = ctx.providers.find(entry => entry.id === params.providerId);
-      if (!provider) throw ctx.notFound('provider', params.providerId);
-      const account = ctx.accounts.find((entry) => entry.id === params.accountId);
-      if (!account) throw ctx.notFound('account', params.accountId);
-      if (account.providerId !== provider.id) {
-        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the account belongs to another provider', data: { accountId: account.id, accountProviderId: account.providerId, providerId: provider.id } });
+      // The core's creation receipts: asked again under its request id, a creation answers with the conversation it made.
+      const id = params.clientRequestId;
+      if (id !== undefined && (typeof id !== 'string' || id.length === 0 || id.length > 128)) {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'clientRequestId must be a string of 1 to 128 characters', data: { field: 'clientRequestId', expected: '1 to 128 characters' } });
       }
-      const models = modelsOf(ctx, provider.id, account.id);
-      const model = checkModel(provider, account.id, models, params.model ?? defaultModel(provider));
-      const effort = checkEffort(provider, models, model, params.effort ?? null);
-      checkSpeed(ctx, params.providerId, params.accountId, model, params.speed ?? null);
-      if (params.cwd !== undefined && params.cwd.length > 0 && params.worktree === undefined) checkCwd(project.path, params.cwd);
-      const at = ctx.now();
-      const title = params.title !== undefined && params.title.length > 0 ? params.title : 'New thread';
-      // The core's own placement: a branch named after the title, the
-      // worktree in the configured storage. No git here, only the two strings.
-      if (params.worktree !== undefined && project.kind === 'drafts') throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a draft has no worktree: the drafts folder is not a git repository', data: { projectId: project.id } });
-      const placed = params.worktree === undefined ? null : fakeWorktree(project.path, title, params.worktree.branch, ctx.settings.worktreeStorage, project.id);
-      if (placed) registerFakeWorktree(ctx, project.id, placed);
-      // The core makes a dated folder per draft; the fake only names it.
-      const draftFolder = project.kind === 'drafts' && !params.cwd
-        ? fakeDraftFolder(project.path, title, new Date(at), new Set([...ctx.threads.values()].map((thread) => thread.cwd)))
-        : null;
-      const thread: Thread = {
-        id: `t-${++ctx.seq}`,
-        projectId: params.projectId,
-        title,
-        titleSource: 'prompt',
-        providerId: params.providerId,
-        accountId: params.accountId,
-        model,
-        effort,
-        speed: params.speed ?? null,
-        cwd: placed?.path ?? draftFolder ?? (params.cwd || project.path),
-        branch: placed?.branch ?? null,
-        permissionMode: params.permissionMode ?? 'default',
-        status: 'idle',
-        unread: false,
-        archived: false,
-        pinned: false,
-        sessionId: null,
-        load: null,
-        context: null,
-        createdAt: at,
-        updatedAt: at,
-        messages: [],
-        commands: [],
-        messagesBefore: null,
-        turns: []
+      const key = JSON.stringify([params.projectId, params.providerId, params.accountId, params.title ?? null, params.cwd ?? null,
+        params.model ?? null, params.effort ?? null, params.speed ?? null, params.permissionMode ?? 'default', params.worktree ?? null,
+        params.incognito === true, params.context ?? null]);
+      const previous = id === undefined ? undefined : creations.get(id);
+      if (previous) {
+        if (previous.key !== key) throw refusal('clientRequestId was already used for another conversation', { field: 'clientRequestId', expected: 'a new id for a different conversation' });
+        const threadId = await previous.created;
+        const made = ctx.threads.get(threadId);
+        if (!made) throw refusal('the conversation this request started was deleted since', { field: 'clientRequestId', threadId, reason: 'deleted' });
+        if (params.subscribe) ctx.bus.subscribed.add(made.id);
+        return structuredClone(toSummary(made));
+      }
+      const creating = createFakeThread(ctx, params).then(thread => publishFakeThread(ctx, thread, params.subscribe));
+      if (id !== undefined) {
+        const receipt = { key, created: creating.then(thread => thread.id) };
+        creations.set(id, receipt);
+        receipt.created.catch(() => { if (creations.get(id) === receipt) creations.delete(id); });
+      }
+      return creating;
+    },
+    'threads.createFromPrompt': async (params: RpcParams<'threads.createFromPrompt'>): Promise<RpcResult<'threads.createFromPrompt'>> => {
+      const { clientRequestId, prompt } = params;
+      if (typeof clientRequestId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(clientRequestId)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'clientRequestId must contain 8 to 128 URL-safe characters' });
+      if (typeof prompt !== 'string' || !prompt.trim()) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'threads.createFromPrompt.prompt: expected non-empty text' });
+      const key = ownerThreadRequestKey(params);
+      const previous = promptCreations.get(clientRequestId);
+      if (previous && previous.key !== key) throw refusal('clientRequestId was already used for different content');
+      const create = async () => {
+        const project = resolveProject(ctx, params.sourceThreadId, params.project, 'threads.createFromPrompt');
+        let selection;
+        try { selection = ownerThreadSelection(params, project.id, [...ctx.threads.values()], ctx.providers, ctx.accounts); }
+        catch (error) { throw refusal(error instanceof Error ? error.message : String(error)); }
+        return publishFakeThread(ctx, await createFakeThread(ctx, selection), false).id;
       };
-      ctx.threads.set(thread.id, thread);
-      ctx.emit('thread.created', structuredClone(toSummary(thread)));
-      // As the core: a thread started in a project put away brings the project back.
-      if (project.archived === true) archiveProject(ctx, project.id, false);
-      return structuredClone(toSummary(thread));
+      const receipt = previous ?? { key, created: create() };
+      if (!previous) {
+        promptCreations.set(clientRequestId, receipt);
+        while (promptCreations.size > 512) promptCreations.delete(promptCreations.keys().next().value!);
+        receipt.created.catch(() => { if (promptCreations.get(clientRequestId) === receipt) promptCreations.delete(clientRequestId); });
+      }
+      const threadId = await receipt.created;
+      const made = ctx.threads.get(threadId);
+      if (!made) throw refusal('the conversation this request started was deleted since', { threadId });
+      const thread = structuredClone(toSummary(made));
+      const turn = ctx.turnRequests.get(`${threadId}:${clientRequestId}`)?.turn
+        ?? await methods['turns.start']({ threadId, prompt, clientRequestId });
+      return { thread, turn, project: ctx.projects.find(project => project.id === thread.projectId)!.name };
     },
     'threads.get': async (params) => {
       const thread = ctx.thread(params.threadId);
+      const problem = snapshotOptionsProblem(params) ?? pageBytesProblem(params.maxBytes);
+      if (problem) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `threads.get.${problem.field}: expected ${problem.expected}`, data: problem });
+      const maxBytes = pageBytes(params.maxBytes);
+      const asked = params.limit ?? MESSAGE_PAGE;
+      if (!Number.isFinite(asked)) throw refusal('threads.get limit must be a finite number');
+      const limit = Math.min(Math.max(1, Math.trunc(asked)), MESSAGE_PAGE_MAX);
       // The core's rule: from the named message on, unless it is unknown or
-      // the tail is longer than a page, and then the whole page as before.
+      // the tail exceeds a page's count or bytes, and then a full page.
       const from = params.after === undefined ? -1 : thread.messages.findIndex((message) => message.id === params.after);
-      if (from !== -1 && thread.messages.length - from <= MESSAGE_PAGE) {
-        const messages = thread.messages.slice(from);
-        // As the core's `listTurnsFor`: the turns of the messages sent, and whatever is still queued or running.
-        const sent = new Set(messages.map((message) => message.turnId));
-        const turns = thread.turns.filter((turn) => turn.status === 'queued' || turn.status === 'running' || sent.has(turn.id));
-        return structuredClone({ ...thread, messages, turns, messagesBefore: null, messagesFrom: params.after });
+      const project = projection({ compactTools: params.compactTools, compactFiles: params.compactFiles, compactImages: params.compactImages, compactToolParts: params.compactToolParts, compactThinking: params.compactThinking, omitThinking: params.omitThinking, omitTools: params.omitTools });
+      const known = params.sync && params.sync !== true ? params.sync : undefined;
+      const prefix = known?.prefix;
+      const preceding = from < 0 || !prefix ? undefined : thread.messages.slice(Math.max(0, from - prefix.count), from);
+      const verified = !prefix || (preceding && known?.from === params.after && preceding.length === prefix.count
+        && prefix.first === (preceding[0]?.id ?? params.after) && prefix.hash === snapshotHash(preceding, params));
+      const tail = from === -1 || !verified ? null : tailOf(thread.messages, from, limit, project);
+      const page = tail !== null ? { messages: tail, before: null, after: null }
+        : aroundOf(thread.messages, params.around, limit, project, maxBytes) ?? { ...pageOf(thread.messages, thread.messages.length, limit, project, maxBytes), after: null };
+      const sent = new Set(page.messages.map(message => message.turnId));
+      const turns = thread.turns.filter(turn => turn.status === 'queued' || turn.status === 'running' || sent.has(turn.id));
+      const anchor = params.sync ? resumeAnchor({ messages: page.messages, turns }) : null;
+      const anchorIndex = page.messages.findIndex(message => message.id === anchor);
+      const heldPrefix = tail === null ? page.messages.slice(0, anchorIndex) : preceding && [...preceding, ...page.messages.slice(0, anchorIndex)];
+      const proof = anchor === null ? undefined : {
+        from: anchor, hash: snapshotHash(page.messages.slice(anchorIndex), params),
+        ...(heldPrefix && heldPrefix.length <= MESSAGE_PAGE_MAX ? {
+          prefix: { first: heldPrefix[0]?.id ?? anchor, count: heldPrefix.length, hash: snapshotHash(heldPrefix, params) },
+        } : {}),
+      };
+      const unchanged = tail !== null && params.after !== undefined && known?.from === params.after && known.hash === (proof?.from === params.after ? proof.hash : snapshotHash(tail, params));
+      // As the core: where the page's first message sits, or the resume tail's `after`.
+      const first = tail !== null ? params.after : page.messages[0]?.id;
+      const summary = toSummary(thread);
+      const snapshot = { ...thread, backgroundWait: summary.backgroundWait, interruptionReadAt: summary.interruptionReadAt, turns, messages: unchanged ? [] : page.messages.map(project), messagesBefore: page.before,
+        ...(page.after === null ? {} : { messagesAfter: page.after }), messageOffset: Math.max(0, thread.messages.findIndex(message => message.id === first)),
+        ...(tail !== null ? { messagesFrom: params.after } : {}), ...(proof ? { messagesSync: proof } : {}), ...(unchanged ? { messagesUnchanged: true as const } : {}) };
+      if (!params.open) return pagingReply(snapshot);
+      ctx.bus.subscribed.add(thread.id);
+      ctx.bus.transport = { compactTools: params.compactTools, compactToolParts: params.compactToolParts, compactFiles: params.compactFiles, compactImages: params.compactImages };
+      setStreamChannels(ctx, thread.id, params.channels);
+      if (params.open.previous && params.open.previous !== thread.id) {
+        ctx.bus.subscribed.delete(params.open.previous);
+        ctx.bus.streams.forget(params.open.previous);
       }
-      const page = pageOf(thread.messages, thread.messages.length, MESSAGE_PAGE);
-      return structuredClone({ ...thread, messages: page.messages, messagesBefore: page.before });
+      const interruptionAt = unreadInterruptionAt(summary);
+      if (params.open.markRead && (thread.unread || interruptionAt !== undefined)) {
+        thread.unread = snapshot.unread = false;
+        if (interruptionAt !== undefined) thread.interruptionReadAt = snapshot.interruptionReadAt = interruptionAt;
+        ctx.touch(thread);
+        readAgentDone(ctx, thread);
+      }
+      const opened = params.open.requests === false ? {} : {
+        permissions: [...ctx.pendingPermissions.values()].map(item => item.request).filter(item => item.threadId === thread.id).sort((a, b) => a.createdAt - b.createdAt),
+        questions: [...ctx.pendingQuestions.values()].map(item => item.request).filter(item => item.threadId === thread.id).sort((a, b) => a.createdAt - b.createdAt)
+      };
+      return pagingReply({ ...snapshot, opened });
     },
     'messages.list': async (params) => {
       const thread = ctx.thread(params.threadId);
-      const at = thread.messages.findIndex((message) => message.id === params.before);
+      const cursor = params.before ?? params.after;
+      if ([params.before, params.after, params.from].filter(value => value !== undefined).length !== 1) throw refusal('messages.list takes exactly one of before, for older messages, after, for newer ones, or from, a position');
+      const bad = pageBytesProblem(params.maxBytes);
+      if (bad) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `messages.list.${bad.field}: expected ${bad.expected}`, data: bad });
+      const offsetOf = (page: { messages: Message[] }) => Math.max(0, thread.messages.findIndex(message => message.id === page.messages[0]?.id));
+      if (params.from !== undefined) {
+        const from = params.from;
+        if (!Number.isSafeInteger(from) || from < 0) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'messages.list.from: expected a whole number from 0 up, the position of a message in the thread', data: { field: 'from', expected: 'a whole number from 0 up' } });
+        const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? MESSAGE_PAGE)), MESSAGE_PAGE_MAX);
+        const project = projection(params);
+        const page = forwardOf(thread.messages, from, limit, project, pageBytes(params.maxBytes));
+        const named = new Set(page.messages.map((message) => message.turnId));
+        return pagingReply({ messages: page.messages.map(project), before: from > 0 ? (page.messages[0]?.id ?? null) : null, after: page.messages.length ? page.after : null, offset: from, turns: thread.turns.filter((turn) => named.has(turn.id)) });
+      }
+      const at = thread.messages.findIndex((message) => message.id === cursor);
       if (at < 0) {
         throw new RpcFailure({
           code: RpcErrorCode.Refused,
-          message: `message ${params.before} is not a message of thread ${params.threadId}`,
-          data: { threadId: params.threadId, before: params.before }
+          message: `message ${cursor} is not a message of thread ${params.threadId}`,
+          data: { threadId: params.threadId, ...(params.before === undefined ? { after: cursor } : { before: cursor }) }
         });
       }
       const asked = params.limit ?? MESSAGE_PAGE;
       const limit = Math.min(Math.max(1, Math.trunc(asked)), MESSAGE_PAGE_MAX);
-      const page = pageOf(thread.messages, at, limit);
+      const project = projection(params);
+      const maxBytes = pageBytes(params.maxBytes);
+      const page = params.before === undefined ? { ...forwardOf(thread.messages, at + 1, limit, project, maxBytes), before: null } : pageOf(thread.messages, at, limit, project, maxBytes);
+      const offset = offsetOf(page);
+      page.messages = page.messages.map(project);
       const turns = new Set(page.messages.map((message) => message.turnId));
-      return structuredClone({ ...page, turns: thread.turns.filter((turn) => turns.has(turn.id)) });
+      return pagingReply({ ...page, offset, turns: thread.turns.filter((turn) => turns.has(turn.id)) });
+    },
+    'messages.toolOutput': async (params) => ({ output: toolOf(ctx.thread(params.threadId), params).output }),
+    'messages.toolPart': async (params) => {
+      const part = toolOf(ctx.thread(params.threadId), params);
+      return pagingReply({ part: params.diffsOnly === true ? projectToolDiffs(part) : part });
+    },
+    'messages.thinking': async (params) => thinkingOf(ctx.thread(params.threadId), params),
+    'messages.attachment': async (params): Promise<RpcResult<'messages.attachment'>> => {
+      const thread = ctx.thread(params.threadId);
+      if (!Number.isSafeInteger(params.partIndex) || params.partIndex < 0) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'messages.attachment.partIndex: expected a nonnegative integer', data: { field: 'partIndex', expected: 'a nonnegative integer' } });
+      const problem = chatPreviewSizeProblem(params.previewMax);
+      if (problem) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `messages.attachment.previewMax: expected one of ${problem.expected}`, data: problem });
+      const message = thread.messages.find(message => message.id === params.messageId);
+      if (!message) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `message ${params.messageId} is not a message of thread ${params.threadId}`, data: { threadId: params.threadId, messageId: params.messageId } });
+      const part = message.parts[params.partIndex];
+      if (part?.type !== 'file' && part?.type !== 'image') throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `part ${params.partIndex} is not an attachment of message ${params.messageId}`, data: { messageId: params.messageId, partIndex: params.partIndex } });
+      if (params.previewMax === undefined) {
+        if (params.ticket !== true || typeof URL.createObjectURL !== 'function') return { data: part.data };
+        return ctx.attachmentUrls.read(JSON.stringify([thread.id, message.id, params.partIndex]), part);
+      }
+      const key = JSON.stringify([thread.id, message.id, params.partIndex, params.previewMax]);
+      const copy = await ctx.imagePreviews.read(key, params.previewMax, () => new Blob([decodeBase64(part.data)], { type: part.mimeType }));
+      return copy ?? { data: '', mimeType: 'image/webp', bytes: 0 };
+    },
+    'threads.previewAccountSwitch': async ({ threadId, accountId }) => {
+      const thread = ctx.thread(threadId);
+      const account = ctx.accounts.find(item => item.id === accountId);
+      if (!account) throw ctx.notFound('account', accountId);
+      return { session: thread.accountId === accountId ? 'unchanged' : savedAccountSession(thread, account) ? 'resume' : 'fresh' };
     },
     'threads.update': async (params) => {
       const thread = ctx.thread(params.threadId);
@@ -198,22 +478,41 @@ export function threadMethods(ctx: FakeContext) {
       const nextAccountId = params.accountId ?? thread.accountId;
       const nextProviderId = ctx.accounts.find(a => a.id === nextAccountId)?.providerId ?? thread.providerId;
       const changedModel = (params.model !== undefined && params.model !== thread.model) || nextAccountId !== thread.accountId;
-      checkSpeed(ctx, nextProviderId, nextAccountId, params.model !== undefined ? params.model : thread.model, params.speed !== undefined ? params.speed : changedModel ? null : thread.speed ?? null);
+      const provider = ctx.providers.find(p => p.id === nextProviderId);
+      const model = params.model === undefined ? nextAccountId !== thread.accountId && provider ? defaultModel(provider) : thread.model : params.model;
+      const effort = params.effort === undefined ? changedModel ? null : thread.effort : params.effort;
+      const speed = params.speed === undefined ? changedModel ? null : thread.speed ?? null : params.speed;
+      const version = thread.selectionVersion ?? 0;
+      if (changedModel || effort !== thread.effort || speed !== (thread.speed ?? null)) {
+        await discoverSelection(ctx, nextProviderId, nextAccountId, model, effort, speed);
+      }
+      if (ctx.threads.get(thread.id) !== thread) throw ctx.notFound('thread', thread.id);
+      if (version !== (thread.selectionVersion ?? 0)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
+      if (changedModel || speed !== (thread.speed ?? null)) checkSpeed(ctx, nextProviderId, nextAccountId, model, speed);
+      // As the core: a mochi's thread takes only a route its settings allow. After the await, so a settings save that moves it is in first.
+      if (changedModel) ctx.agents.assertPick(thread.id, { providerId: nextProviderId, accountId: nextAccountId, model });
+      const selected = resolveModelSelection(modelsOf(ctx, nextProviderId, nextAccountId), model, effort);
+      if (changedModel && selected) params = { ...params, model: selected.model.id, effort: selected.effort };
       checkSelection(ctx, thread, params);
+      const { accountId: previousAccount, model: previousModel } = thread;
       const before = [thread.accountId, thread.model, thread.effort, thread.speed, thread.permissionMode].join('\0');
+      const executionBefore = [thread.providerId, thread.accountId, thread.model, thread.effort, thread.speed ?? null].join('\0');
       if (params.accountId !== undefined && params.accountId !== thread.accountId) {
         const account = ctx.accounts.find((entry) => entry.id === params.accountId);
         const provider = account && ctx.providers.find((entry) => entry.id === account.providerId);
         if (!account || !provider?.available || account.status === 'unauthenticated') {
           throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the selected account is unavailable' });
         }
-        thread.accountId = account.id;
-        thread.providerId = account.providerId;
+        const restored = savedAccountSession(thread, account), contextMode = fakeContextModeOn(ctx, thread, provider);
+        if (params.requireSavedSession === true && !restored) throw refusal('the saved session can no longer resume; review the account switch again', { field: 'accountId', expected: 'an account with a resumable session' });
+        rememberAccountSession(thread);
+        if (thread.background?.length) ctx.setBackground(thread, [], 'session-ended');
+        Object.assign(thread, { accountId: account.id, providerId: account.providerId, contextMode });
         thread.model = params.model === undefined ? defaultModel(provider) : params.model;
         thread.effort = null; thread.speed = null;
-        thread.sessionId = null;
+        thread.sessionId = restored?.sessionId ?? null;
         thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
-        thread.context = null;
+        thread.context = restored?.context && restored.model !== thread.model ? { ...restored.context, window: null } : restored?.context ?? null; // As the core.
         thread.commands = [];
         ctx.emit('thread.commands', { threadId: thread.id, commands: [] });
       }
@@ -221,50 +520,74 @@ export function threadMethods(ctx: FakeContext) {
       if (params.title !== undefined && params.title.length > 0) {
         thread.title = params.title;
         thread.titleSource = 'user';
+        thread.titleState = { version: (thread.titleState?.version ?? 0) + 1, needsRefinement: false };
       }
-      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; }
+      if (params.model !== undefined && params.model !== thread.model) { thread.model = params.model; thread.effort = null; thread.speed = null; if (thread.context) thread.context = { ...thread.context, window: null }; } // As the core: the window was the old model's.
       if (params.effort !== undefined) thread.effort = params.effort;
       if (params.speed !== undefined) thread.speed = params.speed;
-      if (params.permissionMode !== undefined) thread.permissionMode = params.permissionMode;
+      if (params.permissionMode !== undefined) {
+        thread.permissionMode = params.permissionMode;
+        for (const turn of thread.turns) {
+          if (turn.status === 'running' && turn.execution) turn.execution.permissionMode = params.permissionMode;
+        }
+        const decision = permissionAutoDecision(params.permissionMode);
+        if (decision) for (const [id, pending] of ctx.pendingPermissions) {
+          if (pending.request.threadId !== thread.id) continue;
+          ctx.pendingPermissions.delete(id);
+          pending.resolve(decision);
+        }
+      }
       if (before !== [thread.accountId, thread.model, thread.effort, thread.speed, thread.permissionMode].join('\0')) thread.selectionVersion = (thread.selectionVersion ?? 0) + 1;
+      // Native mode changes are synchronous here; align only a mode-only transition from this execution's own version.
+      if (params.permissionMode !== undefined && executionBefore === [thread.providerId, thread.accountId, thread.model, thread.effort, thread.speed ?? null].join('\0')) {
+        for (const turn of thread.turns) if (turn.status === 'running' && turn.execution?.selectionVersion === version) {
+          turn.execution.selectionVersion = thread.selectionVersion ?? 0;
+        }
+      }
+      if (thread.accountId !== previousAccount || thread.model !== previousModel) retargetLimitRetry(ctx, thread);
       return ctx.touch(thread);
     },
-    'threads.retitle': async (params) => {
-      const thread = ctx.thread(params.threadId);
-      const first = thread.messages.find((message) => message.role === 'user');
-      if (first === undefined) {
-        throw new RpcFailure({
-          code: RpcErrorCode.Refused,
-          message: 'this thread has no prompt to write a title from',
-          data: { threadId: params.threadId }
-        });
-      }
-      if (ctx.retitling.has(thread.id)) {
-        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a title is already being written for this thread', data: { threadId: thread.id } });
-      }
-      // The echo agent's rule, at the echo agent's pace: its prefix and the first five words.
-      ctx.retitling.add(thread.id);
-      try {
-        await new Promise<void>((resolve) => setTimeout(resolve, RETITLE_DELAY_MS));
-      } finally {
-        ctx.retitling.delete(thread.id);
-      }
-      ctx.thread(thread.id);
-      const words = first.parts
-        .map((part) => (part.type === 'text' ? part.text : ''))
-        .join(' ')
-        .split(/\s+/)
-        .filter((word) => word.length > 0);
-      thread.title = `Echo: ${words.slice(0, 5).join(' ')}`;
-      thread.titleSource = 'agent';
-      return ctx.touch(thread);
-    },
+    'threads.retitle': async (params) => writeTitle(ctx, ctx.thread(params.threadId)),
     'threads.archive': async (params) => {
       const thread = ctx.thread(params.threadId);
+      if (params.archived !== false && params.onlyIfIdle === true) assertIdleFamily(ctx, thread.id, true);
       if (params.archived === false && removing.has(thread.id)) throw refusal('threadId: this conversation is being deleted', { threadId: thread.id, field: 'threadId', expected: 'a conversation not being deleted' });
+      if (params.archived === false) dismissMergedPr(ctx, thread.id);
+      else if (['waiting', 'proposed', 'failed'].includes(thread.machineMove?.status ?? '')) thread.machineMove = null;
       const was = thread.archived;
       thread.archived = params.archived ?? true;
-      if (thread.archived) await putAway(ctx, thread);
+      thread.doneAt = thread.archived && params.onlyIfIdle === true ? thread.doneAt ?? Date.now() : null;
+      thread.archivedAt = thread.archived ? (was ? thread.archivedAt ?? null : Date.now()) : null;
+      thread.agentDoneAt = null;
+      if (thread.archived) {
+        delete thread.archiveReason;
+        thread.pullRequestWatches = [];
+        cancelFamilySideQuestions(ctx, thread.id);
+        // As the core: a conversation put away stops its runs, a paused one included.
+        if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'The thread was archived.');
+        const family = [...ctx.threads.values()].filter(member => member.id === thread.id || member.parentThreadId === thread.id);
+        await Promise.all(family.map(member => putAway(ctx, member)));
+        if (!thread.parentThreadId) await retireThere(ctx, thread.id);
+        // A restore during the stops keeps processes; new child work keeps its own.
+        if (ctx.threads.get(thread.id) === thread && thread.archived && !removing.has(thread.id)) {
+          for (const member of family) {
+            if (ctx.threads.get(member.id) !== member || ctx.inFlight.has(member.id)
+              || threadActive(member.status)) continue;
+            let ended = false;
+            for (const record of ctx.processes) {
+              if (record.threadId !== member.id || record.exitedAt !== null) continue;
+              record.exitedAt = ctx.now();
+              record.exitCode = 1;
+              ended = true;
+              ctx.emitToThread(member.id, 'process.exited', structuredClone(record));
+            }
+            if (ended) {
+              member.load = null;
+              if (member !== thread) ctx.touch(member);
+            }
+          }
+        }
+      }
       const summary = ctx.touch(thread);
       if (was !== thread.archived && !thread.parentThreadId && thread.projectId !== null) announceProject(ctx, thread.projectId);
       return summary;
@@ -275,9 +598,11 @@ export function threadMethods(ctx: FakeContext) {
       if (removing.has(threadId)) throw refusal('threadId: this conversation is already being deleted', { threadId, field: 'threadId', expected: 'a conversation not being deleted' });
       const family = [...ctx.threads.values()].filter(t => t.id === threadId || t.parentThreadId === threadId);
       const archived = family.map(t => t.archived);
-      for (const thread of family) { removing.add(thread.id); thread.archived = true; }
+      for (const thread of family) { removing.add(thread.id); thread.archived = true; thread.doneAt = null; }
       try {
+        cancelFamilySideQuestions(ctx, threadId);
         ctx.workflows.stopRoot(threadId, 'Conversation deleted');
+        await retireThere(ctx, threadId);
         for (const thread of family) {
           await putAway(ctx, thread);
           ctx.touch(thread);
@@ -286,20 +611,29 @@ export function threadMethods(ctx: FakeContext) {
           ctx.threads.delete(thread.id);
           clearTimeout(ctx.activityTimers.get(thread.id));
           ctx.activityTimers.delete(thread.id);
-          ctx.emit('thread.removed', { threadId: thread.id, undoable: true });
+          ctx.emit('thread.removed', { threadId: thread.id, undoable: !root.incognito });
         }
-        ctx.deletedThreads.set(threadId, { threads: family, archived });
-        ctx.emit('thread.deletionsUpdated', {});
+        // As the core: an incognito conversation is erased, with nothing to restore.
+        if (!root.incognito) {
+          ctx.deletedThreads.set(threadId, { threads: family, archived, deletedAt: Date.now() });
+          ctx.emit('thread.deletionsUpdated', {});
+        }
         if (root.projectId !== null) announceProject(ctx, root.projectId);
         return { ok: true };
       } finally {
         for (const thread of family) removing.delete(thread.id);
       }
     },
-    'threads.deleted': async () => [...ctx.deletedThreads.values()].reverse().map(family => structuredClone(toSummary(family.threads[0]!))),
+    'threads.deleted': async () => {
+      purgeDeletedThreads(ctx);
+      // As the core: a removed project's deletions wait, hidden, for its folder to come back.
+      return [...ctx.deletedThreads.values()].reverse().filter(family => !removedProject(ctx, family.threads[0]!.projectId))
+        .map(family => ({ ...structuredClone(toSummary(family.threads[0]!)), deletedAt: family.deletedAt }));
+    },
     'threads.restore': async ({ threadId }) => {
+      purgeDeletedThreads(ctx);
       const family = ctx.deletedThreads.get(threadId);
-      if (!family) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `threadId: no deletion to undo in this Boite session for ${threadId}`, data: { threadId } });
+      if (!family || removedProject(ctx, family.threads[0]!.projectId)) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `threadId: no recoverable deletion for ${threadId}`, data: { threadId } });
       const root = family.threads.find(t => t.id === threadId)!;
       if (root.projectId !== null && !ctx.projects.some(p => p.id === root.projectId)) throw ctx.notFound('project', root.projectId);
       for (const [index, thread] of family.threads.entries()) {
@@ -322,23 +656,61 @@ export function threadMethods(ctx: FakeContext) {
     'threads.markRead': async (params) => {
       const thread = ctx.thread(params.threadId);
       // As the core: a thread already read is not written again, so nothing is announced.
-      if (!thread.unread) return { ok: true };
-      thread.unread = false;
-      ctx.touch(thread);
+      if (params.interruptionAt !== undefined) {
+        if (unreadInterruptionAt(toSummary(thread)) === params.interruptionAt) {
+          thread.interruptionReadAt = params.interruptionAt;
+          ctx.touch(thread);
+        }
+      } else if (thread.unread) markThreadRead(ctx, thread);
+      return { ok: true };
+    },
+    'threads.trustContactHistory': async (params) => {
+      ctx.thread(params.threadId);
+      trustContactMail(ctx, params.threadId);
       return { ok: true };
     },
     'threads.subscribe': async (params) => {
       // The core runs `threads.require` first, so an unknown id is a NotFound.
       ctx.thread(params.threadId);
       ctx.bus.subscribed.add(params.threadId);
+      setStreamChannels(ctx, params.threadId, params.channels);
       return { ok: true };
     },
     'threads.unsubscribe': async (params) => {
       ctx.bus.subscribed.delete(params.threadId);
+      ctx.bus.streams.forget(params.threadId);
+      return { ok: true };
+    },
+    'turns.steer': async params => steerUser(ctx, params),
+    'threads.focus': async (params) => {
+      if (params.threadId !== null && (typeof params.threadId !== 'string' || params.threadId.length === 0)) {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'threadId must be a nonempty thread id or null', data: { field: 'threadId' } });
+      }
+      const protectionError = protectedThreadIdsError(params.protectedThreadIds);
+      if (protectionError) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: protectionError, data: { field: 'protectedThreadIds', expected: 'at most 256 nonempty thread ids' } });
+      if (params.protectAllThreads !== undefined && typeof params.protectAllThreads !== 'boolean') {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'protectAllThreads must be a boolean', data: { field: 'protectAllThreads', expected: 'boolean' } });
+      }
+      if (params.attentive !== undefined && typeof params.attentive !== 'boolean') {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'attentive must be a boolean', data: { field: 'attentive', expected: 'boolean' } });
+      }
+      if (params.idleMs !== undefined && (typeof params.idleMs !== 'number' || !Number.isFinite(params.idleMs) || params.idleMs < 0)) {
+        throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'idleMs must be a nonnegative number of milliseconds', data: { field: 'idleMs', expected: 'a finite number >= 0' } });
+      }
+      if (params.threadId !== null) ctx.thread(params.threadId);
+      const reportsProtection = params.protectedThreadIds !== undefined || params.protectAllThreads !== undefined;
+      if (!ctx.bus.protectionReported) {
+        if (reportsProtection) ctx.bus.protectAllThreads = false;
+        else ctx.bus.protectAllThreads = true;
+        if (reportsProtection) ctx.bus.protectionReported = true;
+      }
+      if (params.protectedThreadIds !== undefined) ctx.bus.protectedThreadIds = new Set(params.protectedThreadIds);
+      if (params.protectAllThreads !== undefined) ctx.bus.protectAllThreads = params.protectAllThreads;
+      ctx.bus.focusedThreadId = params.threadId;
+      // No push here: being looked at silences only the real core's Web Push.
       return { ok: true };
     },
     'turns.start': async (params) => {
-      if (ctx.thread(params.threadId).agentSessionId) throw refusal('persistent agent sessions accept work through Agents');
       requireFakeCwd(ctx, ctx.thread(params.threadId));
       const referenceError = previewReferencesError(params.previewReferences ?? [], params.prompt);
       if (referenceError) throw new RpcFailure({ code: RpcErrorCode.Refused, message: referenceError });
@@ -355,24 +727,39 @@ export function threadMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
       }
       const thread = ctx.thread(params.threadId);
+      const revive = ctx.canRevive(thread);
       const providerId = thread.providerId;
       const provider = ctx.providers.find(p => p.id === providerId);
       if (!provider) throw ctx.notFound('provider', providerId);
       // As the core, in its order: an archived or busy thread first, then whether the agent can run at all.
-      if (!thread.archived && !['queued', 'running', 'waiting'].includes(thread.status) && !ctx.inFlight.has(thread.id)) {
+      if ((!thread.archived || revive) && !threadActive(thread.status) && !ctx.inFlight.has(thread.id)) {
+        // A signed-out or removed account hands the thread to another of its agent first.
+        const usable = thread.agentSessionId ? null : usableAccount(ctx, providerId, thread.accountId);
+        if (usable && usable.id !== thread.accountId) moveToAccount(ctx, thread, usable);
         const account = ctx.accounts.find((a) => a.id === thread.accountId);
-        if (account) checkRunnable(provider, account);
+        if (!account) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'accountId: the account of this conversation was removed; choose another account in it first', data: { threadId: thread.id, accountId: thread.accountId, field: 'accountId', expected: 'an existing account' } });
+        if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused,
+          message: `accountId: account ${account.id} belongs to provider ${account.providerId}; expected provider ${provider.id}`,
+          data: { field: 'accountId', accountId: account.id, providerId: account.providerId, expected: provider.id } });
+        checkRunnable(provider, account);
       }
-      const error = attachmentError(params.attachments ?? [], provider);
+      // As the core: echo in default mode keeps its tool-free route.
+      if (thread.contactHold && !(provider.protocol === 'echo' && thread.permissionMode === 'default')) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'shared file policy: this tool has no enforceable shared execution boundary' });
+      const error = attachmentError(params.attachments ?? [], provider, threadModel(ctx, thread));
       if (error) throw new RpcFailure({ code: RpcErrorCode.Refused, ...error });
       const rootId = thread.parentThreadId;
       if (rootId) {
         const config = delegationConfig(ctx, rootId);
         if (!config.enabled || config.paused) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'delegation is disabled or paused' });
       }
+      const messageIndex = thread.messages.length;
+      if (revive) Object.assign(thread, { archived: false, doneAt: null, archivedAt: null });
       const turn = ctx.startTurn(params.threadId, params.prompt, params.attachments ?? [], rootId ? 'delegation' : undefined, undefined, undefined, params.previewReferences ?? []);
       if (rootId) ctx.delegationTurns.set(rootId, (ctx.delegationTurns.get(rootId) ?? 0) + 1);
-      if (key) ctx.turnRequests.set(key, { content, turn });
+      if (key) ctx.turnRequests.set(key, { content, turn, messageId: thread.messages[messageIndex]!.id });
+      // A long prompt may start an automatic goal; otherwise a `/goal2`'s checklist reads what the user adds.
+      const automatic = !rootId && startsAutoGoal(ctx, params.prompt) && startAutoGoal(ctx, thread, turn.id, thread.messages[messageIndex]!.id, params.prompt);
+      if (!rootId && !automatic) noteUserMessage(ctx, thread, params.prompt);
       return turn;
     },
     'threads.compact': async (params) => {
@@ -380,23 +767,28 @@ export function threadMethods(ctx: FakeContext) {
       requireFakeCwd(ctx, thread);
       if (params.expectedSelectionVersion !== undefined && params.expectedSelectionVersion !== (thread.selectionVersion ?? 0)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed' });
       if (!thread.sessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this thread has no native session to compact' });
-      if (ctx.providers.find((p) => p.id === thread.providerId)?.protocol === 'acp' && !thread.commands.some((c) => c.name === 'compact')) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this agent has not advertised a compact command' });
-      if (ctx.providers.find((p) => p.id === thread.providerId)?.protocol === 'agy') throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the Antigravity CLI takes no /compact in print mode' });
+      // The core compacts an ACP agent without `/compact` by a summary; the fake's commands are always listed.
       return ctx.startTurn(params.threadId, '[compact]', [], 'compact');
     },
     // The core's `threads/branching.ts`: the same refusals, by field. The fake
     // has no native transcript, so every rewind and fork is the seeded path.
     'threads.rewind': async (params) => {
       const thread = ctx.thread(params.threadId);
-      if (thread.agentSessionId) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a persistent agent session takes its work through Agents and cannot be rewound', data: { threadId: thread.id, field: 'threadId', expected: 'a conversation thread' } });
       if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot rewind an archived thread', data: { threadId: thread.id, field: 'threadId', expected: 'a thread that is not archived' } });
-      if (['queued', 'running', 'waiting'].includes(thread.status) || ctx.inFlight.has(thread.id)) {
+      if (threadActive(thread.status) || ctx.inFlight.has(thread.id)) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this thread has a turn running or queued; stop it before editing a message', data: { threadId: thread.id, reason: 'turn-in-flight', status: thread.status, expected: 'an idle thread' } });
       }
       const at = thread.messages.findIndex((message) => message.id === params.messageId);
       const message = thread.messages[at];
       if (!message) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `message ${params.messageId} is not a message of thread ${thread.id}`, data: { threadId: thread.id, field: 'messageId', messageId: params.messageId, expected: 'a user message of this thread' } });
       if (message.role !== 'user') throw new RpcFailure({ code: RpcErrorCode.Refused, message: `message ${params.messageId} is a ${message.role} message; only a message the user sent can be edited`, data: { threadId: thread.id, field: 'messageId', messageId: params.messageId, role: message.role, expected: 'user' } });
+      // As the core: a replacing prompt with images the model left after the cut cannot read cuts nothing.
+      const provider = ctx.providers.find((p) => p.id === thread.providerId);
+      const blocker = params.images && provider ? imageAttachmentBlocker(provider, threadModel(ctx, thread)) : null;
+      if (blocker) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${blocker.name} takes no images: send the prompt without them`,
+          data: { threadId: thread.id, field: 'images', providerId: thread.providerId, ...(blocker.modelId === undefined ? {} : { model: blocker.modelId }), expected: 'a prompt without images' } });
+      }
       const removed = thread.messages.splice(at);
       // The notes to the agent went with removed messages: the next one says it
       // again, from where the kept history left the agent to where the thread is now.
@@ -404,11 +796,14 @@ export function threadMethods(ctx: FakeContext) {
       if (moved?.type === 'text' && moved.moved) {
         const origin = moved.moved.from;
         const here: MoveEnd = { projectId: thread.projectId ?? '', name: ctx.projects.find((p) => p.id === thread.projectId)?.name ?? thread.projectId ?? '', cwd: thread.cwd };
-        if (origin.cwd === here.cwd) ctx.moveNotes.delete(thread.id);
-        else ctx.moveNotes.set(thread.id, { from: origin, to: here, note: fakeMoveNote(origin, here, thread.branch), at: ctx.now() });
+        thread.moveNote = origin.cwd === here.cwd ? null : { from: origin, to: here, note: fakeMoveNote(origin, here, thread.branch), at: ctx.now() };
       }
-      const gone = new Set(removed.map((entry) => entry.turnId));
-      thread.turns = thread.turns.filter((turn) => !gone.has(turn.id));
+      const gone = new Set(removed.map((entry) => entry.id));
+      const kept = new Set(thread.messages.map(entry => entry.turnId));
+      thread.turns = thread.turns.filter((turn) => kept.has(turn.id));
+      for (const [key, request] of ctx.turnRequests) {
+        if (key.startsWith(`${thread.id}:`) && gone.has(request.messageId)) ctx.turnRequests.delete(key);
+      }
       thread.sessionId = null;
       thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
       thread.context = null;
@@ -426,11 +821,12 @@ export function threadMethods(ctx: FakeContext) {
         else if (part.type === 'file') attachments.push({ kind: 'file', mimeType: part.mimeType, data: part.data, name: part.name });
       }
       const page = pageOf(thread.messages, thread.messages.length, MESSAGE_PAGE);
-      return structuredClone({ thread: { ...thread, messages: page.messages, messagesBefore: page.before }, prompt, attachments, previewReferences, session: 'seeded' as const });
+      return pagingReply({ thread: { ...thread, messages: page.messages, messagesBefore: page.before, messageOffset: thread.messages.length - page.messages.length }, prompt, attachments, previewReferences, session: 'seeded' as const, files: { status: 'unchanged' as const, count: 0 } });
     },
     'threads.fork': async (params) => {
       const source = ctx.thread(params.threadId);
       if (source.agentSessionId || source.projectId === null) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'a persistent agent session takes its work through Agents and cannot be forked', data: { threadId: source.id, field: 'threadId', expected: 'a conversation thread' } });
+      if (source.incognito) throw refusal('an incognito conversation cannot be forked: a copy would outlive it', { threadId: source.id, field: 'threadId', expected: 'a conversation that is not incognito' });
       const at = source.messages.findIndex((message) => message.id === params.messageId);
       const target = source.messages[at];
       if (!target) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `message ${params.messageId} is not a message of thread ${source.id}`, data: { threadId: source.id, field: 'messageId', messageId: params.messageId, expected: 'a message of this thread' } });
@@ -441,51 +837,34 @@ export function threadMethods(ctx: FakeContext) {
       const title = `${source.title} (fork)`;
       const placed = params.worktree === true ? fakeWorktree(project.path, title, undefined, ctx.settings.worktreeStorage, project.id) : null;
       if (placed) registerFakeWorktree(ctx, project.id, placed);
-      const now = ctx.now();
-      const id = `t-${++ctx.seq}`;
-      const turnIds = new Map<string, string>();
-      const messages: Message[] = source.messages.slice(0, at + 1).map((message) => {
-        if (!turnIds.has(message.turnId)) turnIds.set(message.turnId, `turn-${++ctx.seq}`);
-        return { ...structuredClone(message), id: `m-${++ctx.seq}`, threadId: id, turnId: turnIds.get(message.turnId) ?? message.turnId, state: message.state === 'streaming' ? 'complete' : message.state };
-      });
-      const turns: Turn[] = source.turns.filter((turn) => turnIds.has(turn.id)).map((turn) => ({
-        ...structuredClone(turn),
-        id: turnIds.get(turn.id) ?? turn.id,
-        threadId: id,
-        status: turn.status === 'queued' || turn.status === 'running' ? 'stopped' : turn.status,
-        startedAt: turn.startedAt ?? turn.queuedAt,
-        finishedAt: turn.finishedAt ?? now,
-        usage: null,
-      }));
-      const thread: Thread = {
-        id, projectId: source.projectId, title, titleSource: source.titleSource,
-        providerId: source.providerId, accountId: source.accountId, model: source.model, effort: source.effort, speed: source.speed ?? null,
-        cwd: placed?.path ?? source.cwd, branch: placed?.branch ?? source.branch, permissionMode: source.permissionMode,
-        status: 'idle', unread: false, archived: false, pinned: false,
-        sessionId: null, sessionGeneration: 1, selectionVersion: 0, load: null, context: null,
-        createdAt: now, updatedAt: now, messages, turns, commands: [], messagesBefore: null,
-      };
-      ctx.threads.set(id, thread);
-      ctx.emit('thread.created', structuredClone(toSummary(thread)));
-      return structuredClone(toSummary(thread));
+      return writeFakeFork(ctx, source, source.messages.slice(0, at + 1), placed);
     },
     'turns.stop': async (params) => {
       const thread = ctx.thread(params.threadId);
+      const target = thread.turns.findLast(turn => turn.status === 'running') ?? thread.turns.find(turn => turn.status === 'queued');
+      if (params.expectedTurnId !== undefined && target?.id !== params.expectedTurnId) return { stopped: false };
+      const targetedStop = params.expectedTurnId === undefined ? undefined : ctx.stopTurn(params.threadId);
       const root = thread.parentThreadId ?? thread.id;
       let childrenStopped = 0;
-      if (thread.parentThreadId || delegationConfig(ctx, root).enabled || (ctx.delegationAgents.get(root)?.length ?? 0) > 0) {
+      if (thread.parentThreadId || (ctx.delegationAgents.get(root)?.length ?? 0) > 0) {
         childrenStopped = await stopDelegation(ctx, root, thread.parentThreadId ? thread.id : undefined);
         ctx.emit('delegation.changed', { threadId: root });
       }
       if (!thread.parentThreadId) ctx.workflows.stopRoot(thread.id, 'Stopped with its thread');
-      const stopped = await ctx.stopTurn(params.threadId) || childrenStopped > 0;
+      const plannedRetry = thread.retry != null;
+      if (cancelLimitRetry(thread, 'the user stopped the thread') || plannedRetry) { thread.retry = null; ctx.touch(thread); }
+      const unwatched = thread.pullRequestWatches?.length ?? 0;
+      if (unwatched > 0) { thread.pullRequestWatches = []; ctx.emit('thread.updated', structuredClone(toSummary(thread))); }
+      const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0;
       // As the core: Stop on an idle thread ends what it still runs in the background.
       if (!stopped && (thread.background?.length ?? 0) > 0) {
-        ctx.setBackground(thread, []);
+        ctx.setBackground(thread, [], 'session-ended');
         return { stopped: true };
       }
       return { stopped };
     },
+    'turns.recover': params => recoverTurn(ctx, params),
+    'turns.resume': async params => resumeTurn(ctx, params),
     'agent.where': async (params) => {
       const thread = ctx.thread(params.threadId);
       const project = ctx.projects.find((one) => one.id === thread.projectId);
@@ -505,5 +884,9 @@ export function threadMethods(ctx: FakeContext) {
       };
       return where;
     },
+    ...agentDoneMethods(ctx),
   } satisfies Partial<FakeMethods>;
+  // `agent.done` goes through the user's Mark done, as the core's does.
+  ctx.markDone = threadId => methods['threads.archive']({ threadId, archived: true, onlyIfIdle: true });
+  return methods;
 }

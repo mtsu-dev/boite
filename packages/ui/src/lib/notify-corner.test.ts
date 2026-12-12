@@ -1,0 +1,279 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { notifyCorner, toastSlot } from './notify-corner';
+
+function box(testid: string, rect: Partial<DOMRect>): HTMLElement {
+  const node = document.createElement('div');
+  node.dataset.testid = testid;
+  const full = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, ...rect } as DOMRect;
+  node.getBoundingClientRect = () => full;
+  node.getClientRects = () => [full] as unknown as DOMRectList;
+  document.body.append(node);
+  return node;
+}
+
+afterEach(() => { document.body.replaceChildren(); window.innerWidth = 1024; window.innerHeight = 768; });
+
+test('on a desktop a toast sits in the top-right corner under the title bar without taking room from the timeline', () => {
+  window.innerWidth = 1440;
+  box('titlebar', { top: 0, bottom: 48, left: 300, right: 1440, height: 48, width: 1140 });
+  const timeline = box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+  const strip = box('composer-strip', { top: 700, bottom: 734, left: 400, right: 1200, height: 34, width: 800 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  expect(toast.dataset.slot).toBe('end');
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+  expect(timeline.dataset.cornerRoom).toBeUndefined();
+  expect(strip.style.getPropertyValue('--corner-room')).toBe('');
+  // 12 under the title bar's bottom at 48.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+  expect(toast.style.getPropertyValue('--toast-left')).toBe('');
+  slot.destroy();
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+});
+
+test('on a phone list a toast sits in room at the bottom of the list, above the tab bar, never under the header over a row', () => {
+  window.innerWidth = 390;
+  box('mobile-header', { top: 0, bottom: 56, left: 0, right: 390, height: 56, width: 390 });
+  // The thread still lays out under the list screen that covers it.
+  const timeline = box('timeline', { top: 56, bottom: 700, left: 0, right: 390, height: 644, width: 390 });
+  const list = box('mobile-list', { top: 56, bottom: 780, left: 0, right: 390, height: 724, width: 390 });
+  box('mobile-tabs', { top: 780, bottom: 844, left: 0, right: 390, height: 64, width: 390 });
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  expect(toast.dataset.slot).toBe('bottom');
+  // The list gives way at its bottom: 8 above the toast, the toast, 8 under it.
+  expect(list.dataset.cornerRoom).toBe('bottom');
+  expect(list.style.getPropertyValue('--corner-room')).toBe('56px');
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('732px');
+  expect(toast.style.getPropertyValue('--toast-left')).toBe('195px');
+  slot.destroy();
+  expect(list.dataset.cornerRoom).toBeUndefined();
+});
+
+test('on a phone thread an arriving card takes the room at the bottom of the timeline too, under the toast, never over a line', () => {
+  window.innerWidth = 390;
+  window.innerHeight = 844;
+  const timeline = box('timeline', { top: 56, bottom: 700, left: 0, right: 390, height: 644, width: 390 });
+  box('composer', { top: 700, bottom: 844, left: 0, right: 390, height: 144, width: 390 });
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  // 8 above the card, the card, 8 under it, then the composer.
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('96px');
+  // Its top at 612, so its bottom sits 8 above the timeline's end at 700.
+  expect(card.style.getPropertyValue('--toast-top')).toBe('612px');
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('144px');
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('564px');
+  expect(card.style.getPropertyValue('--toast-top')).toBe('612px');
+  slot.destroy();
+  window.innerWidth = 1440;
+  window.dispatchEvent(new Event('resize'));
+  expect(card.dataset.slot).toBe('end');
+  expect(card.style.getPropertyValue('--toast-left')).toBe('');
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+  corner.destroy();
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+});
+
+test('on a desktop thread an arriving card sits in the top-right corner without taking room from the timeline', () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 768;
+  const timeline = box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+  box('composer', { top: 700, bottom: 768, left: 400, right: 1200, height: 68, width: 800 });
+  const card = document.createElement('div');
+  let height = 80;
+  Object.defineProperty(card, 'offsetHeight', { get: () => height });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+  expect(card.dataset.slot).toBe('end');
+  expect(card.style.getPropertyValue('--toast-left')).toBe('');
+  expect(card.style.getPropertyValue('--toast-top')).toBe('12px');
+  // A card whose text lands after it is placed grows down from its top, never up over the title bar.
+  height = 300;
+  window.dispatchEvent(new Event('resize'));
+  expect(card.style.getPropertyValue('--toast-top')).toBe('12px');
+  corner.destroy();
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+});
+
+test('a desktop page with no thread keeps the arriving card in the top-right corner, under the title bar', () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 768;
+  box('titlebar', { top: 0, bottom: 36, left: 0, right: 1440, height: 36, width: 1440 });
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  expect(card.dataset.slot).toBe('end');
+  // 12 under the title bar at 36.
+  expect(card.style.getPropertyValue('--toast-top')).toBe('48px');
+  corner.destroy();
+});
+
+test('while a thread loads, a card and a toast wait out of sight with no room kept, then take their slot once the timeline is there', () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 768;
+  const loading = box('thread-loading', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+  box('composer', { top: 700, bottom: 768, left: 400, right: 1200, height: 68, width: 800 });
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  // Not in the corner over the composer the skeleton leads to: held, unplaced.
+  expect(card.dataset.held).toBe('');
+  expect(toast.dataset.held).toBe('');
+  expect(card.style.getPropertyValue('--toast-top')).toBe('');
+  loading.remove();
+  const timeline = box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+  slot.destroy();
+  expect(card.dataset.held).toBeUndefined();
+  expect(card.dataset.slot).toBe('end');
+  expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+  corner.destroy();
+});
+
+test('a desktop page with no thread stacks the arriving card under a toast in the corner, never over it', () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 768;
+  const toast = document.createElement('div');
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  document.body.append(toast);
+  const slot = toastSlot(toast);
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  expect(toast.dataset.slot).toBe('end');
+  // The toast from 12 to 52: the card's top 8 under it, at 60.
+  expect(toast.style.getPropertyValue('--toast-top')).toBe('12px');
+  expect(card.style.getPropertyValue('--toast-top')).toBe('60px');
+  slot.destroy();
+  expect(card.style.getPropertyValue('--toast-top')).toBe('12px');
+  corner.destroy();
+});
+
+test('desktop corner cards stack under toasts at the top, away from the composer strip, queue and permission', () => {
+  window.innerWidth = 1440;
+  window.innerHeight = 768;
+  box('titlebar', { top: 0, bottom: 48, left: 0, right: 1440, height: 48, width: 1440 });
+  const timeline = box('timeline', { top: 48, bottom: 460, left: 300, right: 1440, height: 412, width: 1140 });
+  const wrap = box('composer-wrap', { top: 460, bottom: 768, left: 384, right: 1440, height: 308, width: 1056 });
+  wrap.className = 'composer-wrap';
+  wrap.append(
+    box('composer-strip', { top: 460, bottom: 500, left: 400, right: 1424, height: 40, width: 1024 }),
+    box('composer-strip-lines', { top: 500, bottom: 668, left: 400, right: 1424, height: 168, width: 1024 }),
+    box('composer-foot', { top: 668, bottom: 700, left: 400, right: 1424, height: 32, width: 1024 }),
+    box('composer', { top: 700, bottom: 768, left: 400, right: 1424, height: 68, width: 1024 })
+  );
+  const toast = box('toast', { left: 1084, right: 1424, width: 340 });
+  Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+  const slot = toastSlot(toast);
+  const card = box('card', { left: 1084, right: 1424, width: 340 });
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  const corner = notifyCorner(card);
+  try {
+    expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+    expect(toast.dataset.slot).toBe('end');
+    // 12 under the title bar at 48, the card's top 8 under the toast, at 108.
+    expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+    expect(card.style.getPropertyValue('--toast-top')).toBe('108px');
+  } finally { slot.destroy(); corner.destroy(); }
+});
+
+test('on a phone Settings overlay a notice anchors to the viewport bottom instead of the hidden timeline underneath', () => {
+  window.innerWidth = 390;
+  window.innerHeight = 844;
+  // The chat timeline and composer still sit in the DOM under Settings.
+  const timeline = box('timeline', { top: 56, bottom: 520, left: 0, right: 390, height: 464, width: 390 });
+  box('composer', { top: 520, bottom: 844, left: 0, right: 390, height: 324, width: 390 });
+  const settings = box('settings-layer', { top: 56, bottom: 844, left: 0, right: 390, height: 788, width: 390 });
+  settings.className = 'settings-layer over';
+  const card = document.createElement('div');
+  Object.defineProperty(card, 'offsetHeight', { value: 80 });
+  document.body.append(card);
+  const corner = notifyCorner(card);
+  try {
+    expect(timeline.style.getPropertyValue('--corner-room')).toBe('');
+    expect(card.dataset.slot).toBeUndefined();
+    expect(card.style.getPropertyValue('--toast-top')).toBe('');
+    // Placed at the viewport bottom via CSS bottom + 0px lift, never lifted above the hidden composer.
+    expect(card.style.getPropertyValue('--corner-lift')).toBe('0px');
+  } finally { corner.destroy(); }
+});
+
+test('a toast held while a thread loads un-holds once loading ends even when autoscroll fires scroll events continuously', () => {
+  vi.useFakeTimers();
+  try {
+    window.innerWidth = 1440;
+    window.innerHeight = 768;
+    const loading = box('thread-loading', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+    const toast = document.createElement('div');
+    Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+    document.body.append(toast);
+    const slot = toastSlot(toast);
+    try {
+      expect(toast.dataset.held).toBe('');
+      loading.remove();
+      box('timeline', { top: 48, bottom: 700, left: 300, right: 1300, height: 652, width: 1000 });
+      // Continuous autoscroll ticks faster than the 250ms scroll debounce must not trap a held toast.
+      for (let i = 0; i < 4; i++) {
+        window.dispatchEvent(new Event('scroll'));
+        vi.advanceTimersByTime(100);
+      }
+      expect(toast.dataset.held).toBeUndefined();
+      expect(toast.dataset.slot).toBe('end');
+    } finally { slot.destroy(); }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('notify-corner pauses its 300 ms poll while hidden and re-places immediately when shown again', () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const setIntervalSpy = vi.spyOn(window, 'setInterval');
+  const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+  try {
+    window.innerWidth = 1440;
+    window.innerHeight = 768;
+    const bar = box('titlebar', { top: 0, bottom: 48, left: 0, right: 1440, height: 48, width: 1440 });
+    const toast = document.createElement('div');
+    Object.defineProperty(toast, 'offsetHeight', { value: 40 });
+    document.body.append(toast);
+    const slot = toastSlot(toast);
+    try {
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+      // Title bar moved while hidden: no poll runs until visible, then it re-places immediately.
+      bar.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bottom: 64, left: 0, right: 1440, width: 1440, height: 64 } as DOMRect);
+      vi.advanceTimersByTime(1_500);
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('60px');
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(toast.style.getPropertyValue('--toast-top')).toBe('76px');
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2);
+    } finally { slot.destroy(); }
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});

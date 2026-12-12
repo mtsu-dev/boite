@@ -1,175 +1,121 @@
 # Workflows
 
-A workflow is a JSON plan of steps that the core runs for a conversation. Each
-step is a child agent on one of the thread's [delegation](delegation.md)
-profiles. A step starts once every step it depends on has ended. When the run
-ends, its results come back to the conversation as one message. No model sits
-in the middle deciding what runs next, so the plan behaves the same whichever
-provider wrote it or runs its steps.
+A workflow is a plan of steps that Boite runs for a conversation. Each step is
+a child agent. It starts once all its dependencies succeed or are skipped.
+Use a workflow when a task has a fixed shape: scan, review each file, fix,
+then report.
 
-The main agent writes a plan and runs it with `boite workflow run`. The owner
-can save a run as a template and start it again from the panel. The owner must
-enable delegation first, because every step uses a profile approved for that
-team.
+No model sits in the middle deciding what runs next, so a plan behaves the
+same whichever agent wrote it or runs its steps. Nothing has to be turned on
+first.
 
-When a request mentions a workflow while delegation is disabled, every driver
-receives the same instruction to explain the block and point the owner to
-Team settings. Enabled teams receive the runner commands and must report the
-run ID. Native subagents and a checklist do not stand in for a requested Boite
-workflow. This guidance does not enable delegation or increase its limits.
+## Run one
 
-## A plan
+1. Ask the agent for a workflow, for example "run a workflow that reviews each
+   changed file of the parser, fixes what the reviews confirm, then writes a
+   report".
+2. The agent writes the plan and starts it. Boite checks the whole plan before
+   anything starts, and refuses a bad one with the field named.
+3. The run opens in the Subagents tab of the [right panel](panel.md), and the
+   chat shows a Workflow card where it started, with its status, steps done out
+   of the total and the elapsed time.
+4. When the run ends, its results come back to the conversation as one
+   message.
 
-```json
-{
-  "name": "Review the parser",
-  "limits": { "maxConcurrent": 3, "maxSteps": 24 },
-  "steps": [
-    { "id": "scan", "profile": "fast",
-      "task": "List the source files of src/parser that changed this week.",
-      "output": { "files": ["string"] } },
-    { "id": "review", "profile": "reviewer", "forEach": "scan.files",
-      "task": "Review {{item}} for malformed-input bugs. Do not edit files.",
-      "output": { "bugs": [{ "line": "number", "text": "string" }] } },
-    { "id": "fix", "profile": "fast", "when": { "path": "review.bugs", "notEmpty": true },
-      "task": "Fix these bugs, one commit each: {{review.bugs}}" },
-    { "id": "report", "profile": "fast", "after": ["fix"],
-      "task": "Summarize what was reviewed and fixed: {{review}}" }
-  ]
-}
-```
+The agent stays free to answer with subagents or plain work when that fits
+better: a workflow is a tool it may reach for, not an obligation.
 
-| Field | Meaning |
+## What a plan can say
+
+| A step can | Example |
 | --- | --- |
-| `id` | Letters, digits, `_` and `-`, starting with a letter |
-| `profile` | A delegation profile id the owner approved for this thread |
-| `task` | The brief. `{{step}}`, `{{step.field}}`, `{{item}}` and `{{index}}` are filled in when the step starts |
-| `after` | Steps that must end first. A step named in `forEach`, `when` or the task is added automatically |
-| `forEach` | A path to a list. The step runs once per item |
-| `when` | `{ "path", "equals" }`, `{ "path", "notEmpty": true }` or `{ "path", "empty": true }`. A false condition skips the step |
-| `output` | The JSON shape the step must return: `"string"`, `"number"`, `"boolean"`, `"any"`, `[shape]` or `{ "key": shape }` |
+| Wait for other steps | Write the report after the fixes |
+| Run once per item of a list | Review each file the scan returned |
+| Run only if a condition holds | Fix only when the reviews found bugs |
+| Repeat a group of steps | Fix, then review, until the review approves |
+| Return a fixed shape of data | A list of bugs, each with a line and a text |
+| Run on another model or level | A Codex reviewer at high effort |
+| Work in its own Git worktree | A fix on a branch of its own |
+| Run on another machine of your group | A step in that machine's copy of the project |
+| Run on the host of a [shared project](contacts.md#share-a-project) | A step in the host's checkout |
 
-A path reads a step's structured output, or its final answer when it has none.
-On a fanned-out step, `review.bugs` collects the bugs of every item into one
-list. The core checks the whole plan before anything starts: unknown profiles,
-cycles, a path to a step that does not exist and a bad shape are refused with
-the field named.
+A step without a model runs on the conversation's agent, account, model and
+reasoning level. A step on a shared project's host uses the host's model,
+permissions and checkout. It counts toward the run's limit on steps running at
+once, and the host applies its own limit too. The agent can add steps to a run that is still going, after
+it read the first results.
 
-`forEach`, `when` and `extend` make a plan dynamic. `forEach` sizes a step
-from an earlier step's output. `when` skips a step from one. `boite workflow
-extend <run-id> <steps>` adds steps to a run that is still running or paused,
-so an agent can plan the next phase after reading the first one.
+## Read the graph
 
-## Structured output on every provider
+![A run with a loop in its second round, in the Subagents tab](images/workflow-loop.png)
 
-A step with `output` returns it one of two ways. The agent can run
-`boite workflow output '<json>'`, which checks the shape and says what is wrong,
-or it can end its answer with one fenced `json` block. The second way needs no
-tool at all, so it works for any driver. On a mismatch the core sends the step
-one more turn with the error, and then fails it.
+- The run draws top to bottom: one row per phase, the steps of a phase side by
+  side, an arrow down from each step to the steps waiting for it.
+- A card shows the step's status, model, reasoning level, context when it differs
+  from full, elapsed time and reported tokens.
+  A known local model requested by a waiting step is marked Requested until
+  the step has its execution model.
+  A step that runs once per item shows `done/total` and a segmented bar.
+- A loop draws a dashed arc back to the step it starts from. It is amber while
+  the loop runs, green once its condition held, red once it ran out of rounds.
+  The closing step shows the round, such as `2/3`. Cards keep the reported
+  tokens from earlier rounds while the next round waits. A missing measurement
+  from an earlier round keeps the total partial.
+- A phase with more steps than fit turns the run into a plain list of phases.
+- The header totals the reported tokens. It marks a total as partial when some
+  started executions still have no measurement, or unknown when none reported.
 
-The step's brief tells it where it sits in the run, that other steps share the
-checkout, and that its answer is collected automatically. Steps share the
-parent's working directory: give parallel steps distinct files.
+Click a step run by one agent to open its conversation. A step with several
+executions opens its detail: dependencies, condition, loop, each execution and
+its output, with Open conversation. Back to the graph returns to the run.
+
+## Pause, stop and retry
+
+- Pause starts nothing new; steps already running finish. Resume picks up.
+- Stop asks first, then stops the running steps. The rest never starts and
+  finished steps keep their results.
+- A failed step blocks steps that depend on it. Independent steps and other
+  items keep running. Retry starts a fresh conversation for a failed or
+  stopped step with the previous error and keeps the earlier conversation's
+  history.
+- Stopping or archiving the conversation stops its runs too.
+- An update or a restart from the app hands the run over: the next start of
+  Boite runs the cut steps again. After a crash, or when Boite stayed stopped
+  for more than an hour, running runs pause until you or the agent resume
+  them. A finished or failed run with a summary still waiting sends it after
+  restart, once the conversation is free.
+- The owner can pause, resume and stop from a phone. A paired phone can
+  follow the run and stop it.
+
+## Templates
+
+A plan can be kept as a template under a name and started again later.
+Templates are saved, listed and started by the agent from the command line,
+not from the panel: ask the agent to save the plan, or to start a template by
+name. An agent never replaces a template already saved under that name.
 
 ## Limits
 
 | Limit | Default | Maximum |
 | --- | --- | --- |
 | Steps in a plan | | 32 |
-| Executions in a run, fan-out included (`maxSteps`) | 24 | 64 |
-| Executions running at once (`maxConcurrent`) | 3 | 8 |
+| Executions in a run, items and loop rounds included | 24 | 64 |
+| Rounds of a loop, the first included | 3 | 10 |
+| Executions running at once | 3 | 8 |
 | Unfinished runs per conversation | | 3 |
-| Task after substitution | | 12,000 characters |
-| Final answer kept per execution | | 4,000 characters |
-| Structured output | | 16,000 characters of JSON |
+| A step's task | | 12,000 characters |
+| Answer kept per execution | | 4,000 characters |
 
-`maxConcurrent` controls this run. The team adds no concurrency or turn quota.
+- Steps share the conversation's folder unless a step has its own worktree, so
+  parallel steps need distinct files.
+- Workflows run even when subagents are turned off for the conversation. Only
+  a paused team holds them.
+- The agent can pause, stop and retry only the runs it started. You control
+  all of them.
 
-## Failure, stop and restart
+## Going further
 
-A failed step stops new launches. Steps already running finish, the executions
-that never launched read stopped ("Not started"), then the run fails and its
-summary goes back to the conversation. `boite workflow retry <run-id> <step>`
-runs the failed executions again in their own conversations, with the previous
-error in the prompt; an execution whose conversation was archived since gets a
-new one. The executions held back as "Not started" wait again with it, in any
-step.
-
-Handing the summary back is a turn of the parent. If delegation is disabled or
-paused before delivery, the run keeps the reason as `deliveryError` and the
-panel shows it. The summary goes again when the parent ends another turn or
-the owner enables or resumes the team.
-
-Stop cancels every running step and marks the steps that did not start as
-stopped; retry runs them again. Stopping or archiving the parent conversation
-stops its runs too. A parent turn that ends in an error pauses the team, and so
-every running run, until the owner resumes it. Pause launches nothing new, but
-the steps already running still finish, and a paused run whose every step ended
-is done. A core restart never resumes paid work by itself: running runs pause,
-and each interrupted execution waits on its own thread. Resume runs it again
-with "Interrupted by a core restart" in its prompt.
-
-Resume is an owner action. An agent pauses, stops, retries and extends only the
-runs it started, and retries none while the run is paused. An agent saves new
-templates but never replaces one already saved under that name. A paired phone
-can follow a run and stop it; Pause is not offered there, since only the owner
-resumes.
-
-The summary reaches the conversation once it is idle. When the run ends during
-one of its turns, delivery waits for that turn to finish.
-
-## Following a run
-
-`boite workflow run` opens the Workflows tab in the [right panel](panel.md).
-The chat shows one card per run where it started, with the run's status, steps
-done out of the total, one bar per phase and the elapsed time. Clicking it
-opens the run.
-
-The tab draws the plan top to bottom, the way the panel is shaped: one row per
-dependency level, the steps of a row side by side, and an arrow down from each
-step to the steps waiting for it. An arrow already implied by another path is
-left out. The default panel width and a phone fit two steps in a row. A row
-with more steps than fit turns the run into a plain list of phases. A card
-shows the step's status, its model, `done/total` and a segmented bar for a
-fan-out, and its elapsed time.
-
-Clicking a step opens its detail: dependencies, condition, each execution, its
-structured output and its conversation streaming live in the height left
-below. "Open conversation" jumps to the step's own thread. Saved workflows sit at the bottom of the tab,
-where the owner saves the shown run as a template, starts one or deletes one.
-The palette's "Show the workflows" toggles the tab.
-
-Captures: [the graph on the desktop](images/workflow-desktop.png) · [a step's detail](images/workflow-step.png) · [the graph on a phone](images/workflow-phone.png)
-
-## Commands
-
-```sh
-boite workflow help                      the plan format, for an agent that never saw it
-boite workflow check <plan.json|json>    validate and print the columns
-boite workflow run <plan.json|json>      start a run and open it in the panel
-boite workflow list
-boite workflow show <run-id>             every execution, its thread and its output
-boite workflow extend <run-id> <steps>
-boite workflow pause|resume|stop <run-id>
-boite workflow retry <run-id> [step]
-boite workflow output <json>             from inside a step
-boite workflow templates
-boite workflow save <name> <plan|run-id>
-boite workflow start <template>
-```
-
-After `run`, the agent should do other work or end its turn. Polling `show`
-spends turns for nothing, since the results arrive as a message.
-
-## Where it lives
-
-The plan checks and the path rules are shared by the core and the UI in
-`packages/contracts/src/workflow-plan.ts`. The core's runner is
-`packages/core/src/workflows.ts`. It keeps one JSON record per run and reloads
-it after every change, because a step's turn can end inside the call that
-started it. Step threads are ordinary delegated children, recorded in
-`workflow_steps`. The CLI is `packages/core/src/workflow-cli.ts`, the panel tab
-is `packages/ui/src/components/WorkflowSurface.svelte`, and the fake client
-runs plans in memory in `packages/ui/src/lib/fake-client/workflows.ts`. A task
-that contains the word "fail" fails there, so retry can be tried on `?fake=1`.
+- [Subagents](subagents.md): children, model profiles and worktrees.
+- [Council](council.md): several models review one request.
+- [Panel](panel.md): the right panel and its tabs.
+- Technical reference: [workflows](internals/workflows.md).

@@ -1,17 +1,20 @@
 <script lang="ts">
+  import Notice from './Notice.svelte';
   // One file per tab: a text editor with a gutter and a save, a picture with
   // zoom and pan, the native player for a sound or a video, and a download for
   // anything else. Everything reaches the disk through the core, never through
   // the browser's own file system.
   import { tick, untrack } from 'svelte';
-  import { Download, Maximize2, Minus, Plus, Save, Scan } from '@lucide/svelte';
+  import { AtSign, Download, Maximize2, Minus, Plus, Save, Scan, CircleAlert, FileX } from '@lucide/svelte';
   import type { FileContent } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import { baseName } from '../lib/right-panel.svelte';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { codeLanguage, highlightCode } from '../lib/code-highlight';
+  import SurfaceHead from './SurfaceHead.svelte';
+  import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
+  import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -25,20 +28,20 @@
 
   let content = $state<FileContent | null>(null);
   let problem = $state<string | null>(null);
+  /** The file is not there: a page of its own, with the path looked for, rather than the core's error. */
+  let missing = $state(false);
   let loading = $state(false);
 
   // The editor
-  let draft = $state('');
-  /** What the disk last answered with: the dirty dot is the distance to it. */
-  let stored = $state('');
-  let saving = $state(false);
   let area = $state<HTMLTextAreaElement | undefined>(undefined);
   let offset = $state(0);
   let horizontal = $state(0);
   let colored = $state.raw<string[] | null>(null);
 
   $effect(() => {
-    const text = content?.kind === 'text' ? draft : null;
+    // The editor's textarea shows a lone CR as a line break (its value turns it into LF), so the colors
+    // painted under it break there too. The read-only list splits rows on LF alone, as `codeRow` reads them.
+    const text = content?.kind === 'text' ? (store.owner ? draft.replace(/\r(?!\n)/g, '\n') : draft) : null;
     const grammar = language;
     colored = null;
     if (text === null || grammar === null) return;
@@ -61,8 +64,21 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
   let path = $derived(surface.path ?? null);
+  /** The open file, named in the message box from the head's button: the phone's and the keyboard's way to what a drag of its tab does. */
+  let mention = $derived<MentionSource | null>(path ? { kind: 'file', store, path } : null);
+  let mentionable = $derived(mention !== null && mentionText(mention, store) !== null);
   const language = $derived(codeLanguage(path ?? '', content?.kind === 'text' ? content.language : null));
+  /**
+   * What the disk last confirmed and the edit over it, both held by the panel
+   * for the file rather than by this editor: one mounted while another's save
+   * was out learns what that save wrote, and a tab switch keeps the edit. The
+   * dirty dot is the distance between them.
+   */
+  let stored = $derived(content?.kind === 'text' ? ((path === null ? undefined : panel.disk(path)) ?? content.text) : '');
+  let draft = $derived(content?.kind === 'text' ? (panel.draft(surface.id) ?? stored) : '');
   let dirty = $derived(content?.kind === 'text' && draft !== stored);
+  /** This very text is leaving: another edit can be saved behind it. */
+  let saving = $derived(dirty && path !== null && panel.outgoing(path) === draft);
   let readOnly = $derived(content?.kind === 'text' && (content.truncated || !store.owner));
   let lineCount = $derived(content?.kind === 'text' ? draft.split('\n').length : 0);
   /** A line the file does not have draws no band: an agent can name one past the end. */
@@ -77,22 +93,26 @@
 
   async function load(id: string, wanted: string): Promise<void> {
     loading = true;
-    const answer = await store.readFile(id, wanted);
+    const answer = await panel.read(
+      wanted,
+      () => store.readFile(id, wanted),
+      (read) => (read.ok && read.value.kind === 'text' ? read.value.text : null)
+    );
     loading = false;
     // The tab may have been asked for another file while the call was out.
     if (threadId !== id || path !== wanted) return;
     if (!answer.ok) {
       content = null;
-      problem = fill(strings.files.readFailed, { reason: answer.error });
+      missing = /does not exist|is not a file|no longer a directory/.test(answer.error);
+      problem = missing ? fill(strings.files.notFoundDetail, { path: wanted, folder: store.openThread?.cwd ?? '' }) : fill(strings.files.readFailed, { reason: answer.error });
       return;
     }
+    missing = false;
     problem = null;
     content = answer.value;
     if (answer.value.kind === 'text') {
-      stored = answer.value.text;
       // An edit made before this tab was last unmounted comes back over the
       // disk's text, and the dirty dot with it.
-      draft = panel.draft(surface.id) ?? answer.value.text;
       offset = 0;
     } else {
       natural = null;
@@ -117,21 +137,16 @@
     const wanted = path;
     const file = content;
     if (id === null || wanted === null || file?.kind !== 'text' || readOnly || !dirty || saving) return;
-    // What was sent, and where: a key typed while the write is out is newer
-    // than the disk, and marking it saved let a tab switch drop it.
-    const text = draft;
-    const owner = panel;
-    const surfaceId = surface.id;
-    saving = true;
-    const answer = await store.writeFile(id, wanted, text);
-    saving = false;
+    // The panel sends it once the file's write out answered, and settles the
+    // draft from the disk, not from this editor: a key typed meanwhile, here or
+    // in an editor mounted after this one was closed, stays a draft.
+    const { text, answer } = await panel.save(wanted, draft, (sent) => store.writeFile(id, wanted, sent));
     if (!answer.ok) {
+      missing = false;
       problem = fill(strings.files.writeFailed, { reason: answer.error });
       return;
     }
     problem = null;
-    stored = text;
-    keep(owner, surfaceId);
     content = { ...file, text, bytes: answer.value.bytes, modifiedAt: answer.value.modifiedAt };
   }
 
@@ -140,13 +155,8 @@
    * hidden panel or another thread unmounts the editor, and the text typed
    * since the last save used to go with it.
    */
-  function keep(owner: BoundPanel = panel, surfaceId: string = surface.id): void {
-    owner.keepDraft(surfaceId, draft === stored ? null : draft);
-  }
-
   function edit(text: string): void {
-    draft = text;
-    keep();
+    if (path !== null) panel.edited(path, text);
   }
 
   /** Tab writes two spaces rather than leaving the editor for the next control. */
@@ -263,6 +273,15 @@
     offset = node.scrollTop;
   });
 
+  // The same line in the read-only view a paired device gets.
+  let lineList = $state<HTMLOListElement | undefined>(undefined);
+  $effect(() => {
+    const line = highlight;
+    const list = lineList;
+    if (line === null || !list) return;
+    list.querySelector<HTMLElement>(`[data-line="${line}"]`)?.scrollIntoView?.({ block: 'center' });
+  });
+
   // The picture follows the panel's width: a fitted one is fitted again.
   $effect(() => {
     const node = viewport;
@@ -277,7 +296,7 @@
 
 
 <div class="file-surface" data-testid="file-panel" data-path={path ?? ''} data-kind={content?.kind ?? ''}>
-  <div class="bar">
+  <SurfaceHead>
     <span class="path" title={path ?? ''} data-testid="file-path">
       <span class="dir">{directory(path ?? '')}</span><span class="base">{baseName(path ?? '')}</span>
     </span>
@@ -297,7 +316,7 @@
       >
         <Minus size={13} strokeWidth={1.75} />
       </button>
-      <span class="percent" data-testid="file-zoom">{Math.round(scale * 100)}%</span>
+      <span class="percent ui-label" data-testid="file-zoom">{Math.round(scale * 100)}%</span>
       <button
         type="button"
         class="ghost small icon"
@@ -329,16 +348,29 @@
         <Scan size={13} strokeWidth={1.75} />
       </button>
       {#if natural}
-        <span class="meta" data-testid="file-natural">
+        <span class="meta ui-label" data-testid="file-natural">
           {fill(strings.files.natural, { width: String(natural.width), height: String(natural.height) })}
         </span>
       {/if}
     {/if}
 
     {#if content?.kind === 'text' && (content.language || language)}
-      <span class="meta" data-testid="file-language">{content.language ?? language}</span>
+      <span class="meta ui-label" data-testid="file-language">{content.language ?? language}</span>
     {/if}
-    <span class="meta" data-testid="file-size">{bytes(content?.bytes ?? null)}</span>
+    {#if content}<span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>{/if}
+
+    {#if mentionable}
+      <button
+        type="button"
+        class="ghost small icon"
+        data-testid="file-add-to-message"
+        title={strings.mention.addToMessage}
+        aria-label={strings.mention.addToMessage}
+        onclick={() => { if (mention) addMentionFromPanel(store, mention, panel); }}
+      >
+        <AtSign size={13} strokeWidth={1.75} />
+      </button>
+    {/if}
 
     {#if content?.kind === 'text'}
       <button
@@ -362,13 +394,15 @@
         onclick={() => void save()}
       >
         <Save size={13} strokeWidth={1.75} />
-        {saving ? strings.files.saving : strings.files.save}
+        <span class="ui-label">{saving ? strings.files.saving : strings.common.save}</span>
       </button>
     {/if}
-  </div>
+  </SurfaceHead>
 
-  {#if problem !== null}
-    <p class="notice bad" data-testid="file-error">{problem}</p>
+  {#if problem !== null && missing}
+    <div class="problem"><Notice icon={FileX} tone="caution" testid="file-missing" title={strings.files.notFound} detail={problem} /></div>
+  {:else if problem !== null}
+    <div class="problem"><Notice icon={CircleAlert} tone="danger" testid="file-error" detail={problem} /></div>
   {:else if path === null}
     <p class="notice">{strings.files.noFile}</p>
   {:else if content === null}
@@ -379,6 +413,19 @@
     {:else if readOnly}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
+    {#if !store.owner}
+    <!-- A paired device only reads: no editor, and lines that wrap to the
+         panel's width, each under its own number, so a phone never scrolls sideways. -->
+    <ol class="lines mono" data-testid="file-lines" aria-label={strings.files.editorLabel} bind:this={lineList}>
+      {#each draft.split('\n') as text, index (index)}
+        <li class="line" class:on={index + 1 === highlight} data-testid="file-line" data-line={index + 1}>
+          <span class="line-number" aria-hidden="true">{index + 1}</span>
+          <!-- highlightCode escapes the file and emits only token spans. -->
+          <span class="line-text code-syntax">{#if colored?.[index] !== undefined}{@html colored[index]}{:else}{codeRow(text)}{/if}</span>
+        </li>
+      {/each}
+    </ol>
+    {:else}
     <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
       <div class="gutter" aria-hidden="true">
         <div class="numbers" style="transform: translateY({-offset}px)">
@@ -417,12 +464,14 @@
       ></textarea>
       </div>
     </div>
+    {/if}
   {:else if content.kind === 'image'}
     <!-- The picture is placed by hand: `object-fit` would hide the numbers the
          zoom, the pan and the 1:1 button all work on. -->
     <div
       class="viewport"
       data-testid="file-viewport"
+      data-wheel-zoom={natural ? '' : undefined}
       bind:this={viewport}
       onwheel={onWheel}
       onpointerdown={onPointerDown}
@@ -457,7 +506,7 @@
       <p class="meta mono">{content.mime}</p>
       <a class="download" href={content.url} download={baseName(content.path)} data-testid="file-download">
         <Download size={13} strokeWidth={1.75} />
-        {strings.files.download}
+        <span class="ui-label">{strings.files.download}</span>
       </a>
     </div>
   {/if}
@@ -469,17 +518,6 @@
     flex-direction: column;
     min-height: 0;
     height: 100%;
-  }
-
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    height: var(--row);
-    padding: 0 6px 0 12px;
-    flex: none;
-    font-size: var(--text-xs);
-    color: var(--color-muted-foreground);
   }
 
   .path {
@@ -532,7 +570,7 @@
     text-align: center;
   }
 
-  .bar button.small {
+  button.small {
     gap: 4px;
     display: inline-flex;
     align-items: center;
@@ -547,8 +585,9 @@
     color: var(--color-muted-foreground);
   }
 
-  .notice.bad {
-    color: var(--color-danger);
+  .problem {
+    flex: none;
+    padding: 6px 8px;
   }
 
   /* -------------------------------------------------------------- the editor */
@@ -585,7 +624,7 @@
   }
 
   .num.on {
-    color: var(--color-accent);
+    color: var(--color-foreground);
     font-weight: 600;
   }
 
@@ -596,8 +635,7 @@
     left: 44px;
     right: 0;
     height: var(--line);
-    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-    border-left: 2px solid var(--color-accent);
+    background: var(--color-selection);
     pointer-events: none;
     z-index: 0;
   }
@@ -629,11 +667,59 @@
   .paint { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .paint pre { margin: 0; padding: var(--pad) 10px; width: max-content; min-width: 100%;
     font: inherit; line-height: inherit; white-space: pre; tab-size: 2; }
+  /* Follows the editor's scroll: reduced motion's blanket transition would paint each step a frame late. */
+  .code-syntax { transition-property: none; }
   .colored .text { color: transparent; caret-color: var(--color-foreground); }
-  .colored .text::selection { color: transparent; background: color-mix(in srgb, var(--color-accent) 25%, transparent); }
+  .colored .text::selection { color: transparent; background: var(--color-selection); }
 
   .text:focus-visible {
     outline: none;
+  }
+
+  /* ------------------------------------------------- the read-only line view */
+
+  .lines {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 6px 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    list-style: none;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface-2);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+  }
+
+  .line {
+    display: flex;
+    align-items: flex-start;
+  }
+
+  .line.on {
+    background: var(--color-selection);
+  }
+
+  .line-number {
+    flex: none;
+    width: 44px;
+    padding-right: 8px;
+    text-align: right;
+    color: var(--color-subtle);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+
+  .line.on .line-number { color: var(--color-foreground); font-weight: 600; }
+
+  .line-text {
+    flex: 1;
+    min-width: 0;
+    padding-right: 10px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
   }
 
   /* ------------------------------------------------------------- the picture */

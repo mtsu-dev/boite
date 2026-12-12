@@ -2,17 +2,19 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { Store } from './store.svelte';
 import { FakeClient } from './fake-client';
 import { archiveThread, reopenLastArchived } from './archive';
-import { undo } from './undo.svelte';
+import { UNDO_MS, undo } from './undo.svelte';
 import { confirm } from './confirm.svelte';
 import { deleteThread } from './thread-removal';
 import { RpcFailure } from './client';
-import { RpcErrorCode } from '@boite/contracts';
+import { RpcErrorCode, type ThreadSummary } from '@boite/contracts';
 import { strings } from './strings';
+import { closed } from './archive-history';
 
 const stores: Store[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
   undo.dismiss();
+  closed.length = 0;
   for (const store of stores.splice(0)) { store.client?.close(); store.detach(); }
 });
 async function ready() {
@@ -23,15 +25,97 @@ async function ready() {
   return store;
 }
 
+test.each(['archive', 'removeThread'] as const)('%s leaves the open conversation on its project draft', async (action) => {
+  const store = await ready();
+  await store.open('t-trace');
+  const projectId = store.openThread!.projectId;
+  await store[action]('t-trace');
+  expect(store.openThread).toBeNull();
+  expect(store.draft?.projectId).toBe(projectId);
+  expect(store.threads.some(thread => thread.id === 't-descriptors')).toBe(true);
+  await store.reload();
+  expect(store.openThread).toBeNull();
+  expect(store.draft?.projectId).toBe(projectId);
+});
+
+test.each(['archive', 'removeThread'] as const)('%s in the background preserves the conversation being read', async (action) => {
+  const store = await ready();
+  await store.open('t-descriptors');
+  await store[action]('t-trace');
+  expect(store.openThread?.id).toBe('t-descriptors');
+  expect(store.draft).toBeNull();
+});
+
+test.each([['archive', false], ['removeThread', false], ['removeThread', true]] as const)('%s yields to newer uncached navigation (target rejected: %s)', async (action, rejected) => {
+  const store = await ready();
+  await store.open('t-trace');
+  store.threads = store.threads.filter(thread => thread.id !== 't-descriptors');
+  const call = store.client!.call.bind(store.client);
+  let releaseMutation!: () => void, releaseOpen!: () => void;
+  const mutationGate = new Promise<void>(resolve => { releaseMutation = resolve; });
+  const openGate = new Promise<void>(resolve => { releaseOpen = resolve; });
+  vi.spyOn(store.client!, 'call').mockImplementation(async (method, params) => {
+    if (method === (action === 'archive' ? 'threads.archive' : 'threads.remove')) await mutationGate;
+    const value = await call(method, params);
+    if (method === 'threads.get' && (params as { threadId: string }).threadId === 't-descriptors') {
+      await openGate;
+      if (rejected) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: 'Replacement unavailable' });
+    }
+    return value;
+  });
+  const mutation = store[action]('t-trace');
+  const opening = store.open('t-descriptors');
+  try {
+    expect(store.openThread?.id).toBe('t-trace');
+    releaseMutation(); await mutation;
+    releaseOpen(); await opening;
+    if (rejected) {
+      expect(store.openThread).toBeNull();
+      expect(store.draft?.projectId).toBe('p-boite');
+      expect(store.error).toBe('Replacement unavailable');
+    } else {
+      expect(store.openThread?.id).toBe('t-descriptors');
+      expect(store.draft).toBeNull();
+    }
+  } finally { releaseMutation(); releaseOpen(); await Promise.all([mutation, opening]); }
+});
+
 test('deleting a just-archived thread removes its undo offer and reopening skips it', async () => {
   const store = await ready();
+  expect(await archiveThread(store, 't-trace')).toBe(true);
+  const client = store.client!, call = client.call.bind(client);
+  const failure = vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'threads.archive'
+    ? Promise.reject(new Error('Restore temporarily unavailable')) : call(method, params as never));
+  expect(await reopenLastArchived(store)).toBe(false);
+  expect(store.error).toBe('Restore temporarily unavailable');
+  expect(closed.at(-1)?.threadId).toBe('t-trace');
+  failure.mockRestore(); store.error = null;
+  expect(await reopenLastArchived(store)).toBe(true);
+  expect(store.openThread?.id).toBe('t-trace');
   expect(await archiveThread(store, 't-trace')).toBe(true);
   expect(undo.current).not.toBeNull();
   expect(await store.removeThread('t-trace')).toBe(true);
   expect(undo.current).toBeNull();
+  const unavailable = vi.spyOn(client, 'call').mockImplementation((method, params) => method === 'threads.list'
+    ? Promise.reject(new Error('Archive list temporarily unavailable')) : call(method, params as never));
+  expect(await reopenLastArchived(store)).toBe(false);
+  expect(store.error).toBe('Archive list temporarily unavailable');
+  unavailable.mockRestore(); store.error = null;
   expect(await reopenLastArchived(store)).toBe(true);
   expect(store.openThread?.id).toBe('t-parser');
   expect(store.error).toBeNull();
+});
+
+test('the active machine failing to list stays silent when another machine reopens a thread', async () => {
+  const active = await ready();
+  const other = await ready();
+  expect(await archiveThread(other, 't-trace')).toBe(true);
+  const call = active.client!.call.bind(active.client!);
+  vi.spyOn(active.client!, 'call').mockImplementation((method, params) => method === 'threads.list'
+    ? Promise.reject(new Error('Archive list temporarily unavailable')) : call(method, params as never));
+  expect(await reopenLastArchived(active)).toBe(true);
+  expect(other.threads.some(t => t.id === 't-trace')).toBe(true);
+  expect(active.error).toBeNull();
 });
 
 test('deletion clears the owning machine composer and leaves colliding IDs on another machine intact', async () => {
@@ -53,16 +137,21 @@ test('deletion clears the owning machine composer and leaves colliding IDs on an
   expect(second.openThread?.id).toBe('t-trace');
 });
 
-test('deletion undo stays offered past the archive timeout and survives a temporary disconnect', async () => {
+test('deletion toast expires while Settings restoration, reconnect undo and session invalidation still work', async () => {
   const store = await ready();
-  const ask = vi.spyOn(confirm, 'ask').mockResolvedValue(false);
+  vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
   vi.useFakeTimers();
   try {
     expect(await deleteThread(store, store.threads.find(t => t.id === 't-trace')!)).toBe(true);
-    expect(ask).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(UNDO_MS - 1);
     expect(undo.current).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(undo.current).toBeNull();
     const client = store.client as FakeClient;
+    expect(await client.call('threads.deleted', {})).toHaveLength(1);
+    expect(await store.restoreDeletedThread('t-trace')).toMatchObject({ id: 't-trace', archived: false });
+    expect((await client.call('threads.get', { threadId: 't-trace' })).archived).toBe(false);
+    await deleteThread(store, store.threads.find(t => t.id === 't-trace')!);
     client.drop(); client.restore();
     await store.reload();
     await undo.take();
@@ -87,4 +176,59 @@ test('an older core keeps the conversation and explains which machine needs an u
   expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
   expect(store.error).toBe(strings.sidebar.deleteUnavailable);
   expect(undo.current).toBeNull();
+});
+
+test.each([0, 12])('deletion shows the owning machine’s retention (%s days) and offers Archive', async days => {
+  const store = await ready();
+  await store.saveSettings({ threadDeletionRetentionDays: days });
+  const thread = store.threads.find(t => t.id === 't-trace')!;
+  const removal = deleteThread(store, thread);
+  try {
+    expect(confirm.current?.body).toContain(days === 0 ? 'indefinitely' : '12 days');
+    expect(confirm.current?.altLabel).toBe(strings.sidebar.archive);
+  } finally { confirm.answer('alt'); await removal; }
+  expect(await store.client!.call('threads.deleted', {})).toEqual([]);
+  expect((await store.client!.call('threads.get', { threadId: thread.id })).archived).toBe(true);
+});
+
+test('a paired phone deletes a conversation and undo brings it back', async () => {
+  const store = new Store();
+  stores.push(store);
+  store.attach(new FakeClient({ delayMs: 0, principal: 'session' }));
+  await store.connect();
+  expect(store.owner).toBe(false);
+  vi.spyOn(confirm, 'choose').mockResolvedValue('confirm');
+  expect(await deleteThread(store, store.threads.find(t => t.id === 't-trace')!)).toBe(true);
+  expect(store.threads.some(t => t.id === 't-trace')).toBe(false);
+  await undo.take();
+  expect(store.threads.some(t => t.id === 't-trace')).toBe(true);
+  expect(store.error).toBeNull();
+});
+
+test('reopening skips a thread the core archived itself after its PR merged', async () => {
+  const store = await ready();
+  // The skipped thread is the newer one and the window's own: without the filter it wins on time and on a tie.
+  await store.client!.call('threads.archive', { threadId: 't-trace' });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect(await archiveThread(store, 't-descriptors')).toBe(true);
+  const call = store.client!.call.bind(store.client!);
+  vi.spyOn(store.client!, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const result = await call(method as never, params as never);
+    if (method !== 'threads.list') return result;
+    const reason = { type: 'pr-merged', number: 1, url: 'https://github.com/o/r/pull/1', archivedAt: Date.now() };
+    return (result as ThreadSummary[]).map((t) => (t.id === 't-descriptors' ? { ...t, archiveReason: reason } : t));
+  }) as never);
+  expect(await reopenLastArchived(store)).toBe(true);
+  expect(store.openThread?.id).toBe('t-trace');
+});
+
+test('deleting offline before the settings arrived says why nothing happened', async () => {
+  const store = await ready();
+  const thread = store.threads.find(t => t.id === 't-trace')!;
+  store.settings = null;
+  store.client!.close();
+  store.detach();
+  expect(await deleteThread(store, thread)).toBe(false);
+  expect(confirm.current).toBeNull();
+  expect(store.error).toBe(strings.connection.unavailable);
 });

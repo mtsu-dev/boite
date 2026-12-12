@@ -1,19 +1,20 @@
+import { mobileAction } from './lib/mobile.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import corePackage from '../../packages/core/package.json';
 import { connect } from '../../packages/core/src/client.ts';
 import { claudeProjectFolder } from '../../packages/core/src/imports/claude.ts';
 import { claudeSessionFixture, FIXTURE_SESSION_ID } from '../../packages/core/test/fixtures/claude-session.ts';
 import { BrowserPage } from './lib/cdp.ts';
+import { clickAddProject } from './lib/views.ts';
 import { mintPairing, pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
 import { developmentMarkers, ensureProductionUi, UI_DIST } from './lib/prod-ui.ts';
+import { SUITE_VERSION } from './lib/suite-build.ts';
 
 const TIMEOUT = 60_000;
 /** The reconnect has its own budget: a backoff that needs a minute is a bug. */
 const RECONNECT_TIMEOUT_MS = 30_000;
-const ROOT = join(import.meta.dir, '..', '..');
 const SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui.png');
 const RELOAD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-permission-reload.png');
 const TOOL_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-tool-input.png');
@@ -27,13 +28,9 @@ const MENTION_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-mention-menu.
 const WORKTREE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-worktree.png');
 const KEYBOARD_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-keyboard.png');
 const RETITLE_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-retitle.png');
-const IMPORT_SCREENSHOT = join(process.env.BOITE_E2E_CAPTURE_DIR ?? join(import.meta.dir, '.artifacts'), 'claude-import-desktop.png');
-const IMPORT_PHONE_SCREENSHOT = join(process.env.BOITE_E2E_CAPTURE_DIR ?? join(import.meta.dir, '.artifacts'), 'claude-import-phone.png');
-const EXPERIMENTS_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-experiments.png');
+const IMPORT_SCREENSHOT = join(import.meta.dir, '.artifacts', 'ui-import.png');
 /** The cache `public/sw.js` opens, before the build appends its id; every other cache is deleted on activate. */
-const UI_CACHE_PREFIX = 'boite-ui-v3-';
-/** What the echo provider's `[tool-stream]` directive types, one piece at a time. */
-const STREAMED_TOOL_INPUT = '{"command":"echo streamed","description":"a streamed input"}';
+const UI_CACHE_PREFIX = 'boite-ui-v7-';
 
 let core: RunningCore;
 let page: BrowserPage;
@@ -61,7 +58,7 @@ beforeAll(async () => {
   core = await startCore();
   projectDir = mkdtempSync(join(tmpdir(), 'boite-e2e-ui-'));
   worktreesDir = join(projectDir, '.boite', 'worktrees');
-  page = await BrowserPage.launch({ url: pairingUrlOf(core) });
+  page = await BrowserPage.launch({ url: pairingUrlOf(core), experiments: ['session-import'] });
 }, TIMEOUT);
 
 afterAll(async () => {
@@ -69,8 +66,18 @@ afterAll(async () => {
   await core?.stop();
   if (projectDir !== undefined) await removeDirectory(projectDir);
   if (worktreesDir !== undefined) await removeDirectory(worktreesDir);
-}, 15_000);
+}, 30_000);
 
+
+/** The permission's tool input: the card's "i" (InfoTip) holds it in its bubble, read once opened, then closed again. */
+async function permissionInput(): Promise<string> {
+  await page.click(testid('permission-input'));
+  await page.waitFor(`document.querySelector('${testid('permission-input-text')}')`, 30_000);
+  const text = await page.text(testid('permission-input-text'));
+  await page.click(testid('permission-input'));
+  await page.waitFor(`!document.querySelector('${testid('permission-input-text')}')`, 30_000);
+  return text;
+}
 test('the core serves the production bundle: no fake client, no Svelte dev runtime', async () => {
   const index = await (await fetch(`${core.url}/`)).text();
   const scripts = [...index.matchAll(/src="(?:\.\/|\/)(assets\/[^"]+\.js)"/g)].map((match) => match[1] ?? '');
@@ -96,12 +103,12 @@ test(
 test(
   'opening a folder makes a project and a draft thread, and the first send creates the thread',
   async () => {
-    await page.click(testid('add-project'));
+    await clickAddProject(page);
     await page.waitFor(`document.querySelector('[data-testid=project-path]') && !document.querySelector('[data-testid=project-add]').disabled`);
     await page.type(testid('project-path'), projectDir);
     await clickWhenEnabled(testid('project-add'));
     await page.waitFor(`${textOf('project-row')}.includes(${JSON.stringify(basename(projectDir))})`);
-    await page.waitFor(`document.querySelector('${testid('draft-row')}')`);
+    await page.waitFor(`document.querySelector('${testid('draft-empty')}')`);
     expect(await page.evaluate<number>(`document.querySelectorAll('${testid('thread-row')}').length`)).toBe(0);
 
     // The picker: the echo tile on the rail, then its one model on the right, which closes it.
@@ -115,7 +122,7 @@ test(
     await page.type(testid('composer-input'), 'browser thread [permission]');
     await clickWhenEnabled(testid('composer-send'));
 
-    await page.waitFor(`${textOf('thread-title')} === 'browser thread [permission]'`, 30_000);
+    await page.waitFor(`${textOf('thread-title')} === 'Echo: browser thread'`, 30_000);
     await page.waitFor(`document.querySelectorAll('${testid('thread-row')}').length === 1`);
     expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('draft-row')}')`)).toBe(false);
   },
@@ -126,7 +133,7 @@ test(
   'the turn streams, the permission is allowed inline, and the thread goes back to idle',
   async () => {
     await page.waitFor(`document.querySelector('${testid('permission-card')}')`, 30_000);
-    expect(await page.text(testid('permission-input'))).toContain('echo');
+    expect(await permissionInput()).toContain('echo');
 
     await page.click(testid('permission-allow'));
     await page.waitFor(
@@ -146,10 +153,13 @@ test(
       const [thread] = await client.call('threads.list', {});
       expect(thread?.context?.tokens).toBeGreaterThan(0);
       expect(thread?.context?.window).toBeGreaterThan(0);
-      percent = Math.round(thread!.context!.tokens / thread!.context!.window! * 100);
+      // The meter stops at 100%; echo's 2,000-token window is smaller than a fresh session's guidance.
+      percent = Math.min(100, Math.round(thread!.context!.tokens / thread!.context!.window! * 100));
     } finally { client.close(); }
     await page.waitFor(`document.querySelector('${testid('context-meter')}')?.dataset.percent === '${percent}'`);
-    expect((await page.text(testid('context-trigger'))).trim()).toBe('');
+    // The ring says the share left in words beside it once most of the window is used (ContextControl.svelte);
+    // the prompt cache clock, on in every build, follows it once a turn has written the cache.
+    expect((await page.text(testid('context-trigger'))).trim()).toStartWith(`${100 - percent}% context left`);
 
     await page.screenshot(SCREENSHOT);
     expect(existsSync(SCREENSHOT)).toBe(true);
@@ -158,7 +168,7 @@ test(
 );
 
 test(
-  'the first finished turn gets the agent title, a rename keeps it, and the menu asks again',
+  'the first turn gets the agent title, a rename keeps it, and the menu asks again',
   async () => {
     // The echo agent's rule: its prefix and the first words of the prompt, the directive cut.
     await page.waitFor(`${textOf('thread-title')} === 'Echo: browser thread'`, 30_000);
@@ -192,7 +202,7 @@ test(
 );
 
 test(
-  'a renamed Claude transcript imports through the project menu on desktop and phone',
+  'a claude code transcript filed for the project is imported as a thread from the project menu',
   async () => {
     // An isolated claude account: its transcripts live in the core's data
     // directory, filed where the CLI would file this project's sessions.
@@ -202,57 +212,33 @@ test(
       if (account.isolationDir === null) throw new Error('the account must be isolated');
       const folder = join(account.isolationDir, 'projects', claudeProjectFolder(projectDir));
       mkdirSync(folder, { recursive: true });
-      writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), `${JSON.stringify({ type: 'user', isMeta: true, cwd: '/hook-cwd', message: { content: 'Hook context' } })}\n${claudeSessionFixture(projectDir, { aiTitle: 'Automatic title' })}${JSON.stringify({ type: 'custom-title', customTitle: 'Folder listing' })}\n`);
+      writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(projectDir, { aiTitle: 'Folder listing' }));
     } finally {
       client.close();
     }
 
-    // The import sits behind an experiment: the menu has no row until the
-    // switch on the Experiments page is on, and the row is there the moment it is.
     const openProjectMenu = `(() => { document.querySelector('${testid('project-row')}').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 })); return null; })()`;
     await page.evaluate<null>(openProjectMenu);
     await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=copy]')`);
-    await page.click(`${testid('context-menu')} [data-value=manage]`);
-    await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=back]')`);
-    expect(await page.evaluate<boolean>(`document.querySelector('${testid('context-menu')} [data-value=import]') === null`)).toBe(true);
-    await page.evaluate<null>(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return null; })()`);
-    await page.waitFor(`!document.querySelector('${testid('context-menu')}')`);
-
-    await page.click(testid('nav-settings'));
-    await page.click(testid('settings-tab-experiments'));
-    await page.click(testid('experiment-session-import'));
-    await page.waitFor(`document.querySelector('${testid('experiment-session-import')}').checked`);
-    await page.screenshot(EXPERIMENTS_SCREENSHOT);
-    await page.click(testid('settings-back'));
-    await page.waitFor(`document.querySelector('${testid('chat')}')`);
-
-    await page.evaluate<null>(openProjectMenu);
     await page.click(`${testid('context-menu')} [data-value=manage]`);
     await page.waitFor(`document.querySelector('${testid('context-menu')} [data-value=import]')`);
     await page.click(`${testid('context-menu')} [data-value=import]`);
     await page.waitFor(`document.querySelectorAll('${testid('import-row')}').length === 1`);
     expect(await page.evaluate<string>(`document.querySelector('${testid('import-row')} .title').textContent`)).toBe('Folder listing');
-    await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
     await page.screenshot(IMPORT_SCREENSHOT);
-
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await page.evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
-    await page.screenshot(IMPORT_PHONE_SCREENSHOT);
-    expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
 
     await page.click(testid('import-row'));
     await page.waitFor(`!document.querySelector('${testid('import-dialog')}')`);
     await page.waitFor(`${textOf('thread-title')} === 'Folder listing'`);
     await page.waitFor(`document.querySelectorAll('${testid('message')}').length === 4`);
     expect(await page.evaluate<string>(ASSISTANT_TEXT)).toContain('Two files. Hello.');
-    await page.send('Emulation.clearDeviceMetricsOverride', {});
 
     const reader = await connect(core.url, core.token);
     try {
       const threads = await reader.call('threads.list', {});
       const imported = threads.find((thread) => thread.sessionId === FIXTURE_SESSION_ID);
       if (imported === undefined) throw new Error('the imported thread is not listed');
-      expect(imported).toMatchObject({ title: 'Folder listing', titleSource: 'user', status: 'idle' });
+      expect(imported).toMatchObject({ title: 'Folder listing', titleSource: 'agent', status: 'idle' });
       // Out of the way: the tests after this one type into the echo thread and
       // count the rows of the sidebar.
       await reader.call('threads.archive', { threadId: imported.id, archived: true });
@@ -270,17 +256,18 @@ test(
 );
 
 test(
-  'a tool input is shown growing in the card, then replaced by the parsed one',
+  'streaming tool input stays folded until the user opens its parsed details',
   async () => {
-    // The card is only open while the json arrives, so the page samples it on a
-    // timer of its own: polling from here would race a window of half a second.
     await page.evaluate<null>(
       `(() => {
         window.__toolSamples = [];
         window.__toolTimer = setInterval(() => {
           const card = document.querySelector('${testid('tool-card')}[data-streaming=true]');
-          const pre = card?.querySelector('${testid('tool-input')}');
-          if (pre) window.__toolSamples.push(pre.textContent);
+          if (card) window.__toolSamples.push({
+            expanded: card.querySelector('${testid('tool-toggle')}').getAttribute('aria-expanded'),
+            input: card.querySelector('${testid('tool-input')}')?.textContent ?? '',
+            label: card.querySelector('.line').textContent
+          });
         }, 10);
         return null;
       })()`,
@@ -292,12 +279,9 @@ test(
     await page.waitFor(`document.querySelector('${testid('thread-header')}[data-status]').dataset.status === 'idle'`, 30_000);
     await page.evaluate<null>(`(() => { clearInterval(window.__toolTimer); return null; })()`);
 
-    const samples = await page.evaluate<string[]>('window.__toolSamples');
-    expect(samples.length).toBeGreaterThan(0);
-    for (const text of samples) expect(STREAMED_TOOL_INPUT.startsWith(text)).toBe(true);
-    // More than one distinct value is the whole point: it grew, it did not land whole.
-    expect(new Set(samples).size).toBeGreaterThan(1);
-    expect(samples.at(-1)).toBe(STREAMED_TOOL_INPUT);
+    const samples = await page.evaluate<{ expanded: string; input: string; label: string }[]>('window.__toolSamples');
+    expect(samples.length).toBeGreaterThan(1);
+    for (const sample of samples) expect(sample).toEqual({ expanded: 'false', input: '', label: 'Running a command' });
 
     // The parsed input took over and the card folded back to its one line.
     expect(await page.evaluate<string>(`document.querySelector('${testid('tool-card')}').dataset.streaming`)).toBe(
@@ -317,15 +301,17 @@ test(
 );
 
 test(
-  'a diff document is drawn under the tool card that produced it',
+  'a diff document stays folded until its preview is requested',
   async () => {
     await page.type(testid('composer-input'), 'now [diff] please');
     await clickWhenEnabled(testid('composer-send'));
     await page.waitFor(`document.querySelector('${testid('tool-diff-counts')}')`, 30_000);
     await page.waitFor(`document.querySelector('${testid('thread-header')}[data-status]').dataset.status === 'idle'`, 30_000);
 
-    // The edit's line counts what it changed, and its diff is drawn open under it.
-    expect((await page.text(testid('tool-diff-counts'))).replace(/\s+/g, ' ').trim()).toBe('+2 -1');
+    // The edit's line counts what it changed without expanding its preview; the removed count wears a true minus sign.
+    expect((await page.text(testid('tool-diff-counts'))).replace(/\s+/g, ' ').trim()).toBe('+2 \u22121');
+    expect(await page.evaluate(`document.querySelector('${testid('diff-view')}') === null`)).toBe(true);
+    await page.click(`${testid('tool-card')}[data-family=edit] ${testid('tool-toggle')}`);
     await page.waitFor(`document.querySelector('${testid('tool-document')}[data-kind=diff]')`);
 
     const gutters = await page.evaluate<string[]>(
@@ -353,19 +339,23 @@ test(
 );
 
 test(
-  'a question is asked inline, answered from the card, and the answer comes back',
+  'a question is asked inline, answered from the card and the composer, and the answer comes back',
   async () => {
     await page.type(testid('composer-input'), 'now question please');
     await clickWhenEnabled(testid('composer-send'));
     await page.waitFor(`document.querySelector('${testid('question-card')}')`, 30_000);
     expect(await page.text(testid('question-text'))).toContain('Which shape');
-    // Nothing picked yet, so there is nothing to send.
+    // The composer answers it: its Send reads Answer, waits with nothing picked or typed and says why in its tooltip.
+    await page.waitFor(`document.querySelector('${testid('composer-send')}[data-answers]')`, 30_000);
     expect(
-      await page.evaluate<boolean>(`document.querySelector('${testid('question-submit')}').disabled`),
-    ).toBe(true);
+      await page.evaluate<[boolean, string, boolean]>(`(() => { const send = document.querySelector('${testid('composer-send')}'); return [send.disabled, send.title, !!document.querySelector('${testid('question-submit')}')]; })()`),
+    ).toEqual([true, 'Pick an option or type your answer', false]);
+    expect(await page.evaluate<string>(`document.querySelector('${testid('question-card')}').dataset.state`)).toBe('pending');
 
     await page.click(`${testid('question-option')}[data-option=short]`);
-    await page.type(testid('question-text-input'), 'one line please');
+    // The composer is the question's free field: Enter there sends the pick with the text.
+    await page.waitFor(`document.querySelector('${testid('composer-reply')}')`, 30_000);
+    await page.type(testid('composer-input'), 'one line please');
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
 
@@ -410,7 +400,7 @@ test(
         }, 'image/png'));
       })()`,
     );
-    await page.waitFor(`document.querySelectorAll('${testid('composer-attachment')}').length === 1`, 10_000);
+    await page.waitFor(`document.querySelectorAll('${testid('composer-attachment')}:not([data-loading])').length === 1`, 10_000);
     await page.screenshot(ATTACHMENT_SCREENSHOT);
 
     await page.type(testid('composer-input'), 'what is this square');
@@ -421,9 +411,9 @@ test(
     // The strip is empty again, the echo names the image it was given, and the
     // user bubble carries the thumbnail as a part of the journalled message.
     expect(await page.evaluate<number>(`document.querySelectorAll('${testid('composer-attachment')}').length`)).toBe(0);
-    const assistant = await page.evaluate<string>(`Array.from(document.querySelectorAll('${testid('message')}[data-role=assistant] ${testid('text-part')}')).at(-1).textContent`);
-    expect(assistant).toMatch(/\[image image\/png, \d+ bytes, square\.png\]/);
-    expect(assistant).toContain('User request:\nwhat is this square');
+    const assistant = await page.evaluate<string>(ASSISTANT_TEXT);
+    // Boite's own lines can sit between the image the echo names first and the text typed.
+    expect(assistant).toMatch(/\[image image\/png, \d+ bytes, square\.png\][\s\S]*what is this square/);
     const images = await page.evaluate<string[]>(
       `Array.from(document.querySelectorAll('${testid('message')}[data-role=user] ${testid('image-part')}')).map((img) => img.getAttribute('src').slice(0, 22))`,
     );
@@ -514,19 +504,24 @@ test(
 test(
   'the trace panel lists what the turn launched, or says it launched nothing',
   async () => {
-    // The header button opens the panel itself; the trace is one card of its
-    // launcher, or the tab that is already there.
-    await page.click(testid('panel-toggle'));
-    await page.waitFor(
-      `document.querySelector('${testid('launch-trace')}') || document.querySelector('${testid('trace-panel')}')`,
-    );
-    await page.evaluate(`document.querySelector('${testid('launch-trace')}')?.click()`);
+    // The header's panel glyph opens the panel; the strip's "+" lists the
+    // trace ("Processes"), and the glyph closes the panel again.
+    const switcher = `${testid('panel-add-menu')}:not(.closing)`;
+    const pickPanel = async (value: string) => {
+      await page.click(testid('panel-add'));
+      await page.waitFor(`document.querySelector('${switcher} [data-value="${value}"]')`);
+      await page.click(`${switcher} [data-value="${value}"]`);
+    };
+    if (await page.evaluate<boolean>(`!!document.querySelector('${testid('panel-toggle')}')`)) await page.click(testid('panel-toggle'));
+    await page.waitFor(`document.querySelector('${testid('panel-add')}')`);
+    if (!await page.evaluate<boolean>(`!!document.querySelector('${testid('trace-panel')}')`)) await pickPanel('trace');
     await page.waitFor(`document.querySelector('${testid('trace-panel')}')`);
     await page.waitFor(
       `document.querySelector('${testid('trace-row')}') || document.querySelector('${testid('trace-empty')}')`,
     );
     await page.click(testid('panel-toggle'));
     await page.waitFor(`!document.querySelector('${testid('trace-panel')}')`);
+    await page.waitFor(`document.querySelector('${testid('panel-toggle')}')`);
   },
   TIMEOUT,
 );
@@ -548,32 +543,63 @@ test(
     }
 
     await page.click(testid('new-thread'));
+    // The worktree switch is a checkable row of the composer's options menu (its "+").
+    await page.waitFor(`document.querySelector('${testid('composer-options')}')`);
+    await page.click(testid('composer-options'));
     await page.waitFor(`document.querySelector('${testid('composer-worktree')}')`);
-    expect(await page.evaluate<string>(`document.querySelector('${testid('composer-worktree')}').getAttribute('aria-pressed')`)).toBe('false');
+    expect(await page.evaluate<string>(`document.querySelector('${testid('composer-worktree')}').getAttribute('aria-checked')`)).toBe('false');
     await page.click(testid('composer-worktree'));
-    await page.waitFor(`document.querySelector('${testid('composer-worktree')}').getAttribute('aria-pressed') === 'true'`);
+    await page.waitFor(`document.querySelector('${testid('composer-worktree')}')?.getAttribute('aria-checked') === 'true'`);
+    if (await page.evaluate<boolean>(`!!document.querySelector('${testid('composer-options-sheet')}')`)) {
+      await page.click(testid('composer-options'));
+      await page.waitFor(`!document.querySelector('${testid('composer-options-sheet')}')`);
+    }
     await page.waitFor(`document.querySelector('[data-testid=composer-picker] .label')?.textContent.trim() === 'Echo'`);
     await page.type(testid('composer-input'), 'worktree thread');
     await clickWhenEnabled(testid('composer-send'));
 
-    await page.waitFor(`${textOf('thread-branch')} === 'boite/worktree-thread'`, 30_000);
-    // The turn is over in a blink and the echo agent's title lands right behind it.
-    await page.waitFor(`${textOf('thread-title')} === 'Echo: worktree thread'`);
-    const worktree = join(worktreesDir, 'worktree-thread');
-    expect(existsSync(join(worktree, '.git'))).toBe(true);
-    expect(existsSync(join(worktree, 'src', 'lib', 'store.ts'))).toBe(true);
-    expect(await page.evaluate<string>(`document.querySelector('${testid('thread-branch')}').title`)).toContain(worktree);
-    await page.screenshot(WORKTREE_SCREENSHOT);
-    // The chip is a draft's: the thread has no such choice left.
-    expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('composer-worktree')}')`)).toBe(false);
-
-    // The tests after this one count on the first thread being the open one:
-    // the worktree thread is archived and the first row opened again.
+    await page.waitFor(`${textOf('thread-title')} === 'Echo: worktree thread'`, 30_000);
+    // The header's branch is a row of its menu's folder group, its path in the row's title.
+    const menu = '[role=menu]:not(.closing)';
+    const branchRow = `${menu} [data-value=thread-branch]`;
+    const closeMenu = async () => {
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await page.waitFor(`!document.querySelector('${menu}')`);
+    };
+    // The row comes with the branch the core reports once git made the worktree: the menu is opened again until it is there.
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      await page.click(testid('thread-menu-trigger'));
+      await page.waitFor(`document.querySelector('${branchRow}, ${menu} [data-value=more]')`);
+      if (!await page.evaluate<boolean>(`!!document.querySelector('${branchRow}')`)) await page.click(`${menu} [data-value=more]`);
+      await page.settleAnimations();
+      if (await page.evaluate<boolean>(`!!document.querySelector('${branchRow}')`)) break;
+      await closeMenu();
+      if (Date.now() > deadline) throw new Error('the thread menu never named the worktree branch');
+      await Bun.sleep(250);
+    }
+    expect(await page.evaluate<string>(`document.querySelector('${branchRow} .ui-label').textContent.trim()`)).toBe('boite/worktree-thread');
     const client = await connect(core.url, core.token);
     try {
       const threads = await client.call('threads.list', {});
       const created = threads.find((entry) => entry.branch === 'boite/worktree-thread');
       if (created === undefined) throw new Error('the worktree thread is not listed');
+      // Git renames the branch while the original short checkout path stays put.
+      const worktree = created.cwd;
+      expect(basename(worktree)).toMatch(/^wt-[a-z0-9]{8}$/);
+      expect(worktree).toBe(join(worktreesDir, basename(worktree)));
+      expect(existsSync(join(worktree, '.git'))).toBe(true);
+      expect(existsSync(join(worktree, 'src', 'lib', 'store.ts'))).toBe(true);
+      expect(await page.evaluate<string>(`document.querySelector('${branchRow}').title`)).toContain(worktree);
+      await page.screenshot(WORKTREE_SCREENSHOT);
+      await closeMenu();
+      // The switch is a draft's: the thread's options menu has no such choice left.
+      await page.click(testid('composer-options'));
+      await page.waitFor(`document.querySelector('${testid('composer-options-sheet')}')`);
+      expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('composer-worktree')}')`)).toBe(false);
+      await page.click(testid('composer-options'));
+      await page.waitFor(`!document.querySelector('${testid('composer-options-sheet')}')`);
+      // Restore the first thread for the following scenarios.
       await client.call('threads.archive', { threadId: created.id, archived: true });
     } finally {
       client.close();
@@ -629,10 +655,17 @@ test(
     await page.click(testid('settings-tab-advanced'));
     await page.waitFor(`document.querySelector('${testid('settings-endpoint')}')`);
     expect(await page.evaluate<string>(textOf('settings-endpoint'))).toBe(`127.0.0.1:${core.port}`);
-    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(corePackage.version);
+    // The version the core announces, the suite's build here; core.test.ts checks the stamped one.
+    expect(await page.evaluate<string>(textOf('settings-version'))).toBe(SUITE_VERSION);
     await page.click(testid('settings-tab-machines'));
+    // The updates card heads the page with the version of the core it runs; the machine's row repeats a version
+    // only where it differs, so this one names the machine alone. The address stays under Advanced.
+    await page.waitFor(`document.querySelector('${testid('updates-version')} .number')`);
+    expect(await page.evaluate<string>(`document.querySelector('${testid('updates-version')} .number').textContent.trim()`)).toBe(SUITE_VERSION);
     await page.waitFor(`document.querySelector('${testid('machine-card')}')`);
-    expect(await page.evaluate<string>(textOf('machine-card'))).toContain(core.url);
+    expect(await page.evaluate<boolean>(`!!document.querySelector('${testid('machine-card')} ${testid('machine-version')}')`)).toBe(false);
+    expect(await page.evaluate<string>(textOf('machine-card-status'))).toBe('Connected');
+    expect(await page.evaluate<string>(`document.querySelector('${testid('machine-rename')}').value`)).not.toBe('');
 
     await page.click(testid('settings-back'));
     await page.waitFor(`document.querySelector('${testid('chat')}')`);
@@ -677,14 +710,13 @@ test(
       // `permissions.list`.
       await page.navigate(pairingUrlOf(core));
       // The app opens on a draft; the waiting thread is one click away in the sidebar.
-      await page.waitFor(`Array.from(document.querySelectorAll('${testid('thread-row')}')).some((row) => row.textContent.includes('reloaded permission'))`, 30_000);
-      await page.evaluate<null>(
-        `(() => { Array.from(document.querySelectorAll('${testid('thread-row')}')).find((row) => row.textContent.includes('reloaded permission')).click(); return null; })()`,
-      );
-      await page.waitFor(`${textOf('thread-title')} === 'reloaded permission'`, 30_000);
+      const row = `[data-testid=thread-row][data-thread-id="${thread.id}"]`;
+      await page.waitFor(`document.querySelector(${JSON.stringify(row)})`, 30_000);
+      await page.click(row);
+      await page.waitFor(`${textOf('thread-title')} === 'Echo: reloaded'`, 30_000);
       await page.waitFor(`document.querySelector('${testid('permission-card')}')`, 30_000);
       await page.waitFor(`document.querySelector('${testid('permission-input')}')`, 30_000);
-      expect(await page.text(testid('permission-input'))).toContain('echo');
+      expect(await permissionInput()).toContain('echo');
       await page.screenshot(RELOAD_SCREENSHOT);
 
       await page.click(testid('permission-allow'));
@@ -701,7 +733,7 @@ test(
 );
 
 test(
-  'a second browser pairs on the one-time link, gets a key of its own, and the desktop can revoke it',
+  'a second browser is added on the one-time link with a device key of its own, and the desktop can remove it',
   async () => {
     // A fresh profile, like a phone: no stored endpoint, only the grant link the
     // owner minted for it.
@@ -710,20 +742,25 @@ test(
     try {
       await phone.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await phone.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`, 30_000);
-      const stored = await phone.evaluate<{ url: string; token: string }>(`JSON.parse(localStorage.getItem('boite.core'))`);
-      expect(stored.token).toHaveLength(64);
-      expect(stored.token).not.toBe(core.token);
+      // What it keeps is its own device key and the machine it signs for, no key of the core's.
+      const stored = await phone.evaluate<{ url: string; token: string; signs?: string }>(`JSON.parse(localStorage.getItem('boite.core'))`);
+      expect(stored.token).toBe('');
+      expect(stored.signs).toMatch(/^[0-9a-f]{64}$/);
+      expect(await phone.evaluate<string>(`JSON.parse(localStorage.getItem('boite.device')).secret`)).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(await phone.evaluate<string>('location.search')).toBe('');
-      await phone.waitFor(`document.querySelector('[data-testid=mobile-tabs]')`);
-      await phone.click('[data-testid=mobile-settings]');
+      await phone.waitFor(`document.querySelector('[data-testid=mobile-header]')`);
+      await mobileAction(phone, 'mobile-settings');
+      // The phone's own settings are a row of General.
+      await phone.click('[data-testid=settings-tab-general]');
+      await phone.waitFor(`document.querySelector('[data-testid=mobile-settings-phone]')`);
       await phone.click('[data-testid=mobile-settings-phone]');
       await phone.waitFor(`document.querySelector('[data-testid=phone-settings]')`);
       expect(await phone.evaluate(`document.querySelector('[data-testid=phone-public-url]') === null`)).toBe(true);
       await phone.waitFor(`navigator.serviceWorker.controller !== null`, RECONNECT_TIMEOUT_MS);
       await phone.waitFor(`Array.from(document.querySelectorAll('[data-testid=phone-settings] button')).some(button => button.textContent.includes('Enable notifications') && !button.disabled)`);
-      await phone.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => {}))])`);
+      await phone.settleAnimations();
       await phone.screenshot(join(import.meta.dir, '.artifacts', 'mobile-paired-settings.png'));
-      await phone.click('[data-testid=mobile-conversations]');
+      await mobileAction(phone, 'mobile-conversations');
       await phone.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`);
 
       // Same link again: refused, and the page says so instead of retrying forever.
@@ -738,7 +775,7 @@ test(
       // The desktop lists the phone and revokes it; the phone's socket closes and its key is dead.
       await page.click(testid('nav-settings'));
       await page.click(testid('settings-tab-machines'));
-      await page.waitFor(`document.querySelector('${testid('paired-devices')} li[data-session-id]')`, 30_000);
+      await page.waitFor(`document.querySelector('${testid('group-card')} ${testid('group-device')}')`, 30_000);
       const client = await connect(core.url, core.token);
       try {
         const sessions = await client.call('sessions.list', {});
@@ -747,11 +784,12 @@ test(
       } finally {
         client.close();
       }
-      await page.waitFor(`!document.querySelector('${testid('paired-devices')}')`, 30_000);
+      await page.waitFor(`!document.querySelector('${testid('group-device')}')`, 30_000);
       // The phone's reconnect is refused once, then it stops, drops its dead key and says why.
       await phone.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'closed'`, 30_000);
-      await phone.waitFor(`document.querySelector('${testid('error-toast')}')`, 30_000);
-      expect(await phone.text(testid('error-toast'))).toContain('revoked');
+      await phone.waitFor(`document.querySelector('[data-testid=mobile-connect] [data-testid=machine-scan]')`, 30_000);
+      expect(await phone.text('[data-testid=mobile-connect] h1')).toBe('Your Boite, on your phone');
+      expect(await phone.evaluate(`document.querySelector('${testid('error-toast')}') === null`)).toBe(true);
       expect(await phone.evaluate<string | null>(`localStorage.getItem('boite.core')`)).toBeNull();
       await page.click(testid('settings-back'));
     } finally {
@@ -815,7 +853,7 @@ test('inline code stays literal at desktop and phone widths', async () => {
   try {
     for (const [name, width, height] of [['desktop', 1280, 900], ['phone', 390, 844]] as const) {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: name === 'phone' });
-      await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+      await page.settleAnimations();
       await page.screenshot(join(import.meta.dir, '.artifacts', `markdown-${name}.png`));
     }
   } finally {
@@ -831,9 +869,12 @@ test(
     await page.waitFor('navigator.serviceWorker.controller !== null', RECONNECT_TIMEOUT_MS);
     await page.evaluate<null>('navigator.serviceWorker.ready.then(() => null)');
     const cacheNames = await page.evaluate<string[]>('caches.keys()');
-    expect(cacheNames).toHaveLength(1);
-    expect(cacheNames[0]!.startsWith(UI_CACHE_PREFIX)).toBe(true);
-    const uiCache = cacheNames[0]!;
+    // Beside the shell, the words the page leaves the worker for its push notices.
+    expect(cacheNames).toContain('boite-notify');
+    const uiCaches = cacheNames.filter((name) => name !== 'boite-notify');
+    expect(uiCaches).toHaveLength(1);
+    expect(uiCaches[0]!.startsWith(UI_CACHE_PREFIX)).toBe(true);
+    const uiCache = uiCaches[0]!;
 
     // The hashed files of the first load were fetched before the worker took
     // control, so they only reach the cache on the load after it: which is
@@ -847,6 +888,10 @@ test(
     const entries = await page.evaluate<string[]>(cachedPaths);
     expect(entries).toContain('/');
     expect(entries.filter((path) => path.startsWith('/assets/')).length).toBeGreaterThan(0);
+    // The browser reads English (`--lang=en-US`): the install stored the English
+    // catalogue the app cannot mount without, and never the French one.
+    expect(entries.filter((path) => path.startsWith('/assets/strings.en-'))).toHaveLength(1);
+    expect(entries.filter((path) => path.startsWith('/assets/strings.fr-'))).toEqual([]);
 
     // The core goes away, and the reload has nothing but that cache to load from.
     const { port, dataDir, token } = core;

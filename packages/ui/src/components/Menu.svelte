@@ -1,97 +1,175 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
-  import { Settings } from '@lucide/svelte';
-  import { Closing } from '../lib/closing.svelte';
+  import { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { floating } from '../lib/floating';
-  import type { MenuItem } from '../lib/menu';
-  import ProjectTile from './ProjectTile.svelte';
+  import { dangerLast, menuRows, moveMenuFocus, type MenuItem } from '../lib/menu';
+  import MenuRows from './MenuRows.svelte';
 
   let {
-    items,
+    items = [],
     onpick,
     align = 'start',
     placement = 'top',
     variant = 'chip',
+    switches = false,
+    disabled = false,
     label,
+    titled = true,
+    heading,
+    cap,
+    panel,
+    panelLabel,
+    popupTestid,
+    beforeopen,
+    oncontextmenu,
     testid,
+    onclose,
     children
   }: {
-    items: MenuItem[];
-    onpick: (id: string) => void;
+    items?: MenuItem[];
+    onpick?: (id: string) => void;
     align?: 'start' | 'end';
     /** Where the popover sits: above the trigger, the composer's way, or under it. */
     placement?: 'top' | 'bottom';
-    /** `text` reads as the sentence it sits in: no fill, no border, the parent's type. */
-    variant?: 'chip' | 'ghost' | 'text';
+    /** `text` reads as the sentence it sits in: no fill, no border, the parent's type. `icon` is app.css's icon button; `button` a small outline button, as a notice's action. */
+    variant?: 'chip' | 'ghost' | 'text' | 'icon' | 'button';
+    /** Show persistent toggles with switches and keep the menu open while adjusting them. */
+    switches?: boolean;
+    disabled?: boolean;
     label: string;
+    /** False where the caller draws its own name card beside the trigger (the list's foot): no native tooltip on top of it. */
+    titled?: boolean;
+    /** What the menu acts on, a thread or a project: a phone sheet's title. The label stands in. */
+    heading?: string;
+    /** The list's tallest desktop height in px, where the room exists for a long list to show whole (lib/floating.ts). */
+    cap?: number;
+    /** The rail's side-aligned dialog can render the menu items in its body. */
+    panel?: Snippet<[(restoreFocus?: boolean) => void, Snippet, boolean]>;
+    panelLabel?: string;
+    popupTestid?: string;
+    /** Return a callback for an alternate action that should only run while opening is still current. */
+    beforeopen?: () => boolean | (() => void) | Promise<boolean | (() => void)>;
+    oncontextmenu?: (event: MouseEvent) => void;
     testid?: string;
+    /** The list closed: a caller that swapped in a submenu's rows puts its first list back. */
+    onclose?: () => void;
     children: Snippet;
   } = $props();
+  const surfaceId = $props.id();
 
-  const popover = new Closing();
+  const popover = new AnchoredPopover(() => root, () => trigger);
+  /** The rows a row's own `items` opened in place, until its way back or the close. */
+  let nested = $state<MenuItem[] | null>(null);
+  let shownItems = $derived(nested ?? items);
+  let ordered = $derived(dangerLast(shownItems));
   let root = $state<HTMLDivElement | undefined>(undefined);
   let trigger = $state<HTMLButtonElement | undefined>(undefined);
+  let surface = $state<HTMLDivElement>();
+  let request = 0;
+  let opening = false;
+  /** The list opened as a phone sheet (lib/floating.ts marks it), which shows a title. */
+  let sheet = $state(false);
 
-  /** The keyboard lands on the first item the moment the list is there. */
+  /** The list was open since its last close: what puts the first level back waits for the exit to end. */
+  let wasOpen = false;
+  /** The keyboard lands on the first item the moment the list is there. A phone
+      sheet holds the focus on itself instead: no row, Delete included, opens lit.
+      The way out plays with the rows it closed on; only once gone does the list
+      go back to its first level and tell the caller. */
   $effect(() => {
-    if (!popover.open) return;
-    void tick().then(() => rows()[0]?.focus({ preventScroll: true }));
+    if (!popover.open) {
+      if (popover.shown || !wasOpen) return;
+      wasOpen = false; sheet = false; nested = null; onclose?.();
+      return;
+    }
+    wasOpen = true;
+    void popover.focusOnOpen(() => surface, (atSheet) => {
+      sheet = atSheet;
+      return panel ? surface : menuRows(root)[0];
+    });
   });
-
-  function rows(): HTMLElement[] {
-    return root ? Array.from(root.querySelectorAll<HTMLElement>('[data-row]:not(:disabled)')) : [];
-  }
 
   function toggle(event: MouseEvent) {
     event.stopPropagation();
-    popover.toggle();
+    if (disabled) return;
+    if (popover.open || opening) close();
+    else void show();
+  }
+
+  async function show() {
+    if (!beforeopen) { popover.show(); return; }
+    const current = ++request;
+    opening = true;
+    try {
+      const result = await beforeopen();
+      if (current !== request || !trigger?.isConnected || disabled) return;
+      if (typeof result === 'function') result();
+      else if (result) popover.show();
+    } finally {
+      if (current === request) opening = false;
+    }
+  }
+
+  function close(restoreFocus = true) {
+    request += 1;
+    opening = false;
+    popover.close(restoreFocus);
   }
 
   function pick(item: MenuItem) {
-    if (item.disabled) return;
-    popover.hide();
-    onpick(item.id);
+    if (disabled || item.disabled) return;
+    // The picked row leaves with the list: the keyboard goes back to the trigger first, so a dialog the pick opens
+    // gives it back there, as Escape does.
+    // A submenu or its way back swaps the rows in place: the list stays, the keys land on its first row.
+    if (item.submenu || item.back) {
+      if (item.items) nested = item.items;
+      else if (item.back && nested) nested = null;
+      else onpick?.(item.id);
+      void tick().then(() => menuRows(root)[0]?.focus({ preventScroll: true }));
+      return;
+    }
+    if (!switches || item.checked === undefined) close();
+    onpick?.(item.id);
   }
 
   /** A press, not a click: another menu's trigger stops its click from bubbling here. */
   function onWindowPointerdown(event: PointerEvent) {
-    if (!popover.open) return;
+    if (!popover.open && !opening) return;
     if (root && event.target instanceof Node && root.contains(event.target)) return;
-    popover.hide();
+    close(false);
   }
 
   function onkeydown(event: KeyboardEvent) {
+    if (disabled) return;
     if (event.key === 'Escape') {
-      if (!popover.open) return;
+      if (!popover.open && !opening) return;
+      event.preventDefault();
       event.stopPropagation();
-      popover.hide();
-      trigger?.focus({ preventScroll: true });
+      close();
       return;
     }
     if (!popover.open) {
       if (event.key !== 'ArrowDown') return;
       event.preventDefault();
-      popover.show();
+      if (!opening) void show();
       return;
     }
-    const list = rows();
+    const list = menuRows(root);
     if (list.length === 0) return;
     const active = document.activeElement as HTMLElement | null;
-    const index = active ? list.indexOf(active) : -1;
-    if (event.key === 'Enter') {
-      if (index < 0) return;
+    const focused = shownItems.find((item) => item.id === active?.dataset['value']);
+    if (event.key === 'Enter' || (event.key === 'ArrowRight' && focused?.submenu)) {
+      if (!focused || !active || !list.includes(active)) return;
       event.preventDefault();
-      const chosen = items.find((item) => item.id === active?.dataset['value']);
-      if (chosen) pick(chosen);
+      pick(focused);
       return;
     }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
-    event.preventDefault();
-    let next = 0;
-    if (event.key === 'ArrowDown') next = (index + 1) % list.length;
-    else if (event.key === 'ArrowUp') next = (index - 1 + list.length) % list.length;
-    else if (event.key === 'End') next = list.length - 1;
-    list[next]?.focus({ preventScroll: true });
+    if (event.key === 'ArrowLeft') {
+      const back = shownItems.find((item) => item.back);
+      if (back) { event.preventDefault(); pick(back); }
+      return;
+    }
+    moveMenuFocus(event, list);
   }
 </script>
 
@@ -101,16 +179,22 @@
   <button
     type="button"
     class="trigger"
-    class:chip={variant === 'chip'}
+    class:small={variant === 'ghost' || variant === 'button'}
+    class:ui-chip={variant === 'chip'}
     class:ghost={variant === 'ghost'}
+    class:icon={variant === 'ghost'}
     class:text={variant === 'text'}
-    aria-haspopup="menu"
+    class:icon-button={variant === 'icon'}
+    aria-haspopup={panel ? 'dialog' : 'menu'}
     aria-expanded={popover.open}
+    aria-controls={popover.open ? surfaceId : undefined}
     aria-label={label}
-    title={label}
+    title={titled ? label : undefined}
     data-testid={testid}
     bind:this={trigger}
+    {disabled}
     onclick={toggle}
+    {oncontextmenu}
     {onkeydown}
   >
     {@render children()}
@@ -118,112 +202,62 @@
 
   {#if popover.shown}
     <div
+      id={surfaceId}
       class="popover"
+      class:switches
+      class:panel={panel !== undefined}
       class:end={align === 'end'}
       class:below={placement === 'bottom'}
       class:closing={popover.closing}
-      role="menu"
+      role={panel ? 'dialog' : 'menu'}
+      aria-label={panelLabel}
       tabindex="-1"
+      bind:this={surface}
       {onkeydown}
       use:popover.attach
-      use:floating={{ anchor: () => trigger ?? null, placement, align, dismiss: () => popover.hide() }}
+      use:floating={{ anchor: () => trigger ?? null, placement, align: panel ? 'end' : align,
+        side: panel ? 'right' : undefined, sideAnchor: panel ? () => trigger?.closest<HTMLElement>('.rail') ?? null : undefined,
+        layoutAnchor: panel ? () => trigger?.closest<HTMLElement>('.sidebar-foot') ?? null : undefined,
+        cap: panel ? 460 : cap, dismiss: () => close(false) }}
       onanimationend={popover.end}
-      data-testid={testid ? `${testid}-menu` : undefined}
+      data-testid={popupTestid ?? (testid ? `${testid}-menu` : undefined)}
     >
-      {#each items as item (item.id)}
-        {#if item.separator}
-          <div class="separator" role="separator"></div>
-        {:else}
-        <button
-          type="button"
-          class="item"
-          class:active={item.active}
-          class:danger={item.danger}
-          class:hide-mark={item.hideActiveMark}
-          role="menuitem"
-          disabled={item.disabled}
-          data-row
-          data-value={item.id}
-          title={item.title}
-          onclick={() => pick(item)}
-        >
-          <span class="label">
-            {#if item.icon === 'settings'}<Settings size={14} strokeWidth={1.75} />{/if}
-            {#if item.projectTile}<ProjectTile project={item.projectTile.project} store={item.projectTile.store} size={18} />{/if}
-            {#if item.glyph}<span class="glyph" class:live={item.live}><item.glyph size={14} strokeWidth={1.75} /></span>{/if}
-            {#if item.status}<span class="status-dot" data-tone={item.status.tone} role="img" aria-label={item.status.label} title={item.status.label}></span>{/if}
-            {item.label}
-          </span>
-          {#if item.hint}
-            <span class="hint">{item.hint}</span>
-          {/if}
-        </button>
-        {/if}
-      {/each}
+      {#snippet itemRows()}
+        <MenuRows {ordered} {pick} {sheet} {switches} />
+      {/snippet}
+      {#if panel}
+        {@render panel(close, itemRows, popover.open)}
+      {:else}
+        <!-- A second level's back row names it: no sheet title over it. -->
+        {#if switches && !sheet}<div class="heading ui-label" aria-hidden="true">{label}</div>
+        {:else if sheet && !ordered[0]?.back}<div class="sheet-title" aria-hidden="true">{heading ?? label}</div>{/if}
+        {@render itemRows()}
+      {/if}
     </div>
   {/if}
 </div>
 
 <style>
-  .separator { height: 1px; background: var(--color-border); margin: 4px 6px; }
-  .label { display: flex; align-items: center; gap: 6px; }
-  .glyph { display: inline-flex; color: var(--color-muted-foreground); margin-right: 2px; }
-  .glyph.live { color: var(--color-live); }
-  .item.hide-mark.active { background: var(--color-active); }
-  .status-dot { display: inline-block; width: 6px; height: 6px; flex: none; border-radius: 50%; margin-right: 8px; vertical-align: middle; background: var(--color-live); }
-  .status-dot[data-tone='success'] { background: var(--color-success); }
-  .status-dot[data-tone='danger'] { background: var(--color-danger); }
+  .popover:global([data-mobile-sheet='true']) { padding-inline: var(--space-2); }
+  .popover:has(> :global(.item > .hint)) { gap: var(--space-1); }
+  /* The list holds the focus only to keep the keys; its rows wear the ring. */
+  .popover:focus { outline: none; }
+  .sheet-title { padding: 0 var(--space-4) var(--space-3); color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 600; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+  /* One head form for every overlay: the section's (above), the ContextMenu's and the palette's groups. */
+  /* `.ui-label` pulls its box in by half a line on each side: here that let the first row's ring cover the words. */
+  .heading { margin-block: 0; padding: var(--space-1) var(--overlay-row-pad) var(--space-2); color: var(--color-subtle); font-size: var(--text-xs); font-weight: 600; }
+  /* Wide enough that each switch's name holds one line. */
+  .popover.switches { width: min(320px, calc(100vw - 24px)); padding: var(--space-2); }
   .menu {
     position: relative;
     display: inline-flex;
   }
 
-  .trigger {
-    cursor: pointer;
-    height: var(--control-sm);
-    justify-content: center;
-    transition:
-      background var(--dur-2) var(--ease-out-quint),
-      color var(--dur-2) var(--ease-out-quint);
-  }
-
-  .trigger.ghost {
-    width: var(--control-sm);
-    padding: 0;
-    border-color: transparent;
-    background: transparent;
-    color: var(--color-muted-foreground);
-    border-radius: var(--radius-md);
-  }
-
-  .trigger:hover,
-  .trigger[aria-expanded='true'] {
-    background: var(--color-surface-3);
+  /* The trigger is a button of the family (app.css): a small secondary, a ghost
+     icon, a text button or an icon button; an open menu holds its hover fill. */
+  .trigger[aria-expanded='true']:not(.icon-button) {
+    background: var(--color-active);
     color: var(--color-foreground);
-  }
-
-  .trigger:hover:not(.ghost):not(.text),
-  .trigger[aria-expanded='true']:not(.ghost):not(.text) {
-    background: var(--control-glaze) var(--color-control-hover);
-  }
-
-  /* A word inside a sentence, not a control parked in one: it takes the type
-     and the colour of whatever it sits in and only fills under the pointer. */
-  .trigger.text {
-    height: auto;
-    padding: 2px 6px;
-    gap: 4px;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    border-radius: var(--radius-md);
-  }
-
-  .trigger.text:hover,
-  .trigger.text[aria-expanded='true'] {
-    background: var(--color-hover);
-    color: inherit;
   }
 
   .popover {
@@ -232,11 +266,11 @@
     left: 0;
     min-width: 200px;
     max-width: 320px;
-    padding: 4px;
-    background: var(--color-surface-2);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow-e2);
+    padding: var(--overlay-pad);
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-overlay);
     /* The list reads at the body size wherever the trigger sits, a heading
        included: it never inherits the type of the sentence around it. */
     font-size: var(--text-base);
@@ -245,12 +279,17 @@
     display: flex;
     flex-direction: column;
     gap: 1px;
-    animation: pop var(--dur-2) var(--ease-out-quint);
+    animation: pop var(--motion-duration) var(--motion-curve);
     transform-origin: bottom left;
   }
 
+  /* A capped list scrolls: a row that shrank instead let its hint run over the next one. */
+  .popover > * { flex: none; }
+  .popover.panel { width: min(360px, calc(100vw - 24px)); max-width: none; padding: 0; color: var(--color-foreground); overflow: hidden; transform-origin: bottom left; }
+  .popover.panel > :global(.popover-frame) { flex: 1; }
+
   .popover.closing {
-    animation-name: pop-out;
+    animation: pop-out var(--motion-duration) var(--motion-curve);
     pointer-events: none;
   }
 
@@ -270,57 +309,4 @@
     transform-origin: top right;
   }
 
-  /* A one-line item is as tall as a context menu row; a hint below grows it. */
-  .item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 0;
-    height: auto;
-    min-height: var(--control);
-    padding: 4px 8px;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-foreground);
-    text-align: left;
-    white-space: normal;
-  }
-
-  .item:hover:not(:disabled),
-  .item:focus-visible {
-    background: var(--color-hover);
-    outline: none;
-  }
-
-  /* A full width row does not shrink under the finger, it fills one step more. */
-  .item:active:not(:disabled) {
-    transform: none;
-    background: var(--color-active);
-  }
-
-  .item.active:not(.hide-mark) .label::after {
-    content: '';
-    display: inline-block;
-    width: 5px;
-    height: 5px;
-    margin-left: 8px;
-    border-radius: 50%;
-    background: var(--color-foreground);
-    vertical-align: middle;
-  }
-
-  .item.danger {
-    color: var(--color-danger);
-  }
-
-  .label {
-    font-weight: 500;
-  }
-
-  .hint {
-    font-size: var(--text-sm);
-    color: var(--color-muted-foreground);
-  }
 </style>

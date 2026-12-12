@@ -1,4 +1,6 @@
-import type { Message, MessagePart } from '@boite/contracts';
+import type { Message, MessagePart, MoveNotice, NewConversationNotice, ThreadLink, ThreadSummary, Turn } from '@boite/contracts';
+import { HEADING, ITEM, LIST_CONT, QUOTE, RULE, blockText, continuesOrderedList, listLine, trailingOrderedList, type ListMarker } from './markdown';
+import { FenceScan, fenceLanguage, openFence } from './fences';
 
 /** Older cores journalled the whole goal instruction as a user message. */
 export function visibleUserText(text: string): string {
@@ -18,15 +20,9 @@ export function visibleAnswer(text: string): string {
   const index = from + tail.index;
   const start = index + (text[index] === '\n' ? 1 : 0);
   // A terminal marker inside an unfinished fenced example is still answer content.
-  let fence: string | null = null;
-  for (const line of text.slice(0, start).split('\n')) {
-    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!match) continue;
-    const delimiter = match[1]!;
-    if (!fence) fence = delimiter;
-    else if (delimiter[0] === fence[0] && delimiter.length >= fence.length && !match[2]!.trim()) fence = null;
-  }
-  return fence ? text : text.slice(0, start);
+  const fences = new FenceScan();
+  for (const line of text.slice(0, start).split('\n')) fences.line(line);
+  return fences.inside ? text : text.slice(0, start);
 }
 
 export function messagePreview(message: Message): string {
@@ -96,7 +92,7 @@ export function sliceSegments(segments: PromptSegment[], start: number, end: num
 
 /** The Boite command a prompt opens with, drawn in the accent wherever the prompt is shown. */
 export function promptCommand(text: string): string | undefined {
-  return /^\/(goal|loop)(?=\s|$)/.exec(text)?.[0];
+  return /^\/(goal2?|loop)(?=\s|$)/.exec(text)?.[0];
 }
 
 export function answerText(text: string, _live: boolean): string {
@@ -108,6 +104,10 @@ export function paragraphBlocks(text: string, live: boolean): string[] {
   return new ParagraphScan().blocks(text, live);
 }
 
+interface ListBlock extends ListMarker {
+  start: number;
+}
+
 /**
  * paragraphBlocks for a text that grows: a new text that extends the last one
  * resumes at the last complete line, so a delta reads only its own lines. The
@@ -115,51 +115,298 @@ export function paragraphBlocks(text: string, live: boolean): string[] {
  * read, because an unfinished line can open a fence but never close a block.
  */
 export class ParagraphScan {
-  #read = '';
+  #read = 0;
+  #searched = 0;
+  #previous = '';
+  #epoch: object | undefined;
   #start = 0;
-  #fence = '';
+  // ParagraphScan never splits inside a fenced block: keeping FenceScan here
+  // guarantees a closing fence after a blank line cannot orphan and swallow
+  // following paragraphs, even when indented under a list item.
+  #fences = new FenceScan();
   #done: string[] = [];
+  // The trailing ordered list can grow across paragraph boundaries. Its
+  // source starts below any preceding content, which stays mounted.
+  #lastList: ListBlock | null = null;
+  #hasListItem = false;
   #tail = '';
   #result: string[] | null = null;
+  #drawing = new DrawingScan(false);
+  #drawAt = -1;
+  #rich = false;
 
-  blocks(text: string, live: boolean): string[] {
-    if (!text.startsWith(this.#read)) {
-      this.#read = '';
+  /** The unfinished paragraph, for disclosures that show live text without parsing it. */
+  pending(text: string): string { return blockText(text.slice(this.#start)); }
+
+  /**
+   * Reuses the completed-line grammar, speculating only on the unfinished
+   * line. `rich` is the rendering's (`renderMarkdown`): without it the native
+   * blocks stay code, so they hold nothing back.
+   */
+  drafting(text: string, rich = false): { text: string; drawing: boolean } {
+    if (rich !== this.#rich) this.#rescan(text, rich);
+    const at = this.#drawAt >= 0 ? this.#drawAt : this.#drawing.line(text.slice(this.#read), false) ? this.#read : -1;
+    return at < 0 ? { text: this.pending(text), drawing: false }
+      : { text: blockText(text.slice(this.#start, at)).replace(/\r\n/g, '\n'), drawing: true };
+  }
+
+  /** Reads the complete lines of the unfinished paragraph again under the other grammar. */
+  #rescan(text: string, rich: boolean): void {
+    this.#rich = rich;
+    this.#drawing = new DrawingScan(rich);
+    this.#drawAt = -1;
+    for (let offset = this.#start, end = text.indexOf('\n', offset); end !== -1 && end < this.#read; offset = end + 1, end = text.indexOf('\n', offset)) {
+      if (this.#drawing.line(text.slice(offset, end))) { this.#drawAt = offset; return; }
+    }
+  }
+
+  #listBefore(text: string): ListBlock | null {
+    const last = this.#lastList;
+    if (!last || !text) return null;
+    const item = listLine(text.split('\n', 1)[0]!);
+    return item && continuesOrderedList(last, item) ? last : null;
+  }
+
+  #completeBlock(text: string, end: number): void {
+    const block = blockText(text.slice(this.#start, end));
+    const previous = this.#listBefore(block);
+    const list = this.#hasListItem ? trailingOrderedList(block, previous) : null;
+    let start = previous?.start ?? this.#start;
+    if (previous) this.#done.pop();
+    if (list && list.startLine > 0) {
+      // Content before the list gets a stable block of its own.
+      let boundary = this.#start;
+      for (let line = 0; line < list.startLine; line += 1) boundary = text.indexOf('\n', boundary) + 1;
+      this.#done.push(blockText(text.slice(start, boundary)));
+      start = boundary;
+    }
+    this.#lastList = list ? { ...list.marker, start } : null;
+    this.#done.push(start === this.#start ? block : blockText(text.slice(start, end)));
+    this.#hasListItem = false;
+  }
+
+  /** An epoch is supplied only by a writer that records appends and rotates it on replacement. */
+  blocks(text: string, live: boolean, epoch?: object): string[] {
+    const append = epoch !== undefined && epoch === this.#epoch && text.length >= this.#previous.length;
+    if ((epoch !== undefined && epoch !== this.#epoch) || (!append && !text.startsWith(this.#previous))) {
+      this.#read = 0;
+      this.#searched = 0;
       this.#start = 0;
-      this.#fence = '';
+      this.#fences.reset();
       this.#done = [];
+      this.#lastList = null;
+      this.#hasListItem = false;
       this.#result = null;
+      this.#drawing = new DrawingScan(this.#rich);
+      this.#drawAt = -1;
     }
-    let offset = this.#read.length;
+    this.#previous = text;
+    this.#epoch = epoch;
+    let offset = this.#read;
     let grew = false;
-    for (let end = text.indexOf('\n', offset); end !== -1; end = text.indexOf('\n', offset)) {
-      const trimmed = text.slice(offset, end + 1).trim();
+    for (let end = text.indexOf('\n', this.#searched); end !== -1; end = text.indexOf('\n', offset)) {
+      const start = offset;
+      const line = text.slice(offset, end);
+      if (this.#drawAt < 0 && this.#drawing.line(line)) this.#drawAt = offset;
       offset = end + 1;
-      const marker = /^(?:`{3,}|~{3,})/.exec(trimmed)?.[0];
-      if (marker) {
-        if (!this.#fence) this.#fence = marker;
-        else if (marker[0] === this.#fence[0] && marker.length >= this.#fence.length && trimmed === marker) this.#fence = '';
-      }
-      if (!this.#fence && !trimmed) {
-        const block = text.slice(this.#start, offset).trim();
-        if (block) { this.#done.push(block); grew = true; }
+      this.#fences.line(line);
+      if (!this.#fences.inside && !line.trim()) {
+        if (start > this.#start) {
+          this.#completeBlock(text, offset);
+          grew = true;
+        }
         this.#start = offset;
-      }
+        this.#drawing = new DrawingScan(this.#rich);
+        this.#drawAt = -1;
+      } else this.#hasListItem ||= ITEM.test(line);
     }
-    this.#read = text.slice(0, offset);
-    const tail = live ? '' : text.slice(this.#start).trim();
+    this.#read = offset;
+    this.#searched = text.length;
+    const tail = live ? '' : blockText(text.slice(this.#start));
     if (this.#result && !grew && tail === this.#tail) return this.#result;
     this.#tail = tail;
-    this.#result = tail ? [...this.#done, tail] : [...this.#done];
+    const list = this.#listBefore(tail);
+    this.#result = list
+      ? [...this.#done.slice(0, -1), blockText(text.slice(list.start))]
+      : tail ? [...this.#done, tail] : [...this.#done];
     return this.#result;
   }
 }
 
-/** Codex can append several bold thought headings inside the same part. */
-export function currentThought(text: string): { title: string | null; text: string } {
-  const headings = [...text.matchAll(/^[\t ]*\*\*([^*\r\n]+)\*\*[\t ]*\r?$/gm)];
-  const last = headings.at(-1);
-  return { title: last?.[1]?.trim() ?? null, text: last ? text.slice(last.index) : text };
+/** The fences `lib/rich-markdown.ts` draws, or a formula on lines of its own (`lib/markdown.ts`), in any rendering. */
+const DRAWN = new Set(['mermaid', 'math', 'view']);
+/** The fences it draws only in rich rendering: `lib/native-blocks.ts`. */
+const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats']);
+const DISPLAY_MATH = /^(?:\$\$|\\\[)/;
+
+/**
+ * The paragraph an answer is still writing (`ParagraphScan.pending`), cut
+ * where a diagram, a formula or a view opens outside another fence: what is
+ * written of it would show as source, then jump to a drawing, so a placeholder
+ * stands there (`drawing`) until its paragraph is complete.
+ */
+export function pendingDrawing(tail: string, rich = false): { text: string; drawing: boolean } {
+  const lines = tail.split(/\r?\n/);
+  const at = drawingLine(lines, rich);
+  return at < 0 ? { text: tail, drawing: false } : { text: lines.slice(0, at).join('\n').trimEnd(), drawing: true };
+}
+
+/**
+ * The first of `lines` where a drawing opens, or -1. They are read as
+ * `renderMarkdown` reads them: a fence under the shared grammar, and a quote as a
+ * document of its own once its marks are off, so what is held back is what
+ * it draws.
+ */
+function drawingLine(lines: string[], rich: boolean): number {
+  const scan = new DrawingScan(rich);
+  for (let index = 0; index < lines.length; index++) {
+    if (scan.line(lines[index]!)) return index;
+  }
+  return -1;
+}
+
+/** Each contiguous quote is its own document, including its own nested fences. */
+class DrawingScan {
+  #fences = new FenceScan();
+  #quote: DrawingScan | null = null;
+  #inList = false;
+  readonly #rich: boolean;
+
+  constructor(rich: boolean) { this.#rich = rich; }
+
+  line(line: string, complete = true): boolean {
+    // pendingDrawing splits CRLF before descending through quote documents.
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    if (this.#fences.inside) {
+      if (complete) this.#fences.line(line);
+      return false;
+    }
+    if (!line.trim()) {
+      if (complete) { this.#quote = null; this.#inList = false; }
+      return false;
+    }
+    // Mirrors `renderMarkdown`: an indented line under an open list item
+    // continues the item rather than opening a fenced block.
+    const fence = this.#inList && LIST_CONT.test(line) ? null : openFence(line);
+    if (fence) {
+      if (complete) { this.#fences.line(line); this.#quote = null; this.#inList = false; }
+      const kind = fenceLanguage(fence).toLowerCase();
+      return DRAWN.has(kind) || (this.#rich && DRAWN_RICH.has(kind));
+    }
+    if (DISPLAY_MATH.test(line.trim())) {
+      if (complete) { this.#quote = null; this.#inList = false; }
+      return true;
+    }
+    if (RULE.test(line) || HEADING.test(line)) {
+      if (complete) { this.#quote = null; this.#inList = false; }
+      return false;
+    }
+    const quote = QUOTE.exec(line);
+    if (quote) {
+      const inner = this.#quote ?? new DrawingScan(this.#rich);
+      if (complete) { this.#quote = inner; this.#inList = false; }
+      return inner.line(quote[1]!, complete);
+    }
+    if (complete) {
+      this.#quote = null;
+      if (ITEM.test(line)) this.#inList = true;
+      else if (!(this.#inList && LIST_CONT.test(line))) this.#inList = false;
+    }
+    return false;
+  }
+}
+
+/** The core's line for a move the agent asked for itself (`boite thread move`), drawn as a marker, not a message. */
+export function movedBy(message: Message): MoveNotice | null {
+  if (message.role !== 'system') return null;
+  for (const part of message.parts) if (part.type === 'text' && part.moved?.by === 'agent') return part.moved;
+  return null;
+}
+
+/** The core's line where a mochi's new conversation began (`agents.session.new`), drawn as a marker, not a message. */
+export function newConversationOf(message: Message): NewConversationNotice | null {
+  if (message.role !== 'system') return null;
+  for (const part of message.parts) if (part.type === 'text' && part.newConversation) return part.newConversation;
+  return null;
+}
+
+/**
+ * Whether a user row steered an in-progress turn rather than opening it.
+ * When older rows are cut above (`cutAbove`), a turn's opening prompt can sit off-page,
+ * so a leading user row that closes its turn or arrived after `turn.startedAt` is steered.
+ */
+export function isSteeringMessage(
+  message: Pick<Message, 'id' | 'role' | 'createdAt'>,
+  firstInTurnId: string | undefined,
+  cutAbove: boolean,
+  closes: boolean,
+  turn: Pick<Turn, 'startedAt'> | undefined,
+): boolean {
+  if (message.role !== 'user') return false;
+  if (firstInTurnId !== undefined && firstInTurnId !== message.id) return true;
+  return cutAbove && (closes || (turn?.startedAt != null && message.createdAt > turn.startedAt));
+}
+
+/**
+ * The last non-user row's settled turn in `timeline` that carries a summary line, past
+ * new-conversation markers, folded wakes (`folds`), cache pings, queued or running turns,
+ * and failed or stopped turns with no answer text: an in-progress or interrupted prompt
+ * without an answer leaves the previous settled answer's buttons on a phone, while done
+ * tool-only wakes still match `lastLined`.
+ */
+export function lastAnswerTurn(timeline: readonly Message[], folds: ReadonlyMap<string, unknown>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
+  const empty = new Set<string>();
+  for (let index = timeline.length - 1; index >= 0; index--) {
+    const message = timeline[index]!;
+    if (message.role === 'user' || newConversationOf(message) || folds.has(message.id) || (message.turnId !== null && empty.has(message.turnId))) continue;
+    const turn = turns.find(current => current.id === message.turnId);
+    if (!turn || turn.execution?.operation === 'keepalive' || turn.status === 'queued' || turn.status === 'running') continue;
+    if (turn.status !== 'done' && !hasTurnAnswer(timeline, turn.id)) { empty.add(turn.id); continue; }
+    return turn.id;
+  }
+  return null;
+}
+
+/**
+ * The done turn whose summary line ends `timeline`, past new-conversation markers, folded wakes (`folds`) and cache
+ * pings, which draw none; null when the last line drawn is not a done turn's. `lib/resting-turn.ts` says whether
+ * the thread rests at all.
+ */
+export function lastLined(timeline: readonly Message[], folds: ReadonlyMap<string, unknown>, turns: readonly Pick<Turn, 'id' | 'status' | 'execution'>[]): string | null {
+  for (let index = timeline.length - 1; index >= 0; index--) {
+    const message = timeline[index]!;
+    if (newConversationOf(message) || folds.has(message.id)) continue;
+    const turn = turns.find(current => current.id === message.turnId);
+    if (!turn || turn.execution?.operation === 'keepalive') continue;
+    return turn.status === 'done' ? turn.id : null;
+  }
+  return null;
+}
+
+/** The core's line for a thread the agent started (`boite thread new`). */
+export function startedFrom(message: Message): ThreadLink | null {
+  if (message.role !== 'system') return null;
+  for (const part of message.parts) if (part.type === 'text' && part.started) return part.started;
+  return null;
+}
+
+/**
+ * A move the user made that the agent hears of with the next prompt, for the
+ * foot of the open thread: null once that prompt went (its own marker takes
+ * over), after a move back, after a move the agent made, and for another thread.
+ */
+export function pendingMoveOf(thread: Pick<ThreadSummary, 'id' | 'moveNote'> | null, threadId: string): MoveNotice | null {
+  if (!thread || thread.id !== threadId) return null;
+  return thread.moveNote ?? null;
+}
+
+/** Whether the agent wrote any copyable answer text in `turnId`. */
+export function hasTurnAnswer(messages: readonly Message[], turnId: string): boolean {
+  for (const message of messages) {
+    if (message.turnId !== turnId || message.role !== 'assistant') continue;
+    for (const part of message.parts) if (part.type === 'text' && visibleAnswer(part.text).trim()) return true;
+  }
+  return false;
 }
 
 /** Everything the agent wrote in one turn, its tool cards left out: what a copy of the answer takes. */

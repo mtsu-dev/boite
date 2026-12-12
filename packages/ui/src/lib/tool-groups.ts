@@ -1,65 +1,193 @@
 import type { MessagePart } from '@boite/contracts';
+
+export { ThoughtTitleScan, thoughtTitle } from '@boite/contracts';
 import { planOf } from './plan';
 import { fill, strings } from './strings';
+import { formatTokens } from './format';
 import { describeTool, fileName, partialSummaryOf, summaryOf, type ToolFamily } from './tool-summary';
 
 /*
- * How a message's tool calls read in the timeline: a run of
- * calls with nothing between them folds under one sentence ("Ran 3 commands,
- * read 2 files"), each call is a plain line rather than a card, and a command
- * reads as what it runs rather than as the shell that wraps it.
+ * How a message's activity reads in the timeline: a run of calls and
+ * reasoning with no answer between them folds under one sentence ("Ran 3
+ * commands, read 2 files"), each call is a plain line rather than a card, and a
+ * command reads as what it runs rather than as the shell that wraps it.
  */
 
 export type ToolPart = Extract<MessagePart, { type: 'tool' }>;
 
-/** One entry of a message's parts as the timeline draws it: a part on its own, or a run of tool calls. */
-export type PartRun = { kind: 'part'; index: number } | { kind: 'tools'; indices: number[] };
+/** A reasoning step: it folds into the activity around it like a call. */
+export type ThinkingStep = Extract<MessagePart, { type: 'thinking' }>;
+
+/** A call the agent asked the user to allow: it folds into the run of the call it gates. */
+export type PermissionStep = Extract<MessagePart, { type: 'permission' }>;
+
+/** What an activity run holds: the calls, the reasoning between them and the permissions they asked. */
+export type ActivityPart = ToolPart | ThinkingStep | PermissionStep;
+
+/** A compaction of the context, which rides on the activity run it fell in. */
+export type CompactionPart = Extract<MessagePart, { type: 'compaction' }>;
+
+/** The whole sentence of a compaction: "Older messages summarized to make room, 201K to 13K tokens (by hand)". */
+export function compactionText(part: CompactionPart): string {
+  const t = strings.chat;
+  const said = part.preTokens === null ? t.compactionUnknown : part.postTokens === null
+    ? fill(t.compactionNoPost, { pre: formatTokens(part.preTokens) })
+    : fill(t.compaction, { pre: formatTokens(part.preTokens), post: formatTokens(part.postTokens) });
+  return [said, ...(part.trigger === 'manual' ? [`(${t.compactionManual})`] : []), ...(part.background ? [`(${t.compactionBackground})`] : [])].join(' ');
+}
+
+/** The few words a compaction adds to its run's line: "summarized 201K → 13K". */
+export function compactionMark(part: CompactionPart): string {
+  const t = strings.chat;
+  return part.preTokens === null || part.postTokens === null ? t.compactedMarkBare : fill(t.compactedMark, { pre: formatTokens(part.preTokens), post: formatTokens(part.postTokens) });
+}
+
+/** One entry of a message's parts as the timeline draws it: a part on its own, or a run of activity. */
+export type PartRun = { kind: 'part'; index: number } | { kind: 'activity'; indices: number[] };
 
 /**
  * A call that produced a diff, a page or an image stands alone: what it made is
  * the point. So does an edit whose input spells out its change, the diff
- * `ToolCard` draws when the driver attaches none. Failures stay visible too.
+ * `ToolCard` draws when the driver attaches none. A read made nothing: the
+ * screenshot it opened stays in its run, on its step's line once the run opens.
+ * Failed attempts stay in the run.
  */
-function standsAlone(part: ToolPart): boolean {
-  if ((part.documents?.length ?? 0) > 0 || part.status === 'error' || part.status === 'denied') return true;
-  if (typeof part.inputText === 'string') return false;
-  return describeTool(part.name, part.input).change !== null;
+function standsAlone(part: ToolPart, groupChanges: boolean): boolean {
+  if (groupChanges && !(part.documents ?? []).some(doc => doc.kind !== 'diff')) return false;
+  const { family, change } = describeTool(part.name, part.input);
+  if ((part.documents?.length ?? 0) > 0) return family !== 'read';
+  if (typeof part.inputText === 'string' || part.status === 'error' || part.status === 'denied') return false;
+  return change !== null;
 }
 
 /**
- * Splits the parts into runs. Thinking is drawn above the parts and a blank
- * text part draws nothing, so neither breaks a run of calls; anything else does.
- * A proposed plan is read, not a call to fold: it is a part of its own.
+ * Whether a reasoning step has anything to show: its words, a running clock, or
+ * at least a whole second spent. An empty step that took no time is noise.
  */
-export function partRuns(parts: readonly MessagePart[]): PartRun[] {
+export function thinkingShown(part: ThinkingStep, live: boolean): boolean {
+  if (live || part.text.trim() !== '') return true;
+  return part.startedAt !== undefined && part.finishedAt != null && part.finishedAt - part.startedAt >= 1000;
+}
+
+/** Whether a run draws anything: any call or permission does, reasoning only when `thinkingShown`. */
+export function activityShown(parts: readonly ActivityPart[], thinkingLive: boolean): boolean {
+  return parts.some((part, index) => part.type !== 'thinking' || thinkingShown(part, thinkingLive && index === parts.length - 1));
+}
+
+/** Written text or any part that stands on its own between activity: a call's permission never reaches past it. */
+function breaksRun(part: MessagePart | undefined): boolean {
+  if (!part || part.type === 'thinking' || part.type === 'permission') return false;
+  if (part.type === 'text') return part.text.trim() !== '';
+  return part.type !== 'tool' || planOf(part.name, part.input) !== null;
+}
+
+/**
+ * Which call each permission was asked for, as indices into `parts`:
+ * permission to call. A permission carries no call id, so it takes the closest
+ * call of its tool's name before it that no other permission took (an agent
+ * asks right after it announces the call), else the first such call after it
+ * (one that asks before it calls). The search never crosses written text or
+ * any other part that breaks a run: a call before the answer's last paragraph
+ * is not the one asked for. One with no call of its name stays unpaired and
+ * draws as its own line. `from` and `to` bound the search.
+ */
+export function pairPermissions(parts: readonly MessagePart[], from = 0, to = parts.length): Map<number, number> {
+  const pairs = new Map<number, number>();
+  const taken = new Set<number>();
+  for (let at = from; at < to; at += 1) {
+    const part = parts[at];
+    if (part?.type !== 'permission') continue;
+    const fits = (index: number) => {
+      const call = parts[index];
+      // A proposed plan is its own card, never in a run: its permission keeps its own line.
+      return call?.type === 'tool' && call.name === part.toolName && !taken.has(index) && planOf(call.name, call.input) === null;
+    };
+    let found = -1;
+    for (let back = at - 1; back >= from && found < 0 && !breaksRun(parts[back]); back -= 1) if (fits(back)) found = back;
+    for (let next = at + 1; next < to && found < 0 && !breaksRun(parts[next]); next += 1) if (fits(next)) found = next;
+    if (found < 0) continue;
+    pairs.set(at, found);
+    taken.add(found);
+  }
+  return pairs;
+}
+
+/**
+ * Splits the parts into runs. Calls and reasoning with nothing written between
+ * them are one run, drawn as one line that opens on its steps; blank text does
+ * not break it. Answer text, a call that made something and a proposed plan
+ * each keep their own place in the timeline. A permission goes in the run of
+ * the call it was asked for (`pairPermissions`), wherever that call stands.
+ * `from` and `to` read a stretch of the message only, its runs indexed as in
+ * the whole message: what one row of a long message draws, and what a memory
+ * notice cuts a message into.
+ */
+export function partRuns(parts: readonly MessagePart[], from = 0, to = parts.length, groupChanges = false): PartRun[] {
   const runs: PartRun[] = [];
-  let open: { kind: 'tools'; indices: number[] } | null = null;
-  parts.forEach((part, index) => {
-    if (part.type === 'thinking') return;
-    if (part.type === 'text' && part.text.trim() === '' && index < parts.length - 1) return;
-    if (part.type !== 'tool' || planOf(part.name, part.input) !== null) {
+  let open: { kind: 'activity'; indices: number[] } | null = null;
+  const pairs = pairPermissions(parts, from, to);
+  const askedFor = new Map([...pairs].map(([permission, call]) => [call, permission]));
+  /** The run each folded call landed in, for a permission asked after it. */
+  const runOf = new Map<number, { kind: 'activity'; indices: number[] }>();
+  for (let index = from; index < to; index += 1) {
+    const part = parts[index];
+    if (!part) continue;
+    // Blank text is skipped unless it ends the message itself: that one carries the caret.
+    // The index comes first, so the streaming last part's text is never read and a delta reruns nothing here.
+    if (index < parts.length - 1 && part.type === 'text' && part.text.trim() === '') continue;
+    const call = part.type === 'permission' ? pairs.get(index) : undefined;
+    if (call !== undefined) {
+      // Asked after its call: it joins that call's run. Asked before: it waits for its call.
+      const run = runOf.get(call);
+      if (run || call > index) {
+        run?.indices.push(index);
+        continue;
+      }
+    }
+    // A compaction mid-turn rides on the run it fell in: its line says so, it takes no row of its own.
+    const folds = part.type === 'thinking' || part.type === 'permission' || part.type === 'compaction' || (part.type === 'tool' && planOf(part.name, part.input) === null);
+    let run: { kind: 'activity'; indices: number[] } | null = null;
+    if (!folds) {
       open = null;
       runs.push({ kind: 'part', index });
-      return;
-    }
-    if (standsAlone(part)) {
+    } else if (part.type === 'tool' && standsAlone(part, groupChanges)) {
       open = null;
-      runs.push({ kind: 'tools', indices: [index] });
-      return;
-    }
-    if (open) {
+      run = { kind: 'activity', indices: [index] };
+      runs.push(run);
+    } else if (open) {
       open.indices.push(index);
-      return;
+      run = open;
+    } else {
+      open = run = { kind: 'activity', indices: [index] };
+      runs.push(open);
     }
-    open = { kind: 'tools', indices: [index] };
-    runs.push(open);
-  });
+    if (run === null || part.type !== 'tool') continue;
+    runOf.set(index, run);
+    const asked = askedFor.get(index);
+    // Asked before its call: back in timeline order, so the run keeps the key it opened with.
+    if (asked !== undefined && asked < index) {
+      const at = run.indices.findIndex((step) => step > asked);
+      run.indices.splice(at < 0 ? run.indices.length : at, 0, asked);
+    }
+  }
   return runs;
 }
 
-/** The runs' keys: a run keeps its first part, so a lone call that gains a neighbour stays the same block. */
+/** The runs' keys: a run keeps its first part, so a lone step that gains a neighbour stays the same block. */
 export function runKey(run: PartRun): string {
-  return run.kind === 'part' ? `part-${run.index}` : `tools-${run.indices[0] ?? 0}`;
+  return run.kind === 'part' ? `part-${run.index}` : `activity-${run.indices[0] ?? 0}`;
+}
+
+/** First start to last finish over the steps that recorded both, or null when none did. */
+export function runSpan(parts: readonly ActivityPart[]): { start: number; end: number } | null {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const part of parts) {
+    if (part.type === 'permission' || part.startedAt == null) continue;
+    start = Math.min(start, part.startedAt);
+    if (part.finishedAt != null) end = Math.max(end, part.finishedAt);
+  }
+  return Number.isFinite(start) ? { start, end: Number.isFinite(end) ? end : start } : null;
 }
 
 /** The shells an agent wraps its commands in, and the flag the command follows. */
@@ -115,17 +243,43 @@ export function unwrapCommand(command: string): string {
   return current;
 }
 
+/** `FOO=bar`, `FOO="a b"` or `FOO='a b'`: a variable set for the command after it. */
+const ASSIGNMENT = String.raw`\w+=(?:"[^"]*"|'[^']*'|\S*)`;
 /** Steps a reader skips to find what runs: moving somewhere, setting a variable. */
-const PREAMBLE = /^(cd|set-location|pushd|sl|export|set)\b|^\$env:|^\w+=\S*$/i;
+const PREAMBLE = new RegExp(String.raw`^(cd|set-location|pushd|sl|export|set)\b|^\$env:|^${ASSIGNMENT}$`, 'i');
+const LEADING_ASSIGNMENTS = new RegExp(String.raw`^(${ASSIGNMENT}\s+)+`);
 
-/** The program a command runs, `git` for `cd src && git status`, empty when there is none to name. */
-export function programOf(command: string): string {
+/** The part of a command that runs the program: `git status` for `cd src && git status`. */
+function programSegment(command: string): string {
   const segments = unwrapCommand(command).split(/&&|\|\||;|\|/).map((segment) => segment.trim()).filter(Boolean);
   const segment = segments.find((entry) => !PREAMBLE.test(entry)) ?? segments[0] ?? '';
   // Leading `FOO=bar` assignments and PowerShell's `&` call operator come before the program.
-  const words = segment.replace(/^&\s+/, '').replace(/^(\w+=\S*\s+)+/, '');
-  const { first } = splitFirst(words);
-  return first ? baseName(first) : '';
+  return segment.replace(/^&\s+/, '').replace(LEADING_ASSIGNMENTS, '');
+}
+
+/** A word naming what a program does (`agents`, `run`, `status`), not a flag, a path or a value. */
+const SUBCOMMAND = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * The program and the subcommands that say what it does: `boite threads send`
+ * for `boite threads send thr_1 "redo it"`, `git status` for `git status --short`.
+ */
+export function commandOf(command: string): string {
+  const { first, rest } = splitFirst(programSegment(command));
+  if (!first) return '';
+  const subcommands: string[] = [];
+  for (const word of rest.split(/\s+/)) {
+    if (subcommands.length === 2 || !SUBCOMMAND.test(word)) break;
+    subcommands.push(word);
+  }
+  return [baseName(first), ...subcommands].join(' ');
+}
+
+/** What the agent said a command is for, as Claude's shell tools carry it while they run: its first line. */
+function intentOf(part: ToolPart): string {
+  const input = part.input;
+  const value = typeof input === 'object' && input !== null ? (input as { description?: unknown }).description : undefined;
+  return typeof value === 'string' ? value.trim().split('\n')[0]!.trim().slice(0, 160) : '';
 }
 
 function commandText(part: ToolPart): string {
@@ -183,18 +337,42 @@ export function toolLine(part: ToolPart): ToolLine {
   return { text, mono: false, title: full || text };
 }
 
-/** What a running run says on its folded line: "Running git", "Reading app.ts". */
+/**
+ * What a running run says on its folded line: the agent's own words for a
+ * command when it gave some ("Ask the media step to redo the assets"), else
+ * "Running git status", "Reading app.ts".
+ */
 export function liveLabel(part: ToolPart): string {
   const family = familyOf(part);
+  if (typeof part.inputText === 'string') return family === 'command'
+    ? fill(strings.chat.toolLive.command, { subject: strings.chat.toolCommandWord })
+    : strings.chat.toolBare[family];
   if (family === 'command') {
-    const program = programOf(commandText(part));
-    return fill(strings.chat.toolLive.command, { subject: program || strings.chat.toolCommandWord });
+    const intent = intentOf(part);
+    if (intent) return intent;
+    const command = commandOf(commandText(part));
+    return fill(strings.chat.toolLive.command, { subject: command || strings.chat.toolCommandWord });
   }
   const subject = subjectOf(part, family);
   return subject ? fill(strings.chat.toolLive[family], { subject }) : strings.chat.toolBare[family];
 }
 
-type SummaryKind = Exclude<ToolFamily, 'write'>;
+/**
+ * The agent's own words for a finished run: the distinct `summary` lines its
+ * calls carry, in the order they came. Null as soon as one call has none, so a
+ * run never reads as a description of only part of what it did.
+ */
+export function agentSummary(parts: readonly ToolPart[]): string | null {
+  const lines: string[] = [];
+  for (const part of parts) {
+    const line = part.summary?.trim();
+    if (!line) return null;
+    if (!lines.includes(line)) lines.push(line);
+  }
+  return lines.length === 0 ? null : lines.join(' · ');
+}
+
+type SummaryKind = Exclude<ToolFamily, 'write'> | 'attempt';
 
 /**
  * The folded line of a finished run: one clause per kind of call, in the order
@@ -208,7 +386,8 @@ export function runSummary(parts: readonly ToolPart[]): string {
   let pathless = 0;
   for (const part of parts) {
     const { family, subject } = describeTool(part.name, part.input);
-    const kind: SummaryKind = family === 'write' ? 'edit' : family;
+    const kind: SummaryKind = part.status === 'denied' || (part.status === 'error' && (family === 'edit' || family === 'write'))
+      ? 'attempt' : family === 'write' ? 'edit' : family;
     if (!counts.has(kind)) order.push(kind);
     if (kind === 'edit') {
       if (subject) files.add(subject);

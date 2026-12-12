@@ -3,14 +3,20 @@
 // `packages/ui/node_modules/.vite`, and workers starting together empty it under
 // each other's servers. One optimization here leaves every later server a
 // consistent cache. With an output directory argument it also builds the
-// fake-client bundle once, for `BOITE_E2E_FAKE_UI`.
+// fake-client bundle once, for `BOITE_E2E_FAKE_UI`, and opens it in a browser.
+// CI builds that bundle once for every shard: `--build-only <dir>` only builds
+// it, and `--prebuilt <dir>` warms and opens the one already there.
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { freePort } from './cdp.ts';
+import { SUITE_ENV } from './suite-build.ts';
 
 // Vite hashes NODE_ENV into the cache it checks. `bun test` sets it to `test`;
 // warmed under any other value, the first test server would optimize again.
 process.env.NODE_ENV = 'test';
+// The fake-client bundle is the suite's build, as `tests/preload.ts` makes every test's.
+Object.assign(process.env, SUITE_ENV);
 
 async function preparationStep<T>(label: string, run: () => Promise<T>): Promise<T> {
   const started = performance.now();
@@ -27,13 +33,28 @@ async function preparationStep<T>(label: string, run: () => Promise<T>): Promise
 
 async function prepare(): Promise<void> {
   const root = join(import.meta.dir, '../../../packages/ui');
+  const args = process.argv.slice(2);
+  const mode = args[0] === '--build-only' || args[0] === '--prebuilt' ? args.shift() : undefined;
+  const outDir = args[0];
+  if (mode && !outDir) throw new Error(`warm.ts ${mode}: expected the fake-client bundle's directory`);
+  if (mode === '--prebuilt' && !existsSync(join(outDir!, 'index.html'))) {
+    throw new Error(`warm.ts --prebuilt: ${resolve(outDir!)} holds no index.html; build it with bun tests/e2e/lib/warm.ts --build-only ${outDir}`);
+  }
   const { build, createServer } = await preparationStep('load Vite', () =>
     import(createRequire(join(root, 'package.json')).resolve('vite')));
   const { fixtureBridge } = await preparationStep('load fixture bridge', () => import('./ui.ts'));
+  const { requestLog } = await import('./ui-requests.ts');
+  const buildFakeUi = () => preparationStep('build fake UI', async () => {
+    await build({ root, plugins: [fixtureBridge], define: { 'import.meta.env.DEV': 'true' }, build: { outDir: resolve(outDir!), emptyOutDir: true }, logLevel: 'warn' });
+  });
+  if (mode === '--build-only') {
+    await buildFakeUi();
+    return;
+  }
 
   // Match startDevUi's plugins: Vite hashes them into the optimized-dependency cache.
   const server = await preparationStep('create dev server', async () =>
-    createServer({ root, plugins: [fixtureBridge], server: { host: '127.0.0.1', port: await freePort(), strictPort: true }, clearScreen: false }));
+    createServer({ root, plugins: [fixtureBridge, requestLog], server: { host: '127.0.0.1', port: await freePort(), strictPort: true }, clearScreen: false }));
   try {
     await preparationStep('listen', () => server.listen());
     const base = server.resolvedUrls?.local[0]?.replace(/\/$/, '');
@@ -55,10 +76,26 @@ async function prepare(): Promise<void> {
     await preparationStep('close dev server', () => server.close());
   }
 
-  const outDir = process.argv[2];
   if (outDir) {
-    await preparationStep('build fake UI', async () => {
-      await build({ root, plugins: [fixtureBridge], define: { 'import.meta.env.DEV': 'true' }, build: { outDir: resolve(outDir), emptyOutDir: true }, logLevel: 'warn' });
+    if (mode !== '--prebuilt') await buildFakeUi();
+    // The first Chrome of a hosted runner is the slow one. It starts here, where
+    // nothing has a deadline, and not inside the first test of the run. A
+    // browser that will not start is the tests' to report, so this never fails.
+    await preparationStep('first browser', async () => {
+      process.env.BOITE_E2E_FAKE_UI = resolve(outDir);
+      const { BrowserPage } = await import('./cdp.ts');
+      const { startUi } = await import('./ui.ts');
+      const port = await freePort();
+      const ui = await startUi(port);
+      try {
+        const page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent` });
+        try { await page.waitFor(`document.querySelector('[data-testid="composer-input"]')`, 60_000); }
+        finally { await page.close(); }
+      } catch (error) {
+        console.warn('e2e preparation: the first browser did not come up', error);
+      } finally {
+        await ui.close();
+      }
     });
   }
 }

@@ -1,48 +1,120 @@
-# The thread terminal
+# Terminal
 
-Each thread has a shell under the chat, opened in the thread's working
-directory. `Ctrl+J` (the `terminal` command, [keybindings.md](keybindings.md))
-shows and hides it at any time. The terminal button in the thread header does
-the same unless Settings, Appearance, Buttons hides it. The top edge of the
-drawer sets its height, which the browser keeps per device. The cross ends the
-shell; hiding the drawer does not.
+In Conversations, each chat has its own shells in a drawer, opened in the
+conversation's working directory. Use them to run a command yourself while the
+agent works, or to finish a sign-in that asks questions in a terminal.
 
-## Where the shell runs
+## Open and close the terminal
 
-The shell is a process of the core, in a pseudo-terminal from Bun's
-`Bun.spawn({ terminal })` (ConPTY on Windows), and the UI draws it with
-xterm.js. xterm loads the first time a terminal opens, never at startup.
+The shortcuts on this page use Ctrl. On macOS, press Cmd instead.
 
-- `terminals.open` starts the thread's shell at the client's size, or attaches
-  to the one already running and resizes it. The answer carries the last
-  256 KiB of output, so a reload or a second window redraws the screen.
-- What the shell prints arrives as `terminal.output`, what the user types goes
-  back through `terminals.write`, and `terminals.resize` follows the drawer.
-  The first output after a quiet moment goes out at once, so a typed key echoes
-  without delay; output that keeps coming is sent every 16 ms as one event.
-  The 256 KiB snapshot is exactly what those events carried so far.
-- `terminals.close` kills the shell with everything it started and waits for
-  it to exit. `terminal.exited` follows, and the drawer closes.
-- Archiving the thread and stopping the core close its shell too.
+1. Press `Ctrl+J`, or the terminal button in the conversation header. Press it
+   again to hide the drawer and go back to the message box.
+2. Drag the drawer's top edge to set its height. Each device keeps its own.
+3. Hiding the drawer stops nothing. The cross ends the shell that has the
+   keyboard, and a tab's cross ends every shell of that tab.
 
-The shell runs under the trace id `terminal:<threadId>`, apart from the
-thread's own processes. Stopping a turn ends what the agent started and leaves
-the user's shell alone. Like every process, it goes through `procs` into a Job
-Object and the trace ([trace.md](trace.md)).
+In a mochi or team chat, `Ctrl+J` keeps you in that conversation.
 
-The shell is PowerShell 7 when `pwsh.exe` is on the `PATH`, else Windows
-PowerShell, else `cmd.exe`. On Linux and macOS it is `$SHELL`, then `/bin/bash`,
-then `/bin/sh`. `BOITE_TERMINAL_SHELL`, set in the core's environment, names
-another one; the core tests set it to `cmd.exe` or `/bin/sh`, so nothing they
-type lands in the user's PowerShell or bash history.
+The shell keeps running when you switch conversations, reload the app, open a
+second window or quit the app: the screen comes back with its recent output.
+On macOS and Linux it also keeps running through an update or a restart of
+Boite, with what it printed meanwhile. To turn that off, set `BOITE_KEEPER=0` in
+the environment Boite starts with. Archiving the conversation closes its
+shells. Stopping a turn ends what the agent started, never your shell.
 
-## Who may open one
+## Tabs and splits
 
-The terminal methods are owner-only. A paired phone has no terminal button and
-the core refuses its calls, since a shell on the machine is more than the thread
-permissions a device holds ([phone.md](phone.md)).
+- New terminal opens a shell in a new tab. Split right and Split down put a
+  shell beside or under the active one. Drag the line between two panes to
+  resize them.
+- A tab holds up to four shells, and a conversation runs at most 16.
+- Tabs are named Terminal 1, Terminal 2 and so on, and show the folder their
+  shells are in.
+- On a phone-width screen each shell is its own tab. The split comes back on a
+  wider screen.
 
-## Signing in from a terminal
+## Which shell runs
 
-A provider whose login command is an interactive menu signs in through the same
-shell. [accounts.md](accounts.md#signing-in-from-a-terminal) has that flow.
+| System | Shell |
+| --- | --- |
+| Windows | PowerShell 7 if installed, else Windows PowerShell, else `cmd.exe` |
+| macOS and Linux | Your `$SHELL`, else `/bin/bash`, else `/bin/sh` |
+
+To pick another one, set `BOITE_TERMINAL_SHELL` in the environment Boite
+starts with. In bash and PowerShell, Boite adds a few lines at start to mark
+each prompt; nothing is written into your own files.
+
+## Work in the shell
+
+- With bash or PowerShell, each command gets a dot left of its prompt: green
+  when it succeeded, red when it failed (the tooltip gives the exit code), and
+  pulsing while it runs.
+- Find in the terminal (`Ctrl+Shift+F`) highlights matches. Enter goes up the
+  scrollback, Shift+Enter down.
+- Recent commands (`Ctrl+Shift+H`) lists the shell's history with a search.
+  Enter runs it, Shift+Enter puts it at the prompt.
+- `Ctrl+Up` and `Ctrl+Down` jump to the previous and next prompt.
+- A right click copies the selection, or pastes when nothing is selected.
+  Shift and right click shows the browser's menu. Alt and click moves the
+  cursor to the pointer.
+- Links in the output open in your browser on a click.
+
+## Keys
+
+While a shell has the keyboard, these act on the drawer instead of reaching
+the shell:
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+N` | New terminal in a new tab |
+| `Ctrl+D` | Split right |
+| `Ctrl+Shift+D` | Split down |
+| `Ctrl+W` | Close the shell |
+
+Because `Ctrl+D` splits on Windows and Linux, type `exit` there to end a
+shell. Other Ctrl-letter keys
+such as `Ctrl+K`, `Ctrl+S` and `Ctrl+F` reach the shell, and the up arrow and
+`Ctrl+R` stay the shell's own history. On Windows and Linux, `Ctrl+C` copies
+a selection or interrupts when nothing is selected, and `Ctrl+V` pastes.
+Settings, Keyboard, Terminal changes these keys.
+
+## Settings
+
+For this device:
+
+- Settings, System, Terminal and scrollbars, Terminal cursor: Bar (the
+  default), Block or Underline.
+- Settings, General, App, Draw terminals on the GPU: on by default. Turn it
+  off if a terminal draws badly; it applies to terminals opened next.
+
+## Sign in from a terminal
+
+Some agents sign in through a menu in a terminal rather than a web page. Boite
+opens that sign-in in the same kind of shell.
+
+1. Press Sign in for that agent in Settings, Providers.
+2. Answer its questions in the terminal.
+3. Press Close the terminal once you are signed in.
+
+[Accounts](accounts.md) explains the sign-in of each agent.
+
+## Limits
+
+- A paired phone has no terminal: a shell on the machine gives more access
+  than a phone holds.
+- On Windows, mouse clicks do not reach full-screen programs such as vim or
+  htop. Their screen and colors work.
+- On Linux and macOS, a program that leaves its process group can keep
+  running after its shell closes.
+- After five minutes hidden, a screen is rebuilt from about the last
+  260,000 characters of output when it shows again, so older scrollback is gone.
+- zsh, fish, cmd, sh and the macOS login bash run without the prompt dots.
+
+## Going further
+
+- [Shortcuts](shortcuts.md): every key of the app.
+- [Accounts](accounts.md): signing in to each agent.
+- [The right panel](panel.md): files, changes and tools beside the chat.
+- [Phone](phone.md): what a paired phone can and cannot do.
+- Technical reference: [terminal](internals/terminal.md)

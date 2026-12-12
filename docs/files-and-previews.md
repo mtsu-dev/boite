@@ -1,0 +1,167 @@
+# Files and previews
+
+Files travel both ways in a conversation: you attach files to a message, and
+the agent sends files, links, diagrams and small interactive pages back. This
+page shows what each looks like and where its limits are.
+
+## Attach files to a message
+
+1. Press Attach files under the message box, or drop files on the
+   conversation.
+2. Remove any file you added by mistake before you send.
+3. Send the message.
+
+A file you upload weighs at most 5 MB once Boite has shrunk any image, and one
+message holds at most 50 files and 10 MB in all. Some agents take no images: the
+composer says so, and [supported agents](supported-agents.md) lists them.
+
+Sounds and videos reach every agent as files it can open with its tools. A
+model that hears sound, GPT 6.3 Astra in Codex for instance, also receives an
+attached sound directly and can answer about what it hears without converting
+it first, for WAV, MP3, M4A, WebM and Ogg recordings. This works for a message
+sent while the agent is working too.
+
+## Files the agent sends
+
+Ask the agent to attach a file, a report or a video for instance, and it
+appears in its answer with a download button. A file the agent sends weighs at
+most 512 MB.
+
+- Images, videos and sounds show in the conversation. A video never plays on
+  its own and has seek and full screen controls.
+- Images, including those over 5 MB, load a small preview as you scroll.
+  Click the preview to load the original in a viewer with zoom, fit and
+  download. Animated images play in the viewer. If a preview is unavailable,
+  open the image from its card.
+- A PDF has an inline preview while Chat files and previews is on (below).
+  Other files are a download.
+- The file is a copy taken when the agent sent it. It stays downloadable after
+  the agent edits or deletes the original, and after a restart.
+- A paired phone downloads it too.
+
+The agent can place a file inside its answer, under the paragraph it
+illustrates, with a short caption under the file. Its other files show where
+the agent sent them while the turn runs, and move under the last thing the
+agent wrote once the turn ends.
+
+Ask the agent to show a check it ran. It can publish the recorded command,
+the line that shows its result, what still needs checking and a capture.
+That evidence appears under the answer when the turn ends.
+
+An image the agent only opens to look at, a screenshot it checks for
+instance, stays in the line that sums up its steps. Click that line to see the
+step and its image.
+
+![An image and a video sent by the agent](images/chat-media-desktop.png)
+
+## Links in answers
+
+Settings, General, Chat files and previews is on by default. Each device keeps
+its own choice. With it on, a file path in an answer becomes a link. The path
+stays as the agent wrote it, folders included, and is underlined. A path whose
+file is not there loses its underline.
+
+- Markdown links, bare web addresses, absolute paths, `file:///` links and
+  paths written in inline code become links.
+- A click on a file of the conversation's folder opens it in the side panel,
+  at its line. A picture or a video opens in the viewer.
+- A path on your computer, such as a mapped drive `N:\dev\game.exe` named by
+  an agent on a Linux machine, opens on your computer in the desktop app.
+- A program (`.exe`, `.msi`, a script, a shortcut) never starts on a click:
+  Boite asks first, with Launch, Show in folder and Cancel.
+- A file that is not found shows a notice with where Boite looked and a Copy
+  path button.
+- Right-click a file link, or press and hold it on a phone, for Open and Copy
+  path. Copy relative path appears for a file of the conversation's project,
+  and Show in folder in the desktop app on the owner's computer.
+- A relative path that is not found as written is looked up by its end, so
+  `core.md` can open `.local/core.md`. When two files match, Boite names both
+  instead of guessing.
+- Copying a selection keeps paths as the agent wrote them. A Markdown link
+  with its own label keeps that label. To get its path, use Copy path.
+- An image hosted on the web stays a link, so reading an answer contacts no
+  site.
+
+Turned off, file links stay plain text and PDFs lose their preview. Files the
+agent sent stay downloadable.
+
+### Open links in their own apps
+
+Settings, General, Open chat links in their apps is off by default and exists
+only in the desktop app. On, a click on a document or folder of a conversation
+on this computer opens it in its default app instead of the side panel. A
+program still asks first.
+
+## Pages drawn in an answer
+
+An agent can draw a small page inside its answer: a chart, an animated
+diagram, a simulator with sliders. Ask for one when a picture explains better
+than text. The page takes the app's theme and colors, and nothing turns it off.
+
+![A page with sliders, placed between two paragraphs](images/inline-view-placed-desktop.png)
+
+- Pointing at a page shows Play again, View full size and Download over its
+  corner. On a phone the same actions sit in a row under it.
+- You can open Settings and return to the same conversation without losing
+  your answers or slider positions. The page starts over if you select
+  Play again or restart Boite.
+- The page runs offline in a sandbox. It cannot reach websites or access
+  the app's data. A link in it opens in your system browser.
+- A page that fails to load shows as a plain file card.
+
+## Diagrams and formulas
+
+Answers, plans and Markdown previews draw these blocks:
+
+| The agent writes | You see |
+| --- | --- |
+| A `mermaid` fenced block | A diagram |
+| `$$...$$`, `\[...\]` or a `math` block | A formula on its own line |
+| `\(...\)` | A formula in the line |
+| A `view` fenced block | A small page, as above |
+| A `steps` fenced block | Numbered steps joined by a line |
+| An `options` fenced block | Choice cards that wrap across the column |
+| A `bars` fenced block | Horizontal bars measured against each other |
+| A `stats` fenced block | A grid of figures |
+| `$...$` | Text, so a price or `$PATH` stays as written |
+
+- A diagram has a bar with a copy button, a switch between Diagram and Code,
+  and Enlarge. On a touch screen the bar sits above the diagram.
+- A diagram wider than the column shrinks to fit, then scrolls. A wide formula
+  scrolls sideways.
+- Copying a selection that holds a diagram or a formula copies its source.
+  A `steps`, `options`, `bars` or `stats` block copies its source only when
+  the whole block is selected; a part of it copies the text you selected.
+- A diagram that cannot be read shows its code and the reason. A formula that
+  cannot be read stays underlined, with the reason as a tooltip.
+- `steps`, `options`, `bars` and `stats` are built from one line per item in
+  answers, plans and Markdown previews (in reasoning they stay code):
+  `title | detail`, or `label | value | note` for bars and figures. A line that
+  starts with `* ` stands out in your accent color. Their bar switches between
+  Block and Code. Bars only draw when every value is a number in units that
+  compare, such as `800 ms` and `4.2 s` or `120 €` and `€80`; otherwise, like a
+  block with more than 30 items, it stays code.
+
+## Limits
+
+- Links and images inside a diagram are never drawn.
+- Mermaid features the renderer does not support show as an error with the
+  code.
+- The side panel shows only files inside the conversation's folder. A file
+  elsewhere on another machine shows a notice instead: ask its agent to attach
+  it.
+- A paired phone opens the conversation's files in the panel, but cannot open
+  a path of your computer or show a file in its folder.
+- A network share (`\\server\share`) never opens from a link. A drive
+  mapped to a letter does.
+- An experimental kit of ready-made controls exists for agents that write
+  pages. It is a prototype and is not loaded into pages by default.
+
+## Going further
+
+- [The right panel](panel.md): edit and view project files beside the chat.
+- [Conversations](conversations.md): messages, turns and their history.
+- [Phone](phone.md): what a paired phone shows and downloads.
+- Technical reference: [chat files](internals/chat-files.md),
+  [diagrams and formulas](internals/diagrams-and-formulas.md),
+  [view kit](internals/view-kit.md)

@@ -1,45 +1,52 @@
-import {
-  PROTOCOL_VERSION,
-  RPC_MAX_FRAME_BYTES,
-  RPC_PATH,
-  RpcCloseCode,
-  RpcErrorCode,
-  type ClientName,
-  type CoreInfo,
-  type Principal,
-  type RpcError,
-  type RpcEventName,
-  type RpcEvents,
-  type RpcMethodName,
-  type RpcParams,
-  type RpcResult,
-  type ThreadId
-} from '@boite/contracts';
+// Owns the public client contracts and the stable exports used by UI callers.
+import type { DeviceKey } from './device-key';
+import type { ClientName, CoreInfo, DeviceHello, Principal, RpcEventName, RpcEvents, RpcMethodName, RpcParams, RpcResult } from '@boite/contracts';
+import type { RpcFailure } from './rpc-error';
+
+export { RpcFailure, droppedFailure, wasDropped, wasUnanswered } from './rpc-error';
+export { WsClient } from './ws-client';
 
 export type ClientState = 'idle' | 'connecting' | 'ready' | 'closed';
 
 export type EventHandler<E extends RpcEventName> = (payload: RpcEvents[E]) => void;
 
-/** Every failure the core reports, and every failure of the transport itself. */
-export class RpcFailure extends Error {
-  readonly code: number;
-  readonly data: unknown;
+/**
+ * `onProgress` hears how many bytes of the answer arrived and how many it
+ * weighs, the core's own count, as each slice lands. A short answer, or one
+ * from a core that sends answers whole, reports nothing before it resolves.
+ */
+export interface CallOptions {
+  onProgress?: (received: number, total: number) => void;
+}
 
-  constructor(error: RpcError) {
-    super(error.message);
-    this.name = 'RpcFailure';
-    this.code = error.code;
-    this.data = error.data;
-  }
+/**
+ * A socket of browser frames (`browser.remoteStream`): a text message of JSON
+ * for the page shown, a binary one for each JPEG. Both handlers are set before
+ * anything arrives. `onclose` is not called for a socket this side closed.
+ */
+export interface FrameSocket {
+  onmessage: ((data: string | ArrayBuffer) => void) | null;
+  onclose: ((code: number) => void) | null;
+  send(text: string): void;
+  close(): void;
 }
 
 export interface Client {
-  connect(): Promise<CoreInfo>;
-  call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>>;
+  /** Opens the path `browser.remoteStream` answered, on the core this client talks to. Absent on a client that carries no such socket. */
+  frames?(path: string): FrameSocket;
+  /** `admit`: asked again just before the hello of the socket this opens, as `WsClient.resume` says; a client with no socket of its own may ignore it. */
+  connect(admit?: () => boolean): Promise<CoreInfo>;
+  call<M extends RpcMethodName>(method: M, params: RpcParams<M>, options?: CallOptions): Promise<RpcResult<M>>;
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void;
   readonly state: ClientState;
   /** Who the core took this client for on the last hello; null before one. */
   readonly principal: Principal | null;
+  /**
+   * How far the core's clock runs ahead of this device's, in milliseconds,
+   * measured on the last hello; zero or absent when unknown. An elapsed time
+   * counted from a core timestamp adds it to `Date.now()`.
+   */
+  readonly clockOffset?: number;
   close(): void;
 }
 
@@ -50,12 +57,37 @@ export interface Session {
 }
 
 /**
+ * How the attempts between two ready sockets failed. A page cannot read why a
+ * socket failed, only when: a socket that fails before it opens (`beforeOpen`)
+ * never reached a core, for a name that does not resolve or a connection
+ * refused, while one that hears nothing until its deadline (`timedOut`) lost
+ * its packets on the way. `afterOpen` reached something that did not let it in.
+ */
+export interface ConnectionOutage {
+  attempts: number;
+  beforeOpen: number;
+  timedOut: number;
+  afterOpen: number;
+  /** The quickest failure, in ms: a few ms is an answer from this device, not from the network. */
+  fastestMs: number;
+  /** Attempts made while the page was hidden, and while the browser said it was offline. */
+  hidden: number;
+  offline: number;
+}
+
+/**
  * A client that also reports its own state changes, which a reconnect makes
  * necessary: nobody is awaiting `connect()` when the socket comes back.
  */
 export interface ObservableClient extends Client {
   readonly core: CoreInfo | null;
   onState(handler: (state: ClientState) => void): () => void;
+  /** A later measure of `clockOffset` that moved by a second or more, on the same connection. */
+  onClockOffset?(handler: (offset: number) => void): () => void;
+  /** The last `ready` came after failed attempts of the client's own, not on a first try or a `resume()`. */
+  readonly recovered?: boolean;
+  /** The attempts that failed before the last `ready`; null when it came on the first try. */
+  readonly outage?: ConnectionOutage | null;
 }
 
 /** The slice of the browser WebSocket this client uses. A test supplies its own. */
@@ -78,13 +110,45 @@ export interface WsClientOptions {
   /** HTTP origin of the core, for instance `http://127.0.0.1:8777`. */
   url: string;
   token: string;
+  /** Probe the desktop's local core while the window is active, even on loopback. */
+  monitorLocal?: boolean;
   /**
    * A one-time pairing grant, used on the first hello instead of the token.
    * The session it becomes replaces the token for every hello after, and
    * `onSession` is where the caller stores it.
    */
   grant?: string;
-  onSession?: (session: Session) => void;
+  /**
+   * A group ticket (`group.ticket`), used once like a grant: another member of
+   * the core's group vouched for this client, and the session that comes back
+   * is stored the same way.
+   */
+  ticket?: string;
+  /** Asked just before the hello that carries `ticket`: false, and the ticket goes nowhere and the client closes. */
+  acceptTicket?: () => boolean;
+  /**
+   * When `url` is another member's relay route (`groupRelayUrl`), this
+   * client's key for that member, read at every connection: the member checks
+   * it and passes the rest of the hello on. Null when no key is held for it:
+   * nothing is sent then, since the hello carries this client's key for the
+   * machine at the end and would hand it to a member it is no longer paired with.
+   */
+  relay?: () => string | { coreId: string; hello: DeviceHello } | null;
+  /**
+   * This device's key, for a machine of its group: every hello carries a
+   * signature made for `coreId`. With `grant`, the key is admitted to the
+   * group instead, and `onDevice` hears the device id and the machine's id.
+   */
+  signer?: {
+    key: () => Promise<DeviceKey>;
+    coreId: string | null;
+    /** Replaces a key only after the previously paired core signs its revocation. */
+    replaceRevokedKey?: (id: string) => Promise<DeviceKey>;
+  };
+  /** A grant just admitted this device's key: its id, and the id of the machine that let it in. */
+  onDevice?: (device: string, coreId: string) => unknown;
+  /** Returning false refuses the key: the client closes instead of using it. */
+  onSession?: (session: Session) => unknown;
   /**
    * The token is the session key of a pairing, whatever role it speaks as. A
    * key paired with the owner role says hello as the owner, so the principal
@@ -93,61 +157,25 @@ export interface WsClientOptions {
   paired?: boolean;
   /** The session this client held stopped opening the core: it was revoked. The client is closed for good. */
   onRevoked?: () => void;
+  /** Every authentication refusal during hello, including automatic retries and resume attempts. */
+  onUnauthorized?: (error: RpcFailure) => void;
+  /**
+   * The machine refused a hello saying it is in no group (`UngroupedData`),
+   * signed with its key over that hello: its own word, as a `group.get`
+   * answering null. The client keeps trying, as a group that lets it in again
+   * tells it of this device.
+   */
+  onUngrouped?: () => void;
   clientName?: ClientName;
   version?: string;
+  /** What this client runs on, read at every hello (`hello` `client.device`); null says nothing. */
+  device?: () => string | null;
   socketFactory?: SocketFactory;
   reconnect?: boolean;
   /** Milliseconds before reconnect attempt `n`, zero based. */
   backoff?: (attempt: number) => number;
-}
-
-/**
- * 1 s, 2 s, 4 s, 8 s, then 10 s forever, each 20 % either way at random, so
- * the phones of a core that restarts do not all knock at the same instant.
- */
-export function defaultBackoff(attempt: number, random: () => number = Math.random): number {
-  return Math.round(Math.min(1000 * 2 ** attempt, 10_000) * (0.8 + random() * 0.4));
-}
-
-/**
- * How long one attempt gets for TCP, TLS, the upgrade and the hello together:
- * 10 s, then 20 s, then 30 s. A lossy link that needs longer than 10 s would
- * otherwise be cut off on every attempt and never connect.
- */
-export function openDeadline(attempt: number): number {
-  return 10_000 * (1 + Math.min(attempt, 2));
-}
-
-export function rpcUrl(coreUrl: string): string {
-  const url = new URL(coreUrl);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}${RPC_PATH}`;
-  url.search = '';
-  url.hash = '';
-  return url.toString();
-}
-
-interface Pending {
-  /** A `hello` sent on a ready socket is a liveness probe, not a caller's request. */
-  method: RpcMethodName;
-  resolve: (value: unknown) => void;
-  reject: (reason: Error) => void;
-}
-
-function transportFailure(message: string): RpcFailure {
-  return new RpcFailure({ code: RpcErrorCode.Internal, message });
-}
-
-/**
- * A call the connection lost before its answer came back: the core may or may
- * not have run it. A caller whose method the core deduplicates can ask again.
- */
-export function droppedFailure(message: string): RpcFailure {
-  return new RpcFailure({ code: RpcErrorCode.Internal, message, data: { transport: 'dropped' } });
-}
-
-export function wasDropped(error: unknown): boolean {
-  return error instanceof RpcFailure && (error.data as { transport?: unknown } | undefined)?.transport === 'dropped';
+  /** Milliseconds attempt `n`, zero based, has to open its socket and have its hello answered. `openDeadline` by default. */
+  openDeadline?: (attempt: number) => number;
 }
 
 /** True once `client` is ready again, false when it closes or `waitMs` passes first. */
@@ -161,533 +189,4 @@ export function readyAgain(client: Client, waitMs = 15_000): Promise<boolean> {
       if (state === 'ready' || state === 'closed') done(state === 'ready');
     });
   });
-}
-
-/**
- * Silence on a remote socket before the client asks whether the core is still
- * there. A phone whose NAT mapping expired, or a core host that went to sleep,
- * leaves a socket that never fires close.
- */
-const IDLE_PROBE_MS = 25_000;
-/**
- * How long a probe waits for any frame at all. The idle probe only goes out
- * while no call waits for its answer: frames arrive in order, so behind a large
- * answer still downloading on a slow link, the probe's answer would come too
- * late and a healthy socket would read as dead. A call's own 120 s timeout
- * decides for a socket that carries one.
- */
-const PROBE_DEADLINE_MS = 15_000;
-/** How long `resume()` gives the socket it already has before replacing it. */
-const RESUME_PROBE_MS = 4_000;
-
-/** The shell and a browser on the core's machine: that socket cannot go half-open. */
-function isLoopbackUrl(url: string): boolean {
-  try {
-    const name = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    return name === '127.0.0.1' || name === 'localhost' || name === '::1';
-  } catch {
-    return false;
-  }
-}
-
-function pageHidden(): boolean {
-  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
-
-/** WebSocket close code 1009: the peer refused a frame over its size limit. */
-const MESSAGE_TOO_BIG = 1009;
-
-/** UTF-8 bytes of a frame, encoded only when its length leaves any doubt. */
-function frameBytes(frame: string): number {
-  return frame.length * 3 <= RPC_MAX_FRAME_BYTES ? frame.length : new TextEncoder().encode(frame).byteLength;
-}
-
-function megabytes(bytes: number): string {
-  return (bytes / 1048576).toFixed(1).replace(/\.0$/, '');
-}
-
-/**
- * 16 random bytes as hex. `getRandomValues` works on a plain-http page, where a
- * phone on the LAN opens the core; `randomUUID` needs a secure context.
- */
-function pairingNonce(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function browserSocket(url: string): SocketLike {
-  return new WebSocket(url) as unknown as SocketLike;
-}
-
-export class WsClient implements ObservableClient {
-  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'grant' | 'paired' | 'onSession' | 'onRevoked'>> & {
-    clientName: ClientName;
-    version: string;
-  };
-  /** Spent on the first hello that answers; a refused grant is not retried. */
-  #grant: string | null;
-  /**
-   * Repeated on every grant hello, retries included, so a retry after an
-   * answer lost on the way gets the session the core already made for it.
-   * Memory only, like the grant.
-   */
-  #nonce: string;
-  /** The token is a pairing's session key, so a hello it no longer opens is a revoke. */
-  #paired: boolean;
-  #onSession: ((session: Session) => void) | null;
-  #onRevoked: (() => void) | null;
-  #principal: Principal | null = null;
-  #socket: SocketLike | null = null;
-  #state: ClientState = 'idle';
-  #core: CoreInfo | null = null;
-  #nextId = 1;
-  #pending = new Map<number, Pending>();
-  #handlers = new Map<string, Set<(payload: unknown) => void>>();
-  #stateHandlers = new Set<(state: ClientState) => void>();
-  #subscribed = new Set<ThreadId>();
-  #attempt = 0;
-  #retryTimer: ReturnType<typeof setTimeout> | null = null;
-  #manuallyClosed = false;
-  #opening: Promise<CoreInfo> | null = null;
-  #cancelOpen: (() => void) | null = null;
-  /** Remote sockets are probed when silent; a loopback one never goes half-open. */
-  #remote: boolean;
-  #lastFrameAt = 0;
-  #liveness: ReturnType<typeof setTimeout> | null = null;
-  /** The one probe in flight: settled true by any frame, false by its deadline or a teardown. */
-  #probe: { socket: SocketLike; result: Promise<boolean>; settle: (alive: boolean) => void } | null = null;
-
-  constructor(options: WsClientOptions) {
-    this.#options = {
-      url: options.url,
-      token: options.token,
-      clientName: options.clientName ?? 'shell',
-      version: options.version ?? '2.0.0-beta.1',
-      socketFactory: options.socketFactory ?? browserSocket,
-      reconnect: options.reconnect ?? true,
-      backoff: options.backoff ?? defaultBackoff
-    };
-    this.#grant = options.grant ?? null;
-    this.#nonce = this.#grant === null ? '' : pairingNonce();
-    this.#paired = options.paired ?? options.grant !== undefined;
-    this.#onSession = options.onSession ?? null;
-    this.#onRevoked = options.onRevoked ?? null;
-    this.#remote = !isLoopbackUrl(options.url);
-  }
-
-  get state(): ClientState {
-    return this.#state;
-  }
-
-  get principal(): Principal | null {
-    return this.#principal;
-  }
-
-  get core(): CoreInfo | null {
-    return this.#core;
-  }
-
-  onState(handler: (state: ClientState) => void): () => void {
-    this.#stateHandlers.add(handler);
-    return () => this.#stateHandlers.delete(handler);
-  }
-
-  on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
-    let set = this.#handlers.get(event);
-    if (!set) {
-      set = new Set();
-      this.#handlers.set(event, set);
-    }
-    const erased = handler as (payload: unknown) => void;
-    set.add(erased);
-    return () => {
-      set.delete(erased);
-    };
-  }
-
-  connect(): Promise<CoreInfo> {
-    if (this.#state === 'ready' && this.#core) return Promise.resolve(this.#core);
-    if (this.#opening) return this.#opening;
-    this.#manuallyClosed = false;
-    return this.#startOpen();
-  }
-
-  /**
-   * Back from hidden, back online or out of the back/forward cache. A mobile
-   * browser can keep a dead socket after sleep without firing close, but most
-   * of the time the socket is fine: it is probed first, and only a socket that
-   * stays silent is replaced, rejecting the calls it carried.
-   */
-  async resume(): Promise<void> {
-    if (this.#manuallyClosed || this.#state === 'idle') return;
-    // A one-time grant must finish its exchange before any connection replaces it.
-    if (this.#grant !== null && this.#opening) { await this.#opening; return; }
-    const socket = this.#socket;
-    if (this.#state === 'ready' && socket !== null) {
-      if (await this.#probeSocket(socket, RESUME_PROBE_MS)) return;
-      // Closed meanwhile, or already replaced by a socket of its own.
-      if (this.#manuallyClosed || (this.#socket !== null && this.#socket !== socket)) return;
-    }
-    if (this.#retryTimer !== null) clearTimeout(this.#retryTimer);
-    this.#retryTimer = null;
-    this.#teardown('connection resumed; check the conversation before resending', true);
-    await this.#startOpen();
-  }
-
-  /**
-   * The browser lost its network. A remote socket seldom closes by itself then,
-   * so it is asked at once and dropped when it stays silent: the header stops
-   * saying connected, and the 'online' event reconnects through `resume()`.
-   */
-  offline(): void {
-    const socket = this.#socket;
-    if (!this.#remote || socket === null || this.#state !== 'ready') return;
-    void this.#probeSocket(socket, RESUME_PROBE_MS).then((alive) => {
-      if (!alive) this.#lost(socket);
-    });
-  }
-
-  #startOpen(): Promise<CoreInfo> {
-    const opening = this.#open();
-    this.#opening = opening;
-    void opening.finally(() => {
-      if (this.#opening === opening) this.#opening = null;
-    }).catch(() => undefined);
-    return opening;
-  }
-
-  call<M extends RpcMethodName>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
-    // Forget locally even when an offline host cannot acknowledge the unsubscribe.
-    if (method === 'threads.unsubscribe') this.#subscribed.delete((params as RpcParams<'threads.unsubscribe'>).threadId);
-    const socket = this.#socket;
-    if (!socket || this.#state !== 'ready') {
-      return Promise.reject(transportFailure('not connected'));
-    }
-    return this.#send(socket, method, params).then((value) => {
-      if (method === 'threads.subscribe') {
-        this.#subscribed.add((params as RpcParams<'threads.subscribe'>).threadId);
-      }
-      return value;
-    });
-  }
-
-  close(): void {
-    this.#manuallyClosed = true;
-    if (this.#retryTimer !== null) {
-      clearTimeout(this.#retryTimer);
-      this.#retryTimer = null;
-    }
-    this.#teardown('client closed');
-    this.#setState('closed');
-  }
-
-  #setState(state: ClientState): void {
-    if (this.#state === state) return;
-    this.#state = state;
-    for (const handler of this.#stateHandlers) handler(state);
-  }
-
-  #send<M extends RpcMethodName>(
-    socket: SocketLike,
-    method: M,
-    params: RpcParams<M>
-  ): Promise<RpcResult<M>> {
-    const frame = JSON.stringify({ jsonrpc: '2.0', id: this.#nextId, method, params });
-    const size = frameBytes(frame);
-    if (size > RPC_MAX_FRAME_BYTES) {
-      // The core would close the socket on it before reading a byte, and every
-      // other call on the connection would fail with it.
-      return Promise.reject(new RpcFailure({
-        code: RpcErrorCode.InvalidParams,
-        message: `${method} is ${megabytes(size)} MB, over the ${megabytes(RPC_MAX_FRAME_BYTES)} MB the core reads in one frame`,
-        data: { bytes: size, max: RPC_MAX_FRAME_BYTES }
-      }));
-    }
-    const id = this.#nextId++;
-    return new Promise<RpcResult<M>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(id);
-        reject(transportFailure(`${method} timed out; check the conversation before retrying`));
-        // A call that never answers is the first sign of a half-open socket:
-        // ask once, and replace the socket if nothing at all comes back.
-        if (method !== 'hello') this.#suspect(socket);
-      }, 120_000);
-      const pending: Pending = {
-        method,
-        resolve: (value) => { clearTimeout(timer); resolve(value as RpcResult<M>); },
-        reject: (error) => { clearTimeout(timer); reject(error); }
-      };
-      this.#pending.set(id, pending);
-      try { socket.send(frame); }
-      catch (error) {
-        this.#pending.delete(id);
-        pending.reject(error instanceof Error ? error : transportFailure(String(error)));
-      }
-    });
-  }
-
-  #open(): Promise<CoreInfo> {
-    this.#setState('connecting');
-    const socket = this.#options.socketFactory(rpcUrl(this.#options.url));
-    this.#socket = socket;
-
-    const deadline = openDeadline(this.#attempt);
-    return new Promise<CoreInfo>((resolve, reject) => {
-      let settled = false;
-      const timeout = setTimeout(() => {
-        fail(`connection did not answer within ${deadline / 1000} seconds`);
-        socket.close();
-      }, deadline);
-      const fail = (message: string) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(transportFailure(message));
-      };
-      this.#cancelOpen = () => fail('connection replaced');
-
-      socket.onmessage = (event) => this.#receive(event.data);
-      socket.onerror = () => fail('socket error');
-      socket.onclose = (event) => {
-        const incompatible = event?.code === RpcCloseCode.ProtocolMismatch;
-        if (incompatible) this.#manuallyClosed = true;
-        const reason = event?.code === MESSAGE_TOO_BIG
-          ? `the core refused a frame over ${megabytes(RPC_MAX_FRAME_BYTES)} MB and closed the connection`
-          : 'connection closed';
-        this.#dropPending(reason, !incompatible && event?.code !== MESSAGE_TOO_BIG);
-        this.#stopLiveness();
-        this.#socket = null;
-        fail(incompatible ? `core protocol version must be ${PROTOCOL_VERSION}` : reason);
-        if (this.#manuallyClosed || !this.#options.reconnect) {
-          this.#setState('closed');
-          return;
-        }
-        this.#setState('connecting');
-        this.#scheduleRetry();
-      };
-      socket.onopen = () => {
-        const grant = this.#grant;
-        this.#send(socket, 'hello', this.#helloParams()).then(
-          (result) => {
-            if (result.core.protocolVersion !== PROTOCOL_VERSION) {
-              this.#manuallyClosed = true;
-              fail(`core protocol version must be ${PROTOCOL_VERSION}`);
-              socket.close();
-              return;
-            }
-            if (result.session) {
-              // The grant is spent: from here on this client is its session.
-              this.#grant = null;
-              this.#paired = true;
-              this.#options.token = result.session.token;
-              this.#onSession?.(result.session);
-            }
-            this.#principal = result.principal;
-            this.#attempt = 0;
-            this.#core = result.core;
-            this.#lastFrameAt = Date.now();
-            this.#setState('ready');
-            this.#armLiveness(IDLE_PROBE_MS);
-            this.#resubscribe(socket);
-            if (!settled) {
-              settled = true;
-              clearTimeout(timeout);
-              resolve(result.core);
-            }
-          },
-          (error: unknown) => {
-            if (!settled) {
-              settled = true;
-              clearTimeout(timeout);
-              reject(error instanceof Error ? error : transportFailure(String(error)));
-            }
-            // The hello parameters are fixed for this client. Retrying a
-            // protocol rejection cannot make them compatible with the core,
-            // and a grant the core refused once is spent or expired: the
-            // retry would only say so again.
-            // A session whose key stopped opening the core was revoked from
-            // the desktop: retrying every ten seconds would never pair it again.
-            const revoked =
-              (this.#principal === 'session' || (this.#paired && grant === null)) &&
-              error instanceof RpcFailure &&
-              error.code === RpcErrorCode.Unauthorized;
-            const permanent =
-              revoked ||
-              (error instanceof RpcFailure &&
-                (error.code === RpcErrorCode.InvalidParams || (grant !== null && error.code === RpcErrorCode.Unauthorized)));
-            if (permanent) this.close();
-            else socket.close();
-            if (revoked) this.#onRevoked?.();
-          }
-        );
-      };
-    });
-  }
-
-  #helloParams(): RpcParams<'hello'> {
-    return {
-      ...(this.#grant === null ? { token: this.#options.token } : { grant: this.#grant, nonce: this.#nonce }),
-      protocolVersion: PROTOCOL_VERSION,
-      client: { name: this.#options.clientName, version: this.#options.version }
-    };
-  }
-
-  /**
-   * Whether anything at all arrives on `socket` within `deadlineMs`. The
-   * question is a `hello`, which the core answers on an authenticated
-   * connection with its info and nothing else, for every principal; any frame,
-   * an event included, counts as the answer.
-   */
-  #probeSocket(socket: SocketLike, deadlineMs: number): Promise<boolean> {
-    if (this.#probe?.socket === socket) return this.#probe.result;
-    let settle: (alive: boolean) => void = () => undefined;
-    const result = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => settle(false), deadlineMs);
-      settle = (alive) => {
-        clearTimeout(timer);
-        if (this.#probe?.socket === socket) this.#probe = null;
-        resolve(alive);
-      };
-    });
-    this.#probe = { socket, result, settle };
-    void this.#send(socket, 'hello', this.#helloParams()).catch(() => undefined);
-    return result;
-  }
-
-  #suspect(socket: SocketLike): void {
-    if (this.#socket !== socket || this.#state !== 'ready') return;
-    void this.#probeSocket(socket, PROBE_DEADLINE_MS).then((alive) => {
-      if (!alive) this.#lost(socket);
-    });
-  }
-
-  /** The socket stopped answering without closing: the same path as a close. */
-  #lost(socket: SocketLike): void {
-    if (this.#socket !== socket || this.#manuallyClosed) return;
-    this.#teardown('connection lost; check the conversation before resending', true);
-    if (!this.#options.reconnect) {
-      this.#setState('closed');
-      return;
-    }
-    this.#setState('connecting');
-    this.#attempt = 0;
-    this.#scheduleRetry();
-  }
-
-  /** One timer per ready remote socket, re-armed from its own callback rather than on every frame. */
-  #armLiveness(delayMs: number): void {
-    if (!this.#remote || this.#liveness !== null) return;
-    this.#liveness = setTimeout(() => {
-      this.#liveness = null;
-      const socket = this.#socket;
-      if (this.#state !== 'ready' || socket === null) return;
-      // A hidden page is not probed: `resume()` checks the socket on the way back.
-      if (pageHidden()) { this.#armLiveness(IDLE_PROBE_MS); return; }
-      const quiet = Date.now() - this.#lastFrameAt;
-      if (quiet < IDLE_PROBE_MS) { this.#armLiveness(IDLE_PROBE_MS - quiet); return; }
-      // Silence while a call waits may be its answer still arriving: that
-      // call's timeout asks the socket instead.
-      if (this.#awaitingAnswer()) { this.#armLiveness(IDLE_PROBE_MS); return; }
-      void this.#probeSocket(socket, PROBE_DEADLINE_MS).then((alive) => {
-        if (alive) this.#armLiveness(IDLE_PROBE_MS);
-        else this.#lost(socket);
-      });
-    }, delayMs);
-  }
-
-  /** Whether a caller's request is still waiting; a probe's own hello does not count. */
-  #awaitingAnswer(): boolean {
-    for (const pending of this.#pending.values()) if (pending.method !== 'hello') return true;
-    return false;
-  }
-
-  #stopLiveness(): void {
-    if (this.#liveness !== null) clearTimeout(this.#liveness);
-    this.#liveness = null;
-    this.#probe?.settle(false);
-  }
-
-  #resubscribe(socket: SocketLike): void {
-    for (const threadId of this.#subscribed) {
-      void this.#send(socket, 'threads.subscribe', { threadId }).catch(() => undefined);
-    }
-  }
-
-  #scheduleRetry(): void {
-    if (this.#retryTimer !== null) return;
-    // Offline, a remote host cannot answer: the 'online' event calls resume().
-    // A loopback core still can, and a browser may say offline beside it.
-    if (this.#remote && typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    const delay = this.#options.backoff(this.#attempt);
-    this.#attempt += 1;
-    this.#retryTimer = setTimeout(() => {
-      this.#retryTimer = null;
-      if (this.#manuallyClosed) return;
-      void this.#startOpen().catch(() => undefined);
-    }, delay);
-  }
-
-  /** `dropped`: the socket went under the calls, which a reconnect may answer when asked again. */
-  #dropPending(message: string, dropped = false): void {
-    const pending = [...this.#pending.values()];
-    this.#pending.clear();
-    for (const entry of pending) entry.reject(dropped ? droppedFailure(message) : transportFailure(message));
-  }
-
-  #teardown(message: string, dropped = false): void {
-    this.#stopLiveness();
-    this.#cancelOpen?.();
-    this.#cancelOpen = null;
-    this.#opening = null;
-    const socket = this.#socket;
-    this.#socket = null;
-    if (socket) {
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      socket.close();
-    }
-    this.#dropPending(message, dropped);
-  }
-
-  #receive(raw: unknown): void {
-    this.#lastFrameAt = Date.now();
-    this.#probe?.settle(true);
-    if (typeof raw !== 'string') return;
-    let frame: unknown;
-    try {
-      frame = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    if (typeof frame !== 'object' || frame === null) return;
-    const record = frame as Record<string, unknown>;
-
-    if (typeof record['id'] === 'number') {
-      const pending = this.#pending.get(record['id']);
-      if (!pending) return;
-      this.#pending.delete(record['id']);
-      const error = record['error'];
-      if (error && typeof error === 'object') {
-        const shape = error as Record<string, unknown>;
-        pending.reject(
-          new RpcFailure({
-            code: typeof shape['code'] === 'number' ? shape['code'] : RpcErrorCode.Internal,
-            message: typeof shape['message'] === 'string' ? shape['message'] : 'unknown error',
-            data: shape['data']
-          })
-        );
-        return;
-      }
-      pending.resolve(record['result']);
-      return;
-    }
-
-    const method = record['method'];
-    if (typeof method !== 'string') return;
-    const set = this.#handlers.get(method);
-    if (!set) return;
-    for (const handler of [...set]) handler(record['params']);
-  }
 }

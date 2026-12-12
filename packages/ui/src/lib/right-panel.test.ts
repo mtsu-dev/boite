@@ -1,17 +1,10 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, type Settings } from '@boite/contracts';
 import { browserBridge } from './browser-bridge';
+import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
-import {
-  PANEL_DEFAULT,
-  PANEL_MIN,
-  PANEL_STORAGE_KEY,
-  PANEL_WIDTH_KEY,
-  RightPanelStore,
-  ZOOM_DEFAULT,
-  ZOOM_STEPS,
-  clampPanel,
-  stepZoom
-} from './right-panel.svelte';
+import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat } from './right-panel.svelte';
+import { ZOOM_DEFAULT, ZOOM_STEPS, stepZoom } from './zoom';
 
 function panel(threadId = 't-1') {
   const root = new RightPanelStore();
@@ -19,11 +12,29 @@ function panel(threadId = 't-1') {
 }
 
 describe('the right panel', () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  test('one workflow tab follows the run it was last pointed at, across a reload', () => {
+  test('forgetting a thread releases its facade even without a saved layout', () => {
+    const { root, bound } = panel();
+    root.forget('t-1');
+    expect(root.for('t-1')).not.toBe(bound);
+  });
+
+  test('releasing a machine forgets its facades and keeps its saved layouts', () => {
+    const key = JSON.stringify(['remote', 't-1']);
+    const { root, bound } = panel(key);
+    const local = root.for('t-1');
+    bound.showSurface({ kind: 'tasks' });
+    root.releaseMachine('remote');
+    expect(root.for(key)).not.toBe(bound);
+    expect(root.for(key).active?.kind).toBe('tasks');
+    expect(root.for('t-1')).toBe(local);
+  });
+
+  test('a workflow run opens in the subagents tab, which follows the run it was last pointed at across a reload', () => {
     const { bound } = panel();
 
     bound.showSurface({ kind: 'workflow', runId: 'wfr_1' });
@@ -31,8 +42,51 @@ describe('the right panel', () => {
     bound.openWorkflow();
 
     expect(bound.surfaces).toHaveLength(1);
-    expect(bound.active).toMatchObject({ kind: 'workflow', runId: 'wfr_2' });
-    expect(new RightPanelStore().for('t-1').active).toMatchObject({ kind: 'workflow', runId: 'wfr_2' });
+    expect(bound.active).toMatchObject({ kind: 'agents', runId: 'wfr_2' });
+    expect(new RightPanelStore().for('t-1').active).toMatchObject({ kind: 'agents', runId: 'wfr_2' });
+  });
+
+  test('a messages tab stored before discussions comes back on the list, without its letter', () => {
+    window.localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ version: PANEL_VERSION, threads: { 't-1': { isOpen: true, activeSurfaceId: 'messages', surfaces: [{ id: 'messages', kind: 'messages', mailDirection: 'incoming', letterId: 'old-letter' }] } } }));
+
+    const active = new RightPanelStore().for('t-1').active!;
+
+    expect([active.kind, active.peer, active.letterId]).toEqual(['messages', undefined, undefined]);
+  });
+
+  test('a layout stored with a workflow tab of its own comes back as the subagents tab', () => {
+    window.localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ version: PANEL_VERSION, threads: { 't-1': { isOpen: true, activeSurfaceId: 'workflow', surfaces: [{ id: 'agents', kind: 'agents' }, { id: 'workflow', kind: 'workflow', runId: 'wfr_1' }, { id: 'trace', kind: 'trace' }] } } }));
+
+    const bound = new RightPanelStore().for('t-1');
+
+    expect(bound.surfaces.map((surface) => surface.kind)).toEqual(['agents', 'trace']);
+    expect(bound.active?.kind).toBe('agents');
+  });
+
+  test('a salon tab stored while it was a debate\'s comes back on that debate, as the one council tab', () => {
+    window.localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ version: PANEL_VERSION, threads: { 't-1': { isOpen: true, activeSurfaceId: 'debate', surfaces: [{ id: 'trace', kind: 'trace' }, { id: 'debate', kind: 'debate', debateId: 'dbt_1' }] } } }));
+
+    const bound = new RightPanelStore().for('t-1');
+
+    expect(bound.active).toMatchObject({ id: 'council', kind: 'council', councilId: 'dbt_1' });
+    bound.openCouncil('cnl_2');
+    expect(bound.surfaces.filter((surface) => surface.kind === 'council')).toHaveLength(1);
+    expect(bound.active).toMatchObject({ kind: 'council', councilId: 'cnl_2' });
+  });
+
+  test('a plugin tab is one tab per plugin tab, keeps its title across a reload, and a stored one that names no tab is dropped', () => {
+    const { bound } = panel();
+
+    bound.openPluginTab('hello/recent', 'Recent');
+    bound.open('trace');
+    bound.openPluginTab('hello/recent', 'Recent threads');
+    bound.openPluginTab('other/main', 'Other');
+
+    expect(bound.surfaces.map((surface) => surface.id)).toEqual(['plugin:hello/recent', 'trace', 'plugin:other/main']);
+    expect(new RightPanelStore().for('t-1').surfaces[0]).toEqual({ id: 'plugin:hello/recent', kind: 'plugin', tab: 'hello/recent', title: 'Recent threads' });
+
+    window.localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ version: PANEL_VERSION, threads: { 't-1': { isOpen: true, activeSurfaceId: 'plugin:x/y', surfaces: [{ id: 'plugin:x/y', kind: 'plugin' }, { id: 'plugin:a/b', kind: 'plugin', tab: 'c/d' }, { id: 'plugin:e/f', kind: 'plugin', tab: 'e/f' }] } } }));
+    expect(new RightPanelStore().for('t-1').surfaces.map((surface) => surface.id)).toEqual(['plugin:e/f']);
   });
 
   test('opens the panel on the surface it just made', () => {
@@ -59,7 +113,8 @@ describe('the right panel', () => {
     } finally { work.load(); }
   });
 
-  test('trace is a singleton, a browser tab is one per id', () => {
+  test('trace is a singleton, HTTP browser tabs get distinct native-compatible ids', () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const { bound } = panel();
 
     bound.open('trace');
@@ -69,7 +124,26 @@ describe('the right panel', () => {
 
     expect(bound.surfaces.map((surface) => surface.kind)).toEqual(['trace', 'browser', 'browser']);
     expect(first.id).not.toBe(second.id);
-    expect(first.id.startsWith('browser:')).toBe(true);
+    expect(first.id).toMatch(/^browser:[a-f0-9]{32}$/);
+    expect(second.id).toMatch(/^browser:[a-f0-9]{32}$/);
+  });
+
+  test('discussion rows reuse one messages tab and retain the open discussion and letter after reload', () => {
+    const { bound } = panel();
+    bound.openMessages('here/t-deploy', 'incoming-first');
+    bound.open('files');
+    bound.openMessages('core-build/t-bench', 'outgoing-next');
+    expect(bound.surfaces.map(surface => surface.kind)).toEqual(['messages', 'files']);
+    expect(bound.active).toMatchObject({ kind: 'messages', peer: 'core-build/t-bench', letterId: 'outgoing-next' });
+    expect(new RightPanelStore().for('t-1').active).toMatchObject({ kind: 'messages', peer: 'core-build/t-bench', letterId: 'outgoing-next' });
+    // The list of discussions: no discussion, no letter.
+    bound.openMessages();
+    expect(bound.active).toMatchObject({ kind: 'messages', peer: undefined, letterId: undefined });
+    const reloaded = new RightPanelStore().for('t-1').active!;
+    expect([reloaded.kind, reloaded.peer, reloaded.letterId]).toEqual(['messages', undefined, undefined]);
+    bound.close('messages');
+    expect(bound.active?.kind).toBe('files');
+    expect(bound.surfaces.some(surface => surface.kind === 'messages')).toBe(false);
   });
 
   test('closing the active surface activates the one on its left', () => {
@@ -288,6 +362,20 @@ describe('the right panel', () => {
     expect(again.for('t-3').surfaces).toHaveLength(0);
   });
 
+  test('opening a conversation never opens its panel, on any width, until it is asked for', () => {
+    vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: true }));
+    const root = new RightPanelStore();
+
+    expect([root.for('t-1').isOpen, root.for('t-1').active]).toEqual([false, null]);
+    root.for('t-1').toggle();
+    expect(root.for('t-1').isOpen).toBe(true);
+    root.for('t-2').open('agent-browser');
+
+    const again = new RightPanelStore();
+    expect(again.for('t-2').active?.kind).toBe('agent-browser');
+    expect(again.for('t-3').isOpen).toBe(false);
+  });
+
   test('a phone comes back to the chat: the stored panel is shut, its tabs kept for the next open', () => {
     const first = panel('t-1');
     first.bound.open('trace');
@@ -354,12 +442,21 @@ describe('the right panel', () => {
     expect(window.localStorage.getItem(PANEL_WIDTH_KEY)).toBe('520');
     expect(new RightPanelStore().width).toBe(520);
 
-    // 70 percent of the viewport is the ceiling, the chat column's 360 px the other.
-    expect(clampPanel(2000, 1400, 280)).toBe(760);
+    // 70 percent of the viewport is the ceiling, the chat column's 360 px beside the rail and gaps the other.
+    expect(clampPanel(2000, 1400, 280)).toBe(644);
+    // A docked panel at the default width shrinks before the chat drops under 360 px.
+    expect(clampPanel(360, 1100, 300)).toBe(324);
     // A 900 px window with a 280 px sidebar leaves the chat nothing: the floor wins.
     expect(clampPanel(2000, 900, 280)).toBe(PANEL_MIN);
     expect(clampPanel(10, 1400, 280)).toBe(PANEL_MIN);
     expect(clampPanel(400, 1400, 280)).toBe(400);
+    // Where the floor would crush the chat, the panel lies over it and the thread list stays.
+    expect(panelOverChat(1440, 300)).toBe(false);
+    expect(panelOverChat(1100, 300)).toBe(false);
+    expect(panelOverChat(1024, 440)).toBe(true);
+    expect(panelOverChat(1024, 312 + 240)).toBe(true);
+    expect(panelOverChat(1600, 0)).toBe(false);
+    expect(panelOverChat(980, 0)).toBe(true);
   });
 
   test('the zoom walks the ladder and stops at both ends', () => {
@@ -409,6 +506,32 @@ describe('the right panel', () => {
     destroy.mockRestore();
   });
 
+  test('background pages update their owning tabs and open new windows in the same profile', () => {
+    const root = new RightPanelStore();
+    const background = root.for('machine-one/thread'), foreground = root.for('machine-two/thread');
+    const opener = background.open('browser', 'https://example.test', PRIVATE_BROWSER_PROFILE);
+    foreground.open('trace');
+    const create = vi.spyOn(browserBridge, 'create').mockImplementation(() => {});
+    const destroy = vi.spyOn(browserBridge, 'destroy').mockImplementation(() => {});
+    try {
+      root.browserEvent({ type: 'url', id: opener.id, url: 'https://example.test/next' });
+      root.browserEvent({ type: 'title', id: opener.id, title: 'Background title' });
+      root.browserEvent({ type: 'new-window', id: opener.id, url: 'https://example.test/popup' });
+      expect(background.surfaces[0]).toMatchObject({ title: 'Background title', url: 'https://example.test/next' });
+      const popup = background.active!;
+      expect(popup.profile).toBe(PRIVATE_BROWSER_PROFILE);
+      expect(create).toHaveBeenCalledWith(popup.id, popup.url, PRIVATE_BROWSER_PROFILE);
+      expect(foreground.surfaces.map(s => s.kind)).toEqual(['trace']);
+      background.hide();
+      expect(destroy).not.toHaveBeenCalled();
+      background.closeOthers(opener.id);
+      expect(destroy).toHaveBeenCalledExactlyOnceWith(popup.id);
+      destroy.mockClear();
+      background.closeAll();
+      expect(destroy).toHaveBeenCalledExactlyOnceWith(opener.id);
+    } finally { create.mockRestore(); destroy.mockRestore(); }
+  });
+
   test('a prune drops the layouts it names, with their browser views, and writes once', () => {
     const root = new RightPanelStore();
     const gone = root.for('t-gone').open('browser');
@@ -425,6 +548,40 @@ describe('the right panel', () => {
     expect(Object.keys(new RightPanelStore().threads).sort()).toEqual(['', 't-kept']);
     destroy.mockRestore();
     write.mockRestore();
+  });
+
+  test('a browser tab keeps the profile it opened in, and a deleted profile takes its tabs in every thread', () => {
+    const pro = { id: 'p-0123456789ab', name: 'Pro' };
+    browserProfiles.source = { settings: { browserProfiles: [pro], browserDefaultProfile: pro.id } as Settings, saveSettings: async () => true };
+    try {
+      const root = new RightPanelStore();
+      const one = root.for('t-1'), two = root.for('t-2');
+      const chosen = one.open('browser');
+      const plain = one.open('browser', undefined, DEFAULT_BROWSER_PROFILE);
+      const hidden = one.open('browser', undefined, PRIVATE_BROWSER_PROFILE);
+      const elsewhere = two.open('browser');
+      expect([chosen.profile, plain.profile, hidden.profile]).toEqual([pro.id, undefined, PRIVATE_BROWSER_PROFILE]);
+      expect(new RightPanelStore().for('t-1').surfaces.map((surface) => surface.profile)).toEqual([pro.id, undefined, PRIVATE_BROWSER_PROFILE]);
+      const destroy = vi.spyOn(browserBridge, 'destroy');
+
+      root.closeProfile(pro.id);
+
+      expect(destroy.mock.calls.map(([id]) => id).sort()).toEqual([chosen.id, elsewhere.id].sort());
+      expect(one.surfaces.map((surface) => surface.id)).toEqual([plain.id, hidden.id]);
+      expect(one.active?.id).toBe(hidden.id);
+      expect(two.surfaces).toHaveLength(0);
+      expect(new RightPanelStore().for('t-2').surfaces).toHaveLength(0);
+      destroy.mockRestore();
+    } finally { browserProfiles.source = null; }
+  });
+
+  test('closing the changes tab on a file\'s row leaves that open file\'s disk text', async () => {
+    const { bound } = panel();
+    bound.openFile('notes.md');
+    await bound.read('notes.md', async () => 'on disk', (text) => text);
+    const changes = bound.openChanges('notes.md');
+    bound.close(changes.id);
+    expect(bound.disk('notes.md')).toBe('on disk');
   });
 
   test('a file tab keeps its unsaved text until it is closed, and each close names what it takes', () => {

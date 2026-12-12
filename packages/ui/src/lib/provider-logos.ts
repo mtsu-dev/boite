@@ -10,12 +10,12 @@ import antigravityTile from '../assets/providers/antigravity.png';
  */
 
 /** A fill that follows the theme: `dark` on the dark and grain themes, `light` on light. */
-export interface ThemedFill {
+interface ThemedFill {
   dark: string;
   light: string;
 }
 
-export interface LogoPath {
+interface LogoPath {
   d: string;
   fill: string | ThemedFill;
   evenOdd?: boolean;
@@ -95,8 +95,6 @@ export const providerLogos: Record<string, ProviderLogo> = {
   },
   // `AntigravityIcon`: its png, taken out of T3 Code's data url byte for byte.
   antigravity: antigravityLogo,
-  // The Antigravity CLI is the same company's agent, installed by the user.
-  'antigravity-cli': antigravityLogo,
   // `PiAgentIcon`: the white mark on its black rounded square.
   pi: {
     kind: 'paths',
@@ -121,5 +119,53 @@ export const providerLogos: Record<string, ProviderLogo> = {
         fill: '#0467DF'
       }
     ]
+  },
+  // Mistral's pixel "M" in its five brand colours: LobeHub's `mistral-color.svg` (MIT).
+  vibe: {
+    kind: 'paths',
+    viewBox: '0 0 24 24',
+    paths: [
+      { d: 'M3.428 3.4h3.429v3.428H3.428V3.4zm13.714 0h3.43v3.428h-3.43V3.4z', fill: '#FFD700' },
+      { d: 'M3.428 6.828h6.857v3.429H3.429V6.828zm10.286 0h6.857v3.429h-6.857V6.828z', fill: '#FFAF00' },
+      { d: 'M3.428 10.258h17.144v3.428H3.428v-3.428z', fill: '#FF8205' },
+      {
+        d: 'M3.428 13.686h3.429v3.428H3.428v-3.428zm6.858 0h3.429v3.428h-3.429v-3.428zm6.856 0h3.43v3.428h-3.43v-3.428z',
+        fill: '#FA500F'
+      },
+      { d: 'M0 17.114h10.286v3.429H0v-3.429zm13.714 0H24v3.429H13.714v-3.429z', fill: '#E10500' }
+    ]
   }
 };
+
+/** Gateway provider IDs whose logos are registered under a Boite agent ID. */
+const gatewayNames: Record<string, string> = { meta: 'muse', opencode_go: 'opencode', 'opencode-go': 'opencode', xai: 'grok' };
+
+/** A second descriptor of an agent that has a mark already: OpenCode 2 is OpenCode's next major. */
+const sameMark: Record<string, string> = { 'opencode-v2': 'opencode' };
+
+/** The mark for a Boite provider id or a gateway's name for the same service. */
+export function providerLogoOf(providerId: string): ProviderLogo | null {
+  return providerLogos[providerId] ?? providerLogos[sameMark[providerId] ?? gatewayNames[providerId] ?? ''] ?? null;
+}
+
+const makerNames: Record<string, string> = { claude: 'Anthropic', codex: 'OpenAI', grok: 'xAI', muse: 'Meta' };
+
+/** The company a `modelLogoId` mark stands for, or null when the mark is the harness's own. */
+export function modelMakerName(logoId: string, providerId: string): string | null {
+  return logoId === providerId ? null : makerNames[logoId] ?? null;
+}
+
+/**
+ * The mark of the company behind a model, whatever harness runs it: OpenCode
+ * running `anthropic/claude-opus-5-5` shows Claude's mark, Claude Code running
+ * a GPT model shows OpenAI's. A model nothing here recognises keeps the
+ * harness's mark.
+ */
+export function modelLogoId(providerId: string, model: string | null | undefined): string {
+  const id = (model ?? '').toLowerCase();
+  if (/claude|anthropic|opus|sonnet|haiku/.test(id)) return 'claude';
+  if (/(^|[/:])(gpt|o\d|codex|openai)|gpt-/.test(id)) return 'codex';
+  if (/grok|x-?ai\//.test(id)) return 'grok';
+  if (/llama|muse|meta\//.test(id)) return 'muse';
+  return providerId;
+}

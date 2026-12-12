@@ -4,7 +4,10 @@
  * test and the component only draws.
  */
 
-export type PaletteKind = 'thread' | 'command';
+import type { SearchRange } from '@boite/contracts';
+import { matchThreadFields, type MatchHint, type ThreadField } from './palette-search';
+
+export type PaletteKind = 'thread' | 'mention' | 'project' | 'command';
 
 export interface PaletteItem {
   id: string;
@@ -16,10 +19,21 @@ export interface PaletteItem {
   keywords?: string;
   /** The second line a list may draw under the label. The palette draws none; the slash menu does. */
   description?: string;
+  /** The heading a row sits under: a thread's group (`ThreadGroup`) or `bots`. Rows without one group by kind. */
+  section?: string;
+  /** When the row was last used: the order inside a thread group, most recent first. */
+  at?: number;
+  fields?: ThreadField[];
+  titleRanges?: SearchRange[];
+  matchHint?: MatchHint;
 }
 
-/** Threads shown before any typing: the most recent ones, whatever the project. */
-export const RECENT_THREADS = 8;
+/** A text a query word may land on, and what landing there costs against the label. */
+export interface SearchField {
+  text: string;
+  penalty?: number;
+}
+
 /** The most rows the list ever holds: every command still fits under the recent threads. */
 export const PALETTE_LIMIT = 32;
 
@@ -81,6 +95,43 @@ export function scoreMatch(query: string, text: string): number | null {
 }
 
 /**
+ * How well a row with these fields answers `query`, null when it does not. The
+ * whole query may land on one field ("port the" on a title); otherwise every
+ * word lands on its own field, the weakest decides, so "boite m2" finds the
+ * project boite on the machine m2 and "trace boite" a thread of boite.
+ */
+export function scoreFields(query: string, fields: readonly SearchField[]): number | null {
+  const best = (needle: string): number | null => {
+    let top: number | null = null;
+    for (const field of fields) {
+      const score = scoreMatch(needle, field.text);
+      if (score !== null) top = Math.max(top ?? -Infinity, score - (field.penalty ?? 0));
+    }
+    return top;
+  };
+  const whole = best(query);
+  const words = fold(query.trim()).split(/\s+/).filter(Boolean);
+  if (words.length < 2) return whole;
+  let worst: number | null = Infinity;
+  for (const word of words) {
+    const score = best(word);
+    if (score === null) { worst = null; break; }
+    worst = Math.min(worst, score);
+  }
+  if (worst === null) return whole;
+  return Math.max(whole ?? -Infinity, worst);
+}
+
+/** A row's fields: its label, then its keywords, then its hint, each a little weaker. */
+function itemFields(item: PaletteItem): SearchField[] {
+  return [
+    { text: item.label },
+    ...(item.keywords === undefined ? [] : [{ text: item.keywords, penalty: 5 }]),
+    ...(item.hint === undefined ? [] : [{ text: item.hint, penalty: 10 }])
+  ];
+}
+
+/**
  * The rows to draw for `query`: every item that matches, best first, ties in
  * the order given. With nothing typed, the items come back as given, cut at
  * the limit, which is where the caller puts its recents.
@@ -89,12 +140,71 @@ export function rankItems(query: string, items: PaletteItem[], limit = PALETTE_L
   if (query.trim().length === 0) return items.slice(0, limit);
   const scored: { item: PaletteItem; score: number; order: number }[] = [];
   items.forEach((item, order) => {
-    const own = scoreMatch(query, item.label);
-    const hint = item.hint === undefined ? null : scoreMatch(query, item.hint);
-    const words = item.keywords === undefined ? null : scoreMatch(query, item.keywords);
-    const best = Math.max(own ?? -1, hint === null ? -1 : hint - 10, words === null ? -1 : words - 5);
-    if (best >= 0) scored.push({ item, score: best, order });
+    const score = scoreFields(query, itemFields(item));
+    if (score !== null && score >= 0) scored.push({ item, score, order });
   });
   scored.sort((a, b) => b.score - a.score || a.order - b.order);
   return scored.slice(0, limit).map((entry) => entry.item);
+}
+
+/** Where a thread stands, in the order the palette lists them: at work, finished its turn, marked done, archived. */
+export type ThreadGroup = 'running' | 'finished' | 'done' | 'archived';
+/** Bots and team chats have no project and keep a heading of their own, after the projects. */
+export const BOTS_SECTION = 'bots';
+/** Every heading the palette draws, in its one order, typed or not. */
+export const SECTION_ORDER: readonly string[] = ['running', 'finished', 'done', 'archived', 'project', BOTS_SECTION, 'command'];
+
+/**
+ * A thread's group. Done wins over archived, since the core keeps a thread marked done among its archived ones with
+ * the date it was done; archived wins over what it is doing. `state` is the row's state as every list
+ * reads it (lib/thread-state.ts): at work covers a turn under way, a queued one, one that waits for the user and work
+ * left in the background; a failure and a turn that ended are finished.
+ */
+export function threadGroup(thread: { archived?: boolean; doneAt?: number | null }, state: string | null): ThreadGroup {
+  if (thread.doneAt != null) return 'done';
+  if (thread.archived) return 'archived';
+  return state === null || state === 'done' || state === 'error' || state === 'interrupted' ? 'finished' : 'running';
+}
+
+/** The most rows a heading holds with nothing typed: the list opens short. Archived threads and projects wait for a query. */
+export const RESTING_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 6, done: 3, archived: 0, project: 0, [BOTS_SECTION]: 3 };
+/** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
+export const MATCHED_ROWS: Readonly<Record<string, number>> = { running: 8, finished: 8, done: 6, archived: 6, project: 6, [BOTS_SECTION]: 6 };
+
+/**
+ * The palette's list: threads at work, then finished, done and archived ones, then the projects, the bots and the
+ * commands. A thread group runs most recent first until a query orders its threads by match quality.
+ */
+export function paletteSections(query: string, items: readonly PaletteItem[]): PaletteSection[] {
+  const typed = query.trim().length > 0;
+  const caps = typed ? MATCHED_ROWS : RESTING_ROWS;
+  const sections = new Map<string, { kind: PaletteKind; rows: { item: PaletteItem; score: number; order: number }[] }>();
+  items.forEach((item, order) => {
+    const match = typed && item.fields ? matchThreadFields(query, item.fields) : null;
+    const score = typed ? (item.fields ? match?.score : scoreFields(query, itemFields(item))) : 0;
+    if (score == null || score < 0) return;
+    const id = item.section ?? item.kind;
+    const section = sections.get(id) ?? { kind: item.kind, rows: [] };
+    sections.set(id, section);
+    section.rows.push({ item: match ? { ...item, ...match } : item, score, order });
+  });
+  const out: PaletteSection[] = [];
+  for (const id of [...SECTION_ORDER, ...[...sections.keys()].filter((key) => !SECTION_ORDER.includes(key))]) {
+    const section = sections.get(id);
+    if (!section) continue;
+    if (section.kind === 'thread') section.rows.sort((a, b) =>
+      (typed && a.item.fields && b.item.fields ? b.score - a.score : 0)
+      || (b.item.at ?? 0) - (a.item.at ?? 0) || a.order - b.order);
+    else section.rows.sort((a, b) => b.score - a.score || a.order - b.order);
+    const rows = section.rows.slice(0, caps[id] ?? PALETTE_LIMIT).map((row) => row.item);
+    if (rows.length > 0) out.push({ id, kind: section.kind, items: rows });
+  }
+  return out;
+}
+
+export interface PaletteSection {
+  /** The rows' `section`, or their kind for rows without one. */
+  id: string;
+  kind: PaletteKind;
+  items: PaletteItem[];
 }

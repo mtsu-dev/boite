@@ -1,0 +1,114 @@
+name: announce
+
+# Publishes one message from the Boite team to every app
+# (docs/internals/announcements.md): appends it to announcements.json on the
+# announcements branch, which every core reads. Manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: Id (lowercase, digits and dashes); empty for the date and a slug of the English title
+        required: false
+        type: string
+      title:
+        description: Title in English, at most 120 characters
+        required: true
+        type: string
+      body:
+        description: Body in English, plain text, at most 4000 characters; \n is a line break
+        required: true
+        type: string
+      title_fr:
+        description: Title in French (optional, with its body)
+        required: false
+        type: string
+      body_fr:
+        description: Body in French (optional, with its title)
+        required: false
+        type: string
+      channels:
+        description: Channels
+        required: true
+        default: both
+        type: choice
+        options: [both, stable, nightly]
+      url:
+        description: An https link the message opens (optional)
+        required: false
+        type: string
+      expires:
+        description: ISO date after which no app shows it (optional), such as 2026-12-31
+        required: false
+        type: string
+
+permissions: {}
+
+jobs:
+  announce:
+    name: Announce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The script and the validator from the dispatched ref, nothing else.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: tools
+          persist-credentials: false
+          sparse-checkout: |
+            package.json
+            scripts/ci/announce.ts
+            packages/contracts/src/announcements.ts
+          sparse-checkout-cone-mode: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: tools/package.json
+      # The feed: only announcements.json, on its own branch, which this job pushes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: feed
+          sparse-checkout: announcements.json
+          sparse-checkout-cone-mode: false
+      - name: Publish one announcement
+        working-directory: feed
+        env:
+          ID: ${{ inputs.id }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          TITLE_FR: ${{ inputs.title_fr }}
+          BODY_FR: ${{ inputs.body_fr }}
+          CHANNELS: ${{ inputs.channels }}
+          URL: ${{ inputs.url }}
+          EXPIRES: ${{ inputs.expires }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref=refs/heads/announcements
+          channels="$CHANNELS"
+          if [ "$channels" = both ]; then channels=; fi
+          id="$ID"
+          for attempt in 1 2 3 4 5; do
+            base=$(git ls-remote --refs origin "$ref")
+            if [ -n "$base" ]; then
+              git fetch --depth=1 origin "$ref"
+              git switch --detach FETCH_HEAD
+              base="$(git rev-parse HEAD)"$'\t'"$ref"
+            else
+              git switch --orphan "announce-$attempt"
+              printf '{\n  "version": 1,\n  "items": []\n}\n' > announcements.json
+            fi
+            id=$(bun ../tools/scripts/ci/announce.ts add announcements.json --id "$id" --title "$TITLE" --body "$BODY" \
+              --title-fr "$TITLE_FR" --body-fr "$BODY_FR" --channels "$channels" --url "$URL" --expires "$EXPIRES")
+            bun ../tools/scripts/ci/announce.ts check announcements.json
+            git add announcements.json
+            git commit --message "Announce $id"
+            if git push origin "HEAD:$ref"; then exit 0; fi
+
+            # A simultaneous runner may have advanced the branch. Append again on its new head.
+            latest=$(git ls-remote --refs origin "$ref")
+            if [ "$latest" = "$(git rev-parse HEAD)"$'\t'"$ref" ]; then exit 0; fi
+            if [ "$latest" = "$base" ]; then exit 1; fi
+          done
+          echo 'The announcements branch kept changing. Re-run the workflow to publish this announcement.' >&2
+          exit 1

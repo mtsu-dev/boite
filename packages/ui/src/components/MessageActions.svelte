@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { Check, Copy, GitFork, Pencil, RotateCcw } from '@lucide/svelte';
+  import { Check, Copy, GitFork, Pencil, Puzzle, RotateCcw } from '@lucide/svelte';
+  import { pluginUi } from '../lib/plugin-ui.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
-  import { clockTime } from '../lib/format';
-  import { formatLocale } from '../lib/i18n.svelte';
+  import { clockTime, fullTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
 
   /**
-   * The small buttons a message shows under itself while the pointer is on it,
-   * or always under a finger: copy what it says, and for a turn the ways back
+   * The small buttons and send time a message shows under itself while the
+   * pointer is on it, or with its time under a finger: copy what it says, and for a turn the ways back
    * into it. Each action is offered only when its caller hands it over.
    */
   let {
@@ -15,7 +15,8 @@
     at,
     edit,
     fork,
-    retry
+    retry,
+    plugin
   }: {
     /**
      * What the copy button puts on the clipboard; empty hides it. A function is
@@ -30,6 +31,8 @@
     fork?: (worktree: boolean) => void;
     /** Sends the same prompt again in place of this answer. */
     retry?: () => void;
+    /** The message plugin actions act on; absent where plugins add none (another machine's thread). */
+    plugin?: { threadId: string; messageId: string; role: 'user' | 'assistant' };
   } = $props();
 
   let copied = $state(false);
@@ -54,27 +57,35 @@
       { id: 'worktree', label: strings.chat.forkWorktree }
     ], (id) => fork?.(id === 'worktree'));
   }
+
+  /** The actions plugin interfaces add, behind one button. */
+  function openPlugins(event: MouseEvent): void {
+    const target = plugin;
+    if (!target) return;
+    const entries = pluginUi.messageActions;
+    contextMenu.open(event, entries.map((entry) => ({ id: entry.key, label: entry.label, hint: pluginUi.name(entry.plugin) })), (key) => {
+      const entry = pluginUi.messageActions.find((one) => one.key === key);
+      entry?.run({ ...target, text: typeof text === 'function' ? text() : text });
+    });
+  }
+
+  const actions = $derived([
+    { id: 'copy', label: copied ? strings.chat.copied : strings.chat.copyMessage, icon: copied ? Check : Copy, run: text ? copy : undefined },
+    { id: 'edit', label: strings.chat.editMessage, icon: Pencil, run: edit },
+    { id: 'retry', label: strings.chat.retry, icon: RotateCcw, run: retry },
+    { id: 'fork', label: strings.chat.fork, icon: GitFork, run: fork ? openFork : undefined },
+    { id: 'plugins', label: strings.pluginUi.more, icon: Puzzle, run: plugin && pluginUi.messageActions.length > 0 ? openPlugins : undefined }
+  ].filter(action => action.run));
 </script>
 
 <span class="message-actions" data-testid="message-actions">
   {#if at !== undefined}
-    {@const full = new Date(at).toLocaleString(formatLocale(), { dateStyle: 'full', timeStyle: 'medium' })}
+    {@const full = fullTime(at)}
     <time class="stamp" data-testid="message-time" datetime={new Date(at).toISOString()} title={fill(strings.chat.sentAt, { time: full })}>{clockTime(at)}</time>
   {/if}
-  {#if text}
-    <button type="button" class="act" data-testid="message-copy" title={copied ? strings.chat.copied : strings.chat.copyMessage} aria-label={copied ? strings.chat.copied : strings.chat.copyMessage} onclick={() => void copy()}>
-      {#if copied}<Check size={13} />{:else}<Copy size={13} />{/if}
-    </button>
-  {/if}
-  {#if edit}
-    <button type="button" class="act" data-testid="message-edit" title={strings.chat.editMessage} aria-label={strings.chat.editMessage} onclick={edit}><Pencil size={13} /></button>
-  {/if}
-  {#if retry}
-    <button type="button" class="act" data-testid="message-retry" title={strings.chat.retry} aria-label={strings.chat.retry} onclick={retry}><RotateCcw size={13} /></button>
-  {/if}
-  {#if fork}
-    <button type="button" class="act" data-testid="message-fork" title={strings.chat.fork} aria-label={strings.chat.fork} aria-haspopup="menu" onclick={openFork}><GitFork size={13} /></button>
-  {/if}
+  {#each actions as action (action.id)}
+    <button type="button" class="act icon-button" data-testid={`message-${action.id}`} title={action.label} aria-label={action.label} aria-haspopup={action.id === 'fork' || action.id === 'plugins' ? 'menu' : undefined} onclick={action.run}><action.icon size={14} /></button>
+  {/each}
 </span>
 
 <style>
@@ -83,49 +94,46 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    opacity: 0;
-    transition: opacity var(--dur-2);
   }
 
-  :global(.message:hover) .message-actions,
-  .message-actions:focus-within {
+  /* The send time is read when wanted, like the buttons. */
+  .act, .stamp { opacity: 0; transition: opacity var(--dur-2); }
+
+  :global(.message:hover) .act,
+  :global(.message:hover) .stamp,
+  .message-actions:has(:focus-visible) .act,
+  .message-actions:has(:focus-visible) .stamp,
+  /* With no button to reach, a keyboard could never show the time: it stays. */
+  .message-actions:not(:has(.act)) .stamp {
     opacity: 1;
   }
 
-  /* A finger has no hover: the buttons stay. */
+  /* A finger has no hover: the buttons and the clock show together, so a button never stands alone under a
+     message (a phone shows them under the latest messages and the one tapped, app.css). */
   @media (hover: none) {
-    .message-actions { opacity: 1; }
+    .act, .stamp { opacity: 1; }
   }
 
   .stamp {
+    order: 1;
     margin: 0 4px;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     color: var(--color-muted-foreground);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .act {
-    display: inline-grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    min-height: 0;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--color-muted-foreground);
-  }
+  /* The app's one icon button (app.css `button.icon-button`): its drawn box overhangs the row under the
+     message, which keeps the gap's height, and its target reaches the gaps around it.
+     The overhang stays on top: the next message's model line waits for the pointer at opacity 0, which paints it in a
+     layer of its own above an unranked button, and it took the clicks on the button's lower part. */
+  .act { z-index: 1; margin-block: calc((var(--chat-message-gap) - var(--icon-button)) / 2); }
 
-  .act:hover:not(:disabled) {
-    background: var(--color-surface-3);
-    color: var(--color-foreground);
-  }
-
-  /* A finger takes the full target, as every other phone control does. */
-  @media (pointer: coarse) {
-    .message-actions { gap: 0; }
-    .act { width: var(--touch-target); height: var(--touch-target); }
+  /* Give the target its own box so surrounding message content cannot cut into it and thumbs hit reliably. */
+  @media (pointer: coarse), (max-width: 720px) {
+    .message-actions { gap: 4px; }
+    .act { width: var(--icon-button-target); height: var(--icon-button-target); margin-block: 0; }
+    .act :global(svg) { width: 16px; height: 16px; }
+    .act::before { inset: 0; }
   }
 </style>

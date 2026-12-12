@@ -9,6 +9,9 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import type { ProcessPlatform, ProcessSample } from './types.ts';
+import { LinuxResources, type LinuxResourceProcess } from './linux-resources.ts';
+import { captureSignals } from './posix-kill.ts';
+import { cpuPercentForInterval } from './cpu.ts';
 
 /**
  * The unit of the stat file's CPU fields. The kernel fixes the value it exports
@@ -21,7 +24,7 @@ export type ProcRead = (path: string) => string | null;
 
 function readProc(path: string): string | null {
   try {
-    if (path === '/proc' || path.endsWith('/task')) return readdirSync(path).join('\n');
+    if (path === '/proc' || path.endsWith('/task') || path.endsWith('/fd')) return readdirSync(path).join('\n');
     return readFileSync(path, 'utf8');
   } catch {
     return null;
@@ -58,6 +61,26 @@ export function cpuTicks(stat: string): number | null {
   return user + system;
 }
 
+/** The command name, field 2 of a stat line: from the first `(` to the last `)`. */
+function statComm(stat: string): string {
+  return stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
+}
+
+/**
+ * The boot time, per reader: fixed until reboot, and `/proc/stat` is several
+ * KB on a machine with many cores, read at every spawn otherwise.
+ */
+const boots = new WeakMap<ProcRead, number>();
+
+function bootSeconds(read: ProcRead): number | null {
+  const known = boots.get(read);
+  if (known !== undefined) return known;
+  const boot = /^btime\s+(\d+)$/m.exec(read('/proc/stat') ?? '');
+  if (boot === null) return null;
+  boots.set(read, Number(boot[1]));
+  return Number(boot[1]);
+}
+
 /**
  * When the process that holds `pid` started, in ms since the epoch: its stat
  * line's field 22, in clock ticks after boot, plus the boot time `/proc/stat`
@@ -67,15 +90,44 @@ export function linuxStartedAt(pid: number, read: ProcRead = readProc): number |
   if (!Number.isInteger(pid) || pid <= 0) return null;
   const stat = read(`/proc/${pid}/stat`);
   const ticks = stat === null ? null : statField(stat, 22);
-  const boot = /^btime\s+(\d+)$/m.exec(read('/proc/stat') ?? '');
-  if (ticks === null || boot === null) return null;
-  return Number(boot[1]) * 1000 + Math.round((ticks * 1000) / USER_HZ);
+  if (ticks === null) return null;
+  const boot = bootSeconds(read);
+  if (boot === null) return null;
+  return boot * 1000 + Math.round((ticks * 1000) / USER_HZ);
 }
 
-/** VmRSS of a status file in bytes, or null when the line is missing (a zombie has none). */
+/**
+ * How Linux names one run of a process: the boot it runs in and its start in
+ * clock ticks since that boot, `<boot_id>:<ticks>`. Unlike `linuxStartedAt`,
+ * whose `btime` moves with every step of the wall clock, neither part ever
+ * changes, so two readings are compared for equality. The shell reads the
+ * same string (`start_key` in platform/posix_process.rs).
+ */
+export function linuxStartKey(pid: number, read: ProcRead = readProc): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const stat = read(`/proc/${pid}/stat`);
+  const ticks = stat === null ? null : statField(stat, 22);
+  const boot = read('/proc/sys/kernel/random/boot_id')?.trim() ?? '';
+  if (ticks === null || boot === '') return null;
+  return `${boot}:${ticks}`;
+}
+
+/**
+ * The memory a process holds for itself, in bytes: its anonymous and shared
+ * memory pages, RssAnon plus RssShmem. VmRSS also counts the file pages every
+ * process maps, so sixteen rustc workers each counted the same compiler
+ * library and a build crossed the memory guard's cap with a fraction of it in
+ * use. VmRSS remains the fallback for kernels older than 4.5. Null when the
+ * lines are missing (a zombie has none).
+ */
 export function residentBytes(status: string): number | null {
-  const match = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
-  return match === null ? null : Number(match[1]) * 1024;
+  const kb = (field: string) => {
+    const match = new RegExp(`^${field}:\\s+(\\d+)\\s+kB$`, 'm').exec(status);
+    return match === null ? null : Number(match[1]) * 1024;
+  };
+  const anonymous = kb('RssAnon');
+  if (anonymous !== null) return anonymous + (kb('RssShmem') ?? 0);
+  return kb('VmRSS');
 }
 
 function pidsIn(text: string): number[] {
@@ -86,45 +138,108 @@ function pidsIn(text: string): number[] {
 interface ProcSnapshot {
   at: number;
   children: Map<number, number[]>;
+  /** Only the stat lines this walk read. */
   stats: Map<number, string>;
+  parents: Map<number, number>;
   available: boolean;
 }
 
-/** Parent links and raw stat lines from the same procfs walk. */
-function scanProc(read: ProcRead): Omit<ProcSnapshot, 'at'> {
+/**
+ * Parent links and raw stat lines from the same procfs walk. A pid in `known`
+ * keeps the parent it had there and its stat file is not read.
+ */
+function scanProc(read: ProcRead, known?: Map<number, number>): Omit<ProcSnapshot, 'at'> {
   const children = new Map<number, number[]>();
   const stats = new Map<number, string>();
+  const parents = new Map<number, number>();
   const directory = read('/proc');
   for (const pid of pidsIn(directory ?? '')) {
-    const stat = read(`/proc/${pid}/stat`);
-    if (stat !== null) stats.set(pid, stat);
-    const parent = stat === null ? null : statField(stat, 4);
+    let parent = known?.get(pid) ?? null;
+    if (parent === null) {
+      const stat = read(`/proc/${pid}/stat`);
+      if (stat !== null) stats.set(pid, stat);
+      parent = stat === null ? null : statField(stat, 4);
+    }
     if (parent === null) continue;
+    parents.set(pid, parent);
     const siblings = children.get(parent) ?? [];
     siblings.push(pid);
     children.set(parent, siblings);
   }
-  return { children, stats, available: directory !== null };
+  return { children, stats, parents, available: directory !== null };
 }
+
+/**
+ * Where the kernel has `children` files, they can still leave a live child
+ * out, so `/proc` is listed on every tick as before, but only a pid new to
+ * the listing has its stat file read. Every stat file is read again this
+ * often, for a parent that changed under a pid the listing already knew.
+ */
+export const BACKSTOP_SCAN_MS = 5000;
 
 export class LinuxLoad {
   readonly #pids = new Map<string, Set<number>>();
+  /** Rebuilt in registry insertion order, so duplicate roots retain the same winner. */
+  #owners: Map<number, string> | null = null;
+  readonly #births = new Map<string, Map<number, number | null>>();
   /** The thread's CPU ticks at its previous sample, per pid, and when that was. */
-  readonly #last = new Map<string, { ticks: Map<number, number>; at: number }>();
+  readonly #last = new Map<string, { ticks: Map<number, number>; births: Map<number, number | null>; at: number }>();
   /** One parent scan serves every thread sampled in the same tick. */
   #scan: ProcSnapshot | null = null;
+  /** The listing of `/proc` beside the children files, and when it last read every stat file. */
+  #listing: ProcSnapshot | null = null;
+  #listingFullAt = -Infinity;
+  /**
+   * Each sampled process's name, per thread, while it stays in the sample.
+   * `/proc/<pid>/comm` is read again only for a new birth or when the stat
+   * line's own name changes, as an `exec` does.
+   */
+  readonly #names = new Map<string, Map<number, { birth: number | null; comm: string; exe: string | undefined }>>();
+  readonly #resources: LinuxResources;
 
   constructor(
     private readonly logicalCpus: number,
     private readonly read: ProcRead = readProc,
     private readonly now: () => number = Date.now,
-    private readonly signal: (pid: number) => void = (pid) => { process.kill(pid, 'SIGKILL'); },
-  ) {}
+    private readonly signal: (pid: number, name: NodeJS.Signals) => void = (pid, name) => { process.kill(pid, name); },
+  ) { this.#resources = new LinuxResources(read, now); }
+
+  watchResources(active: boolean): void { this.#resources.watch(active); }
+
+  finishResources(): void { this.#resources.finish(); }
+
+  closeResources(): Promise<void> { return this.#resources.close(); }
+
+  forget(threadId: string): void { this.#resources.forget(threadId); this.#names.delete(threadId); }
 
   #snapshot(fresh = false): ProcSnapshot {
     const at = this.now();
     if (fresh || this.#scan === null || at - this.#scan.at >= 500) this.#scan = { at, ...scanProc(this.read) };
     return this.#scan;
+  }
+
+  /** `/proc` listed at the scan's 500 ms pace, its stat files read only for new pids between full reads. */
+  #listed(): ProcSnapshot {
+    const at = this.now();
+    if (this.#listing !== null && at - this.#listing.at < 500) return this.#listing;
+    const full = at - this.#listingFullAt >= BACKSTOP_SCAN_MS;
+    if (full) this.#listingFullAt = at;
+    return this.#listing = { at, ...scanProc(this.read, full ? undefined : this.#listing?.parents) };
+  }
+
+  /**
+   * A process's children from each of its tasks' `children` files, without
+   * listing `/proc`. Null when the kernel has none (built without
+   * CONFIG_PROC_CHILDREN) or the process is gone: the parent scan answers alone then.
+   */
+  #taskChildren(pid: number): number[] | null {
+    const found: number[] = [];
+    for (const tid of pidsIn(this.read(`/proc/${pid}/task`) ?? String(pid))) {
+      const text = this.read(`/proc/${pid}/task/${tid}/children`);
+      if (text === null && tid === pid) return null;
+      found.push(...pidsIn(text ?? ''));
+    }
+    return found;
   }
 
   /** Killing always adds each task's current children to the fresh parent scan. */
@@ -137,25 +252,65 @@ export class LinuxLoad {
     return [...found];
   }
 
+  /** Each registered root's thread, shared until membership changes. */
+  #ownerMap(): Map<number, string> {
+    if (this.#owners !== null) return this.#owners;
+    const owners = new Map<number, string>();
+    for (const [owner, roots] of this.#pids) for (const root of roots) owners.set(root, owner);
+    return this.#owners = owners;
+  }
+
   /**
-   * Stop one process and everything under it. Its children would be reparented
+   * Capture one process and everything under it. Its children would be reparented
    * away from the thread's roots and drop out of the next sample while still
-   * holding their memory. False when the process itself could not be signalled.
+   * holding their memory. Only a registered or sampled birth can authorize a
+   * signal: a pid may have been given to an unrelated process in the meantime.
+   * No capture when the root cannot be identified.
    */
-  killTree(pid: number): boolean {
+  #captureTree(pid: number, threadId: string, order: 'root-first' | 'leaves-first', startedAt?: number | null, includeSession = false) {
+    const registered = this.#births.get(threadId);
+    const birth = registered?.has(pid) ? registered.get(pid) : this.#last.get(threadId)?.births.get(pid);
+    if (birth == null || !Number.isSafeInteger(birth)) return null;
+    if (startedAt !== undefined && (startedAt === null || linuxStartedAt(pid, this.read) !== startedAt)) return null;
     const scan = this.#snapshot(true);
-    const tree = new Set([pid]);
-    for (const member of tree) for (const child of this.#children(member, scan, true)) tree.add(child);
-    let stopped = false;
-    for (const member of tree) {
-      try {
-        this.signal(member);
-        if (member === pid) stopped = true;
-      } catch {
-        // Already gone, or not ours to signal.
+    const root = scan.stats.get(pid) ?? this.read(`/proc/${pid}/stat`);
+    if (root === null || statField(root, 22) !== birth) return null;
+    const tree = new Map([[pid, birth]]);
+    const owners = this.#ownerMap();
+    // A detached agent's orphaned tools can still be in its session after their parents exit.
+    if (includeSession && statField(root, 6) === pid && statField(this.read(`/proc/${pid}/stat`) ?? '', 22) === birth) {
+      for (const [member, stat] of scan.stats) {
+        const memberBirth = statField(stat, 22);
+        if (!owners.has(member) && statField(stat, 6) === pid && memberBirth !== null && memberBirth >= birth) tree.set(member, memberBirth);
       }
     }
-    return stopped;
+    for (const [member] of tree) {
+      for (const child of this.#children(member, scan, true)) {
+        // Sampling's rule: a root registered to another thread owns its whole branch.
+        if (owners.has(child) && owners.get(child) !== threadId) continue;
+        const stat = scan.stats.get(child) ?? this.read(`/proc/${child}/stat`);
+        const childBirth = stat === null ? null : statField(stat, 22);
+        if (stat === null || childBirth === null || !Number.isSafeInteger(childBirth) || statField(stat, 4) !== member) continue;
+        if (!tree.has(child)) tree.set(child, childBirth);
+      }
+    }
+    const members = order === 'leaves-first' ? [...tree].reverse() : tree;
+    return captureSignals(members, member => {
+      const stat = this.read(`/proc/${member}/stat`);
+      return stat === null || stat[stat.lastIndexOf(')') + 2] === 'Z' ? null : statField(stat, 22);
+    }, this.signal);
+  }
+
+  captureTree(pid: number, threadId: string) {
+    return this.#captureTree(pid, threadId, 'leaves-first');
+  }
+
+  captureSessionTree(pid: number, threadId: string) {
+    return this.#captureTree(pid, threadId, 'leaves-first', undefined, true);
+  }
+
+  killTree(pid: number, threadId: string, startedAt?: number | null): boolean {
+    return this.#captureTree(pid, threadId, 'root-first', startedAt)?.('SIGKILL').includes(pid) ?? false;
   }
 
   add(threadId: string, pid: number): void {
@@ -166,15 +321,25 @@ export class LinuxLoad {
       this.#pids.set(threadId, pids);
     }
     pids.add(pid);
+    this.#owners = null;
+    let births = this.#births.get(threadId);
+    if (births === undefined) { births = new Map(); this.#births.set(threadId, births); }
+    const stat = this.read(`/proc/${pid}/stat`);
+    births.set(pid, stat === null ? null : statField(stat, 22));
   }
 
   remove(threadId: string, pid: number): void {
     const pids = this.#pids.get(threadId);
     if (pids === undefined) return;
     pids.delete(pid);
+    this.#owners = null;
+    this.#births.get(threadId)?.delete(pid);
     if (pids.size > 0) return;
     this.#pids.delete(threadId);
+    this.#births.delete(threadId);
     this.#last.delete(threadId);
+    this.#names.delete(threadId);
+    this.#resources.forget(threadId);
   }
 
   /**
@@ -186,46 +351,86 @@ export class LinuxLoad {
     const pids = this.#pids.get(threadId);
     if (pids === undefined) return null;
     const ticks = new Map<number, number>();
+    const sampledBirths = new Map<number, number | null>();
     let memoryBytes = 0;
     const workingSets: NonNullable<ProcessSample['workingSets']> = [];
     let processes = 0;
-    const scan = this.#snapshot();
+    // Without `children` files, a stat read per process on the host every 500 ms;
+    // with them, the listing only reads the stat files of new pids.
+    let scan: ProcSnapshot | null = null;
+    /** Descendants only the listing named: a parent it remembers may be stale, so their own stat line must name a counted parent. */
+    const scanOnly = new Set<number>();
+    const counted = new Set<number>();
+    /** Pids skipped because only the listing named them under a parent that was not counted. */
+    const staleEdge = new Set<number>();
     const at = this.now();
     const pending = new Set(pids);
+    const owners = this.#ownerMap();
+    const members: LinuxResourceProcess[] = [];
+    const names = this.#names.get(threadId);
+    const sampledNames = new Map<number, { birth: number | null; comm: string; exe: string | undefined }>();
     for (const pid of pending) {
       const status = this.read(`/proc/${pid}/status`);
       // Topology can be shared for 500 ms, but CPU ticks must describe this
       // sample's time. Reuse scan reads only at that same time, and confirm a
       // process whose status vanished instead of counting its cached stat.
-      const stat = scan.at === at && status !== null
+      const stat = scan?.at === at && status !== null
         ? scan.stats.get(pid) ?? this.read(`/proc/${pid}/stat`)
         : this.read(`/proc/${pid}/stat`);
       const used = stat === null ? null : cpuTicks(stat);
       if (used === null) continue;
+      if (scanOnly.has(pid) && !counted.has(statField(stat ?? '', 4) ?? -1)) { staleEdge.add(pid); continue; }
+      const birth = stat === null ? null : statField(stat, 22);
+      const expectedBirth = this.#births.get(threadId)?.get(pid);
+      if (pids.has(pid) && expectedBirth != null && birth !== expectedBirth) continue;
+      if (birth !== null && Number.isSafeInteger(birth) && (!pids.has(pid) || expectedBirth === birth)) members.push({ pid, birth });
       processes += 1;
+      counted.add(pid);
       ticks.set(pid, used);
+      sampledBirths.set(pid, birth);
       const bytes = status === null ? null : residentBytes(status);
-      const exe = this.read(`/proc/${pid}/comm`)?.trim();
+      const comm = stat === null ? '' : statComm(stat);
+      const named = names?.get(pid);
+      const exe = named !== undefined && named.birth === birth && named.comm === comm ? named.exe : this.read(`/proc/${pid}/comm`)?.trim();
+      sampledNames.set(pid, { birth, comm, exe });
       if (bytes !== null) workingSets.push({ pid, bytes, ...(exe ? { exe } : {}) });
       memoryBytes += bytes ?? 0;
-      for (const child of this.#children(pid, scan)) pending.add(child);
+      // A separately registered agent owns its own subtree, even when nested.
+      const listed = this.#taskChildren(pid);
+      scan ??= listed === null ? this.#snapshot() : this.#listed();
+      for (const child of [...listed ?? [], ...scan.children.get(pid) ?? []]) {
+        if (owners.has(child) && owners.get(child) !== threadId) continue;
+        if (listed?.includes(child)) scanOnly.delete(child); else if (!pending.has(child)) scanOnly.add(child);
+        // A pid already turned away for a stale listing edge is visited again,
+        // once, now that a current children file confirms it.
+        if (listed?.includes(child) && staleEdge.delete(child)) pending.delete(child);
+        pending.add(child);
+      }
     }
-    if (processes === 0) return null;
+    if (processes === 0) { this.#resources.forget(threadId); this.#names.delete(threadId); return null; }
+    this.#names.set(threadId, sampledNames);
 
     const previous = this.#last.get(threadId);
-    this.#last.set(threadId, { ticks, at });
+    this.#last.set(threadId, { ticks, births: sampledBirths, at });
     let cpuPercent = 0;
+    let cpuMeasured = false;
     const elapsedMs = previous === undefined ? 0 : at - previous.at;
     if (previous !== undefined && elapsedMs > 0) {
       // Per pid, so a process that exited or started in between moves nothing.
       let spent = 0;
       for (const [pid, now] of ticks) {
         const before = previous.ticks.get(pid);
-        if (before !== undefined && now >= before) spent += now - before;
+        if (before !== undefined && sampledBirths.get(pid) === previous.births.get(pid) && now >= before) {
+          spent += now - before; cpuMeasured = sampledBirths.get(pid) !== null || cpuMeasured;
+        }
       }
       const cpuMs = (spent * 1000) / USER_HZ;
-      cpuPercent = Math.round((cpuMs / (elapsedMs * Math.max(1, this.logicalCpus))) * 1000) / 10;
+      cpuPercent = cpuPercentForInterval(cpuMs, elapsedMs, this.logicalCpus);
     }
-    return { processes, cpuPercent, memoryBytes, workingSets };
+    const resources = this.#resources.sample(threadId, members);
+    const trustedRoots = [...pids].every(pid => this.#births.get(threadId)?.get(pid) != null);
+    return { processes, cpuPercent, memoryBytes, workingSets,
+      cpuMeasured: cpuMeasured && trustedRoots,
+      memoryMeasured: workingSets.length > 0 && trustedRoots, ...(resources ? { resources } : {}) };
   }
 }

@@ -1,10 +1,8 @@
-import { type PluginPool, type PluginState } from '@boite/contracts';
+import { pluginSettingValues, type PluginPool, type PluginSetting, type PluginState } from '@boite/contracts';
 import { DATA_DIR } from './shared.ts';
 
 /** A fake plugin install ticks this many times, INSTALL_STEP_MS apart. */
 export const PLUGIN_STEPS = 8;
-
-const KEBACC_RELEASE = 'https://github.com/kebab1337420/kebacc-switch/releases/download/kebacc-v2.0.1';
 
 /** The account pool command lines the core shows, `<pool>` and `<email>` standing for the values. */
 export function poolCommands(executable: string): string[] {
@@ -17,21 +15,77 @@ export function poolCommands(executable: string): string[] {
   ];
 }
 
+/** The lines the core shows for a desktop app: the launch, and what it is handed. */
+export function appCommands(executable: string, pluginId: string): string[] {
+  return [executable, `environment: BOITE_CORE_URL=<this core> BOITE_TOKEN=<the owner token> BOITE_PLUGIN_ID=${pluginId}`];
+}
+
+/** The line the core shows for a gateway: how it runs it. */
+function gatewayCommands(executable: string): string[] {
+  return [`${executable} --config <its data directory>/${executable}.toml`];
+}
+
+/** A gateway the fake runs, as the core reports it once it answered `/health`. */
+export function runningGateway(version: string | null, pid: number, startedAt: number): NonNullable<PluginState['gateway']> {
+  return { enabled: true, autostart: true, status: 'running', port: 8787, version, pid, exitCode: null, error: null, startedAt, dataDir: `${DATA_DIR}\\douane` };
+}
+
+/** What the fake update sources publish: a check finds these when they differ from what is installed. */
+export const FAKE_RELEASES: Record<string, { version: string; commit: string; artifact: { url: string; sha256: string } }> = {
+  bots: {
+    version: '0.1.10', commit: '6b2e4d8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e9b',
+    artifact: { url: 'https://github.com/Skollheim/bots/releases/download/v0.1.10/bots-x86_64-pc-windows-msvc.exe', sha256: '2c4e6a8b0d1f3a5c7e9b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c' }
+  }
+};
+
+/** What Standup declares: one setting of each type the settings dialog draws. */
+const STANDUP_SETTINGS: PluginSetting[] = [
+  { key: 'includeTodos', type: 'switch', label: 'Include todos', description: 'Lists the todos closed today under each thread.', default: true },
+  { key: 'lookback', type: 'slider', label: 'Look back', description: 'Hours of work the standup covers.', default: 24, min: 4, max: 72, step: 4 },
+  { key: 'tone', type: 'select', label: 'Tone', default: 'plain', options: [{ value: 'plain', label: 'Plain' }, { value: 'short', label: 'Short' }, { value: 'detailed', label: 'Detailed' }] },
+  { key: 'maxThreads', type: 'number', label: 'Threads at most', description: 'The busiest ones first.', default: 8, min: 1, max: 50 },
+  { key: 'signature', type: 'text', label: 'Signature', description: 'A line added at the end.', default: '' },
+];
+const QUIET_SETTINGS: PluginSetting[] = [
+  { key: 'from', type: 'number', label: 'Quiet from', description: 'Hour of the day, 0 to 23.', default: 22, min: 0, max: 23, step: 1 },
+  { key: 'until', type: 'number', label: 'Quiet until', default: 8, min: 0, max: 23, step: 1 },
+];
+
 /**
- * Every state the Plugins page draws: the recommended one not installed yet,
- * one added from a URL and installed, one stuck mid-download, and one whose
- * installed.json the core refuses.
+ * Every state the Plugins page draws, in the order the core lists them: Bots,
+ * the one recommended plugin, installed and running as a desktop app, with an
+ * update source a check finds 0.1.10 at; then one added from a URL and
+ * installed, one stuck mid-download, and one whose installed.json the core refuses.
  */
 export function fakePlugins(): PluginState[] {
-  const base = { platform: 'win32-x64', progress: 0, error: null, rejected: null };
+  const base = { platform: 'win32-x64', progress: 0, error: null, rejected: null, app: null, gateway: null, runsProgram: true, enabled: true, settings: [], settingValues: {} };
   const legacy = `${DATA_DIR}\\plugins\\pool-legacy\\installed.json`;
   return [
     {
-      ...base, id: 'kebacc-switcher', name: 'kebacc-switcher', origin: 'recommended',
-      description: 'Save and switch Claude, Codex and Antigravity CLI logins, with quota readings for each saved account.',
-      homepage: 'https://github.com/kebab1337420/kebacc-switch', version: null, availableVersion: '2.0.1', status: 'not-installed', source: null,
-      artifact: { url: `${KEBACC_RELEASE}/kebacc-x86_64-pc-windows-msvc.exe`, sha256: '9edc5c3af1db76e97a9c07e2fd1c3399ad8c9db22e0ad2684a1b885e33acc538' },
-      commands: poolCommands('kebacc'), pools: ['claude', 'codex', 'antigravity']
+      ...base, id: 'bots', name: 'B.O.T.S', origin: 'recommended',
+      description: 'Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.',
+      homepage: 'https://github.com/Skollheim/bots', version: '0.1.9', availableVersion: '0.1.9', status: 'installed', source: null,
+      artifact: { url: 'https://github.com/Skollheim/bots/releases/download/v0.1.9/bots-x86_64-pc-windows-msvc.exe', sha256: 'b21ad5a3d248f8653808944021e4b84293eb0653abb1b65a76a265aaa3de5820' },
+      commands: appCommands('bots', 'bots'), pools: [],
+      app: { enabled: true, autostart: true, status: 'running', pid: 4242, exitCode: null, error: null, startedAt: Date.parse('2026-10-10T08:00:00Z') },
+      updates: {
+        source: { url: 'https://github.com/Skollheim/bots', ref: 'main' }, checking: false,
+        checkedAt: Date.parse('2026-10-10T08:01:00Z'), nextCheckAt: Date.parse('2026-10-10T14:01:00Z'),
+        available: null, ignored: null, error: null
+      }
+    },
+    {
+      ...base, id: 'douane', name: 'Douane', origin: 'recommended',
+      description: 'Your Claude, Codex, Grok and Copilot subscriptions behind one local gateway, with quota routing and a dashboard. Boite\'s subscription proxy can point at it.',
+      homepage: 'https://github.com/klNuno/douane', version: '0.3.0', availableVersion: '0.3.0', status: 'installed', source: null,
+      artifact: { url: 'https://github.com/klNuno/douane/releases/download/v0.3.0/douane-windows-x64.exe', sha256: '7e1a3c5b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a3c' },
+      commands: gatewayCommands('douane'), pools: [],
+      gateway: runningGateway('0.3.0', 4343, Date.parse('2026-10-10T08:00:00Z')),
+      updates: {
+        source: { url: 'https://github.com/klNuno/douane', ref: 'main' }, checking: false,
+        checkedAt: Date.parse('2026-10-10T08:01:00Z'), nextCheckAt: Date.parse('2026-10-10T14:01:00Z'),
+        available: null, ignored: null, error: null
+      }
     },
     {
       ...base, id: 'seat-pool', name: 'Seat pool', origin: 'url',
@@ -50,21 +104,39 @@ export function fakePlugins(): PluginState[] {
       commands: poolCommands('grok-seats'), pools: ['grok']
     },
     {
-      ...base, id: 'pool-legacy', name: 'pool-legacy', origin: 'url', description: '', homepage: null,
+      ...base, id: 'standup', name: 'Standup', origin: 'dev',
+      description: 'Writes a standup from the threads you worked in today.',
+      homepage: null, version: '0.1.0', availableVersion: '0.1.0', status: 'installed', source: null, artifact: null,
+      commands: ['bun standup.js standup [--since <time>] (an agent\'s boite standup, in its directory)', 'environment: BOITE_CORE_URL=<this core> BOITE_TOKEN=<standup\'s token: threads.read, todos.read> BOITE_PLUGIN_ID=standup BOITE_PLUGIN_DATA=<its data directory>'], pools: [],
+      devPath: 'C:\\Users\\you\\plugins\\standup', permissions: ['threads.read', 'todos.read', 'todos.write'],
+      // The owner left the board's writes out: the token reaches the other two.
+      granted: ['threads.read', 'todos.read'], requested: ['threads.read', 'todos.read', 'todos.write'],
+      adds: { commands: ['standup'], skills: ['standup-notes'], slashCommands: ['standup'], prompt: true },
+      settings: STANDUP_SETTINGS,
+      settingValues: pluginSettingValues(STANDUP_SETTINGS, { tone: 'short' }),
+    },
+    {
+      // Turned off by the owner: installed, its files and settings kept, nothing of it running or offered.
+      ...base, id: 'quiet-hours', name: 'Quiet hours', origin: 'url',
+      description: 'Holds agent questions and notifications outside the hours you set, then delivers them in one batch.',
+      homepage: 'https://github.com/example/quiet-hours', version: '0.2.1', availableVersion: '0.2.1', status: 'installed',
+      source: { url: 'https://github.com/example/quiet-hours', ref: 'v0.2.1', commit: '5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d' },
+      artifact: null, commands: [], pools: [], permissions: ['threads.read'],
+      adds: { commands: [], skills: [], slashCommands: ['quiet'], prompt: false },
+      enabled: false,
+      settings: QUIET_SETTINGS,
+      settingValues: pluginSettingValues(QUIET_SETTINGS, {}),
+    },
+    {
+      ...base, id: 'pool-legacy', name: 'pool-legacy', origin: 'url', description: '', homepage: null, runsProgram: false,
       version: null, availableVersion: null, status: 'rejected', source: null, artifact: null, commands: [], pools: [],
-      rejected: { file: legacy, field: 'manifest.schema', expected: '1', message: `${legacy}: manifest.schema must be 1, found number 0` }
+      rejected: { file: legacy, field: 'manifest.schema', expected: '1 or 2', message: `${legacy}: manifest.schema must be 1 or 2, found number 0` }
     }
   ];
 }
 
 export function fakePluginPools(): Record<string, PluginPool[]> {
   return {
-    'kebacc-switcher': ['claude', 'codex', 'antigravity'].map((provider) => ({
-      provider, accounts: [
-        { email: 'work@example.com', active: true, checkedSecondsAgo: 10, windows: [{ id: 'fiveHour', label: '5 hours', usedPercent: 32, resetsAt: null }, { id: 'sevenDay', label: 'Weekly', usedPercent: 74, resetsAt: null }] },
-        { email: 'personal@example.com', active: false, checkedSecondsAgo: 10, windows: [{ id: 'fiveHour', label: '5 hours', usedPercent: 8, resetsAt: null }] },
-      ]
-    })),
     'seat-pool': [{
       provider: 'opencode', accounts: [
         { email: 'team@example.com', active: true, checkedSecondsAgo: 42, windows: [{ id: 'fiveHour', label: '5 hours', usedPercent: 18, resetsAt: null }, { id: 'sevenDay', label: 'Weekly', usedPercent: 51, resetsAt: null }] },

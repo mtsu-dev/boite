@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import InfoTip from './InfoTip.svelte';
-  import { time } from '../lib/format';
+  import SaveStatus from './SaveStatus.svelte';
+  import CardScope from './CardScope.svelte';
+  import { Autosave, typed } from '../lib/autosave.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -17,10 +19,8 @@
 
   let values = $state<Record<NumberKey, number | null | undefined>>({ ...DEFAULTS });
   let dirty = $state(false);
-  let saving = $state(false);
-  let savedAt = $state<number | null>(null);
 
-  // The fields follow the core while nothing typed waits for Save: a card
+  // The fields follow the core while nothing typed waits to be saved: a card
   // mounted before the settings arrive would otherwise save its defaults over them.
   $effect(() => {
     const settings = store.settings;
@@ -45,27 +45,24 @@
     warmProcessMinutes: 'warmProcessMinutesHint'
   };
 
-  async function save() {
-    if (!allValid || saving) return;
-    saving = true;
-    const ok = await store.saveSettings({
-      warmProcessMinutes: values.warmProcessMinutes!
-    });
-    saving = false;
-    savedAt = ok ? Date.now() : null;
-    if (ok) dirty = false;
-  }
+  const save = new Autosave(async () => {
+    const sent = values.warmProcessMinutes;
+    if (!await store.saveSettings({ warmProcessMinutes: sent! })) throw new Error('');
+    if (values.warmProcessMinutes === sent) dirty = false;
+  }, () => allValid && store.settings ? null : strings.settings.autosave.invalid);
+  $effect(() => () => void save.flush());
 
 </script>
 
 <!-- The whole card is the owner's machine, so a paired device does not see it. -->
 {#if store.owner}
   <section class="card" id="settings-execution" data-testid="scheduler-settings">
-    <h2>{strings.settings.execution}</h2>
-    <div class="grid">
+    <h2><span class="ui-label">{strings.settings.execution}</span><CardScope {store} /><SaveStatus {save} /></h2>
+    <!-- One settings row a number: its name at the start, a field sized to the number at the end. -->
+    <div class="fields">
       {#each FIELDS as field (field.key)}
-        <label>
-          <span class="name">{label(field.key)}<InfoTip topic={label(field.key)} text={strings.settings[HINTS[field.key]]} /></span>
+        <label class="switch-row number-row">
+          <span class="text"><span class="ui-label-box"><span class="ui-label">{label(field.key)}</span><InfoTip topic={label(field.key)} text={strings.settings[HINTS[field.key]]} /></span></span>
           <input
             type="number"
             min={field.min}
@@ -75,7 +72,8 @@
             aria-invalid={!valid(field.key)}
             aria-describedby={valid(field.key) ? undefined : `${uid}-${field.key}-error`}
             bind:value={values[field.key]}
-            oninput={() => { dirty = true; savedAt = null; }}
+            oninput={() => { dirty = true; typed(save).oninput(); }}
+            onchange={() => void save.flush()}
           />
           {#if !valid(field.key)}
             <span class="field-error" id="{uid}-{field.key}-error" data-testid="setting-error-{field.key}">{fill(strings.settings.numberRange, { min: String(field.min), max: String(field.max) })}</span>
@@ -83,27 +81,18 @@
         </label>
       {/each}
     </div>
-    <div class="actions">
-      <button type="button" class="primary" data-testid="scheduler-save" disabled={!allValid || saving || !store.settings} onclick={() => void save()}>{strings.settings.save}</button>
-      {#if savedAt !== null}
-        <span class="muted" data-testid="scheduler-saved">{strings.settings.saved} {time(savedAt)}</span>
-      {/if}
-    </div>
   </section>
 {/if}
 
 <style>
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 10px;
-  }
-
-  .grid label { display: grid; gap: 6px; }
-  .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  /* The row wraps only for its error, which takes the line under the name and the field. */
+  .number-row { flex-wrap: wrap; }
 
   input[type='number'] {
-    width: 100%;
+    flex: none;
+    width: 7rem;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
   }
 
   input[aria-invalid='true'] {
@@ -112,15 +101,9 @@
 
   .field-error {
     display: block;
-    margin-top: 4px;
+    flex-basis: 100%;
+    margin-top: calc(-1 * var(--space-2));
     color: var(--color-danger);
     font-size: var(--text-sm);
-  }
-
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-top: 12px;
   }
 </style>

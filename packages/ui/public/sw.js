@@ -13,7 +13,7 @@
  * leaving other apps alone. Bump the version whenever the strategy below
  * changes, so a dev server's unstamped worker moves on too.
  */
-const CACHE = 'boite-ui-v3';
+const CACHE = 'boite-ui-v7';
 const SHELL = '/';
 const MANIFEST = '/manifest.webmanifest';
 const WORKER = '/sw.js';
@@ -21,6 +21,11 @@ const RPC_PATH = '/rpc';
 const ASSETS_PREFIX = '/assets/';
 /** How long a navigation waits on the core before the cached shell is served instead. */
 const SHELL_PATIENCE_MS = 2500;
+/** Notification words in the user's language, written by the page; outside the `boite-ui-` caches `activate` deletes. */
+const WORDS_CACHE = 'boite-notify';
+const WORDS_PATH = '/notification-words';
+/** The language the page last spoke, in the same cache: the next install stores that catalogue. */
+const LOCALE_PATH = '/locale';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -31,13 +36,68 @@ self.addEventListener('install', (event) => {
       const shell = await fetch(SHELL, { cache: 'reload' });
       if (!shell.ok) throw new Error('the app shell could not be cached');
       const html = await shell.clone().text();
-      const assets = [...new Set(html.match(/\/assets\/[^\s"'<>]+/g) ?? [])];
-      await cache.addAll([...assets, MANIFEST, '/icons/icon-192.png', '/fonts/Inter-latin.woff2', '/fonts/GeistMono-Variable.woff2']);
+      // What the document itself loads (a `src` or `href`) and the one
+      // catalogue this device speaks, so the app can mount offline.
+      const assets = new Set([...html.matchAll(/(?:src|href)="\.?(\/assets\/[^"]+)"/g)].map((found) => found[1]));
+      const catalogue = await catalogueFor(html);
+      if (catalogue) assets.add(catalogue);
+      await cache.addAll([...assets, MANIFEST, '/icons/icon-192.png', '/fonts/Inter-latin.woff2', '/fonts/GeistMono-latin.woff2']);
       await cache.put(SHELL, shell);
       await self.skipWaiting();
     })(),
   );
 });
+
+function conversationAssets(html) {
+  const paths = /<meta name="boite-offline-conversations" content="([^"]*)"/.exec(html)?.[1] ?? '';
+  return paths.split(' ').filter(path => path.startsWith('./assets/')).map(path => path.slice(1));
+}
+
+let warmingConversations;
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'boite.cache-conversations') return;
+  // Only the build's own assets are eligible. The page sends this after the
+  // core accepts its connection, even if the worker was still installing then.
+  warmingConversations ??= (async () => {
+    const cache = await caches.open(CACHE);
+    const shell = await cache.match(SHELL);
+    if (!shell) return;
+    const assets = conversationAssets(await shell.text());
+    const existing = await Promise.all(assets.map(path => cache.match(path)));
+    const missing = assets.filter((_, index) => !existing[index]);
+    if (missing.length) await cache.addAll(missing);
+  })().catch(() => undefined).finally(() => { warmingConversations = undefined; });
+  event.waitUntil(warmingConversations);
+});
+
+/**
+ * The catalogue of the language the page last spoke (`storeWorkerLocale` in
+ * `src/lib/notify.ts`), else the first device language the build has, else
+ * English, read from the locale map index.html inlines (`var c={...}`). The
+ * other catalogues stay on the wire until someone switches to one.
+ */
+async function catalogueFor(html) {
+  const found = /var c=(\{[^}]*\})/.exec(html);
+  if (!found) return undefined;
+  let map;
+  try {
+    map = JSON.parse(found[1]);
+  } catch {
+    return undefined;
+  }
+  const chunk = (code) => (typeof map[code] === 'string' && map[code].startsWith('./assets/') ? map[code].slice(1) : undefined);
+  const stored = await (await caches.open(WORDS_CACHE)).match(LOCALE_PATH);
+  if (stored) {
+    const path = chunk((await stored.text()).trim());
+    if (path) return path;
+  }
+  const languages = self.navigator.languages ?? [self.navigator.language];
+  for (const language of languages) {
+    const path = typeof language === 'string' ? chunk(language.toLowerCase().split('-')[0]) : undefined;
+    if (path) return path;
+  }
+  return chunk('en');
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -117,27 +177,101 @@ self.addEventListener('push', (event) => {
     let payload = {};
     try { payload = event.data?.json() ?? {}; } catch { /* Show a generic notification for an empty push. */ }
     const threadId = typeof payload.threadId === 'string' ? payload.threadId : null;
+    // Sent by another machine of the group through this one: the thread is on that machine.
+    const core = typeof payload.core === 'string' && /^[0-9a-f]{64}$/.test(payload.core) ? payload.core : null;
+    const word = typeof payload.label === 'string' ? fillWord(await notificationWord(payload.label), payload.values) : null;
+    const body = word || (typeof payload.body === 'string' ? payload.body : '');
     await self.registration.showNotification(typeof payload.title === 'string' ? payload.title : 'Boite', {
-      body: typeof payload.body === 'string' ? payload.body : '',
+      body,
       icon: '/icons/icon-192.png', badge: '/icons/icon-192.png',
-      tag: threadId ? `thread-${threadId}` : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
-      data: { threadId }
+      tag: threadId ? (core ? `thread-${core}-${threadId}` : `thread-${threadId}`) : typeof payload.tag === 'string' ? payload.tag : 'boite-update',
+      // A limit alert belongs to no thread: its tap opens Limits on the machine that sent it.
+      data: payload.kind === 'limits' ? (core ? { limits: true, core } : { limits: true }) : core ? { threadId, core } : { threadId }
     });
+    // The icon's count of threads waiting for the user, as the core counted it when it sent this.
+    await setBadge(payload.badge);
+    if (core !== null) {
+      const clients = await self.clients.matchAll({ type: 'window' });
+      for (const client of clients) client.postMessage({ type: 'boite.member-seen', core });
+    }
   })());
 });
+
+/**
+ * The core's generic bodies are English; `label` names one, and the page left
+ * the words for it in the language the app speaks (`storeNotificationWords`).
+ * Null sends the push back to the core's own body.
+ */
+async function notificationWord(label) {
+  try {
+    const stored = await (await caches.open(WORDS_CACHE)).match(WORDS_PATH);
+    const words = stored ? await stored.json() : null;
+    return typeof words?.[label] === 'string' && words[label] ? words[label] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The page's words with the push's `values` in their `{name}` places; null when one is missing, so the core's body shows. */
+function fillWord(word, values) {
+  if (!word) return null;
+  let missing = false;
+  const filled = word.replace(/\{(\w+)\}/g, (_, name) => {
+    const value = values && typeof values === 'object' ? values[name] : undefined;
+    if (typeof value === 'string') return value;
+    missing = true;
+    return '';
+  });
+  return missing ? null : filled;
+}
+
+/** Set the app badge where the platform has one (iOS 16.4+ home-screen apps, desktop Chromium); a failure costs nothing. */
+async function setBadge(count) {
+  const nav = self.navigator;
+  if (!nav || typeof count !== 'number' || !Number.isFinite(count) || count < 0) return;
+  try {
+    if (count === 0) await nav.clearAppBadge?.();
+    else await nav.setAppBadge?.(Math.floor(count));
+  } catch { /* No badge permission: the notification itself still shows. */ }
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const threadId = event.notification.data?.threadId;
+  // Read as the push handler wrote it: a machine id, or nothing.
+  const core = /^[0-9a-f]{64}$/.test(String(event.notification.data?.core ?? '')) ? event.notification.data.core : null;
+  // A page's notice about a machine with no group id: the open window finds the thread by its own key for it.
+  const key = typeof event.notification.data?.key === 'string' && event.notification.data.key.length <= 600 ? event.notification.data.key : null;
   const url = new URL('/', self.location.origin);
+  if (event.notification.data?.limits === true) {
+    url.searchParams.set('limits', '1');
+    if (typeof core === 'string') url.searchParams.set('member', core);
+    event.waitUntil(openOrTell(url, { type: 'boite.open-limits', ...(typeof core === 'string' ? { core } : {}) }));
+    return;
+  }
   if (typeof threadId === 'string') url.searchParams.set('thread', threadId);
+  if (typeof threadId === 'string' && typeof core === 'string') url.searchParams.set('member', core);
+  // Opened with no window, or one refusing focus: the boot reads the machine from the key (`takeNotificationTarget`).
+  else if (typeof threadId === 'string' && key !== null) url.searchParams.set('key', key);
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const existing = windows.find(client => new URL(client.url).origin === url.origin);
-    if (existing) { existing.postMessage({ type: 'boite.open-thread', threadId: typeof threadId === 'string' ? threadId : null }); await existing.focus(); }
-    else await self.clients.openWindow(url.href);
+    if (existing) {
+      existing.postMessage({ type: 'boite.open-thread', threadId: typeof threadId === 'string' ? threadId : null, ...(typeof core === 'string' ? { core } : key !== null ? { key } : {}) });
+      // iOS can refuse to focus a suspended home-screen app; opening the URL then reaches the thread.
+      try { await existing.focus(); } catch { await self.clients.openWindow(url.href); }
+    } else await self.clients.openWindow(url.href);
   })());
 });
+
+/** Hands an open window of this origin the message, else opens the address, which says the same at boot. */
+async function openOrTell(url, message) {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const existing = windows.find(client => new URL(client.url).origin === url.origin);
+  if (!existing) { await self.clients.openWindow(url.href); return; }
+  existing.postMessage(message);
+  try { await existing.focus(); } catch { await self.clients.openWindow(url.href); }
+}
 
 /**
  * A file under `/assets/` carries its content hash in its name, so the copy in

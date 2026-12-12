@@ -1,27 +1,74 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { MessagePart, PermissionMode, ProviderDescriptor, RpcEvents, Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { getDriver } from '../src/drivers/index.ts';
-import { choiceFor, mintUuidV7, museExecutable } from '../src/drivers/muse.ts';
+import { choiceFor, museExecutable, museHostArgs } from '../src/drivers/muse/mapping.ts';
+import * as museMapping from '../src/drivers/muse/mapping.ts';
+import { mintUuidV7 } from '../src/drivers/muse/rpc.ts';
 import { setMuseStartupDeadlineForTests } from '../src/drivers/muse/session.ts';
-import { startTestCore, waitFor } from './harness.ts';
+import { StdioTransport } from '../src/drivers/stdio.ts';
+import { removeDir, startTestCore, startTurn, waitFor, recordReadings } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { countLogLines, countProcesses, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
 
 /** The fake `muse serve`: a real ndjson JSON-RPC process over stdio, run by bun. */
 const FAKE_SERVER = fileURLToPath(new URL('./fixtures/muse-server.ts', import.meta.url));
 const PROVIDER = 'muse-fake';
 
 test('Muse subagent snapshots reach the native team', async () => {
-  const client = await startCore();
-  const threadId = await museThread(client);
+  const { client, threadId } = await startThread();
   expect((await runTurn(client, threadId, '[agents]')).status).toBe('done');
   expect((await client.call('delegation.get', { threadId })).nativeAgents).toEqual([
     expect.objectContaining({ toolId: 'native-muse', name: 'reviewer', task: 'Review parser boundaries', status: 'done', result: 'Parser checked' }),
   ]);
+});
+
+test('Muse quotas come only from observed host notifications, never a probe or an extra turn', async () => {
+  const { client, threadId } = await startThread();
+  const thread = await client.call('threads.get', { threadId });
+  const quota = async () => (await client.call('quotas.list', { refresh: true })).find((row) => row.accountId === thread.accountId)!;
+  const before = fakeLog();
+  expect(await quota()).toMatchObject({ status: 'unavailable', windows: [], checkedAt: null });
+  expect(fakeLog()).toBe(before);
+  expect((await runTurn(client, threadId, '[quota]')).status).toBe('done');
+  const observed = await quota();
+  expect(observed).toMatchObject({ status: 'ready', windows: [
+    { id: 'window', usedPercent: 100, resetsAt: 1900000000000 },
+    { id: 'weekly', usedPercent: 18, resetsAt: 1900100000000 },
+  ] });
+  expect(observed.checkedAt).toBeGreaterThan(0);
+  const after = fakeLog();
+  await quota();
+  expect(fakeLog()).toBe(after);
+  expect(after).not.toContain('usage/read');
+  expect(after).not.toContain('resetCredit');
+  // The admin policy turns quota reads off: neither the kept observation nor a new one stands in for the refusal.
+  const policy = join(harness!.dataDir, 'no-policy.json');
+  writeFileSync(policy, JSON.stringify({ quotaReads: false }));
+  await client.call('policy.get', {});
+  expect(await quota()).toMatchObject({ status: 'disabled', windows: [], error: expect.stringContaining('key quotaReads in') });
+  await runTurn(client, threadId, '[quota]');
+  expect(await quota()).toMatchObject({ status: 'disabled', windows: [] });
+  expect(await harness!.core.quotas.readAccount(thread.accountId!)).toMatchObject({ status: 'disabled', windows: [] });
+  rmSync(policy);
+  await client.call('policy.get', {});
+  await client.call('quotas.configure', { accountId: thread.accountId!, enabled: false });
+  await runTurn(client, threadId, '[quota]');
+  expect(await quota()).toMatchObject({ status: 'disabled', windows: [] });
+  await client.call('quotas.configure', { accountId: thread.accountId!, enabled: true });
+  expect(await quota()).toMatchObject({ status: 'unavailable', windows: [], checkedAt: null });
+  // A provider the policy denies is not read; an observation from before it was denied does not stand in for it.
+  await runTurn(client, threadId, '[quota]');
+  expect(await quota()).toMatchObject({ status: 'ready' });
+  writeFileSync(policy, JSON.stringify({ providers: { deny: [PROVIDER] } }));
+  await client.call('policy.get', {});
+  await runTurn(client, threadId, '[quota]').catch(() => undefined);
+  expect(await quota()).toMatchObject({ status: 'unsupported', windows: [] });
+  rmSync(policy);
 });
 
 let harness: TestCore | null = null;
@@ -33,6 +80,7 @@ afterEach(async () => {
   delete process.env['MUSE_FAKE_LOG'];
   delete process.env['MUSE_FAKE_HOME'];
   delete process.env['MUSE_FAKE_INIT'];
+  delete process.env['MUSE_FAKE_COMPACT'];
   setMuseStartupDeadlineForTests(null);
   if (open !== null) await open.stop();
 });
@@ -45,62 +93,41 @@ async function startCore(settings?: Partial<Settings>): Promise<CoreClient> {
   return started.connect();
 }
 
-async function stopCore(): Promise<void> {
-  const open = harness;
-  harness = null;
-  if (open !== null) await open.stop();
-}
-
 function fakeLog(): string {
-  return existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
+  return readScriptedLog(logFile);
 }
 
 function countLines(line: string): number {
-  return fakeLog()
-    .split('\n')
-    .filter((entry) => entry === line).length;
+  return countLogLines(fakeLog(), line);
 }
 
 /** A user descriptor for the fake host: `protocol: "muse"`, launched as `bun <fixture>`. */
 function writeDescriptor(dataDir: string): void {
-  const dir = join(dataDir, 'providers');
-  mkdirSync(dir, { recursive: true });
-  const profile = {
-    detect: {},
-    executable: [{ kind: 'path', value: 'bun' }],
-    launch: { args: [FAKE_SERVER] },
-    isolation: {},
-  };
-  writeFileSync(
-    join(dir, `${PROVIDER}.json`),
-    JSON.stringify({
-      id: PROVIDER,
-      schemaVersion: 1,
-      name: 'Fake Muse host',
-      shortName: 'MuseFake',
-      protocol: 'muse',
-      roots: ['{isolationDir}'],
-      profiles: { windows: profile, linux: profile, macos: profile },
-      auth: { kind: 'none' },
-      models: [
-        { id: 'default', name: 'Muse default' },
-        {
-          id: 'muse-spark-1.3',
-          name: 'Muse Spark 1.3',
-          default: true,
-          effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'high', label: 'High' },
-            ],
-            default: 'high',
-          },
+  writeScriptedProvider(dataDir, FAKE_SERVER, {
+    id: PROVIDER,
+    schemaVersion: 1,
+    name: 'Fake Muse host',
+    shortName: 'MuseFake',
+    protocol: 'muse',
+    roots: ['{isolationDir}'],
+    auth: { kind: 'none' },
+    models: [
+      { id: 'default', name: 'Muse default' },
+      {
+        id: 'muse-spark-1.3',
+        name: 'Muse Spark 1.3',
+        default: true,
+        effort: {
+          levels: [
+            { id: 'low', label: 'Low' },
+            { id: 'high', label: 'High' },
+          ],
+          default: 'high',
         },
-      ],
-      capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: true, resume: true },
-    }),
-    'utf8',
-  );
+      },
+    ],
+    capabilities: { approvals: true, hooks: false, checkpoint: false, images: true, planMode: true, resume: true },
+  });
 }
 
 async function museAccount(client: CoreClient): Promise<{ dataDir: string; projectId: string; accountId: string }> {
@@ -132,9 +159,17 @@ async function museThread(
   return thread.id;
 }
 
+/** A fresh core with one Muse thread on it, the opening of most tests here. */
+async function startThread(
+  settings?: Partial<Settings>,
+  options?: Parameters<typeof museThread>[1],
+): Promise<{ client: CoreClient; threadId: string }> {
+  const client = await startCore(settings);
+  return { client, threadId: await museThread(client, options) };
+}
+
 async function runTurn(client: CoreClient, threadId: string, prompt: string): Promise<RpcEvents['turn.finished']> {
-  const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-  await client.call('turns.start', { threadId, prompt });
+  const { finished } = await startTurn(client, threadId, prompt, 20000);
   return finished;
 }
 
@@ -147,29 +182,13 @@ function textsOf(parts: MessagePart[]): string[] {
   return parts.flatMap((part) => (part.type === 'text' ? [part.text] : []));
 }
 
-function countProcesses(
-  client: CoreClient,
-  threadId: string,
-): { started: RpcEvents['process.started'][]; exited: RpcEvents['process.exited'][] } {
-  const started: RpcEvents['process.started'][] = [];
-  const exited: RpcEvents['process.exited'][] = [];
-  client.on('process.started', (record) => {
-    if (record.threadId === threadId) started.push(record);
-  });
-  client.on('process.exited', (record) => {
-    if (record.threadId === threadId) exited.push(record);
-  });
-  return { started, exited };
-}
-
 describe('muse driver', () => {
   test('getDriver returns the muse driver', () => {
     expect(getDriver('muse').protocol).toBe('muse');
   });
 
   test('a plain prompt streams back once, over snapshots and deltas, and the session id is kept', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client, { effort: 'high' });
+    const { client, threadId } = await startThread(undefined, { effort: 'high' });
 
     const deltas: string[] = [];
     client.on('message.delta', (event) => {
@@ -196,8 +215,7 @@ describe('muse driver', () => {
   });
 
   test('an image attachment rides turn/start as base64 with its media type', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const PNG =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
@@ -211,18 +229,22 @@ describe('muse driver', () => {
   });
 
   test('reasoning becomes a thinking part ahead of the answer', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     expect((await runTurn(client, threadId, '[thought]the answer')).status).toBe('done');
     expect(await lastParts(client, threadId)).toEqual([
-      { type: 'thinking', text: 'thinking about it' },
+      { type: 'thinking', text: 'thinking about it', startedAt: expect.any(Number), finishedAt: expect.any(Number) },
       { type: 'text', text: 'the answer' },
     ]);
   });
 
+  test("another turn's message streaming during this one stays out of its card", async () => {
+    const { client, threadId } = await startThread();
+    expect((await runTurn(client, threadId, '[foreign]the answer')).status).toBe('done');
+    expect(await lastParts(client, threadId)).toEqual([{ type: 'text', text: 'the answer' }]);
+  });
+
   test('a shell tool call is one card, running then done with its output', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const parts: MessagePart[] = [];
     client.on('message.part', (event) => {
       if (event.threadId === threadId) parts.push(event.part);
@@ -234,14 +256,27 @@ describe('muse driver', () => {
     expect(tools[1]).toMatchObject({ name: 'Bash', status: 'done', output: 'ok' });
   });
 
+  test('YOLO accepts a remaining approval without a permission card', async () => {
+    const { client, threadId } = await startThread(undefined, { permissionMode: 'yolo' });
+    const requested: string[] = [];
+    client.on('permission.requested', request => {
+      requested.push(request.id);
+      void client.call('permissions.answer', { requestId: request.id, decision: 'deny' });
+    });
+    const { finished } = await startTurn(client, threadId, '[approve]', 20000);
+    expect((await finished).status).toBe('done');
+    const parts = await lastParts(client, threadId);
+    expect(textsOf(parts)).toEqual(['allowed']);
+    expect(parts.filter(part => part.type === 'permission')).toEqual([]);
+    expect(requested).toEqual([]);
+  });
+
   test('an approval is asked, and allow and deny pick the matching choice', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
 
     for (const decision of ['allow', 'deny'] as const) {
       const requested = client.next('permission.requested', (request) => request.threadId === threadId, 20000);
-      const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-      await client.call('turns.start', { threadId, prompt: '[approve]' });
+      const { finished } = await startTurn(client, threadId, '[approve]', 20000);
       const request = await requested;
       expect(request.toolName).toBe('Bash');
       expect(request.input).toMatchObject({ kind: 'shell', command: 'echo hello' });
@@ -262,8 +297,7 @@ describe('muse driver', () => {
   });
 
   test('acceptEdits approves a write inside the folder and asks for one outside it, through a link too', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client, { permissionMode: 'acceptEdits' });
+    const { client, threadId } = await startThread(undefined, { permissionMode: 'acceptEdits' });
     const asked: string[] = [];
     client.on('permission.requested', (request) => {
       if (request.threadId === threadId) asked.push(request.id);
@@ -276,8 +310,7 @@ describe('muse driver', () => {
     expect(countLines('approval/decide c-once stage=0')).toBe(1);
 
     const requested = client.next('permission.requested', (request) => request.threadId === threadId, 20000);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: '[edit-out]' });
+    const { finished } = await startTurn(client, threadId, '[edit-out]', 20000);
     const request = await requested;
     expect(request.input).toMatchObject({ kind: 'fileAccess', access: 'write', path: '../outside.md' });
     await client.call('permissions.answer', { requestId: request.id, decision: 'deny' });
@@ -289,8 +322,7 @@ describe('muse driver', () => {
     try {
       symlinkSync(outside, join(harness?.dataDir ?? '', 'out-link'), 'junction');
       const linked = client.next('permission.requested', (request) => request.threadId === threadId, 20000);
-      const linkedDone = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-      await client.call('turns.start', { threadId, prompt: '[edit-link]' });
+      const { finished: linkedDone } = await startTurn(client, threadId, '[edit-link]', 20000);
       const linkRequest = await linked;
       expect(linkRequest.input).toMatchObject({ kind: 'fileAccess', access: 'write', path: 'out-link/notes.md' });
       await client.call('permissions.answer', { requestId: linkRequest.id, decision: 'deny' });
@@ -302,11 +334,9 @@ describe('muse driver', () => {
   });
 
   test('a question draws a card, and the picked label reaches the host', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const asked = client.next('question.asked', (request) => request.threadId === threadId, 20000);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: '[input]' });
+    const { finished } = await startTurn(client, threadId, '[input]', 20000);
 
     const question = await asked;
     expect(question.text).toBe('Pick: which one?');
@@ -326,12 +356,10 @@ describe('muse driver', () => {
   });
 
   test('stopping a turn interrupts it, cancels nothing else, and the process goes', async () => {
-    const client = await startCore({ warmProcessMinutes: 0 });
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     const started = client.next('process.started', (record) => record.threadId === threadId, 20000);
     const exited = client.next('process.exited', (record) => record.threadId === threadId, 20000);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: '[slow]' });
+    const { finished } = await startTurn(client, threadId, '[slow]', 20000);
     await started;
     await waitFor(() => fakeLog().includes('turn/start'));
 
@@ -343,41 +371,71 @@ describe('muse driver', () => {
   });
 
   test('an async answer reaches the running turn through turn/steer, not at its end', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: 'working [steer]' });
+    const { client, threadId } = await startThread();
+    const { finished } = await startTurn(client, threadId, 'working [steer]', 20000);
     // The host acks `turn/start` before its run exists: a steer sent earlier is refused.
     await waitFor(() => fakeLog().includes('steer waiting'));
 
     harness?.core.threads.deferred.deliverAnswer(threadId, '> Which database?\n\nSQLite');
     expect((await finished).status).toBe('done');
     expect(fakeLog()).toContain(`turn/steer ${JSON.stringify('> Which database?\n\nSQLite')} uuid=true`);
+    expect(fakeLog()).toContain('steer response and output batched');
     expect(harness?.core.threads.deferred.deferredAnswers.has(threadId)).toBe(false);
-    expect(textsOf(await lastParts(client, threadId))).toEqual(['working heard: > Which database?\n\nSQLite']);
     const thread = await client.call('threads.get', { threadId });
-    expect(thread.messages.filter((message) => message.role === 'user')).toHaveLength(1);
+    expect(thread.messages.map(message => [message.role, textsOf(message.parts)])).toEqual([
+      ['user', ['working [steer]']], ['assistant', ['working ']],
+      ['user', ['> Which database?\n\nSQLite']], ['assistant', ['heard: > Which database?\n\nSQLite']],
+    ]);
+    const users = thread.messages.filter(message => message.role === 'user');
+    expect(users).toHaveLength(2);
+    expect(users[1]?.parts).toEqual([{ type: 'text', text: '> Which database?\n\nSQLite' }]);
+    expect(thread.pendingAnswers).toEqual([]);
+    expect(thread.turns).toHaveLength(1);
+    expect(new Set(users.map(message => message.turnId)).size).toBe(1);
   });
 
   test('a steer the host refuses keeps the answer for the turn after', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     await client.call('turns.start', { threadId, prompt: '[slow]' });
     await waitFor(() => fakeLog().includes('turn/start'));
 
     // `[slow]` waits for an interrupt, never a steer: the host refuses it.
     harness?.core.threads.deferred.deliverAnswer(threadId, 'SQLite');
     await waitFor(() => fakeLog().includes('turn/steer'));
-    await waitFor(() => harness?.core.threads.deferred.deferredAnswers.has(threadId) === true);
+    await waitFor(() => harness?.core.threads.runner.steering.has(threadId) === false);
+    expect(harness?.core.threads.deferred.deferredAnswers.get(threadId)).toEqual(['SQLite']);
+    expect((await client.call('threads.get', { threadId })).messages.filter(message => message.role === 'user')).toHaveLength(1);
     await client.call('turns.stop', { threadId });
   });
 
+  test('a warm Muse host frees steering requests at turn end and ignores late acknowledgements', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const taken = spyOn(StdioTransport.prototype, 'take');
+    const steersTaken = () => taken.mock.results.filter(result => result.type === 'return' && result.value?.method === 'turn/steer').length;
+    try {
+      for (let index = 1; index <= 2; index++) {
+        const finished = client.next('turn.finished', event => event.threadId === threadId, 6000);
+        const turn = await client.call('turns.start', { threadId, prompt: 'working [steer]' });
+        await waitFor(() => countLines('steer waiting') === index);
+        const delivery = client.call('turns.steer', { threadId, turnId: turn.id, prompt: 'Finish before acknowledging', clientRequestId: `muse_held_${index}` })
+          .then(result => result, error => String(error));
+        expect((await finished).status).toBe('done');
+        expect(await delivery).toContain('delivery of this message is unconfirmed');
+      }
+      const releasedBeforeReplies = steersTaken();
+      expect((await runTurn(client, threadId, 'next [release-steer-acks]')).status).toBe('done');
+      expect(fakeLog()).toContain('late steer acknowledgements sent');
+      expect(releasedBeforeReplies).toBe(2);
+      expect(steersTaken()).toBe(2);
+      expect(fakeLog().match(/^initialize /gm)).toHaveLength(1);
+      expect((await client.call('threads.get', { threadId })).messages.filter(message => message.role === 'user')).toHaveLength(3);
+    } finally { taken.mockRestore(); }
+  }, 12_000);
+
   test('a stop while the host never answers initialize ends the turn stopped and closes the host', async () => {
     process.env['MUSE_FAKE_INIT'] = 'never';
-    const client = await startCore({ warmProcessMinutes: 5 });
-    const threadId = await museThread(client);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: 'hello' });
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const { finished } = await startTurn(client, threadId, 'hello', 20000);
     await waitFor(() => fakeLog().includes('initialize '));
 
     const stoppedAt = Date.now();
@@ -392,10 +450,8 @@ describe('muse driver', () => {
 
   test('a stop during a slow initialize sends no turn to the model', async () => {
     process.env['MUSE_FAKE_INIT'] = '800';
-    const client = await startCore({ warmProcessMinutes: 5 });
-    const threadId = await museThread(client);
-    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
-    await client.call('turns.start', { threadId, prompt: 'hello' });
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const { finished } = await startTurn(client, threadId, 'hello', 20000);
     await waitFor(() => fakeLog().includes('initialize '));
     await client.call('turns.stop', { threadId });
     expect((await finished).status).toBe('stopped');
@@ -409,8 +465,7 @@ describe('muse driver', () => {
   test('a host that never finishes its startup fails the turn with the step it hung on', async () => {
     process.env['MUSE_FAKE_INIT'] = 'never';
     setMuseStartupDeadlineForTests(300);
-    const client = await startCore({ warmProcessMinutes: 5 });
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     const failed = await runTurn(client, threadId, 'hello');
     expect(failed.status).toBe('error');
     expect(failed.error).toContain('did not answer initialize within');
@@ -418,8 +473,7 @@ describe('muse driver', () => {
   });
 
   test('a session the host closed while idle is resumed on a fresh host by the next turn', async () => {
-    const client = await startCore({ warmProcessMinutes: 5 });
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
     const counted = countProcesses(client, threadId);
     expect((await runTurn(client, threadId, 'first [close-idle]')).status).toBe('done');
     // The idle close retires the warm host at once.
@@ -434,8 +488,7 @@ describe('muse driver', () => {
   });
 
   test('a host that dies fails the turn with its exit code and stderr, and the next turn resumes', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const failure = await runTurn(client, threadId, '[crash]');
     expect(failure.status).toBe('error');
     expect(failure.error).toContain('exited with code 3');
@@ -448,24 +501,61 @@ describe('muse driver', () => {
     expect(fakeLog()).toContain(`session/resume ${sessionId} excludeItems=true`);
   });
 
+  test('a crash after Muse starts streaming but before turn/start replies keeps the native session', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'boite-muse-restart-'));
+    const recoveredDir = mkdtempSync(join(tmpdir(), 'boite-muse-recovered-'));
+    const first = await startTestCore({ dataDir });
+    harness = first;
+    logFile = join(dataDir, 'muse-fake.log');
+    process.env['MUSE_FAKE_LOG'] = logFile;
+    process.env['MUSE_FAKE_TURN_ACK'] = 'never';
+    let reopened: TestCore | undefined;
+    try {
+      const client = await first.connect();
+      const threadId = await museThread(client);
+      const turn = await client.call('turns.start', { threadId, prompt: 'halfway through [slow]' });
+      await waitFor(() => first.core.threads.get(threadId).messages.some(message => message.turnId === turn.id && message.role === 'assistant'));
+      const saved = first.core.journal.getThread(threadId)?.sessionId;
+      expect(saved).toEqual(expect.any(String));
+      expect(first.core.journal.getTurn(turn.id)?.execution?.sessionId).toBe(saved!);
+      expect(first.core.journal.getTurn(turn.id)?.status).toBe('running');
+
+      // Take the journal at the crash boundary, then clean up the live test process.
+      first.core.journal.flushDeltas();
+      first.core.journal.db.query('VACUUM INTO ?').run(join(recoveredDir, 'journal.db'));
+      first.core.procs.killTree(threadId);
+      await first.stop();
+      delete process.env['MUSE_FAKE_TURN_ACK'];
+      writeDescriptor(recoveredDir);
+      reopened = await startTestCore({ dataDir: recoveredDir });
+      await waitFor(() => reopened!.core.journal.listTurns(threadId)[1]?.status === 'done', 10_000);
+      expect(fakeLog()).toContain(`session/resume ${saved} excludeItems=true`);
+      expect(reopened.core.journal.getThread(threadId)?.sessionId).toBe(saved!);
+      expect(fakeLog().match(/^session\/start /gm)).toHaveLength(1);
+    } finally {
+      delete process.env['MUSE_FAKE_TURN_ACK'];
+      await reopened?.stop();
+      await first.stop();
+      await removeDir(dataDir);
+      await removeDir(recoveredDir);
+    }
+  }, 20_000);
+
   test('a missing login fails the turn with the sentence that fixes it', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const failed = await runTurn(client, threadId, '[auth]');
     expect(failed.status).toBe('error');
     expect(failed.error).toContain('Muse Code is not signed in');
   });
 
   test('a server request is declined: approvals are answered through their notification', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     expect((await runTurn(client, threadId, '[server-request]')).status).toBe('done');
     expect(fakeLog()).toContain('approval/request refused');
   });
 
   test('the todo list becomes the thread tasks, cancelled items left out', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     expect((await runTurn(client, threadId, '[tasks]')).status).toBe('done');
     expect((await client.call('threads.get', { threadId })).activity?.tasks).toEqual([
       { id: '0', text: 'Inspect source', status: 'completed' },
@@ -474,14 +564,14 @@ describe('muse driver', () => {
   });
 
   test('the turn usage and the context meter carry what the host reported', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread();
     const done = await runTurn(client, threadId, '[usage]');
     expect(done.usage).toEqual({
       inputTokens: 8,
       outputTokens: 4,
       cacheReadTokens: 2,
       cacheWriteTokens: 1,
+      buckets: 1,
       costUsdEquivalent: null,
     });
     const thread = await client.call('threads.get', { threadId });
@@ -489,10 +579,25 @@ describe('muse driver', () => {
     expect(thread.context?.window).toBe(200000);
   });
 
-  test('manual compaction goes through session/compact and draws its part', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client);
+  test('a manual compaction Muse finds nothing to do in ends as a quiet notice', async () => {
+    const { client, threadId } = await startThread();
     await runTurn(client, threadId, 'remember this');
+    let finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
+    await client.call('threads.compact', { threadId });
+    await finished;
+    // Right after a compaction there is nothing new: Muse answers noop and sends no item.
+    finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    const last = (await client.call('threads.get', { threadId })).messages.at(-1)!;
+    expect(last.parts).toContainEqual({ type: 'notice', notice: { kind: 'nothing_to_compact' }, detail: 'Muse had nothing to compact' });
+    expect(last.parts.some((part) => part.type === 'error' || part.type === 'compaction')).toBe(false);
+  });
+
+  test('manual compaction goes through session/compact and draws its part', async () => {
+    const { client, threadId } = await startThread();
+    await runTurn(client, threadId, 'remember this');
+    const readings = recordReadings(client, threadId);
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
     const turn = await client.call('threads.compact', { threadId });
     expect(turn.execution?.operation).toBe('compact');
@@ -500,6 +605,7 @@ describe('muse driver', () => {
 
     const thread = await client.call('threads.get', { threadId });
     expect(thread.context?.tokens).toBe(32000);
+    expect(readings).toEqual([32000]);
     expect(thread.messages.flatMap((message) => message.parts)).toContainEqual({
       type: 'compaction',
       trigger: 'manual',
@@ -507,6 +613,48 @@ describe('muse driver', () => {
       postTokens: 32000,
     });
     expect(fakeLog()).toContain('session/compact');
+  });
+
+  test('a compaction item that names no size leaves the meter pending until the host measures', async () => {
+    process.env['MUSE_FAKE_COMPACT'] = 'uncounted';
+    // Warm: the host's later measure reaches a process Boite still holds.
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await runTurn(client, threadId, 'remember this');
+    const readings = recordReadings(client, threadId);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 20000);
+    await client.call('threads.compact', { threadId });
+    expect((await finished).status).toBe('done');
+    await waitFor(() => readings.at(-1) === 32000);
+    expect(readings).toEqual(['pending', 32000]);
+    expect((await client.call('threads.get', { threadId })).messages.flatMap((message) => message.parts))
+      .toContainEqual({ type: 'compaction', trigger: 'manual', preTokens: 90000, postTokens: null });
+  });
+
+  test('a completed compaction item sent again as a later revision draws no second divider and keeps the measure', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    const readings = recordReadings(client, threadId);
+    expect((await runTurn(client, threadId, 'go [compact-revised]')).status).toBe('done');
+    expect(readings).toEqual(['pending', 32000]);
+    // The same item again, while the next turn of the warm host runs.
+    expect((await runTurn(client, threadId, 'go [revise-earlier]')).status).toBe('done');
+    expect(readings.lastIndexOf('pending')).toBe(0);
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.context).toMatchObject({ tokens: 32000, window: 200000 });
+    expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);
+  });
+
+  test('a manual compaction item sent again during a later turn moves nothing', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    expect((await runTurn(client, threadId, 'go')).status).toBe('done');
+    const compacted = client.next('turn.finished', (turn) => turn.threadId === threadId);
+    await client.call('threads.compact', { threadId });
+    expect((await compacted).status).toBe('done');
+    await waitFor(() => harness!.core.journal.getThread(threadId)?.context?.tokens === 32000);
+    const readings = recordReadings(client, threadId);
+    expect((await runTurn(client, threadId, 'go [revise-earlier]')).status).toBe('done');
+    expect(readings).not.toContain('pending');
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap((message) => message.parts).filter((part) => part.type === 'compaction')).toHaveLength(1);
   });
 
   test('a warm host takes a model switch and a new approval mode without restarting', async () => {
@@ -548,17 +696,50 @@ describe('muse driver', () => {
     expect(fakeLog()).toContain('session/setApprovalMode allowAll');
   });
 
+  test('the next warm Muse turn resumes with MCP after a transient version probe failure', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5 });
+    await client.call('mcp.save', {
+      name: 'Retry fixture', enabled: true, scope: 'global', projectIds: [], transport: 'http', url: 'https://example.test/mcp',
+    });
+    const { core, dataDir } = harness!;
+    const executable = join(dataDir, 'muse-fixture');
+    writeFileSync(executable, 'fixture');
+    const resolve = spyOn(museMapping, 'museExecutable').mockReturnValue(executable);
+    const spawn = core.procs.spawnChild.bind(core.procs);
+    let probes = 0;
+    const launch = spyOn(core.procs, 'spawnChild').mockImplementation((owner, cmd, args, opts) => {
+      if (cmd !== executable) return spawn(owner, cmd, args, opts);
+      const childArgs = args[0] === '--version'
+        ? ['-e', ++probes === 1 ? 'process.exit(1)' : 'console.log("muse 1.4.14")']
+        : args;
+      return spawn(owner, process.execPath, childArgs, opts);
+    });
+    try {
+      expect((await runTurn(client, threadId, 'first')).status).toBe('done');
+      expect(probes).toBe(1);
+      expect(fakeLog()).not.toContain('mcp_servers.');
+      const { sessionId } = await client.call('threads.get', { threadId });
+      expect((await runTurn(client, threadId, 'second')).status).toBe('done');
+      expect(probes).toBe(2);
+      expect(fakeLog()).toContain('mcp_servers.boite-managed-retry-fixture=');
+      expect(fakeLog()).toContain(`session/resume ${sessionId} excludeItems=true`);
+      expect((await runTurn(client, threadId, 'third')).status).toBe('done');
+      expect(fakeLog().split('\n').filter(line => line.startsWith('initialize '))).toHaveLength(2);
+    } finally {
+      launch.mockRestore();
+      resolve.mockRestore();
+    }
+  });
+
   test('plan mode starts a host that cannot write or run a shell, and denies the rest', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client, { permissionMode: 'plan' });
+    const { client, threadId } = await startThread(undefined, { permissionMode: 'plan' });
     expect((await runTurn(client, threadId, 'first')).status).toBe('done');
     expect(fakeLog()).toContain('flags=--disable-write --disable-shell');
     expect(fakeLog()).toContain('approvalMode=denyUnmatched');
   });
 
   test('a cold thread resumes its session on a new host', async () => {
-    const client = await startCore({ warmProcessMinutes: 0 });
-    const threadId = await museThread(client);
+    const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     await runTurn(client, threadId, 'first');
     const sessionId = (await client.call('threads.get', { threadId })).sessionId ?? '';
     expect(sessionId).not.toBe('');
@@ -569,8 +750,7 @@ describe('muse driver', () => {
   });
 
   test('the model "default" puts no model on the wire', async () => {
-    const client = await startCore();
-    const threadId = await museThread(client, { model: 'default' });
+    const { client, threadId } = await startThread(undefined, { model: 'default' });
     await runTurn(client, threadId, 'first');
     expect(fakeLog()).toContain('session/start uuid=true approvalMode=promptUnmatched model= provider=\n');
     expect(fakeLog()).not.toContain('session/setModel');
@@ -698,6 +878,29 @@ describe('muse wire helpers', () => {
       expect(museExecutable(descriptor(shim))).toBe(binary);
       // Anything but a `.cmd` is spawned as it is.
       expect(museExecutable(descriptor(binary))).toBe(binary);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the host runs without reminder agents only on a release that has the setting", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'muse-install-'));
+    try {
+      const binary = join(dir, 'muse');
+      // No version record: the host keeps its own reminders.
+      expect(museHostArgs(binary)).toEqual([]);
+      const off = ['-c', 'run.reminder_roster={}'];
+      for (const [version, args] of [
+        ['1.3.0-R3401.1', []],
+        ['1.4.12', []],
+        ['1.4.13-R6996.1', off],
+        ['1.5.0', off],
+        ['2.0.0', off],
+        ['nightly', []],
+      ] as const) {
+        writeFileSync(join(dir, '.muse-version'), `${version}\n`, 'utf8');
+        expect(museHostArgs(binary)).toEqual([...args]);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

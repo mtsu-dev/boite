@@ -1,109 +1,55 @@
 # Design canvas
 
-Boite ships a native multi-artboard design canvas in the right panel, stored as
-plain files inside the repository so any agent (Claude, Codex, ACP, pi) can
-create, read, edit and iterate on designs with ordinary file tools and the
-`boite design` CLI, with zero MCP server.
+Open the [right panel](panel.md) and choose Design, or press G while the
+panel menu is open. Pick a design by name, create one or choose Import.
 
-## On-disk layout
+## Review a design
 
-Each design lives under `.boite/designs/<slug>/` inside the thread's working
-directory:
+Drag the background to pan. Roll the wheel or pinch to zoom around the pointer.
+Click the minimap to move to another area. Press 1 to fit every artboard or 0
+for actual size. On a phone, swipe across the artboard, tap its name or use
+the arrows at the bottom to switch screens.
 
-```
-.boite/designs/<slug>/
-  design.json        # manifest: title, frames, flow edges, live tweaks, pins, source metadata
-  tokens.css         # shared CSS custom properties injected into every artboard
-  frames/
-    <frame-id>.html  # standalone HTML/CSS fragment per artboard
-  assets/
-    <hash>.png       # imported binary assets, served via ticketed /file/<ticket> URLs
-```
-
-`packages/core/src/design/store.ts` validates slugs, frame IDs and relative
-paths so nothing can escape `.boite/designs/<slug>/`. A debounced `fs.watch`
-watches the design folder and emits `design.updated` whenever an agent or editor
-writes directly to `design.json`, `tokens.css` or `frames/*.html`.
-
-## Navigation and tools
-
-Desktop (≥ 720 px) opens an infinite pan/zoom canvas (`packages/ui/src/lib/design/camera.svelte.ts`)
-with spring zoom, wheel/pinch zoom around the cursor, space-drag or hand pan,
-fit-to-all (`1`), 100% (`0`), flow arrows between artboards and a live minimap.
-Narrow screens (< 720 px) automatically switch to `DesignCarousel.svelte`, a
-swipeable artboard deck with frame switcher pills and full access to Tweaks and
-Pins.
-
-| Tool / Shortcut | Behavior |
+| Tool | What to do |
 | --- | --- |
-| Select (`V`) | Pan empty canvas, drag frame headers to reposition, drag bottom-right corner to resize |
-| Hand (`H` or hold `Space`) | Pan anywhere |
-| Pick (`C`) | Click any element inside an artboard to attach an `@element` reference to the chat composer |
-| Pin (`P`) | Drop a numbered comment pin on an artboard; **Send to agent** compiles open pins into a structured prompt |
-| Draw (`D`) | Sketch a freehand SVG annotation stroke attached to a feedback pin |
-| Direct Edit (`E`, owner only) | Click text directly in an artboard to edit inline and save back to `frames/<id>.html` |
+| Select (V) | Drag an artboard to move it. Drag its lower right corner to resize it. |
+| Hand (H) | Drag anywhere to pan. Holding Space also works. |
+| Pick (C) | Click an element to reference it in the conversation. |
+| Pin (P) | Click a spot and type a comment. |
+| Draw (D) | Draw a stroke and add a comment to it. |
+| Direct edit (E) | Select text or change the selected element in the inspector. |
 
-## Live Tweaks and design system extraction
+Open Pins in the inspector to review, resolve or reopen comments. Attach the
+open pins to your message to put cards above the text box. Click a card to
+preview the comment and its location, or use its close button to remove it.
+Attaching the same pins again refreshes the cards. Send the message with or
+without extra text. Click a sent card to return to the artboard.
 
-The Inspector's **Tweaks** tab renders range sliders, color pickers, selects and
-toggles declared in `design.json` (and auto-derived from `tokens.css` on
-import). Changing a tweak updates `--var` CSS custom properties inside every
-artboard in real time via `postMessage` and persists to `tokens.css` +
-`design.json` on release.
+Paired devices can read designs and annotate them. Use the owning machine to
+import designs, change artboards or delete a design.
 
-**Extract from repo** (or `boite design extract <slug>`) scans the repository's
-CSS/Svelte/Tailwind files for CSS custom properties and component symbols,
-writing them into `tokens.css` and `design.json`.
+## Import artboards
 
-## Importers
+- Open a local Figma `.fig` file for offline conversion. When the converter
+  cannot read the frames, it uses the embedded thumbnail if available.
+- Use a Figma file or node URL to fetch it from the Figma API. Enter a Figma
+  token in the dialog or set `FIGMA_TOKEN` for the core. The project keeps the
+  file link and optional node ID. The token stays out of the design files.
+- Paste a Figma selection or HTML, or drop an HTML file or a Claude Design
+  ZIP export. HTML sections marked `data-artboard` become separate screens.
 
-Importers live in `packages/core/src/design/importers.ts` and
-`packages/core/src/design/figma-kiwi.ts` (lazy-loaded on first import so core
-startup pays nothing):
+Figma imports approximate the source in HTML and CSS. Check layout, fonts
+and images after conversion. The [remote resources policy](internals/enterprise.md)
+can disable URL imports and remote resources in artboards.
 
-- **Figma `.fig` file (offline)**: parses the ZIP archive, decodes the binary
-  Kiwi `canvas.fig` payload, extracts `images/*` into `assets/`, translates
-  auto-layout frames, fills, typography and strokes into Flexbox HTML/CSS, and
-  derives design tokens.
-- **Figma URL (REST API)**: fetches a file or specific `node-id` via
-  `api.figma.com/v1/files/<key>` using the user's `FIGMA_TOKEN` (from Secret
-  Drop or passed in the import modal, never logged or persisted in `design.json`).
-- **Figma clipboard (`Ctrl+V`)**: paste directly onto the canvas; decodes
-  Figma's clipboard HTML (`<!--(figma)...-->` / SVG fallback) into artboards.
-- **Claude Design `.zip` / `.html`**: unpacks multi-screen HTML/CSS/asset
-  exports or splits multi-artboard HTML (`<section data-artboard>`) into
-  separate frames and extracts shared CSS variables into `tokens.css`.
-- **Standalone HTML**: imports any local HTML file inside the workspace or
-  pasted markup as an artboard.
+## Edit the files
 
-## `boite design` CLI
+Designs live under `.boite/designs/<slug>/` in the conversation's working
+directory. Each folder contains a `design.json` manifest, shared `tokens.css`,
+HTML artboards in `frames/` and imported images in `assets/`. Changes to these
+files reload the open canvas.
 
-Agents interact with designs via `boite design` (`packages/core/src/design/cli.ts`):
-
-```
-boite design help
-boite design list
-boite design create <title> [--slug <slug>] [--from-project]
-boite design open [slug] [--frame <id>]
-boite design inspect <slug>
-boite design delete <slug>
-boite design frame add <slug> <id> [title] [--title <t>] [--width <w>] [--height <h>] [--device desktop|tablet|mobile|none] [--file <path>]
-boite design frame link <slug> <from-id> <to-id> [--label <text>]
-boite design frame remove <slug> <id>
-boite design import <path|url> [--slug <slug>] [--title <t>] [--kind figma-file|claude-design|figma-api|html] [--token <figma-token>]
-boite design extract [slug] [--slug <slug>]
-boite design resolve <slug> <pin-id> [--reopen]
-```
-
-## Security boundaries
-
-- Every artboard iframe renders with `sandbox="allow-scripts"` (no
-  `allow-same-origin`). Communication with the host UI uses `postMessage`
-  tagged with a per-frame channel and random nonce.
-- Binary assets under `assets/` are served through the core's short-lived
-  ticketed `/file/<ticket>` route.
-- `packages/core/src/access.ts` grants agents the 9 read/edit/import design
-  methods on their own thread and keeps `design.delete` owner-only. Paired
-  devices (`session`) can list, view and drop feedback pins (`design.list`,
-  `design.get`, `design.annotate`) while edits, imports and deletion remain
-  owner-only.
+Use Tweaks in the inspector to adjust shared CSS variables across artboards.
+Extract from repo reads CSS variables and component names from the project.
+The [design commands](internals/cli.md#design-canvas) let an agent open a
+specific frame, add screens, connect them with arrows and resolve pins.

@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -22,6 +22,15 @@ pub(crate) struct CoreFile {
     pub(crate) token: String,
     #[serde(default)]
     pub(crate) pid: Option<u32>,
+    /// When the core started, in milliseconds since the epoch: with `pid`, what
+    /// tells that core from a process that later got its number.
+    #[serde(default, rename = "startedAt")]
+    pub(crate) started_at: Option<u64>,
+    /// How the OS itself names that run of the core where its start time is
+    /// not absolute (Linux: boot id and start ticks); equal or not, nothing
+    /// in between.
+    #[serde(default, rename = "startKey")]
+    pub(crate) start_key: Option<String>,
 }
 
 impl CoreFile {
@@ -30,6 +39,20 @@ impl CoreFile {
     pub(super) fn identity(&self) -> (Option<u32>, u16) {
         (self.pid, self.port)
     }
+
+    pub(crate) fn start(&self) -> CoreStart {
+        CoreStart { at: self.started_at, key: self.start_key.clone() }
+    }
+}
+
+/// What `core.json` recorded about the start of its core, to tell it from a
+/// process that later got its pid.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CoreStart {
+    /// The core's clock at start, in milliseconds since the epoch.
+    pub(crate) at: Option<u64>,
+    /// `platform::process::start_key` of the core, read by the core itself.
+    pub(crate) key: Option<String>,
 }
 
 pub(crate) fn read_core_file(path: &Path) -> Result<Option<CoreFile>, String> {
@@ -56,6 +79,7 @@ pub(super) fn endpoint_of(file: &CoreFile) -> CoreEndpoint {
     CoreEndpoint {
         url: format!("http://{host}:{}", file.port),
         token: file.token.clone(),
+        port: file.port,
     }
 }
 
@@ -101,12 +125,53 @@ fn judge(answer: Option<HealthBody>, version: &str, bundle_hash: Option<&str>) -
 /// not running is `Absent` without a connection: after a reboot `core.json`
 /// names a closed port, and Windows takes 2 s to refuse one, so `health`
 /// would spend its whole timeout on it.
-pub(super) fn probe(file: &CoreFile, version: &str, bundle_hash: Option<&str>) -> Probe {
+pub(super) fn probe<'a>(file: &CoreFile, version: &str, bundle_hash: impl FnOnce() -> Option<&'a str>) -> Probe {
     let Some(pid) = file.pid else { return Probe::Absent };
-    if !platform::process::alive(pid) {
+    if !same_core(pid, &file.start()) {
         return Probe::Absent;
     }
-    judge(health(file.port, pid), version, bundle_hash)
+    let answer = health(file.port, pid);
+    let expected = answer.as_ref()
+        .filter(|body| body.version.as_deref() == Some(version))
+        .and_then(|_| bundle_hash());
+    judge(answer, version, expected)
+}
+
+/// How far a process may seem to have started after the core recorded its own
+/// start and still be that core: the two clocks are read differently.
+const START_MARGIN_MS: u64 = 2000;
+
+/// Whether `pid` still names the core that recorded `start`. A process that
+/// exited is not; nor is one that started after the core did, which got the
+/// number once the core had exited (Windows reuses numbers soon, and a reboot
+/// hands them all out again). Where the OS names a run with a key, the key
+/// decides alone: a Linux start time is rebuilt from a boot time that moves
+/// with every step of the wall clock, so it cannot be compared with the
+/// core's clock. An unknown start on either side keeps the answer of
+/// `alive`, the rule before starts were compared.
+pub(crate) fn same_core(pid: u32, start: &CoreStart) -> bool {
+    if !platform::process::alive(pid) {
+        return false;
+    }
+    if let (Some(recorded), Some(current)) = (start.key.as_deref(), platform::process::start_key(pid)) {
+        return recorded == current;
+    }
+    match (start.at, platform::process::started_at(pid)) {
+        (Some(core), Some(process)) => process <= core.saturating_add(START_MARGIN_MS),
+        _ => true,
+    }
+}
+
+/// The start this test's own process would have recorded as a core, and
+/// one a core that exited before it started would have: what each platform
+/// reads, so no platform passes without a reading.
+#[cfg(test)]
+pub(super) fn own_start_and_an_earlier_one() -> (CoreStart, CoreStart) {
+    let pid = std::process::id();
+    let own = CoreStart { at: platform::process::started_at(pid), key: platform::process::start_key(pid) };
+    assert!(own.at.is_some() || own.key.is_some(), "this platform reads no start of a process");
+    let earlier = CoreStart { at: own.at.map(|at| at - 60_000), key: own.key.as_ref().map(|key| format!("{key}0")) };
+    (own, earlier)
 }
 
 /// A bound on how much of a `/health` response is ever read, so a local
@@ -120,22 +185,27 @@ const HEALTH_RESPONSE_LIMIT: usize = 8 * 1024;
 /// `HEALTH_TIMEOUT` elapses) and handed to `health_response`, which is what
 /// actually decides whether this is the core `core.json` described.
 pub(crate) fn health(port: u16, expected_pid: u32) -> Option<HealthBody> {
+    let deadline = Instant::now() + HEALTH_TIMEOUT;
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&address, HEALTH_TIMEOUT).ok()?;
-    let _ = stream.set_read_timeout(Some(HEALTH_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(HEALTH_TIMEOUT));
 
     let request =
         format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).ok()?;
+    let mut remaining = request.as_bytes();
+    while !remaining.is_empty() {
+        let wait = deadline.checked_duration_since(Instant::now()).filter(|wait| !wait.is_zero())?;
+        stream.set_write_timeout(Some(wait)).ok()?;
+        let written = stream.write(remaining).ok().filter(|written| *written != 0)?;
+        remaining = &remaining[written..];
+    }
 
     let mut response = Vec::new();
     let mut chunk = [0u8; 1024];
-    loop {
-        if response.len() >= HEALTH_RESPONSE_LIMIT {
-            break;
-        }
-        match stream.read(&mut chunk) {
+    while response.len() < HEALTH_RESPONSE_LIMIT {
+        let Some(wait) = deadline.checked_duration_since(Instant::now()).filter(|wait| !wait.is_zero()) else { break };
+        stream.set_read_timeout(Some(wait)).ok()?;
+        let limit = chunk.len().min(HEALTH_RESPONSE_LIMIT - response.len());
+        match stream.read(&mut chunk[..limit]) {
             Ok(0) => break,
             Ok(read) => response.extend_from_slice(&chunk[..read]),
             Err(_) => break,
@@ -167,7 +237,6 @@ fn health_response(response: &[u8], expected_pid: u32) -> Option<HealthBody> {
 mod tests {
     use super::*;
     use std::process::{Command, Stdio};
-    use std::time::Instant;
 
     // -----------------------------------------------------------------------
     // Finding 4 (security audit, 2026-09-12): `health` used to accept any
@@ -235,10 +304,41 @@ mod tests {
         gone.wait().unwrap();
         drop(gone);
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let file = CoreFile { port, host: None, token: "t".to_string(), pid: Some(pid) };
+        let file = CoreFile { port, host: None, token: "t".to_string(), pid: Some(pid), started_at: None, start_key: None };
         let started = Instant::now();
-        assert_eq!(probe(&file, "2.0.0", None), Probe::Absent);
+        assert_eq!(probe(&file, "2.0.0", || panic!("dead pid should never hash core/main.js")), Probe::Absent);
         // A refused connection alone takes HEALTH_TIMEOUT (500 ms) on Windows.
         assert!(started.elapsed() < Duration::from_millis(100), "probing a dead core took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_core_json_whose_pid_now_names_a_later_process_costs_no_connection() {
+        // This test's own process stands for the stranger that got the number:
+        // it is alive, and it is not the run the core `core.json` describes.
+        let pid = std::process::id();
+        let (own, earlier) = own_start_and_an_earlier_one();
+        // A port that accepts and never answers: a connection would wait out HEALTH_TIMEOUT.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let file = CoreFile { port, host: None, token: "t".to_string(), pid: Some(pid), started_at: earlier.at, start_key: earlier.key };
+        let started = Instant::now();
+        assert_eq!(probe(&file, "2.0.0", || panic!("reused pid should never hash core/main.js")), Probe::Absent);
+        assert!(started.elapsed() < Duration::from_millis(100), "probing a reused pid took {:?}", started.elapsed());
+        assert!(same_core(pid, &own), "the process that wrote the start is that core");
+        // An unknown start keeps the bare liveness answer.
+        assert!(same_core(pid, &CoreStart::default()));
+        drop(listener);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_wall_clock_step_after_the_core_started_leaves_it_the_same_core() {
+        // The core wrote Date.now() before NTP stepped the clock forward: its
+        // recorded time is now far behind what btime and its start ticks give.
+        let pid = std::process::id();
+        let key = platform::process::start_key(pid).expect("procfs gives a start key");
+        assert!(same_core(pid, &CoreStart { at: Some(1), key: Some(key) }));
+        // A core.json written before start keys existed falls back to liveness on Linux.
+        assert!(same_core(pid, &CoreStart { at: Some(1), key: None }));
     }
 }

@@ -8,36 +8,31 @@
  * normal priority, with normal priority during bounded agent initialization.
  */
 import { cpus, totalmem } from 'node:os';
-import { dlopen, FFIType, ptr } from 'bun:ffi';
+import { ptr } from 'bun:ffi';
 import type { Pointer } from 'bun:ffi';
-import type { TraceCapability } from '@boite/contracts';
+import { KILL_EXIT_CODE, type TraceCapability } from '@boite/contracts';
 import type { JobsWorkerMessage, JobsWorkerStart } from './jobs-worker.ts';
-import { workerEntry } from './worker-entry.ts';
+import { describeWorkerError, workerEntry } from './worker-entry.ts';
 import { resolveMemoryLimits } from '../../memory-limits.ts';
 import { StartupPriority } from './startup-priority.ts';
-import {
-  applyCpuCap, applyMemoryLimit, CLASS_CPU_RATE_CONTROL, CLASS_EXTENDED_LIMIT,
-  EXTENDED_LIMIT_SIZE, OFF_JOB_MEMORY_LIMIT, OFF_LIMIT_FLAGS, OFF_PRIORITY_CLASS,
-} from './job-limits.ts';
-import {
-  commandLineOf,
-  cpuMsOf,
-  createdAtOf,
-  exitCodeOf,
-  imageNameOf,
-  ioBytesOf,
-  parentPidOf,
-  workingSetOf,
-} from './process-reads.ts';
+import { processEventDiagnostic } from '../../process-event-diagnostics.ts';
+import { UNNAMED_PROCESS } from '../../process-identity.ts';
+import { listJobPids } from './jobs-packets.ts';
+import { type Kernel32, loadKernel32, loadNtdll, type Ntdll } from './jobs-ffi.ts';
+import { captureJobSubtree } from './tree-kill.ts';
+import { cpuPercentForInterval } from '../cpu.ts';
+import { applyCpuCap, applyMemoryLimit, cpuRateOfJob, memoryLimitOfJob as readMemoryLimit,
+  OFF_TOTAL_USER_TIME, OFF_TOTAL_KERNEL_TIME, OFF_ACTIVE_PROCESSES, ACCOUNTING_SIZE } from './job-limits.ts';
+import { commandLineOf, consoleHost, cpuMsOf, createdAtOfPid, creationIdentityOf, exitCodeOf, exitStatusOf, imageNameOf,
+  ioBytesOf, parentPidOf, peakMemoryOf, startedAs, whenCommandLineReads, workingSetOf } from './process-reads.ts';
 
-import type { NativeProcessInfo, NativeProcessExit, ProcessSample, ProcessEventSink, ProcessLimits } from '../types.ts';
+import type { NativeProcessExit, ProcessSample, ProcessEventSink, ProcessLimits, SubtreeLineage } from '../types.ts';
 
 // -- Win32 constants --------------------------------------------------------
 
 const BELOW_NORMAL_PRIORITY_CLASS = 0x4000;
 const NORMAL_PRIORITY_CLASS = 0x20;
 
-const CLASS_BASIC_PROCESS_ID_LIST = 3;
 const CLASS_ASSOCIATE_COMPLETION_PORT = 7;
 const CLASS_BASIC_AND_IO_ACCOUNTING = 8;
 
@@ -54,20 +49,9 @@ const PROCESS_TERMINATE = 0x1;
 const PROCESS_VM_READ = 0x10;
 const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_QUERY_INFORMATION = 0x400;
-/** Enough for GetProcessTimes, and granted on processes the full query right is not. */
-const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 /** What OpenProcess says for a pid no process holds any more. */
 const ERROR_INVALID_PARAMETER = 87;
-const KILL_EXIT_CODE = 9;
-
-/** JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.TotalUserTime, in 100 ns units. */
-const OFF_TOTAL_USER_TIME = 0;
-/** ...TotalKernelTime. */
-const OFF_TOTAL_KERNEL_TIME = 8;
-/** ...ActiveProcesses. */
-const OFF_ACTIVE_PROCESSES = 40;
-/** The accounting struct plus its IO_COUNTERS tail. */
-const ACCOUNTING_SIZE = 96;
+const STILL_ACTIVE = 259;
 
 const INVALID_HANDLE_VALUE = 0xffffffffffffffffn;
 const INFINITE = 0xffffffff;
@@ -77,55 +61,6 @@ const INSPECT_ACCESS = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_TER
 const EVENTS_NOTE =
   'every process a thread launches, direct or not, is in its Job Object; exact start and exit events';
 
-/**
- * Windows puts a console host in the job as soon as a child's output is piped.
- * It is the OS attaching a console, not something the thread asked for, so it
- * stays out of the trace and out of the load.
- */
-const CONSOLE_HOSTS = new Set(['conhost.exe', 'openconsole.exe']);
-
-function loadKernel32() {
-  return dlopen('kernel32.dll', {
-    CreateJobObjectW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
-    SetInformationJobObject: { args: [FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-    QueryInformationJobObject: {
-      args: [FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32, FFIType.ptr],
-      returns: FFIType.i32,
-    },
-    AssignProcessToJobObject: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-    TerminateJobObject: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-    TerminateProcess: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-    CreateIoCompletionPort: { args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.u32], returns: FFIType.ptr },
-    PostQueuedCompletionStatus: { args: [FFIType.ptr, FFIType.u32, FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
-    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
-    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
-    GetLastError: { args: [], returns: FFIType.u32 },
-    QueryFullProcessImageNameW: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-    GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-    GetProcessTimes: {
-      args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
-      returns: FFIType.i32,
-    },
-    K32GetProcessMemoryInfo: { args: [FFIType.ptr, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
-    GetProcessIoCounters: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
-    ReadProcessMemory: {
-      args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr],
-      returns: FFIType.i32,
-    },
-  });
-}
-
-function loadNtdll() {
-  return dlopen('ntdll.dll', {
-    NtQueryInformationProcess: {
-      args: [FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32, FFIType.ptr],
-      returns: FFIType.i32,
-    },
-  });
-}
-
-type Kernel32 = ReturnType<typeof loadKernel32>['symbols'];
-type Ntdll = ReturnType<typeof loadNtdll>['symbols'];
 
 /** `bun:ffi` brands a pointer; handles travel as plain numbers everywhere else here. */
 function asPointer(handle: number): Pointer {
@@ -148,6 +83,10 @@ function nativeApi(k32: Kernel32, nt: Ntdll | null) {
       k32.QueryInformationJobObject(asPointer(job), klass, ptr(buffer), buffer.byteLength, null) !== 0,
     assign: (job: number, proc: number): boolean =>
       k32.AssignProcessToJobObject(asPointer(job), asPointer(proc)) !== 0,
+    inJob: (job: number, proc: number): boolean => {
+      const result = new Int32Array(1);
+      return k32.IsProcessInJob(asPointer(proc), asPointer(job), ptr(result)) !== 0 && result[0] !== 0;
+    },
     terminateJob: (job: number, exitCode: number): boolean =>
       k32.TerminateJobObject(asPointer(job), exitCode) !== 0,
     terminateProcess: (proc: number, exitCode: number): boolean =>
@@ -156,6 +95,13 @@ function nativeApi(k32: Kernel32, nt: Ntdll | null) {
     /** Key 0 on the port: the drain's signal to stop. Thread job keys start at 2. */
     wakeToStop: (port: number): boolean => k32.PostQueuedCompletionStatus(asPointer(port), 0, 0n, null) !== 0,
     openProcess: (access: number, pid: number): number => asHandle(k32.OpenProcess(access, 0, pid)),
+    /** TH32CS_SNAPPROCESS; 0 for INVALID_HANDLE_VALUE. Discovery hints only (process-snapshot.ts). */
+    snapshot: (): number => {
+      const handle = BigInt(k32.CreateToolhelp32Snapshot(0x2, 0));
+      return handle === INVALID_HANDLE_VALUE || handle === 0n ? 0 : Number(handle);
+    },
+    firstProcess: (snapshot: number, entry: Uint8Array): boolean => k32.Process32FirstW(BigInt(snapshot), ptr(entry)) !== 0,
+    nextProcess: (snapshot: number, entry: Uint8Array): boolean => k32.Process32NextW(BigInt(snapshot), ptr(entry)) !== 0,
     close: (handle: number): void => {
       k32.CloseHandle(asPointer(handle));
     },
@@ -189,6 +135,7 @@ interface TrackedProcess {
   threadId: string;
   handle: number;
   peakMemoryBytes: number;
+  identity: { startedAt: number; incarnation: string } | null;
 }
 
 interface ThreadJob {
@@ -198,9 +145,11 @@ interface ThreadJob {
   pids: Set<number>;
   lastCpu100ns: bigint;
   lastSampleAt: number;
+  /** The registry forgot the thread while the job still held a pid: release it when that pid leaves. */
+  forgotten: boolean;
 }
 
-const LOGICAL_CPUS = Math.max(1, cpus().length);
+const LOGICAL_CPUS = cpus().length;
 
 let refCount = 0;
 let native: Native | null = null;
@@ -233,6 +182,8 @@ const threadJobs = new Map<string, ThreadJob>();
 const threadsByKey = new Map<number, string>();
 const tracked = new Map<number, TrackedProcess>();
 const ignored = new Set<number>();
+/** Processes whose `started` waits for their command line (`whenCommandLineReads`). */
+const awaitingCommandLine = new Map<number, { flush(): void; cancel(): void }>();
 
 // -- lifecycle --------------------------------------------------------------
 
@@ -297,22 +248,26 @@ export function setProcessLimits(next: ProcessLimits): void {
 
 /** The global job's CPU rate control as the kernel holds it. Read by the tests only. */
 export function cpuRateOfGlobalJob(): { flags: number; rate: number } | null {
-  const api = native;
-  if (api === null || globalJob === 0) return null;
-  const buffer = new Uint8Array(8);
-  if (!api.queryJobInfo(globalJob, CLASS_CPU_RATE_CONTROL, buffer)) return null;
-  const view = new DataView(buffer.buffer);
-  return { flags: view.getUint32(0, true), rate: view.getUint32(4, true) };
+  return native === null || globalJob === 0 ? null : cpuRateOfJob(native, globalJob);
 }
 
 /** The kernel's memory limit and flags. Null selects the global job; read by tests only. */
 export function memoryLimitOfJob(threadId: string | null): { flags: number; bytes: number; priority: number } | null {
   const handle = threadId === null ? globalJob : threadJobs.get(threadId)?.handle;
-  if (native === null || !handle) return null;
-  const buffer = new Uint8Array(EXTENDED_LIMIT_SIZE);
-  if (!native.queryJobInfo(handle, CLASS_EXTENDED_LIMIT, buffer)) return null;
-  const view = new DataView(buffer.buffer);
-  return { flags: view.getUint32(OFF_LIMIT_FLAGS, true), bytes: Number(view.getBigUint64(OFF_JOB_MEMORY_LIMIT, true)), priority: view.getUint32(OFF_PRIORITY_CLASS, true) };
+  return native === null || !handle ? null : readMemoryLimit(native, handle);
+}
+
+/** Publication must observe native membership before delayed completion-port callbacks. */
+export function threadJobHasProcesses(threadId: string): boolean {
+  const job = threadJobs.get(threadId);
+  if (job === undefined) return false;
+  const api = ensureNative();
+  const members = api === null ? null : listJobPids(api, job.handle);
+  processEventDiagnostic('jobs.publication-membership', {threadId, members: members?.size ?? null, capturedPids: [...job.pids].filter(pid => tracked.get(pid)?.threadId === threadId).join(','),
+    pids: members === null ? null : [...members].join(','), ignoredPids: members === null ? null : [...members].filter(pid => ignored.has(pid)).join(',')});
+  if (members === null || members.size > 0) return true;
+  for (const pid of [...job.pids]) onProcessExited(threadId, pid);
+  return false;
 }
 
 export function jobsCapability(): TraceCapability {
@@ -394,16 +349,30 @@ export function terminateJobProcess(threadId: string, pid: number): boolean {
   if (api === null) return false;
   return api.terminateProcess(entry.handle, KILL_EXIT_CODE);
 }
+export function terminateJobSubtree(threadId: string, pid: number, lineage?: SubtreeLineage): void {
+  captureThreadSubtree(threadId, pid, lineage)?.stop();
+}
+export function captureThreadSubtree(threadId: string, pid: number, lineage?: SubtreeLineage) {
+  const job = threadJobs.get(threadId);
+  if (native === null || !job) return;
+  const api = native;
+  // Another thread's job holds a separately registered scope, which its own stop ends.
+  const foreign = (handle: number) => [...threadJobs].some(([other, { handle: otherJob }]) => other !== threadId && api.inJob(otherJob, handle));
+  return captureJobSubtree(api, job.handle, pid, lineage, foreign);
+}
 
 /**
  * Close the job of a thread the registry forgot. A job that still holds a pid
- * is kept: closing it would kill that process through KILL_ON_JOB_CLOSE. Once
- * the key is gone a late packet for it is dropped, and the same thread id
+ * stays until that pid leaves: closing it would kill the process through
+ * KILL_ON_JOB_CLOSE. The registry never traces a console host, which exits after
+ * its `cmd`; refusing outright left such a job open for the life of the core.
+ * Once the key is gone a late packet for it is dropped, and the thread id
  * spawning again gets a new job and a new key.
  */
 export function releaseThreadJob(threadId: string): void {
   const job = threadJobs.get(threadId);
-  if (job === undefined || job.pids.size > 0) return;
+  if (job === undefined) return;
+  if (job.pids.size > 0) { job.forgotten = true; return; }
   threadJobs.delete(threadId);
   threadsByKey.delete(job.key);
   job.startup.close();
@@ -416,16 +385,16 @@ export function releaseThreadJob(threadId: string): void {
  * on purpose: the question is who wears the pid today.
  */
 export function processStartedAt(pid: number): number | null {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  const api = ensureNative();
-  if (api === null) return null;
-  const handle = api.openProcess(PROCESS_QUERY_LIMITED_INFORMATION, pid);
-  if (handle === 0) return null;
-  try {
-    return createdAtOf(api, handle);
-  } finally {
-    api.close(handle);
-  }
+  return createdAtOfPid(ensureNative, pid, false);
+}
+
+/**
+ * The same, for a process that has not exited. A pid still opens after its
+ * process ended for as long as anything holds a handle on it, a parent that
+ * spawned it for one, so the open alone does not say it runs.
+ */
+export function processRunningSince(pid: number): number | null {
+  return createdAtOfPid(ensureNative, pid, true);
 }
 
 /** How many thread jobs are open. Read by the tests only. */
@@ -446,27 +415,41 @@ export function sampleThreadJob(threadId: string): ProcessSample | null {
   const total = view.getBigUint64(OFF_TOTAL_USER_TIME, true) + view.getBigUint64(OFF_TOTAL_KERNEL_TIME, true);
   const now = Date.now();
   const elapsedMs = now - job.lastSampleAt;
+  const cpuMeasured = job.lastSampleAt > 0 && elapsedMs > 0 && total >= job.lastCpu100ns;
   let cpuPercent = 0;
-  if (job.lastSampleAt > 0 && elapsedMs > 0 && total >= job.lastCpu100ns) {
+  if (cpuMeasured) {
     const cpuMs = Number(total - job.lastCpu100ns) / 10_000;
-    cpuPercent = Math.round((cpuMs / (elapsedMs * LOGICAL_CPUS)) * 1000) / 10;
+    cpuPercent = cpuPercentForInterval(cpuMs, elapsedMs, LOGICAL_CPUS);
   }
   job.lastCpu100ns = total;
   job.lastSampleAt = now;
 
   let memoryBytes = 0;
   const workingSets: { pid: number; bytes: number; committedBytes: number }[] = [];
+  const ended: [number, TrackedProcess][] = [];
   for (const pid of job.pids) {
     const entry = tracked.get(pid);
     if (entry === undefined || entry.threadId !== threadId) continue;
+    const status = exitStatusOf(api, entry.handle);
+    if (process.env.BOITE_DIAGNOSE_JOB_EVENTS === '1') processEventDiagnostic('jobs.sample-held', {threadId, pid,
+      startedAt: entry.identity?.startedAt ?? null, incarnation: entry.identity?.incarnation ?? null,
+      ...status, activeProcesses: view.getUint32(OFF_ACTIVE_PROCESSES, true)});
+    // A job nested in this one and ended by TerminateJobObject (a test suite's
+    // core ending its CLIs) posts no exit here, and the port promises none anyway.
+    if (status.read && status.code !== STILL_ACTIVE) { ended.push([pid, entry]); continue; }
     const memory = workingSetOf(api, entry.handle);
     if (memory === null) continue;
     memoryBytes += memory.workingSet;
     workingSets.push({ pid, bytes: memory.workingSet, committedBytes: memory.committedBytes });
     if (memory.peak > entry.peakMemoryBytes) tracked.set(pid, { ...entry, peakMemoryBytes: memory.peak });
   }
+  // Reported once the registry's sample, which reads its entries, is done. A late packet matches no live record.
+  if (ended.length > 0) queueMicrotask(() => {
+    for (const [pid, entry] of ended) if (tracked.get(pid)?.handle === entry.handle) onProcessExited(threadId, pid);
+  });
 
-  return { processes: view.getUint32(OFF_ACTIVE_PROCESSES, true), cpuPercent, memoryBytes, workingSets };
+  return { processes: view.getUint32(OFF_ACTIVE_PROCESSES, true), cpuPercent, memoryBytes, workingSets,
+    cpuMeasured, memoryMeasured: workingSets.length > 0 };
 }
 
 // -- job creation -----------------------------------------------------------
@@ -515,7 +498,8 @@ function ensureGlobalJob(api: Native): void {
 
 function ensureThreadJob(api: Native, threadId: string): ThreadJob | null {
   const existing = threadJobs.get(threadId);
-  if (existing !== undefined) return existing;
+  // A thread back before its forgotten job emptied keeps that job.
+  if (existing !== undefined) { existing.forgotten = false; return existing; }
 
   ensureGlobalJob(api);
   const handle = api.createJob();
@@ -525,7 +509,7 @@ function ensureThreadJob(api: Native, threadId: string): ThreadJob | null {
   associatePort(api, handle, key);
 
   const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, limits.threadMemoryCapMb * 1.1, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
-  const job: ThreadJob = { handle, startup, key, pids: new Set(), lastCpu100ns: 0n, lastSampleAt: 0 };
+  const job: ThreadJob = { handle, startup, key, pids: new Set(), lastCpu100ns: 0n, lastSampleAt: 0, forgotten: false };
   startup.apply();
   threadJobs.set(threadId, job);
   threadsByKey.set(key, threadId);
@@ -550,7 +534,7 @@ function ensureWorker(port: number): void {
     };
     // No timeout: the Worker sleeps in the kernel until a packet comes, and
     // teardown posts one of its own to wake it.
-    const start: JobsWorkerStart = { port, stop: shared, waitMs: INFINITE, inspectAccess: INSPECT_ACCESS };
+    const start: JobsWorkerStart = { port, stop: shared, waitMs: INFINITE, inspectAccess: INSPECT_ACCESS, globalKey: GLOBAL_JOB_KEY, workerId: crypto.randomUUID() };
     created.postMessage(start);
     // Typed structurally: the bench type-checks this file under the DOM lib, whose Worker has no unref.
     (created as { unref?: () => void }).unref?.();
@@ -560,19 +544,13 @@ function ensureWorker(port: number): void {
   }
 }
 
-function describeWorkerError(event: unknown): string {
-  if (event instanceof Error) return event.message;
-  if (typeof event === 'object' && event !== null && 'message' in event) {
-    return String((event as { message: unknown }).message);
-  }
-  return 'worker error';
-}
 
 function failWorker(reason: string): void {
   if (workerFailure !== null) return;
   workerFailure = reason;
   worker = null;
   startPolling();
+  processEventDiagnostic('main.polling-started', {workerFailed: true, armed: pollTimer !== null});
 }
 
 function cancelIdle(): void {
@@ -639,6 +617,8 @@ function retireWorker(): void {
 function onWorkerMessage(message: JobsWorkerMessage): void {
   switch (message.kind) {
     case 'packet':
+      processEventDiagnostic('main.packet', {workerId: message.workerId ?? null, sequence: message.sequence ?? null, message: message.message,
+        key: message.key, pid: message.pid, captured: message.handle !== 0, threadId: threadsByKey.get(message.key) ?? null});
       onJobPacket(message.message, message.key, message.pid, message.handle);
       return;
     case 'failed':
@@ -651,7 +631,7 @@ function onWorkerMessage(message: JobsWorkerMessage): void {
 
 function onJobPacket(message: number, key: number, pid: number, handle = 0): void {
   if (key === GLOBAL_JOB_KEY) {
-    // Starts and exits also reach the global job. Only the thread owns their trace.
+    // The Worker posts only the global budget alert; this stays for any other.
     if (handle !== 0) native?.close(handle);
     if (message === MSG_JOB_MEMORY_LIMIT) sink?.memoryLimit(tracked.get(pid)?.threadId ?? null, 'budget');
     return;
@@ -706,19 +686,6 @@ function startPolling(): void {
   pollTimer = timer;
 }
 
-function listJobPids(api: Native, job: number): Set<number> | null {
-  const capacity = 256;
-  const buffer = new Uint8Array(8 + capacity * 8);
-  if (!api.queryJobInfo(job, CLASS_BASIC_PROCESS_ID_LIST, buffer)) return null;
-  const view = new DataView(buffer.buffer);
-  const count = Math.min(view.getUint32(4, true), capacity);
-  const pids = new Set<number>();
-  for (let index = 0; index < count; index += 1) pids.add(Number(view.getBigUint64(8 + index * 8, true)));
-  return pids;
-}
-
-// -- per process reads ------------------------------------------------------
-
 /**
  * `opened` is the handle the Worker took the moment the packet came, 0 when it
  * had none. Opening it here instead waits for this thread's event loop, and a
@@ -727,7 +694,7 @@ function listJobPids(api: Native, job: number): Set<number> | null {
  */
 function onProcessStarted(threadId: string, pid: number, opened = 0): void {
   const api = ensureNative();
-  if (pid <= 0 || tracked.has(pid) || ignored.has(pid) || api === null) {
+  if (pid <= 0 || tracked.has(pid) || api === null) {
     if (opened !== 0) api?.close(opened);
     return;
   }
@@ -740,63 +707,90 @@ function onProcessStarted(threadId: string, pid: number, opened = 0): void {
     // child killed within a millisecond of its start: there is no name, no
     // parent and no true start time to record. Its exit is swallowed the same
     // way as a console host's; its CPU stays in the job totals.
-    if (api.lastError() === ERROR_INVALID_PARAMETER) {
+    const error = api.lastError();
+    processEventDiagnostic('jobs.start-unopened', {threadId, pid, error});
+    if (error === ERROR_INVALID_PARAMETER) {
       ignored.add(pid);
       return;
     }
-    sink?.started(threadId, pid, { exe: 'unknown', commandLine: null, parentPid: null });
+    sink?.started(threadId, pid, { exe: UNNAMED_PROCESS, commandLine: null, parentPid: null });
     return;
   }
-  const exe = imageNameOf(api, handle) ?? 'unknown';
-  if (CONSOLE_HOSTS.has(baseName(exe))) {
-    ignored.add(pid);
-    api.close(handle);
-    return;
-  }
-  tracked.set(pid, { threadId, handle, peakMemoryBytes: 0 });
-  sink?.started(threadId, pid, {
-    exe,
-    commandLine: commandLineOf(api, handle),
-    parentPid: parentPidOf(api, handle),
+  // A new start can reuse an ignored PID whose exit packet never arrived.
+  // Classify its captured handle again; the earlier process owned no handle here.
+  ignored.delete(pid);
+  const exe = imageNameOf(api, handle);
+  const commandLine = commandLineOf(api, handle);
+  // A console host stays out of the trace, and so does its exit.
+  const ignore = (): void => {
+    processEventDiagnostic('jobs.start-console', {threadId, pid});
+    tracked.delete(pid); ignored.add(pid); api.close(handle);
+  };
+  if (consoleHost(exe, commandLine)) return ignore();
+  const identity = creationIdentityOf(api, handle);
+  processEventDiagnostic('jobs.start-captured', {threadId, pid, startedAt: identity?.startedAt ?? null,
+    incarnation: identity?.incarnation ?? null, awaitingCommandLine: commandLine === null && api.hasNt});
+  tracked.set(pid, { threadId, handle, peakMemoryBytes: 0, identity });
+  const record = { parentPid: parentPidOf(api, handle), ...identity };
+  // A parent's start goes first: it runs, so its line reads now, and a child
+  // reported above nothing looks like an orphan to the sweep.
+  if (record.parentPid !== null) awaitingCommandLine.get(record.parentPid)?.flush();
+  const waiting = whenCommandLineReads(api, handle, commandLine, (line) => {
+    awaitingCommandLine.delete(pid);
+    const name = startedAs(api, handle, exe, line);
+    if (name === null) return ignore();
+    processEventDiagnostic('jobs.start-emitted', {threadId, pid, startedAt: identity?.startedAt ?? null,
+      incarnation: identity?.incarnation ?? null});
+    sink?.started(threadId, pid, { ...record, exe: name, commandLine: line });
   });
-}
-
-function baseName(path: string): string {
-  const cut = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
-  return (cut === -1 ? path : path.slice(cut + 1)).toLowerCase();
+  if (waiting !== null) awaitingCommandLine.set(pid, waiting);
 }
 
 function onProcessExited(threadId: string, pid: number): void {
   reportExit(threadId, pid);
+  const job = threadJobs.get(threadId);
+  if (job?.forgotten === true && job.pids.size === 0) releaseThreadJob(threadId);
   if (worker !== null && jobsEmpty()) armIdle();
 }
 
 function reportExit(threadId: string, pid: number): void {
+  const entry = tracked.get(pid);
+  processEventDiagnostic('jobs.exit-received', {threadId, pid, owner: entry?.threadId ?? null, ignored: ignored.has(pid)});
+  if (entry !== undefined && entry.threadId !== threadId) return;
+  const api = ensureNative();
+  if (entry !== undefined && api !== null) {
+    const code = new Uint32Array(1);
+    // A late pid-only exit/empty-job packet cannot retire a replacement whose
+    // captured handle proves it is still running. Failed reads retain the
+    // notification path, with the already captured creation identity.
+    const read = api.exitCode(entry.handle, code);
+    processEventDiagnostic('jobs.exit-read', {threadId, pid, read, code: read ? code[0]! : null,
+      error: read ? 0 : api.lastError(), startedAt: entry.identity?.startedAt ?? null, incarnation: entry.identity?.incarnation ?? null});
+    if (read && code[0] === STILL_ACTIVE) return;
+  }
   threadJobs.get(threadId)?.pids.delete(pid);
   if (ignored.delete(pid)) return;
-  const entry = tracked.get(pid);
-  const api = ensureNative();
   if (entry === undefined || api === null) {
+    processEventDiagnostic('jobs.exit-pid-only', {threadId, pid});
     sink?.exited(threadId, pid, { exitCode: null, cpuMs: null, peakMemoryBytes: null, ioBytes: null });
     return;
   }
+  // Its start goes out first, with whatever command line it has by now, unless that shows a console host.
+  awaitingCommandLine.get(pid)?.flush();
+  if (ignored.delete(pid)) return;
   tracked.delete(pid);
   const exit: NativeProcessExit = {
+    ...entry.identity,
     exitCode: exitCodeOf(api, entry.handle),
     cpuMs: cpuMsOf(api, entry.handle),
     peakMemoryBytes: peakMemoryOf(api, entry),
     ioBytes: ioBytesOf(api, entry.handle),
   };
   api.close(entry.handle);
+  processEventDiagnostic('jobs.exit-emitted', {threadId, pid, startedAt: exit.startedAt ?? null,
+    incarnation: exit.incarnation ?? null, code: exit.exitCode});
   sink?.exited(threadId, pid, exit);
 }
-
-function peakMemoryOf(api: Native, entry: TrackedProcess): number | null {
-  const memory = workingSetOf(api, entry.handle);
-  const peak = Math.max(memory?.peak ?? 0, entry.peakMemoryBytes);
-  return peak > 0 ? peak : null;
-}
-
 
 // -- teardown ---------------------------------------------------------------
 
@@ -805,6 +799,8 @@ function teardown(): Promise<void> {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  for (const waiting of awaitingCommandLine.values()) waiting.cancel();
+  awaitingCommandLine.clear();
   const api = native;
   if (api !== null) {
     for (const entry of tracked.values()) api.close(entry.handle);

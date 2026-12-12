@@ -1,7 +1,6 @@
 /**
  * Svelte 5 infinite-canvas Camera with inertial pan, smooth cursor-anchored
- * zoom, mouse-wheel vs trackpad burst detection, and flight animations
- * (adapted from toile's `camera.svelte.ts`).
+ * zoom, mouse-wheel vs trackpad burst detection, and flight animations.
  */
 import { clampK, flight, frameBox, type Box, type Insets, type View } from './view';
 

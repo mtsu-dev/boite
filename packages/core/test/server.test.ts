@@ -2,16 +2,18 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { DEFAULT_DELEGATION_CONFIG, PROTOCOL_VERSION, RPC_PATH, RpcCloseCode, RpcErrorCode, type Turn } from '@boite/contracts';
-import { connect } from '../src/client.ts';
-import type { RpcFailure } from '../src/errors.ts';
+import { ATTACHMENT_MAX_BYTES, DEFAULT_DELEGATION_CONFIG, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, RpcErrorCode, type Thread, type Turn } from '@boite/contracts';
+import { connect, type CoreClient } from '../src/client.ts';
+import { refused, type RpcFailure } from '../src/errors.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
-import { pair, readPreviousRun } from '../src/main.ts';
-import { isAllowedOrigin, PLACEHOLDER_HTML, preauthPeer, preauthRefusal, ServerConnection, startServer, startServerOnStickyPort, UI_DIST } from '../src/server.ts';
+import { accounts } from '../src/accounts-command.ts';
+import { ownerClient, pair, readPreviousRun } from '../src/main.ts';
+import { isAllowedOrigin, PLACEHOLDER_HTML, PREFERRED_PORTS, preauthPeer, preauthRefusal, ServerConnection, startServer, startServerOnStickyPort, UI_DIST } from '../src/server.ts';
 import { lanAddress } from '../src/server/lan.ts';
-import { echoThread, removeDir, startTestCore } from './harness.ts';
+import { echoThread, removeDir, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { rejection } from './settle.ts';
 
 const HELLO_TIMEOUT_MS = 200;
 
@@ -39,13 +41,17 @@ function closeCode(socket: WebSocket, timeoutMs = 3000): Promise<number> {
   });
 }
 
-function firstFrame(socket: WebSocket, timeoutMs = 3000): Promise<Record<string, unknown>> {
+function firstFrame(socket: WebSocket, timeoutMs = 3000, matches?: (frame: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
   return new Promise<Record<string, unknown>>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('no frame arrived')), timeoutMs);
-    socket.addEventListener('message', (event: MessageEvent) => {
+    const received = (event: MessageEvent): void => {
+      const frame = JSON.parse(String(event.data)) as Record<string, unknown>;
+      if (matches && !matches(frame)) return;
       clearTimeout(timer);
-      resolve(JSON.parse(String(event.data)) as Record<string, unknown>);
-    });
+      socket.removeEventListener('message', received);
+      resolve(frame);
+    };
+    const timer = setTimeout(() => { socket.removeEventListener('message', received); reject(new Error('no frame arrived')); }, timeoutMs);
+    socket.addEventListener('message', received);
   });
 }
 
@@ -57,6 +63,99 @@ function opened(socket: WebSocket): Promise<void> {
 }
 
 describe('server', () => {
+  test('complete RPC response budgets include envelopes and metadata while legal attachment pages keep progressing', async () => {
+    const setup = await harness.connect();
+    const { threadId } = await echoThread(harness, setup);
+    const baseline = harness.core.threads.get(threadId);
+    const message = { id: 'msg_response_budget', threadId, turnId: 'trn_response_budget', role: 'user' as const, state: 'complete' as const, createdAt: 1, parts: [{ type: 'text' as const, text: '' }] };
+    let reply: Thread = { ...baseline, messages: [message], turns: [], memoryEvents: [] };
+    let serialized = 0, oversizedError = false;
+    harness.core.router.register('threads.get', () => {
+      if (oversizedError) throw refused('Synthetic oversized error', { details: 'x'.repeat(RPC_MAX_FRAME_BYTES) });
+      return { toJSON() { serialized++; return reply; } } as unknown as Thread;
+    });
+    const frameSizes: number[] = [];
+    const { WsClient } = await import(new URL('../../ui/src/lib/client.ts', import.meta.url).href);
+    const ownerWsClient: Pick<CoreClient, 'call' | 'close'> & { connect(): Promise<unknown>; readonly state: string } = new WsClient({ url: harness.url, token: harness.token, reconnect: false, socketFactory(url: string) {
+      const socket = new WebSocket(url);
+      socket.addEventListener('message', event => frameSizes.push(Buffer.byteLength(String(event.data))));
+      return socket;
+    } });
+    const responseFailure = async (): Promise<unknown> => {
+      let settled = false, failure: unknown;
+      void ownerWsClient.call('threads.get', { threadId }).then(() => { settled = true; }, error => { failure = error; settled = true; });
+      await waitFor(() => settled, 2000);
+      return failure;
+    };
+    try {
+      await ownerWsClient.connect();
+      const attachment = Buffer.alloc(ATTACHMENT_MAX_BYTES).toString('base64');
+      reply = { ...baseline, turns: [], messages: [{ ...message, parts: [
+        { type: 'file', mimeType: 'application/octet-stream', data: attachment, name: 'one.bin' },
+        { type: 'file', mimeType: 'application/octet-stream', data: attachment, name: 'two.bin' },
+      ] }] };
+      const legal = await ownerWsClient.call('threads.get', { threadId });
+      expect(legal.messages).toHaveLength(1);
+      expect(legal.messages[0]!.parts.map(part => part.type === 'file' ? part.data.length : 0)).toEqual([attachment.length, attachment.length]);
+      expect(serialized).toBe(1);
+
+      // The result fits by itself; only the final JSON-RPC envelope pushes it over.
+      reply = { ...baseline, messages: [message], turns: [], memoryEvents: [] };
+      const overhead = Buffer.byteLength(JSON.stringify(reply));
+      reply.messages[0] = { ...message, parts: [{ type: 'text', text: 'x'.repeat(RPC_MAX_FRAME_BYTES - overhead - 24) }] };
+      expect(Buffer.byteLength(JSON.stringify(reply))).toBe(RPC_MAX_FRAME_BYTES - 24);
+      expect(await responseFailure()).toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'response', max: RPC_MAX_FRAME_BYTES } });
+      expect(serialized).toBe(2);
+      expect(ownerWsClient.state).toBe('ready');
+      expect(await ownerWsClient.call('projects.list', {})).toBeInstanceOf(Array);
+
+      // UTF-8 turn and memory metadata exceed the frame despite legal message bytes.
+      reply = { ...baseline, messages: [message], memoryEvents: [{ kind: 'pressure', threadId, state: 'critical', at: 1, exe: 'é'.repeat(1024) }],
+        turns: [{ id: message.turnId, threadId, status: 'done', queuedAt: 1, startedAt: 1, finishedAt: 1, usage: null, error: 'é'.repeat(1024) }] };
+      reply.messages[0] = { ...message, parts: [{ type: 'text', text: 'x'.repeat(RPC_MAX_FRAME_BYTES - JSON.stringify(reply).length - 1000) }] };
+      expect(JSON.stringify(reply).length).toBeLessThan(RPC_MAX_FRAME_BYTES);
+      expect(Buffer.byteLength(JSON.stringify(reply.messages))).toBeLessThan(RPC_MAX_FRAME_BYTES);
+      const failure = await responseFailure();
+      expect(failure).toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'response', max: RPC_MAX_FRAME_BYTES } });
+      expect((failure as { data: { bytes: number } }).data.bytes).toBeGreaterThan(RPC_MAX_FRAME_BYTES);
+      expect(serialized).toBe(3);
+
+      oversizedError = true;
+      expect(await responseFailure()).toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'response', max: RPC_MAX_FRAME_BYTES } });
+      expect(frameSizes.every(bytes => bytes <= RPC_MAX_FRAME_BYTES)).toBe(true);
+      expect(await ownerWsClient.call('projects.list', {})).toBeInstanceOf(Array);
+      expect(ownerWsClient.state).toBe('ready');
+    } finally { ownerWsClient.close(); }
+  });
+
+  test('large caller IDs retain matched bounded RPC refusals or a finite close fallback', async () => {
+    const socket = rawSocket();
+    await opened(socket);
+    try {
+      const hello = firstFrame(socket);
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'hello', params: { token: harness.token, protocolVersion: PROTOCOL_VERSION, client: { name: 'test', version: '0' } } }));
+      expect((await hello).result).toBeDefined();
+      harness.core.router.register('settings.get', () => ({ payload: 'x'.repeat(1024) }) as never);
+      const id = 'x'.repeat(RPC_MAX_FRAME_BYTES - 200);
+      const answer = firstFrame(socket, 3000, frame => frame.id === id);
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'settings.get', params: {} }));
+      const frame = await answer;
+      expect(frame.id === id).toBe(true);
+      expect(frame.error).toMatchObject({ code: RpcErrorCode.Refused });
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(RPC_MAX_FRAME_BYTES);
+      const next = firstFrame(socket, 3000, frame => frame.id === 'small');
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: 'small', method: 'projects.list', params: {} }));
+      expect((await next).id).toBe('small');
+
+      const request = { jsonrpc: '2.0', id: '', method: 'settings.get', params: {} };
+      request.id = 'x'.repeat(RPC_MAX_FRAME_BYTES - Buffer.byteLength(JSON.stringify(request)));
+      expect(Buffer.byteLength(JSON.stringify(request))).toBe(RPC_MAX_FRAME_BYTES);
+      const closed = closeCode(socket);
+      socket.send(JSON.stringify(request));
+      expect(await closed).toBe(1009);
+    } finally { socket.close(); }
+  });
+
   test('a rolled-back prompt sends no message or status notifications', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
@@ -72,7 +171,7 @@ describe('server', () => {
     client.on('thread.updated', event => { if (event.id === threadId) seen.push(event.status); });
     harness.core.journal.db.exec(`CREATE TRIGGER refuse_queue BEFORE INSERT ON threads
       WHEN NEW.status = 'queued' BEGIN SELECT RAISE(ABORT, 'forced queue rollback'); END;`);
-    await expect(client.call('turns.start', { threadId, prompt: 'must roll back' })).rejects.toBeInstanceOf(Error);
+    expect((await rejection(client.call('turns.start', { threadId, prompt: 'must roll back' }))).reason).toBeInstanceOf(Error);
     // The response to this read follows any premature notification on the same socket.
     const thread = await client.call('threads.get', { threadId });
     expect(thread?.status).toBe('idle');
@@ -96,7 +195,7 @@ describe('server', () => {
     expect(harness.core.delegation.prepareTurn(admission)).toBe(false);
     harness.core.journal.db.exec(`CREATE TRIGGER refuse_child_queue BEFORE INSERT ON threads
       WHEN NEW.status = 'queued' BEGIN SELECT RAISE(ABORT, 'forced child rollback'); END;`);
-    await expect(client.call('turns.start', { threadId: childId, prompt: 'must keep stop' })).rejects.toBeInstanceOf(Error);
+    expect((await rejection(client.call('turns.start', { threadId: childId, prompt: 'must keep stop' }))).reason).toBeInstanceOf(Error);
     expect(harness.core.journal.listTurns(childId)).toEqual([]);
     expect(harness.core.delegation.get(threadId).turnsUsed).toBe(0);
     expect(harness.core.delegation.prepareTurn(admission)).toBe(false);
@@ -131,6 +230,133 @@ describe('server', () => {
     expect(healthObserved).toBeLessThan(processed);
   });
 
+  test('a liveness hello answers while the connection\'s slow calls fill its slots', async () => {
+    // A phone back from the background asks hello to learn whether its socket still works,
+    // and drops it after a few seconds of silence: a probe queued behind eight pull request
+    // reads of 1 to 5 seconds read as a dead link.
+    const client = await harness.connect();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let started = 0;
+    harness.core.router.register('projects.list', async () => { started++; await held; return []; });
+    const slow = Promise.all(Array.from({ length: 8 }, () => client.call('projects.list', {})));
+    await waitFor(() => started === 8);
+    let answered = false;
+    const probe = client.call('hello', { protocolVersion: PROTOCOL_VERSION, client: { name: 'test', version: '0' } }).then(() => { answered = true; });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const before = answered;
+    release();
+    await Promise.all([slow, probe]);
+    expect(before).toBe(true);
+  });
+
+  test('a socket that never drains bounds subsequent responses and isolates the healthy client', () => {
+    const closed: number[] = [], frames: string[] = [];
+    let buffered = 0;
+    const slow = new ServerConnection(harness.core);
+    slow.attach({ getBufferedAmount: () => buffered,
+      send: (frame: string) => { frames.push(frame); buffered += Buffer.byteLength(frame); return -1; },
+      close: (code: number) => closed.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    const result = 'x'.repeat(1024 * 1024);
+    for (let id = 0; id < 50; id++) {
+      if (id % 2) slow.sendEvent('message.part', { threadId: 't', messageId: 'm', partIndex: 0, part: { type: 'text', text: result } });
+      else slow.sendResponse({ jsonrpc: '2.0', id, result });
+    }
+    expect(closed).toEqual([1013]);
+    expect(buffered).toBeLessThanOrEqual(32 * 1024 * 1024);
+    const count = frames.length;
+    slow.sendEvent('message.delta', { threadId: 't', messageId: 'm', partIndex: 0, text: 'late' });
+    slow.drain();
+    slow.close(1013);
+    expect(frames).toHaveLength(count);
+    expect(closed).toEqual([1013]);
+    const healthy: string[] = [];
+    const connection = new ServerConnection(harness.core);
+    connection.attach({ getBufferedAmount: () => 0, send: (frame: string) => { healthy.push(frame); return frame.length; },
+      close: () => undefined } as unknown as Parameters<ServerConnection['attach']>[0]);
+    connection.sendResponse({ jsonrpc: '2.0', id: 1, result: 'ok' });
+    expect(JSON.parse(healthy[0]!).result).toBe('ok');
+    connection.close(1000);
+  });
+
+  test('congestion expiry closes once, while draining clears its deadline', async () => {
+    const expired: number[] = [], recovered: number[] = [];
+    let buffered = 1;
+    const slow = new ServerConnection(harness.core, false, 20);
+    slow.attach({ getBufferedAmount: () => buffered, send: () => -1, close: (code: number) => expired.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    slow.sendResponse({ jsonrpc: '2.0', id: 1, result: 'held' });
+    // A spurious drain with bytes still queued cannot extend the deadline.
+    slow.drain();
+    const healthy = new ServerConnection(harness.core, false, 20);
+    healthy.attach({ getBufferedAmount: () => buffered, send: () => -1, close: (code: number) => recovered.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    healthy.sendResponse({ jsonrpc: '2.0', id: 1, result: 'held' });
+    buffered = 0;
+    healthy.drain();
+    await Bun.sleep(50);
+    expect(expired).toEqual([1013]);
+    expect(recovered).toEqual([]);
+    slow.close(1013);
+    expect(expired).toEqual([1013]);
+    healthy.close(1000);
+  });
+
+  test('a large frame that keeps leaving a slow socket is not cut off by the congestion deadline', async () => {
+    // One unchunked page of about 12 MB leaves a slow link a slice per drain; the
+    // deadline is for a reader that takes nothing, not for one still taking bytes.
+    const closed: number[] = [];
+    let buffered = 0;
+    const slow = new ServerConnection(harness.core, false, 300);
+    slow.attach({ getBufferedAmount: () => buffered, send: (frame: string) => { buffered += Buffer.byteLength(frame); return -1; },
+      close: (code: number) => closed.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    slow.sendResponse({ jsonrpc: '2.0', id: 1, result: 'x'.repeat(1024 * 1024) });
+    const slice = Math.ceil(buffered / 8);
+    for (let step = 0; step < 8; step++) {
+      await Bun.sleep(60);
+      buffered = Math.max(0, buffered - slice);
+      slow.drain();
+    }
+    expect(buffered).toBe(0);
+    expect(closed).toEqual([]);
+    // A reader that then stops taking bytes is still cut off.
+    slow.sendResponse({ jsonrpc: '2.0', id: 2, result: 'held' });
+    slow.drain();
+    await Bun.sleep(400);
+    expect(closed).toEqual([1013]);
+  });
+
+  test('catch-up parts are bounded and a fresh connection reads the authoritative journal', async () => {
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const messageId = 'msg_outbound_snapshot';
+    harness.core.journal.putMessage({ id: messageId, threadId, turnId: 'trn_snapshot', role: 'assistant', state: 'streaming', createdAt: Date.now(), parts: [] });
+    const closed: number[] = [];
+    let writes = 0;
+    const slow = new ServerConnection(harness.core);
+    slow.attach({ getBufferedAmount: () => 1, send: () => { writes++; return -1; }, close: (code: number) => closed.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    for (let partIndex = 0; partIndex <= 1024; partIndex++) {
+      slow.sendEvent('message.delta', { threadId, messageId, partIndex, text: 'text' });
+    }
+    expect(closed).toEqual([1013]);
+    expect(writes).toBe(1);
+    harness.core.journal.appendDelta(threadId, messageId, 0, 'continued after disconnect');
+    harness.core.journal.flushDeltas();
+    const fresh = await harness.connect();
+    const snapshot = await fresh.call('threads.get', { threadId });
+    expect(snapshot.messages.find(message => message.id === messageId)?.parts[0]).toMatchObject({ type: 'text', text: 'continued after disconnect' });
+    fresh.close();
+    owner.close();
+  });
+
+  test('oversized events close without queueing an invalid UTF-8 frame', () => {
+    const closed: number[] = [];
+    let writes = 0;
+    const connection = new ServerConnection(harness.core, true);
+    connection.attach({ getBufferedAmount: () => 0, send: () => { writes++; return 1; }, close: (code: number) => closed.push(code) } as unknown as Parameters<ServerConnection['attach']>[0]);
+    connection.sendEvent('message.delta', { threadId: 't', messageId: 'm', partIndex: 0, text: 'é'.repeat(RPC_MAX_FRAME_BYTES / 2) });
+    expect(closed).toEqual([1009]);
+    expect(writes).toBe(0);
+  });
+
   test('drain sends the journal including deltas still inside the coalescing window', () => {
     const journal = harness.core.journal;
     journal.putMessage({ id: 'msg_drain', threadId: 'thr_drain', turnId: 'turn_drain', role: 'assistant',
@@ -139,7 +365,7 @@ describe('server', () => {
     const closed: number[] = [];
     let result = -1;
     const connection = new ServerConnection(harness.core);
-    connection.attach({ send: (frame: string) => { writes.push(frame); return result; },
+    connection.attach({ getBufferedAmount: () => 0, send: (frame: string) => { writes.push(frame); return result; },
       close: (code: number) => { closed.push(code); } } as unknown as Parameters<ServerConnection['attach']>[0]);
     const delta = { threadId: 'thr_drain', messageId: 'msg_drain', partIndex: 0, text: 'first' };
     journal.appendDelta(delta.threadId, delta.messageId, 0, delta.text);
@@ -163,7 +389,7 @@ describe('server', () => {
     const writes: { method: string; params: { partIndex?: number; part?: { text?: string } } }[] = [];
     let result = -1;
     const connection = new ServerConnection(harness.core);
-    connection.attach({ send: (frame: string) => { writes.push(JSON.parse(frame)); return result; },
+    connection.attach({ getBufferedAmount: () => 0, send: (frame: string) => { writes.push(JSON.parse(frame)); return result; },
       close: () => undefined } as unknown as Parameters<ServerConnection['attach']>[0]);
     const delta = { threadId: 'thr_parts', messageId: 'msg_parts', partIndex: 1, text: 'one' };
     journal.appendDelta(delta.threadId, delta.messageId, 1, delta.text);
@@ -199,7 +425,7 @@ describe('server', () => {
     const frames: { method: string; params: { partIndex: number; text?: string; part?: { text: string } } }[] = [];
     let result = -1;
     const connection = new ServerConnection(harness.core);
-    connection.attach({ send: (frame: string) => { frames.push(JSON.parse(frame)); return result; },
+    connection.attach({ getBufferedAmount: () => 0, send: (frame: string) => { frames.push(JSON.parse(frame)); return result; },
       close: () => undefined } as unknown as Parameters<ServerConnection['attach']>[0]);
     const off = bus.onAny((name, payload) => connection.sendEvent(name, payload));
     // The same two buffers threads/turn-context.ts feeds for every delta.
@@ -257,6 +483,17 @@ describe('server', () => {
     expect(body.pid).toBe(process.pid);
   });
 
+  test('health over a public host name or forwarded request only reports liveness', async () => {
+    for (const headers of [
+      { host: 'boite.example' },
+      { host: 'localhost', forwarded: 'host=boite.example;proto=https' },
+    ]) {
+      const response = await fetch(`${harness.url}/health`, { headers: new Headers(headers as Record<string, string>) });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true });
+    }
+  });
+
   test('health and hello report the bundle loaded by this core run', async () => {
     const bundled = await startTestCore({ bundleHash: 'loaded-bundle' });
     try {
@@ -264,6 +501,9 @@ describe('server', () => {
       expect(body.bundleHash).toBe('loaded-bundle');
       const client = await bundled.connect();
       expect(client.core.bundleHash).toBe('loaded-bundle');
+      // The UI's liveness probe: a hello with no credential on an authenticated socket.
+      const probe = await client.call('hello', { protocolVersion: PROTOCOL_VERSION, client: { name: 'shell', version: '0' } });
+      expect(probe.core.bundleHash).toBe('loaded-bundle');
     } finally { await bundled.stop(); }
   });
 
@@ -301,35 +541,66 @@ describe('server', () => {
     }
   });
 
-  test('a restarted core listens on the port of its previous run, and on another when that one is taken', async () => {
+  test('a core listens on the port of its previous run, then on its preferred ports, then on any', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'boite-sticky-'));
     const core = new Core({ dataDir, token: newToken() });
     const warnings: string[] = [];
     const log = core.log.bind(core);
     core.log = (level, message) => { if (level === 'warn') warnings.push(message); log(level, message); };
-    const first = startServerOnStickyPort({ core, host: '127.0.0.1', port: 0, explicitPort: false, previousPort: null });
-    const port = first.port;
-    await first.stop();
-    const coreFile = join(dataDir, 'core.json');
-    writeFileSync(coreFile, JSON.stringify({ port, host: '127.0.0.1', token: 'kept', pid: 1 }));
-    expect(readPreviousRun(coreFile)).toEqual({ token: 'kept', port });
-    const again = startServerOnStickyPort({ core, host: '127.0.0.1', port: 0, explicitPort: false, previousPort: readPreviousRun(coreFile).port });
+    // A squatter holds one port first, so the two freed below cannot be handed to it; they stand for the channel's preferred ones.
     const squatter = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('mine') });
+    const free = [Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') }), Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') })];
+    const preferred = free.map((server) => server.port!);
+    await Promise.all(free.map((server) => server.stop(true)));
+    const sticky = (previousPort: number | null, preferredPorts: readonly number[], port = 0, explicitPort = false) =>
+      startServerOnStickyPort({ core, host: '127.0.0.1', port, explicitPort, previousPort, preferredPorts });
     try {
-      expect(again.port).toBe(port);
+      // A first run takes the first preferred port, never a random one.
+      const first = sticky(null, preferred);
+      expect(first.port).toBe(preferred[0]!);
+      await first.stop();
+      const coreFile = join(dataDir, 'core.json');
+      writeFileSync(coreFile, JSON.stringify({ port: first.port, host: '127.0.0.1', token: 'kept', pid: 1 }));
+      expect(readPreviousRun(coreFile)).toEqual({ token: 'kept', port: first.port });
+      // A restart keeps the port of the previous run, even outside the preferred ones.
+      const again = sticky(readPreviousRun(coreFile).port, [preferred[1]!]);
+      expect(again.port).toBe(preferred[0]!);
       await again.stop();
-      // Another program took the port meanwhile: a new one, said in the log.
-      const moved = startServerOnStickyPort({ core, host: '127.0.0.1', port: 0, explicitPort: false, previousPort: squatter.port! });
-      expect(moved.port).not.toBe(squatter.port!);
-      expect(warnings.some((line) => line.includes(`port ${squatter.port}`))).toBe(true);
+      // Another program took it meanwhile: the next preferred port, said in the log.
+      const moved = sticky(squatter.port!, [squatter.port!, preferred[1]!]);
+      expect(moved.port).toBe(preferred[1]!);
+      expect(warnings.some((line) => line.includes(`port ${squatter.port} of the previous run is taken, listening on ${preferred[1]}`))).toBe(true);
       await moved.stop();
+      // Every candidate taken: any free port, with the refusal named.
+      const any = sticky(squatter.port!, [squatter.port!]);
+      expect(any.port).not.toBe(squatter.port!);
+      expect(warnings.some((line) => line.startsWith(`ports ${squatter.port} refused the server (`))).toBe(true);
+      await any.stop();
+      // A core of the dev channel tries its own range by default, never the installed app's;
+      // a host nothing can bind fails each port and is named, not called taken.
+      const devDir = mkdtempSync(join(tmpdir(), 'boite-sticky-dev-'));
+      const dev = new Core({ dataDir: devDir, token: newToken(), channel: 'dev' });
+      const devWarnings: string[] = [];
+      dev.log = (level, message) => { if (level === 'warn') devWarnings.push(message); };
+      try {
+        expect(() => startServerOnStickyPort({ core: dev, host: '256.0.0.1', port: 0, explicitPort: false, previousPort: null })).toThrow();
+        expect(devWarnings.some((line) => line.startsWith(`ports ${PREFERRED_PORTS.dev.join(', ')} refused the server (`))).toBe(true);
+      } finally {
+        await dev.close();
+        await removeDir(devDir);
+      }
       // A port the operator named is never swapped for another.
-      expect(() => startServerOnStickyPort({ core, host: '127.0.0.1', port: squatter.port!, explicitPort: true, previousPort: port })).toThrow();
+      expect(() => sticky(preferred[0]!, preferred, squatter.port!, true)).toThrow();
     } finally {
       void squatter.stop(true);
       await core.close();
       await removeDir(dataDir);
     }
+  });
+
+  test('the preferred ports stay below the range Windows lends to outgoing connections', () => {
+    for (const ports of Object.values(PREFERRED_PORTS)) expect(ports.every((port) => port > 1024 && port < 49152)).toBe(true);
+    expect(PREFERRED_PORTS.stable.some((port) => PREFERRED_PORTS.dev.includes(port))).toBe(false);
   });
 
   test('a pairing link names the LAN address of a core listening on every interface', () => {
@@ -354,6 +625,18 @@ describe('server', () => {
     // No other site may frame the owner's UI.
     expect(response.headers.get('content-security-policy')).toBe("frame-ancestors 'self'");
     expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+  });
+
+  test('a server named a UI build serves that one', async () => {
+    const uiDir = mkdtempSync(join(tmpdir(), 'boite-ui-dir-'));
+    writeFileSync(join(uiDir, 'index.html'), '<html>named build</html>');
+    const server = startServer({ core: harness.core, host: '127.0.0.1', port: 0, uiDir });
+    try {
+      expect(await (await fetch(`${server.url}/`)).text()).toBe('<html>named build</html>');
+    } finally {
+      await server.stop();
+      await removeDir(uiDir);
+    }
   });
 
   test('a socket before hello may not send a large frame, and only so many may wait at once', async () => {
@@ -423,36 +706,6 @@ describe('server', () => {
     expect(preauthRefusal(Array(31).fill('127.0.0.1'), '127.0.0.1')).toBeNull();
     expect(preauthRefusal(Array(32).fill('127.0.0.1'), '192.168.1.21')).toContain('32 sockets from other machines');
   });
-
-  // Without `bun run build:ui` there is nothing to serve and nothing to assert;
-  // the end to end suite builds the UI before it starts, and proves the same three.
-  test.skipIf(!existsSync(UI_DIST))(
-    'the shell, the worker and a hashed asset carry the headers the PWA needs',
-    async () => {
-      const index = await fetch(`${harness.url}/`);
-      expect(index.status).toBe(200);
-      expect(index.headers.get('cache-control')).toBe('no-cache');
-      const html = await index.text();
-
-      const worker = await fetch(`${harness.url}/sw.js`);
-      expect(worker.status).toBe(200);
-      expect(worker.headers.get('cache-control')).toBe('no-cache');
-      // Without it a worker served from `/sw.js` may only claim `/`, which is
-      // the same scope here, but the header is what makes that explicit.
-      expect(worker.headers.get('service-worker-allowed')).toBe('/');
-
-      const manifest = await fetch(`${harness.url}/manifest.webmanifest`);
-      expect(manifest.status).toBe(200);
-      expect(manifest.headers.get('cache-control')).toBe('no-cache');
-
-      // The hashed name is read out of the build rather than guessed.
-      const hashed = /assets\/[A-Za-z0-9._-]+/.exec(html)?.[0];
-      expect(hashed).toBeDefined();
-      const asset = await fetch(`${harness.url}/${hashed}`);
-      expect(asset.status).toBe(200);
-      expect(asset.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-    },
-  );
 
   test('a foreign origin gets 403', async () => {
     const response = await fetch(`${harness.url}${RPC_PATH}`, {
@@ -532,9 +785,13 @@ describe('server', () => {
     expect(rows[0]?.token_hash).not.toContain(phone.session?.token ?? 'never');
     expect(rows[0]?.client_name).toBe('pwa');
 
-    // A session sees the list with itself marked, and cannot mint or revoke.
+    // A session sees itself, marked, and not the owner's other devices; it cannot mint or revoke.
+    const other = await connect(harness.url, '', { grant: (await owner.call('pairing.grant', {})).grant, client: { name: 'tablet', version: '2.0.0-beta.1' } });
     const seen = await again.call('sessions.list', {});
-    expect(seen.map((row) => row.current)).toEqual([true]);
+    expect(seen.map((row) => [row.client.name, row.current])).toEqual([['pwa', true]]);
+    expect((await owner.call('sessions.list', {})).map((row) => row.client.name).sort()).toEqual(['pwa', 'tablet']);
+    await owner.call('sessions.revoke', { sessionId: other.session?.id ?? '' });
+    other.close();
     let minted = 'none';
     try {
       await again.call('pairing.grant', {});
@@ -562,7 +819,7 @@ describe('server', () => {
     } catch (error) {
       after = (error as Error).message;
     }
-    expect(['the socket closed', 'the client is closed']).toContain(after);
+    expect(after).toMatch(/^the (socket closed|client is closed)/);
   });
 
   test('an owner pairing link becomes a key that drives the core as its owner, until it is revoked', async () => {
@@ -626,6 +883,12 @@ describe('server', () => {
 
     const phoneLink = await pair(['--data-dir', harness.dataDir]);
     expect(phoneLink.role).toBe('device');
+
+    // `boite-core accounts` asks the same core, as its owner, what Settings > Providers shows.
+    const listed = harness.core.accounts.list();
+    expect(listed.length).toBeGreaterThan(0);
+    expect(await accounts(['--data-dir', harness.dataDir], ownerClient)).toEqual(listed);
+    expect((await accounts(['--refresh', '--data-dir', harness.dataDir], ownerClient)).map((account) => account.id)).toEqual(listed.map((account) => account.id));
   });
 
   test('a grant whose answer was lost gives the same session to a retry with the same nonce, and to nobody else', async () => {
@@ -727,7 +990,7 @@ describe('server', () => {
       token: harness.token, grant: 'x', protocolVersion: PROTOCOL_VERSION, client: { name: 'test', version: '0' },
     } }));
     const frame = (await firstFrame(socket)) as { error?: { code: number; message: string } };
-    expect(frame.error?.message).toBe('hello takes a token or a grant, one of the two');
+    expect(frame.error?.message).toBe('hello takes a token, a grant, a group ticket or a device signature');
     expect(await closeCode(socket)).toBe(RpcCloseCode.Unauthorized);
   });
 

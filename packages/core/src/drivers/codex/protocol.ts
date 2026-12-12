@@ -1,7 +1,111 @@
-import type { NativeAgentUpdate, PermissionMode, ToolStatus } from '@boite/contracts';
+import type { HookOutcome, NativeAgentUpdate, PermissionMode, ThreadContextMode, ToolStatus } from '@boite/contracts';
+
+/** `hook/completed` statuses as the ledger counts them; `running` is not an end. */
+export const HOOK_OUTCOMES: Record<string, HookOutcome> = {
+  completed: 'ok',
+  failed: 'failed',
+  blocked: 'blocked',
+  stopped: 'stopped',
+};
 
 /** What the agent sees as `clientInfo.name`. */
 export const CLIENT_NAME = 'boite';
+/** Subagents in Boite are Boite conversations; Codex's own `spawn_agent` family stays off. */
+/**
+ * `turn/settings/update` changes the effort and the service tier of a running
+ * turn, and the app-server refuses it without this feature at launch and the
+ * `experimentalApi` capability at `initialize` (codex 0.160.1, where the
+ * feature is listed "under development" and cannot be enabled at runtime). An
+ * older codex ignores the unknown feature with one `configWarning`.
+ */
+export const LIVE_TURN_SETTINGS = ['--config', 'features.step_model_switching=true'] as const;
+export const NO_NATIVE_SUBAGENTS = ['--config', 'features.multi_agent=false', '--config', 'features.multi_agent_v2=false'] as const;
+
+/**
+ * Config overrides every `thread/start`, `thread/resume` and `thread/fork` of a
+ * conversation sends, layered by Codex above the user's and the project's
+ * `config.toml`.
+ *
+ * - Codex 0.152 made the `update_plan` checklist tool opt-in; Boite draws it as
+ *   the thread's tasks.
+ * - Codex waits `mcp_optional_startup_grace_ms` for the MCP servers before the
+ *   first model request and leaves out any still starting, so a cold `npx` or
+ *   `uvx` server, or a slow bridge, has no tools on the first turn of a new
+ *   process. 10 s covers most slow starts; a server that hangs delays only that
+ *   first turn by 10 s. The key is read by codex 0.162.1.
+ */
+export const THREAD_CONFIG = {
+  'tools.update_plan.enabled': true,
+  mcp_optional_startup_grace_ms: 10_000,
+} as const;
+
+/**
+ * A title call needs the prompt and nothing else: plugins and apps bring MCP
+ * servers of their own, so both stay off for its app-server. These follow the
+ * launch args, so they also win over a `features.plugins=true` there. The user's
+ * own MCP servers are turned off by name at `thread/start` (`titleTurn`).
+ */
+export const NO_PLUGINS = ['--config', 'features.plugins=false', '--config', 'features.apps=false'] as const;
+
+/**
+ * Codex's optional tools, which `light` turns off as a block: Codex keeps no
+ * list of tools by name, only these features. Its shell, `apply_patch` and the
+ * checklist stay. (`features.shell_tool=false` would drop the shell too, which
+ * protected execution does; a context mode keeps it.)
+ */
+export const NO_OPTIONAL_TOOLS = ['--config', 'web_search="disabled"', ...[
+  'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser', 'image_generation', 'view_image', 'memories',
+].flatMap(feature => ['--config', `features.${feature}=false`])] as const;
+
+/**
+ * Codex's skills catalog, which goes with the instructions: the user's, the
+ * host's and the bundled ones. Codex 0.174.0 reads all three keys.
+ */
+export const NO_SKILLS = ['--config', 'skills.include_instructions=false', '--config', 'skills.bundled.enabled=false',
+  '--config', 'features.skip_host_skill_discovery=true'] as const;
+
+/**
+ * What a thread in a context mode leaves out on the command line. MCP servers
+ * go off by name at `thread/start` (`threadConfig`), plugins and apps here.
+ * Instructions: every folder's AGENTS.md and the skills catalog. The user's
+ * global `$CODEX_HOME/AGENTS.md` has no switch, so `instructions` is in the
+ * mode's `partly`. A thread with no tool (`TOOL_FREE_CONTEXT`) or `light`'s
+ * tools (`partly` names `tools`) loses the optional tools; for no tool at all,
+ * its `plan` mode keeps the sandbox read-only with no network.
+ *
+ * `mochi`: a mochi's own turn, which runs none of the user's hooks and reads no
+ * AGENTS.md of a folder. The user's global `$CODEX_HOME/AGENTS.md` and skills
+ * still reach it (docs/internals/mochis.md#its-brain-and-nothing-else).
+ */
+export function contextArgs(mode: ThreadContextMode | null | undefined, mochi = false): string[] {
+  if (!mode && !mochi) return [];
+  return [
+    ...(mode?.hooks !== false && !mochi ? [] : ['--config', 'features.hooks=false']),
+    ...(!mode || mode.mcp ? [] : NO_PLUGINS),
+    ...(mode?.instructions !== false && !mochi ? [] : ['--config', 'project_doc_max_bytes=0']),
+    ...(mode?.instructions === false ? NO_SKILLS : []),
+    ...(mode?.tools?.length === 0 || mode?.partly?.includes('tools') ? NO_OPTIONAL_TOOLS : []),
+  ];
+}
+
+/**
+ * `user`, the launch arguments of the user's profile, then `ours`, Boite's
+ * own, with a `--disable` for each feature `ours` turns off with `--config
+ * features.<name>=false` that `user` turns on with `--enable`: codex 0.174.0
+ * applies `--enable` after every `--config`, whatever their order, and only
+ * `--disable` beats it. A feature the user's own arguments both turn off and
+ * on stays as codex settles it. Added only then, since `--disable` of a
+ * feature an older codex does not know stops it at launch.
+ */
+export function overUserEnables(user: readonly string[], ours: readonly string[]): string[] {
+  const enabled = new Set<string>();
+  user.forEach((arg, at) => {
+    if (arg === '--enable' && user[at + 1] !== undefined) enabled.add(user[at + 1]!);
+    else if (arg.startsWith('--enable=')) enabled.add(arg.slice('--enable='.length));
+  });
+  const off = [...enabled].filter(feature => ours.includes(`features.${feature}=false`));
+  return [...user, ...ours, ...off.flatMap(feature => ['--disable', feature])];
+}
 
 export const STDERR_MAX = 400;
 
@@ -12,6 +116,12 @@ export const STDERR_MAX = 400;
  */
 export const AGENT_OWN_MODEL = 'default';
 
+/**
+ * `localAudio` since 0.177, which refuses any other extension ("unsupported
+ * audio format"); Codex has no video input yet.
+ */
+export const CODEX_MEDIA = { audio: ['wav', 'mp3', 'm4a', 'webm', 'ogg'] } as const;
+
 /** How long a probe waits for `initialize` and `model/list` before giving up. */
 export const PROBE_TIMEOUT_MS = 20_000;
 
@@ -19,7 +129,7 @@ export const PROBE_TIMEOUT_MS = 20_000;
 export const PROBE_MAX_PAGES = 10;
 
 /** How long a failed request waits for the child's exit before blaming itself. */
-export const EXIT_GRACE_MS = 500;
+export { EXIT_GRACE_MS } from '../exit.ts';
 
 /** Codex names no tool for a shell command, so the card carries the usual one. */
 export const COMMAND_TOOL_NAME = 'Bash';
@@ -48,6 +158,8 @@ type CodexTurnStatus = 'completed' | 'interrupted' | 'failed' | 'inProgress';
 /** `TurnError`. */
 export interface CodexTurnError {
   message?: string;
+  /** `CodexErrorInfo`: a code such as `serverOverloaded` or `usageLimitExceeded`, or a one-key object. */
+  codexErrorInfo?: unknown;
 }
 
 /** `Turn`, the fields an answer or a `turn/completed` is read for. */
@@ -103,6 +215,8 @@ export interface CodexModel {
   /** Older catalogs advertised only the extra tier ids. */
   additionalSpeedTiers?: string[];
   defaultReasoningEffort?: string;
+  /** `InputModality` values: `text`, `image`, `audio` as of 0.177. Absent on older servers. */
+  inputModalities?: string[];
 }
 
 /** `ModelListResponse`. */
@@ -119,11 +233,15 @@ export interface CodexModelListResponse {
 export interface CodexItem {
   type: string;
   id: string;
+  /** Completed agent messages carry their final public text. */
+  text?: string;
   status?: string;
   command?: string;
   cwd?: string | null;
   aggregatedOutput?: string | null;
   exitCode?: number | null;
+  source?: string;
+  processId?: string | null;
   changes?: unknown;
   server?: string;
   tool?: string;
@@ -180,8 +298,29 @@ export const MODE_POLICY: Record<PermissionMode, { approvalPolicy: AskForApprova
   acceptEdits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' },
   plan: { approvalPolicy: 'never', sandbox: 'read-only' },
   bypassPermissions: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
+  yolo: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
   dontAsk: { approvalPolicy: 'never', sandbox: 'danger-full-access' },
 };
+
+/**
+ * The environment of a read-only session. Codex runs its commands in the first
+ * `pwsh` on the PATH, and a PowerShell from the Microsoft Store cannot start
+ * under the Windows sandbox's restricted token (`CreateProcessAsUserW failed: 5`,
+ * codex-cli 0.166, 2026-11-04), so the session could not even read a file.
+ * Without the Store's folders on its PATH, Codex falls back to Windows
+ * PowerShell, which starts. The mode is part of the session key, so no session
+ * with another mode shares this process.
+ */
+export function readOnlyEnv<Env extends Record<string, string | undefined>>(env: Env, platform: string = process.platform, shellOn: (path: string) => string | null = path => Bun.which('pwsh', { PATH: path })): Env {
+  if (platform !== 'win32') return env;
+  const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH');
+  const path = key === undefined ? undefined : env[key];
+  if (key === undefined || !path) return env;
+  const inStore = (place: string) => /[\\/]WindowsApps([\\/]|$)/i.test(place);
+  const shell = shellOn(path);
+  if (shell === null || !inStore(shell)) return env;
+  return { ...env, [key]: path.split(';').filter(folder => !inStore(folder)).join(';') };
+}
 
 /** What `thread/start` and `thread/resume` answer beside the thread. */
 export interface CodexThreadOpened {
@@ -194,6 +333,7 @@ export type Timer = ReturnType<typeof setTimeout>;
 
 /** What one Codex `ThreadItem` is drawn as, or null when the contract has no part for it. */
 export interface ToolView {
+  exitCode?: number | null;
   nativeAgents?: NativeAgentUpdate[];
   name: string;
   input: unknown;

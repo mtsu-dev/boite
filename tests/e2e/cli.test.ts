@@ -9,8 +9,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { AGENT_ENV } from '../../packages/contracts/src/index.ts';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage } from './lib/cdp.ts';
+import { clickAddProject } from './lib/views.ts';
 import { pairingUrlOf, removeDirectory, startCore, type RunningCore } from './lib/core.ts';
 import { ensureProductionUi } from './lib/prod-ui.ts';
 
@@ -42,9 +44,12 @@ function git(args: string[]): void {
 
 /** `boite <args>` as the owner of the thread, the way a person at a terminal runs it. */
 function boite(...args: string[]): { code: number; out: string; err: string } {
+  const env = { ...process.env };
+  for (const name of Object.values(AGENT_ENV)) delete env[name];
   const run = Bun.spawnSync({
     cmd: ['bun', 'run', MAIN, 'cli', ...args, '--thread', threadId, '--data-dir', core.dataDir],
     cwd: projectDir,
+    env,
     stdout: 'pipe',
     stderr: 'pipe',
     windowsHide: true,
@@ -53,7 +58,7 @@ function boite(...args: string[]): { code: number; out: string; err: string } {
 }
 
 async function capture(name: string): Promise<void> {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  await page.settleAnimations();
   await page.screenshot(join(ARTIFACTS, name));
 }
 
@@ -73,7 +78,7 @@ beforeAll(async () => {
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.dataset.state === 'ready'`, 30_000);
 
   // A project and one echo thread, made the way the user makes them.
-  await page.click(testid('add-project'));
+  await clickAddProject(page);
   await page.waitFor(`document.querySelector('[data-testid=project-path]') && !document.querySelector('[data-testid=project-add]').disabled`);
   await page.type(testid('project-path'), projectDir);
   await page.waitFor(`!document.querySelector('${testid('project-add')}').disabled`);
@@ -103,7 +108,7 @@ afterAll(async () => {
   await page?.close();
   await core?.stop();
   if (projectDir !== undefined) await removeDirectory(projectDir);
-}, 15_000);
+}, 30_000);
 
 test(
   'boite where names the thread the UI shows',

@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { AGENT_ENV, DEVICE_METHODS, RpcErrorCode, type ThreadSummary } from '@boite/contracts';
-import { AGENT_METHODS } from '../src/access.ts';
+import { AGENT_METHODS } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { connect, type CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { newId } from '../src/ids.ts';
 import { keepsSessionAcrossFolders, MOVE_NOTE_PREFIX } from '../src/threads/move.ts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let h: TestCore;
 let client: CoreClient;
@@ -175,6 +175,42 @@ describe('threads.move', () => {
     await run(moving.id, 'again');
     expect(seen.at(-1)?.prompt).not.toContain('This thread moved');
     expect(seen.at(-1)?.sessionId).toBe(`native-${seen.length - 1}`);
+  });
+
+  test('the row shows the pending note until the next message carries it; a move back drops it', async () => {
+    recordingEcho();
+    const alpha = await folderProject('alpha');
+    const beta = await folderProject('beta');
+    const gamma = await folderProject('gamma');
+    const moving = await thread(alpha.id);
+    expect(moving.moveNote ?? null).toBeNull();
+
+    const other = await h.connect();
+    const heard: ThreadSummary[] = [];
+    other.on('thread.updated', (summary) => {
+      if (summary.id === moving.id) heard.push(summary);
+    });
+    const moved = await client.call('threads.move', { threadId: moving.id, projectId: beta.id });
+    const pending = { from: { projectId: alpha.id, name: 'alpha', cwd: alpha.path }, to: { projectId: beta.id, name: 'beta', cwd: beta.path } };
+    expect(moved.moveNote).toMatchObject(pending);
+    expect(moved.moveNote?.note).toContain(`Your working directory is now ${beta.path}.`);
+    expect(moved.moveNote?.by).toBeUndefined();
+    await waitFor(() => heard.some((summary) => summary.moveNote?.to.projectId === beta.id));
+    expect((await other.call('threads.list', { projectId: beta.id })).find((one) => one.id === moving.id)?.moveNote).toMatchObject(pending);
+    expect((await other.call('threads.get', { threadId: moving.id })).moveNote).toMatchObject(pending);
+
+    // The message carries it: the row loses it, and the message has the marker.
+    await run(moving.id, 'go on');
+    await waitFor(() => heard.at(-1)?.moveNote === null);
+    const got = await other.call('threads.get', { threadId: moving.id });
+    expect(got.moveNote).toBeNull();
+    const prompt = got.messages.filter((message) => message.role === 'user').at(-1)?.parts[0];
+    expect(prompt?.type === 'text' ? prompt.moved : undefined).toMatchObject(pending);
+
+    // A move away and back again has nothing to say.
+    expect((await client.call('threads.move', { threadId: moving.id, projectId: gamma.id })).moveNote).toMatchObject({ from: { cwd: beta.path }, to: { cwd: gamma.path } });
+    expect((await client.call('threads.move', { threadId: moving.id, projectId: beta.id })).moveNote).toBeNull();
+    await waitFor(() => heard.at(-1)?.projectId === beta.id && heard.at(-1)?.moveNote === null);
   });
 
   test('two moves before a message keep the first origin; moving back clears the note', async () => {
@@ -391,9 +427,25 @@ describe('threads.move', () => {
     await waitFor(() => h.core.threads.require(moving.id).projectId === alpha.id);
 
     turnId = await holdTurn(moving.id);
-    await client.call('threads.move', { threadId: moving.id, projectId: beta.id });
+    const pending = await client.call('threads.move', { threadId: moving.id, projectId: beta.id });
+    expect(rolledBackArchive(h, moving.id)).toBeInstanceOf(Error);
+    expect(await client.call('threads.get', { threadId: moving.id })).toMatchObject({ archived: false, pendingMove: pending.pendingMove });
+    expect(h.core.journal.getTurn(turnId)?.finishedAt).toBeNull();
+    // What the archive puts away once it commits is already gone from the summary it announces.
+    const held = h.core.threads.require(moving.id);
+    h.core.threads.agentState.noteBackground(moving.id, [{ id: 'archive-task', kind: 'shell', description: 'Native work', toolId: null, startedAt: Date.now() }], { providerId: held.providerId, sessionGeneration: held.sessionGeneration ?? 0, parentTurnId: turnId });
+    h.core.threads.deferred.deferredAnswers.set(moving.id, ['held answer']);
+    await client.call('questions.ask', { threadId: moving.id, text: 'Which file?' });
+    expect(await client.call('threads.get', { threadId: moving.id })).toMatchObject({ backgroundWork: { kinds: ['shell'] }, pendingAnswers: ['held answer'], openQuestions: 1 });
+    const updates: ThreadSummary[] = [];
+    const off = h.core.bus.onCommitted((name, payload) => {
+      if (name === 'thread.updated' && (payload as ThreadSummary).id === moving.id) updates.push(payload as ThreadSummary);
+    });
     const archived = await client.call('threads.archive', { threadId: moving.id });
+    off();
+    expect(updates.find(summary => summary.archived)).toMatchObject({ pendingMove: null, backgroundWork: null, backgroundWait: null, pendingAnswers: [], openQuestions: 0 });
     expect(archived.pendingMove ?? null).toBeNull();
+    expect(h.core.threads.moves.pendingOf(moving.id)).toBeNull();
     await waitFor(() => h.core.journal.getTurn(turnId)?.finishedAt != null);
     await waitFor(() => !h.core.threads.runner.handles.has(moving.id));
     expect(h.core.threads.require(moving.id).projectId).toBe(alpha.id);
@@ -461,14 +513,22 @@ describe('threads.move', () => {
     recordingEcho();
     const alpha = await repoProject('alpha');
     const beta = await repoProject('beta');
+    git(beta.path, 'branch', '-m', 'main');
+    git(beta.path, 'config', 'init.defaultBranch', 'main');
+    const defaultTip = git(beta.path, 'rev-parse', 'HEAD').trim();
+    git(beta.path, 'checkout', '-b', 'unrelated');
+    git(beta.path, 'commit', '-q', '--allow-empty', '-m', 'unrelated work');
     const moving = await thread(alpha.id, 'Worktree work', true);
-    expect(moving.branch).toBe('boite/worktree-work');
+    expect(moving.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
     const oldCwd = moving.cwd;
 
     const moved = await client.call('threads.move', { threadId: moving.id, projectId: beta.id });
-    expect(moved.branch).toBe('boite/worktree-work');
+    expect(moved.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
+    expect(moved.branch).not.toBe(moving.branch);
+    expect(moved.branchNamingPending).toBe(true);
     expect(moved.cwd).not.toBe(oldCwd);
     expect(moved.cwd).toContain(join('beta', '.boite', 'worktrees'));
+    expect(git(moved.cwd, 'rev-parse', 'HEAD').trim()).toBe(defaultTip);
     expect(git(beta.path, 'worktree', 'list')).toContain(basename(moved.cwd));
     expect(existsSync(oldCwd)).toBe(true);
     expect(git(alpha.path, 'worktree', 'list')).toContain(basename(oldCwd));
@@ -476,7 +536,7 @@ describe('threads.move', () => {
     // A folder target that is no repository gives the project folder.
     const plain = await folderProject('plain');
     const again = await client.call('threads.move', { threadId: moving.id, projectId: plain.id });
-    expect(again).toMatchObject({ cwd: plain.path, branch: null });
+    expect(again).toMatchObject({ cwd: plain.path, branch: null, branchNamingPending: false });
   });
 
   test('a thread moved into the drafts gets a dated folder of its own; out of it, the project folder', async () => {
@@ -504,7 +564,7 @@ describe('threads.move', () => {
 
   test('only Codex keeps its native session across folders', () => {
     expect(keepsSessionAcrossFolders('codex-appserver')).toBe(true);
-    for (const protocol of ['claude-sdk', 'pi', 'acp', 'agy', 'muse', 'echo'] as const) {
+    for (const protocol of ['claude-sdk', 'pi', 'acp', 'muse', 'echo'] as const) {
       expect(keepsSessionAcrossFolders(protocol)).toBe(false);
     }
   });
@@ -571,6 +631,21 @@ describe('boite thread move', () => {
     expect(h.core.threads.require(moving.id).projectId).toBe(beta.id);
     const byId = await boite(moving.id, ['thread', 'move', alpha.id, '--json']);
     expect(JSON.parse(byId.out)).toMatchObject({ when: 'done', projectId: alpha.id, cwd: alpha.path });
+  });
+
+  test('a move the agent made leaves no pending note, even over the user\'s', async () => {
+    recordingEcho();
+    const alpha = await folderProject('alpha');
+    const beta = await folderProject('beta');
+    const gamma = await folderProject('gamma');
+    const moving = await thread(alpha.id);
+    expect((await boite(moving.id, ['thread', 'move', 'beta'])).code).toBe(0);
+    expect(await client.call('threads.get', { threadId: moving.id })).toMatchObject({ projectId: beta.id, moveNote: null });
+
+    expect((await client.call('threads.move', { threadId: moving.id, projectId: gamma.id })).moveNote).toMatchObject({ to: { projectId: gamma.id } });
+    expect((await boite(moving.id, ['thread', 'move', 'alpha'])).code).toBe(0);
+    const row = (await client.call('threads.list', { projectId: alpha.id })).find((one) => one.id === moving.id);
+    expect(row?.moveNote).toBeNull();
   });
 
   test('refuses an unknown project and the thread\'s own, by field', async () => {

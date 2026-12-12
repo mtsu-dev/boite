@@ -1,3 +1,4 @@
+import { mobileAction, newMobileThread } from './lib/mobile.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
@@ -6,8 +7,26 @@ let server: { close(): Promise<void> };
 let page: BrowserPage;
 let url: string;
 async function capture(name: string) {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  // A panel still sliding in when its conversation is left is no longer drawn, and its
+  // `finished` never settles: settleAnimations skips what is not drawn.
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
+}
+async function resetPicker() {
+  // Closing a phone sheet or widening it pops history asynchronously. Let that
+  // traversal finish before navigating, or it can replace the requested load.
+  if (await page.evaluate(`!!document.querySelector('[data-testid=composer-picker-menu]')`)) {
+    await page.click('[data-testid=composer-picker]');
+    await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
+  }
+  if (await page.evaluate(`matchMedia('(max-width: 720px)').matches && !!document.querySelector('[data-testid=mobile-back]')`)) {
+    await page.click('[data-testid=mobile-back]');
+    await page.waitFor(`document.querySelector('[data-testid=mobile-tabs]')`);
+  }
+  await page.waitFor(`!history.state?.boiteOverlay`);
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
 }
 beforeAll(async () => {
   const port = await freePort();
@@ -16,16 +35,48 @@ beforeAll(async () => {
   page = await BrowserPage.launch({ url });
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
 }, 60_000);
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
+
+test.each([1440, 390])('paired devices discover, refresh and select native models at %ipx', async width => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 720 });
+  await page.navigate(`${url}&principal=session`);
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.booted`);
+  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.owner`)).toBe(false);
+  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.providerOf('claude').models.length`)).toBe(0);
+  if (width < 720) await newMobileThread(page); else await page.click('[data-testid=new-thread]');
+  await page.click('[data-testid=composer-picker]');
+  for (const provider of ['claude', 'codex', 'opencode']) {
+    await page.click(`[data-provider="${provider}"]`);
+    await page.waitFor(`document.querySelector('[data-testid=composer-picker-menu] [data-model]') && !document.querySelector('[data-testid=picker-probing]')`);
+    expect(await page.evaluate(`!!globalThis.__boiteTest.workspace.active.probedModels[${JSON.stringify(provider + '::')} + globalThis.__boiteTest.workspace.active.accountsOf(${JSON.stringify(provider)})[0].id]`)).toBe(true);
+    await capture(`picker-paired-${provider}-${width}.png`);
+  }
+  await page.click('[data-provider=codex]');
+  await page.click('[data-testid=picker-refresh]');
+  await page.waitFor(`document.querySelector('[data-model="codex-demo"]') && !document.querySelector('[data-testid=picker-probing]')`);
+  await page.type('[data-testid=picker-search]', 'unlisted-model');
+  await page.waitFor(`document.querySelectorAll('[data-testid=picker-no-models]').length === 1`);
+  await page.type('[data-testid=picker-search]', 'codex');
+  await page.click('[data-model="codex-demo"]');
+  await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
+  expect(await page.evaluate(`(() => {
+    const choice = globalThis.__boiteTest.workspace.active.defaultChoice();
+    return { providerId: choice?.providerId, model: choice?.model, effort: choice?.effort };
+  })()`)).toEqual({ providerId: 'codex', model: 'codex-demo', effort: 'high' });
+  expect(page.errors()).toEqual([]);
+  await resetPicker();
+}, 30_000);
 
 test.each([1440, 390])('search finds legacy and OpenCode models without changing provider defaults at %ipx', async width => {
   await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 720 });
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: width < 720 });
   await page.navigate(url);
-  await page.click(width < 720 ? '[data-testid=mobile-new]' : '[data-testid=new-thread]');
+  if (width < 720) await newMobileThread(page); else await page.click('[data-testid=new-thread]');
   const defaults = await page.evaluate(`JSON.stringify(globalThis.__boiteTest.workspace.active.modelDefaults)`);
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
   await page.waitFor(`document.querySelector('[data-testid=picker-search]') && document.querySelector('[data-testid=picker-legacy]')`);
+  expect(await page.evaluate(`matchMedia('(pointer: coarse)').matches`)).toBe(width < 720);
   if (width < 720) expect(await page.evaluate(`document.activeElement !== document.querySelector('[data-testid=picker-search]')`)).toBe(true);
   await page.type('[data-testid=picker-search]', 'opus 4.8');
   await page.waitFor(`document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-opus-4-8"]')`);
@@ -41,8 +92,7 @@ test.each([1440, 390])('search finds legacy and OpenCode models without changing
   await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
   expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.defaultChoice().model`)).toBe('openrouter/anthropic/claude-sonnet-4-5');
   expect(await page.evaluate(`JSON.stringify(globalThis.__boiteTest.workspace.active.modelDefaults)`)).toBe(defaults);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await page.navigate(url);
+  await resetPicker();
 }, 30_000);
 
 test.each([1440, 390])('catalogs without legacy metadata keep new models in the main list at %ipx', async width => {
@@ -68,8 +118,7 @@ test.each([1440, 390])('catalogs without legacy metadata keep new models in the 
   await page.waitFor(`document.querySelector('[data-testid=composer-picker-menu] [data-model="claude-fable-6"]')`);
   expect(await page.evaluate(`document.querySelector('[data-testid=picker-legacy]') === null`)).toBe(true);
   await capture(`picker-no-legacy-${width}.png`);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await page.navigate(url);
+  await resetPicker();
 }, 30_000);
 
 test.each([1440, 390])('provider switching keeps the picker frame still at %ipx', async (width) => {
@@ -83,17 +132,19 @@ test.each([1440, 390])('provider switching keeps the picker frame still at %ipx'
     await capture(`picker-stable-${width}-${provider}.png`);
     frames.push(await page.evaluate<{ x: number; y: number; width: number; height: number }>(`document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect().toJSON()`));
   }
+  // The frame stays on its anchor: same side, same width, the same edge toward the chip. Its height
+  // follows the shown column (a floor of a few rows, a cap), so the far edge alone moves.
   const firstFrame = frames[0]!;
+  const cap = width < 720 ? 900 : 360;
   for (const frame of frames.slice(1)) {
     expect(frame.x).toBe(firstFrame.x);
-    expect(frame.y).toBe(firstFrame.y);
     expect(frame.width).toBe(firstFrame.width);
-    expect(frame.height).toBe(firstFrame.height);
+    expect(frame.y + frame.height).toBeCloseTo(firstFrame.y + firstFrame.height, 0);
+    expect(frame.height).toBeLessThanOrEqual(cap);
   }
   expect(frames[0]!.x).toBeGreaterThanOrEqual(0);
   expect(frames[0]!.x + frames[0]!.width).toBeLessThanOrEqual(width);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await page.navigate(url);
+  await resetPicker();
 }, 30_000);
 
 test.each(['glass', 'grain'])('pointer clicks open and select models with %s', async (material) => {
@@ -102,12 +153,19 @@ test.each(['glass', 'grain'])('pointer clicks open and select models with %s', a
   await page.evaluate(material === 'glass' ? `document.documentElement.dataset.glass = 'acrylic'` : `document.documentElement.dataset.theme = 'grain'`);
   async function pointerClick(selector: string) {
     await page.waitFor(`document.querySelector(${JSON.stringify(selector)})`);
-    await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))`);
+    // The picker opens upward here and says "reading models" under its rows while it asks the agent again:
+    // when that line leaves, every row moves down by its height, away from a point measured before.
+    await page.waitFor(`!document.querySelector('[data-testid=picker-probing]')`);
+    // A model row can be clipped by the list's scrollport despite existing in the DOM.
+    await page.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'nearest',inline:'nearest'})`);
+    await page.settleAnimations();
     const point = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
     await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
     await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
   }
   await pointerClick('[data-testid=composer-picker]');
+  // The menu is a chunk of its own, fetched by the first open after a load: it draws once that lands.
+  await page.waitFor(`document.querySelector('[data-testid=composer-picker-menu]')`);
   await capture(`picker-pointer-${material}.png`);
   const bounds = await page.evaluate<any>(`(() => { const r=document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect(); return {top:r.top,bottom:r.bottom,height:innerHeight}; })()`);
   expect(bounds.top).toBeGreaterThanOrEqual(0);
@@ -124,7 +182,7 @@ test.each(['glass', 'grain'])('pointer clicks open and select models with %s', a
   await pointerClick('[data-testid=new-thread]');
   await pointerClick('[data-testid=composer-picker]');
   await pointerClick('[data-provider=claude]');
-  await pointerClick('[data-model=claude-sonnet-5]');
+  await pointerClick('[data-model=claude-sonnet-5-5]');
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Sonnet')`);
   await pointerClick('[data-testid=composer-picker]');
   await capture(`picker-pointer-draft-${material}.png`);
@@ -135,6 +193,10 @@ test.each(['glass', 'grain'])('pointer clicks open and select models with %s', a
 }, 30_000);
 
 test('favorites survive reload, reasoning has discrete stops, and the context ring compacts', async () => {
+  // Its own desktop width: a test above that stops early leaves its phone viewport behind.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
+  await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
   await page.waitFor(`document.querySelector('[data-favorite-model="claude-fable-5-1"]')`);
@@ -163,21 +225,33 @@ test('favorites survive reload, reasoning has discrete stops, and the context ri
   await page.click('[data-testid=composer-picker]');
   await page.waitFor(`document.querySelector('[data-testid=favorite-model]')`);
   await capture('favorites-phone.png');
+  // The phone's picker is a sheet with its own history entry: let its close pop it before the next load, or that back() replaces it.
+  await page.click('[data-testid=composer-picker]');
+  await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
+  await page.waitFor(`!history.state?.boiteOverlay`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);
-  await page.waitFor(`document.querySelector('[data-testid=context-trigger]')`);
+  await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
+  // At 75% used the ring also shows the percentage left.
+  await page.evaluate(`globalThis.__boiteTest.workspace.active.openThread.context = { tokens: 150000, window: 200000, at: Date.now() }`);
+  await page.waitFor(`document.querySelector('[data-testid=context-meter]')?.dataset.percent === '75'`);
   await page.click('[data-testid=context-trigger]');
   await page.waitFor(`document.querySelector('[data-testid=context-compact]') && !document.querySelector('[data-testid=context-compact]').disabled`);
   await capture('context-compact-before.png');
   await page.click('[data-testid=context-compact]');
   await page.waitFor(`document.querySelector('[data-testid=compaction-part][data-trigger=manual]')`);
-  await page.waitFor(`document.querySelector('[data-testid=context-meter]')?.dataset.percent === '4'`);
+  // Compaction leaves a few percent used: the bare ring still opens its details.
+  await page.waitFor(`(() => { const c = globalThis.__boiteTest.workspace.active.openThread.context; const meter = document.querySelector('[data-testid=context-meter]'); return c && c.tokens / c.window < 0.1 && meter && Number(meter.dataset.percent) < 10 && !meter.querySelector('.percent'); })()`);
+  await page.click('[data-testid=context-trigger]');
+  await page.waitFor(`document.querySelector('[data-testid=context-popup]')`);
   await capture('context-compact-after.png');
+  await page.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await page.waitFor(`!document.querySelector('[data-testid=context-popup]')`);
   await page.click('[data-testid=composer-picker]');
   await page.waitFor(`document.querySelector('[data-testid=favorite-model]')`);
   await page.click('[aria-label="Remove from favorites"]');
   await page.waitFor(`document.querySelector('[data-testid=favorites-empty]')`);
-  expect(await page.evaluate(`JSON.parse(localStorage.getItem('boite.model-favorites.v1')).length`)).toBe(0);
+  expect(await page.evaluate(`JSON.parse(localStorage.getItem('boite.model-favorites.v2')).items.length`)).toBe(0);
 }, 30_000);
 
 test('legacy models open beside the picker and preserve the page position', async () => {
@@ -203,28 +277,34 @@ test('legacy models open beside the picker and preserve the page position', asyn
   expect(await page.evaluate(`!!document.querySelector('[data-testid=picker-legacy-menu]')`)).toBe(false);
 }, 30_000);
 
-test('the accent persists and colours the effort track continuously to the thumb', async () => {
+test('the accent persists, the effort track glows brighter as it rises, and a speed sends streaks', async () => {
   await page.navigate(url);
   await page.waitFor(`document.querySelector('[data-testid=nav-settings]')`);
   await page.click('[data-testid=nav-settings]');
   await page.click('[data-testid=settings-tab-appearance]');
   await page.click('[data-testid=colors-customize]');
-  await page.click('[data-testid=accent-300]');
+  await page.click('[data-testid=accent-295]');
   await capture('appearance-accent.png');
   await page.navigate(url);
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')`);
-  expect(await page.evaluate(`document.documentElement.style.getPropertyValue('--accent-hue')`)).toBe('300');
+  expect(await page.evaluate(`document.documentElement.style.getPropertyValue('--accent-hue')`)).toBe('295');
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
-  await page.click('[data-model=claude-opus-5]');
+  await page.click('[data-model=claude-opus-5-5]');
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Opus')`);
   await page.click('[data-testid=composer-effort]');
   await page.waitFor(`document.querySelector('[data-testid=effort-speed]')`);
   await page.click('[data-value=low]');
-  const low = await page.evaluate(`getComputedStyle(document.querySelector('.progress')).backgroundColor`);
+  const glow = () => page.evaluate<{ fill: string; halo: number }>(`(() => { const style = getComputedStyle(document.querySelector('.progress')); return { fill: style.backgroundImage, halo: parseFloat(style.boxShadow.match(/(\\d+(?:\\.\\d+)?)px/g)?.at(-2) ?? '0') }; })()`);
+  await page.settleAnimations();
+  const low = await glow();
   await page.click('[data-value=max]');
+  await page.settleAnimations();
   await capture('reasoning-accent-max.png');
-  expect(await page.evaluate(`getComputedStyle(document.querySelector('.progress')).backgroundColor`)).not.toBe(low);
+  // The filled part lights up with the level: another fill and a wider halo at the top of the scale.
+  const max = await glow();
+  expect(max.fill).not.toBe(low.fill);
+  expect(max.halo).toBeGreaterThan(low.halo + 8);
   const bounds = await page.evaluate<any>(`(() => { const p=document.querySelector('.progress').getBoundingClientRect(); const t=document.querySelector('.thumb').getBoundingClientRect(); return {edge:p.right,center:t.left+t.width/2}; })()`);
   expect(Math.abs(bounds.edge - bounds.center)).toBeLessThan(1);
   expect(await page.evaluate(`document.querySelector('[data-testid=composer-effort-menu] .heading .level').textContent.trim()`)).toBe('Max');
@@ -234,10 +314,30 @@ test('the accent persists and colours the effort track continuously to the thumb
   expect(await page.evaluate(`!!document.querySelector('[data-testid=composer] .hint')`)).toBe(false);
   const speed = await page.evaluate<any>(`(() => { const r=document.querySelector('[data-testid=effort-speed]').getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
   await page.send('Input.dispatchMouseEvent', { type:'mouseMoved', ...speed });
-  await page.waitFor(`getComputedStyle(document.querySelector('[data-testid=effort-speed] svg')).transform !== 'none'`);
+  // The bolt tilts under a pointer that hovers; the rule sits behind (hover: hover), which a headless browser never matches,
+  // so the test reads the rule itself: a transform on the speed's glyph under :hover.
+  expect(await page.evaluate<boolean>(`(() => {
+    const rules = (list) => [...list].flatMap(rule => rule.cssRules ? [rule, ...rules(rule.cssRules)] : [rule]);
+    const all = [...document.styleSheets].flatMap(sheet => { try { return rules(sheet.cssRules); } catch { return []; } });
+    return all.some(rule => rule.parentRule?.conditionText?.includes('hover: hover') && /\\.speed[^ ,]*:hover[^,]* svg/.test(rule.selectorText ?? '') && /rotate|scale/.test(rule.style?.transform ?? ''));
+  })()`)).toBe(true);
   await capture('speed-hover.png');
+  // Switching the speed on sends streaks across the popover, then they clear. A runner's own reduced-motion setting must not decide it.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await page.click('[data-testid=effort-speed]');
+  await page.waitFor(`document.querySelector('[data-testid=effort-streaks]')?.dataset.power === '1'`);
+  expect(await page.evaluate(`document.querySelectorAll('[data-testid=effort-streaks] .streak').length`)).toBe(12);
+  await page.waitFor(`!document.querySelector('[data-testid=effort-streaks]')`);
+  await page.click('[data-testid=effort-speed]');
+  // Reduced motion switches the speed without them.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await page.click('[data-testid=effort-speed]');
+  await page.waitFor(`document.querySelector('[data-testid=effort-speed]').getAttribute('aria-pressed') === 'true'`);
+  expect(await page.evaluate(`!!document.querySelector('[data-testid=effort-streaks]')`)).toBe(false);
+  await page.click('[data-testid=effort-speed]');
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
   await page.send('Emulation.setDeviceMetricsOverride', {width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await page.click('[data-testid=nav-settings]');
+  await mobileAction(page, 'mobile-settings');
   await page.click('[data-testid=settings-tab-appearance]');
   await capture('appearance-accent-phone.png');
   await page.click('[data-testid=colors-customize]');
@@ -275,6 +375,7 @@ test('model picker flips upward without moving the composer and scrolls long lis
   await capture('picker-scroll-phone.png');
   const phone = await page.evaluate<any>(`(() => { const r=document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom}; })()`);
   expect(phone.left).toBeGreaterThanOrEqual(0); expect(phone.right).toBeLessThanOrEqual(390);expect(phone.bottom).toBeLessThanOrEqual(844);
+  await resetPicker();
 }, 30_000);
 
 
@@ -296,12 +397,14 @@ test('speed controls follow the selected model and Codex never offers Ultrathink
   await page.waitFor(`document.querySelector('[data-testid=effort-speed-label]')?.textContent === 'Ultrafast'`);
   await capture('reasoning-codex-ultrafast.png');
   await page.click('[data-testid=effort-speed]');
-  await page.waitFor(`!document.querySelector('[data-testid=effort-speed-label]')`);
+  // Off is the switch turned off; the label keeps naming the first speed it would turn on.
+  await page.waitFor(`document.querySelector('[data-testid=effort-speed]')?.getAttribute('aria-pressed') === 'false'`);
+  expect(await page.evaluate(`document.querySelector('[data-testid=effort-speed-label]')?.textContent`)).toBe('Fast');
   await page.evaluate(`document.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true }))`);
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
-  await page.waitFor(`document.querySelector('[data-model=claude-opus-5]')`);
-  await page.click('[data-model=claude-opus-5]');
+  await page.waitFor(`document.querySelector('[data-model=claude-opus-5-5]')`);
+  await page.click('[data-model=claude-opus-5-5]');
   await page.waitFor(`document.querySelector('[data-testid=composer-picker]')?.textContent.includes('Opus')`);
   await page.click('[data-testid=composer-effort]');
   await page.waitFor(`document.querySelector('[data-value=ultrathink]')`);
@@ -321,18 +424,25 @@ test('the draft keeps a compact composer separate from the fixed favorites menu'
   await page.navigate(url);
   await page.waitFor(`document.querySelector('[data-testid=new-thread]')`);
   await page.click('[data-testid=new-thread]');
+  // Measured once the desktop draft has its own composer, at rest.
+  await page.waitFor(`innerWidth === 1440 && !!document.querySelector('[data-testid=composer]')?.closest('.drafting')`);
+  await page.settleAnimations();
   const before = await page.evaluate<any>(`(() => { const r=document.querySelector('[data-testid=composer]').getBoundingClientRect(); return {height:r.height,top:r.top}; })()`);
   await page.click('[data-testid=composer-picker]');
   await page.click('[data-provider=claude]');
   await page.waitFor(`document.querySelector('[data-favorite-model="claude-fable-5-1"]')`);
-  for (const model of ['claude-fable-5-1', 'claude-opus-5', 'claude-sonnet-5']) {
+  for (const model of ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5']) {
     await page.click(`[data-favorite-model="${model}"]`);
   }
   await page.click('[data-provider=favorites]');
   await capture('picker-draft-favorites.png');
-  const layout = await page.evaluate<any>(`(() => { const c=document.querySelector('[data-testid=composer]').getBoundingClientRect(); const m=document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect(); return {composerHeight:c.height,composerTop:c.top,composerBottom:c.bottom,menuTop:m.top,menuHeight:m.height}; })()`);
+  const layout = await page.evaluate<any>(`(() => { const c=document.querySelector('[data-testid=composer]').getBoundingClientRect(); const chip=document.querySelector('[data-testid=composer-picker]').getBoundingClientRect(); const m=document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect(); return {composerHeight:c.height,composerTop:c.top,chipTop:chip.top,chipLeft:chip.left,menuLeft:m.left,menuBottom:m.bottom,menuHeight:m.height}; })()`);
   expect(layout.composerHeight).toBe(before.height);
   expect(layout.composerTop).toBe(before.top);
-  expect(layout.menuTop + layout.menuHeight).toBeLessThan(layout.composerTop);
-  expect(layout.menuHeight).toBe(360);
+  // The menu hangs off its own chip, as the effort and permission menus do: its start edge on the chip's, wholly
+  // above it, so the chip and the row it sits in stay in sight; as tall as its column up to its cap.
+  expect(Math.abs(layout.menuLeft - layout.chipLeft)).toBeLessThanOrEqual(1);
+  expect(layout.menuBottom).toBeLessThanOrEqual(layout.chipTop);
+  expect(layout.chipTop - layout.menuBottom).toBeLessThanOrEqual(12);
+  expect(layout.menuHeight).toBeLessThanOrEqual(360);
 }, 30_000);

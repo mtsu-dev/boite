@@ -1,25 +1,59 @@
-import type { ThreadId } from '@boite/contracts';
+import { PLUGIN_ADD_SECTION, parseGroupRelayUrl, type QuotaAlert, type ThreadId } from '@boite/contracts';
+import { mobileApp } from '../shell-platform';
+import { copyByCommand } from '../clipboard';
+import { servesThisPage } from '../endpoint';
 import {
+  notificationCore,
+  pushCovers,
+  pushHomeClient,
+  pushKinds,
+  readPushHome,
+  readNotificationKinds,
   readNotifications,
   requestNotificationPermission,
+  sameKinds,
   sendNotification,
   shouldNotify,
   toastFor,
+  limitToast,
+  limitsKey,
+  writeNotificationKinds,
   writeNotifications,
   type NotifyKind
 } from '../notify';
+import { PUSH_ENABLED_KEY } from '../pwa';
+import type { Client } from '../client';
 import { experimentOn } from '../experiments.svelte';
-import { clampSidebar, SIDEBAR_DEFAULT, writeLayout } from '../prefs';
+import type { DropKind } from '../native-drop';
+import { AGENTS_SIDEBAR_MAX, clampSidebar, SIDEBAR_DEFAULT, writeLayout } from '../prefs';
 import { rightPanel, type BoundPanel } from '../right-panel.svelte';
 import { strings } from '../strings';
-import type { Page, SettingsTab } from '../store.svelte';
+import type { Page, SettingsTab, Store } from '../store.svelte';
 import type { StoreContext } from './context';
+import { contactsShown } from '../contacts-rail.svelte';
+
+/** The switch and its kinds are this device's whichever machine is shown: one state every Store's Layout reads. */
+const device = $state({ on: readNotifications(), kinds: readNotificationKinds() });
+
+/** The Store on screen, set by the workspace; without one, a Store says a device notice itself. */
+let noticeStore: (() => Pick<Store, 'error'>) | null = null;
+
+/** Where a notice about the whole device goes, whichever machine's Store found it: the view on screen. */
+export function showDeviceNotices(pick: (() => Pick<Store, 'error'>) | null): void {
+  noticeStore = pick;
+}
 
 /** What the window shows around the chat: the page, the sidebar, the palette, the panel, the toasts. */
+/** What opens over an agent's conversation: its settings, or its brain (instructions and memory). */
+export type AgentPane = 'settings' | 'brain';
+
 export class Layout {
   projectPickerOpen = $state(false);
-  /** Toasts for threads the user is not looking at, per machine. */
-  notifications = $state(readNotifications());
+  /** Toasts for threads the user is not looking at, from every machine: the device's switch. */
+  get notifications(): boolean { return device.on; }
+  set notifications(value: boolean) { device.on = value; }
+  /** The kinds of toast and push this device keeps, under that switch. */
+  get notificationKinds(): NotifyKind[] { return device.kinds; }
   /** The command palette, `Ctrl+K`. */
   paletteOpen = $state(false);
   /** Set by the palette's Rename: the chat header opens its title field and clears it. */
@@ -27,18 +61,32 @@ export class Layout {
   /** The find bar over the open thread, and a count each ask bumps so a second Ctrl+F refocuses it. */
   findOpen = $state(false);
   findRequest = $state(0);
+  messageSearchJump = $state<{ threadId: string; messageId: string; query: string } | null>(null);
+  /** Bumped to open the draft's project dropdown from the keyboard. */
+  projectChoiceRequest = $state(0);
   page = $state<Page>('chat');
   settingsTab = $state<SettingsTab>('home');
   /** A settings card requested before its lazy page exists, with a fresh key for repeated asks. */
-  settingsSection = $state<{ id: string; request: number } | null>(null);
+  /** The card Settings scrolls to; `flash` lights it up once, for a settings card that pointed at it. */
+  settingsSection = $state<{ id: string; request: number; flash?: boolean } | null>(null);
+  /** Counts the openings asked on this store's machine (`showSettings`'s `here`), 0 after any other. */
+  settingsHere = $state(0);
   /** The phone drawer. */
   sidebarOpen = $state(false);
   /** The desktop sidebar's remembered folded state. */
   sidebarCollapsed = $state(false);
   sidebarWidth = $state(SIDEBAR_DEFAULT);
-  /** A folder is being dragged over the window. */
-  dropping = $state(false);
+  /** Optional width chosen specifically on the Mochis page, kept separate so it never alters the thread list. */
+  agentsSidebarWidth = $state<number | null>(null);
+  /** What a drag from the system over the window would do: add a project or attach files. */
+  dropping = $state<DropKind | false>(false);
   search = $state('');
+  /** The agent an outside link asked the Agents page to open, with a fresh key for repeated asks; the page takes it once. */
+  agentsTarget = $state<{ agentId: string; request: number; pane?: AgentPane } | null>(null);
+  /** The repository a plugin card asked Settings > Plugins to read, with a fresh key for repeated asks; the page takes it once. */
+  pluginSource = $state<{ url: string; ref: string | null; request: number } | null>(null);
+  /** The contact the Contacts page shows, by core id; null shows the page that adds one. */
+  contact = $state<string | null>(null);
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -46,45 +94,127 @@ export class Layout {
   // Layout
   // -------------------------------------------------------------------------
 
+  #saveLayout(): void {
+    writeLayout({
+      sidebarWidth: this.sidebarWidth,
+      sidebarCollapsed: this.sidebarCollapsed,
+      ...(this.agentsSidebarWidth !== null ? { agentsSidebarWidth: this.agentsSidebarWidth } : {})
+    });
+  }
+
   setSidebarWidth(width: number): void {
     this.sidebarWidth = clampSidebar(width);
-    writeLayout({ sidebarWidth: this.sidebarWidth, sidebarCollapsed: this.sidebarCollapsed });
+    this.#saveLayout();
+  }
+
+  setAgentsSidebarWidth(width: number | null): void {
+    this.agentsSidebarWidth = width === null ? null : clampSidebar(width, AGENTS_SIDEBAR_MAX);
+    this.#saveLayout();
   }
 
   toggleSidebar(): void {
     this.sidebarCollapsed = !this.sidebarCollapsed;
-    writeLayout({ sidebarWidth: this.sidebarWidth, sidebarCollapsed: this.sidebarCollapsed });
+    this.#saveLayout();
   }
 
-  async copy(text: string): Promise<void> {
+  async copy(text: string, options?: { reportFailure?: boolean; within?: HTMLElement }): Promise<boolean> {
+    const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
+    const navigation = this.ctx.threads.openGeneration;
     try {
-      await navigator.clipboard.writeText(text);
+      const clipboard = navigator.clipboard;
+      if (clipboard) {
+        await clipboard.writeText(text);
+        return true;
+      }
+      if (copyByCommand(text, options?.within)) return true;
     } catch {
-      this.ctx.store.error = strings.errors.clipboard;
+      // Report the failure below if the view still owns the action.
     }
+    if (options?.reportFailure !== false && this.ctx.client === client && this.ctx.clientGeneration === clientGeneration && this.ctx.threads.openGeneration === navigation)
+      this.ctx.store.reportError(strings.errors.clipboard, 'minor');
+    return false;
   }
 
   // -------------------------------------------------------------------------
   // Navigation
   // -------------------------------------------------------------------------
 
-  showSettings(tab: SettingsTab = 'home', section: string | null = null): void {
+  /**
+   * Settings open on the computer the window runs on. `here` is for a shortcut from something
+   * of this machine (a project's worktrees, an agent's request, a limit alert): the page opens on this store's machine.
+   */
+  showSettings(tab: SettingsTab = 'home', section: string | null = null, options: { flash?: boolean; here?: boolean } = {}): void {
+    this.ctx.threads.invalidateNavigation();
     this.settingsTab = tab;
     this.settingsSection = section === null
       ? null
-      : { id: section, request: (this.settingsSection?.request ?? 0) + 1 };
+      : { id: section, request: (this.settingsSection?.request ?? 0) + 1, ...(options.flash ? { flash: true } : {}) };
+    this.settingsHere = options.here ? this.settingsHere + 1 : 0;
     this.page = 'settings';
     if (tab === 'resources') void this.ctx.store.refreshResources();
   }
 
-  showChat(): void {
-    this.page = 'chat';
+  /**
+   * Settings > Plugins with `source` read, as a plugin card's Preview asks
+   * (`boite plugin add`). A file or folder page goes in as the link itself,
+   * so the core settles where its `<ref>/<path>` ends; any other ref is exact.
+   */
+  showPluginPreview(source: { url: string; ref: string | null; page?: string }): void {
+    const asked = source.page === undefined ? { url: source.url, ref: source.ref } : { url: source.page, ref: null };
+    this.pluginSource = { ...asked, request: (this.pluginSource?.request ?? 0) + 1 };
+    this.showSettings('plugins', PLUGIN_ADD_SECTION, { flash: true });
   }
 
-  /** The Agents page is an experiment: with it off, nothing leads there. */
-  showAgents(): void {
+  /**
+   * The thread list and its chat. Coming from an agent's thread or a team's
+   * chat, the chat goes back to the ordinary thread it showed last, else where
+   * the user left off: those belong beside the bots list.
+   */
+  showChat(): void {
+    this.ctx.threads.invalidateNavigation();
+    this.page = 'chat';
+    if (this.#readAgain('chat')) return;
+    const open = this.ctx.threads.openThread;
+    if (!open?.agentSessionId && !open?.teamId) return;
+    const back = this.ctx.threads.lastChatThreadId;
+    const row = back ? this.ctx.threads.threads.find(t => t.id === back && !t.archived) : undefined;
+    if (row) void this.ctx.store.open(row.id);
+    else void this.ctx.projects.openWhereLeft();
+  }
+
+  /**
+   * The Agents page is an experiment: with it off, nothing leads there.
+   * `agentId` opens that agent's thread there; `pane` opens its settings or
+   * its brain over the conversation.
+   */
+  showAgents(agentId: string | null = null, pane?: AgentPane): void {
     if (!experimentOn('resident-agents')) return;
+    this.ctx.threads.invalidateNavigation();
+    if (agentId) this.agentsTarget = { agentId, request: (this.agentsTarget?.request ?? 0) + 1, ...(pane ? { pane } : {}) };
     this.page = 'agents';
+    this.sidebarOpen = false;
+    if (!agentId) this.#readAgain('agents');
+  }
+
+  /**
+   * A reread given up on the way (another page opened during a reconnect)
+   * leaves the conversation this page shows again a copy that may predate the
+   * gap: it is read again. True when this page's conversation is being read.
+   */
+  #readAgain(page: 'chat' | 'agents'): boolean {
+    const open = this.ctx.threads.openThread, s = this.ctx.store;
+    if (!open || this.ctx.threads.pageOf(open) !== page || s.connection !== 'ready' || s.caughtUp) return false;
+    void s.open(open.id, false);
+    return true;
+  }
+
+  /** The Contacts page: one contact, or with none the way to add one. An experiment too: with it off, nothing leads there. */
+  showHome(contact: string | null = null): void {
+    if (!contactsShown(this.ctx.store)) return;
+    this.ctx.threads.invalidateNavigation();
+    this.contact = contact;
+    this.page = 'home';
     this.sidebarOpen = false;
   }
 
@@ -112,31 +242,127 @@ export class Layout {
   // Notifications
   // -------------------------------------------------------------------------
 
-  /** A toast for what happened where the user was not looking; the decision is `shouldNotify`. */
-  notify(kind: NotifyKind, threadId: ThreadId, detail: string | null): void {
+  /**
+   * A toast for what happened where the user was not looking; the decision is
+   * `shouldNotify`. `detail` is the body, read only once a toast goes out.
+   */
+  notify(kind: NotifyKind, threadId: ThreadId, detail: string | null | (() => Promise<string | null>)): void {
     const s = this.ctx.store;
     const go = shouldNotify({
       kind,
       threadId,
       openThreadId: s.visible ? s.openThread?.id ?? null : null,
       focused: typeof document !== 'undefined' && document.hasFocus() && document.visibilityState === 'visible',
-      enabled: readNotifications()
+      enabled: readNotifications(),
+      kinds: readNotificationKinds()
     });
     if (!go) return;
     const title = s.threads.find((t) => t.id === threadId)?.title ?? strings.app.name;
-    void sendNotification({
-      ...toastFor(kind, s.threadKey(threadId), title, detail),
-      coreThreadId: threadId,
-      origin: s.endpointUrl ? new URL(s.endpointUrl).origin : undefined
-    });
+    const origin = s.endpointUrl ? new URL(s.endpointUrl).origin : undefined;
+    const key = s.threadKey(threadId);
+    void (async () => {
+      // A machine this page does not serve: its id in the group, which its pushes and a tap name.
+      const core = origin !== undefined && origin !== location.origin ? notificationCore(s) : undefined;
+      // A push already brings this one to the device: this page's core, or a member forwarding to the device's push home.
+      if (await pushCovers(origin, core !== undefined && s.group !== null)) return;
+      const body = typeof detail === 'function' ? await detail().catch(() => null) : detail;
+      if (!await sendNotification({ ...toastFor(kind, key, title, body), coreThreadId: threadId, origin, ...(core === undefined ? {} : { core }) })) this.notificationsUnavailable();
+    })();
+  }
+
+  /**
+   * A limit alert, whatever is on screen: it belongs to no thread. A click
+   * opens Settings, Limits, on the machine that sent it.
+   */
+  notifyLimit(alert: QuotaAlert): void {
+    if (!readNotifications() || !readNotificationKinds().includes('limits')) return;
+    const s = this.ctx.store;
+    const origin = s.endpointUrl ? new URL(s.endpointUrl).origin : undefined;
+    void (async () => {
+      const core = origin !== undefined && origin !== location.origin ? notificationCore(s) : undefined;
+      if (await pushCovers(origin, core !== undefined && s.group !== null)) return;
+      if (!await sendNotification({ ...limitToast(alert, limitsKey(s.machineId)), origin, ...(core === undefined ? {} : { core }) })) this.notificationsUnavailable();
+    })();
   }
 
   /** The switch of the Background card; the platform prompt comes with the first turn-on. */
   async setNotifications(enabled: boolean): Promise<void> {
     this.notifications = enabled;
     writeNotifications(enabled);
+    this.syncPushKinds();
     if (!enabled) return;
-    const granted = await requestNotificationPermission();
-    if (!granted) this.ctx.store.error = strings.settings.notificationsDenied;
+    const answer = await requestNotificationPermission();
+    if (answer === 'unavailable') this.notificationsUnavailable();
+    else if (answer === 'denied') this.deviceNotice(strings.settings.notificationsDenied);
+  }
+
+  /**
+   * The desktop shell cannot show a toast on this machine (a Linux desktop
+   * without `notify-send`): the switch goes off and the user hears it once,
+   * rather than a switch that stays on and shows nothing. The switch is the
+   * device's, so the view on screen hears it, even when a machine in the
+   * background tried to send.
+   */
+  private notificationsUnavailable(): void {
+    if (!readNotifications()) return;
+    this.notifications = false;
+    writeNotifications(false);
+    this.syncPushKinds();
+    this.deviceNotice(strings.settings.notificationsUnavailable);
+  }
+
+  private deviceNotice(text: string): void {
+    (noticeStore?.() ?? this.ctx.store).error = text;
+  }
+
+  /** One kind's switch, under the main one. */
+  setNotificationKind(kind: NotifyKind, on: boolean): void {
+    const kinds = readNotificationKinds().filter((k) => k !== kind);
+    writeNotificationKinds(on ? [...kinds, kind] : kinds);
+    device.kinds = readNotificationKinds();
+    this.syncPushKinds();
+  }
+
+  /**
+   * The core sends this device's pushes, so it hears the device's choice: the
+   * push home, the machine holding the subscription, whichever one is shown.
+   * A subscription older than that record goes by the shown machine when it
+   * may hold it. The phone's settings screen checks again on `push.status`.
+   */
+  private syncPushKinds(): void {
+    try {
+      if (localStorage.getItem(PUSH_ENABLED_KEY) !== 'on') return;
+    } catch {
+      return;
+    }
+    const home = readPushHome();
+    const client = home !== null ? pushHomeClient(home) : this.mayHoldPush() ? this.ctx.store.client : null;
+    void client?.call('push.kinds', { kinds: pushKinds() }).catch(() => undefined);
+  }
+
+  /**
+   * On a paired device, once its core answers: a subscription saved before a
+   * kind existed (Limits) lacks it, so the device's choice is sent again. The
+   * Phone app settings do the same when they open.
+   */
+  checkPushKinds(client: Pick<Client, 'call'>): void {
+    try {
+      if (localStorage.getItem(PUSH_ENABLED_KEY) !== 'on') return;
+    } catch {
+      return;
+    }
+    const home = readPushHome();
+    if (home !== null ? home !== (this.ctx.store.endpointUrl ?? '') : !this.mayHoldPush()) return;
+    void client.call('push.status', {}).then((result) => {
+      if (result.subscribed && !sameKinds(result.kinds ?? [], pushKinds())) return client.call('push.kinds', { kinds: pushKinds() });
+    }).catch(() => undefined);
+  }
+
+  /** The shown machine is one this page subscribes on: the one serving it, or any on the Android app's page. */
+  private mayHoldPush(): boolean {
+    const s = this.ctx.store;
+    const relay = s.endpointUrl === null ? null : parseGroupRelayUrl(s.endpointUrl);
+    if (relay !== null && servesThisPage(relay.member)) return false;
+    return mobileApp() || !s.endpointUrl || servesThisPage(s.endpointUrl);
   }
 }

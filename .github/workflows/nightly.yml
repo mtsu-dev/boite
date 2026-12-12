@@ -1,4 +1,6 @@
 name: boite (de nuit)
+# workflow_run carries no inputs: nightly-retry.yml reads a dry run from this title.
+run-name: ${{ inputs.dry-run && 'boite (de nuit), dry run' || 'boite (de nuit)' }}
 
 on:
   schedule:
@@ -9,6 +11,14 @@ on:
         description: Optional announcement above the automatic changelog.
         type: string
         default: ''
+      dry-run:
+        description: Build and test this ref without reserving a tag, signing or publishing anything.
+        type: boolean
+        default: false
+      draft:
+        description: Build, sign and upload the nightly as a draft release. No app, server or image is offered it until a later run without this publishes the same commit.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,19 +28,34 @@ defaults:
     shell: bash
 
 concurrency:
-  group: boite-de-nuit
+  # A dry run never waits behind, or replaces, a publishing nightly.
+  group: ${{ inputs.dry-run && format('boite-de-nuit-dry-run-{0}', github.ref) || 'boite-de-nuit' }}
   cancel-in-progress: false
 
 jobs:
-  revision:
+  # The commit's own CI already ran every suite (scripts/ci/changes.ts): the
+  # nightly requires it instead of running it again. A main run cancelled while
+  # pending hands the verdict to the push that replaced it, so every job below
+  # builds and publishes the commit this one answers with, not github.sha.
+  # One job, not two: each hosted job waits for its own runner, 1 min 30 s for
+  # the version alone on a busy afternoon (run 47316804399).
+  prepare:
+    name: CI passed
     # Enabled by default; false is the emergency stop for both entry points.
-    if: vars.NIGHTLY_ENABLED != 'false' && github.ref == 'refs/heads/main'
+    # Only main publishes; a dry run may build any branch.
+    if: vars.NIGHTLY_ENABLED != 'false' && (github.ref == 'refs/heads/main' || inputs.dry-run)
     runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      # Reruns the failed jobs of that CI run once (scripts/ci/commit-ci.ts).
+      actions: write
     outputs:
+      sha: ${{ steps.ci.outputs.sha }}
       changed: ${{ steps.revision.outputs.changed }}
-      reserved: ${{ steps.revision.outputs.reserved }}
       tag: ${{ steps.revision.outputs.tag }}
       version: ${{ steps.revision.outputs.version }}
+      platforms: ${{ steps.revision.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -38,109 +63,265 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - id: revision
+      - name: Wait for a main commit's CI to pass
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > tags.json
-          bun scripts/ci/nightly.ts released.json tags.json
-
-  verify:
-    needs: revision
-    if: needs.revision.outputs.changed == 'true'
-    uses: ./.github/workflows/ci.yml
-    secrets:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-    with:
-      skip-server: true
-      sign-updates: true
-      channel: nightly
-      version: ${{ needs.revision.outputs.version }}
-    permissions:
-      contents: read
-      packages: write
-
-  # The tag is taken once the checks pass: the release tags ruleset keeps a tag
-  # from being deleted, so one taken before them outlived every failed build.
-  reserve:
-    needs: [revision, verify, image]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Reserve version for this commit
-        # A step, not the job, is skipped: a skipped job would skip every job after it.
-        if: needs.revision.outputs.reserved != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.revision.outputs.tag }}
-        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA"
-
-  image:
-    needs: revision
-    if: needs.revision.outputs.changed == 'true'
-    uses: ./.github/workflows/server.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      publish: true
-      defer-manifest: true
-      channel: dev
-      version: ${{ needs.revision.outputs.version }}
-
-  publish-image:
-    needs: [revision, reserve, image]
-    uses: ./.github/workflows/server-manifest.yml
-    permissions:
-      contents: read
-      packages: write
-    with:
-      tags: |
-        nightly
-        ${{ needs.revision.outputs.tag }}
-        sha-${{ github.sha }}
-
-  release:
-    needs: [revision, verify, publish-image]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
+          COMMIT_CI_DRY_RUN: ${{ inputs.dry-run && '1' || '' }}
+          COMMIT_CI_FOLLOW: '1'
+        run: bun scripts/ci/commit-ci.ts
+      # The planner of the commit that passed, which may be older than github.sha.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ steps.ci.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      - name: Version
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_DRY_RUN: ${{ inputs.dry-run && '1' || '' }}
+          NIGHTLY_SHA: ${{ steps.ci.outputs.sha }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
+          # An older commit's planner reads only GITHUB_SHA: hand it the commit whose CI passed.
+          GITHUB_SHA="$NIGHTLY_SHA" bun scripts/ci/nightly.ts "$RUNNER_TEMP/released.json" "$RUNNER_TEMP/tags.json"
+
+      - name: Write the English version note
+        if: ${{ !inputs.dry-run && steps.revision.outputs.changed == 'true' }}
+        continue-on-error: true
+        env:
+          RELEASE_TAG: ${{ steps.revision.outputs.tag }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BOITE_NOTES_MODEL: ${{ vars.BOITE_NOTES_MODEL }}
+        run: bun scripts/ci/version-note.ts "$RUNNER_TEMP/released.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !inputs.dry-run && steps.revision.outputs.changed == 'true' }}
+        with:
+          name: version-note
+          path: packages/core/src/announcements/version-note.json
+          overwrite: true
+          retention-days: 30
+
+  # Built once per platform and tested as installed; the Rust tests already
+  # passed in the commit's CI.
+  desktop:
+    name: Desktop
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/desktop.yml
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ !inputs.dry-run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+      APPLE_CERTIFICATE: ${{ !inputs.dry-run && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ !inputs.dry-run && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_SIGNING_IDENTITY: ${{ !inputs.dry-run && secrets.APPLE_SIGNING_IDENTITY || '' }}
+      APPLE_API_ISSUER: ${{ !inputs.dry-run && secrets.APPLE_API_ISSUER || '' }}
+      APPLE_API_KEY_ID: ${{ !inputs.dry-run && secrets.APPLE_API_KEY_ID || '' }}
+      APPLE_API_PRIVATE_KEY: ${{ !inputs.dry-run && secrets.APPLE_API_PRIVATE_KEY || '' }}
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      platforms: ${{ needs.prepare.outputs.platforms }}
+      channel: nightly
+      version: ${{ needs.prepare.outputs.version }}
+      sign-updates: ${{ !inputs.dry-run }}
+      rust-tests: false
+      native-e2e: true
+    permissions:
+      contents: read
+
+  # Boite Server, signed with the key of the native app, or the previous release's APK taken
+  # back when apps/android-server outside termux/ and the key are unchanged
+  # (docs/internals/android-server.md). Its version is its own too.
+  android-server:
+    name: Android server
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/android-server.yml
+    secrets:
+      ANDROID_KEYSTORE: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      release: ${{ !inputs.dry-run }}
+
+  # The native Android app: a new APK each night, since the UI is inside it.
+  # Its own updater offers it (docs/internals/android-native.md#updates).
+  mobile:
+    name: Android app
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/mobile.yml
+    secrets:
+      ANDROID_KEYSTORE: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE || '' }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ !inputs.dry-run && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      release: ${{ !inputs.dry-run }}
+      version: ${{ needs.prepare.outputs.version }}
+
+  image:
+    name: Server image
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/server.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+      publish: ${{ !inputs.dry-run }}
+      defer-manifest: true
+      channel: dev
+      version: ${{ needs.prepare.outputs.version }}
+
+  # Reservation, the image tags, the prerelease and the desktop feed, in that
+  # order, in one job: as four jobs each waited for a runner, 6 to 13 minutes
+  # in all for about a minute of work (runs 47330066401, 47336868246).
+  # The tag is taken once the checks pass: the release tags ruleset keeps a tag
+  # from being deleted, so one taken before them outlived every failed build.
+  publish:
+    name: Publish release
+    needs: [prepare, desktop, image, android-server, mobile]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Reserve version for this commit
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
+          NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
+        run: |
+          # A tag reserved by an earlier failed publication, or by this job
+          # before a rerun, is kept when it names this commit. On an error
+          # `gh api` prints the response body to stdout even with --jq, so only
+          # its exit status and a 404 tell a missing tag from a failed read
+          # (run 47558527313 took that body for a tag on another commit).
+          if reserved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>"$RUNNER_TEMP/reserve.err"); then
+            if [[ "$reserved" != "$NIGHTLY_SHA" ]]; then
+              echo "::error::$RELEASE_TAG names $reserved, not $NIGHTLY_SHA" >&2
+              exit 1
+            fi
+          elif grep -q '(HTTP 404)$' "$RUNNER_TEMP/reserve.err"; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$NIGHTLY_SHA"
+          else
+            echo "::error::$RELEASE_TAG could not be read: $(cat "$RUNNER_TEMP/reserve.err")" >&2
+            exit 1
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+          # A draft moves no tag that a server follows, and a rerun after a
+          # newer nightly published must not move `nightly` back.
+          newest=$( (echo "$RELEASE_TAG"; jq -r '.[][] | select(.draft == false and (.tag_name | test("-nightly\\."))) | .tag_name' "$RUNNER_TEMP/released.json") | sort -V | tail -1)
+          echo "channel=$([[ "$NIGHTLY_DRAFT" != true && "$newest" == "$RELEASE_TAG" ]] && echo nightly)" >> "$GITHUB_OUTPUT"
+          # A rerun after the prerelease was published goes straight to the feed.
+          published=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag and .draft == false)] | length' "$RUNNER_TEMP/released.json")
+          echo "published=$([[ "$published" != 0 ]] && echo true)" >> "$GITHUB_OUTPUT"
+      # The manifest action and the feed script of github.sha, which may be
+      # newer than the commit published and the only one sure to have them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cp scripts/ci/desktop-feed.ts "$RUNNER_TEMP/desktop-feed.ts"
+      # The SHA tag is a compatibility alias shared with stable publication;
+      # channel/version changes can replace it. Pin the version tag or digest.
+      - uses: ./.github/actions/server-manifest
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          token: ${{ github.token }}
+          tags: |
+            ${{ steps.reserve.outputs.channel }}
+            ${{ needs.prepare.outputs.tag }}
+            sha-${{ needs.prepare.outputs.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
         with:
           name: windows-installer
           path: artifacts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          pattern: desktop-bundle-*
+          merge-multiple: true
+          path: artifacts
+      # Beside the desktop files, which updater-manifest.ts checks one by one.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          name: android-server-apk
+          path: android-server
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          name: mobile-apk
+          path: mobile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          pattern: version-note
+          merge-multiple: true
+          path: packages/core/src/announcements
       - name: Publish prerelease
+        if: steps.reserve.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.revision.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_ANNOUNCEMENT: ${{ inputs.announcement }}
+          NIGHTLY_SHA: ${{ needs.prepare.outputs.sha }}
+          NIGHTLY_DRAFT: ${{ inputs.draft && 'true' || '' }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > released.json
-          bun scripts/ci/changelog.ts released.json artifacts/release-notes.md
+          bun scripts/ci/changelog.ts released.json artifacts/release-notes.md artifacts android-server mobile
           bun scripts/ci/updater-manifest.ts artifacts
           existing=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | first // empty' released.json)
           cd artifacts
-          sha256sum ./*.exe > SHA256SUMS.txt
+          # updater-manifest.ts refused any file outside this set.
+          installers=(./*.exe ./*.deb ./*.AppImage ./*.dmg ./*.app.tar.gz ./boite-server_*.zip)
+          sha256sum "${installers[@]}" > SHA256SUMS.txt
+          apks=(../android-server/boite-server-android-*.apk)
+          test "${#apks[@]}" -eq 1 && test -f "${apks[0]}"
+          (cd ../android-server && sha256sum ./boite-server-android-*.apk) >> SHA256SUMS.txt
+          mobile_apks=(../mobile/boite-mobile_*_android.apk)
+          test "${#mobile_apks[@]}" -eq 1 && test -f "${mobile_apks[0]}"
+          (cd ../mobile && sha256sum ./boite-mobile_*_android.apk) >> SHA256SUMS.txt
+          apks+=("${mobile_apks[@]}")
           if [[ -n "$existing" ]]; then
             echo "$existing" | jq -e '.draft == true' >/dev/null
             if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-              test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+              test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$NIGHTLY_SHA"
             else
-              test "$(echo "$existing" | jq -r .target_commitish)" = "$GITHUB_SHA"
+              test "$(echo "$existing" | jq -r .target_commitish)" = "$NIGHTLY_SHA"
             fi
-            gh release upload "$RELEASE_TAG" ./*.exe ./*.sig latest.json SHA256SUMS.txt --clobber
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+            gh release upload "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --clobber
+            if [[ "$NIGHTLY_DRAFT" == true ]]; then
+              gh release edit "$RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            else
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false --notes-file release-notes.md
+            fi
           else
-            gh release create "$RELEASE_TAG" ./*.exe ./*.sig latest.json SHA256SUMS.txt --target "$GITHUB_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md
+            gh release create "$RELEASE_TAG" "${installers[@]}" "${apks[@]}" ./*.sig latest.json SHA256SUMS.txt --target "$NIGHTLY_SHA" --title "boite (de nuit) $RELEASE_TAG" --prerelease --latest=false --notes-file release-notes.md ${NIGHTLY_DRAFT:+--draft}
           fi
+      - name: Publish nightly desktop feed
+        # The feed is what apps read: a draft stays out of it.
+        if: ${{ !inputs.draft }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: bun "$RUNNER_TEMP/desktop-feed.ts" nightly "$RELEASE_TAG"

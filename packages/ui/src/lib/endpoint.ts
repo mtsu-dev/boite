@@ -1,184 +1,20 @@
-import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '@boite/contracts';
+// Resolves the core for this page and preserves the public endpoint API.
+import { errorText } from './errors';
+import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM, parseGroupRelayUrl, withoutTrailingSlashes, type DeviceHello } from '@boite/contracts';
+import { heldDeviceKey } from './device-key';
+import { mobileApp } from './shell-platform';
 
-export interface Endpoint {
-  url: string;
-  token: string;
-  /**
-   * A one-time pairing grant from the link that opened this page. Never
-   * stored: it is spent on the first hello, and the session token that comes
-   * back is what gets stored in its place.
-   */
-  grant?: string;
-  /**
-   * The token is the session key a pairing link became, not a core token. In
-   * the shell this is what lets a stored endpoint win over the core the shell
-   * started itself: the user paired this app with a core somewhere else.
-   */
-  paired?: boolean;
-  /** The core the shell started on this computer, the one a native folder picker can name paths for. */
-  local?: boolean;
-  /**
-   * Taken from the address this page was opened on. Nothing about it is
-   * stored until the core has answered a hello, so a link that leads nowhere,
-   * or somewhere the user refused, leaves the stored core as it was.
-   */
-  fromLink?: boolean;
-}
+import { isDropped, isMemberDropped, setDropped } from './endpoint-dropped';
+import { readEnvironments } from './endpoint-env';
+import { insideTauri } from './endpoint-main';
+import { readStoredEndpoint, brought, signsOf, isEndpoint, type Endpoint } from './endpoint-storage';
 
-export const ENDPOINT_STORAGE_KEY = 'boite.core';
-export const CORE_QUERY_PARAM = 'core';
+export { DROPPED_HOLD_MS, DROPPED_STORAGE_KEY, clearMemberDropped, keepDropped, isDropped, droppedAt, droppedSince, isMemberDropped, memberDroppedAt, setDropped } from './endpoint-dropped';
+export { readEnvironments, refreshLocalEnvironment, upsertEnvironment, forgetGroupOf, unmarkShellCore, rememberSession, rememberDevice, revokeDeviceKey, removeEnvironment, revokeEnvironment, removeBrought, type StoredEnvironment } from './endpoint-env';
+export { readMainMachine, storeMainMachine, openOnMainMachine, insideTauri, servesThisPage, type MainMachine } from './endpoint-main';
+export { readStoredEndpoint, storeEndpoint, clearStoredEndpoint, opens, type Endpoint } from './endpoint-storage';
 
-function normalise(url: string): string {
-  return url.replace(/\/+$/, '');
-}
-
-function isEndpoint(value: unknown): value is Endpoint {
-  if (typeof value !== 'object' || value === null) return false;
-  const shape = value as Record<string, unknown>;
-  return typeof shape['url'] === 'string' && typeof shape['token'] === 'string';
-}
-
-export function readStoredEndpoint(): Endpoint | null {
-  try {
-    const raw = window.localStorage.getItem(ENDPOINT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isEndpoint(parsed)) return null;
-    return { url: normalise(parsed.url), token: parsed.token, ...(parsed.paired === true ? { paired: true } : {}) };
-  } catch {
-    return null;
-  }
-}
-
-export function storeEndpoint(endpoint: Endpoint): void {
-  try {
-    window.localStorage.setItem(
-      ENDPOINT_STORAGE_KEY,
-      JSON.stringify({ url: normalise(endpoint.url), token: endpoint.token, ...(endpoint.paired ? { paired: true } : {}) })
-    );
-  } catch {
-    /* a browser that refuses storage still runs for this session */
-  }
-}
-
-export function clearStoredEndpoint(): void {
-  try {
-    window.localStorage.removeItem(ENDPOINT_STORAGE_KEY);
-  } catch {
-    /* nothing to clear */
-  }
-}
-
-/**
- * A remembered core: one pairing or manual connection this device keeps, so
- * switching back needs no new link. The token is the session key the link
- * became, useless anywhere but on its own core, and dead once revoked there.
- * The key is the normalised URL: one entry per core, never two.
- */
-export interface StoredEnvironment {
-  url: string;
-  label: string;
-  token: string;
-  paired: boolean;
-}
-
-export const ENVIRONMENTS_STORAGE_KEY = 'boite.envs';
-
-/** The host part of the URL, port included; the raw URL when it parses as nothing. */
-export function defaultEnvironmentLabel(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-function isEnvironment(value: unknown): value is StoredEnvironment {
-  if (typeof value !== 'object' || value === null) return false;
-  const shape = value as Record<string, unknown>;
-  return (
-    typeof shape['url'] === 'string' &&
-    typeof shape['label'] === 'string' &&
-    typeof shape['token'] === 'string' &&
-    typeof shape['paired'] === 'boolean'
-  );
-}
-
-/**
- * Every remembered core, oldest first. A device that paired before this list
- * existed seeds one entry from its stored endpoint, so nothing is lost.
- */
-export function readEnvironments(): StoredEnvironment[] {
-  let list: StoredEnvironment[] = [];
-  try {
-    const raw = window.localStorage.getItem(ENVIRONMENTS_STORAGE_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) list = parsed.filter(isEnvironment);
-    }
-  } catch {
-    list = [];
-  }
-  if (list.length > 0) return list;
-  const stored = readStoredEndpoint();
-  if (!stored?.paired) return [];
-  const seeded: StoredEnvironment = {
-    url: stored.url,
-    label: defaultEnvironmentLabel(stored.url),
-    token: stored.token,
-    paired: true
-  };
-  storeEnvironments([seeded]);
-  return [seeded];
-}
-
-export function storeEnvironments(envs: StoredEnvironment[]): void {
-  try {
-    window.localStorage.setItem(ENVIRONMENTS_STORAGE_KEY, JSON.stringify(envs));
-  } catch {
-    /* a browser that refuses storage still runs for this session */
-  }
-}
-
-/** The shell discovers its local endpoint on every start; its random port is not a machine identity. */
-export function refreshLocalEnvironment(local: Endpoint): StoredEnvironment[] {
-  const list = readEnvironments().filter(entry => {
-    if (entry.url === normalise(local.url)) return false;
-    let host: string;
-    try { host = new URL(entry.url).hostname; } catch { return true; }
-    const generated = !entry.paired && entry.label === 'This computer';
-    return !(generated && ['localhost', '127.0.0.1', '[::1]'].includes(host));
-  });
-  storeEnvironments(list);
-  return list;
-}
-
-/** Adds the core or refreshes its key, keeping an existing label unless a new one is given. */
-export function upsertEnvironment(entry: {
-  url: string;
-  token: string;
-  paired: boolean;
-  label?: string;
-}): StoredEnvironment[] {
-  const url = normalise(entry.url);
-  const list = readEnvironments();
-  const at = list.findIndex((env) => env.url === url);
-  const label = entry.label ?? list[at]?.label ?? defaultEnvironmentLabel(url);
-  if (at === -1) {
-    list.push({ url, label, token: entry.token, paired: entry.paired });
-  } else {
-    list[at] = { url, label, token: entry.token, paired: entry.paired };
-  }
-  storeEnvironments(list);
-  return list;
-}
-
-/** Forgets the core. Its key stays valid there until revoked; it just opens nothing from here. */
-export function removeEnvironment(url: string): StoredEnvironment[] {
-  const list = readEnvironments().filter((env) => env.url !== normalise(url));
-  storeEnvironments(list);
-  return list;
-}
+const CORE_QUERY_PARAM = 'core';
 
 /**
  * A pairing link pasted by hand: the core it names and the grant inside it.
@@ -196,7 +32,7 @@ export function parsePairingLink(text: string): { url: string; grant: string } |
   const grant = link.searchParams.get(GRANT_QUERY_PARAM);
   if (!grant) return null;
   const core = link.searchParams.get(CORE_QUERY_PARAM);
-  return { url: normalise(core ?? `${link.origin}${link.pathname}`), grant };
+  return { url: withoutTrailingSlashes(core ?? `${link.origin}${link.pathname}`), grant };
 }
 
 /**
@@ -213,11 +49,14 @@ function takeFromQuery(): Endpoint | null {
   const grant = params.get(GRANT_QUERY_PARAM);
   if (!core && !token && !grant) return null;
 
-  const url = normalise(core ?? window.location.origin);
-  const known = !token && !grant ? knownEndpoint(url) : null;
+  const url = withoutTrailingSlashes(core ?? window.location.origin);
+  // A token this device already holds for that core says nothing new: the core is reopened as it is known.
+  const held = heldFor(url);
+  const known = grant ? null : !token ? knownEndpoint(url) : held.keys.includes(token) ? { url, token, paired: true } : null;
+  // What the group brought stays marked whatever the link looks like. Only a grant, once the owner said yes, makes it the owner's.
   const endpoint: Endpoint = known
-    ? { ...known, fromLink: true }
-    : { url, token: token ?? '', ...(grant ? { grant } : {}), fromLink: true };
+    ? { ...known, ...held.marks, fromLink: true }
+    : { url, token: token ?? '', ...(grant ? { grant } : held.marks), fromLink: true };
 
   params.delete(CORE_QUERY_PARAM);
   params.delete(PAIR_QUERY_PARAM);
@@ -229,16 +68,74 @@ function takeFromQuery(): Endpoint | null {
   return endpoint;
 }
 
-export function insideTauri(): boolean {
-  return window.__TAURI_INTERNALS__ !== undefined;
+/** Whether the address bar still carries a link to a core: a pairing link, a token or a `?core=`. Read before the link is taken. */
+export function opensFromLink(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return [CORE_QUERY_PARAM, PAIR_QUERY_PARAM, GRANT_QUERY_PARAM].some((name) => params.get(name));
 }
 
-/** Whether a core at this address served the page, the only core a notification's `?thread=` link can mean. */
-export function servesThisPage(url: string): boolean {
-  try { return new URL(url).origin === window.location.origin; } catch { return false; }
+/** The core a `?core=` link names, with or without a key of its own, read before the link is taken. */
+export function linkedCore(): string | null {
+  const core = new URLSearchParams(window.location.search).get(CORE_QUERY_PARAM);
+  return core ? withoutTrailingSlashes(core) : null;
+}
+
+/**
+ * What a tapped notification put in the address: `?thread=`, and `?member=`
+ * when another machine of the group sent it through this page's core
+ * (`member`, since `?core=` is a pairing link's address of a core). Taken off
+ * at once, so a reload during the boot does not jump there again.
+ */
+export function takeNotificationTarget(): { thread: string | null; member: string | null; key: string | null; limits: boolean } {
+  const query = new URLSearchParams(window.location.search);
+  const thread = query.get('thread');
+  const member = query.get('member');
+  const key = query.get('key');
+  const limits = query.get('limits') === '1';
+  if (thread !== null || member !== null || key !== null || query.has('limits')) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('thread');
+    url.searchParams.delete('member');
+    url.searchParams.delete('key');
+    url.searchParams.delete('limits');
+    window.history.replaceState(window.history.state, '', url);
+  }
+  // A limit alert names a machine and no thread.
+  const memberId = (thread || limits) && member !== null && /^[0-9a-f]{64}$/.test(member) ? member : null;
+  // `key` is a page notice's machine and thread (`openNotification`), for a machine with no group id.
+  return { thread: thread || null, member: memberId, key: thread && memberId === null && key && key.length <= 600 ? key : null, limits };
+}
+
+/**
+ * A path the core answers on its own HTTP server (`/file/...`, `/view/...`),
+ * as an address of the core at `endpointUrl`. Joined, not resolved: a core
+ * reached through a relay route answers under that route's path.
+ */
+export function coreHref(endpointUrl: string, path: string): string {
+  return `${withoutTrailingSlashes(endpointUrl)}${path}`;
+}
+
+/**
+ * For a machine reached through another member's relay route, what opens the
+ * way on that member: this device's signature for it, or the key this device
+ * keeps for it, where it keeps it. Null for an address that is no relay, or a
+ * member it holds nothing for.
+ */
+export function relayKeyFor(url: string): string | { coreId: string; hello: DeviceHello } | null {
+  const relay = parseGroupRelayUrl(url);
+  if (relay === null) return null;
+  const stored = readStoredEndpoint();
+  const held = [stored?.url === relay.member ? stored : undefined, readEnvironments().find((env) => env.url === relay.member)].filter((place) => place !== undefined);
+  const signs = held.find((place) => place.signs !== undefined)?.signs;
+  if (signs !== undefined) {
+    const hello = heldDeviceKey()?.hello(signs);
+    if (hello !== undefined) return { coreId: signs, hello };
+  }
+  return held.find((place) => place.token !== '')?.token ?? null;
 }
 
 let shellRefusal: string | null = null;
+let shellRestart: number | null = null;
 
 /**
  * Why the shell gave no endpoint the last time it was asked: its own sentence
@@ -249,30 +146,85 @@ export function shellEndpointError(): string | null {
   return shellRefusal;
 }
 
-export async function fromTauri(): Promise<Endpoint | null> {
+export function takeShellRestartGeneration(): number | null {
+  const generation = shellRestart;
+  shellRestart = null;
+  return generation;
+}
+
+export async function restartTauriCore(generation: number): Promise<Endpoint> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const result: unknown = await invoke('core_restart', { generation });
+  if (!isEndpoint(result)) throw new Error('the shell answered with no core address');
+  return { url: withoutTrailingSlashes(result.url), token: result.token, local: true };
+}
+
+export async function fromTauri(reconnecting = false): Promise<Endpoint | null> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const result: unknown = await invoke('core_endpoint');
+    const result: unknown = await invoke('core_endpoint', { reconnecting });
+    shellRestart = null;
     shellRefusal = isEndpoint(result) ? null : 'the shell answered with no core address';
-    return isEndpoint(result) ? { url: normalise(result.url), token: result.token, local: true } : null;
+    return isEndpoint(result) ? { url: withoutTrailingSlashes(result.url), token: result.token, local: true } : null;
   } catch (error) {
-    shellRefusal = error instanceof Error ? error.message : String(error);
+    const refusal = error as { message?: unknown; restartGeneration?: unknown } | null;
+    shellRestart = typeof refusal?.restartGeneration === 'number' ? refusal.restartGeneration : null;
+    shellRefusal = typeof refusal?.message === 'string' ? refusal.message : errorText(error);
+    return null;
+  }
+}
+
+/** Read the local identity without waiting for the native core to start. */
+export async function recordedShellEndpoint(): Promise<Endpoint | null> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result: unknown = await invoke('core_endpoint', { recorded: true });
+    return isEndpoint(result) ? { url: withoutTrailingSlashes(result.url), token: result.token, local: true } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the local core does before it serves, as the shell reads it from `core.starting.json`. */
+export interface ShellStarting { phase: string; startedAt: number; bytes: number }
+
+/** The long work the shell's core announced before serving, or null: none, or a shell without the command. */
+export async function shellStarting(): Promise<ShellStarting | null> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const result = await invoke<ShellStarting | null>('core_starting');
+    return result !== null && typeof result === 'object' && typeof result.phase === 'string' ? result : null;
+  } catch {
     return null;
   }
 }
 
 function fromOrigin(): Endpoint | null {
+  // The Android app's page is no machine's: nothing to connect to until a machine is added.
+  if (mobileApp()) return null;
   const protocol = window.location.protocol;
   if (protocol !== 'http:' && protocol !== 'https:') return null;
-  return { url: normalise(window.location.origin), token: '' };
+  return { url: withoutTrailingSlashes(window.location.origin), token: '' };
 }
 
 /** The stored core or a remembered one at this address, with the key this device holds for it. */
+/**
+ * What this device holds for a core, in both places a key is saved: the keys,
+ * and the group's marks if either place has them. A machine the group brought
+ * is one wherever its key sits.
+ */
+function heldFor(url: string): { keys: string[]; marks: { coreId?: string; groupId?: string } } {
+  const stored = readStoredEndpoint();
+  const places = [stored?.url === url ? stored : undefined, readEnvironments().find((env) => env.url === url)].filter((place) => place !== undefined);
+  const marked = places.find((place) => place.coreId !== undefined);
+  return { keys: places.map((place) => place.token), marks: marked === undefined ? {} : brought(marked) };
+}
+
 function knownEndpoint(url: string): Endpoint | null {
   const stored = readStoredEndpoint();
   if (stored?.url === url) return stored;
   const remembered = readEnvironments().find((env) => env.url === url);
-  return remembered ? { url, token: remembered.token, ...(remembered.paired ? { paired: true } : {}) } : null;
+  return remembered ? { url, token: remembered.token, ...(remembered.paired ? { paired: true } : {}), ...brought(remembered), ...signsOf(remembered) } : null;
 }
 
 /**
@@ -281,9 +233,41 @@ function knownEndpoint(url: string): Endpoint | null {
  * `?core=` would otherwise point this UI at a stranger who then sees every
  * prompt typed here, so the user is asked first, and a missing asker refuses.
  */
+/** The machine this device's key signs for at `url`, when its key is what opens it there. */
+export function signsFor(url: string): string | undefined {
+  const stored = readStoredEndpoint();
+  if (stored?.url === withoutTrailingSlashes(url) && stored.signs !== undefined) return stored.signs;
+  return readEnvironments().find((env) => env.url === withoutTrailingSlashes(url))?.signs;
+}
+
+/** Addresses of the machines of this device's group, as its members last listed them: a link to one asks nothing. */
+const GROUP_ADDRESSES_STORAGE_KEY = 'boite.group.addresses';
+
+export function rememberGroupAddresses(addresses: readonly string[]): void {
+  try { window.localStorage.setItem(GROUP_ADDRESSES_STORAGE_KEY, JSON.stringify([...new Set(addresses.map(withoutTrailingSlashes))].slice(0, 256))); } catch { /* storage refused */ }
+}
+
+function isGroupAddress(url: string): boolean {
+  try {
+    const list: unknown = JSON.parse(window.localStorage.getItem(GROUP_ADDRESSES_STORAGE_KEY) ?? '[]');
+    return Array.isArray(list) && list.includes(url);
+  } catch {
+    return false;
+  }
+}
+
 async function followLink(endpoint: Endpoint, approve?: (url: string) => Promise<boolean>): Promise<boolean> {
-  if (endpoint.url === normalise(window.location.origin) || knownEndpoint(endpoint.url) !== null) return true;
-  return approve ? await approve(endpoint.url) : false;
+  // A machine of this device's own group is no stranger: its key already opens it.
+  const known = endpoint.url === withoutTrailingSlashes(window.location.origin) || knownEndpoint(endpoint.url) !== null || isGroupAddress(endpoint.url);
+  // A link that carries a key of its own, a grant or a token, turns a machine the group brought into
+  // the owner's, out of the group's hands. A machine the group removed can make such a link itself: the owner is asked.
+  const held = heldFor(endpoint.url);
+  const promotes = held.marks.coreId !== undefined && (endpoint.grant !== undefined || !held.keys.includes(endpoint.token));
+  if (known && !promotes) return true;
+  if (approve === undefined || !(await approve(endpoint.url))) return false;
+  // The owner said yes to that address: what the group dropped there before is past.
+  setDropped(endpoint.url, null);
+  return true;
 }
 
 /**
@@ -294,18 +278,23 @@ async function followLink(endpoint: Endpoint, approve?: (url: string) => Promise
  */
 export async function resolveEndpoint(
   preferLocal = false,
-  approve?: (url: string) => Promise<boolean>
+  approve?: (url: string) => Promise<boolean>,
+  local: () => Promise<Endpoint | null> = fromTauri
 ): Promise<Endpoint | null> {
+  const before = readStoredEndpoint();
   const linked = takeFromQuery();
   if (linked && (await followLink(linked, approve))) return linked;
+  // A key the group brought over plain HTTP that another window stored while the owner answered the link was vetted by nobody:
+  // the window opens on the core the start read, unless the group dropped that one meanwhile too.
+  const read = readStoredEndpoint();
+  const standing = before !== null && !isDropped(before.url) && !isMemberDropped(before.groupId, before.coreId, before.epoch) ? before : null;
+  const stored = linked !== null && read?.coreId !== undefined && read.url.startsWith('http://') && (read.url !== before?.url || read.token !== before.token) ? standing : read;
 
   if (insideTauri()) {
-    const stored = readStoredEndpoint();
     if (stored?.paired && !preferLocal) return stored;
-    return await fromTauri();
+    return await local();
   }
 
-  const stored = readStoredEndpoint();
   if (stored) return stored;
 
   return fromOrigin();

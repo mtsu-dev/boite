@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { providerLogos } from '../lib/provider-logos';
+  import { providerLogoOf } from '../lib/provider-logos';
 
   /**
    * The provider's own mark in its own colours, or its initial in
@@ -14,7 +14,7 @@
     size?: number;
   } = $props();
 
-  let logo = $derived(providerLogos[providerId] ?? null);
+  let logo = $derived(providerLogoOf(providerId));
   let initial = $derived((providerId.trim()[0] ?? '?').toUpperCase());
 </script>
 
@@ -58,7 +58,7 @@
     data-initial={providerId}
     style="width: {size}px; height: {size}px; font-size: {Math.round(size * 0.72)}px"
   >
-    {initial}
+    <span class="ui-label">{initial}</span>
   </span>
 {/if}
 

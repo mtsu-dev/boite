@@ -1,5 +1,4 @@
-import { accentHex, colorTools, detailTokens, normalizeHex, paletteTokens, parseColorState, type ColorState, type Palette, type PaletteDetails, type ColorRole } from './color-math';
-export { parseColorState } from './color-math';
+import { accentHex, colorTools, detailTokens, normalizeHex, paletteTokens, parseColorState, type ColorState, type Palette, type PaletteDetails, type ColorRole } from './color-math.ts';
 
 export type ColorMode = 'dark' | 'light';
 export type PaletteId = 'default' | 'oled' | 'catppuccin' | 'tokyo-night' | 'nord' | 'gruvbox' | 'amethyst';
@@ -16,9 +15,9 @@ export function colorMode(): ColorMode { return document.documentElement.dataset
 function hue(): number {
   try {
     const raw = localStorage.getItem('boite.accent-hue');
-    const value = raw === null ? 260 : Number(raw);
-    return Number.isFinite(value) && value >= 0 && value <= 360 ? value : 260;
-  } catch { return 260; }
+    const value = raw === null ? 295 : Number(raw);
+    return Number.isFinite(value) && value >= 0 && value <= 360 ? value : 295;
+  } catch { return 295; }
 }
 export function presetPalette(id: PaletteId, mode: ColorMode): Palette {
   if (id === 'oled') mode = 'dark';
@@ -37,7 +36,7 @@ export function readPalette(mode = colorMode()): Palette {
   return saved ? { ...saved, accent: saved.accent ?? accentHex(hue()) } : presetPalette('default', mode);
 }
 export function hasCustomColors(mode = colorMode()): boolean { return !!state()[mode]; }
-const TOKEN_NAMES = ['--color-background', '--color-frame', '--color-surface-2', '--color-foreground', '--color-on-foreground', '--color-accent', '--color-accent-ink', '--color-reasoning-on', '--accent-hue', '--color-danger-hover', '--color-on-danger', ...Object.values(detailTokens)];
+const TOKEN_NAMES = ['--color-background', '--color-frame', '--color-surface-2', '--color-foreground', '--color-on-foreground', '--color-accent', '--color-accent-ink', '--color-reasoning-on', '--accent-hue', '--color-danger-hover', '--color-on-danger', '--color-on-live', ...Object.values(detailTokens)];
 export function applyColors(mode = colorMode()): void {
   const root = document.documentElement;
   for (const name of TOKEN_NAMES) root.style.removeProperty(name);

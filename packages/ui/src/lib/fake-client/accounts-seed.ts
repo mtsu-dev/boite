@@ -1,5 +1,6 @@
 import {
   type Account,
+  type ModelInfo,
   type ProviderSummary
 } from '@boite/contracts';
 import {
@@ -16,6 +17,80 @@ import {
   T0
 } from './shared.ts';
 
+/** Native Claude catalog for tests only; discovery supplies it separately from the descriptor. */
+export const CLAUDE_MODELS: ModelInfo[] = [
+  {
+    id: 'claude-fable-5-1', name: 'Fable 5.1', badge: 'new', effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+        { id: 'xhigh', label: 'Extra high' },
+        { id: 'max', label: 'Max' },
+        { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
+      ],
+      default: 'high'
+    }
+  },
+  {
+    id: 'claude-opus-5-5', name: 'Opus 5.5', speeds: [{ id: 'fast', label: 'Fast' }], effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+        { id: 'xhigh', label: 'Extra high' },
+        { id: 'max', label: 'Max' },
+        { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
+      ],
+      default: 'high'
+    }
+  },
+  {
+    id: 'claude-sonnet-5-5', name: 'Sonnet 5.5', default: true, effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+        { id: 'xhigh', label: 'Extra high' },
+        { id: 'max', label: 'Max' },
+        { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
+      ],
+      default: 'high'
+    }
+  },
+  {
+    id: 'claude-fable-5', name: 'Fable 5', legacy: true, effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' }
+      ],
+      default: 'high'
+    }
+  },
+  {
+    id: 'claude-opus-4-8', name: 'Opus 4.8', legacy: true, effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' }
+      ],
+      default: 'high'
+    }
+  },
+  {
+    id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', legacy: true, effort: {
+      levels: [
+        { id: 'low', label: 'Low' },
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' }
+      ],
+      default: 'high'
+    }
+  },
+  { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', legacy: true }
+];
+
 /** Every call creates independent provider and account records. */
 export function seedAccounts() {
   const providers: ProviderSummary[] = [
@@ -29,78 +104,7 @@ export function seedAccounts() {
       source: 'shipped',
       available: true,
       executable: 'C:\\Users\\you\\.local\\bin\\claude.exe',
-      models: [
-        {
-          id: 'claude-fable-5-1', name: 'Fable 5.1', badge: 'new', effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' },
-              { id: 'xhigh', label: 'Extra high' },
-              { id: 'max', label: 'Max' },
-              { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
-            ],
-            default: 'high'
-          }
-        },
-        {
-          id: 'claude-opus-5', name: 'Opus 5', speeds: [{ id: 'fast', label: 'Fast' }], effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' },
-              { id: 'xhigh', label: 'Extra high' },
-              { id: 'max', label: 'Max' },
-              { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
-            ],
-            default: 'high'
-          }
-        },
-        {
-          id: 'claude-sonnet-5', name: 'Sonnet 5', default: true, effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' },
-              { id: 'xhigh', label: 'Extra high' },
-              { id: 'max', label: 'Max' },
-              { id: 'ultrathink', label: 'Ultrathink', description: 'Extended thinking, asked for in the prompt' }
-            ],
-            default: 'high'
-          }
-        },
-        {
-          id: 'claude-fable-5', name: 'Fable 5', legacy: true, effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' }
-            ],
-            default: 'high'
-          }
-        },
-        {
-          id: 'claude-opus-4-8', name: 'Opus 4.8', legacy: true, effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' }
-            ],
-            default: 'high'
-          }
-        },
-        {
-          id: 'claude-sonnet-4-6', name: 'Sonnet 4.6', legacy: true, effort: {
-            levels: [
-              { id: 'low', label: 'Low' },
-              { id: 'medium', label: 'Medium' },
-              { id: 'high', label: 'High' }
-            ],
-            default: 'high'
-          }
-        },
-        { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', legacy: true }
-      ],
+      models: [],
       install: null,
       capabilities: {
         approvals: true,
@@ -150,6 +154,7 @@ export function seedAccounts() {
     {
       id: UPDATABLE_ID,
       name: 'OpenCode',
+      deprecated: { replacedBy: 'opencode-v2' },
       shortName: 'OpenCode',
       protocol: 'acp',
       login: { kind: 'terminal' },
@@ -171,7 +176,29 @@ export function seedAccounts() {
         hooks: false,
         checkpoint: false,
         images: false,
-        planMode: false,
+        planMode: true,
+        resume: true
+      }
+    },
+    {
+      id: 'opencode-v2',
+      acpSteering: true,
+      name: 'OpenCode 2',
+      shortName: 'OpenCode 2',
+      protocol: 'acp',
+      login: { kind: 'terminal' },
+      alwaysIsolated: false,
+      source: 'shipped',
+      available: true,
+      executable: 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.exe',
+      models: [{ id: 'default', name: 'OpenCode default', default: true }],
+      install: null,
+      capabilities: {
+        approvals: true,
+        hooks: true,
+        checkpoint: false,
+        images: true,
+        planMode: true,
         resume: true
       }
     },
@@ -210,31 +237,19 @@ export function seedAccounts() {
     executable: `${DATA_DIR}\\demo\\${provider.id}.exe`,
     models: [{ id: 'default', name: `${provider.name} default`, default: true }],
     capabilities: {
-      approvals: provider.protocol !== 'pi', hooks: false, checkpoint: false,
-      images: false, planMode: provider.protocol !== 'pi', resume: true
+      approvals: provider.protocol !== 'pi', hooks: false, checkpoint: provider.protocol === 'pi',
+      images: provider.protocol === 'pi', planMode: provider.protocol !== 'pi', resume: true
     },
     install: null,
     alwaysIsolated: false
   })));
-  // The `agy` command the user installed themselves: the same Antigravity to
-  // them, drawn in its row. It has no sign-in of its own, so the core made its
-  // default account and it reads as ready.
-  providers.push({
-    id: 'antigravity-cli',
-    name: 'Antigravity CLI',
-    shortName: 'agy',
-    protocol: 'agy',
-    login: false,
-    alwaysIsolated: false,
-    source: 'shipped',
-    available: true,
-    executable: `${DATA_DIR}\\demo\\agy.exe`,
-    models: [{ id: 'default', name: 'Antigravity CLI default', default: true }],
-    install: null,
-    capabilities: { approvals: false, hooks: false, checkpoint: false, images: false, planMode: true, resume: true }
-  });
   // The core's drivers that write titles (`ProviderSummary.titles`).
-  for (const provider of providers) provider.titles = ['claude-sdk', 'codex-appserver', 'echo'].includes(provider.protocol);
+  for (const provider of providers) provider.titles = ['claude-sdk', 'codex-appserver', 'echo', 'pi'].includes(provider.protocol);
+  // The core's `summarize`: every summary says whether it is on, and an
+  // experimental one is off until the user turns it on.
+  for (const provider of providers) provider.enabled = provider.experimental !== true;
+  // The core's `descriptorRevision`: no descriptor here changes but by `providers.addLocal`'s new one.
+  for (const provider of providers) provider.descriptorRevision = `${provider.id}-1`;
   const accounts: Account[] = [
     {
       id: 'a-echo',
@@ -259,7 +274,7 @@ export function seedAccounts() {
     {
       id: 'a-claude-main',
       providerId: 'claude',
-      label: 'Default login',
+      label: 'Default',
       isolationDir: null,
       status: 'ok',
       identity: 'you@example.com',
@@ -284,23 +299,15 @@ export function seedAccounts() {
       createdAt: T0
     }
   ];
-  accounts.push(...PROBE_PROVIDERS.map((provider): Account => ({
-    id: `a-${provider.id}`,
-    providerId: provider.id,
+  const defaultProviders = [...PROBE_PROVIDERS.map((provider) => provider.id), 'opencode-v2'];
+  accounts.push(...defaultProviders.map((providerId): Account => ({
+    id: `a-${providerId}`,
+    providerId,
     label: 'Default',
     isolationDir: null,
     status: 'ok',
     identity: 'you@example.com',
     createdAt: T0
   })));
-  accounts.push({
-    id: 'a-antigravity-cli',
-    providerId: 'antigravity-cli',
-    label: 'Default',
-    isolationDir: null,
-    status: 'ok',
-    identity: 'you@example.com',
-    createdAt: T0
-  });
   return { providers, accounts };
 }

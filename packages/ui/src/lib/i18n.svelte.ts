@@ -19,16 +19,22 @@
  * import of its own. Components read it through `./strings`, which re-exports
  * it; the catalogues are imported by this file and by nobody else.
  *
- * English is bundled with this file. Every other language is a chunk of its
- * own, so an English screen never downloads French: index.html preloads the
- * one the device speaks (`localePreload` in vite.config.ts), the boot awaits it
- * before the first frame, and a switch in the settings swaps once it landed.
+ * Every language, English included, is a chunk of its own, and a device loads
+ * only the one it speaks: index.html preloads it (`localePreload` in
+ * vite.config.ts), the boot awaits it before the first frame, and a switch in
+ * the settings swaps once the new one landed. A translation's chunk is whole:
+ * the build writes it over English (`catalogue-plugin.ts`), so a sentence it
+ * lacks answers in English without the English chunk.
  */
 
-import { strings as en, fill, type Strings } from './strings.en';
+import type { Strings } from './strings.en';
 
-export { fill };
 export type { Strings };
+
+/** `fill('New thread in {project}', { project: 'boite' })`. */
+export function fill(template: string, values: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
+}
 
 /**
  * The catalogue as a translation sees it: every sentence a plain `string`
@@ -67,17 +73,21 @@ export const DEFAULT_LOCALE: Locale = 'en';
 
 export const LOCALES: readonly Locale[] = ['en', 'fr'];
 
-const LOADERS: Record<Exclude<Locale, 'en'>, () => Promise<Translation>> = {
+const LOADERS: Record<Locale, () => Promise<Translation>> = {
+  en: () => import('./strings.en').then((module) => module.strings),
   fr: () => import('./strings.fr').then((module) => module.fr)
 };
 
-/** The catalogues this page holds so far. A lookup in one not here yet answers English. */
-let catalogues = $state.raw<Partial<Record<Locale, Translation>>>({ en });
+/**
+ * The catalogues this page holds so far. A lookup in one not here yet answers
+ * from English, else from whichever landed: the boot holds at least one.
+ */
+let catalogues = $state.raw<Partial<Record<Locale, Translation>>>({});
 const loading = new Map<Locale, Promise<void>>();
 
 /** Fetches a language once. A failed fetch (offline, cold cache) is tried again on the next ask. */
 export function loadLocale(locale: Locale): Promise<void> {
-  if (catalogues[locale] || locale === 'en') return Promise.resolve();
+  if (catalogues[locale]) return Promise.resolve();
   let pending = loading.get(locale);
   if (!pending) {
     pending = LOADERS[locale]()
@@ -92,7 +102,7 @@ export function isLocale(value: unknown): value is Locale {
   return typeof value === 'string' && (LOCALES as readonly string[]).includes(value);
 }
 
-export function isLocaleSetting(value: unknown): value is LocaleSetting {
+function isLocaleSetting(value: unknown): value is LocaleSetting {
   return value === 'system' || isLocale(value);
 }
 
@@ -153,20 +163,60 @@ export function activeLocale(): Locale {
 }
 
 /**
- * The tag `Intl` formats dates and numbers with. When the machine speaks the
- * language the app is set to, its own tag is used, so a French machine keeps
- * its day order and its 24 hour clock; otherwise the bare language answers,
- * because an app speaking English should read like one.
+ * The tag `Intl` formats dates and numbers with: the language the app speaks,
+ * in the machine's region, so an English app on a Swiss machine shows `19:40`
+ * and `7 Oct` the way the rest of that machine does.
+ *
+ * The region comes from the desktop shell first (`window.__BOITE_REGION__`,
+ * `apps/shell/src-tauri/src/platform/region.rs`), which reads the operating
+ * system's regional format; the webview itself only reports languages. A
+ * shell tag without a region means none; a missing or unparsable one falls
+ * back to the webview, where it is the region of a machine language matching
+ * the app's, then of the first one carrying any. A clock the shell names
+ * explicitly (12 or 24 hours) overrides the region's.
+ * The last answer is kept and checked by reference, since every formatted row
+ * asks with the same inputs: the browser hands back the same
+ * `navigator.languages` array until the languages change.
  */
+let last: { inputs: readonly unknown[]; tag: string } = { inputs: [], tag: '' };
+
 export function formatLocale(): string {
-  const active = activeLocale();
-  if (typeof navigator === 'undefined') return active;
-  for (const raw of [...(navigator.languages ?? []), navigator.language]) {
-    if (typeof raw !== 'string') continue;
-    const tag = raw.trim();
-    if (tag.toLowerCase().split('-')[0] === active) return tag;
+  const shell = typeof window === 'undefined' ? undefined : window.__BOITE_REGION__;
+  const languages = typeof navigator === 'undefined' ? undefined : navigator.languages;
+  const language = typeof navigator === 'undefined' ? undefined : navigator.language;
+  const inputs = [activeLocale(), shell?.locale, shell?.hour12, languages, language];
+  if (last.tag === '' || inputs.some((input, at) => input !== last.inputs[at])) {
+    last = { inputs, tag: formatTag(activeLocale(), shell, [...(languages ?? []), language]) };
   }
-  return active;
+  return last.tag;
+}
+
+function formatTag(active: Locale, shell: Window['__BOITE_REGION__'], machine: unknown[]): string {
+  const shellTag = parse(shell?.locale);
+  let region: string | undefined;
+  if (shellTag) {
+    // A shell tag without a region means none, not the webview's.
+    region = shellTag.region;
+  } else {
+    const parsed = machine.map(parse);
+    region = parsed.find((locale) => locale?.language === active && locale.region)?.region
+      ?? parsed.find((locale) => locale?.region)?.region;
+  }
+  const clock = typeof shell?.hour12 === 'boolean' ? `-u-hc-${shell.hour12 ? 'h12' : 'h23'}` : '';
+  try {
+    return Intl.getCanonicalLocales(`${active}${region ? `-${region}` : ''}${clock}`)[0] ?? active;
+  } catch {
+    return active;
+  }
+}
+
+function parse(raw: unknown): Intl.Locale | undefined {
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
+  try {
+    return new Intl.Locale(raw.trim());
+  } catch {
+    return undefined;
+  }
 }
 
 /** Stamps `<html lang>`, so the browser hyphenates and reads the page in the right language. */
@@ -178,9 +228,22 @@ function stamp(): void {
 /**
  * Stores the choice and swaps every sentence on screen in one commit, once the
  * language has loaded: until then the screen stays in the one it speaks. A
- * language that cannot load is still stored, and shows in English meanwhile.
+ * language that cannot load is still stored, and shows in English meanwhile
+ * (or in the one the screen holds, when English cannot load either).
  */
 let latest: LocaleSetting | null = null;
+const switched = new Set<() => void>();
+
+/**
+ * Runs `listener` each time a language pick lands on screen, for a sentence
+ * saved as data rather than read from the catalogue (this computer's default
+ * name). Returns the function that stops it.
+ */
+export function onLocaleSwitch(listener: () => void): () => void {
+  switched.add(listener);
+  return () => switched.delete(listener);
+}
+
 export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
   latest = setting;
   const apply = () => {
@@ -189,27 +252,38 @@ export function setLocaleSetting(setting: LocaleSetting): Promise<void> {
     state.setting = setting;
     writeLocaleSetting(setting);
     stamp();
+    for (const listener of switched) listener();
   };
   const target = setting === 'system' ? machineLocale : setting;
   if (catalogues[target]) {
     apply();
     return Promise.resolve();
   }
-  return loadLocale(target).then(apply, apply);
+  return loadLocale(target).then(apply, () => loadLocale(DEFAULT_LOCALE).then(apply, apply));
 }
 
-/** Applies the stored language on boot and loads it. `main.ts` awaits it before the first frame. */
+/**
+ * Applies the stored language on boot and loads it, English when it cannot.
+ * `main.ts` awaits it before the first frame, and draws nothing of the app when
+ * it rejects: with no catalogue at all, every sentence would be missing
+ * (`lib/boot-failure.ts` says so and retries instead).
+ */
 export function startLocale(): Promise<void> {
   state.setting = readLocaleSetting();
   stamp();
-  return loadLocale(activeLocale()).catch(() => undefined);
+  return loadLocale(activeLocale()).catch(() => loadLocale(DEFAULT_LOCALE));
+}
+
+/** What answers a key the active catalogue has not got: English, else the catalogue this page holds. */
+function fallback(): Translation | undefined {
+  return catalogues[DEFAULT_LOCALE] ?? Object.values(catalogues)[0];
 }
 
 /**
  * The lookup. `path` is the keys walked so far, so a node is resolved against
- * the active catalogue on every read and falls back to English key by key: a
- * translation missing one sentence shows that sentence in English rather than
- * a dotted path, and never loses the ones around it.
+ * the active catalogue on every read and falls back key by key: a language
+ * that has not landed yet shows the sentence in English (`fallback`) rather
+ * than a dotted path, and never loses the ones around it.
  */
 function resolve(root: unknown, path: readonly string[]): unknown {
   let node: unknown = root;
@@ -234,7 +308,7 @@ function node(path: readonly string[]): object {
   const read = (key: string): unknown => {
     const next = [...path, key];
     const value = resolve(catalogues[activeLocale()], next);
-    return value === undefined ? resolve(en, next) : value;
+    return value === undefined ? resolve(fallback(), next) : value;
   };
 
   const made = new Proxy(Object.create(null) as object, {
@@ -251,9 +325,9 @@ function node(path: readonly string[]): object {
     },
     ownKeys() {
       const active = resolve(catalogues[activeLocale()], path);
-      const fallback = resolve(en, path);
+      const backing = resolve(fallback(), path);
       const keys = new Set<string>();
-      for (const source of [fallback, active]) {
+      for (const source of [backing, active]) {
         if (source !== null && typeof source === 'object') for (const key of Object.keys(source)) keys.add(key);
       }
       return [...keys];

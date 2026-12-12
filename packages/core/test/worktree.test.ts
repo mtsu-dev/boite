@@ -1,10 +1,14 @@
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { slugOf, worktreeRoot } from '../src/worktree.ts';
-import { startTestCore } from './harness.ts';
+import { worktreeRemovalKey } from '../src/worktree-cleanup-state.ts';
+import { echoDriver } from '../src/drivers/echo.ts';
+import { setDriver } from '../src/drivers/index.ts';
+import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import type { CoreClient } from '../src/client.ts';
+import { rejection, thrown } from './settle.ts';
 
 let harness: TestCore;
 let client: CoreClient;
@@ -57,15 +61,278 @@ async function echoAccount(): Promise<string> {
 }
 
 describe('a thread in its own worktree', () => {
-  test('workspace recovery reattaches a surviving branch after its directory was removed', async () => {
+  test('new worktrees fetch the remote default tip and use its local branch offline', async () => {
+    const project = await repoProject();
+    const remote = await repoProject('remote');
+    git(remote.path, 'branch', '-m', 'trunk');
+    git(project.path, 'remote', 'add', 'origin', remote.path);
+    git(project.path, 'fetch', 'origin', 'trunk');
+    git(project.path, 'remote', 'set-head', 'origin', 'trunk');
+    git(project.path, 'branch', 'trunk', 'origin/trunk');
+    const local = git(project.path, 'rev-parse', 'trunk');
+    git(project.path, 'checkout', '-b', 'unrelated');
+    git(project.path, 'commit', '-q', '--allow-empty', '-m', 'unrelated work');
+    git(remote.path, 'commit', '-q', '--allow-empty', '-m', 'latest remote work');
+    const latest = git(remote.path, 'rev-parse', 'HEAD');
+    const params = { projectId: project.id, providerId: 'echo', accountId: await echoAccount(), worktree: {} };
+    const direct = await client.call('threads.create', params);
+    expect(git(direct.cwd, 'rev-parse', 'HEAD')).toBe(latest);
+
+    const preparationId = 'remote_default_base';
+    await client.call('drafts.prepare', { ...params, preparationId });
+    git(remote.path, 'commit', '-q', '--allow-empty', '-m', 'after the draft was reserved');
+    const draft = await client.call('threads.create', { ...params, preparationId });
+    expect(git(draft.cwd, 'rev-parse', 'HEAD')).toBe(latest);
+
+    git(project.path, 'remote', 'set-url', 'origin', join(harness.dataDir, 'offline'));
+    const offline = await client.call('threads.create', params);
+    expect(git(offline.cwd, 'rev-parse', 'HEAD')).toBe(local);
+  });
+
+  test('a failed checkout hook releases a clean direct worktree and its explicit branch', async () => {
+    const project = await repoProject();
+    const hooks = join(harness.dataDir, 'checkout-hooks');
+    mkdirSync(hooks);
+    git(project.path, 'config', 'core.hooksPath', hooks);
+    const hook = join(hooks, 'post-checkout');
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const branch = 'fixture/failed-checkout';
+    const params = { projectId: project.id, providerId: 'echo', accountId: await echoAccount(), worktree: { branch } };
+    expect(await thrown(client.call('threads.create', params))).toThrow('git worktree add failed');
+    expect(await client.call('threads.list', {})).toHaveLength(0);
+    expect(git(project.path, 'branch', '--list', branch)).toBe('');
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).not.toContain(branch);
+    expect(existsSync(join(worktreeRoot(project.path), 'fixture-failed-checkout'))).toBe(false);
+
+    unlinkSync(hook);
+    expect((await client.call('threads.create', params)).branch).toBe(branch);
+
+    writeFileSync(hook, '#!/bin/sh\necho "hook output" > keep.txt\nexit 1\n', { mode: 0o755 });
+    const dirty = 'fixture/dirty-checkout';
+    expect(await thrown(client.call('threads.create', { ...params, worktree: { branch: dirty } }))).toThrow('git worktree add failed');
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).toContain(dirty);
+    expect(readFileSync(join(worktreeRoot(project.path), 'fixture-dirty-checkout', 'keep.txt'), 'utf8').trim()).toBe('hook output');
+  });
+
+  test('explicit branch names stop at 48 characters before creating a thread or worktree', async () => {
+    const project = await repoProject();
+    const base = { projectId: project.id, providerId: 'echo', accountId: await echoAccount() };
+    const branch = 'feature/' + 'a'.repeat(41);
+    const before = await client.call('threads.list', {});
+    expect((await rejection(client.call('threads.create', { ...base, worktree: { branch } }))).reason).toMatchObject({
+      rpc: { data: { field: 'branch', maxLength: 48, actualLength: 49, expected: 'at most 48 characters' } },
+    });
+    expect(await client.call('threads.list', {})).toEqual(before);
+    expect(git(project.path, 'branch', '--list', branch).trim()).toBe('');
+    expect(existsSync(worktreeRoot(project.path))).toBe(false);
+    const accepted = await client.call('threads.create', { ...base, worktree: { branch: branch.slice(0, 48) } });
+    expect(accepted.branch).toBe(branch.slice(0, 48));
+  });
+
+  test('generated branch collision suffixes fit within the full name limit', async () => {
     const project = await repoProject();
     const row = harness.core.projects.require(project.id);
-    const branch = 'boite/recovered-directory';
-    const original = await harness.core.worktrees.ensure('thr_recover', row, branch);
+    const placed = await harness.core.worktrees.add('thr_name_limit', row);
+    const slug = 'a'.repeat(40);
+    for (let n = 1; n <= 9; n += 1) git(project.path, 'branch', `boite/${slug}${n === 1 ? '' : `-${n}`}`);
+    const branch = await harness.core.worktrees.nameBranch('thr_name_limit', placed.path, placed.branch, slug);
+    expect(branch).toBe(`boite/${'a'.repeat(39)}-10`);
+    expect(branch!.length).toBe(48);
+    expect(git(placed.path, 'branch', '--show-current').trim()).toBe(branch!);
+  });
+
+  test('one title call names the temporary branch while the first turn runs without moving files or losing commits', async () => {
+    let titleCalls = 0;
+    const releaseTurn = Promise.withResolvers<void>();
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      startTurn: ctx => {
+        const handle = echoDriver.startTurn(ctx);
+        return {
+          ...handle,
+          done: handle.done.then(async result => { await releaseTurn.promise; return result; }),
+          stop: () => { releaseTurn.resolve(); handle.stop(); },
+        };
+      },
+      title: async ctx => {
+        titleCalls += 1;
+        expect(ctx.initial).toBe(true);
+        expect(ctx.nameBranch).toBe(true);
+        return JSON.stringify({ title: 'Noms de worktrees', needsRefinement: false, branch: 'fix-worktree-names' });
+      },
+    });
+    try {
+      const project = await repoProject();
+      const thread = await client.call('threads.create', {
+        projectId: project.id, providerId: 'echo', accountId: await echoAccount(),
+        title: 'les noms des worktree sont completement debiles', worktree: {},
+      });
+      expect(thread.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
+      git(thread.cwd, 'commit', '-q', '--allow-empty', '-m', 'keep this work');
+      const head = git(thread.cwd, 'rev-parse', 'HEAD');
+      writeFileSync(join(thread.cwd, 'pending.txt'), 'keep this edit');
+      git(project.path, 'branch', 'boite/fix-worktree-names');
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const finished = client.next('turn.finished', row => row.threadId === thread.id, 5000);
+      const named = client.next('thread.updated', row => row.id === thread.id && row.branch === 'boite/fix-worktree-names-2' && row.titleSource === 'agent', 5000);
+      await client.call('turns.start', { threadId: thread.id, prompt: 'Fix worktree naming' });
+      expect(await named).toMatchObject({ title: 'Noms de worktrees', cwd: thread.cwd, branchNamingPending: false });
+      expect((await client.call('threads.get', { threadId: thread.id })).status).toBe('running');
+      releaseTurn.resolve();
+      expect((await finished).status).toBe('done');
+      expect(titleCalls).toBe(1);
+      expect(git(thread.cwd, 'branch', '--show-current').trim()).toBe('boite/fix-worktree-names-2');
+      expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(head);
+      expect(readFileSync(join(thread.cwd, 'pending.txt'), 'utf8')).toBe('keep this edit');
+      expect(existsSync(thread.cwd)).toBe(true);
+      expect(git(project.path, 'branch', '--list', thread.branch!).trim()).toBe('');
+      expect((await client.call('worktrees.list', { projectId: project.id })).find(row => row.threadId === thread.id)?.branch).toBe('boite/fix-worktree-names-2');
+    } finally { releaseTurn.resolve(); restore(); }
+  });
+
+  test('automatic naming preserves explicitly chosen branches, including temporary-looking names', async () => {
+    const project = await repoProject();
+    const thread = await client.call('threads.create', {
+      projectId: project.id, providerId: 'echo', accountId: await echoAccount(),
+      title: 'Fix worktree names', worktree: { branch: 'boite/wt-explicit' },
+    });
+    await client.call('threads.subscribe', { threadId: thread.id });
+    const named = client.next('thread.updated', row => row.id === thread.id && row.titleSource === 'agent', 5000);
+    await client.call('turns.start', { threadId: thread.id, prompt: 'Fix worktree names' });
+    expect(await named).toMatchObject({ branch: 'boite/wt-explicit', branchNamingPending: false });
+    expect(git(thread.cwd, 'branch', '--show-current').trim()).toBe(thread.branch!);
+  });
+
+  test('invalid branch output keeps the title and a later retitle can name the worktree', async () => {
+    let output = 'Noms de branches\nBranch: ../outside';
+    const restore = setDriver('echo', { ...echoDriver, title: async () => output });
+    try {
+      const project = await repoProject();
+      const thread = await client.call('threads.create', {
+        projectId: project.id, providerId: 'echo', accountId: await echoAccount(), title: 'Fix naming', worktree: {},
+      });
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const named = client.next('thread.updated', row => row.id === thread.id && row.titleSource === 'agent', 5000);
+      await client.call('turns.start', { threadId: thread.id, prompt: 'Fix naming' });
+      expect(await named).toMatchObject({ title: 'Noms de branches', branch: thread.branch, branchNamingPending: true });
+      expect(git(thread.cwd, 'branch', '--show-current').trim()).toBe(thread.branch!);
+      output = 'Noms de branches\nBranch: fix-naming';
+      expect(await client.call('threads.retitle', { threadId: thread.id })).toMatchObject({ branch: 'boite/fix-naming', cwd: thread.cwd, branchNamingPending: false });
+    } finally { restore(); }
+  });
+
+  test('naming does not change an agent-renamed branch or a published temporary branch', async () => {
+    const project = await repoProject();
+    const row = harness.core.projects.require(project.id);
+    const placed = await harness.core.worktrees.add('thr_git_names', row);
+    git(placed.path, 'branch', '-m', 'feature/chosen-by-agent');
+    expect(await harness.core.worktrees.nameBranch('thr_git_names', placed.path, placed.branch, 'generated')).toBeNull();
+    expect(git(placed.path, 'branch', '--show-current').trim()).toBe('feature/chosen-by-agent');
+    git(placed.path, 'branch', '-m', placed.branch);
+    git(project.path, 'update-ref', `refs/remotes/origin/${placed.branch}`, 'HEAD');
+    expect(await harness.core.worktrees.nameBranch('thr_git_names', placed.path, placed.branch, 'generated')).toBeNull();
+    git(project.path, 'update-ref', '-d', `refs/remotes/origin/${placed.branch}`);
+    git(project.path, 'remote', 'add', 'origin', project.path);
+    git(project.path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(placed.path, 'branch', '--set-upstream-to=origin/main');
+    expect(await harness.core.worktrees.nameBranch('thr_git_names', placed.path, placed.branch, 'generated')).toBeNull();
+    expect(git(placed.path, 'branch', '--show-current').trim()).toBe(placed.branch);
+  });
+
+  test("the project's .boite folder carries a .gitignore of its own, and one already there is kept", async () => {
+    const project = await repoProject();
+    const row = harness.core.projects.require(project.id);
+    const ignore = join(project.path, '.boite', '.gitignore');
+    await harness.core.worktrees.add('thr_ignore', row, 'boite/first');
+    expect(readFileSync(ignore, 'utf8')).toBe('*\n');
+    expect(git(project.path, 'status', '--porcelain')).toBe('');
+    writeFileSync(ignore, '# kept\n*\n');
+    await harness.core.worktrees.add('thr_ignore', row, 'boite/second');
+    expect(readFileSync(ignore, 'utf8')).toBe('# kept\n*\n');
+  });
+
+  test('a .boite linked to a folder outside the project still holds worktrees, and its target gets no .gitignore', async () => {
+    const project = await repoProject();
+    const row = harness.core.projects.require(project.id);
+    const target = join(harness.dataDir, 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, join(project.path, '.boite'), 'junction');
+    const placed = await harness.core.worktrees.add('thr_linked', row, 'boite/linked');
+    expect(existsSync(join(placed.path, '.git'))).toBe(true);
+    expect(existsSync(join(target, '.gitignore'))).toBe(false);
+  });
+
+  test('an existing checkout whose .boite has no .gitignore gets one when ensure reuses it', async () => {
+    const project = await repoProject();
+    const row = harness.core.projects.require(project.id);
+    const ignore = join(project.path, '.boite', '.gitignore');
+    const placed = await harness.core.worktrees.ensure('thr_reused', row, 'boite/reused');
+    unlinkSync(ignore);
+    const reused = await harness.core.worktrees.ensure('thr_reused', row, 'boite/reused', placed.path);
+    expect(reused.path).toBe(placed.path);
+    expect(readFileSync(ignore, 'utf8')).toBe('*\n');
+  });
+
+  test('a conversation resuming in its existing worktree gets its .boite marker back on the next turn', async () => {
+    const project = await repoProject();
+    const ignore = join(project.path, '.boite', '.gitignore');
+    const thread = await client.call('threads.create', {
+      projectId: project.id, providerId: 'echo', accountId: await echoAccount(), title: 'Resume', worktree: {},
+    });
+    unlinkSync(ignore);
+    const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
+    await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+    expect(readFileSync(ignore, 'utf8')).toBe('*\n');
+  });
+
+  test('a live thread whose worktree is removed under it gets its branch back in that folder on its next turn, one Boite starts too', async () => {
+    const project = await repoProject();
+    const thread = await client.call('threads.create', {
+      projectId: project.id, providerId: 'echo', accountId: await echoAccount(), title: 'Removed under it', worktree: { branch: 'boite/removed-under-it' },
+    });
+    git(thread.cwd, 'commit', '-q', '--allow-empty', '-m', 'work to keep');
+    const head = git(thread.cwd, 'rev-parse', 'HEAD');
+    // What a cleanup script run beside Boite does: the folder goes, the branch stays.
+    git(project.path, 'worktree', 'remove', thread.cwd);
+    expect(existsSync(thread.cwd)).toBe(false);
+    // A subagent's result reaches its parent without `turns.start`.
+    const delivered = harness.core.threads.startTurn(thread.id as never, 'your subagent is done', { kind: 'delegation' });
+    await waitFor(() => harness.core.journal.getTurn(delivered.id)?.status !== 'running');
+    expect(harness.core.journal.getTurn(delivered.id)).toMatchObject({ status: 'done' });
+    expect(git(thread.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe(thread.branch!);
+    expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(head);
+
+    git(project.path, 'worktree', 'remove', thread.cwd);
+    const sent = await client.call('turns.start', { threadId: thread.id, prompt: 'still there?' });
+    await waitFor(() => harness.core.journal.getTurn(sent.id)?.status === 'done');
+    expect(git(thread.cwd, 'rev-parse', 'HEAD')).toBe(head);
+
+    // A removal the core's cleanup recorded keeps its notice: the folder is not made again.
+    git(project.path, 'worktree', 'remove', thread.cwd);
+    harness.core.journal.setSetting(worktreeRemovalKey(thread.id), { path: thread.cwd, branch: thread.branch, branchDeleted: false, reason: 'clean', removedAt: Date.now() });
+    expect((await rejection(client.call('turns.start', { threadId: thread.id, prompt: 'and now?' }))).reason).toMatchObject({ rpc: { data: { field: 'cwd', cwd: thread.cwd } } });
+    expect(existsSync(thread.cwd)).toBe(false);
+
+    // An external removal that took the branch too cannot silently succeed with a warm agent.
+    harness.core.journal.deleteSetting(worktreeRemovalKey(thread.id));
+    git(project.path, 'branch', '-D', thread.branch!);
+    const gone = harness.core.threads.startTurn(thread.id as never, 'your subagent is done', { kind: 'delegation' });
+    await waitFor(() => ['done', 'error'].includes(harness.core.journal.getTurn(gone.id)?.status ?? ''));
+    expect(harness.core.journal.getTurn(gone.id)).toMatchObject({ status: 'error', error: expect.stringContaining(thread.cwd) });
+    expect(existsSync(thread.cwd)).toBe(false);
+    expect(git(project.path, 'branch', '--list', thread.branch!)).toBe('');
+  });
+
+  test('workspace recovery reattaches a surviving legacy long branch after its directory was removed', async () => {
+    const project = await repoProject();
+    const row = harness.core.projects.require(project.id);
+    const branch = 'boite/' + 'recovered-directory-'.repeat(5);
+    const original = { path: join(worktreeRoot(project.path), 'legacy'), branch };
+    git(project.path, 'worktree', 'add', '-b', branch, original.path);
     git(original.path, 'commit', '-q', '--allow-empty', '-m', 'work to preserve');
     const head = git(original.path, 'rev-parse', 'HEAD');
     git(project.path, 'worktree', 'remove', original.path);
-    const recovered = await harness.core.worktrees.ensure('thr_recover', row, branch);
+    const recovered = await harness.core.worktrees.ensure('thr_recover', row, branch, original.path);
     expect(git(recovered.path, 'rev-parse', 'HEAD')).toBe(head);
   });
   test('workspace recovery adopts the registered directory through a parent alias', async () => {
@@ -102,17 +369,120 @@ describe('a thread in its own worktree', () => {
       title: 'Fix the login',
       worktree: {},
     });
-    expect(thread.branch).toBe('boite/fix-the-login');
-    expect(thread.cwd).toBe(join(worktreeRoot(project.path), 'fix-the-login'));
+    expect(thread.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
+    const directory = thread.branch!.slice('boite/'.length);
+    expect(thread.cwd).toBe(join(worktreeRoot(project.path), directory));
     expect(existsSync(join(thread.cwd, '.git'))).toBe(true);
-    expect(thread.cwd).toBe(join(project.path, '.boite', 'worktrees', 'fix-the-login'));
+    expect(thread.cwd).toBe(join(project.path, '.boite', 'worktrees', directory));
     expect(git(project.path, 'status', '--porcelain')).toBe('');
-    expect(git(project.path, 'worktree', 'list', '--porcelain')).toContain('branch refs/heads/boite/fix-the-login');
-    expect(harness.core.journal.getThread(thread.id)?.branch).toBe('boite/fix-the-login');
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).toContain(`branch refs/heads/${thread.branch}`);
+    expect(harness.core.journal.getThread(thread.id)?.branch).toBe(thread.branch);
     expect(harness.core.journal.getThread(thread.id)?.cwd).toBe(thread.cwd);
     // The git calls ran under the thread's id, so the trace has them.
     const processes = await client.call('trace.get', { threadId: thread.id });
     expect(processes.some((record) => record.exe === 'git')).toBe(true);
+  });
+
+  test('a new worktree checks out with one worker per core unless the repository config names a count, asked once per repository', async () => {
+    const accountId = await echoAccount();
+    const calls: string[][] = [];
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) => {
+      if (command === 'git') calls.push(args);
+      return spawn(scope, command, args, options);
+    });
+    try {
+      const open = await repoProject('open');
+      // The machine's own config is the user's: a count set there must stand too.
+      const presetByMachine = Bun.spawnSync({ cmd: ['git', 'config', '--get', 'checkout.workers'], cwd: open.path }).exitCode === 0;
+      for (const title of ['one', 'two']) await client.call('threads.create', { projectId: open.id, providerId: 'echo', accountId, title, worktree: {} });
+      const adds = calls.filter((args) => args.includes('worktree') && args.includes('add'));
+      expect(adds).toHaveLength(2);
+      for (const args of adds) expect(args.slice(0, 2)).toEqual(presetByMachine ? ['worktree', 'add'] : ['-c', 'checkout.workers=0']);
+      expect(calls.filter((args) => args.join(' ') === 'config --get checkout.workers')).toHaveLength(1);
+
+      calls.length = 0;
+      const pinned = await repoProject('pinned');
+      git(pinned.path, 'config', 'checkout.workers', '2');
+      await client.call('threads.create', { projectId: pinned.id, providerId: 'echo', accountId, title: 'three', worktree: {} });
+      const pinnedAdd = calls.find((args) => args.includes('worktree') && args.includes('add'));
+      expect(pinnedAdd?.slice(0, 2)).toEqual(['worktree', 'add']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a branch name git could not look up is refused, not taken as free', async () => {
+    const accountId = await echoAccount();
+    const project = await repoProject('lookup');
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    // The lookup fails the way a damaged repository does: exit 128, not the 1 of an absent ref.
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((scope, command, args, options) =>
+      spawn(scope, command, command === 'git' && args.includes('rev-parse') && args.some((arg) => arg.startsWith('refs/heads/')) ? ['--git-dir=/nonexistent', ...args] : args, options));
+    try {
+      expect(await thrown(client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId, title: 'lookup', worktree: {} })))
+        .toThrow('cannot tell whether branch boite/');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).not.toContain('refs/heads/boite/');
+  });
+
+  test('concurrent registrations share the repository gate across linked checkouts but leave other repositories free', async () => {
+    const project = await repoProject('registration'), other = await repoProject('independent');
+    const row = harness.core.projects.require(project.id), otherRow = harness.core.projects.require(other.id);
+    const linked = await harness.core.worktrees.add('thr_linked', row, 'boite/linked');
+    const paused = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const spawn = harness.core.procs.spawn.bind(harness.core.procs);
+    const firstPath = harness.core.worktrees.pathFor(row, 'boite/registration-first');
+    let cancelledSpawns = 0;
+    const spy = spyOn(harness.core.procs, 'spawn').mockImplementation((threadId, command, args, options) => {
+      if (threadId === 'thr_registration_cancelled') cancelledSpawns++;
+      const child = spawn(threadId, command, args, options);
+      if (command !== 'git' || !args.includes('add') || !args.includes('boite/registration-first')) return child;
+      return {...child, exited: child.exited.then(async code => {
+        if (code !== 0) {paused.reject(new Error('first registration failed')); return code;}
+        // Reproduce Git's visible half-written commondir before registration completes.
+        const file = join(project.path, '.git', 'worktrees', basename(firstPath), 'commondir');
+        const saved = readFileSync(file);
+        writeFileSync(file, ''); paused.resolve();
+        try {await release.promise;} finally {writeFileSync(file, saved);}
+        return code;
+      })};
+    });
+    const first = harness.core.worktrees.add('thr_registration_first', row, 'boite/registration-first');
+    const completed = Promise.allSettled([first]);
+    let results: Awaited<ReturnType<typeof Promise.allSettled>> = [];
+    try {
+      await paused.promise;
+      let active = true;
+      const cancelled = harness.core.worktrees.ensure('thr_registration_cancelled', row, linked.branch, linked.path,
+        {beforeMutation() {}, assertActive() {if (!active) throw new Error('queued registration cancelled');}});
+      const cancelledResult = Promise.allSettled([cancelled]); active = false;
+      // Expiry must return while the first owner is still paused, without releasing its slot.
+      const expired = harness.core.worktrees.ensure('thr_registration_expired', row, linked.branch, linked.path,
+        {beforeMutation() {}, assertActive() {}, timeoutMs: 10});
+      expect(await thrown(expired)).toThrow('did not finish within 10 ms');
+      const same = harness.core.worktrees.add('thr_registration_second', {...row, path: linked.path}, 'boite/registration-second');
+      const registrations = Promise.allSettled([first, same]);
+      let independentDone = false;
+      const independent = harness.core.worktrees.add('thr_registration_other', otherRow, 'boite/registration-other')
+        .finally(() => {independentDone = true;});
+      const independentResult = Promise.allSettled([independent]);
+      try {await waitFor(() => independentDone, 5000);} finally {release.resolve();}
+      results = [...await registrations, ...await independentResult];
+      const [cancelledOutcome] = await cancelledResult;
+      expect(cancelledOutcome).toMatchObject({status: 'rejected', reason: new Error('queued registration cancelled')});
+      expect(cancelledSpawns).toBe(0);
+    } finally {release.resolve(); await completed; spy.mockRestore();}
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    expect(git(project.path, 'worktree', 'list', '--porcelain')).toContain('branch refs/heads/boite/registration-second');
+    // A rejected registration releases its slot instead of poisoning later work.
+    const recovery = await Promise.allSettled([
+      harness.core.worktrees.add('thr_registration_bad', row, 'boite/registration-bad', undefined, undefined, 'missing-base'),
+      harness.core.worktrees.add('thr_registration_after', row, 'boite/registration-after'),
+    ]);
+    expect(recovery.map(result => result.status)).toEqual(['rejected', 'fulfilled']);
   });
 
   test('storage changes affect new worktrees only and separate repositories with the same name', async () => {
@@ -132,7 +502,7 @@ describe('a thread in its own worktree', () => {
     expect(existsSync(original.cwd)).toBe(true);
     await client.call('settings.set', { worktreeStorage: { mode: 'project', directory } });
     const back = await create(first.id, 'Back');
-    expect(back.cwd).toBe(join(first.path, '.boite', 'worktrees', 'back'));
+    expect(back.cwd).toBe(join(first.path, '.boite', 'worktrees', back.branch!.slice('boite/'.length)));
     const listed = (await client.call('worktrees.list', { projectId: first.id })).find(w => w.branch === a.branch);
     if (!listed) throw new Error(`shared worktree ${a.branch} was not listed`);
     // Bun's realpath preserves Windows 8.3 aliases; compare the directory identity.
@@ -152,26 +522,29 @@ describe('a thread in its own worktree', () => {
     expect(git(project.path, 'status', '--porcelain')).toBe('');
   });
 
-  test('a second thread with the same title gets -2, and a wanted branch is honoured or refused', async () => {
+  test('identical prompts get distinct short names, and a wanted branch is honoured or refused', async () => {
     const project = await repoProject();
     const accountId = await echoAccount();
     const base = { projectId: project.id, providerId: 'echo' as const, accountId, title: 'Fix the login' };
-    await client.call('threads.create', { ...base, worktree: {} });
+    const first = await client.call('threads.create', { ...base, worktree: {} });
     const second = await client.call('threads.create', { ...base, worktree: {} });
-    expect(second.branch).toBe('boite/fix-the-login-2');
-    expect(second.cwd).toBe(join(worktreeRoot(project.path), 'fix-the-login-2'));
+    expect(second.branch).toMatch(/^boite\/wt-[a-z0-9]{8}$/);
+    expect(second.branch).not.toBe(first.branch);
+    expect(second.cwd).not.toBe(first.cwd);
+    expect(second.cwd).toBe(join(worktreeRoot(project.path), second.branch!.slice('boite/'.length)));
 
     const named = await client.call('threads.create', { ...base, worktree: { branch: 'feature/retry' } });
     expect(named.branch).toBe('feature/retry');
+    expect(named.branchNamingPending).toBe(false);
     expect(named.cwd).toBe(join(worktreeRoot(project.path), 'feature-retry'));
 
-    await expect(client.call('threads.create', { ...base, worktree: { branch: 'feature/retry' } })).rejects.toThrow(
+    expect(await thrown(client.call('threads.create', { ...base, worktree: { branch: 'feature/retry' } }))).toThrow(
       'branch feature/retry already exists',
     );
-    await expect(client.call('threads.create', { ...base, worktree: { branch: 'two words' } })).rejects.toThrow(
+    expect(await thrown(client.call('threads.create', { ...base, worktree: { branch: 'two words' } }))).toThrow(
       'not a branch name',
     );
-    await expect(client.call('threads.create', { ...base, cwd: project.path, worktree: {} })).rejects.toThrow(
+    expect(await thrown(client.call('threads.create', { ...base, cwd: project.path, worktree: {} }))).toThrow(
       'cwd and worktree exclude each other',
     );
   });
@@ -181,9 +554,7 @@ describe('a thread in its own worktree', () => {
     mkdirSync(path, { recursive: true });
     const project = await client.call('projects.add', { path, name: 'plain' });
     const accountId = await echoAccount();
-    await expect(
-      client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId, title: 'x', worktree: {} }),
-    ).rejects.toThrow(`${path} is not a git repository`);
+    expect(await thrown(client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId, title: 'x', worktree: {} }))).toThrow(`${path} is not a git repository`);
     expect(await client.call('threads.list', {})).toHaveLength(0);
     expect(existsSync(worktreeRoot(path))).toBe(false);
   });
@@ -208,16 +579,14 @@ describe('a thread in its own worktree', () => {
     const accountId = await echoAccount();
     // The check used to run after `git worktree add`, so a typo in the model
     // left a branch and a directory behind with no thread pointing at them.
-    await expect(
-      client.call('threads.create', {
+    expect(await thrown(client.call('threads.create', {
         projectId: project.id,
         providerId: 'echo',
         accountId,
         title: 'Fix the login',
         model: 'no-such-model',
         worktree: {},
-      }),
-    ).rejects.toThrow('the provider does not offer this model');
+      }))).toThrow('the provider does not offer this model');
     expect(existsSync(worktreeRoot(project.path))).toBe(false);
     expect(git(project.path, 'branch', '--list', 'boite/fix-the-login').trim()).toBe('');
     expect(await client.call('threads.list', {})).toHaveLength(0);
@@ -227,7 +596,7 @@ describe('a thread in its own worktree', () => {
     const project = await repoProject();
     const row = harness.core.projects.require(project.id);
     const threadId = 'thr_rollback';
-    const placed = await harness.core.worktrees.add(threadId, row, 'Fix the login');
+    const placed = await harness.core.worktrees.add(threadId, row);
     expect(existsSync(placed.path)).toBe(true);
 
     await harness.core.worktrees.remove(threadId, row, placed);

@@ -1,0 +1,364 @@
+/*
+ * What the timeline and the frame of an inline view share: where a view sits
+ * among the messages of its turn, and what the app hands a page so it looks
+ * like the answer around it (theme tokens, the reader's motion setting, the
+ * app's own font faces). docs/internals/chat-files.md has the whole feature.
+ */
+import { VIEW_TOKENS, type InlineView, type Message, type MessagePart, type Turn, type ViewHostMessage, type ViewTheme } from '@boite/contracts';
+import { glides } from './motion';
+import { paragraphBlocks, visibleAnswer } from './message-display';
+import { FenceScan } from './fences';
+import { writtenPlan } from './plan';
+import { blockText } from './markdown';
+
+export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
+
+/** The view a message is, when it is nothing else: `boite view` publishes each one as its own message. */
+export function viewPart(message: Message): ViewPart | null {
+  if (message.role !== 'assistant') return null;
+  const part = message.parts[0];
+  return part?.type === 'artifact' && part.view && message.parts.length === 1 ? (part as ViewPart) : null;
+}
+
+/** A file `boite attach` published, alone in its message: what a line of the answer can place like a view. */
+export type PlacedFilePart = Extract<MessagePart, { type: 'file' | 'artifact' }>;
+
+export function filePart(message: Message): PlacedFilePart | null {
+  if (message.role !== 'assistant' || message.parts.length !== 1) return null;
+  const part = message.parts[0];
+  if (part?.type === 'file') return part.source || part.name ? part : null;
+  return part?.type === 'artifact' && !part.view && !part.windowCapture ? part : null;
+}
+
+/** A view or a published file: what an answer's line places (`answerPieces`). */
+export function placeable(message: Message): ViewPart | PlacedFilePart | null {
+  return viewPart(message) ?? filePart(message);
+}
+
+/** The path a placeable was published from; a file from an older core only has its name. */
+function sourceOf(part: ViewPart | PlacedFilePart): string {
+  if (part.type === 'artifact' && part.view) return part.view.source ?? part.name;
+  return part.source ?? part.name ?? '';
+}
+
+/**
+ * A line of an answer that places a view where it stands: `![title](path)`
+ * alone on its line, the path the one `boite view` was run on. The angle
+ * bracket form takes a path with spaces.
+ */
+const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
+
+/** The path a line places, or null for any other line. */
+export function placedPath(line: string): string | null {
+  const match = PLACE.exec(line);
+  return match ? (match[1] ?? match[2])!.trim() : null;
+}
+
+/** The caption a placing line writes between its brackets, empty for none. */
+export function placedCaption(line: string): string {
+  return (/^\s*!\[([^\]\r\n]*)\]/.exec(line)?.[1] ?? '').trim();
+}
+
+/** A piece of an answer: text drawn as before, or a line that places the view or file `path` names. */
+export type AnswerPiece = { kind: 'text'; key: string; block: string } | { kind: 'view'; key: string; path: string; line: string };
+
+/**
+ * The blocks of an answer with every line that places a view taken out as a
+ * piece of its own, so the text above it and the text under it are drawn
+ * apart with the page between them. A line in a fenced block places nothing.
+ * Null when no line places anything: the blocks are drawn as they are. Keys
+ * hold from one call to the next while the blocks before them do not change.
+ */
+export function answerPieces(blocks: readonly string[]): AnswerPiece[] | null {
+  if (!blocks.some((block) => block.includes(']('))) return null;
+  const pieces: AnswerPiece[] = [];
+  let placed = false;
+  blocks.forEach((block, index) => {
+    if (!block.includes('](')) { pieces.push({ kind: 'text', key: String(index), block }); return; }
+    const lines = block.split('\n');
+    const fences = new FenceScan();
+    let from = 0;
+    let piece = 0;
+    const text = (to: number) => {
+      const part = blockText(lines.slice(from, to).join('\n'));
+      if (part) pieces.push({ kind: 'text', key: piece === 0 && to === lines.length ? String(index) : `${index}.${piece}`, block: part });
+      piece += 1;
+    };
+    lines.forEach((line, at) => {
+      if (fences.line(line)) return;
+      const path = fences.inside ? null : placedPath(line);
+      if (path === null) return;
+      text(at);
+      pieces.push({ kind: 'view', key: `${index}.${piece}`, path, line: line.trim() });
+      piece += 1;
+      placed = true;
+      from = at + 1;
+    });
+    text(lines.length);
+  });
+  return placed ? pieces : null;
+}
+
+/** A path as `boite view` and `boite attach` store it: forward slashes, no leading `./`. */
+const slashes = (path: string) => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+
+/**
+ * The paths a line names: with `%XX` read first, since the CLI prints `%`,
+ * `<`, `>`, `:`, line breaks and edge spaces encoded (`placeLine`), then as
+ * written. A URL names no file here.
+ */
+function wantedPaths(path: string): string[] {
+  if (/^[a-z][a-z\d+.-]+:/i.test(path) || path.startsWith('//')) return [];
+  let read = path;
+  try { read = decodeURIComponent(path); } catch { /* a stray % stays as written */ }
+  return [...new Set([slashes(read), slashes(path)])].filter(Boolean);
+}
+
+/**
+ * The view or file of `views` that `path` places: the file it was published
+ * from, written relative to the working directory as the command printed it,
+ * or with more or fewer folders in front (an absolute path, the bare file
+ * name). The decoded path wins over the path as written, either over a
+ * shorter or longer one, and a page over a file published from the same
+ * path. A file attached twice is placed by its latest copy.
+ */
+export function viewAt(views: readonly Message[], path: string): Message | null {
+  const wanted = wantedPaths(path);
+  if (!wanted.length) return null;
+  let best: { message: Message; rank: number; source: string } | null = null;
+  for (const message of views) {
+    const part = placeable(message);
+    const source = part ? slashes(sourceOf(part)) : '';
+    if (!source) continue;
+    const exact = wanted.indexOf(source);
+    if (exact < 0 && !wanted.some((want) => source.endsWith(`/${want}`) || want.endsWith(`/${source}`))) continue;
+    const rank = (exact < 0 ? 2 : exact) * 2 + (viewPart(message) ? 0 : 1);
+    if (!best || rank < best.rank || (rank === best.rank && source === best.source)) best = { message, rank, source };
+  }
+  return best?.message ?? null;
+}
+
+/**
+ * The views and files each turn of `timeline` can place, in the order they
+ * were published: the latest publish of each page, which takes the earlier
+ * one's place, and every file `boite attach` sent. A turn whose list is that
+ * of `previous` keeps its array, so a streamed delta, which rebuilds the
+ * timeline, leaves every answer that places one with nothing to cut again.
+ */
+export function turnViews(timeline: readonly Message[], previous?: ReadonlyMap<string, Message[]>): Map<string, Message[]> {
+  const views = new Map<string, Message[]>();
+  for (const message of timeline) {
+    const part = placeable(message);
+    if (!part) continue;
+    const list = views.get(message.turnId) ?? [];
+    const view = part.type === 'artifact' && part.view;
+    const earlier = view ? list.findIndex((other) => viewPart(other) && sourceOf(viewPart(other)!) === sourceOf(part)) : -1;
+    if (earlier >= 0) list[earlier] = message; else list.push(message);
+    views.set(message.turnId, list);
+  }
+  for (const [turn, list] of views) {
+    const before = previous?.get(turn);
+    if (before && before.length === list.length && before.every((message, index) => message === list[index])) views.set(turn, before);
+  }
+  return views;
+}
+
+/**
+ * The paths a text part places, read again only when its text changed: a
+ * streamed delta grows the same part in place, so the text is what is compared.
+ */
+const placedBy = new WeakMap<object, { text: string; live: boolean; paths: string[] }>();
+function placedPaths(message: Message): string[] {
+  if (message.role !== 'assistant') return [];
+  const paths: string[] = [];
+  // The text still being written places only through its finished paragraphs, as `Prose` draws it.
+  const writing = message.state === 'streaming' ? message.parts.findLastIndex((part) => part.type === 'text') : -1;
+  message.parts.forEach((part, index) => {
+    if (part.type !== 'text' || !part.text.includes('](')) return;
+    const live = index === writing && part.complete !== true;
+    let known = placedBy.get(part);
+    if (known?.text !== part.text || known.live !== live) {
+      const shown = visibleAnswer(part.text);
+      // A finished plan is drawn whole by its card, which places nothing: what it names stays after the answer.
+      const found = !live && writtenPlan(shown) ? [] : (answerPieces(paragraphBlocks(shown, live)) ?? []).flatMap((piece) => (piece.kind === 'view' ? [piece.path] : []));
+      known = { text: part.text, live, paths: found };
+      placedBy.set(part, known);
+    }
+    paths.push(...known.paths);
+  });
+  return paths;
+}
+
+/** How many times a timeline with views was walked to place them: a streamed token must not add one (`MessageList.test.ts`). */
+export const viewStats = { placements: 0 };
+
+const NO_LINES: readonly Message[] = [];
+
+/**
+ * The messages whose text can place one of `views`: everything but the views
+ * of a turn that published one. Reads no text, so a streamed token does not
+ * run it again; the same empty array comes back when there is no view.
+ */
+export function viewLines(timeline: readonly Message[], views: ReadonlyMap<string, Message[]>): readonly Message[] {
+  if (views.size === 0) return NO_LINES;
+  return timeline.filter((message) => views.has(message.turnId) && !placeable(message));
+}
+
+/** The views and files a line of their own turn's answer places: drawn there by the answer, not after it. */
+export function placedViews(lines: readonly Message[], views: ReadonlyMap<string, Message[]>): Set<Message> {
+  const placed = new Set<Message>();
+  for (const message of lines) {
+    const list = views.get(message.turnId);
+    if (!list || placeable(message)) continue;
+    for (const path of placedPaths(message)) {
+      const found = viewAt(list, path);
+      if (found) placed.add(found);
+    }
+  }
+  return placed;
+}
+
+/**
+ * Views drawn where they belong. A view or a published file a line of its
+ * turn's answer places (`answerPieces`) is drawn there, by the answer, as soon
+ * as that line is written, and leaves the timeline. Every other file stays
+ * where `filesLast` put it, and every other view goes after everything
+ * else its turn wrote, in the order they were published. One published again
+ * from the same file in the same turn takes the place of the earlier one. A
+ * turn of `turns` still running or queued shows none of those, so the answer
+ * being written stays the last thing in the thread and the page arrives with
+ * the finished answer. A view whose turn has nothing else in `timeline` (the
+ * rest is on a page not loaded yet) stays where it is. The same array comes
+ * back when there is no view. `inline` is what `placedViews` found, passed
+ * in by a caller that reads the answers' text apart from this walk.
+ */
+export function placeViews(timeline: Message[], turns: readonly Pick<Turn, 'id' | 'status'>[], views = turnViews(timeline),
+  inline: ReadonlySet<Message> = placedViews(viewLines(timeline, views), views)): Message[] {
+  if (views.size === 0) return timeline;
+  viewStats.placements += 1;
+  const live = new Set(turns.filter((turn) => turn.status === 'running' || turn.status === 'queued').map((turn) => turn.id));
+  const running = (turnId: string) => live.has(turnId);
+  const lastOther = new Map<string, number>();
+  timeline.forEach((message, index) => { if (!viewPart(message) && !inline.has(message)) lastOther.set(message.turnId, index); });
+  const after = (turn: string) => (views.get(turn) ?? []).filter((message) => viewPart(message) && !inline.has(message));
+  const placed: Message[] = [];
+  timeline.forEach((message, index) => {
+    const turn = message.turnId;
+    // A file its answer places is drawn by that answer, running turn or not.
+    if (inline.has(message) && !viewPart(message)) return;
+    if (viewPart(message)) {
+      // Alone of its turn here: it keeps its own place, once, and only its latest publish.
+      if (!lastOther.has(turn) && !running(turn) && views.get(turn)?.includes(message)) placed.push(message);
+      return;
+    }
+    placed.push(message);
+    if (lastOther.get(turn) === index && !running(turn)) placed.push(...after(turn));
+  });
+  return placed;
+}
+
+/**
+ * A token can add a line placing a view without moving any messages. Keep
+ * the placed array until its order changes, so downstream windowing and
+ * scroll effects do not run again on every character of that answer. The
+ * text is read by `inline` alone, over the answers of turns with a view, and
+ * the same set comes back until a line places another view: the walk over
+ * the whole timeline in `build` then waits for a token that moves a view.
+ */
+export class ViewPlacement {
+  #previous: Message[] | undefined;
+  #inline: ReadonlySet<Message> | undefined;
+
+  inline(lines: readonly Message[], views: ReadonlyMap<string, Message[]>): ReadonlySet<Message> {
+    const next = placedViews(lines, views);
+    const previous = this.#inline;
+    if (previous?.size === next.size && [...next].every((message) => previous.has(message))) return previous;
+    return this.#inline = next;
+  }
+
+  build(timeline: Message[], turns: readonly Pick<Turn, 'id' | 'status'>[], views = turnViews(timeline),
+    inline: ReadonlySet<Message> = this.inline(viewLines(timeline, views), views)): Message[] {
+    const next = placeViews(timeline, turns, views, inline);
+    if (this.#previous?.length === next.length && next.every((message, index) => message === this.#previous![index])) return this.#previous;
+    return this.#previous = next;
+  }
+}
+
+/** The height each view last reported, so a row that left the window comes back at its size. The newest 500. */
+export const viewHeights = new Map<string, number>();
+export function rememberViewHeight(id: string, height: number): void {
+  viewHeights.delete(id);
+  viewHeights.set(id, height);
+  if (viewHeights.size > 500) viewHeights.delete(viewHeights.keys().next().value!);
+}
+
+/** The app's theme as a page takes it: the tokens of `VIEW_TOKENS` as this device computes them now. */
+export function viewTheme(): ViewTheme {
+  const style = getComputedStyle(document.documentElement);
+  const vars: Record<string, string> = {};
+  for (const token of VIEW_TOKENS) {
+    const value = style.getPropertyValue(token).trim();
+    if (value) vars[token] = value;
+  }
+  return { scheme: /\blight\b/.test(style.colorScheme) && !/\bdark\b/.test(style.colorScheme) ? 'light' : 'dark', vars, ...(glides() ? {} : { reduced: true }) };
+}
+
+/**
+ * Calls `changed` when what `viewTheme` reads may have moved: the theme, the
+ * accent, the faces and the motion setting are all attributes or inline
+ * styles of `<html>`, and the system scheme is a media query.
+ */
+export function watchViewTheme(changed: () => void): () => void {
+  const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(changed);
+  observer?.observe(document.documentElement, { attributes: true });
+  const queries = typeof matchMedia === 'function' ? ['(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)'].map((query) => matchMedia(query)) : [];
+  for (const query of queries) query.addEventListener('change', changed);
+  return () => {
+    observer?.disconnect();
+    for (const query of queries) query.removeEventListener('change', changed);
+  };
+}
+
+const faceBytes = new Map<string, Promise<ArrayBuffer | null>>();
+
+/** The first family a stack names, without its quotes. */
+function leadFamily(stack: string): string {
+  return (stack.split(',')[0] ?? '').trim().replace(/^["']|["']$/g, '');
+}
+
+/**
+ * The faces the app reads in, as bytes a page can register: a view loads
+ * nothing, so it cannot fetch the app's fonts and would fall back to the
+ * system's. Only the bundled faces the reader picked are sent, each file read
+ * once per session. A system face needs none, and a failed read sends none:
+ * the page then keeps the stack's fallback.
+ */
+export async function viewFonts(theme: ViewTheme): Promise<ViewHostMessage[]> {
+  const wanted = new Set([theme.vars['--font-sans'], theme.vars['--font-mono']].flatMap((stack) => (stack ? [leadFamily(stack)] : [])));
+  const faces: Array<{ family: string; url: string; descriptors: { weight?: string; style?: string; unicodeRange?: string } }> = [];
+  for (const sheet of Array.from(document.styleSheets)) {
+    let rules: CSSRuleList;
+    try { rules = sheet.cssRules; } catch { continue; }
+    for (const rule of Array.from(rules)) {
+      if (typeof CSSFontFaceRule === 'undefined' || !(rule instanceof CSSFontFaceRule)) continue;
+      const family = leadFamily(rule.style.getPropertyValue('font-family'));
+      const source = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(rule.style.getPropertyValue('src'))?.[1];
+      if (!wanted.has(family) || !source) continue;
+      const pick = (name: string) => rule.style.getPropertyValue(name).trim();
+      faces.push({
+        family, url: new URL(source, sheet.href ?? document.baseURI).href,
+        descriptors: { ...(pick('font-weight') ? { weight: pick('font-weight') } : {}), ...(pick('font-style') ? { style: pick('font-style') } : {}), ...(pick('unicode-range') ? { unicodeRange: pick('unicode-range') } : {}) },
+      });
+    }
+  }
+  const messages = await Promise.all(faces.map(async (face): Promise<ViewHostMessage | null> => {
+    let bytes = faceBytes.get(face.url);
+    if (!bytes) {
+      bytes = fetch(face.url).then((response) => (response.ok ? response.arrayBuffer() : null), () => null);
+      faceBytes.set(face.url, bytes);
+    }
+    const data = await bytes;
+    return data ? { boiteView: 1, type: 'font', family: face.family, data, descriptors: face.descriptors } : null;
+  }));
+  return messages.filter((message): message is ViewHostMessage => message !== null);
+}

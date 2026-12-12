@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Search } from '@lucide/svelte';
   import { strings } from '../lib/strings';
+  import SearchField from './SearchField.svelte';
 
   /**
    * The search field over the model column, kept in place while the rows
@@ -13,20 +13,7 @@
 </script>
 
 <div class="search-bar">
-  <label class="search">
-    <Search size={13} strokeWidth={1.75} />
-    <input
-      bind:this={input}
-      bind:value
-      type="search"
-      autocomplete="off"
-      autocapitalize="off"
-      placeholder={strings.composer.searchModels}
-      aria-label={strings.composer.searchModels}
-      data-testid="picker-search"
-      spellcheck="false"
-    />
-  </label>
+  <SearchField bind:input bind:value compact placeholder={strings.composer.searchModels} data-testid="picker-search" />
 </div>
 
 <style>
@@ -38,43 +25,10 @@
     z-index: 1;
     margin: 0 -6px 4px;
     padding: 6px 6px 4px;
-    background: var(--color-surface-2);
+    background: var(--overlay-surface);
   }
 
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: var(--control-sm);
-    padding: 0 8px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--color-subtle);
-    transition: border-color var(--dur-2) var(--ease-out-quint);
-  }
+  /* On a phone sheet the bar paints the sheet's own fill as it sticks. */
+  :global([data-mobile-sheet='true']) .search-bar { background: var(--color-sheet); }
 
-  .search:focus-within {
-    border-color: var(--color-edge);
-    color: var(--color-muted-foreground);
-  }
-
-  .search input {
-    flex: 1;
-    min-width: 0;
-    height: 100%;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--color-foreground);
-    font-size: var(--text-sm);
-  }
-
-  .search input:focus {
-    outline: none;
-  }
-
-  @media (max-width: 720px) {
-    .search { height: var(--control-touch); }
-  }
 </style>

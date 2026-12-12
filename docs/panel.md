@@ -1,154 +1,159 @@
 # The right panel
 
-The panel opens to the right of the chat, per thread, from the header's Panel
-button, the `panel` chord or one of the surface chords. It keeps its own tabs
-and width for each thread in the browser's storage, so a thread comes back the
-way it was left. Under 720 px the panel is a sheet over the whole chat, so a
-reload there opens on the chat with the panel shut and its tabs kept for the
-next open, and Back shuts it. That reload-time shut is held in memory beside
-the stored layout, so a wider window of the same browser still finds its panels
-open after the phone has used its own. `packages/ui/src/lib/right-panel.svelte.ts` is the store,
-`RightPanel.svelte` the frame, one component per surface. The frame's launcher,
-resize handle and tab icon are `SurfaceLauncher.svelte`, `PanelResizeHandle.svelte`
-and `SurfaceIcon.svelte`; `lib/surface-labels.ts` names each surface and says where
-it is available.
+The panel sits beside a conversation and shows what the agent works on: the
+files it changed, the project's files, its tasks, its processes and its
+browser. It reads the conversation's own working directory, on the machine
+that runs it.
 
-A thread that is archived, here or from another client, or removed with its
-project, takes its layout with it, and its browser views are destroyed rather
-than parked: a thread restored from Archived threads comes back with a fresh
-panel, never with what it had open. The one
-exception is the thread on screen when another client archives it: it stays
-open with its tabs and unsaved file edits, reconnects included, and its layout
-goes when this client opens another thread or a draft. Each machine's
-`threads.list` also drops that machine's layouts for threads it no longer
-lists, which covers archives made while this client was away, except the open
-thread's. A machine that has not connected yet keeps its layouts.
+![The Changes tab beside a conversation](images/panel-changes-desktop.png)
 
-A panel with no tab yet opens on the surface the device starts with, Files or
-Changes, or on its launcher. The tour's first question sets it and Settings,
-Appearance, Workspace changes it ([onboarding.md](onboarding.md)). Settings,
-Appearance, Buttons, or a card's right click, takes a kind off the launcher and
-the new-surface menu; the palette, its keyboard shortcut and an agent still open
-it, and the menu's last row, Choose the buttons, leads back to the switches.
+## Open the panel
 
-## Surfaces
+1. Press Panel in the conversation header.
+2. Pick a surface in the panel's menu. With the menu showing, one letter
+   opens a surface too: B the Browser, D the Device panel, G the [Design canvas](design.md), M Messages.
+3. Press **+** in the tab strip to open another surface beside the first.
+4. Drag the panel's left edge to resize it. A double click on the edge, or
+   Home, restores the default width (420 px), and Escape cancels a drag.
 
-| Surface  | Tab      | What it shows                                                                 |
-| -------- | -------- | ----------------------------------------------------------------------------- |
-| Browser  | many     | a page in a child webview of the shell (persistent cookies), an iframe in a browser |
-| Design   | one      | multi-artboard design canvas (`.boite/designs/`), Figma/Claude Design import, live tweaks and pins, see [design.md](design.md) |
-| Changes  | one      | `git.status` of the working directory, a file's diff on click                 |
-| Files    | one      | the working directory as a tree, `files.list` one directory at a time         |
-| File     | per path | a text editor with save, an image viewer with zoom and pan, a video or audio player |
-| Tasks    | one      | goal and loop, the agent's tasks, the project's todo list                     |
-| Workflows | one     | the thread's workflow runs as a graph, a step's detail, saved plans, see [workflows.md](workflows.md) |
-| Trace    | one      | the thread's processes, see [trace.md](trace.md)                              |
+The conversation list stays open beside the panel. In a narrow window, where
+the list and the panel would leave the conversation too little room, the panel
+lies over the conversation instead; click outside it to hide it.
 
-The Browser is the shell's child webview and shares the main webview's profile
-directory, which is why a login survives a restart. A plain browser gets an
-iframe with the sites that allow it. [machines.md](machines.md) has the origins
-and the bridge.
+Tabs are kept per conversation. The width is shared by every conversation on
+this device. Settings, Keyboard lists the shortcuts that open the panel and
+each surface.
 
-The address field accepts public hosts, local development addresses such as
-`localhost:5173` or a private IPv4 server, and search terms. Loopback, private
-and link-local IPv4 addresses use HTTP when no scheme is given; public hosts
-use HTTPS. Loading and navigation failures appear in the toolbar. A page zoom
-other than 100% has a reset button.
-`lib/browser-bounds.ts` observes layout changes and follows finite layout
-animations, rather than measuring the page slot on every idle frame.
+## What each surface shows
 
-A text file is edited in place and saved with the Save button or the platform's
-save chord through `files.write`. An edit not saved yet stays with its tab
-while another tab, another thread or a hidden panel unmounts the editor, in
-memory only, and closing that tab asks first. An image opens fitted to the panel; the wheel zooms
-around the pointer, a drag pans, the bar has fit, 100% and the zoom steps, and
-the checkerboard behind it tells transparency from white. A video or a sound
-uses the native player over the ticketed file route below. Anything else is a
-size and a download link. A text file downloads too, as the editor shows it,
-unsaved edits included.
+| Surface | What it shows |
+| --- | --- |
+| Changes | The working tree's changed files. Click one to see its diff. |
+| Files | The working directory as a tree, with a Filter field. |
+| File | One file: a text editor, an image viewer, or a video or sound player. |
+| Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
+| Processes | The processes of this conversation ([task manager](task-manager.md)). |
+| Browser | The browser the agent drives ([the agent's browser](browser.md)). |
+| Preview | A local page the agent opened for you. |
+| Device | Simulators and emulators ([devices](devices.md)). |
+| Window | A desktop window an agent watches ([devices](devices.md)). |
+| Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
+| Messages | What the agents said to each other ([coordination](coordination.md)). |
 
-Text files and diffs choose syntax highlighting from the file extension or
-the file's reported language. Highlight.js loads its core and each requested
-grammar on demand. Unknown languages and texts over 200,000 characters remain
-plain text. The editor keeps its selection, caret and scroll in a textarea
-over the colored text. Diffs render additions in green and deletions in red,
-including the text, line numbers and signs; unchanged context keeps syntax
-colors. Multiline tokens retain their color across folded context.
+The menu also offers Project board, the project's todos in columns, and
+Linked threads, which lets other agents find and message this conversation
+([coordination](coordination.md)).
 
-Run `bun test tests/e2e/panel.test.ts` to check the panel at desktop and phone
-widths. Captures and `browser-idle.json`, which counts geometry reads across
-60 idle frames, are written under `tests/e2e/.artifacts/`.
+## Changes and files
 
-## Files from an answer
+- If the conversation's folder is outside a Git repository, Changes shows that
+  in the panel. Refresh checks the folder again.
+- The Changes tab draws additions in green and deletions in red. On a narrow
+  panel it shows the list or one diff, with All changes, Previous file and
+  Next file to move between them.
+- The panel never locks the repository: the agent's own git commands keep
+  working while you read.
+- A text file opens in an editor. Save with the Save button or your system's
+  save shortcut. A file cut short at its size limit opens read only. An
+  unsaved edit stays with its tab when you switch tabs or conversations, and
+  closing the tab asks first.
+- An image opens fitted to the panel. The wheel zooms, a drag pans, and the
+  bar has Fit and 1:1. Any other file shows its size and a download link.
+- Syntax colors follow the file's extension. A text over 200,000 characters
+  stays plain.
 
-A finished turn that wrote files ends with a card listing them: new, changed
-or deleted, read from the diff documents Claude and ACP agents attach, from a
-Codex patch's `changes`, or from a write or edit call's path. A call that
-failed or was denied lists nothing. `lib/turn-files.ts` does the reading.
+A finished turn that wrote files ends with a card listing them as New, Changed
+or Deleted. A row opens the file in a File tab. In the desktop app on its own
+machine, Show in folder opens your file manager with the file selected; it
+never runs the file.
 
-A row opens its file in a File tab, which is how a phone gets at the file and
-its download. In the shell on its own core, `Show in folder` hands the path to
-the system file manager through the opener plugin's `reveal_item_in_dir`,
-selected and never opened: a program an agent wrote is not run from here. A
-file outside the thread's directory shows without the open action, since
-`files.read` stays inside it.
+## Tasks and pull requests
 
-Captures: [changes](images/panel-changes-desktop.png) · [files](images/panel-files-desktop.png) · [editor](images/panel-file-text-desktop.png) · [picture, zoomed](images/panel-file-image-zoomed.png) · [video](images/panel-cli-video.png) · [tasks](images/panel-tasks-desktop.png) · [changes at phone width](images/panel-changes-phone.png) · [editor at phone width](images/panel-file-text-phone.png)
+The Goal and todos tab has four sections:
 
-## What the core provides
+- Goal and loop: the [goal](goals.md) or loop running in this conversation.
+- Pull request watches: the pull requests the agent asked Boite to watch.
+  Boite reads each one on GitHub about once a minute and wakes the agent when
+  a check fails, the checks pass, a review or comment lands, the branch
+  conflicts or it leaves the merge queue unmerged. Stop watching ends it.
+  If a check fails on the target branch, the watch identifies its commit
+  and first failure separately.
+- Agent tasks: the agent's own task list.
+- Project todos: the project's list. Type in Add a todo to add one. A card
+  marked Awaiting you waits for your confirmation: Confirm it is done, or
+  Move back to open. Only you can remove a todo or mark it done.
 
-Every surface reads the thread's working directory through the core, never the
-browser's file system: `git.status`, `git.diff`, `files.list`, `files.read`,
-`files.write`, `todos.*`, `threads.tasks.*` in `packages/contracts/src/index.ts`.
-Paths are relative to the thread's cwd, or absolute inside it, and a path that
-resolves outside (a symlink out, a `..`) is refused by name. `files.write` also
-refuses a link to nothing, since the write would create its target.
+## Point the agent at a page element
 
-The Changes tab reads the same checkout the agent writes in, so its git runs
-with `GIT_OPTIONAL_LOCKS=0` and counts lines with `git diff-index`, neither of
-which writes the index back: an agent's own `git add` or `git commit` never
-meets an `index.lock` the panel took. Each of those reads has 30 seconds. A git
-that has not answered by then is stopped by its own process id and the read
-fails with the command and the directory; the thread's other processes are
-left alone.
+Preview comments is on by default, in Settings, General.
 
-`files.read` answers text inline, cut at `FILE_MAX_BYTES`. A picture, a video,
-a sound or another binary comes as a url on the core's HTTP server,
-`GET /file/<ticket>`, where the ticket is a random value bound to one path and
-good for `FILE_TICKET_TTL_MS`. The route answers range requests, which is what
-lets a video seek, and is never cached. It answers `nosniff` and
-`content-disposition: attachment`, so a ticket opened as a page downloads
-instead of rendering. The answer carries the path only, and the UI resolves it
-against the origin it reached the core by.
+1. Open a Browser tab and choose Reference an element.
+2. Click an element. A mention is added to your message at the cursor.
+3. Write around it and send. Click a sent mention to show the element again.
 
-A ticket also records the file's real path, identity, size and modification
-times. Replacing or modifying the file invalidates it, including replacing an
-ancestor with a junction. An expired or invalidated ticket returns the same 404.
+A message holds at most 8 references. Escape cancels the selection. A draft
+with references cannot be stashed or sent with /goal or /loop.
 
-The shell's content security policy lets pictures and media load from
-`http://127.0.0.1:*` and nothing wider. A shell driving a core on another
-machine therefore reads and edits text there, and shows no picture or video
-from it; a browser opened on that core's own address shows them.
+## Give the agent a file or a conversation
 
-The reads (`git.*`, `files.list`, `files.read`, `todos.list`, the tasks) are
-the owner's and the thread's own agent's. `files.write`, `todos.remove` and a
-todo's `done` are the owner's alone, and `todos.updated` goes to the owner and
-to the agents of that project. A paired phone has the Panel button too, and its
-menu offers the Agents and Workflows surfaces, the two it may follow.
+Drag a file tab, a row of the Files tree, a subagent of the Agents panel or a
+conversation of the thread list onto the message box. It adds a mention at the
+cursor: `@docs/plan.md` for a file, `@` and the conversation's id for a
+conversation. The agent reads the file or the conversation itself; nothing is
+copied into your message.
 
-## What the agent can ask
+Without a drag, open the row's or tab's menu and choose Add to message: a
+right click, a long press on a phone, or the menu key (Shift+F10) on the
+focused row. An open file also has an Add to message button in its bar. On a
+phone the panel or the list closes and the message box shows the mention.
 
-The `boite` CLI ([cli.md](cli.md)) calls `panel.open` with a surface: a file
-at a line, the changes, one file's diff, a url, the tree, the trace, the tasks,
-a workflow run.
-The core validates it and emits `panel.requested` on every client subscribed
-to the thread. The store opens that surface on that thread's panel, and opens
-the panel itself when the thread is the one on screen. A thread nobody is
-watching keeps the request on its panel for the next open.
+The conversation you are writing in is never offered. A file of another
+machine's project cannot be added to this machine's message.
 
-## Keys
+## Choose what the panel offers
 
-`panel` toggles the panel, `browser`, `changes`, `files`, `tasks` and `trace`
-open their surface, `close-surface` closes the active tab. The defaults are in
-[keybindings.md](keybindings.md). With the launcher showing, a single letter
-opens a surface: B, C, F, K, T, W.
+- Settings, General, Workspace, The side panel opens on: Its menu, Files
+  or Changes.
+- Settings, Appearance, Buttons, Side panel menu hides surfaces you never use.
+  A right click on a card in the menu does the same, and the menu's last row,
+  Customize, leads back there.
+
+A hidden surface still opens from the command palette, its shortcut, or when
+the agent opens it.
+
+## The floating panel
+
+In the desktop app, Float inside the app in the browser toolbar turns the
+panel into a card over the conversation. Drag its top bar to move it and any
+edge or corner to resize it. Return to panel puts it back. Pages keep their
+forms and history through all of this. At phone width the card fills the
+screen.
+
+## On a phone
+
+- At 720 px wide and below, the panel covers the chat. Chat or Back hides it
+  without closing the agent's browser tabs.
+- The phone header's Browser button opens the agent's browser directly.
+- A reload keeps the tabs and starts with the panel closed.
+- A paired phone offers Changes, Files, Subagents, Messages, Browser, Device
+  and Window. Files are read only, with no Save. Goal and todos and Processes
+  stay in the owner's app.
+
+## Limits
+
+- The panel only reads files inside the conversation's working directory. A
+  path that leads outside, through a link or `..`, is refused.
+- Switching conversations keeps browser pages alive. Closing a tab, archiving
+  the conversation or quitting the app releases them.
+- The Linux app has no built-in browser for your own pages: it offers to open
+  them in your system browser. The Browser tab still shows and controls the
+  agent's pages.
+
+## Going further
+
+- [The agent's browser](browser.md): watch the agent's pages and take over.
+- [Files and previews](files-and-previews.md): files and pages in the chat.
+- [Terminal](terminal.md): a shell under the chat.
+- [Task manager](task-manager.md): processes, CPU and memory.
+- [Phone](phone.md): the app on a paired phone.
+- Technical reference: [panel](internals/panel.md)

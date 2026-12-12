@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { AppUpdateBackend, UpdateChannel, UpdateClock, UpdateSnapshot } from './app-update.svelte';
 import { AppUpdater, appName, appUpdater } from './app-update.svelte';
+import { desktopStatusOf } from './desktop-update.svelte';
 
 function snapshot(overrides: Partial<UpdateSnapshot> = {}): UpdateSnapshot {
   return {
@@ -87,7 +88,7 @@ class FakeClock implements UpdateClock {
   }
 }
 
-test('serializes checks, keeps the latest channel, then downloads it once', async () => {
+test('serializes checks, keeps the latest channel, announces it at once and downloads it once asked', async () => {
   let releaseStable!: (value: UpdateSnapshot) => void;
   const stable = new Promise<UpdateSnapshot>((resolve) => { releaseStable = resolve; });
   let checkedChannel: UpdateChannel = 'stable';
@@ -114,49 +115,158 @@ test('serializes checks, keeps the latest channel, then downloads it once', asyn
   await updater.settled();
 
   expect(vi.mocked(native.check).mock.calls.map(([channel]) => channel)).toEqual(['stable', 'nightly']);
+  // Found is shown: nothing downloads before the user asks, so the offer appears without waiting for one.
+  expect(native.download).not.toHaveBeenCalled();
+  expect(updater.snapshot).toMatchObject({ phase: 'available', channel: 'nightly', version: '2.1.0-nightly.4' });
+  expect(updater.hasUpdate).toBe(true);
+
+  expect(await updater.prepare()).toBe(true);
+  expect(await updater.prepare()).toBe(true);
   expect(native.download).toHaveBeenCalledTimes(1);
   expect(updater.snapshot).toMatchObject({ phase: 'ready', channel: 'nightly', version: '2.1.0-nightly.4' });
   stop();
 });
 
-test('allows restoring an older stable release from installed nightly', async () => {
+test('picking Release on a nightly fetches the older stable at once, and going back only checks', async () => {
+  const running = { currentVersion: '2.1.0-nightly.8', currentChannel: 'nightly' as const };
+  let stable: UpdateSnapshot['phase'] = 'available';
   const native = backend({
-    status: vi.fn(async () => snapshot({
-      currentVersion: '2.1.0-nightly.8',
-      currentChannel: 'nightly',
-      channel: 'nightly'
-    })),
+    status: vi.fn(async () => snapshot({ ...running, channel: 'nightly' })),
     check: vi.fn(async (channel) => snapshot({
-      phase: 'available',
-      currentVersion: '2.1.0-nightly.8',
-      currentChannel: 'nightly',
-      channel,
-      version: '2.0.0'
+      ...running, channel, phase: channel === 'stable' ? stable : 'current', version: channel === 'stable' ? '2.0.0' : null
     })),
-    download: vi.fn(async () => snapshot({
-      phase: 'ready',
-      currentVersion: '2.1.0-nightly.8',
-      currentChannel: 'nightly',
-      channel: 'stable',
-      version: '2.0.0'
-    }))
+    download: vi.fn(async () => snapshot({ ...running, phase: 'ready', channel: 'stable', version: '2.0.0' }))
   });
   const updater = new AppUpdater(native, new FakeClock(), () => true);
   const stop = updater.start();
   await updater.settled();
-  updater.check('stable');
+  await updater.switchChannel('stable');
   await updater.settled();
 
-  expect(native.check).toHaveBeenCalledWith('stable');
+  // The owner's pick asks GitHub now, and the button that follows restarts.
+  expect(native.check).toHaveBeenCalledWith('stable', true, false);
   expect(native.download).toHaveBeenCalledOnce();
-  expect(updater.snapshot).toMatchObject({
-    phase: 'ready',
-    currentVersion: '2.1.0-nightly.8',
-    currentChannel: 'nightly',
-    channel: 'stable',
-    version: '2.0.0'
-  });
+  expect(updater.snapshot).toMatchObject({ ...running, phase: 'ready', channel: 'stable', version: '2.0.0' });
+
+  await updater.switchChannel('nightly', true);
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, true);
+  expect(updater.snapshot).toMatchObject({ phase: 'current', channel: 'nightly' });
+
+  // A release that cannot read what this nightly wrote is shown, never fetched.
+  stable = 'blocked';
+  await updater.switchChannel('stable');
+  await updater.settled();
+  expect(updater.snapshot).toMatchObject({ phase: 'blocked', channel: 'stable', version: '2.0.0' });
+  expect(native.download).toHaveBeenCalledOnce();
+  // Other machines, and cores that know no such phase, hear of no update.
+  expect(desktopStatusOf(updater.snapshot)).toMatchObject({ phase: 'current', version: null, channel: 'stable' });
   stop();
+});
+
+test('only a confirmed switch carries the consent to Nightly, and Release never does', async () => {
+  const native = backend({
+    check: vi.fn(async (channel: UpdateChannel, _force?: boolean, consent?: boolean) => {
+      if (channel === 'nightly' && !consent) throw new Error('Nightly needs your consent');
+      return snapshot({ channel });
+    })
+  });
+  const updater = new AppUpdater(native, new FakeClock(), () => true);
+  const stop = updater.start();
+  await updater.settled();
+
+  // A switch without the dialog's confirmation is refused by the shell and leaves Release in place.
+  await updater.switchChannel('nightly');
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, false);
+  expect(updater.snapshot).toMatchObject({ phase: 'error', channel: 'stable', error: 'Nightly needs your consent' });
+
+  await updater.switchChannel('nightly', true);
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', true, true);
+  expect(updater.snapshot).toMatchObject({ phase: 'current', channel: 'nightly' });
+  // The later automatic checks rely on the consent the shell recorded.
+  updater.check();
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('nightly', false, false);
+
+  await updater.switchChannel('stable', true);
+  await updater.settled();
+  expect(native.check).toHaveBeenLastCalledWith('stable', true, false);
+  stop();
+});
+
+test('the notice of the move to Release shows until seen, and seen it stays in the snapshot', async () => {
+  const moved = { at: '2026-12-03T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
+  let current = snapshot({ currentVersion: moved.from, currentChannel: 'nightly', movedToRelease: moved });
+  const native = backend({
+    status: vi.fn(async () => current),
+    markMovedSeen: vi.fn(async () => (current = { ...current, movedToRelease: { ...moved, seen: true } }))
+  });
+  const updater = new AppUpdater(native, new FakeClock(), () => true);
+  const stop = updater.start();
+  await updater.settled();
+  expect(updater.movedNotice).toEqual(moved);
+
+  await updater.markMovedSeen();
+  expect(updater.movedNotice).toBeNull();
+  expect(updater.snapshot.movedToRelease).toEqual({ ...moved, seen: true });
+  // Once is enough, and a snapshot sent before the shell saved it cannot bring it back.
+  await updater.markMovedSeen();
+  expect(native.markMovedSeen).toHaveBeenCalledOnce();
+  updater.snapshot = { ...updater.snapshot, movedToRelease: moved };
+  expect(updater.movedNotice).toBeNull();
+  stop();
+});
+
+test('an app moved to Release installs the Release found without a click, and only then', async () => {
+  const moved = { at: '2026-12-03T09:00:00Z', from: '2.1.0-nightly.20261204.3', seen: false };
+  const nightly = snapshot({ currentVersion: moved.from, currentChannel: 'nightly', movedToRelease: moved });
+  const found = { ...nightly, phase: 'available' as const, version: '2.0.0' };
+  const run = async (status: UpdateSnapshot, checked: UpdateSnapshot = found) => {
+    const native = backend({
+      status: vi.fn(async () => status),
+      check: vi.fn(async () => checked),
+      download: vi.fn(async () => ({ ...checked, phase: 'ready' as const }))
+    });
+    const clock = new FakeClock();
+    const updater = new AppUpdater(native, clock, () => true);
+    const stop = updater.start();
+    await updater.moveSettled();
+    return { native, updater, clock, stop };
+  };
+
+  // No timer fired: the status read at start is enough.
+  const forced = await run(nightly);
+  expect(forced.native.check).toHaveBeenCalledWith('stable', true, false);
+  expect(forced.native.download).toHaveBeenCalledOnce();
+  expect(forced.native.install).toHaveBeenCalledOnce();
+  expect(forced.updater.snapshot.phase).toBe('waiting');
+  // The notice is still to read on the Release that starts.
+  expect(forced.native.markMovedSeen).toBeUndefined();
+  expect(forced.updater.movedNotice).toEqual(moved);
+  forced.stop();
+
+  // A Release that cannot read this data installs nothing; the timer tries again.
+  const blocked = await run(nightly, { ...found, phase: 'blocked' });
+  expect(blocked.native.install).not.toHaveBeenCalled();
+  (blocked.native.check as ReturnType<typeof vi.fn>).mockImplementation(async () => found);
+  [...blocked.clock.timeouts.values()][0]!();
+  await blocked.updater.moveSettled();
+  expect(blocked.native.install).toHaveBeenCalledOnce();
+  blocked.stop();
+
+  // Back on Nightly by choice, on the Release already, or never moved: nothing installs by itself.
+  for (const status of [
+    { ...nightly, channel: 'nightly' as const },
+    { ...nightly, currentVersion: '2.0.0', currentChannel: 'stable' as const },
+    { ...nightly, movedToRelease: null }
+  ]) {
+    const quiet = await run(status);
+    expect(quiet.native.check).not.toHaveBeenCalled();
+    expect(quiet.native.install).not.toHaveBeenCalled();
+    quiet.stop();
+  }
 });
 
 test('does nothing outside the desktop shell', () => {
@@ -214,9 +324,14 @@ test('keeps a download error snapshot returned by the native command', async () 
   await updater.settled();
   updater.check('stable');
   await updater.settled();
+  expect(await updater.prepare()).toBe(false);
 
   expect(native.download).toHaveBeenCalledOnce();
   expect(updater.snapshot).toMatchObject({ phase: 'error', error: 'signature verification failed' });
+  // Asked again after a failure, it checks again before downloading again.
+  expect(await updater.prepare()).toBe(false);
+  expect(native.check).toHaveBeenCalledTimes(2);
+  expect(native.download).toHaveBeenCalledTimes(2);
   stop();
 });
 
@@ -231,6 +346,29 @@ test('shows an invocation rejection as a supported updater error', async () => {
   await updater.settled();
 
   expect(updater.snapshot).toMatchObject({ phase: 'error', error: 'request already running', supported: true });
+  stop();
+});
+
+test('only the owner\'s check asks the shell to skip its recent answer and GitHub\'s rate limit', async () => {
+  const clock = new FakeClock();
+  const native = backend();
+  const updater = new AppUpdater(native, clock, () => true);
+  const stop = updater.start();
+  await updater.settled();
+
+  clock.runTimeouts();
+  await updater.settled();
+  updater.checkIfStale(Date.now() + 24 * 60 * 60 * 1_000);
+  await updater.settled();
+  // Queued behind a running check, the owner's request keeps its force.
+  updater.check('stable');
+  updater.checkNow('stable');
+  updater.check('stable');
+  await updater.settled();
+  updater.check('stable');
+  await updater.settled();
+
+  expect(vi.mocked(native.check).mock.calls).toEqual([['stable', false, false], ['stable', false, false], ['stable', false, false], ['stable', true, false], ['stable', false, false]]);
   stop();
 });
 
@@ -346,4 +484,72 @@ test('a failed cancellation keeps installation waiting and reports the error', a
   expect(updater.snapshot).toMatchObject({ phase: 'waiting', error: 'native request failed' });
   expect(updater.cancelling).toBe(false);
   expect(updater.busy).toBe(true);
+});
+
+test('a release another machine asks for installs without a dialog, and only the release this window offers', async () => {
+  const native = backend({ check: vi.fn(async () => snapshot({ phase: 'available', version: '2.1.0' })) });
+  const updater = new AppUpdater(native, new FakeClock(), () => true);
+  const stop = updater.start();
+  await updater.settled();
+  updater.check('stable');
+  await updater.settled();
+
+  // A stale request names another release: nothing downloads or installs.
+  expect(await updater.installRequested('2.0.9')).toBe(false);
+  expect(native.download).not.toHaveBeenCalled();
+
+  expect(await updater.installRequested('2.1.0')).toBe(true);
+  expect(native.download).toHaveBeenCalledOnce();
+  await updater.settled();
+  expect(native.install).toHaveBeenCalledOnce();
+  stop();
+});
+
+test('with autoInstallUpdates, the timer downloads the release it found and installs it quietly, and a busy machine waits for the next tick', async () => {
+  const clock = new FakeClock();
+  let busy = true;
+  const native = backend({
+    check: vi.fn(async (channel) => snapshot({ phase: 'available', channel, version: '2.1.0' })),
+    download: vi.fn(async () => snapshot({ phase: 'ready', version: '2.1.0' })),
+    installQuietly: vi.fn(async () => !busy)
+  });
+  const updater = new AppUpdater(native, clock, () => true);
+  updater.autoInstall = true;
+  const stop = updater.start();
+  await updater.settled();
+
+  // The first tick checks, downloads and asks; the shell answers that it is not the moment.
+  clock.runTimeouts();
+  await vi.waitFor(() => expect(native.installQuietly).toHaveBeenCalledTimes(1));
+  expect(native.check).toHaveBeenCalledTimes(1);
+  expect(native.download).toHaveBeenCalledTimes(1);
+  expect(native.install).not.toHaveBeenCalled();
+  expect(updater.snapshot.phase).toBe('ready');
+
+  // The next tick tries the ready release again without checking or downloading it anew.
+  busy = false;
+  [...clock.intervals.values()][0]!();
+  await vi.waitFor(() => expect(native.installQuietly).toHaveBeenCalledTimes(2));
+  expect(native.check).toHaveBeenCalledTimes(1);
+  expect(native.download).toHaveBeenCalledTimes(1);
+  expect(native.install).not.toHaveBeenCalled();
+  stop();
+});
+
+test('without autoInstallUpdates, a release found by the timer only waits to be asked for', async () => {
+  const clock = new FakeClock();
+  const native = backend({
+    check: vi.fn(async (channel) => snapshot({ phase: 'available', channel, version: '2.1.0' })),
+    installQuietly: vi.fn(async () => true)
+  });
+  const updater = new AppUpdater(native, clock, () => true);
+  const stop = updater.start();
+  await updater.settled();
+  clock.runTimeouts();
+  await updater.settled();
+  expect(updater.snapshot.phase).toBe('available');
+  expect(await updater.installByItself()).toBe(false);
+  expect(native.download).not.toHaveBeenCalled();
+  expect(native.installQuietly).not.toHaveBeenCalled();
+  stop();
 });

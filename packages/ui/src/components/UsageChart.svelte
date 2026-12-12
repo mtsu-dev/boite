@@ -1,7 +1,8 @@
 <script lang="ts">
   import { strings } from '../lib/strings';
   import { formatLocale } from '../lib/i18n.svelte';
-  import { formatMetric, formatTick, niceScale, type UsageBucket, type UsageMetric } from '../lib/usage';
+  import { longDay } from '../lib/format';
+  import { formatTick, niceScale, reportedValue, type UsageBucket, type UsageMetric } from '../lib/usage';
 
   type Serie = { key: string; color: string; label: string };
   let { buckets, series, metric, label, days }: { buckets: UsageBucket[]; series: Serie[]; metric: UsageMetric; label: string; days: number } = $props();
@@ -30,32 +31,47 @@
   // In the language the app speaks, not the system's.
   const weekday = $derived(new Intl.DateTimeFormat(formatLocale(), { weekday: 'short' }));
   const dayMonth = $derived(new Intl.DateTimeFormat(formatLocale(), { day: 'numeric', month: 'short' }));
-  const fullDay = $derived(new Intl.DateTimeFormat(formatLocale(), { weekday: 'long', day: 'numeric', month: 'long' }));
 
-  /** An estimate of a label's width at the tick size, wide enough to keep two labels apart. */
-  const CHAR = 6.5;
-  /**
-   * Labels counted back from today on a regular step. A label pinned to an edge
-   * of the plot, or one longer than the step allows, is skipped rather than
-   * drawn over its neighbour.
-   */
-  let xLabels = $derived.by(() => {
+  let dateTicks = $state<SVGGElement>();
+  const dates = $derived.by(() => {
     if (buckets.length === 0 || plotWidth === 0) return [];
     const every = Math.max(1, Math.ceil(64 / band));
-    const chosen: { index: number; text: string; x: number; anchor: 'start' | 'middle' | 'end' }[] = [];
-    let limit = Infinity;
+    const candidates: { index: number; text: string; centre: number }[] = [];
     for (let index = buckets.length - 1; index >= 0; index -= every) {
       const centre = left + band * (index + 0.5);
       const text = days <= 7 ? weekday.format(buckets[index]!.start) : dayMonth.format(buckets[index]!.start);
-      const size = text.length * CHAR;
-      const anchor = centre + size / 2 > left + plotWidth ? 'end' : centre - size / 2 < left ? 'start' : 'middle';
-      const x = anchor === 'end' ? left + plotWidth : anchor === 'start' ? left : centre;
-      const start = anchor === 'end' ? x - size : anchor === 'start' ? x : x - size / 2;
-      if (start + size + 8 > limit) continue;
-      chosen.push({ index, text, x, anchor });
-      limit = start;
+      candidates.push({ index, text, centre });
     }
-    return chosen;
+    return candidates;
+  });
+
+  type DateLabel = { index: number; text: string; x: number; anchor: 'start' | 'middle' | 'end' };
+  let xLabels = $state.raw<DateLabel[]>([]);
+  $effect(() => {
+    const ticks = dateTicks;
+    if (!ticks) return;
+    const candidates = dates;
+    const startOfPlot = left;
+    const endOfPlot = left + plotWidth;
+    // Use the rendered font and locale before placing labels against each other.
+    const measure = () => {
+      const chosen: DateLabel[] = [];
+      let limit = Infinity;
+      for (const [position, { index, text, centre }] of candidates.entries()) {
+        const size = (ticks.children[position] as SVGTextElement).getComputedTextLength();
+        if (size > endOfPlot - startOfPlot) continue;
+        const anchor = centre + size / 2 > endOfPlot ? 'end' : centre - size / 2 < startOfPlot ? 'start' : 'middle';
+        const x = anchor === 'end' ? endOfPlot : anchor === 'start' ? startOfPlot : centre;
+        const start = anchor === 'end' ? x - size : anchor === 'start' ? x : x - size / 2;
+        if (start + size + 8 > limit) continue;
+        chosen.push({ index, text, x, anchor });
+        limit = start;
+      }
+      xLabels = chosen;
+    };
+    measure();
+    document.fonts?.addEventListener('loadingdone', measure);
+    return () => document.fonts?.removeEventListener('loadingdone', measure);
   });
 
   /** Each column's segments, bottom up, with the gap taken off the top of all but the last. */
@@ -106,8 +122,8 @@
   let valueText = $derived.by(() => {
     const bucket = buckets[active ?? buckets.length - 1];
     if (bucket === undefined) return '';
-    const lines = [...series].reverse().map((serie) => `${serie.label} ${formatMetric(metric, bucket.values[serie.key] ?? 0)}`);
-    return `${fullDay.format(bucket.start)}: ${strings.usage.total} ${formatMetric(metric, bucket.total)}, ${lines.join(', ')}`;
+    const lines = [...series].reverse().map((serie) => `${serie.label} ${reportedValue(metric, bucket.values[serie.key] ?? 0, bucket.coverage[serie.key]!)}`);
+    return `${longDay(bucket.start)}: ${strings.usage.total} ${reportedValue(metric, bucket.total, bucket)}, ${lines.join(', ')}`;
   });
   let tipWidth = $state(0);
   /** Beside the column, on whichever side has room, never past the chart's edges. */
@@ -158,6 +174,11 @@
           {/each}
         </g>
       {/each}
+      <g visibility="hidden" bind:this={dateTicks}>
+        {#each dates as { index, text } (index)}
+          <text class="tick">{text}</text>
+        {/each}
+      </g>
       {#each xLabels as entry (entry.index)}
         <text class="tick" x={entry.x} y={HEIGHT - 6} text-anchor={entry.anchor}>{entry.text}</text>
       {/each}
@@ -165,16 +186,16 @@
   {/if}
   {#if tip}
     <div class="tooltip" style:left="{tipX}px" bind:clientWidth={tipWidth} aria-hidden="true" data-testid="usage-tooltip">
-      <strong>{fullDay.format(tip.start)}</strong>
+      <strong>{longDay(tip.start)}</strong>
       <ul>
         {#each [...series].reverse() as serie (serie.key)}
           <li class:zero={(tip.values[serie.key] ?? 0) === 0}>
             <span class="key" style:background={serie.color}></span>
-            <span class="value">{formatMetric(metric, tip.values[serie.key] ?? 0)}</span>
+            <span class="value">{reportedValue(metric, tip.values[serie.key] ?? 0, tip.coverage[serie.key]!)}</span>
             <span class="name">{serie.label}</span>
           </li>
         {/each}
-        <li class="sum"><span class="key"></span><span class="value">{formatMetric(metric, tip.total)}</span><span class="name">{strings.usage.total}</span></li>
+        <li class="sum"><span class="key"></span><span class="value">{reportedValue(metric, tip.total, tip)}</span><span class="name">{strings.usage.total}</span></li>
       </ul>
     </div>
   {/if}
@@ -195,22 +216,26 @@
     top: 0;
     z-index: 2;
     min-width: 168px;
+    width: max-content;
+    max-width: calc(100% - 20px);
     padding: 8px 10px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    background: var(--color-surface-2);
-    box-shadow: var(--shadow-e2);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    background: var(--overlay-surface);
+    box-shadow: var(--shadow-overlay);
     font-size: var(--text-sm);
     pointer-events: none;
     animation: fade var(--dur-1) var(--ease-out-quint);
+    /* Placed under the pointer: reduced motion's blanket transition would slide it there. */
+    transition-property: none;
   }
   .tooltip strong { display: block; margin-bottom: 6px; font-weight: 600; }
   ul { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
-  li { display: grid; grid-template-columns: 12px auto 1fr; align-items: center; gap: 8px; }
+  li { display: grid; grid-template-columns: 12px minmax(52px, auto) minmax(0, 1fr); align-items: center; gap: 8px; }
   li.zero { color: var(--color-subtle); }
   .key { width: 12px; height: 3px; border-radius: 2px; }
   .value { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; min-width: 52px; }
   li.zero .value { font-weight: 400; }
-  .name { color: var(--color-muted-foreground); white-space: nowrap; }
+  .name { color: var(--color-muted-foreground); overflow-wrap: anywhere; }
   .sum { margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--color-border); }
 </style>

@@ -9,11 +9,13 @@ test('capture cancellation releases a microphone granted after the component was
   let grant!: (stream: MediaStream) => void;
   const stop = vi.fn();
   const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream;
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: () => new Promise<MediaStream>(resolve => { grant = resolve; }) } });
+  const getUserMedia = vi.fn(() => new Promise<MediaStream>(resolve => { grant = resolve; }));
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
   const close = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('AudioContext', class { state = 'running'; resume = () => Promise.resolve(); close = close; });
   const recorder = new SpeechRecorder();
-  const started = recorder.start(vi.fn(), vi.fn());
+  const started = recorder.start(vi.fn(), vi.fn(), 'usb-microphone');
+  expect(getUserMedia).toHaveBeenCalledWith({ audio: expect.objectContaining({ deviceId: { exact: 'usb-microphone' } }) });
   recorder.dispose(); grant(stream); await started;
   expect(stop).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(1);
@@ -66,6 +68,12 @@ test('preview bounds audio to the latest twelve seconds while finish keeps the f
     expect(preview.length).toBe(44 + 12 * 16000 * 2);
     expect(new DataView(preview.buffer).getInt16(44, true)).toBe(Math.round(0.03 * 32767));
     expect(await recorder.snapshot()).toBeNull();
+    // Batch preview and incremental uploads have independent cursors.
+    const chunks: Uint8Array[] = [];
+    for (;;) { const chunk = await recorder.takeChunk(); if (!chunk) break; chunks.push(chunk); }
+    expect(chunks).toHaveLength(14);
+    expect(chunks.reduce((sum, chunk) => sum + chunk.length - 44, 0)).toBe(14 * 16000 * 2);
+    expect(new DataView(chunks[13]!.buffer).getInt16(44, true)).toBe(Math.round(0.14 * 32767));
     const full = await recorder.stop();
     expect(full.length).toBe(44 + 14 * 16000 * 2);
     expect(new DataView(full.buffer).getInt16(44, true)).toBe(Math.round(0.01 * 32767));

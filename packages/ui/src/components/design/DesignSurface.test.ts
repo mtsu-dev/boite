@@ -1,3 +1,7 @@
+import { seedDesigns } from '../../lib/fake-client/design';
+import { buildFrameSrcdoc, restoreDesignAssets } from '../../lib/design/frame-doc';
+import { designPinsToReferences } from '../../lib/design/io';
+import { previewReferencesError } from '@boite/contracts';
 import { expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../../lib/fake-client';
@@ -220,7 +224,7 @@ test('live iframe edit persists without reloading srcdoc, while undo restores pr
 
     // Live edit emitted by bridge persists via RPC without rewriting srcdoc
     const editedHtml = '<!doctype html><html><body><h1>Edited Live</h1></body></html>';
-    window.dispatchEvent(new MessageEvent('message', {
+    const edit = () => window.dispatchEvent(new MessageEvent('message', {
       source: iframe.contentWindow,
       data: {
         channel: 'boite-design-bridge',
@@ -230,6 +234,12 @@ test('live iframe edit persists without reloading srcdoc, while undo restores pr
         html: editedHtml,
       },
     }));
+    edit();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect((await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' })).frames.desktop).not.toBe(editedHtml);
+    document.querySelector<HTMLButtonElement>('[data-testid=design-tool-edit]')!.click();
+    flushSync();
+    edit();
     await vi.waitFor(async () => {
       const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
       expect(bundle.frames.desktop).toBe(editedHtml);
@@ -312,4 +322,24 @@ test('import dialog imports pasted HTML into a new design', async () => {
   } finally {
     await ctx.cleanup();
   }
+});
+
+test('long comments and pins with a common prefix reach the composer intact', () => {
+  const { document } = seedDesigns().get('onboarding-flow')!;
+  const text = 'x'.repeat(2000);
+  document.annotations = ['1', '2'].map(n => ({ ...document.annotations[0]!, id: 'a'.repeat(45) + n, text }));
+  const pins = designPinsToReferences(document);
+  expect(previewReferencesError(pins)).toBeNull();
+  expect(pins[0]?.text).toBe(text);
+});
+
+test('a local-only artboard can round-trip imported images without saving temporary file URLs', () => {
+  const assetUrls = { 'assets/logo.svg': '/file/preview' };
+  const httpOrigin = 'https://core.example';
+  const html = '<img src="../assets/logo.svg" srcset="../assets/logo.svg 2x">';
+  const rendered = buildFrameSrcdoc({ frameId: 'home', nonce: 'frame', html, tokensCss: '', tweaks: [], assetUrls, httpOrigin, localOnly: true });
+  expect(rendered.indexOf('Content-Security-Policy')).toBeGreaterThanOrEqual(0);
+  expect(rendered.indexOf('Content-Security-Policy')).toBeLessThan(rendered.indexOf('<img'));
+  expect(rendered).toContain('src="https://core.example/file/preview"');
+  expect(restoreDesignAssets(rendered, assetUrls, httpOrigin)).toContain(html);
 });

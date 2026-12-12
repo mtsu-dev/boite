@@ -268,7 +268,7 @@
     left: 0;
     bottom: calc(100% + 4px * var(--inv-k, 1));
     width: calc(100% / var(--inv-k, 1));
-    min-width: 140px;
+    container-type: inline-size;
     transform: scale(var(--inv-k, 1));
     transform-origin: bottom left;
     display: flex;
@@ -316,6 +316,12 @@
   .artboard:hover .ab-actions,
   .artboard.selected .ab-actions {
     display: flex;
+  }
+
+  @container (max-width: 260px) {
+    .ab-dim { display: none; }
+    .artboard.selected:not(:hover) .ab-actions { display: none; }
+    .artboard:hover .ab-actions { position: absolute; left: 0; top: 100%; }
   }
 
   .ab-btn {

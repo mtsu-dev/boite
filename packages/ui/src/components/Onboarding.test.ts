@@ -213,13 +213,21 @@ test('the panel example shows changes beside chat instead of a keybinding list',
   expect(readOnboarding()).toBeNull();
 });
 
-test('demo choices are labelled buttons and dictation keeps word spacing', async () => {
+test('the demo parts mark the playing one as the current step, say what it shows, and dictation keeps word spacing', async () => {
   await open();
   await click('onboarding-dot-agents');
   for (const demo of ['agents', 'voice', 'panel']) {
-    expect(query(`[data-testid=onboarding-example-${demo}]`).tagName).toBe('BUTTON');
+    const part = query(`[data-testid=onboarding-example-${demo}]`);
+    expect(part.tagName).toBe('BUTTON');
+    // A part of one demo, not an answer: nothing in it reads as a toggle to pick.
+    expect(part.hasAttribute('aria-pressed')).toBe(false);
+    expect(part.getAttribute('aria-current')).toBe(demo === 'agents' ? 'step' : null);
   }
+  expect(query('[data-testid=onboarding-example-lead]').textContent).toContain('another agent');
   await click('onboarding-example-voice');
+  expect(query('[data-testid=onboarding-example-voice]').getAttribute('aria-current')).toBe('step');
+  expect(query('[data-testid=onboarding-example-agents]').classList.contains('past')).toBe(true);
+  expect(query('[data-testid=onboarding-example-lead]').textContent).toContain('microphone');
   expect(query('[data-testid=onboarding-scene]').textContent).toContain('Make the buttons easier to read');
   expect(query('[data-testid=onboarding-scene]').textContent).not.toContain('Illustration');
   expect(query('[data-testid=onboarding-animation-replay]').getAttribute('aria-label')).toBe('Replay');
@@ -254,6 +262,16 @@ test('losing owner access on the last screen keeps the step and count valid', as
   expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
 });
 
+test.each(['basic', 'enhanced', 'off'] as const)('the disclosed %s choice asks for its anonymous count, except Off', async mode => {
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  const call = vi.spyOn(store.client!, 'call');
+  expect(query('[data-testid=telemetry-choice-notice]').textContent).toContain('counted anonymously (except turning analytics off)');
+  await answer(`onboarding-telemetry-${mode}`);
+  expect(call).toHaveBeenCalledWith('telemetry.configure', { mode, countChoice: mode !== 'off' });
+});
+
 test('refusing the deal keeps basic counters, turns the row red and closes after the clip', async () => {
   await open();
   await click('onboarding-dot-privacy');
@@ -267,7 +285,7 @@ test('refusing the deal keeps basic counters, turns the row red and closes after
   expect(document.querySelector('[data-testid=onboarding]')).not.toBeNull();
 });
 
-test('the note under the rows turns everything off in one click and closes the tour', async () => {
+test('the small button under the rows turns everything off in one click and closes the tour', async () => {
   await open();
   await click('onboarding-dot-privacy');
   await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
@@ -285,11 +303,33 @@ test('under reduced motion refusing closes at once, and a replay keeps a saved o
     await open();
     await click('onboarding-dot-privacy');
     await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+    const call = vi.spyOn(store.client!, 'call');
     await answer('onboarding-telemetry-basic');
+    expect(call).toHaveBeenCalledWith('telemetry.configure', { mode: 'off', countChoice: false });
     expect(await store.client!.call('telemetry.state', {})).toMatchObject({ mode: 'off' });
     expect(document.querySelector('[data-testid=onboarding]')).toBeNull();
     expect(tourSeen()).toBe(true);
   } finally { delete document.documentElement.dataset.motion; }
+});
+
+test('a host that never chose reads off, and its NON row still picks the basic counters', async () => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'telemetry.state') return { mode: 'off', configured: true, pendingDeletion: false, undecided: true };
+    return call(method as never, params);
+  }) as typeof client.call);
+  await open();
+  await click('onboarding-dot-privacy');
+  await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+  await answer('onboarding-telemetry-basic');
+  expect(client.call).toHaveBeenCalledWith('telemetry.configure', { mode: 'basic', countChoice: true });
+});
+
+test('the Off button starts with the anonymous mark', async () => {
+  await open();
+  await click('onboarding-dot-privacy');
+  expect(query('[data-testid=onboarding-telemetry-off] svg.lucide-hat-glasses')).not.toBeNull();
 });
 
 test('refusing waits for the saved mode, so an unread opt-out is never overwritten', async () => {
@@ -371,6 +411,35 @@ test('voice setup failures stay in the tour and preserve their message across st
   expect(step()).toBe('usage');
 });
 
+test('a finished demo part moves on by itself, except while the dictation row holds the focus', async () => {
+  const client = store.client!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: never) => {
+    if (method === 'speech.status') return { ready: false, localReady: false, installing: false, canInstallRuntime: true, engine: 'local' };
+    return call(method as never, params);
+  }) as typeof client.call);
+  // jsdom runs no animation: an empty list lets the scene's end event count as its end.
+  Object.defineProperty(Element.prototype, 'getAnimations', { configurable: true, value: () => [] });
+  try {
+    await open();
+    await click('onboarding-dot-agents');
+    await click('onboarding-example-voice');
+    await new Promise(resolve => setTimeout(resolve, 0)); flushSync();
+    const scene = () => query<HTMLElement>('[data-testid=onboarding-scene]').dataset.scene;
+    const end = async () => { query('[data-testid=onboarding-animation]').dispatchEvent(new Event('animationend', { bubbles: true })); flushSync(); await new Promise(resolve => setTimeout(resolve, 1_700)); flushSync(); };
+    // Moving on would take the focused Install button away from under the keyboard.
+    query<HTMLButtonElement>('[data-testid=onboarding-voice-install]').focus();
+    flushSync();
+    await end();
+    expect(scene()).toBe('voice');
+    expect(document.activeElement).toBe(query('[data-testid=onboarding-voice-install]'));
+    query<HTMLElement>('h1').focus();
+    flushSync();
+    await end();
+    expect(scene()).toBe('panel');
+  } finally { delete (Element.prototype as { getAnimations?: unknown }).getAnimations; }
+}, 10_000);
+
 test('focus stays in the dialog and navigation focuses its new heading', async () => {
   await open();
   await click('onboarding-next');
@@ -403,4 +472,22 @@ test('the second screen asks who is using Boite and writes the preset at once', 
   await click('onboarding-skip');
   await settle();
   expect(JSON.parse(window.localStorage.getItem(WORK_STORAGE_KEY) ?? 'null')).toEqual({ profile: 'developer', startIn: 'project', panel: 'changes', hidden: [] });
+});
+
+test('at phone width the tour is two screens: no profile question, no host switch, no consent', async () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ matches: query === '(max-width: 720px)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+  await open();
+
+  expect([...document.querySelectorAll('.dot')].map(dot => dot.getAttribute('data-testid'))).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+  expect(document.querySelector('[data-testid=onboarding-theme-light]')).not.toBeNull();
+
+  await click('onboarding-next');
+  expect(step()).toBe('reach');
+  expect(query('#onboarding-title').textContent).toBe('Your computer does the work');
+  expect(query('[data-testid=onboarding-next]').textContent?.trim()).toBe("Let's Boite");
+
+  await click('onboarding-next');
+  await settle();
+  expect(readOnboarding()).toMatchObject({ version: ONBOARDING_VERSION });
+  expect(work.current.profile).toBeNull();
 });

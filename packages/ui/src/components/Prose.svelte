@@ -1,47 +1,176 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { renderMarkdown } from '../lib/markdown';
+  import { onDestroy, tick } from 'svelte';
+  import { renderBlock } from '../lib/markdown';
+  import { workspace } from '../lib/workspace.svelte';
   import { ParagraphScan, answerText } from '../lib/message-display';
   import { strings } from '../lib/strings';
-  import { experimentOn } from '../lib/experiments.svelte';
+  import { featureOn } from '../lib/features.svelte';
   import type { Store } from '../lib/store.svelte';
+  import { fileChecks, linkMenu as fileMenu, openLink, type LinkContext } from '../lib/file-open.svelte';
+  import { glides } from '../lib/motion';
+  import TypingIndicator from './TypingIndicator.svelte';
+  import { selectionClicks } from '../lib/selection-clicks';
+  import { longPress } from '../lib/long-press';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { writeClipboardLater } from '../lib/live-input';
+  import type { Message } from '@boite/contracts';
+  import { answerPieces, filePart, placedCaption, viewAt, viewPart, type AnswerPiece } from '../lib/inline-view';
+  import InlineView from './InlineView.svelte';
   import ChatFile from './ChatFile.svelte';
-  import { executableLink, localFileDirectory, openLocalFile } from '../lib/local-files';
+  import { richMarkdown, type RichMarkdownOptions } from '../lib/rich-markdown';
+  import { viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
 
-  let { text, live = false, store, threadId }: { text: string; live?: boolean; store?: Store; threadId?: string } = $props();
-  let selected = $state<{ path: string; line?: number } | null>(null);
-  const rich = $derived(experimentOn('chat-artifacts'));
+  /**
+   * `views` are the pages and files the answer's turn published (`turnViews`):
+   * a line of the answer that names one (`answerPieces`) draws it there, a
+   * file with the line's caption under it, and the text around it becomes a
+   * bubble above it and another under it.
+   */
+  let { text, live = false, typing = false, bubble = false, joined, anchor: elsewhere, store, threadId, views, revision }: {
+    text: string; live?: boolean; typing?: boolean; bubble?: boolean; store?: Store; threadId?: string; views?: readonly Message[]; revision?: object;
+    /** Set on one slice of a long answer cut in rows: its bubble continues the row above, the row below, or both. */
+    joined?: { above: boolean; below: boolean };
+    /** Set on one slice of a long answer: goes to the heading `id` when another slice draws it. */
+    anchor?: (id: string) => void;
+  } = $props();
+  const directLinks = $derived(featureOn('open-chat-links'));
+  const rich = $derived(featureOn('chat-artifacts') || directLinks);
   let opening = false;
   function follow(event: MouseEvent): void {
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
-    if (!anchor) return;
+    if (!anchor || workspace.followThreadLink(event, store, threadId)) return;
     if (!anchor.dataset.filePath) {
       const href = anchor.getAttribute('href');
       if (href?.startsWith('#')) {
         try {
-          const heading = host?.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`);
-          if (heading) { event.preventDefault(); heading.scrollIntoView({ block: 'nearest' }); }
+          const id = decodeURIComponent(href.slice(1));
+          const heading = host?.querySelector(`[id="${CSS.escape(id)}"]`);
+          if (heading) { event.preventDefault(); heading.scrollIntoView({ block: 'nearest', behavior: glides() ? 'smooth' : 'auto' }); }
+          else if (elsewhere) { event.preventDefault(); elsewhere(id); }
         } catch { /* A malformed fragment is not a local file. */ }
       }
       return;
     }
     event.preventDefault();
-    const directory = localFileDirectory(store, threadId);
-    if (directory && executableLink(anchor.dataset.filePath) && !anchor.dataset.fileLine) {
-      if (opening) return;
-      opening = true;
-      void openLocalFile(directory, anchor.dataset.filePath).catch(reason => {
-        if (store) store.error = reason instanceof Error ? reason.message : String(reason);
-      }).finally(() => { opening = false; });
+    openFile(anchor.dataset.filePath, anchor.dataset.fileLine);
+  }
+  /** What a file link's click and menu need: the Store and thread it belongs to, and the viewer. */
+  function linkContext(): LinkContext | null {
+    if (!store || !threadId) return null;
+    return { store, threadId, directLinks, show: showMedia };
+  }
+  function openFile(written: string, line: string | undefined): void {
+    const context = linkContext();
+    if (opening || !context) return;
+    opening = true;
+    void openLink(context, written, line ? Number(line) : undefined)
+      .catch(reason => store?.reportError(reason, 'minor'))
+      .finally(() => { opening = false; });
+  }
+  /**
+   * A file or thread link's own menu, in place of the webview's: its "Copy
+   * link" gave the `#file` placeholder, never the path (#779). A long press
+   * opens it on a phone (`longPress`).
+   */
+  const MENU_LINK = 'a[data-file-path], a[data-thread-address]';
+  const hasMenu = (target: Element) => target.closest(MENU_LINK) !== null;
+  function linkMenu(event: MouseEvent): void {
+    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(MENU_LINK) : null;
+    if (!anchor) return;
+    const thread = anchor.dataset.threadAddress;
+    if (thread) {
+      contextMenu.open(event, [{ id: 'copy', label: strings.chat.copyThreadAddress }], () => void copyText(thread));
       return;
     }
-    selected = { path: anchor.dataset.filePath!, ...(anchor.dataset.fileLine ? { line: Number(anchor.dataset.fileLine) } : {}) };
+    const context = linkContext();
+    if (!context) return;
+    const line = anchor.dataset.fileLine;
+    const menu = fileMenu(context, anchor.dataset.filePath!, line ? Number(line) : undefined, text => void copyText(text), reason => store?.reportError(reason, 'minor'));
+    contextMenu.open(event, menu.items, menu.pick);
+  }
+  /** The path is looked up after the pick: the write starts within the gesture, which Safari's clipboard requires. */
+  async function copyText(text: string | Promise<string>): Promise<void> {
+    try { await writeClipboardLater(Promise.resolve(text)); } catch (reason) { store?.reportError(reason, 'minor'); }
   }
   // The scan resumes where the last delta stopped instead of reading the answer again.
   const scan = new ParagraphScan();
-  let blocks = $derived(scan.blocks(answerText(text, live), live));
+  const answer = $derived(answerText(text, live));
+  let blocks = $derived(scan.blocks(answer, live, revision));
+  // Completed blocks keep their DOM; only the unfinished paragraph changes on a delta.
+  // It stays plain text until complete, so partial Markdown cannot rebuild earlier blocks.
+
+  type Group = { kind: 'text'; key: string; blocks: Array<{ key: string; block: string }> } | { kind: 'view'; key: string; message: Message; caption: string };
+  /**
+   * The answer cut at the pages it places: runs of text, each its own bubble,
+   * and the views between them. A line naming no view of the turn stays text.
+   * Null when the turn published no page. Otherwise the answer is drawn this
+   * way from its first word, so the line that places a page, once written,
+   * adds the page and a bubble under it without drawing again what is above.
+   */
+  const groups = $derived.by((): Group[] | null => {
+    if (!views?.length || !store || !threadId) return null;
+    const pieces = answerPieces(blocks) ?? blocks.map((block, index): AnswerPiece => ({ kind: 'text', key: String(index), block }));
+    const out: Group[] = [];
+    for (const piece of pieces) {
+      const message = piece.kind === 'view' ? viewAt(views, piece.path) : null;
+      if (message && piece.kind === 'view') { out.push({ kind: 'view', key: `${piece.key}:${message.id}`, message, caption: placedCaption(piece.line) }); continue; }
+      const block = piece.kind === 'text' ? piece.block : piece.line;
+      const last = out.at(-1);
+      if (last?.kind === 'text') last.blocks.push({ key: piece.key, block });
+      else out.push({ kind: 'text', key: piece.key, blocks: [{ key: piece.key, block }] });
+    }
+    return out;
+  });
+  /** A diagram, formula or view being written shows as a placeholder, not as its source. */
+  const drafting = $derived.by(() => {
+    void blocks;
+    if (!live) return { text: '', drawing: false };
+    const draft = scan.drafting(answer, rich);
+    // A partial page link waits until its view can replace it.
+    return views?.length && !draft.drawing && /^ {0,3}!\[[^\n]*$/.test(draft.text) ? { text: '', drawing: false } : draft;
+  });
+  const hasPending = $derived(drafting.text.length > 0 || drafting.drawing);
+  /**
+   * The paragraph still being written, cut at its closed `code` spans (odd
+   * pieces): those show as code at once, rather than as raw backticks until
+   * the paragraph ends. An open span stays text until its backtick closes it.
+   */
+  const draftingPieces = $derived(drafting.text.split(/(`[^`\n]+`)/));
 
   let host = $state<HTMLDivElement>();
+
+  /**
+   * A diagram or file opens in the timeline's viewer, or in one of its own
+   * (a file preview, a plan). Diagrams have an object URL to give back, while
+   * media links load their URL when the viewer opens.
+   */
+  const viewers = viewerHost();
+  /** Who the file links of this answer ask whether their file is there (`fileChecks`). */
+  const linkOwner = () => ({ store, threadId });
+  let viewing = $state<Gallery | null>(null);
+  function showMedia(item: MediaItem): void {
+    const gallery = { items: [item], index: 0 };
+    if (viewers) {
+      viewers.open(gallery);
+      if (item.src) viewers.release(item.src);
+      return;
+    }
+    closeViewer();
+    viewing = gallery;
+  }
+  /** A ```view block opens as a page the conversation's machine serves. */
+  const drawing = $derived.by((): RichMarkdownOptions => {
+    const owner = store;
+    return { onenlarge: showMedia, viewBlock: owner ? html => owner.viewBlock(html) : undefined };
+  });
+  function closeViewer(): void {
+    const src = viewing?.items[0]?.src;
+    if (src) URL.revokeObjectURL(src);
+    viewing = null;
+  }
+  onDestroy(closeViewer);
 
   // Attach copy buttons once the final paragraph has reached the DOM.
   $effect(() => {
@@ -50,14 +179,17 @@
     const node = host;
     if (!node) return;
     // The `{@html}` write lands with the rest of the render, so the buttons go
-    // on one tick later, once the new blocks are the ones in the document.
+    // on one tick later, once the new blocks are the ones in the document. They
+    // hang on the `pre` the renderer drew: a fence it nests, in a quote, is
+    // one no reading of the raw lines would see.
     void tick().then(() => {
       for (const pre of node.querySelectorAll('pre')) hangCopy(pre);
     });
   });
 
   function hangCopy(pre: HTMLPreElement): void {
-    if (pre.parentElement?.classList.contains('code-block')) return;
+    // A diagram's, a view's or a native block's code has its own buttons.
+    if (pre.parentElement?.matches('.code-block, .md-mermaid, .md-view, .md-native')) return;
     const wrap = document.createElement('div');
     wrap.className = 'code-block';
     pre.replaceWith(wrap);
@@ -66,11 +198,11 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'ghost small copy';
-    button.textContent = strings.chat.copy;
-    button.title = strings.chat.copy;
+    button.textContent = strings.common.copy;
+    button.title = strings.common.copy;
     button.setAttribute('data-testid', 'code-copy');
     const reset = () => {
-      button.textContent = strings.chat.copy;
+      button.textContent = strings.common.copy;
     };
     button.addEventListener('click', () => void copy(pre, button));
     button.addEventListener('pointerleave', reset);
@@ -85,59 +217,143 @@
       await navigator.clipboard.writeText((code ?? pre).textContent ?? '');
       button.textContent = strings.chat.copied;
     } catch {
-      button.textContent = strings.chat.copy;
+      button.textContent = strings.common.copy;
     }
   }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="prose" data-testid="text-part" bind:this={host} onclick={follow}>
-  {#each blocks as block, index (index)}
-    <div class="paragraph" data-testid="paragraph">{@html renderMarkdown(block, rich)}</div>
-  {/each}
-</div>
-{#if selected && rich}
-  {#key `${threadId}:${selected.path}:${selected.line}`}
-    <ChatFile {store} {threadId} path={selected.path} line={selected.line} onclose={() => selected = null} />
-  {/key}
+{#snippet writing()}{#if drafting.text}<p class="pending" data-testid="paragraph-pending">{#each draftingPieces as piece, index (index)}{#if index % 2}<code>{piece.slice(1, -1)}</code>{:else}{piece}{/if}{/each}</p>{/if}{#if drafting.drawing}<div class="drawing-pending" role="status" aria-label={strings.chat.drawingPending} data-testid="drawing-pending"></div>{/if}{#if typing && text.trim().length > 0}<TypingIndicator />{/if}{/snippet}
+
+{#if groups && store && threadId}
+  {@const end = groups.at(-1)}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="flow" data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
+    {#each groups as group (group.key)}
+      {#if group.kind === 'view'}
+        {@const file = filePart(group.message)}
+        {#if file}
+          <!-- A file the answer places: its card where the line stood, the line's caption under it. -->
+          <figure class="placed-file" data-testid="placed-file">
+            <ChatFile {file} {store} {threadId} messageId={group.message.id} partIndex={0} />
+            {#if group.caption && group.caption !== file.name && group.caption !== file.source}<figcaption data-testid="placed-file-caption">{group.caption}</figcaption>{/if}
+          </figure>
+        {:else}
+          <InlineView part={viewPart(group.message)!} {store} {threadId} messageId={group.message.id} partIndex={0} />
+        {/if}
+      {:else}
+        <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
+        <div class="prose" class:live class:answer-bubble={bubble} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
+          {#each group.blocks as piece (piece.key)}
+            <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich)}</div>
+          {/each}{#if group === end}{@render writing()}{/if}
+        </div>
+      {/if}
+    {/each}
+    {#if end?.kind !== 'text' && (hasPending || (typing && text.trim().length > 0))}
+      <div class="prose" class:live class:answer-bubble={bubble && hasPending} data-testid="text-run">{@render writing()}</div>
+    {/if}
+  </div>
+{:else}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="prose" class:live class:answer-bubble={bubble && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
+    {#each blocks as block, index (index)}
+      <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
+      <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich)}</div>
+    {/each}{@render writing()}
+  </div>
 {/if}
+{#if viewing}{@const view = viewing}<Deferred part={parts.ImageViewer} floating>{#snippet children(ImageViewer)}<ImageViewer items={view.items} index={view.index} onclose={closeViewer} />{/snippet}</Deferred>{/if}
 
 <style>
+  /* The answer is the content: it reads one clear step above the tool rows and
+     meta around it, at the size the composer types (app.css). */
   .prose {
     word-break: break-word;
-    line-height: 1.65;
+    font-size: var(--text-reading);
+    line-height: var(--leading-reading);
   }
 
+  /* An answer cut by the pages it places: its text keeps the reading measure,
+     each page takes the whole column, as far from the text as two messages are. */
+  .flow {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--chat-message-gap);
+  }
+
+  .flow > .prose { max-width: min(100%, var(--prose)); }
+
+  /* A placed file keeps the card it has under an answer; its caption reads as a note on it. */
+  .placed-file {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .placed-file figcaption {
+    color: var(--color-muted-foreground);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+    text-wrap: pretty;
+    max-width: min(100%, var(--prose));
+  }
+  /* A drawn block lays out to the width it is given, so its run takes the measure, not its text's width. */
+  .flow > .prose:has(:global(.md-native)) { align-self: stretch; }
+
+  /* `pretty` keeps a paragraph from ending on one stranded word. */
   .prose :global(p) {
     white-space: pre-wrap;
-    margin: 0 0 12px;
+    text-wrap: pretty;
+    margin: 0 0 var(--chat-block-gap);
   }
 
   .prose :global(p:last-child) {
     margin-bottom: 0;
   }
 
+  /* `#` to `####` arrive as h3 to h6 (lib/markdown.ts) and step down in size,
+     so a section reads above its subsections. A heading sits closer to what it
+     names than to what it follows. */
   .prose :global(h3),
   .prose :global(h4),
   .prose :global(h5),
   .prose :global(h6) {
-    font-size: var(--text-md);
-    margin: 12px 0 6px;
+    font-size: 1em;
+    line-height: 1.35;
+    letter-spacing: -0.005em;
+    margin: 22px 0 8px;
   }
+
+  /* The smallest heading still stands one step over the text it heads, in the titles' weight. */
+  .prose :global(:is(h3, h4, h5, h6)) { font-weight: var(--weight-title); }
+  .prose :global(h3) { font-size: 1.3em; letter-spacing: -0.015em; }
+  .prose :global(h4) { font-size: 1.15em; letter-spacing: -0.01em; }
+  .prose :global(:is(h5, h6)) { font-size: 1.075em; }
+  .prose :global(h6) { color: var(--color-muted-foreground); }
+
+  /* A heading alone in its block: its own bottom margin replaces the block gap under it. */
+  .paragraph > :global(:is(h3, h4, h5, h6):last-child) { margin-bottom: -4px; }
+  .paragraph:first-child > :global(:is(h3, h4, h5, h6):first-child) { margin-top: 0; }
 
   .prose :global(ul),
   .prose :global(ol) {
-    margin: 0 0 12px;
-    padding-left: 22px;
+    margin: 0 0 var(--chat-block-gap);
+    padding-left: 24px;
   }
 
   .prose :global(li) {
-    margin: 2px 0;
+    text-wrap: pretty;
+    margin: 4px 0;
   }
+
+  .prose :global(li::marker) { color: var(--color-muted-foreground); }
 
   .prose :global(code) {
     font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    font-size: 0.875em;
     padding: 1px 5px;
     border-radius: var(--radius-sm);
     background: var(--color-code-background);
@@ -146,8 +362,10 @@
   }
 
   .prose :global(pre) {
-    margin: 6px 0 10px;
-    padding: 10px 12px;
+    margin: 0 0 var(--chat-block-gap);
+    padding: 12px 14px;
+    font-size: var(--text-sm);
+    line-height: 1.6;
     border-radius: var(--radius-md);
     background: var(--color-code-background);
     color: var(--color-code-foreground);
@@ -174,7 +392,14 @@
     opacity: 1;
   }
 
+  /* A touch screen has no hover to reveal it: the button stays in view, on the
+     block's own fill so the first line of code does not show through it. */
+  @media (hover: none) {
+    .prose :global(.code-block .copy) { opacity: 1; background: var(--color-code-background); }
+  }
+
   .prose :global(pre code) {
+    font-size: inherit;
     padding: 0;
     border: none;
     background: transparent;
@@ -183,8 +408,22 @@
 
   .prose :global(a) {
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    text-decoration-color: color-mix(in oklch, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+    transition: text-decoration-color var(--dur-2) var(--ease-out-quint);
   }
+
+  .prose :global(a:hover) { text-decoration-color: currentColor; }
+  /* A thread or a file named in code stays neutral like every other one: its underline says it is a link. */
+  .prose :global(code a) { color: inherit; }
+
+  /* A file that is not there keeps the words the agent wrote and loses the
+     underline: a click still says where it was looked for. */
+  .prose :global(a.file-link[data-missing]) { text-decoration: none; }
+
+  /* A long press opens the link's own menu, not the phone's preview of `#file`. */
+  .prose :global(a[data-file-path]), .prose :global(a[data-thread-address]) { -webkit-touch-callout: none; }
 
   .prose :global(ul ul),
   .prose :global(ol ol),
@@ -209,9 +448,10 @@
   }
 
   .prose :global(blockquote) {
-    margin: 0 0 12px;
-    padding: 2px 0 2px 12px;
-    border-left: 2px solid var(--color-edge);
+    margin: 0 0 var(--chat-block-gap);
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    background: var(--color-surface-2);
     color: var(--color-muted-foreground);
   }
 
@@ -229,23 +469,22 @@
     color: var(--color-muted-foreground);
   }
 
-  /* A table is a code well's cousin: the surface-2 ground, hairlines, the head one step up.
-     It takes its content's width up to the column's and scrolls inside itself past
-     that, like a code well: a table box ignores overflow, so it is a block here, or
-     a wide one pans the whole conversation on a phone. */
+  /* A table sits in the text flow: no box or ground, a hairline under each row, its first
+     column on the text's left edge. It takes its content's width up to the column's and its cells wrap their text
+     to stay inside it. Only what cannot break, a long path or too many columns,
+     scrolls inside the table: a table box ignores overflow, so it is a block here,
+     or a wide one pans the whole conversation on a phone. */
   .prose :global(table) {
     display: block;
     width: max-content;
     max-width: 100%;
     overflow-x: auto;
     overscroll-behavior-x: contain;
-    margin: 6px 0 12px;
+    margin: 0 0 var(--chat-block-gap);
     border-collapse: separate;
     border-spacing: 0;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    background: var(--color-surface-2);
     font-size: var(--text-sm);
+    line-height: 1.5;
   }
 
   .prose :global(th),
@@ -254,11 +493,18 @@
     text-align: left;
     vertical-align: top;
     border-bottom: 1px solid var(--color-border);
+    /* The app's data tables keep a row on one line; an answer's table wraps at
+       spaces. Not inside a word: the reading text's break-word would let the
+       table split a short one to narrow a column, so a path too long for the
+       column scrolls instead. */
+    white-space: normal;
+    word-break: normal;
   }
+
+  .prose :global(:is(th, td):first-child) { padding-left: 0; }
 
   .prose :global(th) {
     font-weight: 600;
-    background: var(--color-surface-3);
     color: var(--color-muted-foreground);
   }
 
@@ -266,8 +512,32 @@
     border-bottom: none;
   }
 
-  .paragraph + .paragraph { margin-top: 12px; }
-  .paragraph { animation: paragraph-in var(--dur-3) var(--ease-out-quint); }
+  .paragraph + .paragraph { margin-top: var(--chat-block-gap); }
+  /* A long answer cut in rows (lib/timeline-rows.ts) stays one bubble: a slice
+     drops the edge it shares with the next one and reaches up through the
+     block gap between their rows, where the paragraph gap would have been.
+     Every slice takes the whole reading measure: one of them alone fits its
+     own blocks, and a short last slice drew narrower than the slices above
+     it. A text long enough to be cut has a paragraph that fills the measure,
+     so the whole answer was that wide unsplit. */
+  .answer-bubble:is(.joined-above, .joined-below) { width: auto; }
+  .answer-bubble.joined-above {
+    margin-top: calc(-1 * var(--chat-block-gap));
+    padding-top: var(--chat-block-gap);
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+  .answer-bubble.joined-below {
+    padding-bottom: 0;
+    border-bottom: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  /* Only a paragraph the answer is writing now eases in. One mounted from the
+     history, as a scroll brings its message back into the window, is already
+     there: animating it made every scroll restyle each paragraph it reached. */
+  .live .paragraph { animation: paragraph-in var(--dur-3) var(--ease-out-quint); }
   @keyframes paragraph-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-  @media (prefers-reduced-motion: reduce) { .paragraph { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .live .paragraph { animation: none; } }
 </style>

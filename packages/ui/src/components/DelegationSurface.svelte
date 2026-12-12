@@ -1,49 +1,80 @@
 <script lang="ts">
-  import { ArrowLeft, Pause, Play, Plus, Send, Square, Trash2, UsersRound } from '@lucide/svelte';
-  import { onDestroy } from 'svelte';
-  import { DEFAULT_DELEGATION_CONFIG, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
+  import { namedWait } from '../lib/background';
+  import WaitLine from './WaitLine.svelte';
+  import { untrack } from 'svelte';
+  import AgentExecutionRow from './AgentExecutionRow.svelte';
+  import MachineIcon from './MachineIcon.svelte';
+  import { MessageSquare, Pause, Play, Plus, RotateCcw, Settings, Square, Trash2 } from '@lucide/svelte';
+  import { DEFAULT_DELEGATION_CONFIG, threadActive, threadBusy, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
+  import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
-  import { formatTokens } from '../lib/tokens';
+  import { totalTokens } from '../lib/usage';
+  import { executionRoute } from '../lib/execution-route';
+  import { executionTokenLabel, isLive, runProgress } from '../lib/workflow-view';
   import EffortSlider from './EffortSlider.svelte';
-  import DelegationTranscript from './DelegationTranscript.svelte';
   import ModelPicker from './ModelPicker.svelte';
-  import ProviderLogo from './ProviderLogo.svelte';
-  import StatusMark from './StatusMark.svelte';
-  import AgentElapsed from './AgentElapsed.svelte';
-  import CoordinationPanel from './CoordinationPanel.svelte';
+  import { threadTone, workflowTone } from '../lib/status-tone';
   import NativeAgents from './NativeAgents.svelte';
+  import WorkflowRunPane from './WorkflowRunPane.svelte';
+  import { panelTools } from '../lib/panel-tools.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
+  import { longPress } from '../lib/long-press';
+  import { separator } from '../lib/menu';
+  import { ADD_MENTION, addMentionFromPanel, mentionItems, startMentionDrag, type MentionSource } from '../lib/composer-mention.svelte';
   import { agentProgress } from '../lib/delegation-progress';
+  import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
 
-  let { store }: { store: Store } = $props();
-  let task = $state('');
-  let selectedProfileId = $state<string | null>(null);
-  let message = $state('');
-  let sending = $state(false);
-  let launching = $state(false);
-  let delivery = $state('');
+  /**
+   * What this conversation handed out: its workflow runs, its subagents and the
+   * provider's own. A run opens its graph here; a subagent opens in the chat,
+   * whose header names the parent above it. Nothing is launched from here; the
+   * agent does that.
+   */
+  let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
+  let settings = $state(false);
 
   let view = $derived(store.delegation);
   let config = $derived(view?.config ?? DEFAULT_DELEGATION_CONFIG);
-  let selected = $derived(view?.agents.find(agent => agent.thread.id === store.delegationSelectedAgentId) ?? null);
-  let selectedProfile = $derived(config.profiles.find(profile => profile.id === selectedProfileId) ?? config.profiles[0] ?? null);
-  let selectedLetters = $derived(selected ? view?.messages.filter(letter => letter.from.threadId === selected.thread.id || letter.to.threadId === selected.thread.id) ?? [] : []);
-  let totalTokens = $derived(view ? view.usage.inputTokens + view.usage.outputTokens + view.usage.cacheReadTokens + view.usage.cacheWriteTokens : 0);
-
-  let openThreadId = $derived(store.openThread?.id);
+  let openThreadId = $derived(store.openThread?.id ?? null);
+  let runs = $derived(openThreadId ? store.workflowsOf(openThreadId) : []);
+  let run = $derived(runs.find(entry => entry.id === surface.runId) ?? null);
+  let agents = $derived(view?.agents ?? []);
+  let native = $derived((view?.nativeAgents ?? []).filter(agent => agent.source !== 'process'));
+  let processes = $derived((view?.nativeAgents ?? []).filter(agent => agent.source === 'process'));
+  let liveAgents = $derived(agents.filter(agent => agentProgress(agent).active));
+  /** Finished subagents, the most recent first: the one that just reported is the one to read. */
+  let doneAgents = $derived(agents.filter(agent => !agentProgress(agent).active).sort((a, b) => endOf(b) - endOf(a)));
+  let liveRuns = $derived(runs.filter(isLive));
+  let doneRuns = $derived(runs.filter(entry => !isLive(entry)));
+  /** "2 at work, 3 done": the head's words, the panel's own name being on its door. */
+  let headParts = $derived.by(() => {
+    const live = liveAgents.length + liveRuns.length, done = doneAgents.length + doneRuns.length;
+    const parts = [live && fill(strings.delegation.headLive, { count: String(live) }), done && fill(strings.delegation.headDone, { count: String(done) })].filter(Boolean) as string[];
+    return parts.length ? parts : [strings.delegation.headNone];
+  });
+  let headline = $derived(headParts.join(', '));
+  /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
+  const tools = panelTools();
+  let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(isLive));
+  /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
+  let resuming = $state(new Set<string>());
 
   $effect(() => {
     const threadId = openThreadId;
-    task = '';
-    selectedProfileId = null;
-    if (threadId) void store.loadDelegation(threadId);
+    settings = false;
+    // Loaded again when the machine is back. The loads read the open conversation itself: tracked, its
+    // full copy replacing the row a click drew would ask for both a second time.
+    if (!threadId || store.connection !== 'ready') return;
+    untrack(() => {
+      void store.loadDelegation(threadId, { join: true });
+      void store.loadWorkflows(threadId, { join: true });
+    });
   });
-  $effect(() => {
-    store.delegationSelectedAgentId;
-    message = '';
-    delivery = '';
-  });
-  onDestroy(() => { void store.selectDelegatedAgent(null); });
+
+  function showRun(runId: string | undefined): void {
+    panel.update(surface.id, { runId });
+  }
 
   function save(patch: Partial<DelegationConfig>): void {
     if (!store.owner) return;
@@ -53,16 +84,14 @@
   function addProfile(): void {
     const choice = store.defaultChoice();
     if (!choice?.model) return;
-    const count = config.profiles.length + 1;
     const profile: DelegationProfile = {
       id: `agent-${Date.now().toString(36)}`,
-      name: fill(strings.delegation.profileName, { count: String(count) }),
+      name: fill(strings.delegation.profileName, { count: String(config.profiles.length + 1) }),
       providerId: choice.providerId,
       accountId: choice.accountId,
       model: choice.model,
       effort: choice.effort
     };
-    selectedProfileId = profile.id;
     save({ profiles: [...config.profiles, profile] });
   }
 
@@ -83,75 +112,156 @@
     patchProfile(profile, { providerId, accountId, model, effort: patch.effort ?? store.defaultEffortOf(providerId, accountId, model) });
   }
 
-  async function launch(): Promise<void> {
-    if (!selectedProfile || !task.trim() || launching) return;
-    launching = true;
-    const agent = await store.spawnDelegatedAgent(selectedProfile.id, task);
-    launching = false;
-    if (!agent) return;
-    task = '';
-    await store.selectDelegatedAgent(agent.thread.id);
+  type Agent = (typeof agents)[number];
+
+  function endOf(agent: Agent): number {
+    const progress = agentProgress(agent);
+    return progress.finishedAt ?? progress.startedAt;
   }
 
-  async function steer(): Promise<void> {
-    if (!selected || !message.trim() || sending) return;
-    const recipient = selected.thread.id;
-    sending = true;
-    const sent = await store.messageDelegatedAgent(recipient, message);
-    sending = false;
-    if (!sent || store.delegationSelectedAgentId !== recipient) return;
-    message = '';
-    delivery = strings.delegation.queuedDelivery;
+  /** Completed goes without saying under Finished; a stop, a failure or an interruption does not. */
+  function outcomeOf(agent: Agent): string | null {
+    const status = agentProgress(agent).status;
+    return status === 'stopped' ? strings.delegation.stoppedStatus : status === 'error' ? strings.delegation.failedStatus
+      : status === 'interrupted' ? strings.delegation.interruptedStatus : status === 'background' ? strings.delegation.waitingStatus : null;
   }
 
-  async function openChild(): Promise<void> {
-    if (!selected) return;
-    const id = selected.thread.id;
-    await store.selectDelegatedAgent(null);
-    await store.open(id);
+  /** At work in its turn, or waiting on its own background work: the mark shows it running either way. */
+  function markOf(agent: Agent) {
+    return threadActive(agent.thread.status) ? threadTone(agent.thread.status) : { tone: 'running' as const, label: strings.delegation.waitingStatus };
+  }
+
+  /** Sends an interrupted subagent the note that wakes it, once: its next turn clears the interruption. */
+  async function resume(agent: Agent): Promise<void> {
+    const wait = agent.thread.backgroundWait;
+    if (wait?.state !== 'interrupted' || resuming.has(agent.thread.id)) return;
+    resuming = new Set([...resuming, agent.thread.id]);
+    try {
+      await store.messageDelegatedAgent(agent.thread.id, fill(strings.delegation.resumeAgentText, { what: wait.for, reason: strings.sidebar.state.interruption[wait.reason] }));
+    } finally {
+      resuming = new Set([...resuming].filter(id => id !== agent.thread.id));
+    }
+  }
+
+  /**
+   * A subagent on another machine of the group: that machine as this window
+   * lists it, and its Store once connected here. Thread ids collide between
+   * machines, so such a child opens only on its own machine's Store, never on
+   * this one. Null for a child here.
+   */
+  function remoteOf(agent: Agent): { name: string; machine: Machine | null; store: Store | null } | null {
+    if (!agent.machine) return null;
+    const machine = workspace.machineOf(agent.machine.coreId);
+    return { name: machine ? machineName(machine) : agent.machine.name, machine, store: machine?.store.connection === 'ready' ? machine.store : null };
+  }
+
+  /** A subagent reads like any conversation: it opens in the chat, not in this panel, on the machine that runs it. */
+  function openChild(agent: Agent): void {
+    const there = remoteOf(agent);
+    if (!there) void store.open(agent.thread.id);
+    else if (there.store) void workspace.select(there.store, agent.thread.id);
+  }
+
+  /** A subagent named in the message box as its conversation, on the machine that runs it. */
+  function mentionOf(agent: Agent): MentionSource {
+    return { kind: 'thread', store, threadId: agent.thread.id, coreId: agent.machine?.coreId ?? null };
+  }
+
+  /** A row's menu, from a right click, a long press or the menu key: open it, or name it in the message. */
+  function memberMenu(event: MouseEvent, agent: Agent): void {
+    const source = mentionOf(agent);
+    const there = remoteOf(agent);
+    contextMenu.open(event, [
+      { id: 'open', label: strings.common.open, glyph: MessageSquare, disabled: there !== null && there.store === null },
+      ...mentionItems(store, source).flatMap((item) => [separator('sep-mention'), item])
+    ], (action) => {
+      if (action === 'open') openChild(agent);
+      else if (action === ADD_MENTION) addMentionFromPanel(store, source, panel);
+    });
   }
 </script>
 
-<section class="delegation" data-testid="delegation-surface">
-  <header class="surface-head">
-    <div>
-      <h2><UsersRound size={17} strokeWidth={1.75} />{strings.delegation.heading}</h2>
-    </div>
-  </header>
+{#snippet runRow(entry: (typeof runs)[number])}
+  {@const progress = runProgress(entry)}
+  <button type="button" class="member" data-testid="delegation-run" data-run-id={entry.id} onclick={() => showRun(entry.id)}>
+    <AgentExecutionRow title={entry.name} mark={workflowTone(entry.status, true)}
+      subtitle={fill(strings.workflow.steps, { done: String(progress.done), total: String(progress.total) })}
+      outcome={isLive(entry) ? null : strings.workflow.status[entry.status]} status={entry.status}
+      startedAt={entry.createdAt} finishedAt={entry.finishedAt} active={entry.status === 'running'} />
+  </button>
+{/snippet}
 
-  {#if view && !selected}
-    {#if view.nativeAgents?.length}<NativeAgents agents={view.nativeAgents} />{/if}
-    <div class="managed" data-testid="delegation-state">
-      <h3>{config.enabled ? config.paused ? strings.delegation.workflowsPaused : strings.delegation.workflowsEnabled : strings.delegation.workflowsDisabled}</h3>
-      {#if !config.enabled}<p>{store.owner ? config.profiles.length ? strings.delegation.enableHint : strings.delegation.setupHint : strings.delegation.ownerSetupHint}</p>{/if}
-      {#if config.enabled || view.agents.length > 0}
-      <div class="usage" title={strings.delegation.usage} data-testid="delegation-usage">
-        <strong>{view.agents.length}</strong> {strings.delegation.agentsShort}
-        <span>·</span>
-        <strong>{view.turnsUsed}</strong> {strings.delegation.turnsShort}
-        <span>·</span>
-        <strong>{formatTokens(totalTokens)}</strong> {strings.units.tokens}
-      </div>
-      <p class="scope">{strings.delegation.usageScope}</p>
+{#snippet member(agent: Agent)}
+  {@const progress = agentProgress(agent)}
+  {@const usage = agent.lastTurn?.usage}
+  {@const outcome = outcomeOf(agent)}
+  {@const wait = agent.thread.backgroundWait ?? null}
+  {@const there = remoteOf(agent)}
+  {@const away = there && !there.store ? fill(strings.delegation.machineAway, { machine: there.name }) : null}
+  <button type="button" class="member" class:away={away !== null} data-testid="delegation-member" data-agent-id={agent.thread.id} data-status={progress.status}
+    data-preload-thread={away === null ? agent.thread.id : undefined} data-machine-id={there?.store ? there.machine!.id : undefined}
+    aria-disabled={away === null ? undefined : 'true'} title={away ?? undefined} onclick={() => openChild(agent)}
+    oncontextmenu={(event) => memberMenu(event, agent)} use:longPress
+    onpointerdown={(event) => startMentionDrag(event, store, mentionOf(agent), { label: agent.thread.title, kind: 'thread' })}>
+    <AgentExecutionRow title={agent.thread.title} route={executionRoute(there?.store ?? store, agent.thread)}
+      context={agent.thread.contextMode} mark={progress.active ? markOf(agent) : undefined}
+      {outcome} status={progress.status} startedAt={progress.startedAt} finishedAt={progress.finishedAt} active={progress.active}
+      tokens={usage ? executionTokenLabel(totalTokens(usage)) : null}
+      routeTestId="delegation-member-route" contextTestId="delegation-member-context">
+      {#snippet chips()}
+        {#if there}<span class="machine" title={fill(strings.delegation.runsOn, { machine: there.name })}><MachineIcon icon={there.machine?.icon} os={there.machine?.store.core?.os} size={12} /><span class="ui-label" data-testid="delegation-member-machine">{there.name}</span></span>{/if}
+      {/snippet}
+      {#if wait?.state === 'waiting'}
+        <span class="note"><WaitLine wait={namedWait(wait.for, wait.since)} testid="delegation-member-wait" /></span>
+      {:else if wait?.state === 'interrupted'}
+        <span class="note interrupted" data-testid="delegation-member-wait"><span class="ui-label">{fill(strings.sidebar.state.interruptedBy, { what: wait.for, reason: strings.sidebar.state.interruption[wait.reason] })}</span></span>
       {/if}
+      {#if away}<span class="note away-note" data-testid="delegation-member-away"><span class="ui-label">{away}</span></span>{/if}
+      {#if agent.result}<span class="result"><span>{agent.result}</span></span>{/if}
+    </AgentExecutionRow>
+  </button>
+  {#if wait?.state === 'interrupted'}
+    <div class="resume-row">
+      <button type="button" class="quiet small" data-testid="delegation-resume" title={strings.delegation.resumeAgentHint} disabled={resuming.has(agent.thread.id)} onclick={() => void resume(agent)}><RotateCcw size={12} /><span class="ui-label">{strings.delegation.resumeAgent}</span></button>
     </div>
   {/if}
+{/snippet}
 
-  {#if store.delegationLoading && !view}
-    <p class="empty">{strings.delegation.loading}</p>
-  {:else if view}
-    {#if store.owner}
-      <details class="settings" data-testid="delegation-settings">
-        <summary>{strings.delegation.configure}</summary>
-        <div class="settings-body">
+<section class="delegation" data-testid="delegation-surface">
+  {#if run}
+    <WorkflowRunPane {store} {run} onback={() => showRun(undefined)} />
+  {:else}
+    <!-- Its head says what it holds (the door already names the panel), then its one set of actions: a bar of its own under the strip. -->
+    <div class="panel-toolbar" class:desk={!!tools?.slot} data-testid="delegation-bar">
+      <h2 class="ui-label delegation-head" title={headline} data-testid="delegation-head"><span class="head-first">{headParts[0]}</span>{#if headParts.length > 1}<span class="head-rest">{`, ${headParts.slice(1).join(', ')}`}</span>{/if}</h2>
+      {#if view && (!config.enabled || config.paused)}<span class="state ui-label-box" data-testid="delegation-state"><span class="ui-label">{config.enabled ? strings.delegation.paused : strings.delegation.off}</span></span>{/if}
+      <span class="spacer"></span>
+      {#if busy}
+        <button type="button" class="quiet small stop-all" aria-label={strings.delegation.stopAll} title={strings.delegation.stopAll} data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={11} fill="currentColor" /><span class="ui-label">{strings.delegation.stopAll}</span></button>
+      {/if}
+      {#if store.owner && view}
+        <button type="button" class="ghost small icon" class:on={settings} aria-label={strings.delegation.configure} title={strings.delegation.configure} aria-pressed={settings} data-testid="delegation-settings-toggle" onclick={() => (settings = !settings)}><Settings size={15} strokeWidth={1.75} /></button>
+      {/if}
+    </div>
+    <!-- Under the bar, never beneath it: the list, the settings and the errors scroll in their own box. -->
+    <div class="scroll" data-testid="delegation-scroll">
+
+      {#if settings && view && store.owner}
+        <div class="settings" data-testid="delegation-settings">
           <label class="switch-row">
-            <span><strong>{strings.delegation.enabled}</strong></span>
-            <input type="checkbox" role="switch" checked={config.enabled} disabled={store.delegationSaving || config.profiles.length === 0} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
+            <span><strong>{strings.delegation.enabled}</strong><small>{strings.delegation.enabledHint}</small></span>
+            <input type="checkbox" role="switch" checked={config.enabled} disabled={store.delegationSaving} onchange={(event) => save({ enabled: event.currentTarget.checked, paused: false })} />
           </label>
+          {#if config.enabled}
+            <label class="switch-row">
+              <span><strong>{strings.delegation.anyModel}</strong><small>{strings.delegation.anyModelHint}</small></span>
+              <input type="checkbox" role="switch" data-testid="delegation-any-model" checked={config.anyModel !== false} disabled={store.delegationSaving} onchange={(event) => save({ anyModel: event.currentTarget.checked })} />
+            </label>
+          {/if}
 
           <div class="profiles-head">
-            <div><strong>{strings.delegation.profiles}</strong></div>
-            <button type="button" class="quiet small" data-testid="delegation-add-profile" disabled={store.delegationSaving} onclick={addProfile}><Plus size={14} />{strings.delegation.addProfile}</button>
+            <span><strong class="ui-label">{strings.delegation.profiles}</strong><small>{strings.delegation.profilesHint}</small></span>
+            <button type="button" class="quiet small" data-testid="delegation-add-profile" disabled={store.delegationSaving} onclick={addProfile}><Plus size={14} /><span class="ui-label">{strings.delegation.addProfile}</span></button>
           </div>
           <div class="profiles">
             {#each config.profiles as profile (profile.id)}
@@ -161,180 +271,108 @@
                 <input aria-label={strings.delegation.profileLabel} value={profile.name} maxlength="80" onchange={(event) => patchProfile(profile, { name: event.currentTarget.value })} />
                 <ModelPicker {store} {choice} onpick={(patch) => pickProfile(profile, patch)} disabled={store.delegationSaving} />
                 {#if model?.effort?.levels.length}
-                  <EffortSlider levels={model.effort.levels} active={profile.effort ?? model.effort.default} onpick={(effort) => patchProfile(profile, { effort })} />
+                  <EffortSlider levels={model.effort.levels} active={profile.effort ?? model.effort.default ?? null} onpick={(effort) => patchProfile(profile, { effort })} />
                 {/if}
-                <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => save({ profiles: config.profiles.filter(entry => entry.id !== profile.id), ...(config.profiles.length === 1 ? { enabled: false } : {}) })}><Trash2 size={14} /></button>
+                <button type="button" class="ghost small icon" aria-label={strings.delegation.removeProfile} onclick={() => save({ profiles: config.profiles.filter(entry => entry.id !== profile.id)})}><Trash2 size={14} /></button>
               </div>
             {/each}
           </div>
 
           {#if config.enabled}
             <button type="button" class="quiet pause" onclick={() => save({ paused: !config.paused })}>
-              {#if config.paused}<Play size={14} />{strings.delegation.resume}{:else}<Pause size={14} />{strings.delegation.pause}{/if}
+              {#if config.paused}<Play size={14} /><span class="ui-label">{strings.delegation.resume}</span>{:else}<Pause size={14} /><span class="ui-label">{strings.delegation.pause}</span>{/if}
             </button>
           {/if}
         </div>
-      </details>
-    {:else}
-      <p class="notice">{strings.delegation.ownerOnly}</p>
-    {/if}
+      {:else if view}
+        <div class="team">
+          <div class="members" aria-label={strings.delegation.heading}>
+            {#if liveRuns.length || liveAgents.length}
+              <section class="group" data-testid="delegation-active">
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRuns.length + liveAgents.length}</span></h3>
+                {#each liveRuns as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each liveAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+              </section>
+            {/if}
+            {#if doneRuns.length || doneAgents.length}
+              <section class="group" data-testid="delegation-finished">
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.finishedSection}</span><span class="count">{doneRuns.length + doneAgents.length}</span></h3>
+                {#each doneRuns as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each doneAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+              </section>
+            {/if}
+          </div>
 
-    {#if store.owner && config.enabled && !config.paused && !selected}
-      <details class="launch-section" open={view.agents.length === 0}>
-        <summary>{strings.delegation.launch}</summary>
-      <div class="launch" data-testid="delegation-launch">
-        <div class="profile-picks" role="radiogroup" aria-label={strings.delegation.profileLabel}>
-          {#each config.profiles as profile (profile.id)}
-            <button type="button" class="chip" class:chosen={selectedProfile?.id === profile.id} role="radio" aria-checked={selectedProfile?.id === profile.id} onclick={() => (selectedProfileId = profile.id)}>
-              <ProviderLogo providerId={profile.providerId} size={14} />{profile.name}
-            </button>
-          {/each}
         </div>
-        <textarea rows="2" maxlength="12000" bind:value={task} placeholder={strings.delegation.taskPlaceholder} data-testid="delegation-task"></textarea>
-        <button type="button" class="primary" disabled={!task.trim() || !selectedProfile || launching} data-testid="delegation-spawn" onclick={() => void launch()}><Plus size={14} />{launching ? strings.delegation.launching : strings.delegation.launch}</button>
-      </div>
-      </details>
-    {/if}
-
-
-    <div class="team" class:detail={selected !== null}>
-      <div class="members" aria-label={strings.delegation.team}>
-        {#if view.agents.length === 0}
-          <p class="empty">{strings.delegation.empty}</p>
-        {:else}
-          {#each view.agents as agent (agent.thread.id)}
-            {@const progress = agentProgress(agent)}
-            <button type="button" class="member" class:selected={selected?.thread.id === agent.thread.id} data-testid="delegation-member" data-agent-id={agent.thread.id} onclick={() => void store.selectDelegatedAgent(agent.thread.id)}>
-              <StatusMark status={agent.thread.status} />
-              <span class="member-main"><strong>{agent.thread.title}</strong><small>{store.providerOf(agent.thread.providerId)?.name ?? agent.thread.providerId} · {agent.thread.model ?? strings.thread.defaultModel}</small></span>
-              <span class="status">{progress.status === 'done' ? strings.delegation.doneStatus : progress.status === 'stopped' ? strings.delegation.stoppedStatus : strings.threadStatus[agent.thread.status]}</span>
-              <span class="task">{agent.task}</span>
-              <span class="member-usage"><AgentElapsed startedAt={progress.startedAt} finishedAt={progress.finishedAt} active={progress.active} /></span>
-              {#if agent.lastTurn?.usage}<span class="member-usage">{formatTokens(agent.lastTurn.usage.inputTokens + agent.lastTurn.usage.outputTokens + agent.lastTurn.usage.cacheReadTokens + agent.lastTurn.usage.cacheWriteTokens)} {strings.units.tokens}</span>{/if}
-              {#if agent.result}<span class="result">{agent.result}</span>{/if}
-            </button>
-          {/each}
-        {/if}
-        {#if view.agents.some(agent => ['queued', 'running', 'waiting'].includes(agent.thread.status))}
-          <button type="button" class="quiet stop-all" data-testid="delegation-stop-all" onclick={() => void store.stopDelegatedAgent()}><Square size={12} fill="currentColor" />{strings.delegation.stopAll}</button>
-        {/if}
-      </div>
-
-      {#if selected}
-        <article class="detail-pane" data-testid="delegation-detail">
-          <header>
-            <button type="button" class="ghost small icon back" aria-label={strings.delegation.backToTeam} onclick={() => void store.selectDelegatedAgent(null)}><ArrowLeft size={15} /></button>
-            <div><strong>{selected.thread.title}</strong><small>{selected.task}</small></div>
-            <button type="button" class="quiet small" data-testid="delegation-open-thread" onclick={() => void openChild()}>{strings.delegation.openThread}</button>
-            {#if ['queued', 'running', 'waiting'].includes(selected.thread.status)}<button type="button" class="danger small" onclick={() => void store.stopDelegatedAgent(selected.thread.id)}><Square size={11} fill="currentColor" />{strings.delegation.stop}</button>{/if}
-          </header>
-          {#if store.delegationThread}
-            <div class="transcript"><DelegationTranscript messages={store.delegationThread.messages} /></div>
-          {:else}
-            <p class="empty">{strings.delegation.loadingTranscript}</p>
-          {/if}
-          {#if selectedLetters.length > 0}
-            <div class="letters">
-              {#each selectedLetters.slice(-4) as letter (letter.id)}
-                <p><strong>{letter.from.threadId === view.rootThreadId ? strings.delegation.parent : selected.thread.title}:</strong> {letter.text}<span>{strings.coordination.bubbleStatus[letter.status]}</span></p>
-              {/each}
-            </div>
-          {/if}
-          <form class="steer" onsubmit={(event) => { event.preventDefault(); void steer(); }}>
-            <input bind:value={message} maxlength="4000" placeholder={strings.delegation.messagePlaceholder} oninput={() => (delivery = '')} data-testid="delegation-message" />
-            <button type="submit" class="primary icon" aria-label={strings.delegation.send} disabled={!message.trim() || sending}><Send size={15} /></button>
-          </form>
-          {#if delivery}<p class="delivery" role="status">{delivery}</p>{/if}
-        </article>
+        {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>{/if}
+        {#if native.length}<NativeAgents agents={native} />{/if}
+        {#if processes.length}<NativeAgents agents={processes} source="process" />{/if}
       {/if}
-    </div>
-  {/if}
 
-  {#if store.delegationError}<p class="error" role="alert">{store.delegationError}</p>{/if}
-  {#if store.openThread && !store.openThread.agentSessionId && !selected}
-    {#key store.openThread.id}<CoordinationPanel {store} threadId={store.openThread.id} embedded />{/key}
+      {#if store.delegationError}<p class="error" role="alert">{store.delegationError}</p>{/if}
+      {#if store.workflowsError}<p class="error" role="alert">{store.workflowsError}</p>{/if}
+    </div>
   {/if}
 </section>
 
 <style>
   .delegation { container-type: inline-size; height: 100%; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
-  .managed { flex: none; padding: 12px 16px; border-bottom: 1px solid var(--color-border); }
-  .managed h3 { font-size: var(--text-sm); font-weight: 600; }
-  .managed p { margin: 5px 0 0; font-size: var(--text-xs); line-height: 1.5; color: var(--color-muted-foreground); }
-  .managed .usage { margin-top: 8px; justify-content: flex-start; }
-  .team:not(.detail) { flex: none; }
-  .surface-head { flex: none; padding: 14px 16px 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--color-border); }
-  .surface-head h2 { display: flex; align-items: center; gap: 7px; font-size: var(--text-md); }
-  .usage { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 5px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
-  .usage strong { color: var(--color-foreground); }
-  .settings { flex: none; border-bottom: 1px solid var(--color-border); }
-  .settings > summary { padding: 10px 16px; cursor: pointer; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 600; }
-  .settings-body { max-height: min(52dvh, 520px); padding: 0 16px 14px; overflow-y: auto; }
-  .switch-row { min-height: var(--control-lg); display: flex; align-items: center; gap: 14px; }
-  .switch-row > span { flex: 1; }
-  .switch-row strong, .profiles-head strong { display: block; }
-  input[role='switch'] { appearance: none; position: relative; width: 40px; height: 24px; min-height: 24px; padding: 0; border-radius: 999px; background: var(--color-surface-3); }
-  input[role='switch']::after { content: ''; position: absolute; width: 16px; height: 16px; top: 3px; left: 3px; border-radius: 50%; background: var(--color-muted-foreground); transition: transform var(--dur-2) var(--ease-out-quint); }
-  input[role='switch']:checked { background: var(--color-foreground); }
-  input[role='switch']:checked::after { transform: translateX(16px); background: var(--color-background); }
+  /* The bar stays put above it (issue 1318): its actions, and a row the keyboard reaches, are never under the other. A run's detail scrolls the surface as before. */
+  .scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+  h2 { min-width: 0; margin: 0; color: var(--color-foreground); font-size: inherit; font-weight: 500; }
+  /* Its head stays out of the panel's strip (issue 1318): there the French count wrapped over the window's caption
+     buttons, then took the tabs' room and the close's. Under a desktop strip its bar keeps one line, "1 at work"
+     whole and the rest cut at its end; in a narrow panel Stop all is its square, named by its tooltip. A phone's
+     toolbar wraps and keeps the words. */
+  .desk h2 { display: flex; flex: 1 1 auto; white-space: nowrap; }
+  .desk .head-first { flex: none; }
+  .desk .head-rest { width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .desk .spacer { display: none; }
+  @container (max-width: 360px) { .desk .stop-all .ui-label { display: none; } }
+  .on { background: var(--color-active); color: var(--color-foreground); }
+  .state { flex: none; white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .spacer { flex: 1; }
+  .settings { flex: none; padding: 4px 16px 14px; }
   .profiles-head { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .error { margin: 12px 16px; }
+  .switch-row { min-height: var(--control-lg); padding: 6px 0; display: flex; align-items: center; gap: 14px; }
+  .switch-row > span, .profiles-head > span { flex: 1; min-width: 0; }
+  .switch-row small, .profiles-head small { display: block; margin-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.4; font-weight: normal; }
+  .empty { margin: 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
   .profiles { margin-top: 7px; display: grid; gap: 5px; }
   .profile { display: grid; grid-template-columns: minmax(90px, .8fr) minmax(140px, 1fr) auto var(--control-sm); gap: 6px; align-items: center; }
   .profile > input { min-width: 0; }
   .pause { margin-top: 10px; }
-  .launch { flex: none; padding: 10px 16px; display: grid; grid-template-columns: 1fr auto; gap: 7px; border-bottom: 1px solid var(--color-border); }
-  .launch-section { flex: none; }
-  .launch-section > summary { padding: 10px 16px; cursor: pointer; color: var(--color-muted-foreground); font-size: var(--text-sm); border-bottom: 1px solid var(--color-border); }
-  .profile-picks { grid-column: 1 / -1; display: flex; gap: 5px; overflow-x: auto; }
-  .profile-picks .chosen { background: var(--color-active); color: var(--color-foreground); }
-  .launch textarea { resize: vertical; min-height: 52px; }
-  .launch .primary { height: auto; }
-  .team { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; }
-  .team.detail { grid-template-columns: minmax(160px, .42fr) minmax(0, 1fr); }
-  .members { min-height: 0; padding: 8px; overflow-y: auto; }
-  .team.detail .members { border-right: 1px solid var(--color-border); }
-  .member { width: 100%; height: auto; padding: 9px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 7px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; text-align: left; }
-  .member:hover, .member.selected { background: var(--color-hover); border-color: var(--color-border); }
-  .member-main strong, .member-main small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .member-main strong { font-size: var(--text-sm); }
-  .member-main small, .status, .member-usage { color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .task, .result { grid-column: 2 / -1; font-size: var(--text-xs); line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
-  .task { color: var(--color-muted-foreground); line-clamp: 2; -webkit-line-clamp: 2; }
-  .result { margin-top: 3px; padding: 5px 7px; line-clamp: 4; -webkit-line-clamp: 4; border-left: 2px solid var(--color-edge); background: var(--color-surface-2); white-space: pre-wrap; }
-  .member-usage { grid-column: 2 / -1; }
-  .stop-all { margin: 8px; }
-  .detail-pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  .detail-pane > header { flex: none; min-height: 48px; padding: 7px 9px; display: flex; align-items: center; gap: 7px; border-bottom: 1px solid var(--color-border); }
-  .detail-pane > header > div { flex: 1; min-width: 0; }
-  .detail-pane > header strong, .detail-pane > header small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .detail-pane > header small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .back { display: none; }
-  .transcript { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-  .letters { flex: none; max-height: 112px; padding: 7px 10px; overflow-y: auto; border-top: 1px solid var(--color-border); background: var(--color-surface-2); }
-  .letters p { margin: 0; font-size: var(--text-xs); line-height: 1.45; }
-  .letters p + p { margin-top: 5px; }
-  .letters span { margin-left: 5px; color: var(--color-muted-foreground); }
-  .steer { flex: none; padding: 8px; display: flex; gap: 6px; border-top: 1px solid var(--color-border); }
-  .steer input { flex: 1; min-width: 0; }
-  .delivery { flex: none; margin: -4px 10px 7px; color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .empty, .notice, .error { margin: 12px 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
-  .notice { padding: 8px 10px; border-left: 2px solid var(--color-edge); background: var(--color-surface-2); }
-  .error { color: var(--color-danger); }
+  .team { flex: none; display: grid; grid-template-columns: 1fr; }
+  .members { min-height: 0; padding: 4px 8px 10px; overflow-y: auto; }
+  .group + .group { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--color-border); }
+  .group-head { padding: 10px 9px 6px; display: flex; align-items: center; gap: 6px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }
+  .group-head .count { color: var(--color-subtle); font-variant-numeric: tabular-nums; font-weight: 500; }
+  /* The panels' one row form (the changes list's): a quiet fill on hover, no frame. */
+  .member { width: 100%; height: auto; padding: 8px 9px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; text-align: left; }
+  .member + .member { margin-top: 2px; }
+  .member:hover { background: var(--color-hover); }
+  /* On a machine this window is not connected to: it reads, it does not open. */
+  .member.away { cursor: default; }
+  .member.away:hover { background: transparent; border-color: transparent; }
+  /* The machine of the group that runs it, beside the model it runs on. */
+  .machine { flex: 0 1 auto; min-width: 0; max-width: 16ch; padding: 2px 6px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-muted-foreground); }
+  .machine :global(svg) { flex: none; }
+  .machine > .ui-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* What a subagent at rest waits on, or what ended without waking it. */
+  .note { grid-column: 2 / -1; margin-top: 8px; display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .note > .ui-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note.interrupted { color: var(--color-danger); }
+  .note.interrupted > .ui-label { white-space: normal; }
+  /* Why the row does not open: a tooltip with a pointer, written out where there is no hover. */
+  .note.away-note { display: none; color: var(--color-muted-foreground); }
+  .note.away-note > .ui-label { white-space: normal; }
+  @media (max-width: 720px), (hover: none) { .note.away-note { display: flex; } }
+  .resume-row { padding: 0 9px 6px 49px; }
+  .result { grid-column: 2 / -1; margin-top: 8px; padding: 6px 9px; border-radius: var(--radius-sm); background: var(--color-surface-2); color: var(--color-subtle); font-size: var(--text-xs); line-height: 1.45; }
+  .result > span { display: -webkit-box; -webkit-box-orient: vertical; line-clamp: 3; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   @container (max-width: 520px) {
-    .surface-head { display: block; }
-    .usage { margin-top: 6px; justify-content: flex-start; }
     .profile { grid-template-columns: minmax(0, 1fr) auto; }
     .profile > :global(.picker) { grid-column: 1 / -1; }
-    .launch { grid-template-columns: 1fr; }
-    .launch textarea { min-height: 64px; }
-    .launch .primary { min-height: var(--control); }
-    .team.detail { grid-template-columns: 1fr; }
-    .team.detail .members { display: none; }
-    .back { display: inline-flex; }
-    .detail-pane > header { display: grid; grid-template-columns: var(--control-sm) minmax(0, 1fr) auto; }
-    .detail-pane > header > div { grid-column: 2 / -1; }
-    .detail-pane > header > .quiet:not(.back) { grid-column: 2; justify-self: start; }
-    .detail-pane > header > .danger { grid-column: 3; }
   }
-  @media (prefers-reduced-motion: reduce) { input[role='switch']::after { transition: none; } }
 </style>

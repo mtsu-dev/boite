@@ -1,94 +1,92 @@
+<p align="center">
+  <img src="apps/shell/src-tauri/icons-dev/128x128@2x.png" alt="boite logo" width="80" height="80" />
+</p>
 <h1 align="center">boite <sub>[bwat]</sub></h1>
-<p align="center">All your work and agents in one place</p>
-
 <p align="center">
-  <img src="apps/shell/src-tauri/icons-dev/128x128@2x.png" alt="boite logo" width="96" />
+  An agentic development environment (ADE) for the coding agents you already use.
 </p>
-
 <p align="center">
-  <a href="docs/server.md">Headless server</a> ·
-  <a href="docs/updates.md">Updates and nightly</a> ·
-  <a href="docs/development.md">Build from source</a> ·
+  <a href="https://github.com/mtsu-dev/boite/releases">Download</a> ·
   <a href="docs/README.md">Documentation</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="docs/server.md">Self-host</a>
 </p>
 
-boite is an open-source desktop app and self-hosted server for AI agents.
-Run Claude Code, Codex, Muse Code, OpenCode, Antigravity, Grok and pi in one chat interface,
-using their own protocols and your existing accounts.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/boite-dark.gif" />
+  <img src="docs/media/boite-light.gif" alt="A finished conversation in Boite: the panel opens on its surfaces, shows the two reviewer subagents, then the code changes" width="100%" />
+</picture>
 
-Keep a conversation per task. Switch models or accounts inside it, give it a
-Git worktree, and follow the same work from your desktop or a paired phone.
-The agents run on the computer that holds your project.
+## An ADE, not an IDE
 
-## What you can do
+An IDE is built around a code editor: you write the code and an assistant
+helps. An ADE is built around agents: they write the code, you give them
+tasks, review what they did and decide what ships.
 
-- Manage projects and conversations without keeping an agent process alive for
-  every open thread.
-- Change providers mid-conversation with bounded context from the journal.
-- Read streaming answers, tool calls, reasoning and permission requests together.
-- Queue tasks with global and per-account concurrency limits.
-- Pair a phone with the web app, or connect the desktop to a headless server.
-- Download desktop updates in the background, read their release notes and
-  restart when ready. Switch between Boite and Boite Nightly in General settings.
-- Dictate prompts, attach files, browse project changes and manage tasks beside
-  the conversation.
-- On Windows, trace agent processes and their resource use, mute their audio and
-  stop their windows from taking focus.
+Boite runs Claude Code, Codex and
+[the other supported agents](docs/supported-agents.md) with your own accounts,
+and gives each task its own conversation. Everything the task touches opens in
+a panel beside the chat: the diff, the project's files, a web page the agent
+is testing, a phone emulator, a terminal. The agents run on the computer that
+holds the project; you follow them from your desktop or your phone.
+
+## What it does
+
+- One app for every agent: pick the agent, model, effort and account per
+  conversation, and switch them mid-conversation.
+- Review beside the chat: streamed answers and tool calls next to diffs,
+  files, previews, the agent's browser and device screens.
+- Isolated tasks: give a conversation its own Git worktree and branch, and
+  follow its pull request from the same place.
+- Agents working together: subagents, workflows of delegated steps, a council
+  of models reviewing one request, and mochis, persistent agents with memory
+  and schedules.
+- Everywhere your work is: pair a phone, connect several computers into one
+  group, or run Boite as a headless server.
+- Keep control: permission prompts, usage and subscription limits per account,
+  and a task manager showing what each agent uses on each machine.
 
 ## Get started
 
-boite is in beta. Download the Windows x64 installer from
-[GitHub Releases](https://github.com/beboite/boite/releases). Choose a regular
-release for Boite or a `nightly` prerelease for boite (de nuit). The nightly workflow
-publishes changed commits daily at 03:23 UTC after its checks pass.
+Boite is open source and in beta. The
+[download page](https://github.com/mtsu-dev/boite/releases) has builds for
+Windows, macOS and Linux, including Apple Silicon and Linux ARM64.
 
-Both update channels keep the same projects, accounts and conversations. General
-settings lets you switch channels and shows download progress, release notes and
-the installed version. Updates are signed and download automatically; installing
-one asks before restarting. [Desktop updates](docs/updates.md) covers the details.
+> [!WARNING]
+> Current downloads are nightly prereleases. They are unstable and may contain
+> bugs or unfinished changes. Back up your Boite data before installing or
+> switching channels.
 
-Linux and macOS desktop packages are built and smoke-tested in CI on x64 and
-ARM64; their public installers and automatic updates are not published yet.
-The headless core runs on Linux and macOS too, with more limited process tracking
-than on Windows.
+1. Download and install Boite for your system.
+2. In Settings, Providers, connect your agents. Boite installs them when it
+   can, and you sign in with your existing accounts.
+3. Open a project folder, pick a model and send a first message.
 
-For a local build, install the Bun version named in `package.json`, then:
+See [installation](docs/install.md), [first steps](docs/first-steps.md),
+[phone pairing](docs/phone.md) and [updates](docs/updates.md). To run agents
+on another machine, read the [server guide](docs/server.md).
 
-```sh
-bun install --frozen-lockfile
-bun run build:ui
-bun run dev:core
-```
+## Documentation
 
-In another terminal, create a one-time pairing link and open it in your browser:
-
-```sh
-bun packages/core/src/main.ts pair --owner
-```
-
-Install and authenticate the agents you want to use on that computer. Configure
-them in Settings, Providers. See [accounts](docs/accounts.md) and
-[provider support](docs/providers.md).
-
-For building an installer, see [building and releasing](docs/releasing.md).
-For Docker, persistent storage and image updates, see the
-[boite-server guide](docs/server.md).
+The [user guide](docs/README.md) has one short page per feature. Good places
+to start: [supported agents](docs/supported-agents.md),
+[the right panel](docs/panel.md), [subagents](docs/subagents.md),
+[machines](docs/machines.md) and [mochis](docs/mochis.md). The
+[technical reference](docs/internals/README.md) covers the implementation.
 
 ## Development
 
-Built with Bun, TypeScript, Svelte 5 and Tauri 2. The core runs the agents and
-owns the journal; the desktop shell and web app use the same RPC contract.
+Boite has a Bun core, a Svelte 5 UI and a Tauri 2 desktop shell. Install the
+Bun version named in `package.json`, then try the UI with sample data:
 
 ```sh
-bun run dev:ui       # append ?fake=1 to the URL for a UI without an agent
-bun run check
-bun run test
+bun install --frozen-lockfile
+bun run dev:ui
 ```
 
-[Contributing](CONTRIBUTING.md) covers setup and checks.
-[Architecture](docs/architecture.md) explains the boundaries.
-[Development](docs/development.md) covers integration tests and hidden captures.
+Open the local URL with `?fake=1` to use it without any agent.
+[Contributing](CONTRIBUTING.md) covers what we accept and the checks;
+[development](docs/internals/development.md) covers the real core, desktop
+builds and how the media on this page is recorded.
 
 ## Thanks
 
@@ -101,3 +99,6 @@ This project also follows
 ## License
 
 [MIT](LICENSE). Copyright © 2026 boite contributors.
+
+<a href="https://mtsu.dev"><img src="https://mtsu.dev/press/mtsu-icon-1024.png" width="32" alt="MTSU" align="left" /></a>
+Made by [MTSU](https://mtsu.dev).

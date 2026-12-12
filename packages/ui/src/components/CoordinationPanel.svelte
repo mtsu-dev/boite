@@ -1,24 +1,24 @@
 <script lang="ts">
-  import { CirclePause, CirclePlay, Network, RefreshCw } from '@lucide/svelte';
+  import Notice from './Notice.svelte';
+  import { CirclePause, CirclePlay, Network, RefreshCw, Info, TriangleAlert } from '@lucide/svelte';
   import { onMount } from 'svelte';
   import { defaultCoordinationConfig, type CoordinationConfig, type CoordinationMode } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
-  /**
-   * `embedded` is the Agents panel's copy, where the setting always lives; the
-   * conversation shows its own copy only while other agents can reach it.
-   */
-  let { store, threadId, embedded = false }: { store: Store; threadId: string; embedded?: boolean } = $props();
+  // Expanded is the thread menu's dialog.
+  let { store, threadId, expanded = false }: { store: Store; threadId: string; expanded?: boolean } = $props();
   const fallback = defaultCoordinationConfig();
   let view = $derived(store.coordination?.self.threadId === threadId ? store.coordination : null);
   let config = $derived(view?.config ?? fallback);
-  let summary = $derived(config.mode === 'brief' ? strings.coordination.summaryBrief : config.mode === 'team' ? strings.coordination.summaryTeam : strings.coordination.summaryOff);
-  // The conversation loads it when it opens; a second copy does not ask again.
-  onMount(() => { if (store.coordination?.self.threadId !== threadId) void store.loadCoordination(threadId, false); });
+  // No budget sets Brief and Team apart any more: both are On, and a saved Team stays as it is.
+  let on = $derived(config.mode !== 'off');
+  let summary = $derived(on ? strings.coordination.summaryOn : strings.coordination.summaryOff);
+  // Read settings on demand; the dialog also needs contacts immediately.
+  onMount(() => { if (expanded || store.coordination?.self.threadId !== threadId) void store.loadCoordination(threadId, expanded); });
 
   function toggleSettings(event: Event): void {
-    if ((event.currentTarget as HTMLDetailsElement).open) void store.loadCoordination(threadId, true);
+    if (!expanded && (event.currentTarget as HTMLDetailsElement).open) void store.loadCoordination(threadId, true);
   }
 
   function configure(patch: Partial<CoordinationConfig>): void {
@@ -27,46 +27,54 @@
   }
 
   function modeLabel(mode: CoordinationMode): string {
-    return strings.coordination[mode];
+    return mode === 'off' ? strings.coordination.off : strings.coordination.on;
   }
 
-  function modeKey(event: KeyboardEvent, mode: CoordinationMode) {
-    const modes: CoordinationMode[] = ['off', 'brief', 'team'];
+  /** Off, or on: a thread already on keeps its saved mode. */
+  function choose(next: 'off' | 'on'): void {
+    if ((next === 'on') === on) return;
+    configure(next === 'off' ? { mode: 'off', paused: false } : { mode: 'brief' });
+  }
+
+  function modeKey(event: KeyboardEvent, current: 'off' | 'on') {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const index = event.key === 'Home' ? 0 : event.key === 'End' ? 2 : (modes.indexOf(mode) + (event.key === 'ArrowLeft' ? 2 : 1)) % 3;
-    const next = modes[index]!;
-    configure({ mode: next });
+    const next = event.key === 'Home' ? 'off' : event.key === 'End' ? 'on' : current === 'off' ? 'on' : 'off';
+    choose(next);
     (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLButtonElement>(`[data-testid="coordination-mode-${next}"]`)?.focus();
+  }
+
+  function contactFacts(agent: { machine: string; project?: string; agent?: string; resources: string }): string {
+    return [agent.project, agent.machine, agent.agent, agent.resources].filter(Boolean).join(' · ');
   }
 </script>
 
-<details class="coordination disclosure" class:embedded data-testid={embedded ? 'coordination-settings' : 'coordination-panel'} ontoggle={toggleSettings}>
+<details class="coordination disclosure" class:expanded open={expanded} data-testid="coordination-panel" ontoggle={toggleSettings}>
   <summary>
     <Network size={14} strokeWidth={1.75} />
-    <span>{strings.coordination.heading}</span>
-    <span class="mode" data-mode={config.mode}>{modeLabel(config.mode)}</span>
-    {#if config.paused}<span class="paused">{strings.coordination.paused}</span>{/if}
+    <span class="ui-label">{strings.coordination.heading}</span>
+    <span class="mode ui-label-box" data-mode={config.mode}><span class="ui-label">{modeLabel(config.mode)}</span></span>
+    {#if config.paused}<span class="paused ui-label-box"><span class="ui-label">{strings.coordination.paused}</span></span>{/if}
   </summary>
 
   <div class="body">
     <p class="summary">{summary}</p>
-    {#if !store.owner}<p class="notice">{strings.coordination.ownerOnly}</p>{/if}
+    {#if !store.owner}<Notice icon={Info} detail={strings.coordination.ownerOnly} />{/if}
 
     <div class="modes" role="radiogroup" aria-label={strings.coordination.heading}>
-      {#each ['off', 'brief', 'team'] as mode (mode)}
+      {#each ['off', 'on'] as const as choice (choice)}
         <button
           type="button"
           class="quiet"
-          class:chosen={config.mode === mode}
+          class:chosen={(choice === 'on') === on}
           role="radio"
-          aria-checked={config.mode === mode}
+          aria-checked={(choice === 'on') === on}
           disabled={!store.owner || store.coordinationSaving}
-          tabindex={config.mode === mode ? 0 : -1}
-          onkeydown={(event) => modeKey(event, mode as CoordinationMode)}
-          data-testid="coordination-mode-{mode}"
-          onclick={() => configure({ mode: mode as CoordinationMode, paused: mode === 'off' ? false : config.paused })}
-        >{modeLabel(mode as CoordinationMode)}</button>
+          tabindex={(choice === 'on') === on ? 0 : -1}
+          onkeydown={(event) => modeKey(event, choice)}
+          data-testid="coordination-mode-{choice}"
+          onclick={() => choose(choice)}
+        ><span class="ui-label">{choice === 'on' ? strings.coordination.on : strings.coordination.off}</span></button>
       {/each}
     </div>
 
@@ -99,14 +107,20 @@
       </label>
 
       <div class="budget" data-testid="coordination-budget">
-        <span>{fill(strings.coordination.sends, { used: String(view?.sent ?? 0), limit: String(view?.sendLimit ?? 0) })}</span>
-        <span>{fill(strings.coordination.wakes, { used: String(view?.wakes ?? 0), limit: String(view?.wakeLimit ?? 0) })}</span>
-        <span>{fill(strings.coordination.receives, { limit: config.mode === 'brief' ? '20' : '100' })}</span>
+        {#if view && typeof view.sendLimit === 'number'}
+          <!-- An older core still counts against hourly budgets. -->
+          <span>{fill(strings.coordination.sends, { used: String(view.sent), limit: String(view.sendLimit) })}</span>
+          <span>{fill(strings.coordination.wakes, { used: String(view.wakes), limit: String(view.wakeLimit ?? 0) })}</span>
+          <span>{fill(strings.coordination.receives, { limit: config.mode === 'brief' ? '20' : '100' })}</span>
+        {:else}
+          <span>{fill(strings.coordination.sent, { used: String(view?.sent ?? 0) })}</span>
+          <span>{fill(strings.coordination.woken, { used: String(view?.wakes ?? 0) })}</span>
+        {/if}
       </div>
 
       {#if store.owner}
         <button class="quiet pause" disabled={store.coordinationSaving} data-testid="coordination-pause" onclick={() => configure({ paused: !config.paused })}>
-          {#if config.paused}<CirclePlay size={14} />{strings.coordination.resume}{:else}<CirclePause size={14} />{strings.coordination.pause}{/if}
+          {#if config.paused}<CirclePlay size={14} /><span class="ui-label">{strings.coordination.resume}</span>{:else}<CirclePause size={14} /><span class="ui-label">{strings.coordination.pause}</span>{/if}
         </button>
       {/if}
 
@@ -114,7 +128,7 @@
         <header>
           <h3 id="coordination-directory">{strings.coordination.directory}</h3>
            <button class="ghost small" data-testid="coordination-refresh" disabled={store.coordinationLoading} onclick={() => void store.loadCoordination(threadId, true)}>
-            <RefreshCw size={13} />{strings.coordination.refresh}
+            <RefreshCw size={13} /><span class="ui-label">{strings.common.refresh}</span>
           </button>
         </header>
         {#if (store.coordinationDirectory?.agents.length ?? 0) === 0}
@@ -122,14 +136,15 @@
         {:else}
           <ul class="contacts">
             {#each store.coordinationDirectory?.agents ?? [] as agent (`${agent.coreId}:${agent.threadId}`)}
-              <li data-testid="coordination-contact"><span><strong>{agent.title}</strong><small>{agent.machine} · {agent.resources || modeLabel(agent.mode)}</small></span><span class="contact-status">{strings.threadStatus[agent.status]}</span></li>
+              <li data-testid="coordination-contact"><span><strong>{agent.title}</strong><small>{contactFacts(agent)}</small></span><span class="contact-status">{strings.threadStatus[agent.status]}</span></li>
             {/each}
           </ul>
         {/if}
         {#if (store.coordinationDirectory?.unavailable.length ?? 0) > 0}
-          <div class="warnings" role="status">
-            <strong>{strings.coordination.unavailable}</strong>
-            {#each store.coordinationDirectory?.unavailable ?? [] as warning (warning)}<p>{warning}</p>{/each}
+          <div class="warnings">
+            <Notice icon={TriangleAlert} tone="caution" title={strings.coordination.unavailable}>
+              {#each store.coordinationDirectory?.unavailable ?? [] as warning (warning)}<span class="warning">{warning}</span>{/each}
+            </Notice>
           </div>
         {/if}
       </section>
@@ -141,15 +156,14 @@
 </details>
 
 <style>
-  .coordination { flex: none; margin: 8px auto 0; width: min(calc(100% - 40px), var(--content)); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
+  .coordination { flex: none; margin: 8px auto 0; width: min(calc(100% - 40px), var(--content)); border-radius: var(--radius-lg); background: var(--color-surface); }
   .coordination > summary { min-height: var(--control-lg); width: 100%; padding: 0 12px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: var(--text-sm); font-weight: 600; color: var(--color-foreground); border-radius: var(--radius-lg); }
   .coordination > summary:hover { background: var(--color-hover); }
   .mode, .paused { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; }
   .mode { margin-left: auto; }
   .body { padding: 0 14px 14px; border-top: 1px solid var(--color-border); max-height: min(48dvh, 480px); overflow-y: auto; overscroll-behavior: contain; }
-  .summary, .empty, .notice { margin: 10px 0; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.45; }
-  .notice { padding: 8px 10px; border-left: 2px solid var(--color-edge); background: var(--color-surface-2); }
-  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: var(--radius-md); background: var(--color-surface-2); }
+  .summary, .empty { margin: 10px 0; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.45; }
+  .modes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; padding: 3px; border-radius: var(--radius-md); background: var(--color-surface-2); }
   .modes button { width: 100%; }
   .modes .chosen { background: var(--color-active); color: var(--color-foreground); box-shadow: inset 0 0 0 1px var(--color-edge); }
   .resources { display: grid; gap: 6px; margin-top: 12px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
@@ -173,15 +187,14 @@
   .contacts strong, .contacts small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .contacts strong { font-size: var(--text-sm); font-weight: 500; }
   .contacts small, .contact-status { color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .warnings { margin-top: 8px; padding: 8px 10px; border-left: 2px solid var(--color-live); background: var(--color-surface-2); font-size: var(--text-sm); }
-  .warnings p { margin-top: 4px; }
-  .error { margin-top: 10px; color: var(--color-danger); font-size: var(--text-sm); }
-  /* In the Agents panel it is one of the panel's rows, like its other settings. */
-  .coordination.embedded { flex: none; width: auto; margin: 0; border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; background: transparent; }
-  .coordination.embedded > summary { padding: 0 16px; border-radius: 0; }
-  .coordination.embedded .body { padding: 0 16px 14px; }
+  .warnings { margin-top: 8px; }
+  .warning { display: block; }
+  .error { margin-top: 10px; }
+  .coordination.expanded { width: 100%; margin: 0; border: 0; background: transparent; }
+  .coordination.expanded > summary { display: none; }
+  .coordination.expanded .body { border: 0; max-height: none; }
   @media (max-width: 720px) {
-    .coordination:not(.embedded) { width: calc(100% - 20px); margin-top: 6px; }
+    .coordination:not(.expanded) { width: calc(100% - 20px); margin-top: 6px; }
     .body { padding: 0 10px 12px; }
   }
 </style>

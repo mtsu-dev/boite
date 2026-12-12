@@ -1,6 +1,9 @@
 import {
   RpcErrorCode,
+  resolveModelSelection,
+  answerAttachmentError,
   type Account,
+  type Attachment,
   type ModelInfo,
   type ProviderSummary,
   type QuestionRequest,
@@ -21,7 +24,7 @@ function refused(message: string, data?: Record<string, unknown>): RpcFailure {
 /** The core's `answerQuestion` checks, in its order; the question stays pending when one refuses. */
 export function checkAnswer(
   request: QuestionRequest,
-  params: { threadId: string; optionIds: string[]; text?: string },
+  params: { threadId: string; optionIds: string[]; text?: string; attachments?: Attachment[] },
 ): void {
   if (request.threadId !== params.threadId) {
     throw refused('the question belongs to another thread', {
@@ -40,7 +43,11 @@ export function checkAnswer(
   }
   const text = params.text ?? '';
   if (text.length > 0 && !request.allowText) throw refused('the question takes no free text', { questionId: request.id });
-  if (params.optionIds.length === 0 && text.length === 0) {
+  const files = params.attachments ?? [];
+  if (files.length > 0 && !request.allowText) throw refused('the question takes no files', { questionId: request.id });
+  const badFiles = answerAttachmentError(files);
+  if (badFiles !== null) throw refused(badFiles.message, { questionId: request.id, ...badFiles.data });
+  if (params.optionIds.length === 0 && text.length === 0 && files.length === 0) {
     throw refused('an answer needs an option or some text', { questionId: request.id });
   }
 }
@@ -66,14 +73,15 @@ export function checkAsk(params: { text: unknown; options?: unknown; multiple?: 
 }
 
 /** The protocols whose models the agent lists itself, so an unknown one may just be unread. */
-const PROBED_PROTOCOLS = ['acp', 'codex-appserver', 'muse', 'pi', 'agy'];
+const PROBED_PROTOCOLS = ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'];
 
 /** The core's `checkModel`: null is the provider's default, anything else must be listed. */
-export function checkModel(provider: ProviderSummary, accountId: string, models: ModelInfo[], model: string | null): string | null {
+export function checkModel(provider: ProviderSummary, accountId: string, models: ModelInfo[], model: string | null, catalogRead = false): string | null {
   if (model === null) return null;
-  if (models.some((entry) => entry.id === model)) return model;
+  const selected = resolveModelSelection(models, model);
+  if (selected) return selected.model.id;
   throw refused(
-    PROBED_PROTOCOLS.includes(provider.protocol)
+    PROBED_PROTOCOLS.includes(provider.protocol) && !catalogRead
       ? 'the agent has not listed this model: open the model picker so Boite reads its models first'
       : 'the provider does not offer this model',
     { providerId: provider.id, accountId, model, expected: models.map((entry) => entry.id) },
@@ -83,7 +91,7 @@ export function checkModel(provider: ProviderSummary, accountId: string, models:
 /** The core's `checkEffort`: null is the model's default, anything else must be one of its levels. */
 export function checkEffort(provider: ProviderSummary, models: ModelInfo[], model: string | null, effort: string | null): string | null {
   if (effort === null) return null;
-  const levels = models.find((entry) => entry.id === model)?.effort?.levels ?? [];
+  const levels = resolveModelSelection(models, model)?.model.effort?.levels ?? [];
   if (levels.some((level) => level.id === effort)) return effort;
   throw refused('the model does not offer this reasoning effort', {
     providerId: provider.id,
@@ -98,9 +106,18 @@ export function defaultModel(provider: ProviderSummary): string | null {
   return provider.models.find((model) => model.default === true)?.id ?? provider.models[0]?.id ?? null;
 }
 
-/** One spelling of a Windows path to compare: forward slashes, lower case, no trailing slash. */
+/** A Windows path for comparison, resolving segments without a disk. */
 export function pathKey(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const normalized = path.replace(/\\/g, '/').toLowerCase();
+  const root = /^(?:[a-z]:\/|\/\/[^/]+\/[^/]+(?:\/|$)|\/)/.exec(normalized)?.[0] ?? '';
+  const parts: string[] = [];
+  for (const part of normalized.slice(root.length).split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') parts.push(part);
+    else if (parts.length && parts.at(-1) !== '..') parts.pop();
+    else if (!root) parts.push(part);
+  }
+  return `${root}${parts.join('/')}`.replace(/\/+$/, '');
 }
 
 /** The core's `checkCwd`, without the disk: the directory must be the project or inside it. */
@@ -118,8 +135,25 @@ export function missingFolder(path: string): boolean {
   return /(^|[\\/])missing([\\/]|$)/i.test(path);
 }
 
+/** The core's refusal for a provider turned off: a turn and a probe answer the same sentence. */
+export function turnedOff(provider: ProviderSummary): RpcFailure {
+  if (provider.policy) {
+    return new RpcFailure({
+      code: RpcErrorCode.Unavailable,
+      message: `${provider.name} is blocked by your organization's policy, key ${provider.policy.policy} in ${provider.policy.file}`,
+      data: { providerId: provider.id, disabled: true, ...provider.policy },
+    });
+  }
+  return new RpcFailure({
+    code: RpcErrorCode.Unavailable,
+    message: `${provider.name} is turned off on this machine. Turn it on in Settings > Providers to use it`,
+    data: { providerId: provider.id, disabled: true },
+  });
+}
+
 /** The core's `assertDriverRunnable`, for the fake's providers and accounts. */
 export function checkRunnable(provider: ProviderSummary | undefined, account: Account): void {
+  if (provider !== undefined && provider.enabled === false) throw turnedOff(provider);
   if (provider === undefined || !provider.available) {
     throw new RpcFailure({
       code: RpcErrorCode.Unavailable,
@@ -145,5 +179,6 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
 export function sessionStatus(provider: ProviderSummary | undefined, account: Account, signedIn: boolean): Account['status'] {
   if (provider === undefined) return 'error';
   if (provider.login === false || account.isolationDir === null || signedIn) return 'ok';
+  if (provider.protocol === 'pi') return 'unknown';
   return 'unauthenticated';
 }

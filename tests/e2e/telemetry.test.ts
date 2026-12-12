@@ -11,41 +11,74 @@ beforeAll(async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   await page.waitFor(`document.querySelector('[data-testid="nav-settings"]')`);
 }, 60_000);
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 const card = '[data-testid="telemetry-settings"]';
 test('owner controls consent on desktop and phone; captures both layouts', async () => {
   await page.waitFor(`document.querySelector('[data-testid="onboarding-next"]')`);
   await page.click('[data-testid="onboarding-dot-privacy"]');
   await page.waitFor(`document.querySelector('[data-testid="onboarding-telemetry-enhanced"]')`);
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain('Your choice is counted anonymously (except turning analytics off).')
+  // Deal, then the basic counters, then the small Off button, then what the choice sends.
+  expect(await page.evaluate(`['enhanced', 'basic', 'off'].map(id => document.querySelector('[data-testid="onboarding-telemetry-' + id + '"]')).concat(document.querySelector('[data-testid="telemetry-choice-notice"]')).every((node, i, all) => i === 0 || all[i - 1].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)`)).toBe(true);;
+  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.timeline === document.timeline && a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
   await page.screenshot(join(import.meta.dir, '.artifacts/onboarding-telemetry-desktop.png'));
+  // Consent sits in the middle of the panel's height: no blank strip under the last action that is not also above the first line.
+  const desktopGaps = await page.evaluate<{ top: number; bottom: number }>(`(() => {
+    const screen = document.querySelector('[data-testid="onboarding-step"]').getBoundingClientRect();
+    const footer = document.querySelector('[data-testid="onboarding"] footer').getBoundingClientRect();
+    const layout = document.querySelector('[data-testid="telemetry-deal"] .layout').getBoundingClientRect();
+    return { top: layout.top - screen.top, bottom: footer.top - layout.bottom };
+  })()`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await page.click('[data-testid="onboarding-dot-welcome"]');
   await page.click('[data-testid="onboarding-locale-fr"]');
   await page.click('[data-testid="onboarding-dot-privacy"]');
   await page.waitFor(`document.querySelector('[data-testid="onboarding-telemetry-enhanced"]')`);
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
+  await page.waitFor(`document.querySelector('[data-testid="telemetry-choice-notice"]')?.textContent.includes('sauf pour le refus')`);
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice"]').textContent`)).toContain('Votre choix est compté anonymement (sauf pour le refus).');
+  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.timeline === document.timeline && a.effect?.getTiming().iterations !== Infinity).map(a => { a.finish(); return a.finished.catch(() => {}); })])`);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   expect(await page.evaluate(`(() => { const panel = document.querySelector('[data-testid="onboarding"] .panel').getBoundingClientRect(); const row = document.querySelector('[data-testid="onboarding-telemetry-enhanced"]').getBoundingClientRect(); return row.left >= panel.left && row.right <= panel.right; })()`)).toBe(true);
   await page.screenshot(join(import.meta.dir, '.artifacts/onboarding-telemetry-phone-fr.png'));
+  // A choice below the scroll boundary is hidden even when the panel itself fits.
+  expect(await page.evaluate(`(() => {
+    const screen = document.querySelector('[data-testid="onboarding-step"]').getBoundingClientRect();
+    return ['basic', 'enhanced', 'off'].every(mode => {
+      const row = document.querySelector('[data-testid="onboarding-telemetry-' + mode + '"]').getBoundingClientRect();
+      return row.top >= screen.top && row.bottom <= screen.bottom;
+    });
+  })()`)).toBe(true);
+  expect(desktopGaps.bottom).toBeLessThanOrEqual(56);
+  expect(Math.abs(desktopGaps.bottom - desktopGaps.top)).toBeLessThanOrEqual(24);
   await page.click('[data-testid="onboarding-skip"]');
   await page.waitFor(`!document.querySelector('[data-testid="onboarding"]')`);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
   await page.click('[data-testid="nav-settings"]');
   await page.click('[data-testid="settings-tab-general"]');
   await page.waitFor(`document.querySelector('${card} input')`);
-  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([true, false]);
+  // The card's notice is the "i" beside its title: a click pins its text open.
+  await page.click(`${card} [data-testid="telemetry-choice-notice"]`);
+  await page.waitFor(`document.querySelector('[data-testid="telemetry-choice-notice-text"]')`);
+  expect(await page.evaluate(`document.querySelector('[data-testid="telemetry-choice-notice-text"]').textContent`)).toContain('sauf pour le refus');
+  await page.click(`${card} [data-testid="telemetry-choice-notice"]`);
+  await page.waitFor(`!document.querySelector('[data-testid="telemetry-choice-notice-text"]')`);
+  // Skipping the tour is not a pick: both switches stay off and the card says nothing is sent.
+  expect(await page.evaluate(`Array.from(document.querySelectorAll('${card} input')).map(x => x.checked)`)).toEqual([false, false]);
+  expect(await page.evaluate(`document.querySelector('${card} [data-testid="telemetry-undecided"]')?.textContent`)).toContain("Rien n'est envoyé tant que vous n'avez pas choisi");
+  await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);
+  await page.settleAnimations();
+  await page.screenshot(join(import.meta.dir, '.artifacts/telemetry-undecided-desktop.png'));
   await page.click(`${card} input`);
-  await page.waitFor(`!document.querySelector('${card} input').checked`);
+  await page.waitFor(`document.querySelector('${card} input').checked`);
+  expect(await page.evaluate(`!!document.querySelector('${card} [data-testid="telemetry-undecided"]')`)).toBe(false);
   await page.evaluate(`document.querySelectorAll('${card} input')[1].click()`);
   await page.waitFor(`document.querySelectorAll('${card} input')[1].checked`);
   await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);
-  await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts/telemetry-desktop.png'));
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await page.waitFor(`document.querySelector('[data-testid="mobile-settings-phone"]')`);
-  await page.click('[data-testid="mobile-settings-phone"]');
-  await page.waitFor(`document.querySelector('${card} input')`);
+  // Privacy is a card at the foot of the phone's General page, the page the desktop left open.
+  await page.waitFor(`document.querySelector('[data-testid="mobile-settings-general"] ${card} input')`);
   await page.evaluate(`document.querySelector('${card}').scrollIntoView(); document.fonts.ready`);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await page.screenshot(join(import.meta.dir, '.artifacts/telemetry-phone.png'));

@@ -4,7 +4,9 @@
   "name": "OpenCode",
   "shortName": "OpenCode",
   "protocol": "acp",
+  "deprecated": { "replacedBy": "opencode-v2" },
   "roots": ["{home}/.local/share/opencode", "{home}/.config/opencode", "{isolationDir}"],
+  "env": { "OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"task\":\"deny\"}}" },
   "profiles": {
     "windows": {
       "detect": {},
@@ -12,7 +14,7 @@
       "executable": [
         { "kind": "file", "value": "{agentsDir}/opencode.exe" },
         { "kind": "file", "value": "{npmRoot}/opencode-ai/bin/opencode.exe" },
-        { "kind": "path", "value": "opencode" }
+        { "kind": "path", "value": "opencode", "major": 1 }
       ],
       "install": {
         "arch": "x64",
@@ -29,7 +31,11 @@
     "linux": {
       "detect": {},
       "update": { "args": ["upgrade"], "latestNpm": "opencode-ai" },
-      "executable": [{ "kind": "path", "value": "opencode" }],
+      "executable": [
+        { "kind": "path", "value": "opencode", "major": 1 },
+        { "kind": "file", "value": "{npmRoot}/opencode-ai/bin/opencode.exe" },
+        { "kind": "file", "value": "{home}/.opencode/bin/opencode", "major": 1 }
+      ],
       "launch": { "args": ["acp", "--port", "0"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}" },
       "close": { "processes": ["opencode"] }
@@ -37,7 +43,11 @@
     "macos": {
       "detect": {},
       "update": { "args": ["upgrade"], "latestNpm": "opencode-ai" },
-      "executable": [{ "kind": "path", "value": "opencode" }],
+      "executable": [
+        { "kind": "path", "value": "opencode", "major": 1 },
+        { "kind": "file", "value": "{npmRoot}/opencode-ai/bin/opencode.exe" },
+        { "kind": "file", "value": "{home}/.opencode/bin/opencode", "major": 1 }
+      ],
       "launch": { "args": ["acp", "--port", "0"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}" },
       "close": { "processes": ["opencode"] }
@@ -54,13 +64,18 @@
   "hookSources": [
     { "variable": "XDG_CONFIG_HOME", "path": "opencode/plugins", "format": "modules" }
   ],
+  "modelSources": [
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/config.json"},
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/opencode.json"},
+    {"variable": "XDG_CONFIG_HOME", "path": "opencode/opencode.jsonc"}
+  ],
   "models": [{ "id": "default", "name": "OpenCode default", "default": true }],
   "capabilities": {
     "approvals": true,
     "hooks": true,
     "checkpoint": false,
     "images": false,
-    "planMode": false,
+    "planMode": true,
     "resume": true
   }
 }

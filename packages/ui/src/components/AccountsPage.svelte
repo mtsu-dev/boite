@@ -1,27 +1,38 @@
 <script lang="ts">
+  import SettingsSection from './SettingsSection.svelte';
+  import SettingSwitch from './SettingSwitch.svelte';
+  import PrivateText from './PrivateText.svelte';
+  import { accountName } from '../lib/account-name';
   import InfoTip from './InfoTip.svelte';
+  import PolicyLock from './PolicyLock.svelte';
+  import HarnessUpdatesCard from './HarnessUpdatesCard.svelte';
+  import SubscriptionProxySettings from './SubscriptionProxySettings.svelte';
+  import LocalAcpCard from './LocalAcpCard.svelte';
+  import SecretsCard from './SecretsCard.svelte';
+  import CardScope from './CardScope.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { ChevronRight, Plus, RefreshCw, Terminal } from '@lucide/svelte';
-  import type { Account, HarnessUpdate, ProviderSummary } from '@boite/contracts';
-  import ProviderVersion, { updatable } from './ProviderVersion.svelte';
+  import { providerEnabled, type Account, type ProviderSummary } from '@boite/contracts';
   import ProviderIcon from './ProviderLogo.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import EffortSlider from './EffortSlider.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
-  import { connected, nextAccountLabel, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
-  import { strings } from '../lib/strings';
+  import { connected, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
   /**
    * One row per provider, one next step per row: install what is missing, sign
-   * in when nothing is signed in, otherwise its version and the update when one
-   * is out. Connected providers come first; the rest wait below as the ways to
-   * add one. Accounts, the default model and the uninstall sit behind
-   * the row's chevron. A family (Antigravity and its CLI) is one row, each way
-   * in its own block inside it.
+   * in when nothing is signed in, nothing once it is ready. A row names no
+   * version: this machine's agents and their updates are one card lower on the
+   * page (`HarnessUpdatesCard.svelte`). Connected providers come first; the rest wait below as the ways to
+   * add one, and the ones turned off close the page, dimmed, with only their
+   * switch to act on. Accounts, the default model and the uninstall sit behind
+   * the row's chevron. A family (OpenCode and OpenCode 2) is one row, each version
+   * in its own block inside it with its own switch.
    */
   let { store }: { store: Store } = $props();
   const uid = $props.id();
@@ -39,11 +50,11 @@
   let revealed = $state<Record<string, boolean>>({});
   let checking = $state<string | null>(null);
   let detecting = $state(false);
+  /** The provider whose switch is waiting for the core's answer. */
+  let switching = $state<string | null>(null);
   let lastDetect = 0;
-  let checkingUpdates = $state(false);
-  let updatesBusy = $derived(checkingUpdates || store.harnessUpdates.some((update) => update.state === 'checking'));
 
-  let groups = $derived(providerGroups(store.providers, store.accounts));
+  let groups = $derived(providerGroups(store.providers, store.shownAccounts()));
   /** With nothing connected yet, the ways in are the page's main actions. */
   let firstRun = $derived(groups.connected.length === 0);
 
@@ -52,9 +63,12 @@
     claude: 'https://code.claude.com/docs/en/setup',
     codex: 'https://developers.openai.com/codex/cli',
     opencode: 'https://opencode.ai/docs/',
+    'opencode-v2': 'https://opencode.ai/v2/docs/',
     grok: 'https://grok.com/build',
+    hermes: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
     muse: 'https://developer.meta.com/ai/products/muse-code/',
-    pi: 'https://github.com/earendil-works/pi'
+    pi: 'https://github.com/earendil-works/pi',
+    vibe: 'https://github.com/mistralai/mistral-vibe#installation'
   };
 
   /** The fold's duration, nothing when the system or the app asks for less motion. */
@@ -80,11 +94,29 @@
     return setupStep(provider, store.installOf(provider.id), store.accountsOf(provider.id), loggingIn);
   }
 
-  /** The member a row speaks for: one signed in, else one with a step Boite can take, else the head. */
+  /** The member a row speaks for, current versions before obsolete ones: one signed in, else one turned on with a step Boite can take, else the first turned on, else the first. */
   function leadOf(row: ProviderRow): ProviderSummary {
-    return row.members.find((member) => connected(member, store.accountsOf(member.id)))
-      ?? row.members.find((member) => stepOf(member) !== 'manual')
-      ?? row.members[0]!;
+    const members = preferCurrentProviders(row.members);
+    const on = members.filter((member) => providerEnabled(member));
+    return on.find((member) => connected(member, store.accountsOf(member.id)))
+      ?? on.find((member) => stepOf(member) !== 'manual')
+      ?? on[0]
+      ?? members[0]!;
+  }
+
+  /**
+   * The switch saves when it flips, as every other switch in Settings does. A
+   * refusal puts it back where the core still has it.
+   */
+  async function setEnabled(provider: ProviderSummary, input: HTMLInputElement) {
+    if (switching !== null) { input.checked = providerEnabled(provider); return; }
+    switching = provider.id;
+    try {
+      if (!providerEnabled(provider) === input.checked) await store.setProviderEnabled(provider.id, input.checked);
+    } finally {
+      switching = null;
+      input.checked = store.providerOn(provider.id);
+    }
   }
 
   /** Whether the chevron has anything to open: a row with nothing behind it draws none. */
@@ -94,11 +126,14 @@
     return store.accountsOf(provider.id).length > 0
       || store.installOf(provider.id)?.state === 'installed'
       || provider.executable !== null
+      || (provider.source === 'user' && store.owner)
       || (provider.available && (provider.login !== false || !provider.alwaysIsolated));
   }
 
   /** What the row says under the name: state, never advice. */
   function stateText(provider: ProviderSummary, step: SetupStep): string {
+    if (provider.policy) return strings.policy.providerOff;
+    if (!providerEnabled(provider)) return strings.providerSettings.off;
     const install = store.installOf(provider.id);
     if (step === 'installing' && install) {
       if (install.state === 'downloading') {
@@ -112,6 +147,8 @@
       if (install.state === 'absent') return strings.install.absent.replace('{size}', bytes(install.archiveBytes));
     }
     if (step === 'ready') {
+      const gateway = store.gatewayOf(provider.id);
+      if (gateway) return `${strings.providerSettings.step.ready} · ${fill(strings.subscriptionProxy.via, { name: gateway.name })}`;
       const signedIn = store.accountsOf(provider.id).filter((account) => account.status === 'ok');
       return signedIn.length > 1
         ? `${strings.providerSettings.step.ready} · ${strings.providerSettings.accountsCount.replace('{count}', String(signedIn.length))}`
@@ -124,15 +161,6 @@
     const install = store.installOf(provider.id);
     if (install?.state !== 'downloading' || install.totalBytes <= 0) return 0;
     return Math.min(100, (install.receivedBytes / install.totalBytes) * 100);
-  }
-
-  const updateOf = (providerId: string): HarnessUpdate | undefined =>
-    store.harnessUpdates.find((update) => update.providerId === providerId);
-
-  async function checkUpdates() {
-    checkingUpdates = true;
-    try { await store.loadHarnessUpdates(true); }
-    finally { checkingUpdates = false; }
   }
 
   /** The login a row shows: the running one first, else the last that failed. */
@@ -185,13 +213,25 @@
 
   async function uninstall(provider: ProviderSummary) {
     const ok = await confirm.ask({
-      title: strings.install.removeTitle.replace('{provider}', provider.name),
+      title: fill(strings.install.removeTitle, { provider: provider.name }),
       body: strings.install.removeBody,
       confirmLabel: strings.install.removeConfirm,
       cancelLabel: strings.install.removeCancel,
       danger: true
     });
     if (ok) await store.uninstallProvider(provider.id);
+  }
+
+  /** A provider added on this machine leaves with its file; its accounts and conversations stay. */
+  async function removeLocal(provider: ProviderSummary) {
+    const ok = await confirm.ask({
+      title: fill(strings.localAcp.removeTitle, { provider: provider.name }),
+      body: strings.localAcp.removeBody,
+      confirmLabel: strings.localAcp.remove,
+      cancelLabel: strings.install.removeCancel,
+      danger: true
+    });
+    if (ok) await store.removeLocalProvider(provider.id);
   }
 
   /** Something the user installed or signed into outside Boite: look again. */
@@ -222,9 +262,14 @@
   }
 
   async function remove(account: Account) {
+    // Asked before the dialog: archived conversations count too and are not in this client's lists.
+    const count = await store.accountThreads(account.id);
+    if (count === null) return;
+    const body = account.isolationDir === null ? strings.accounts.removeDefaultBody : strings.accounts.removeBody;
+    const warning = count === 0 ? '' : (count === 1 ? strings.accounts.removeThread : strings.accounts.removeThreads).replace('{count}', String(count));
     const accepted = await confirm.ask({
-      title: strings.accounts.removeTitle.replace('{account}', account.label),
-      body: account.isolationDir === null ? strings.accounts.removeDefaultBody : strings.accounts.removeBody,
+      title: fill(strings.accounts.removeTitle, { account: accountName(account) }),
+      body: warning ? `${warning} ${body}` : body,
       confirmLabel: strings.accounts.remove,
       cancelLabel: strings.install.removeCancel,
       danger: true
@@ -241,9 +286,6 @@
   }
 
   onMount(() => {
-    // The core answers from its last reading and never runs the agents for a
-    // plain list: opening this page on a core that has not read them yet is the moment to.
-    if (store.client !== null && store.owner && store.harnessUpdates.length === 0 && !updatesBusy) void checkUpdates();
     // The download the row asked for is on disk. The core made the default
     // account before it said so, which means an existing command-line login already
     // reads as ready here and only a provider nobody is signed into goes on.
@@ -261,11 +303,12 @@
     // so nobody has to find a button for it.
     const onFocus = () => {
       if (Date.now() - lastDetect < 5000) return;
-      const steps = store.providers.map((provider) => stepOf(provider));
+      // A provider turned off is never looked for: nothing of it is started.
+      const steps = store.offeredProviders.map((provider) => stepOf(provider));
       if (steps.includes('manual')) void detect();
       else if (steps.includes('external')) {
         lastDetect = Date.now();
-        for (const provider of store.providers) {
+        for (const provider of store.offeredProviders) {
           if (stepOf(provider) !== 'external') continue;
           for (const account of store.accountsOf(provider.id)) void store.checkAccount(account.id);
         }
@@ -276,11 +319,39 @@
   });
 </script>
 
-<!-- An update that failed says why, under the line it belongs to. -->
-{#snippet updateNote(provider: ProviderSummary)}
-  {@const update = updateOf(provider.id)}
-  {#if update?.state === 'failed'}
-    <p class="note bad" role="status">{update.message ?? strings.harnessUpdates.failed(update.name)}</p>
+<!-- On or off. Owner only in the core, and only the owner reaches this page. -->
+{#snippet enabledSwitch(provider: ProviderSummary)}
+  <!-- A provider the admin policy keeps off: the lock says which key, and no switch turns it back on. -->
+  {#if provider.policy}<PolicyLock {store} keys={[provider.policy.policy]} />{/if}
+  <SettingSwitch
+    class="enabled-switch"
+    aria-label={fill(strings.providerSettings.enable, { provider: provider.name })}
+    title={fill(strings.providerSettings.enable, { provider: provider.name })}
+    data-testid="provider-enabled"
+    data-provider-id={provider.id}
+    checked={providerEnabled(provider)}
+    disabled={!store.owner || switching !== null || provider.policy !== undefined}
+    onchange={(event) => void setEnabled(provider, event.currentTarget)}
+  />
+{/snippet}
+
+{#snippet providerBadges(provider: ProviderSummary)}
+  {#if provider.experimental}
+    <span class="badge ui-label-box" data-testid="provider-experimental"><span class="ui-label">{strings.providerSettings.experimental}</span></span>
+  {/if}
+  {#if provider.deprecated}
+    <span class="badge ui-label-box" data-testid="provider-obsolete"><span class="ui-label">{strings.providerSettings.obsolete}</span></span>
+  {/if}
+{/snippet}
+
+{#snippet replacementTip(provider: ProviderSummary)}
+  {@const replacement = provider.deprecated?.replacedBy}
+  {#if replacement}
+    <InfoTip
+      topic={provider.name}
+      text={fill(strings.providerSettings.replacedBy, { name: store.providerOf(replacement)?.name ?? replacement })}
+      testid="provider-replacement"
+    />
   {/if}
 {/snippet}
 
@@ -289,25 +360,25 @@
   {@const install = store.installOf(provider.id)}
   {#if step === 'install'}
     <button class="small" class:primary={main} data-testid="install-start" disabled={busy !== null} onclick={() => void startInstall(provider, true)}>
-      {install?.state === 'failed' ? strings.install.retry : strings.install.action}
+      <span class="ui-label">{install?.state === 'failed' ? strings.common.retry : strings.install.action}</span>
     </button>
   {:else if step === 'repair'}
-    <button class="small" class:primary={main} data-testid="install-repair" onclick={() => void repair(provider)}>{strings.install.repair}</button>
+    <button class="small" class:primary={main} data-testid="install-repair" onclick={() => void repair(provider)}><span class="ui-label">{strings.install.repair}</span></button>
   {:else if step === 'installing'}
-    <button class="quiet small" data-testid="install-cancel" onclick={() => void cancelInstall(provider)}>{strings.install.cancel}</button>
+    <button class="quiet small" data-testid="install-cancel" onclick={() => void cancelInstall(provider)}><span class="ui-label">{strings.common.cancel}</span></button>
     {#if chained[provider.id]}<InfoTip topic={strings.providerSettings.step.installing} text={strings.providerSettings.thenSignIn} />{/if}
   {:else if step === 'manual'}
     {#if setupUrls[provider.id]}
-      <a class="button" href={setupUrls[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup">{strings.providerSettings.setup}</a>
+      <a class="button" href={setupUrls[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup"><span class="ui-label">{strings.providerSettings.setup}</span></a>
     {/if}
   {:else if step === 'sign-in'}
-    <button class="small" class:primary={main} data-testid="provider-sign-in" disabled={busy !== null} onclick={() => void signIn(provider)}>{strings.accounts.login}</button>
+    <button class="small" class:primary={main} data-testid="provider-sign-in" disabled={busy !== null} onclick={() => void signIn(provider)}><span class="ui-label">{strings.accounts.login}</span></button>
   {/if}
   {#if step === 'manual' || step === 'external'}
-    <button class="quiet small" data-testid="providers-refresh" disabled={detecting} onclick={() => void detect()}>{strings.providerSettings.refresh}</button>
+    <button class="quiet small" data-testid="providers-refresh" disabled={detecting} onclick={() => void detect()}><span class="ui-label">{strings.providerSettings.refresh}</span></button>
     <InfoTip
       topic={provider.name}
-      text={(step === 'manual' ? strings.providerSettings.manualHint : strings.providerSettings.externalHint).replace('{provider}', provider.name)}
+      text={fill(step === 'manual' ? strings.providerSettings.manualHint : strings.providerSettings.externalHint, { provider: provider.name })}
     />
   {/if}
 {/snippet}
@@ -336,6 +407,7 @@
   {@const login = loginAccount ? store.logins[loginAccount.id] : undefined}
   {#each accounts.filter((account) => store.loginTerminals.includes(account.id)) as account (account.id)}
     <div class="login" data-testid="account-login-terminal" data-account-id={account.id}>
+      {#if provider.protocol === 'pi'}<p class="hint">{strings.accounts.piTerminalHint}</p>{/if}
       <div class="screen">
         {#await terminalView() then { default: TerminalView }}
           <TerminalView
@@ -349,7 +421,7 @@
       </div>
       <div class="code">
         <button type="button" class="quiet small" data-testid="account-login-terminal-close" onclick={() => void store.closeTerminal(`login:${account.id}`)}>
-          {strings.accounts.terminalDone}
+          <span class="ui-label">{strings.accounts.terminalDone}</span>
         </button>
         <InfoTip topic={strings.accounts.terminalDone} text={strings.accounts.terminalHint} />
       </div>
@@ -362,7 +434,7 @@
         {#if login.url}
           <div class="code">
             <a class="button primary" href={login.url} target="_blank" rel="noreferrer" data-testid="account-login-url">
-              {strings.accounts.loginOpen}
+              <span class="ui-label">{strings.accounts.loginOpen}</span>
             </a>
             <InfoTip topic={strings.accounts.loginOpen} text={strings.accounts.loginHint} />
           </div>
@@ -380,15 +452,16 @@
             value={codes[loginAccount.id] ?? ''}
             oninput={(event) => (codes = { ...codes, [loginAccount.id]: event.currentTarget.value })}
           />
-          <button type="submit" class="quiet small" data-testid="account-login-send">{strings.accounts.loginSend}</button>
+          <button type="submit" class="quiet small" data-testid="account-login-send"><span class="ui-label">{strings.accounts.loginSend}</span></button>
           {/if}
-          {#if provider.login && provider.login.kind === 'device'}<span class="hint">{strings.providerSettings.deviceHint}</span>{/if}
+          {#if provider.login && provider.login.kind === 'device'}<span class="hint"><span class="ui-label">{strings.providerSettings.deviceHint}</span></span>{/if}
           <button type="button" class="quiet small" data-testid="account-login-cancel" data-account-id={loginAccount.id} onclick={() => void store.cancelLogin(loginAccount.id)}>
-            {strings.accounts.loginCancel}
+            <span class="ui-label">{strings.common.cancel}</span>
           </button>
         </form>
       {:else}
         <p class="output bad" data-testid="account-login-output">{login.output}</p>
+        <button type="button" class="quiet small" data-testid="account-login-dismiss" onclick={() => store.dismissLogin(loginAccount.id)}><span class="ui-label">{strings.common.close}</span></button>
       {/if}
     </div>
   {/if}
@@ -399,55 +472,72 @@
      Limits page, not here. -->
 {#snippet memberBody(provider: ProviderSummary)}
   {@const accounts = store.accountsOf(provider.id)}
+  {@const gateway = store.gatewayOf(provider.id)}
   {@const install = store.installOf(provider.id)}
   {@const account = modelAccount(provider)}
-  {#if accounts.length > 0}
+  {@const on = providerEnabled(provider)}
+  {#if accounts.length > 0 || gateway}
     <div class="section-head">
-      <span class="section-label">{strings.providerSettings.accounts}</span>
+      <span class="section-label"><span class="ui-label">{strings.providerSettings.accounts}</span></span>
     </div>
   {/if}
-  {#each accounts as entry (entry.id)}
-    <div class="account" data-testid="account-row" data-account-id={entry.id}>
+  {#if gateway}
+    <!-- The gateway's sign-ins live on its own machine: nothing here to rename, check or remove. -->
+    <div class="account" data-testid="account-gateway" data-provider={provider.id}>
       <div class="account-line">
         <div class="who">
-          {#if editing === entry.id}
-            <form class="code rename" onsubmit={event => void rename(event, entry.id)}>
-              <input aria-label={strings.providerSettings.accountName} data-testid="account-name" maxlength="100" bind:value={label} />
-              <button class="small" type="submit" disabled={saving || !label.trim()}>{strings.providerSettings.save}</button>
-              <button class="quiet small" type="button" disabled={saving} onclick={() => editing = null}>{strings.install.removeCancel}</button>
-            </form>
-          {:else}<h3>{entry.label}</h3>{/if}
-          {#if entry.identity}<p class="identity"><button type="button" class="private-email" class:revealed={revealed[entry.id]} aria-label={strings.providerSettings.revealEmail} aria-pressed={revealed[entry.id] === true} data-testid="account-email" onclick={() => revealed[entry.id] = !revealed[entry.id]}>{entry.identity}</button></p>{/if}
-          <p class="state">
-            <span class="kind">{entry.isolationDir === null ? strings.providerSettings.default : strings.providerSettings.isolated}</span>
-            {#if entry.status !== 'ok'}
-              <span class:bad={entry.status !== 'unknown'}>· {strings.accounts.status[entry.status]}</span>
-            {/if}
-          </p>
-        </div>
-        <div class="act">
-          {#if provider.available && provider.login && (entry.isolationDir !== null || inTerminal(provider)) && !loggingIn(entry.id)}
-            <button class="quiet small" data-testid="account-login" data-account-id={entry.id} onclick={() => void startLogin(provider, entry)}>
-              {entry.status === 'ok' ? strings.providerSettings.reconnect : strings.accounts.login}
-            </button>
-          {/if}
-          <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = entry.label; }}>{strings.providerSettings.rename}</button>
-          <button class="quiet small" disabled={checking !== null || loggingIn(entry.id)} data-testid="account-verify" onclick={() => void verify(entry)}>{checking === entry.id ? strings.providerSettings.checking : strings.providerSettings.check}</button>
-          <button class="quiet small" data-testid="account-remove" data-account-id={entry.id} onclick={() => void remove(entry)}>{strings.accounts.remove}</button>
+          <h3>{gateway.name}</h3>
+          <p class="state"><span class="ui-label">{fill(strings.subscriptionProxy.account, { name: gateway.name, origin: gateway.origin })}</span></p>
         </div>
       </div>
+    </div>
+  {/if}
+  {#each gateway ? [] : accounts as entry (entry.id)}
+    <!-- Every account the same card: its name and state on the first line, with the sign-in that state needs; the
+         address under it; then one action row in one order, Remove last and quiet (its dialog says the cost). -->
+    <div class="account" data-testid="account-row" data-account-id={entry.id}>
+      {#if editing === entry.id}
+        <form class="code rename" onsubmit={event => void rename(event, entry.id)}>
+          <input aria-label={strings.providerSettings.accountName} data-testid="account-name" maxlength="100" bind:value={label} />
+          <button class="small" type="submit" disabled={saving || !label.trim()}><span class="ui-label">{strings.common.save}</span></button>
+          <button class="quiet small" type="button" disabled={saving} onclick={() => editing = null}><span class="ui-label">{strings.install.removeCancel}</span></button>
+        </form>
+      {:else}
+        <div class="account-line">
+          <div class="who">
+            <h3><PrivateText text={entry.label} /></h3>
+            <p class="state">
+              <span class="kind ui-label">{entry.isolationDir === null ? strings.providerSettings.default : strings.providerSettings.isolated}</span>
+              {#if entry.status !== 'ok'}
+                <span class="ui-label" class:bad={entry.status !== 'unknown'}>· {strings.accounts.status[entry.status]}</span>
+              {/if}
+            </p>
+          </div>
+          {#if on && provider.available && provider.login && (entry.isolationDir !== null || inTerminal(provider)) && !loggingIn(entry.id)}
+            <button class="small sign" class:quiet={entry.status === 'ok'} data-testid="account-login" data-account-id={entry.id} onclick={() => void startLogin(provider, entry)}>
+              <span class="ui-label">{entry.status === 'ok' ? strings.providerSettings.reconnect : strings.accounts.login}</span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if entry.identity}<p class="identity"><button type="button" class="private-email" class:revealed={revealed[entry.id]} aria-label={strings.providerSettings.revealEmail} aria-pressed={revealed[entry.id] === true} data-testid="account-email" onclick={() => revealed[entry.id] = !revealed[entry.id]}><span class="ui-label">{entry.identity}</span></button></p>{/if}
       {#if verified[entry.id] !== undefined}<p class="hint" role="status">{entry.status === 'ok' ? strings.providerSettings.connectionOk : strings.accounts.status[entry.status]}</p>{/if}
+      <div class="act account-act">
+        <button class="quiet small" data-testid="account-rename" onclick={() => { editing = entry.id; label = entry.label; }}><span class="ui-label">{strings.common.rename}</span></button>
+        <button class="quiet small" disabled={!on || checking !== null || loggingIn(entry.id)} data-testid="account-verify" onclick={() => void verify(entry)}><span class="ui-label">{checking === entry.id ? strings.providerSettings.checking : strings.providerSettings.check}</span></button>
+        <button class="quiet small remove" data-testid="account-remove" data-account-id={entry.id} onclick={() => void remove(entry)}><span class="ui-label">{strings.accounts.remove}</span></button>
+      </div>
     </div>
   {/each}
 
-  {#if provider.available && (provider.login || (!provider.alwaysIsolated && !accounts.some((entry) => entry.isolationDir === null)))}
+  {#if on && !gateway && provider.available && (provider.login || (!provider.alwaysIsolated && !accounts.some((entry) => entry.isolationDir === null)))}
     <div class="more">
       {#if provider.login}
-        <button class="quiet small" data-testid="account-add" disabled={busy !== null} onclick={() => void signIn(provider, true)}><Plus size={14} />{strings.providerSettings.addAccount}</button>
+        <button class="quiet small" data-testid="account-add" disabled={busy !== null} onclick={() => void signIn(provider, true)}><Plus size={14} /><span class="ui-label">{strings.providerSettings.addAccount}</span></button>
       {/if}
       {#if !provider.alwaysIsolated && !accounts.some((entry) => entry.isolationDir === null)}
         <button class="quiet small" data-testid="account-use-cli" onclick={() => void store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: true })}>
-          <Terminal size={14} />{strings.providerSettings.useCli}
+          <Terminal size={14} /><span class="ui-label">{strings.providerSettings.useCli}</span>
         </button>
       {/if}
     </div>
@@ -458,7 +548,9 @@
     {@const info = store.modelsOf(provider.id, account.id).find((entry) => entry.id === model)}
     {@const effort = store.defaultEffortOf(provider.id, account.id, model)}
     <div class="section-head">
-      <span class="section-label">{strings.providerSettings.defaultModel}<InfoTip topic={strings.providerSettings.defaultModel} text={strings.settings.modelDefaultsHint} /></span>
+      <span class="section-label"><span class="ui-label">{strings.providerSettings.defaultModel}</span><InfoTip topic={strings.providerSettings.defaultModel} text={strings.settings.modelDefaultsHint} /></span>
+      <!-- A default is the account's: the row says whose, where it is changed. -->
+      <CardScope account={accountName(account)} />
     </div>
     <div class="default-model" data-testid="model-default" data-default-provider={provider.id}>
       <ModelPicker
@@ -469,28 +561,26 @@
         onpick={(patch) => {
           // A model belongs to its provider: a default is only ever one of this row's own.
           if (!patch.model || (patch.providerId !== undefined && patch.providerId !== provider.id)) return;
-          store.setModelDefault(provider.id, account.id, patch.model, store.defaultEffortOf(provider.id, account.id, patch.model));
+          store.setModelDefault(provider.id, account.id, patch.model, patch.effort ?? store.defaultEffortOf(provider.id, account.id, patch.model));
         }}
       />
       {#if info?.effort?.levels.length}
         <EffortSlider levels={info.effort.levels} active={effort} onpick={(level) => model && store.setModelDefault(provider.id, account.id, model, level)} />
       {:else if effort}
-        <span class="pending-effort">{effort}</span>
+        <span class="pending-effort ui-label-box"><span class="ui-label">{effort}</span></span>
       {/if}
     </div>
   {/if}
 
-  {#if install?.state === 'installed' || provider.executable}
-    <div class="section-head"><span class="section-label">{strings.providerSettings.installation}</span></div>
+  {#if install?.state === 'installed' || provider.executable || (provider.source === 'user' && store.owner)}
+    <div class="section-head"><span class="section-label"><span class="ui-label">{strings.providerSettings.installation}</span></span></div>
     <dl class="facts">
       {#if install?.state === 'installed'}
         <div class="fact">
-          <dt>{strings.providerSettings.version}</dt>
+          <dt>{strings.providerSettings.managedCopy}</dt>
           <dd class="managed">
-            <span data-testid="install-status">{updatable(store, provider)
-              ? strings.install.updateAvailable.replace('{installed}', install.version).replace('{available}', install.available)
-              : strings.install.upToDate.replace('{version}', install.version)}</span>
-            <button class="quiet small" data-testid="install-remove" onclick={() => void uninstall(provider)}>{strings.install.remove}</button>
+            <span class="ui-label" data-testid="install-status">{strings.install.installed}</span>
+            <button class="quiet small" data-testid="install-remove" onclick={() => void uninstall(provider)}><span class="ui-label">{strings.install.remove}</span></button>
           </dd>
         </div>
       {/if}
@@ -498,6 +588,14 @@
         <div class="fact">
           <dt>{strings.providerSettings.executable}</dt>
           <dd><code>{provider.executable}</code></dd>
+        </div>
+      {/if}
+      {#if provider.source === 'user' && store.owner}
+        <div class="fact">
+          <dt>{strings.localAcp.source}</dt>
+          <dd class="managed">
+            <button class="quiet small" data-testid="local-acp-remove" onclick={() => void removeLocal(provider)}><span class="ui-label">{strings.localAcp.remove}</span></button>
+          </dd>
         </div>
       {/if}
     </dl>
@@ -510,9 +608,13 @@
   {@const install = store.installOf(lead.id)}
   {@const main = !secondary || firstRun}
   {@const foldable = hasDetails(row)}
+  {@const off = !providerEnabled(lead)}
+  {@const alone = row.members.length === 1}
   <section
     class="provider"
     class:secondary
+    class:off
+    data-enabled={off ? 'false' : 'true'}
     id="settings-provider-{row.id}"
     data-testid="provider-settings"
     data-provider-id={row.id}
@@ -530,37 +632,41 @@
           data-testid="provider-details-toggle"
           onclick={() => (open = { ...open, [row.id]: !open[row.id] })}
         >
-          <span class="chevron"><ChevronRight size={16} strokeWidth={2.25} /></span>
+          <span class="knob"><ChevronRight size={16} strokeWidth={2.25} class={open[row.id] ? 'fold-caret open' : 'fold-caret'} /></span>
           <ProviderIcon providerId={row.id} size={secondary ? 18 : 22} />
           <span class="who">
-            <span class="name">{row.name}</span>
-            <span class="state" class:bad={install?.state === 'failed' && step === 'install'} data-testid="provider-state">
-              <span class="dot" class:ok={step === 'ready'} class:live={step === 'installing' || step === 'signing-in'}></span>
-              {stateText(lead, step)}
+            <span class="name">{row.name}{#if alone}{@render providerBadges(lead)}{/if}</span>
+            <span class="state" class:bad={!off && install?.state === 'failed' && step === 'install'} data-testid="provider-state">
+              <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
+              <span class="ui-label">{stateText(lead, step)}</span>
             </span>
           </span>
         </button>
       {:else}
         <div class="summary still">
-          <span class="chevron blank"></span>
+          <span class="knob blank"></span>
           <ProviderIcon providerId={row.id} size={secondary ? 18 : 22} />
           <span class="who">
-            <span class="name">{row.name}</span>
-            <span class="state" class:bad={install?.state === 'failed' && step === 'install'} data-testid="provider-state">
-              <span class="dot" class:ok={step === 'ready'} class:live={step === 'installing' || step === 'signing-in'}></span>
-              {stateText(lead, step)}
+            <span class="name">{row.name}{#if alone}{@render providerBadges(lead)}{/if}</span>
+            <span class="state" class:bad={!off && install?.state === 'failed' && step === 'install'} data-testid="provider-state">
+              <span class="dot" class:ok={!off && step === 'ready'} class:live={!off && (step === 'installing' || step === 'signing-in')}></span>
+              <span class="ui-label">{stateText(lead, step)}</span>
             </span>
           </span>
         </div>
       {/if}
+      {#if alone}{@render replacementTip(lead)}{/if}
       <div class="act">
-        <!-- A provider still to add shows its one way in; its version waits until it is connected. -->
-        {#if !secondary}<ProviderVersion {store} provider={lead} main={main && step === 'ready'} installing={step === 'installing'} oninstall={() => void startInstall(lead, false)} />{/if}
-        {@render stepAction(lead, step, main)}
+        <!-- A provider still to add shows its one way in. Its version and update are in the agent card lower on the page. -->
+        <!-- Off, nothing of it is offered: no install, no sign-in, only the way back on. -->
+        {#if !off}
+          {@render stepAction(lead, step, main)}
+        {/if}
+        <!-- A family's switches are its members', inside the opened row: its own slot stays empty, so the column of switches stays straight. -->
+        {#if alone}{@render enabledSwitch(lead)}{:else}<span class="switch-slot" aria-hidden="true" data-testid="provider-switch-slot"></span>{/if}
       </div>
     </div>
-    {#if !secondary}{@render updateNote(lead)}{/if}
-    {@render progress(lead, step)}
+    {#if !off}{@render progress(lead, step)}{/if}
     {#each row.members as member (member.id)}{@render logins(member)}{/each}
 
     {#if open[row.id] && foldable}
@@ -569,25 +675,25 @@
           <!-- The way in that works first, then the others. -->
           {#each [lead, ...row.members.filter((entry) => entry.id !== lead.id)] as member (member.id)}
             {@const memberStep = stepOf(member)}
-            <div class="member" data-testid="provider-member" data-provider-id={member.id} data-step={memberStep}>
+            {@const memberOff = !providerEnabled(member)}
+            <div class="member" class:off={memberOff} data-testid="provider-member" data-provider-id={member.id} data-step={memberStep} data-enabled={memberOff ? 'false' : 'true'}>
               <div class="member-line">
                 <ProviderIcon providerId={member.id} size={16} />
                 <span class="who">
-                  <span class="member-name">{member.name}</span>
+                  <span class="member-name">{member.name}{@render providerBadges(member)}{@render replacementTip(member)}</span>
                   <span class="state" data-testid="provider-state">
-                    <span class="dot" class:ok={memberStep === 'ready'} class:live={memberStep === 'installing' || memberStep === 'signing-in'}></span>
-                    {stateText(member, memberStep)}
+                    <span class="dot" class:ok={!memberOff && memberStep === 'ready'} class:live={!memberOff && (memberStep === 'installing' || memberStep === 'signing-in')}></span>
+                    <span class="ui-label">{stateText(member, memberStep)}</span>
                   </span>
                 </span>
-                {#if member.id !== lead.id}
-                  <div class="act">
-                    <ProviderVersion {store} provider={member} installing={memberStep === 'installing'} oninstall={() => void startInstall(member, false)} />
+                <div class="act">
+                  {#if member.id !== lead.id && !memberOff}
                     {@render stepAction(member, memberStep, false)}
-                  </div>
-                {/if}
+                  {/if}
+                  {@render enabledSwitch(member)}
+                </div>
               </div>
-              {#if member.id !== lead.id}
-                {@render updateNote(member)}
+              {#if member.id !== lead.id && !memberOff}
                 {@render progress(member, memberStep)}
               {/if}
               {@render memberBody(member)}
@@ -602,66 +708,55 @@
 {/snippet}
 
 <div class="page" data-testid="accounts-page">
-  <header>
-    <div>
-      <h1>{strings.providerSettings.heading}<InfoTip topic={strings.providerSettings.heading} text={strings.providerSettings.intro} /></h1>
-    </div>
-    {#if store.owner}
-      <!-- Agent updates for this machine: two controls, the versions are on the rows. -->
-      <div class="updates">
-        <label class="auto" for="{uid}-auto">
-          <span id="{uid}-auto-name">{strings.providerSettings.autoUpdate}</span>
-          <InfoTip topic={strings.providerSettings.autoUpdate} text="{strings.harnessUpdates.intro} {strings.harnessUpdates.autoHint}." />
-          <input
-            id="{uid}-auto"
-            aria-labelledby="{uid}-auto-name"
-            type="checkbox"
-            role="switch"
-            class="switch-sm"
-            data-testid="setting-auto-update-harnesses"
-            checked={store.settings?.autoUpdateHarnesses ?? false}
-            onchange={(event) => void store.saveSettings({ autoUpdateHarnesses: event.currentTarget.checked })}
-          />
-        </label>
-        <button type="button" class="quiet small" data-testid="harness-updates-check" disabled={updatesBusy} onclick={() => void checkUpdates()}>
-          <RefreshCw size={13} />{updatesBusy ? strings.harnessUpdates.checking : strings.providerSettings.checkUpdates}
-        </button>
-      </div>
-    {/if}
-  </header>
 
   {#if groups.connected.length > 0}
-    <div class="card flush list" data-testid="providers-connected">
+    <SettingsSection class="flush list" testid="providers-connected">
       {#each groups.connected as row (row.id)}{@render providerRow(row, false)}{/each}
-    </div>
+    </SettingsSection>
   {/if}
 
   {#if groups.rest.length > 0}
-    {#if groups.connected.length > 0}
-      <div class="group-heading"><h2>{strings.providerSettings.addHeading}</h2></div>
-    {/if}
-    <div class="card flush list" class:secondary-list={groups.connected.length > 0} data-testid="providers-add">
+    <SettingsSection class={groups.connected.length > 0 ? 'list secondary-list' : 'list flush'} testid="providers-add"
+      title={groups.connected.length > 0 ? strings.providerSettings.addHeading : undefined}>
       {#each groups.rest as row (row.id)}{@render providerRow(row, groups.connected.length > 0)}{/each}
-    </div>
+    </SettingsSection>
   {/if}
+
+  {#if groups.off.length > 0}
+    <SettingsSection class="list secondary-list" testid="providers-off" title={strings.providerSettings.offHeading} info={strings.providerSettings.enableHint}>
+      {#each groups.off as row (row.id)}{@render providerRow(row, true)}{/each}
+    </SettingsSection>
+  {/if}
+  {#if store.owner}<LocalAcpCard {store} />{/if}
+  {#if store.owner}<HarnessUpdatesCard {store} />{/if}
+  {#if store.owner}<SubscriptionProxySettings {store} />{/if}
+  <!-- What agents sign in with beyond a provider: the keys they ask for in a card.
+       The browser's logins have their own entry (BrowserPage.svelte). -->
+  <SecretsCard {store} />
 </div>
 
 <style>
-  .private-email { display: inline-block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; filter: blur(5px); cursor: pointer; transition: filter var(--dur-2); overflow-wrap: anywhere; }
-  .private-email:hover, .private-email:focus-visible, .private-email.revealed { filter: none; }
-  .identity { margin: 4px 0; color: var(--color-muted-foreground); }
+  /* The blur is the shared `.private-email` (controls.css); here it is a button that keeps the address shown. */
+  .private-email { position: relative; display: inline-block; height: auto; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  .identity { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .rename { flex-wrap: wrap; }
 
 
   /* One card, one row per provider: the page reads top to bottom as a checklist. */
-  .provider { padding: 12px 16px; display: grid; gap: 10px; }
+  /* The cards' inset, so the switches here end where the cards' switches below do. */
+  .provider { padding: 12px var(--settings-padding); display: grid; gap: 10px; }
   .provider + .provider { border-top: 1px solid var(--color-border); }
 
   /* Providers still to add: lower, smaller, quieter, so the connected list leads. */
-  .provider.secondary { padding: 8px 16px; gap: 8px; }
-  .secondary .name { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted-foreground); }
+  .provider.secondary { padding: 8px var(--settings-padding); gap: 8px; }
+  .secondary .name { font-size: var(--text-sm); font-weight: 400; color: var(--color-muted-foreground); }
   .secondary .summary:hover .name { color: var(--color-foreground); }
-  .secondary-list { background: transparent; }
+  .page > :global(.card.secondary-list) { padding-inline: 0; background: transparent; }
+
+  /* Turned off: still listed, read as set aside. The switch keeps its full weight, it is the way back. */
+  .provider.off .summary, .provider.off .summary :global(*), .member.off .member-line > :not(.act), .member.off .member-line > :not(.act) :global(*), .member.off .account, .member.off .account :global(*) { color: var(--color-subtle); }
+  .name, .member-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .badge { padding: 1px 7px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; white-space: nowrap; }
 
   .line, .account-line, .member-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .who { flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; }
@@ -687,7 +782,7 @@
   }
   button.summary:hover { background: var(--color-hover); }
   .summary:active:not(:disabled) { transform: none; }
-  .chevron {
+  .knob {
     display: grid;
     place-items: center;
     width: 22px;
@@ -698,41 +793,23 @@
     background: var(--color-surface-3);
   }
   /* A row with nothing to open keeps the column, not the control. */
-  .chevron.blank { background: transparent; }
-  .chevron :global(svg) { transition: transform var(--dur-2) var(--ease-out-quint); }
-  .summary:hover .chevron, .summary.open .chevron { color: var(--color-foreground); }
-  .summary.open .chevron :global(svg) { transform: rotate(90deg); }
+  .knob.blank { background: transparent; }
+  .knob :global(.fold-caret) { color: inherit; }
+  .summary:hover .knob, .summary.open .knob { color: var(--color-foreground); }
 
   .state { margin: 0; display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .bad { color: var(--color-danger); }
   .hint { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
-  .note { margin: 0 0 0 64px; font-size: var(--text-sm); }
 
-  /* Hue is for status only: green once an account is signed in, amber while Boite works. */
+  /* Hue is for status only: green once an account is signed in, the accent while Boite works. */
   .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--color-subtle); }
   .dot.ok { background: var(--color-success); }
-  .dot.live { background: var(--color-live); }
+  .dot.live { background: var(--color-accent); }
 
   .act { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+  .switch-slot { flex: 0 0 var(--switch-width, 40px); }
 
 
-  /* A link that does a button's job: leaving for a sign-in page or an installer. */
-  a.button {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--control-sm);
-    padding: 2px 10px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-sm);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    color: var(--color-foreground);
-    text-decoration: none;
-    transition: background var(--dur-2) var(--ease-out-quint);
-  }
-  a.button:hover { background: var(--color-hover); }
-  a.button.primary { background: var(--color-foreground); border-color: transparent; color: var(--color-on-foreground); justify-self: start; }
-  a.button.primary:hover { opacity: 0.9; }
 
   .track { height: 2px; border-radius: 999px; background: var(--color-surface-3); overflow: hidden; }
   .bar { display: block; height: 100%; background: var(--color-foreground); transition: width var(--dur-2) var(--ease-out-quint); }
@@ -748,9 +825,19 @@
 
   /* Under the name, not under the chevron: the fold reads as belonging to the row. */
   .details { display: grid; gap: 10px; margin-left: 32px; padding: 4px 0 6px; }
-  .section-head { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-sm); margin-top: 6px; }
-  .section-label { display: inline-flex; align-items: center; gap: 2px; }
-  .account { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); }
+  .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: var(--control-sm); margin-top: 6px; }
+  .section-label { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+  .account { display: grid; gap: 6px; padding: 12px 14px 8px; border-radius: var(--radius-lg); background: var(--color-surface-2); }
+  /* Name and state read as one line, the state's own fix at its end; a long name wraps the state under it. */
+  /* Name and state wrap inside their own block, so a Sign in stays on the first line at any width. */
+  .account .account-line { flex-wrap: nowrap; gap: 10px; min-height: 26px; }
+  .account .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; flex: 1 1 auto; min-width: 0; }
+  .account .sign { flex: none; }
+  /* The blurred email keeps its line height; its tap area reaches over the card's air. */
+  .private-email::before { content: ''; position: absolute; inset: -8px -4px; }
+  /* One row, one order, on every account: the buttons sit flush with the text above, Remove at the far end. */
+  .account-act { justify-content: flex-start; gap: 4px; margin: 2px 0 0 -8px; flex-wrap: nowrap; }
+  .account-act .remove { margin-left: auto; margin-right: -8px; color: var(--color-subtle); }
   .kind { color: var(--color-muted-foreground); }
   .more { display: flex; gap: 6px; flex-wrap: wrap; }
   .facts { display: grid; gap: 6px; margin: 0; }
@@ -770,56 +857,15 @@
   .default-model { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .pending-effort { color: var(--color-muted-foreground); font-size: var(--text-sm); text-transform: capitalize; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
 
-  /* The page's update controls, small enough to sit beside the title, under it in a narrow window. */
-  header { flex-wrap: wrap; }
-  .updates { display: flex; align-items: center; gap: 12px; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
-  .auto { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); cursor: pointer; }
-  .auto input { margin-left: 4px; }
-
-  /* General's switch at the size of a row control, so no toggle here is a bare checkbox. */
-  .page input.switch-sm {
-    flex: none;
-    width: 28px;
-    height: 16px;
-    min-height: 16px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    appearance: none;
-    border-radius: 999px;
-    background: var(--color-edge);
-    position: relative;
-    cursor: pointer;
-    transition: background var(--dur-2) var(--ease-out-quint);
-  }
-
-  .page input.switch-sm::after {
-    content: '';
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--color-background);
-    transition: transform var(--dur-2) var(--ease-out-quint);
-  }
-
-  .page input.switch-sm:checked { background: var(--color-foreground); }
-  .page input.switch-sm:checked::after { transform: translateX(12px); }
-  .page input.switch-sm:focus-visible { outline-offset: 3px; }
 
   /* Phones never reach this page. Beside the settings nav a small window leaves
      the row about 480 px, where the action drops under the name. */
   @media (max-width: 900px) {
-    .line, .account-line, .member-line { flex-wrap: wrap; }
-    /* A version alone stays beside the name; a version and its button take the next line, at the right. */
-    .line .summary { flex: 1 1 260px; }
+    .line, .member-line { flex-wrap: wrap; }
+    .line .summary { flex: 1 1 200px; }
     .line .act { margin-left: auto; }
-    .account-line .act, .member-line .act { order: 3; flex-basis: 100%; justify-content: flex-start; }
-    .note { margin-left: 0; }
+    .member-line .act { order: 3; flex-basis: 100%; justify-content: flex-start; }
     .details { margin-left: 0; }
     .fact { grid-template-columns: 1fr; gap: 2px; }
-    .updates { justify-content: flex-start; }
   }
 </style>

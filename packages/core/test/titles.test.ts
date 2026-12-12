@@ -1,11 +1,16 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { Core } from '../src/core.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { defaultTitleModel } from '@boite/contracts';
 import type { RpcEvents } from '@boite/contracts';
 import { echoDriver, echoTitle } from '../src/drivers/echo.ts';
 import { setDriver } from '../src/drivers/index.ts';
-import { cleanAgentTitle, titleFromPrompt, titleRequest } from '../src/titles.ts';
+import { TITLE_RETRY } from '../src/threads/retitle.ts';
+import { cleanAgentBranch, cleanAgentTitle, parseAgentTitle, titleFromPrompt, titleRequest } from '../src/titles.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 const EVENT_TIMEOUT_MS = 5_000;
 
@@ -23,6 +28,7 @@ describe('title rules', () => {
     expect(cleanAgentTitle('Title: **Caps per account**\nmore')).toBe('Caps per account');
     expect(cleanAgentTitle('\n  \n')).toBeNull();
     expect(cleanAgentTitle('""')).toBeNull();
+    expect(cleanAgentTitle('```json\n{"title":"Scheduler fix"}')).toBeNull();
     expect(cleanAgentTitle(`${'word '.repeat(30)}end`)).toHaveLength(59);
   });
 
@@ -31,14 +37,62 @@ describe('title rules', () => {
     expect(request).toContain('<user>\nhello\n</user>');
     expect(request).toContain('(no text)');
     expect(titleRequest('x'.repeat(3000), 'y')).toContain('[cut]');
+    expect(titleRequest('x'.repeat(3000) + ' final constraint', 'y'.repeat(3000) + ' resolved subject')).toContain('final constraint');
+    expect(titleRequest('x', 'y'.repeat(3000) + ' resolved subject')).toContain('resolved subject');
+    expect(titleRequest('fix this', '', true)).toContain('true only when the subject is still unknown');
+    expect(titleRequest('fix this', 'scheduler')).toContain('Set needsRefinement to false');
   });
 
-  test('each provider writes titles on its small model, a dated id standing for its name', () => {
+  test('structured answers preserve the refinement decision without showing JSON in the sidebar', () => {
+    expect(parseAgentTitle('{"title":"Scheduler fix.","needsRefinement":true}')).toEqual({ title: 'Scheduler fix', needsRefinement: true });
+    expect(parseAgentTitle('```json\n{"title":"Clear task","needsRefinement":false}\n```')).toEqual({ title: 'Clear task', needsRefinement: false });
+    expect(parseAgentTitle('"Plain title."')).toEqual({ title: 'Plain title', needsRefinement: false });
+    expect(parseAgentTitle('{"title":12}')).toBeNull();
+    expect(parseAgentTitle('{"title":"Unknown","needsRefinement":"true"}')).toBeNull();
+    expect(parseAgentTitle('{broken')).toBeNull();
+  });
+
+  test('a fenced title survives surrounding explanation', () => {
+    const response = '```json\n{"title":"Scheduler fix","needsRefinement":true,"branch":"scheduler-fix"}\n```';
+    for (const raw of [response + '\nThis title describes the task.', 'Here is the title:\n' + response]) {
+      expect(parseAgentTitle(raw)).toEqual({ title: 'Scheduler fix', needsRefinement: true });
+      expect(cleanAgentBranch(raw)).toBe('scheduler-fix');
+    }
+    expect(parseAgentTitle('~~~JSON\r\n{"title":"Scheduler fix"}\r\n~~~')).toEqual({ title: 'Scheduler fix', needsRefinement: false });
+    expect(parseAgentTitle('```\nPlain title\n```\nExplanation')).toEqual({ title: 'Plain title', needsRefinement: false });
+    expect(parseAgentTitle('json')).toEqual({ title: 'json', needsRefinement: false });
+  });
+
+  test('incomplete or invalid fences never become a title', () => {
+    for (const raw of [
+      '```json\n{"title":"Scheduler fix"}',
+      'Here is the title:\n```json\n{"title":"Scheduler fix"}',
+      '```json\n{broken\n```\nExplanation',
+      '```typescript\nconst title = "Scheduler fix";\n```',
+    ]) {
+      expect(parseAgentTitle(raw)).toBeNull();
+    }
+  });
+
+  test('branch naming shares structured title output and rejects invalid slugs', () => {
+    expect(titleRequest('hello', '', true, true)).toContain('branch (string)');
+    expect(cleanAgentBranch('{"title":"Noms de branches","needsRefinement":false,"branch":"fix-worktree-names"}')).toBe('fix-worktree-names');
+    expect(cleanAgentBranch('Noms de branches\nBranch: fix-worktree-names')).toBe('fix-worktree-names');
+    for (const branch of ['../escape', '-bad', 'Two words', 'a'.repeat(41)]) {
+      expect(cleanAgentBranch(JSON.stringify({ title: 'Title', branch }))).toBeNull();
+    }
+  });
+
+  test('each provider writes titles on the newest model of its small family, a dated id standing for its name', () => {
     const claude = { id: 'claude', protocol: 'claude-sdk' as const };
-    expect(defaultTitleModel(claude, [{ id: 'claude-opus-5' }])).toBe('claude-haiku-4-5');
+    // Nothing of the family listed: the CLI's alias for its newest Haiku.
+    expect(defaultTitleModel(claude, [{ id: 'claude-opus-5' }])).toBe('haiku');
     expect(defaultTitleModel(claude, [{ id: 'claude-haiku-4-5-20251001' }])).toBe('claude-haiku-4-5-20251001');
+    expect(defaultTitleModel(claude, [{ id: 'claude-haiku-4-5-20251001' }, { id: 'claude-haiku-5-5' }, { id: 'claude-opus-5' }])).toBe('claude-haiku-5-5');
     const codex = { id: 'codex', protocol: 'codex-appserver' as const };
     expect(defaultTitleModel(codex, [{ id: 'gpt-5.6-luna' }, { id: 'gpt-5.4-mini' }])).toBe('gpt-5.6-luna');
+    expect(defaultTitleModel(codex, [{ id: 'gpt-5.6-luna' }, { id: 'gpt-6.1-sol' }, { id: 'gpt-6-luna' }])).toBe('gpt-6-luna');
+    expect(defaultTitleModel(codex, [{ id: 'gpt-5.1-codex-mini' }, { id: 'gpt-5.4-mini' }])).toBe('gpt-5.4-mini');
     // A second descriptor on Codex's protocol takes Codex's picks.
     expect(defaultTitleModel({ id: 'codex-work', protocol: 'codex-appserver' }, [])).toBe('gpt-6-luna');
     expect(defaultTitleModel({ id: 'echo', protocol: 'echo' }, [{ id: 'echo' }])).toBeNull();
@@ -54,14 +108,16 @@ describe('thread titles', () => {
   let harness: TestCore;
 
   beforeEach(async () => {
+    TITLE_RETRY.delayMs = 1;
     harness = await startTestCore();
   });
 
   afterEach(async () => {
     await harness.stop();
+    TITLE_RETRY.delayMs = 2_000;
   });
 
-  test('the first finished turn gets the agent title, a rename keeps it, and retitle asks again', async () => {
+  test('the first running turn gets the agent title, a rename keeps it, and retitle asks again', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client, 'check the trace [permission]');
     await client.call('threads.subscribe', { threadId });
@@ -74,10 +130,11 @@ describe('thread titles', () => {
       (thread) => thread.id === threadId && thread.titleSource === 'agent',
       EVENT_TIMEOUT_MS,
     );
-    await client.call('turns.start', { threadId, prompt: 'check the trace of this one now' });
-    expect((await finished).status).toBe('done');
+    await client.call('turns.start', { threadId, prompt: 'check the trace of this one now [sleep:200]' });
     const agent = await retitled;
     expect(agent.title).toBe('Echo: check the trace of this');
+    expect((await client.call('threads.get', { threadId })).status).toBe('running');
+    expect((await finished).status).toBe('done');
 
     // The user's word is last: no turn overwrites it.
     const renamed = await client.call('threads.update', { threadId, title: 'mine' });
@@ -97,6 +154,250 @@ describe('thread titles', () => {
     const again = await client.call('threads.retitle', { threadId });
     expect(again).toMatchObject({ title: 'Echo: check the trace of this', titleSource: 'agent' });
     expect((await client.call('threads.get', { threadId })).title).toBe('Echo: check the trace of this');
+  });
+
+  test.each([false, true])('a vague title is refined once even when initial generation finishes last: %s', async (late) => {
+    const release = Promise.withResolvers<void>();
+    const asked: { initial: boolean; answer: string; images: number }[] = [];
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      title: async ctx => {
+        asked.push({ initial: ctx.initial === true, answer: ctx.answer, images: ctx.attachments?.length ?? 0 });
+        if (ctx.initial) {
+          if (late) await release.promise;
+          return JSON.stringify({ title: 'Unknown subject', needsRefinement: true });
+        }
+        return JSON.stringify({ title: 'Resolved subject', needsRefinement: false });
+      },
+    });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client, 'fix this');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      const refined = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Resolved subject', EVENT_TIMEOUT_MS);
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      await client.call('turns.start', { threadId, prompt: 'fix this [sleep:100]', attachments: [{ kind: 'image', mimeType: 'image/png', data: png, name: 'subject.png' }] });
+      await waitFor(() => asked.length === 1);
+      if (late) {
+        await finished;
+        expect(asked).toHaveLength(1);
+        release.resolve();
+      } else {
+        expect((await client.call('threads.get', { threadId })).status).toBe('running');
+        await finished;
+      }
+      expect(await refined).toMatchObject({ titleSource: 'agent', titleState: { needsRefinement: false } });
+      expect(asked).toHaveLength(2);
+      expect(asked[0]).toEqual({ initial: true, answer: '', images: 1 });
+      expect(asked[1]?.answer).toContain('fix this');
+      expect(asked[1]?.initial).toBe(false);
+      // Recovery and later turns cannot trigger another refinement.
+      harness.core.threads.titles.recover();
+      const second = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'something else' });
+      await second;
+      expect(asked).toHaveLength(2);
+    } finally {
+      release.resolve();
+      restore();
+    }
+  });
+
+  test('the first title waits for the agent to start answering, so its call does not slow that start', async () => {
+    const answering = Promise.withResolvers<void>();
+    let asked = 0;
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      // An agent still starting: this turn holds only a message with an error, as a refused try writes.
+      startTurn: (ctx) => {
+        const refusal = ctx.emit.startMessage('assistant');
+        ctx.emit.part(refusal, 0, { type: 'error', message: 'at capacity' });
+        const started = answering.promise.then(() => echoDriver.startTurn(ctx));
+        return { done: started.then((handle) => handle.done), stop: () => void started.then((handle) => handle.stop()) };
+      },
+      title: async (ctx) => {
+        asked += 1;
+        return echoTitle(ctx.prompt);
+      },
+    });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      await client.call('threads.subscribe', { threadId });
+      const retitled = client.next('thread.updated', thread => thread.id === threadId && thread.titleSource === 'agent', EVENT_TIMEOUT_MS);
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'a clear request [sleep:300]' });
+      await new Promise<void>((resolve) => setTimeout(resolve, 150));
+      expect(asked).toBe(0);
+      answering.resolve();
+      // Named while the answer is still being written.
+      expect((await retitled).status).toBe('running');
+      expect(asked).toBe(1);
+      await finished;
+    } finally {
+      answering.resolve();
+      restore();
+    }
+  });
+
+  test('a regeneration asked while the first title waits for the agent replaces that first title', async () => {
+    const answering = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const written = Promise.withResolvers<void>();
+    const initial: boolean[] = [];
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      startTurn: (ctx) => {
+        const started = answering.promise.then(() => echoDriver.startTurn(ctx));
+        return { done: started.then((handle) => handle.done), stop: () => void started.then((handle) => handle.stop()) };
+      },
+      title: async (ctx) => {
+        initial.push(ctx.initial === true);
+        if (ctx.initial === true) return 'Automatic title';
+        asked.resolve();
+        await written.promise;
+        return 'Asked title';
+      },
+    });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'a clear request' });
+      const regenerated = client.call('threads.retitle', { threadId });
+      await asked.promise;
+      // The agent answers while the asked title is still being written.
+      answering.resolve();
+      await finished;
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      written.resolve();
+      expect((await regenerated).title).toBe('Asked title');
+      expect(initial).toEqual([false]);
+    } finally {
+      answering.resolve();
+      written.resolve();
+      restore();
+    }
+  });
+
+  test('a first turn that ends before writing anything is still named', async () => {
+    const restore = setDriver('echo', {
+      ...echoDriver,
+      startTurn: (ctx) => ({ done: Promise.resolve({ status: 'error', sessionId: ctx.sessionId, usage: null, error: 'the agent did not start' }), stop: () => undefined }),
+    });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      const retitled = client.next('thread.updated', thread => thread.id === threadId && thread.titleSource === 'agent', EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'a clear request' });
+      expect((await retitled).title).toBe('Echo: a clear request');
+    } finally { restore(); }
+  });
+
+  test('a transient initial failure retries twice while the main turn keeps running', async () => {
+    let calls = 0;
+    const restore = setDriver('echo', { ...echoDriver, title: async () => {
+      calls += 1;
+      if (calls < 3) throw new Error('temporary title outage');
+      return '{"title":"Recovered title","needsRefinement":false}';
+    } });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      const retitled = client.next('thread.updated', thread => thread.id === threadId && thread.title === 'Recovered title', EVENT_TIMEOUT_MS);
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'a clear request [sleep:200]' });
+      expect((await retitled).status).toBe('running');
+      expect(calls).toBe(3);
+      await finished;
+      expect(calls).toBe(3);
+    } finally { restore(); }
+  });
+
+  test('automatic naming retries an incomplete fence and saves the title inside the completed JSON block', async () => {
+    let calls = 0;
+    const restore = setDriver('echo', { ...echoDriver, title: async () => {
+      calls += 1;
+      if (calls === 1) return '```json\n{"title":"Scheduler fix"}';
+      return '```json\n{"title":"Scheduler fix","needsRefinement":false}\n```\nThis title describes the task.';
+    } });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client, 'Fix the scheduler');
+      const updates: string[] = [];
+      client.on('thread.updated', thread => { if (thread.id === threadId) updates.push(thread.title); });
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'Fix the scheduler' });
+      await finished;
+      await waitFor(() => harness.core.threads.require(threadId).titleSource === 'agent');
+      expect(await client.call('threads.get', { threadId })).toMatchObject({ title: 'Scheduler fix', titleState: { needsRefinement: false } });
+      expect(calls).toBe(2);
+      expect(updates).not.toContain('json');
+    } finally { restore(); }
+  });
+
+  test('a same-text manual rename supersedes an initial title still in flight', async () => {
+    const release = Promise.withResolvers<void>();
+    let called = false;
+    const restore = setDriver('echo', { ...echoDriver, title: async () => {
+      called = true;
+      await release.promise;
+      return '{"title":"Generated replacement","needsRefinement":true}';
+    } });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client, 'fix this');
+      const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+      await client.call('turns.start', { threadId, prompt: 'fix this' });
+      await waitFor(() => called);
+      await client.call('threads.update', { threadId, title: 'fix this' });
+      release.resolve();
+      await finished;
+      expect(await client.call('threads.get', { threadId })).toMatchObject({ title: 'fix this', titleSource: 'user', titleState: { needsRefinement: false } });
+    } finally { release.resolve(); restore(); }
+  });
+
+  test('a failed refinement keeps the earlier generated title and logs the exhausted retries', async () => {
+    let calls = 0;
+    const logs: string[] = [];
+    const restore = setDriver('echo', { ...echoDriver, title: async ctx => {
+      calls += 1;
+      if (ctx.initial) return '{"title":"Useful early title","needsRefinement":true}';
+      throw new Error('refinement outage');
+    } });
+    try {
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      client.on('core.log', log => logs.push(log.message));
+      await client.call('turns.start', { threadId, prompt: 'fix this' });
+      await waitFor(() => logs.some(log => log.includes('refinement outage')));
+      expect(calls).toBe(4);
+      expect(await client.call('threads.get', { threadId })).toMatchObject({ title: 'Useful early title', titleSource: 'agent' });
+    } finally { restore(); }
+  });
+
+  test('a persisted refinement decision is recovered by a new core', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, EVENT_TIMEOUT_MS);
+    await client.call('turns.start', { threadId, prompt: 'resolve a vague subject' });
+    await finished;
+    const thread = harness.core.threads.require(threadId);
+    harness.core.journal.putThread({ ...thread, title: 'Pending refinement', titleState: { version: 7, needsRefinement: true } });
+    const recoveredDir = join(harness.dataDir, 'recovered');
+    mkdirSync(recoveredDir);
+    harness.core.journal.db.exec(`VACUUM INTO '${join(recoveredDir, 'journal.db').replaceAll("'", "''")}'`);
+    const asked: boolean[] = [];
+    const restore = setDriver('echo', { ...echoDriver, title: async ctx => {
+      asked.push(ctx.initial === true);
+      return '{"title":"Recovered subject","needsRefinement":false}';
+    } });
+    const recovered = new Core({ dataDir: recoveredDir, token: harness.token });
+    try {
+      await waitFor(() => recovered.journal.getThread(threadId)?.title === 'Recovered subject');
+      expect(asked).toEqual([false]);
+      expect(recovered.journal.getThread(threadId)?.titleState).toEqual({ version: 8, needsRefinement: false });
+    } finally { await recovered.close(); restore(); }
   });
 
   test('a rename typed while the title is being written is the one that stays', async () => {
@@ -121,31 +422,32 @@ describe('thread titles', () => {
   test('a thread with no prompt is refused, and a title from the prompt is the fallback', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client, 'untouched');
-    await expect(client.call('threads.retitle', { threadId })).rejects.toThrow(
+    expect(await thrown(client.call('threads.retitle', { threadId }))).toThrow(
       'this thread has no prompt to write a title from',
     );
 
     // A prompt of directives alone leaves the echo agent nothing to say: the
     // core cuts the prompt itself, and says so in `titleSource`.
+    // A manual name suppresses automatic naming, so this isolates regeneration.
+    await client.call('threads.update', { threadId, title: 'renamed' });
     await client.call('threads.subscribe', { threadId });
     const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, EVENT_TIMEOUT_MS);
     await client.call('turns.start', { threadId, prompt: '[tool]' });
     expect((await finished).status).toBe('done');
-    await client.call('threads.update', { threadId, title: 'renamed' });
     const back = await client.call('threads.retitle', { threadId });
     expect(back).toMatchObject({ title: '[tool]', titleSource: 'prompt' });
   });
 
   test('a title model names a provider that writes titles, or none', async () => {
     const client = await harness.connect();
-    await expect(client.call('settings.set', { titleModel: { providerId: 'nobody', model: 'x' } })).rejects.toThrow(
+    expect(await thrown(client.call('settings.set', { titleModel: { providerId: 'nobody', model: 'x' } }))).toThrow(
       'not a loaded provider that writes titles',
     );
     // OpenCode speaks ACP, whose driver writes no title.
-    await expect(client.call('settings.set', { titleModel: { providerId: 'opencode', model: 'x' } })).rejects.toThrow(
+    expect(await thrown(client.call('settings.set', { titleModel: { providerId: 'opencode', model: 'x' } }))).toThrow(
       'not a loaded provider that writes titles',
     );
-    await expect(client.call('settings.set', { titleModel: { providerId: 'echo', model: ' ' } })).rejects.toThrow(
+    expect(await thrown(client.call('settings.set', { titleModel: { providerId: 'echo', model: ' ' } }))).toThrow(
       'titleModel must be null',
     );
     const set = await client.call('settings.set', { titleModel: { providerId: ' echo ', model: ' echo-small ' } });

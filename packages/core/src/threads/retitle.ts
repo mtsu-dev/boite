@@ -1,147 +1,241 @@
-import { defaultTitleModel } from '@boite/contracts';
-import type { Account, Message, ProviderDescriptor, ProviderId, ThreadId, ThreadSummary, TurnId } from '@boite/contracts';
+import { titleWriter } from './title-writer.ts';
+import type { ImageAttachment, Message, MessageId, MessagePart, RpcEvents, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
+import { setTimeout as pause } from 'node:timers/promises';
 import type { Core } from '../core.ts';
-import { getDriver, probedModelsOf, writesTitles } from '../drivers/index.ts';
+import { getDriver } from '../drivers/index.ts';
+import { piCatalogOf } from './selection.ts';
 import { messageOf, refused } from '../errors.ts';
+import { requireAgent } from './agentless.ts';
 import type { ThreadStore } from '../threads.ts';
-import { cleanAgentTitle, textOf, titleFromPrompt } from '../titles.ts';
+import { cleanAgentBranch, parseAgentTitle, textOf, titleFromPrompt } from '../titles.ts';
 import { saveThread, withLoad } from './records.ts';
 
-/** Who writes a title: a provider, the account it runs under, and the model. */
-interface TitleWriter {
-  provider: ProviderDescriptor;
-  account: Account;
-  model: string | null;
+/** What only the turn's agent writes: its text, its reasoning, its tool calls. */
+function isAgentWriting(part: MessagePart): boolean {
+  return part.type === 'text' || part.type === 'thinking' || part.type === 'tool';
 }
 
-/**
- * A thread's title written from its first prompt and answer, on request or
- * after its first finished turn.
- */
+/** Retry transient title failures twice, with the same backoff as T3 Code. Mutable for offline tests. */
+export const TITLE_RETRY = { delayMs: 2_000 };
+
+/** Initial naming, conditional refinement and explicit regeneration share one writer. */
 export class ThreadTitles {
-  /** The threads a title is being written for right now: a second ask is refused, not doubled. */
-  private readonly retitling = new Set<ThreadId>();
+  readonly #retitling = new Map<ThreadId, Promise<ThreadSummary>>();
+  /** First titles waiting for their turn's agent to answer, by the listener that waits. */
+  readonly #waiting = new Map<ThreadId, () => void>();
+  readonly #abort = new AbortController();
 
-  constructor(private readonly core: Core, private readonly threads: ThreadStore) {}
+  readonly #core: Core;
+  readonly #threads: ThreadStore;
 
-  /**
-   * A title from the thread's first prompt and first answer: the driver's own
-   * words when it has some (`titleSource: agent`), the first line of the
-   * prompt otherwise (`prompt`). A driver that throws is one warning on the
-   * log and the same fallback, never a failed call. Refused by name on a
-   * thread with no prompt yet, or while an earlier ask is still running.
-   */
-  async retitle(threadId: ThreadId): Promise<ThreadSummary> {
-    const thread = this.threads.require(threadId);
-    if (this.retitling.has(threadId)) {
+  constructor(core: Core, threads: ThreadStore) {
+    this.#core = core;
+    this.#threads = threads;
+  }
+
+  /** Explicit regeneration may replace an earlier manual name, but never a newer rename. */
+  retitle(threadId: ThreadId): Promise<ThreadSummary> {
+    const thread = requireAgent(this.#threads, threadId);
+    if (this.#retitling.has(threadId)) {
       throw refused('a title is already being written for this thread', { threadId });
     }
-    let first: Message | undefined;
-    let answer: Message | undefined;
-    for (const message of this.core.journal.walkMessages(threadId)) {
-      if (first === undefined && message.role === 'user') first = message;
-      if (answer === undefined && message.role === 'assistant' && textOf(message).length > 0) answer = message;
-      if (first !== undefined && answer !== undefined) break;
-    }
-    if (first === undefined) throw refused('this thread has no prompt to write a title from', { threadId });
-    const prompt = textOf(first);
-    const writer = this.writer(thread);
-
-    this.retitling.add(threadId);
-    let agentTitle: string | null = null;
-    try {
-      const driver = writer === null ? null : getDriver(writer.provider.protocol);
-      if (writer !== null && driver?.title !== undefined) {
-        const raw = await driver.title({
-          thread,
-          provider: writer.provider,
-          account: writer.account,
-          accountEnv: this.core.accounts.accountEnv(writer.account, writer.provider),
-          prompt,
-          answer: answer === undefined ? '' : textOf(answer),
-          model: writer.model,
-          spawnChild: this.threads.contexts.leasedSpawnChild(threadId, writer.provider),
-          log: (level, message) => {
-            this.core.log(level, message);
-          },
-        });
-        agentTitle = raw === null ? null : cleanAgentTitle(raw);
-      }
-    } catch (error) {
-      this.core.log('warn', `no title from ${writer?.provider.name ?? thread.providerId} for thread ${threadId}: ${messageOf(error)}`);
-    } finally {
-      this.retitling.delete(threadId);
-    }
-    if (this.core.journal.isClosed()) return thread;
-
-    // The thread as it stands now: a rename that landed during the ask is the
-    // user's, and the agent's words do not go over it. Asking again on a name
-    // the user typed earlier is still allowed, since that ask is his own.
-    const current = this.threads.require(threadId);
-    if (current.titleSource === 'user' && current.title !== thread.title) return withLoad(this.core, current);
-    if (agentTitle !== null) return saveThread(this.core, { ...current, title: agentTitle, titleSource: 'agent' }, 'thread.updated');
-    const fromPrompt = titleFromPrompt(prompt);
-    if (fromPrompt.length === 0 || (fromPrompt === current.title && current.titleSource === 'prompt')) {
-      return withLoad(this.core, current);
-    }
-    return saveThread(this.core, { ...current, title: fromPrompt, titleSource: 'prompt' }, 'thread.updated');
+    // The user's regeneration replaces a first title still waiting for its turn.
+    this.#waiting.get(threadId)?.();
+    this.#waiting.delete(threadId);
+    return this.#start(thread, false, false);
   }
 
   /**
-   * The first finished turn of a thread still called by its prompt gets an
-   * agent's title, when one can write it. Not awaited by the turn: the title
-   * lands as its own `thread.updated`, seconds later on a real agent.
+   * Name the first user turn from its prompt, once its agent has started
+   * answering. A title call is an agent process of its own: started with the
+   * turn, it competes with the agent's startup on the same machine, and for
+   * Codex on the same home, and the first word comes seconds later. It waits
+   * for the turn's agent to write (text, reasoning or a tool call), or for the
+   * turn's end when it writes nothing, and still runs while most turns are
+   * being written.
    */
   autoTitle(threadId: ThreadId, turnId: TurnId): void {
-    const thread = this.core.journal.getThread(threadId);
-    if (thread === null || thread.archived || thread.titleSource !== 'prompt') return;
-    if (this.writer(thread) === null) return;
-    const done = this.core.journal.listTurns(threadId).filter((turn) => turn.status === 'done');
-    if (done.length !== 1 || done[0]?.id !== turnId) return;
-    void this.retitle(threadId).catch((error: unknown) => {
-      this.core.log('warn', `no title for thread ${threadId}: ${messageOf(error)}`);
+    const thread = this.#core.journal.getThread(threadId);
+    if (thread === null || thread.archived || thread.titleSource !== 'prompt' || thread.titleState !== undefined) return;
+    const first = this.#core.journal.listTurns(threadId).find((turn) => !turn.execution?.operation);
+    if (first?.id !== turnId || titleWriter(this.#core, thread) === null || this.#retitling.has(threadId) || this.#waiting.has(threadId)) return;
+    // The pending decision survives a restart or a title call that finishes after the user turn.
+    const pending = saveThread(this.#core, { ...thread, titleState: { version: 1, needsRefinement: true } }, 'thread.updated');
+    // The turn's assistant messages, and whether the agent wrote in one: a
+    // notice, an error or a card the core or the CLI adds is not the agent answering.
+    const messages = new Set<MessageId>();
+    const off = this.#core.bus.onAny((name, payload) => {
+      let go = name === 'turn.finished' && (payload as Turn).id === turnId;
+      if (name === 'message.started') {
+        const message = payload as Message;
+        if (message.threadId !== threadId || message.turnId !== turnId || message.role !== 'assistant') return;
+        messages.add(message.id);
+        go = message.parts.some(isAgentWriting);
+      } else if (name === 'message.part') {
+        const event = payload as RpcEvents['message.part'];
+        go = messages.has(event.messageId) && isAgentWriting(event.part);
+      } else if (name === 'message.delta') {
+        go = messages.has((payload as RpcEvents['message.delta']).messageId);
+      }
+      if (!go) return;
+      off();
+      // Out of the emit: the listener may run inside the journal write that announced it.
+      queueMicrotask(() => {
+        if (this.#waiting.get(threadId) !== off) return;
+        this.#waiting.delete(threadId);
+        if (!this.#abort.signal.aborted && !this.#core.journal.isClosed()) this.#background(pending, true);
+      });
+    });
+    this.#waiting.set(threadId, off);
+  }
+
+  /** Only a vague first subject needs another call once that first turn completed. */
+  autoRefine(threadId: ThreadId): void {
+    // A first title still waiting for its turn refines once it lands, as one that is running does.
+    if (this.#abort.signal.aborted || this.#core.journal.isClosed() || this.#retitling.has(threadId) || this.#waiting.has(threadId)) return;
+    if (this.#threads.machineMoves.blocked(threadId)) return;
+    const thread = this.#core.journal.getThread(threadId);
+    if (thread === null || thread.archived || thread.titleSource === 'user' || !thread.titleState?.needsRefinement || thread.status !== 'idle') return;
+    const turns = this.#core.journal.listTurns(threadId).filter((turn) => !turn.execution?.operation);
+    if (turns.length !== 1 || turns[0]?.status !== 'done' || titleWriter(this.#core, thread) === null) return;
+    this.#background(thread, false);
+  }
+
+  /** Recover persisted refinement decisions after the core has restored its accounts and turns. */
+  recover(): void {
+    if (this.#abort.signal.aborted || this.#core.journal.isClosed()) return;
+    for (const thread of this.#core.journal.listThreadsWithTitleState()) {
+      if (thread.titleState?.needsRefinement) this.autoRefine(thread.id);
+    }
+  }
+
+  close(): void {
+    this.#abort.abort();
+    for (const off of this.#waiting.values()) off();
+    this.#waiting.clear();
+  }
+
+  #background(thread: ThreadSummary, initial: boolean): void {
+    void this.#start(thread, initial, true).catch((error: unknown) => {
+      if (!this.#abort.signal.aborted) this.#core.log('warn', `no title for thread ${thread.id}: ${messageOf(error)}`);
     });
   }
 
-  /**
-   * The model Settings names, on its provider, under the thread's account when
-   * the provider is the thread's and that provider's first signed-in account
-   * otherwise. Without a choice, or while the chosen provider cannot run or
-   * write titles, the thread's own provider writes it on its small default.
-   * Null when that one cannot either: no title hook, not installed, or the
-   * thread's account signed out.
-   */
-  private writer(thread: ThreadSummary): TitleWriter | null {
-    const chosen = this.core.settings.get().titleModel ?? null;
-    if (chosen !== null) {
-      const provider = this.core.providers.get(chosen.providerId);
-      const account = provider === undefined ? undefined : this.accountOf(thread, provider.id);
-      if (provider !== undefined && account !== undefined && this.canWrite(provider)) {
-        return { provider, account, model: chosen.model };
+  #start(thread: ThreadSummary, initial: boolean, automatic: boolean): Promise<ThreadSummary> {
+    const pending = this.#generate(thread, initial, automatic);
+    this.#retitling.set(thread.id, pending);
+    const settled = () => {
+      if (this.#retitling.get(thread.id) !== pending) return;
+      this.#retitling.delete(thread.id);
+      // Completion can beat the initial title. Refine here too, after that decision lands.
+      if (initial) this.autoRefine(thread.id);
+    };
+    void pending.then(settled, settled);
+    return pending;
+  }
+
+  async #generate(thread: ThreadSummary, initial: boolean, automatic: boolean): Promise<ThreadSummary> {
+    let first: Message | undefined;
+    const answers: string[] = [];
+    for (const message of this.#core.journal.walkMessages(thread.id)) {
+      if (message.role === 'user') {
+        if (first !== undefined) break;
+        first = message;
+      }
+      if (!initial && first !== undefined && message.turnId === first.turnId && message.role === 'assistant') {
+        const text = textOf(message);
+        if (text.length > 0) answers.push(text);
+      }
+      // The initial call needs only the user request, not an unfinished assistant message.
+      if (initial && first !== undefined) break;
+    }
+    if (first === undefined) throw refused('this thread has no prompt to write a title from', { threadId: thread.id });
+    const prompt = textOf(first);
+    const writer = titleWriter(this.#core, thread);
+    const attachments: ImageAttachment[] = first.parts.flatMap((part) => part.type === 'image'
+      ? [{ kind: 'image' as const, mimeType: part.mimeType, data: part.data, name: part.alt }]
+      : []);
+    let generated: ReturnType<typeof parseAgentTitle> = null;
+    let branchSlug: string | null = null;
+    if (writer !== null) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (!this.#current(thread, automatic)) return this.#latest(thread);
+        try {
+          const raw = await getDriver(writer.provider.protocol).title!({
+            thread, provider: writer.provider, account: writer.account,
+            accountEnv: this.#core.accounts.accountEnv(writer.account, writer.provider, thread),
+            catalog: piCatalogOf(this.#core, writer.provider, writer.account.id),
+            nameBranch: thread.branchNamingPending === true,
+            prompt, answer: answers.join('\n\n'), initial,
+            attachments: writer.provider.capabilities.images ? attachments : [],
+            model: writer.model,
+            spawnChild: this.#threads.contexts.leasedSpawnChild(thread.id, writer.provider),
+            log: (level, message, context) => this.#core.log(level, message, { ...context, source: writer.provider.id, event: 'provider.title', threadId: thread.id }),
+          });
+          generated = raw === null ? null : parseAgentTitle(raw);
+          branchSlug = raw === null ? null : cleanAgentBranch(raw);
+          if (generated === null) throw new Error('the agent wrote no usable title');
+          break;
+        } catch (error) {
+          if (this.#abort.signal.aborted) return thread;
+          if (attempt === 2) {
+            this.#core.log('warn', `no title from ${writer.provider.name} for thread ${thread.id}: ${messageOf(error)}`);
+          } else {
+            await pause(TITLE_RETRY.delayMs * 2 ** attempt, undefined, { signal: this.#abort.signal });
+          }
+        }
       }
     }
-    const provider = this.core.providers.get(thread.providerId);
-    const account = provider === undefined ? undefined : this.accountOf(thread, provider.id);
-    if (provider === undefined || account === undefined || !this.canWrite(provider)) return null;
-    const models = probedModelsOf(provider.protocol, provider.id, account.id) ?? provider.models;
-    return { provider, account, model: defaultTitleModel(provider, models) };
-  }
-
-  /** A provider with a title hook that is installed here, the check a turn passes too. */
-  private canWrite(provider: ProviderDescriptor): boolean {
-    return writesTitles(provider.protocol) && this.core.providers.summary(provider.id)?.available === true;
-  }
-
-  /**
-   * The account a provider writes a title under: the thread's own when it is
-   * that provider's and not signed out, like `assertDriverRunnable` asks of a
-   * turn, else that provider's first account signed in.
-   */
-  private accountOf(thread: ThreadSummary, providerId: ProviderId): Account | undefined {
-    if (thread.providerId === providerId) {
-      const own = this.core.journal.getAccount(thread.accountId);
-      return own === null || own.status === 'unauthenticated' ? undefined : own;
+    if (generated !== null && branchSlug !== null && this.#current(thread, automatic) !== null && thread.branchNamingPending) {
+      await this.#nameWorktree(thread, branchSlug);
     }
-    return this.core.accounts.list().find((account) => account.providerId === providerId && account.status === 'ok');
+    const current = this.#current(thread, automatic);
+    if (current === null) return this.#latest(thread);
+    if (generated !== null) {
+      return saveThread(this.#core, {
+        ...current, title: generated.title === 'New thread' ? current.title : generated.title, titleSource: 'agent',
+        titleState: { version: (current.titleState?.version ?? 0) + 1, needsRefinement: initial && (generated.needsRefinement || generated.title === 'New thread') },
+      }, 'thread.updated');
+    }
+    // Failed automatic calls retain the current title and pending refinement decision.
+    if (automatic) return withLoad(this.#core, current);
+    const fallback = titleFromPrompt(prompt);
+    return saveThread(this.#core, {
+      ...current, title: fallback || current.title, titleSource: fallback ? 'prompt' : current.titleSource,
+      titleState: { version: (current.titleState?.version ?? 0) + 1, needsRefinement: false },
+    }, 'thread.updated');
+  }
+
+  async #nameWorktree(thread: ThreadSummary, slug: string): Promise<void> {
+    const current = this.#threads.require(thread.id);
+    if (!current.branchNamingPending || current.branch === null || current.cwd !== thread.cwd || current.branch !== thread.branch) return;
+    try {
+      const branch = await this.#core.worktrees.nameBranch(thread.id, thread.cwd, current.branch, slug);
+      if (branch === null || this.#core.journal.isClosed()) return;
+      // Delegated threads and forks can stand in the same checkout. Their
+      // branch badges must follow Git too, without changing a provider session.
+      for (const holder of this.#core.journal.listThreadsOnBranch(thread.cwd, current.branch)) {
+        saveThread(this.#core, { ...holder, branch, branchNamingPending: false }, 'thread.updated');
+      }
+    } catch (error) {
+      this.#core.log('warn', `no branch name for thread ${thread.id}: ${messageOf(error)}`);
+    }
+  }
+
+  /** A title revision also protects renaming to the same text or away and back while a call runs. */
+  #current(expected: ThreadSummary, automatic: boolean): ThreadSummary | null {
+    if (this.#abort.signal.aborted || this.#core.journal.isClosed()) return null;
+    if (this.#threads.machineMoves.blocked(expected.id)) return null;
+    const current = this.#core.journal.getThread(expected.id);
+    if (current === null || (automatic && current.archived)) return null;
+    if (current.title !== expected.title || current.titleSource !== expected.titleSource ||
+      (current.titleState?.version ?? 0) !== (expected.titleState?.version ?? 0) ||
+      (current.sessionGeneration ?? 0) !== (expected.sessionGeneration ?? 0)) return null;
+    return current;
+  }
+
+  #latest(fallback: ThreadSummary): ThreadSummary {
+    if (this.#core.journal.isClosed()) return fallback;
+    return withLoad(this.#core, this.#core.journal.getThread(fallback.id) ?? fallback);
   }
 }

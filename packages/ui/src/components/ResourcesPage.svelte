@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SyncMark from './SyncMark.svelte';
   import InfoTip from './InfoTip.svelte';
   import { untrack } from 'svelte';
   import type { ThreadId } from '@boite/contracts';
@@ -6,6 +7,9 @@
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import StatusMark from './StatusMark.svelte';
+  import SaveStatus from './SaveStatus.svelte';
+  import { Autosave, toggled, typed, whole } from '../lib/autosave.svelte';
+  import { threadTone } from '../lib/status-tone';
 
   let { store }: { store: Store } = $props();
   const uid = $props.id();
@@ -15,7 +19,14 @@
   let memoryBudget = $state(untrack(() => store.settings?.agentMemoryBudgetPercent ?? 60));
   let memoryReserve = $state(untrack(() => store.settings?.memoryReserveMb ?? 0));
   const resources = $derived([...store.resources].sort((a, b) => b.load.memoryBytes - a.load.memoryBytes));
+  const memoryEnabled = $derived(store.settings?.memoryProtection !== false);
+  /** Only Windows caps the agents' CPU (a Job Object): elsewhere the field says so and stays put. */
+  const offWindows = $derived(!!store.core && store.core.os !== 'windows');
   let confirming = $state<ThreadId | null>(null);
+  const limitsSave = new Autosave(async () => {
+    if (!await store.saveSettings({ agentCpuCapPercent: cpuCap, ...(memoryEnabled ? { agentMemoryBudgetPercent: memoryBudget, threadMemoryCapMb: memoryCap, memoryReserveMb: memoryReserve } : {}) })) throw new Error('');
+  }, () => whole(cpuCap, 0, 100) && (!memoryEnabled || whole(memoryBudget, 10, 90) && whole(memoryCap, 0) && whole(memoryReserve, 0)) ? null : strings.settings.autosave.invalid);
+  $effect(() => () => void limitsSave.flush());
 
   async function kill(threadId: ThreadId) {
     confirming = null;
@@ -40,57 +51,56 @@
   const cpu = (percent: number) => `${Math.round(percent)} %`;
 </script>
 
+<!-- Settings' header names the page, on a desktop and a phone alike. -->
 <div class="page" data-testid="resources-page">
-  <header>
-    <div>
-      <h1>{strings.settings.tabs.resources}<InfoTip topic={strings.settings.tabs.resources} text={strings.protection.intro} /></h1>
-    </div>
-  </header>
 
-  <section class="card" id="settings-quiet">
-    <h2>{strings.protection.quiet}<InfoTip topic={strings.protection.quiet} text={strings.protection.windows} /></h2>
-    <label for="{uid}-focus-guard" class="switch-row">
-      <span class="text"><span id="{uid}-focus-guard-name">{strings.settings.focusGuard}</span><InfoTip topic={strings.settings.focusGuard} text={strings.settings.focusGuardHint} /></span>
-      <input id="{uid}-focus-guard" aria-labelledby="{uid}-focus-guard-name" type="checkbox" role="switch" data-testid="setting-focus-guard" checked={store.settings?.focusGuard ?? true} onchange={(event) => void store.saveSettings({focusGuard: event.currentTarget.checked})} />
-    </label>
-    <label for="{uid}-mute-agents" class="switch-row">
-      <span class="text"><span id="{uid}-mute-agents-name">{strings.settings.muteAgents}</span><InfoTip topic={strings.settings.muteAgents} text={strings.settings.muteAgentsHint} /></span>
-      <input id="{uid}-mute-agents" aria-labelledby="{uid}-mute-agents-name" type="checkbox" role="switch" data-testid="setting-mute-agents" checked={store.settings?.muteAgents ?? true} onchange={(event) => void store.saveSettings({muteAgents: event.currentTarget.checked})} />
-    </label>
-    <label for="{uid}-reap-orphans" class="switch-row">
-      <span class="text"><span id="{uid}-reap-orphans-name">{strings.settings.reapOrphans}</span><InfoTip topic={strings.settings.reapOrphans} text={strings.settings.reapOrphansHint} /></span>
-      <input id="{uid}-reap-orphans" aria-labelledby="{uid}-reap-orphans-name" type="checkbox" role="switch" data-testid="setting-reap-orphans" checked={store.settings?.reapOrphans ?? true} onchange={(event) => void store.saveSettings({reapOrphans: event.currentTarget.checked})} />
-    </label>
-  </section>
   <section class="card" id="settings-limits">
-    <h2>{strings.protection.limits}</h2>
-    <form onsubmit={(event) => { event.preventDefault(); void store.saveSettings({agentCpuCapPercent: cpuCap, agentMemoryBudgetPercent: memoryBudget, threadMemoryCapMb: memoryCap, memoryReserveMb: memoryReserve}); }}>
-      <label><span class="name">{strings.settings.agentCpuCapPercent}<InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input type="number" min="0" max="100" required bind:value={cpuCap} /></label>
-      <label><span class="name">{strings.settings.agentMemoryBudgetPercent}<InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
-        {#if store.memory}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(store.memory.limits.budgetMb)}</span>{/if}
+    <h2 class="ui-label-box"><span class="ui-label">{strings.protection.limits}</span><InfoTip gather topic={strings.protection.limits} text="" testid="section-info" /><SaveStatus save={limitsSave} /></h2>
+    <label for="{uid}-memory-protection" class="switch-row">
+      <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-memory-protection-name">{strings.settings.memoryProtection}</span><InfoTip topic={strings.settings.memoryProtection} text={strings.settings.memoryProtectionHint} /></span><span class="hint" id="{uid}-memory-protection-effect">{strings.settings.effects.memoryProtection}</span></span>
+      <input id="{uid}-memory-protection" aria-labelledby="{uid}-memory-protection-name" aria-describedby="{uid}-memory-protection-effect" type="checkbox" role="switch" data-testid="setting-memory-protection" checked={memoryEnabled} onchange={async (event) => {
+        const input = event.currentTarget;
+        if (!await store.saveSettings({ memoryProtection: input.checked })) input.checked = memoryEnabled;
+      }} />
+    </label>
+    <form onsubmit={(event) => { event.preventDefault(); void limitsSave.flush(); }} {...typed(limitsSave)}>
+      <label><span class="name"><span class="ui-label">{strings.settings.agentCpuCapPercent}</span><InfoTip topic={strings.settings.agentCpuCapPercent} text={strings.settings.agentCpuCapHint} /></span><input disabled={offWindows} aria-label={strings.settings.agentCpuCapPercent} data-testid="cpu-cap" type="number" min="0" max="100" required bind:value={cpuCap} />
+        {#if offWindows}<span class="hint" data-testid="cpu-cap-windows-only">{strings.protection.windowsOnly}</span>{/if}
       </label>
-      <label><span class="name">{strings.settings.threadMemoryCapMb}<InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" required bind:value={memoryCap} />
-        {#if memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>{/if}
+      <label><span class="name"><span class="ui-label">{strings.settings.agentMemoryBudgetPercent}</span><InfoTip topic={strings.settings.agentMemoryBudgetPercent} text={strings.settings.agentMemoryBudgetHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.agentMemoryBudgetPercent} data-testid="memory-budget" type="number" min="10" max="90" step="1" required bind:value={memoryBudget} />
+        {#if memoryEnabled && store.memory}<span class="hint" data-testid="memory-budget-resolved">{strings.resources.resolved(store.memory.limits.budgetMb)}</span>{/if}
       </label>
-      <label><span class="name">{strings.settings.memoryReserveMb}<InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />
-        {#if memoryReserve === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(store.memory.limits.memoryReserveMb)}</span>{/if}
+      <label><span class="name"><span class="ui-label">{strings.settings.threadMemoryCapMb}</span><InfoTip topic={strings.settings.threadMemoryCapMb} text={strings.settings.threadMemoryCapHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.threadMemoryCapMb} data-testid="memory-cap" type="number" min="0" required bind:value={memoryCap} />
+        {#if memoryEnabled && memoryCap === 0 && store.memory}<span class="hint" data-testid="memory-cap-auto">{strings.resources.auto(store.memory.limits.threadMemoryCapMb)}</span>{/if}
       </label>
-      <button type="submit" class="primary">{strings.settings.save}</button>
+      <label><span class="name"><span class="ui-label">{strings.settings.memoryReserveMb}</span><InfoTip topic={strings.settings.memoryReserveMb} text={strings.settings.memoryReserveHint} /></span><input disabled={!memoryEnabled} aria-label={strings.settings.memoryReserveMb} data-testid="memory-reserve" type="number" min="0" required bind:value={memoryReserve} />
+        {#if memoryEnabled && memoryReserve === 0 && store.memory}<span class="hint" data-testid="memory-reserve-auto">{strings.resources.auto(store.memory.limits.memoryReserveMb)}</span>{/if}
+      </label>
     </form>
   </section>
   <section class="card" data-testid="memory-status">
-    <h2>{strings.resources.memory}<InfoTip topic={strings.resources.memory} text={strings.resources.memoryHint} /></h2>
+    <h2>{strings.resources.memory}</h2>
     {#if store.memory}
       <dl class="memory-reading">
-        <div><dt>{strings.resources.agents}</dt><dd>{bytes(store.memory.agentBytes)} / {bytes(store.memory.limits.budgetMb * 1048576)}</dd></div>
-        <div><dt>{strings.resources.available}</dt><dd>{store.memory.availableBytes === null ? strings.resources.unknown : bytes(store.memory.availableBytes)} / {bytes(store.memory.limits.memoryReserveMb * 1048576)}</dd></div>
-        <div><dt>{strings.resources.state}</dt><dd data-state={store.memoryState}>{strings.resources.states[store.memoryState ?? store.memory.state]}</dd></div>
+        <div><dt>{strings.resources.agents}</dt><dd>{bytes(store.memory.agentBytes)}{#if memoryEnabled}{' / '}{bytes(store.memory.limits.budgetMb * 1048576)}{/if}</dd></div>
+        <div><dt>{strings.resources.available}</dt><dd>{store.memory.availableBytes === null ? strings.resources.unknown : bytes(store.memory.availableBytes)}{#if memoryEnabled}{' / '}{bytes(store.memory.limits.memoryReserveMb * 1048576)}{/if}</dd></div>
+        <div><dt>{strings.resources.state}</dt><dd data-state={memoryEnabled ? store.memoryState : 'ok'}>{memoryEnabled ? strings.resources.states[store.memoryState ?? store.memory.state] : strings.resources.protectionOff}</dd></div>
       </dl>
     {:else}<p class="hint">{strings.resources.unknown}</p>{/if}
   </section>
-  <div class="group-heading" id="settings-tasks">
-    <h2 class="tasks-heading">{strings.protection.tasks}<span class="live-dot" aria-hidden="true"></span></h2>
-  </div>
+  <!-- The live list, led by the switch that closes what a closed thread left running. -->
+  <section class="card" id="settings-tasks">
+    <h2 class="tasks-heading"><span class="ui-label">{strings.protection.tasks}</span><span class="live-dot" aria-hidden="true"></span></h2>
+    <label for="{uid}-reap-orphans" class="switch-row">
+      <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-reap-orphans-name">{strings.settings.reapOrphans}</span><InfoTip topic={strings.settings.reapOrphans} text={strings.settings.reapOrphansHint} /><SyncMark {store} key="reapOrphans" /></span><span class="hint" id="{uid}-reap-orphans-effect" data-testid={offWindows ? 'reap-orphans-windows-only' : undefined}>{offWindows ? strings.protection.windowsOnly : strings.settings.effects.reapOrphans}</span></span>
+      <!-- Off Windows every traced process is the core's direct child, which the sweep never stops: the switch would do nothing. -->
+      <input id="{uid}-reap-orphans" disabled={offWindows} aria-labelledby="{uid}-reap-orphans-name" aria-describedby="{uid}-reap-orphans-effect" type="checkbox" role="switch" data-testid="setting-reap-orphans" checked={store.settings?.reapOrphans ?? true} onchange={(event) => void toggled(event.currentTarget, reapOrphans => store.saveSettings({ reapOrphans }))} />
+    </label>
+    <label for="{uid}-keep-awake" class="switch-row">
+      <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-keep-awake-name">{strings.settings.keepAwake}</span><InfoTip topic={strings.settings.keepAwake} text={strings.settings.keepAwakeHint} /></span><span class="hint" id="{uid}-keep-awake-effect" data-testid={store.keepAwake?.available === false ? 'keep-awake-unavailable' : undefined}>{store.keepAwake?.available === false ? strings.settings.keepAwakeUnavailable : strings.settings.effects.keepAwake}</span></span>
+      <input id="{uid}-keep-awake" aria-labelledby="{uid}-keep-awake-name" aria-describedby="{uid}-keep-awake-effect" type="checkbox" role="switch" data-testid="setting-keep-awake" checked={store.settings?.keepAwake ?? true} onchange={(event) => void toggled(event.currentTarget, keepAwake => store.saveSettings({ keepAwake }))} />
+    </label>
+  </section>
 
   {#if store.resources.length === 0}
     <p class="empty" data-testid="resources-empty">{strings.resources.empty}</p>
@@ -99,19 +109,19 @@
   {#each resources as entry (entry.threadId)}
     <section class="card flush" data-testid="resource-row" data-thread-id={entry.threadId}>
       <div class="head">
-        <StatusMark status={entry.status} />
-        <button class="quiet title" onclick={() => void store.open(entry.threadId)}>{entry.title}</button>
+        <StatusMark {...threadTone(entry.status)} />
+        <button class="quiet title" data-preload-thread={entry.threadId} onclick={() => void store.open(entry.threadId)}><span class="ui-label">{entry.title}</span></button>
         <span class="load" data-testid="resource-load">
           <span>{entry.load.processes} {strings.resources.processes}</span>
-          <span>{cpu(entry.load.cpuPercent)}</span>
+          <span>{entry.loadAvailable?.cpu === false ? strings.resources.unknown : cpu(entry.load.cpuPercent)}</span>
           <span>{bytes(entry.load.memoryBytes)}</span>
         </span>
         {#if confirming === entry.threadId}
-          <span class="confirm">{strings.resources.killConfirm}</span>
-          <button class="danger" onclick={() => void kill(entry.threadId)}>{strings.resources.killConfirmYes}</button>
-          <button class="quiet" onclick={() => (confirming = null)}>{strings.resources.killConfirmNo}</button>
+          <span class="confirm ui-label">{strings.resources.killConfirm}</span>
+          <button class="danger" onclick={() => void kill(entry.threadId)}><span class="ui-label">{strings.resources.killConfirmYes}</span></button>
+          <button class="quiet" onclick={() => (confirming = null)}><span class="ui-label">{strings.common.cancel}</span></button>
         {:else}
-          <button class="danger" onclick={() => (confirming = entry.threadId)}>{strings.resources.killTree}</button>
+          <button class="danger" onclick={() => (confirming = entry.threadId)}><span class="ui-label">{strings.resources.killTree}</span></button>
         {/if}
       </div>
       <div class="process-table"><table>
@@ -126,8 +136,8 @@
           {#each entry.live as record (record.pid)}
             <tr>
               <td class="mono" title={record.commandLine ?? record.exe}>{record.exe.split(/[\\/]/).pop()}</td>
-              <td class="mono">{record.pid}</td>
-              <td class="mono">{duration(record.startedAt, null)}</td>
+              <td>{record.pid}</td>
+              <td>{duration(record.startedAt, null)}</td>
             </tr>
           {/each}
         </tbody>
@@ -137,19 +147,23 @@
 </div>
 
 <style>
-  .memory-reading { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0; font-size: var(--text-sm); }
+  .memory-reading { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px 32px; margin: 0; padding: var(--space-3) 0; font-size: var(--text-sm); }
   dt { color: var(--color-muted-foreground); }
   dd { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
   dd[data-state="critical"] { color: var(--color-danger); }
-  form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
-  form button { justify-self: start; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; padding: var(--space-3) 0; }
   form label { display: grid; gap: 6px; justify-items: start; }
+  /* A field that cannot act here (memory guard off, a CPU cap off Windows) reads as such, like a disabled switch. */
+  form input:disabled { opacity: .45; cursor: not-allowed; }
   form .name { display: inline-flex; align-items: center; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  /* A PID and a run time are figures, not code: the sans in tabular figures, at the size of the name beside them. */
+  td { font-size: var(--text-sm); }
   td:not(:first-child), th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
   .process-table { overflow-x: auto; }
   @media (max-width: 720px) { form { grid-template-columns: 1fr; } .head { flex-wrap: wrap; } .load { margin-left: 0; flex-basis: 100%; order: 3; } }
 
-  section {
+  /* A thread's processes: its table runs to the card's edges, its head filled. */
+  .flush {
     margin-bottom: 10px;
     overflow: hidden;
   }
@@ -197,10 +211,9 @@
     height: 7px;
     border-radius: 50%;
     background: var(--color-success);
-    animation: pulse 2s var(--ease-out-quint) infinite;
+    animation: pulse 2s var(--ease-out-quint) infinite var(--loops);
   }
 
-  @keyframes pulse { 50% { opacity: 0.35; } }
   @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 
   .confirm {

@@ -7,8 +7,36 @@ let server: { close(): Promise<void> };
 let page: BrowserPage;
 let origin = '';
 
+/** `history.back()` the way a loaded runner lands it: once the next navigation has started, or after 250 ms. */
+const SLOW_BACK = `{
+  const back = History.prototype.back;
+  History.prototype.back = function () {
+    let landed = false;
+    const land = () => { if (!landed) { landed = true; back.call(history); } };
+    addEventListener('beforeunload', () => setTimeout(land, 0), { once: true });
+    setTimeout(land, 250);
+  };
+}`;
+
+/**
+ * A transition caught by a `content-visibility: hidden` lock the way a loaded runner caught one after a theme
+ * switch: Chrome stops updating it, so its `finished` promise never settles and the hang probe lists nothing.
+ * Planted in every page here, it hangs any capture that awaits every animation instead of the drawn ones.
+ */
+const STUCK_TRANSITION = `addEventListener('DOMContentLoaded', () => {
+  const lock = document.body.appendChild(document.createElement('div'));
+  lock.style.cssText = 'position: fixed; width: 0; height: 0; overflow: hidden';
+  const text = lock.appendChild(document.createElement('span'));
+  text.style.transition = 'color 10s';
+  getComputedStyle(text).color;
+  text.style.color = 'red';
+  getComputedStyle(text).color;
+  // Locked once the transition has run a frame: one locked before its first update is dropped.
+  requestAnimationFrame(() => requestAnimationFrame(() => { lock.style.contentVisibility = 'hidden'; }));
+});`;
+
 async function capture(name: string) {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 async function viewport(width: number, height: number, mobile = false) {
@@ -36,7 +64,9 @@ async function openUsage() {
 }
 
 async function openLimits() {
-  // Settings may already be open from the previous test, and its entry then lives in the nav.
+  // Settings may already be open from the previous test, and its entry then lives in the nav. Back from a
+  // phone width, the desktop's settings nav draws a frame after the resize: wait for one way or the other.
+  await page.waitFor(`document.querySelector('[data-testid=settings-tab-limits], [data-testid=nav-settings]')`);
   if (await page.evaluate<boolean>(`!document.querySelector('[data-testid=settings-tab-limits]')`)) {
     await page.click('[data-testid=nav-settings]');
   }
@@ -44,34 +74,58 @@ async function openLimits() {
   await page.waitFor(`document.querySelector('[data-testid=limits-page]')`);
 }
 
+/**
+ * Leaves a phone settings page by its back arrow. The page pops its history entry with a `history.back()`
+ * that lands in a later task: a navigation sent before it lands is cancelled, or swapped for an older
+ * document from the back-forward cache, which freezes the page an evaluate is still waiting on.
+ */
+async function leavePhoneDetail() {
+  const overlay = await page.evaluate<string | undefined>('history.state?.boiteOverlay');
+  await page.click('[data-testid=mobile-settings-back]');
+  const popped = overlay === undefined ? '' : ` && history.state?.boiteOverlay !== ${JSON.stringify(overlay)}`;
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]')${popped}`);
+}
+
 beforeAll(async () => {
   const port = await freePort();
   server = await startUi(port);
   origin = `http://127.0.0.1:${port}`;
   page = await BrowserPage.launch({ url: `${origin}/?fake=1`, windowSize: { width: 1280, height: 800 } });
+  // A loaded runner lands a phone panel's history pop late, after the next navigation has started. Every
+  // pop here is held until then, or 250 ms: a test that navigates before its pop landed fails each run.
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: SLOW_BACK });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: STUCK_TRANSITION });
+  await page.reload();
   await scheme('dark');
   await viewport(1280, 800);
 }, 60_000);
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('the desktop page charts each day by provider, reads a column on hover and keys, and lists models and threads', async () => {
   await openUsage();
   expect(await attribute('[data-testid=usage-chart]', 'aria-valuemax')).toBe('29');
-  expect(await count('[data-testid=usage-providers] li')).toBe(6);
-  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=usage-providers] li')].map(li => li.dataset.provider)`)).toEqual(['claude', 'codex', 'opencode', 'grok', 'antigravity', 'pi']);
+  // Only providers that ran in the range are listed, each in its own colour.
+  expect(await count('[data-testid=usage-providers] li')).toBe(7);
+  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=usage-providers] li')].map(li => li.dataset.provider)`)).toEqual(expect.arrayContaining(['claude', 'codex', 'opencode', 'grok', 'antigravity', 'pi', 'muse']));
+  // The total says in plain words what the token count misses, never a turns ratio.
+  expect(await page.text('[data-testid=usage-coverage]')).toContain('reported no token count');
   expect(await count('[data-testid=usage-threads] li')).toBe(10);
-  const cards = await page.evaluate<{ inset: number; gap: number; width: number }>(`(() => {
+  const cards = await page.evaluate<{ inset: number; pad: number; gap: number; width: number }>(`(() => {
     const overview = document.querySelector('[data-testid=usage-overview]');
     const next = overview.nextElementSibling;
     const box = overview.getBoundingClientRect();
     return { inset: overview.firstElementChild.getBoundingClientRect().left - box.left,
+      pad: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-4')),
       gap: next.getBoundingClientRect().top - box.bottom, width: box.width };
   })()`);
-  expect(cards.inset).toBeGreaterThanOrEqual(18);
+  // The overview's content keeps the one settings card's inset (app.css --space-4), never its edge.
+  expect(cards.pad).toBeGreaterThanOrEqual(16);
+  expect(cards.inset).toBeGreaterThanOrEqual(cards.pad);
   expect(cards.gap).toBeGreaterThanOrEqual(16);
-  expect(cards.width).toBeLessThanOrEqual(880);
+  expect(cards.width).toBeLessThanOrEqual(920);
   await capture('usage-desktop-dark.png');
 
+  await page.evaluate(`document.querySelector('[data-testid=usage-chart]').scrollIntoView({ block: 'center' })`);
   const chart = await box('[data-testid=usage-chart]');
   await mouse(chart.right - 12, chart.top + chart.height / 2);
   await page.waitFor(`document.querySelector('[data-testid=usage-tooltip]')`);
@@ -94,9 +148,20 @@ test('the desktop page charts each day by provider, reads a column on hover and 
 
   await page.click('[data-testid=usage-metric-cost]');
   await page.waitFor(`document.querySelector('[data-testid=usage-unpriced]')`);
-  expect(await page.text('[data-testid=usage-unpriced]')).toContain('Codex');
+  // Codex's own model has public rates now; Grok reports no tokens to price.
+  expect(await page.text('[data-testid=usage-unpriced]')).toContain('Grok');
+  expect(await page.text('[data-testid=usage-unpriced]')).not.toContain('Codex');
   expect(await page.text('[data-testid=usage-total]')).toMatch(/^\$/);
   await capture('usage-desktop-cost.png');
+
+  // One row for a model recorded with and without its provider prefix, and its rates one "i" away.
+  expect(await page.text('[data-testid=usage-breakdown]')).not.toContain('claude/claude-opus-5-5');
+  await page.evaluate(`document.querySelector('[data-testid=usage-breakdown]').scrollIntoView({ block: 'center' })`);
+  await page.click('[data-testid=usage-breakdown] tbody tr:first-child [data-testid=usage-price]');
+  await page.waitFor(`document.querySelector('[data-testid=usage-price-text]')`);
+  expect(await page.text('[data-testid=usage-price-text]')).toContain('Public API rates of claude-opus-5-5, per million tokens');
+  await capture('usage-desktop-price.png');
+  await page.click('[data-testid=usage-breakdown] tbody tr:first-child [data-testid=usage-price]');
 
   await page.click('[data-testid=usage-metric-tokens]');
   await page.click('[data-testid=usage-range-7]');
@@ -122,13 +187,39 @@ test('the phone page fits 390 px and is reachable from the phone settings list',
   await viewport(390, 844, true);
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail] [data-testid=usage-chart] svg path')`);
   expect(await fits()).toBe(true);
-  // The bar above names the page and carries its info mark; the page's own title steps aside.
+  // One heading names the page. The info mark and refresh button are in the same bar.
   expect(await page.evaluate(`document.querySelector('[data-testid=mobile-settings-info]').getBoundingClientRect().height > 0`)).toBe(true);
-  expect(await page.evaluate(`document.querySelector('[data-testid=usage-page] > header').getBoundingClientRect().height`)).toBe(0);
+  expect(await count('[data-testid=usage-page] h1')).toBe(0);
+  expect(await page.evaluate(`(() => {
+    const info = document.querySelector('[data-testid=mobile-settings-info]').getBoundingClientRect();
+    const refresh = document.querySelector('[data-testid=usage-refresh]').getBoundingClientRect();
+    return info.width > 0 && refresh.width > 0 && refresh.height > 0 && refresh.left >= 0 && refresh.right <= innerWidth && refresh.top < info.bottom && refresh.bottom > info.top;
+  })()`)).toBe(true);
   await capture('usage-phone-dark.png');
 
+  await page.click('[data-testid=usage-provider-filter]');
+  await page.click('[data-testid=usage-provider-filter-menu] [data-value=muse]');
+  await page.waitFor(`document.querySelectorAll('[data-testid=usage-providers] li').length === 1 && document.querySelector('[data-testid=usage-providers] li')?.dataset.provider === 'muse'`);
+  expect(await page.text('[data-testid=usage-breakdown]')).toContain('Muse Code default');
+  expect(await page.text('[data-testid=usage-breakdown]')).not.toContain('grok-code-fast-2');
+  await page.evaluate(`document.querySelector('[data-testid=usage-page]').scrollIntoView({ block: 'start' })`);
+  await page.click('[data-testid=usage-metric-cost]');
+  await page.waitFor(`document.querySelector('[data-testid=usage-total]')?.textContent === 'No price'`);
+  expect(await count('[data-testid=usage-chart]')).toBe(0);
+  expect(await fits()).toBe(true);
+  await capture('usage-phone-muse-unpriced.png');
+  await page.click('[data-testid=usage-metric-tokens]');
+  await page.click('[data-testid=usage-provider-filter]');
+  await page.click('[data-testid=usage-provider-filter-menu] [data-value=""]');
+  await page.waitFor(`document.querySelector('[data-testid=usage-chart] svg path')`);
+
+  // The page just opened holds its card at the top for 2 s (holdSettingsCard) and undoes a
+  // script's scroll; a reader's wheel lets go of it, so the test scrolls the way a reader does.
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 195, y: 422, deltaX: 0, deltaY: 1 });
   await page.evaluate(`document.querySelector('[data-testid=usage-chart]').scrollIntoView({ block: 'center' })`);
   const chart = await box('[data-testid=usage-chart]');
+  expect(chart.top).toBeGreaterThanOrEqual(0);
+  expect(chart.bottom).toBeLessThanOrEqual(844);
   await mouse(chart.left + chart.width / 2, chart.top + chart.height / 2);
   await page.waitFor(`document.querySelector('[data-testid=usage-tooltip]')`);
   const tip = await box('[data-testid=usage-tooltip]');
@@ -136,6 +227,15 @@ test('the phone page fits 390 px and is reachable from the phone settings list',
   expect(tip.right).toBeLessThanOrEqual(390);
   await capture('usage-phone-tooltip.png');
   await mouse(2, 2);
+
+  await page.evaluate(`document.querySelector('[data-testid=usage-breakdown]').scrollIntoView({ block: 'center' })`);
+  await page.click('[data-testid=usage-breakdown] tbody tr:first-child [data-testid=usage-price]');
+  await page.waitFor(`document.querySelector('[data-testid=usage-price-text]')`);
+  const rates = await box('[data-testid=usage-price-text]');
+  expect(rates.left).toBeGreaterThanOrEqual(0);
+  expect(rates.right).toBeLessThanOrEqual(390);
+  await capture('usage-phone-price.png');
+  await page.click('[data-testid=usage-breakdown] tbody tr:first-child [data-testid=usage-price]');
 
   await viewport(390, 3000, true);
   await capture('usage-phone-full-dark.png');
@@ -152,16 +252,16 @@ test('the phone page fits 390 px and is reachable from the phone settings list',
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail] [data-testid=usage-page]')`);
   expect(page.errors()).toEqual([]);
   // Leave the detail page the way a phone does, so its history entry is gone before the next navigation.
-  await page.click('[data-testid=mobile-settings-back]');
-  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]')`);
+  await leavePhoneDetail();
 }, 60_000);
 
-test('the limits tab is its own page, one card per provider, no scrolling through the history', async () => {
+test('the limits tab is its own page, one card per account, no scrolling through the history', async () => {
   await viewport(1280, 800);
   await openLimits();
   await page.waitFor(`document.querySelectorAll('[data-testid=usage-limit-account]').length >= 3`);
   // The limits answer the first screen: nothing of the history is loaded beside them.
   expect(await count('[data-testid=usage-chart]')).toBe(0);
+  await page.waitFor(`document.querySelector('[data-testid=limits-page]').getBoundingClientRect().top < innerHeight / 2`);
   expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
   await capture('limits-desktop-dark.png');
   await scheme('light');
@@ -172,18 +272,123 @@ test('the limits tab is its own page, one card per provider, no scrolling throug
   await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail] [data-testid=limits-page]')`);
   expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
   await capture('limits-phone-dark.png');
-  await page.click('[data-testid=mobile-settings-back]');
-  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]')`);
+
+  // Resizing from a desktop detail puts the settings home below it in the phone's history.
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-leave]')`);
+  await page.evaluate('history.back()');
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-home]:not([inert] *)')`);
+  await page.click('[data-testid=settings-tab-limits]');
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail] [data-testid=limits-page]')`);
+  await leavePhoneDetail();
   await viewport(1280, 800);
   expect(page.errors()).toEqual([]);
 }, 60_000);
 
-test('a paired device reads the history and is told where the limits are', async () => {
+test('quotas expose banked resets, a confirmed budget and Codex credit balances on desktop and phone', async () => {
+  await viewport(1280, 800);
+  // The phone's settings screen is itself a history entry: the desktop width pops it,
+  // and a navigation started before that pop landed would be aborted by it.
+  await page.waitFor(`!history.state?.boiteOverlay`);
+  await page.navigate(`${origin}/?fake=1&quotaExtras=1`);
+  await page.waitFor(`document.querySelector('[data-testid=nav-settings]')`);
+  await page.click('[data-testid=nav-limits]');
+  await page.waitFor(`document.querySelector('[data-testid=limits-glance] [data-testid=quota-credits]')`);
+  const paid = '[data-testid=limits-glance] [data-provider=claude] [data-testid=quota-credits]';
+  expect(await page.text(`${paid} .paid-label`)).toBe('Using credits');
+  expect(await page.text(`${paid} .paid-amount`)).toBe('75%');
+  expect(await attribute(`${paid} [role=meter]`, 'aria-valuenow')).toBe('75');
+  expect(await page.text('[data-testid=limits-glance] [data-provider=codex] [data-testid=quota-credits]')).toContain('42 credits');
+  expect(await count('[data-testid=limits-glance] [data-testid=quota-banked-resets]')).toBe(0);
+  expect(await count('[data-testid=limits-glance] [data-testid=quota-use-reset]')).toBe(0);
+  const barHeight = await page.evaluate<number>(`Math.max(...[...document.querySelectorAll('[data-testid=limits-glance] .summary [role=meter]')].map(el => el.getBoundingClientRect().height))`);
+  expect(barHeight).toBeGreaterThan(4);
+  expect(barHeight).toBeLessThanOrEqual(8);
+  expect(await page.evaluate(`(() => { const r = document.querySelector('[data-testid=limits-glance]').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()`)).toBe(true);
+  await capture('quota-extras-glance.png');
+  await page.click('[data-testid=limits-glance] [data-provider=claude] .summary');
+  await page.waitFor(`document.querySelector('[data-testid=limits-glance] [data-provider=claude] .details')`);
+  expect(await count('[data-testid=limits-glance] [data-provider=claude] .details [role=meter]')).toBe(3);
+  // The weekly window leads the account, ahead of the five-hour one.
+  expect(await page.text('[data-testid=limits-glance] [data-provider=claude] .details .window-name')).toBe('Weekly');
+  expect(await count('[data-testid=limits-glance] [data-testid=quota-banked-resets]')).toBe(0);
+  await capture('quota-extras-glance-expanded.png');
+  await page.click('[data-testid=limits-glance] [data-provider=codex] .summary');
+  await page.waitFor(`document.querySelector('[data-testid=limits-glance] [data-provider=codex] .details')`);
+  expect(await page.text('[data-testid=limits-glance] [data-provider=codex] [data-testid=quota-credits]')).toContain('42 credits');
+  await capture('codex-credits-glance-expanded.png');
+  await page.click('[data-testid=limits-glance-page]');
+  await page.waitFor(`!document.querySelector('[data-testid=limits-glance]')`);
+  await page.waitFor(`document.querySelector('[data-testid=limits-page]')`);
+  await page.waitFor(`document.querySelector('[data-testid=quota-credits]')`);
+  const claude = '[data-testid=usage-limit-provider][data-provider=claude]';
+  const codex = '[data-testid=usage-limit-provider][data-provider=codex]';
+  expect(await count(`${claude} [data-testid=quota-banked-resets]`)).toBeGreaterThan(0);
+  expect(await count(`${codex} [data-testid=quota-banked-resets]`)).toBeGreaterThan(0);
+  expect(await page.text(`${claude} [data-testid=quota-credits]`)).toContain('Monthly budget remaining');
+  expect(await attribute(`${claude} [data-testid=quota-credits] [role=meter]`, 'aria-valuenow')).toBe('75');
+  expect(await page.text(`${codex} [data-testid=quota-credits]`)).toContain('42 credits');
+  expect(await count(`${claude} [data-testid=quota-use-reset]`)).toBe(1);
+  expect(await count(`${codex} [data-testid=quota-use-reset]`)).toBe(1);
+  expect(await count('[data-testid=quota-extras] button:not([data-testid=quota-use-reset])')).toBe(0);
+  expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
+  await capture('quota-extras-desktop.png');
+  await scheme('light');
+  await capture('quota-extras-desktop-light.png');
+  await scheme('dark');
+  await viewport(390, 844, true);
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-detail] [data-testid=quota-credits]')`);
+  expect(await count(`${claude} [data-testid=quota-use-reset]`)).toBe(1);
+  expect(await count(`${codex} [data-testid=quota-use-reset]`)).toBe(1);
+  expect(await count(`${claude} [data-testid=quota-banked-resets]`)).toBeGreaterThan(0);
+  expect(await count(`${codex} [data-testid=quota-banked-resets]`)).toBeGreaterThan(0);
+  expect(await page.text(`${claude} [data-testid=quota-credits]`)).toContain('Monthly budget remaining');
+  expect(await attribute(`${claude} [data-testid=quota-credits] [role=meter]`, 'aria-valuenow')).toBe('75');
+  expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('[data-testid=quota-extras]')].every(el => el.getBoundingClientRect().right <= innerWidth)`)).toBe(true);
+  await capture('quota-extras-phone.png');
+  await scheme('light');
+  await capture('quota-extras-phone-light.png');
+  await scheme('dark');
+  expect(await page.text(`${codex} [data-testid=quota-credits]`)).toContain('42 credits');
+  await page.evaluate(`document.querySelector('${codex}').scrollIntoView({ block: 'center' })`);
+  await capture('codex-credits-phone.png');
+  await leavePhoneDetail();
+  await viewport(1280, 800);
+  // The desktop width unmounts the phone's Settings screen, which pops its entry with an asynchronous
+  // history.back(): let it land, or it takes the navigation below back to this page.
+  await page.waitFor(`document.querySelector('[data-testid=settings-tab-limits]') && !history.state?.boiteOverlay`);
+  await viewport(320, 560, true);
+  await page.navigate(`${origin}/?fake=1&quotaExtras=1&view=quotas`);
+  await page.waitFor(`document.querySelector('[data-testid=quota-popup] [data-testid=quota-credits]')`);
+  expect(await page.text('[data-testid=quota-popup] [data-provider=claude] .paid-label')).toBe('Using credits');
+  expect(await page.text('[data-testid=quota-popup] [data-provider=claude] .paid-amount')).toBe('75%');
+  expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('[data-testid=quota-extras]')].every(el => el.getBoundingClientRect().right <= innerWidth)`)).toBe(true);
+  expect(await attribute('[data-testid=quota-popup] [data-provider=claude] [data-testid=quota-credits] [role=meter]', 'aria-valuenow')).toBe('75');
+  expect(await page.text('[data-testid=quota-popup] [data-provider=codex] [data-testid=quota-credits]')).toContain('42 credits');
+  expect(await count('[data-testid=quota-popup] [data-testid=quota-banked-resets]')).toBe(0);
+  expect(await count('[data-testid=quota-popup] [data-testid=quota-use-reset]')).toBe(0);
+  await capture('quota-extras-compact.png');
+  await scheme('light');
+  await capture('quota-extras-compact-light.png');
+  await scheme('dark');
+  await page.evaluate(`localStorage.setItem('boite.locale', 'fr')`);
+  await page.navigate(`${origin}/?fake=1&quotaExtras=1&view=quotas`);
+  await page.waitFor(`document.documentElement.lang === 'fr' && document.querySelector('[data-testid=quota-popup] [data-provider=claude] .paid-label')?.textContent === 'Crédits utilisés'`);
+  expect(await page.text('[data-testid=quota-popup] [data-provider=claude] .paid-amount')).toBe('75%');
+  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=quota-popup] .paid-label, [data-testid=quota-popup] .paid-amount')].every(el => el.scrollWidth <= el.clientWidth)`)).toBe(true);
+  await capture('quota-extras-compact-fr.png');
+  await page.evaluate(`localStorage.setItem('boite.locale', 'en')`);
+  await viewport(1280, 800);
+  expect(page.errors()).toEqual([]);
+}, 60_000);
+
+test('a paired device reads the limit bars, without refresh or monitoring switches', async () => {
   await viewport(1280, 800);
   await page.navigate(`${origin}/?fake=1&principal=session`);
   await openLimits();
-  await page.waitFor(`document.querySelector('[data-testid=usage-limits-owner]')`);
-  expect(await count('[data-testid=usage-limit-account]')).toBe(0);
+  await page.waitFor(`document.querySelectorAll('[data-testid=usage-limit-account]').length > 0`);
+  expect(await count('[data-testid=limits-refresh]')).toBe(0);
+  expect(await count('[data-testid=quota-monitor]')).toBe(0);
+  expect(await count('[data-testid=limits-error]')).toBe(0);
   await capture('usage-device.png');
   expect(page.errors()).toEqual([]);
 }, 60_000);

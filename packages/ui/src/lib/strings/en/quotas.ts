@@ -1,0 +1,107 @@
+export const strings = {
+
+  quotas: {
+    pin: 'Pin model quotas',
+    unpin: 'Unpin model quotas',
+    pinnedTitle: 'Model quotas',
+    pinnedEmpty: 'No quota reading for this model provider.',
+    position: 'Move quota card',
+    dragHint: 'Drag to a corner or the sidebar. Use arrow keys to move, Home to dock.',
+    positions: { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right', dock: 'Dock below threads' },
+    machineAccounts: 'Account limits for {machine}',
+    outdated: 'Update Boite on this machine to see its limits on this device.',
+    usingCredits: 'Using credits',
+    reorder: 'Reorder {name}. Drag or use the arrow keys.',
+    bankedReset: '{count} banked reset',
+    observed: 'Observed {time}',
+    remainingUnder: 'Less than {percent}% left',
+    bankedResets: '{count} banked resets',
+    resetExpires: 'Next reset expires {time}',
+    useReset: 'Use reset',
+    resetUsing: 'Using reset',
+    resetConfirmTitle: 'Use a reset for {account}?',
+    resetConfirmBody: 'This consumes the available reset closest to expiring on this {provider} account and clears its current usage limits. It cannot be undone.',
+    resetConfirm: 'Use one reset',
+    resetApplied: 'Reset applied. Usage limits refreshed.',
+    resetNothing: 'Nothing to reset right now. No reset was consumed.',
+    resetNoCredit: 'No banked reset is available for this account.',
+    resetAlreadyUsed: 'This reset was already used. Limits refreshed.',
+    resetRefreshFailed: 'Reset applied, but the new limits could not be read. Refresh to check.',
+    resetFailed: 'Could not use the reset: {error}',
+    budgetRemaining: 'Monthly budget remaining',
+    budgetCompact: 'Monthly budget',
+    creditCompact: 'Credits',
+    windowWeeklyCompact: 'Week',
+    windowMonthlyCompact: 'Month',
+    creditRemaining: 'Credits remaining',
+    creditBalance: '{count} credits',
+    /** Under a Douane window: the share of the account's limit no call through Douane explains. */
+    outsideUsed: '{percent}% used outside Douane',
+    /** The rail's limits card: the account the most used outside Douane (LimitsButton.svelte). */
+    outsideNotice: '{percent}% of {account} ({provider}) used outside Douane',
+    outsideHint: 'No call through Douane explains this share of the account\'s limit: someone used the account directly, from the official app, another device or a leaked token.',
+
+    /** The tray icon's right-click menu. */
+    trayShow: 'Show',
+    trayQuit: 'Quit',
+    names: { muse: 'Muse Code', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok', opencode: 'OpenCode Go' },
+    noReading: 'Unavailable',
+    connect: 'Connect account',
+    noReset: 'Reset time not reported',
+    heading: 'Provider quotas',
+    intro: 'Subscription limits reported by your providers. Separate from tokens used in Boite.',
+    remaining: '{percent}% left',
+    /** After the large figure of a card's primary window, in a smaller type: the same reading as `remaining`. */
+    remainingUnit: '% left',
+    resets: 'Resets {time}',
+    /** The limit windows the core names in English: `5 hours`, `Weekly`, `Monthly`, `Credits`, alone or on one side of ` · `. */
+    windowHours: '{hours} hours',
+    /** The same window before the word limit: `5-hour limit`. */
+    limitHours: '{hours}-hour',
+    windowWeekly: 'Weekly',
+    windowMonthly: 'Monthly',
+    windowCredits: 'Credits',
+    checked: 'Updated {time}',
+    stale: 'Last successful reading',
+    empty: 'Connect a provider to see its subscription limits.',
+    unsupported: 'This provider does not expose subscription quotas here.',
+    disabled: 'Quota monitoring is off for this account.',
+    loading: 'Reading provider limits',
+    tracked: 'Tracked accounts',
+    trackedHint: 'Boite only asks the accounts switched on here.',
+    autoResume: 'Resume threads after a usage limit',
+    autoResumeHint: 'After a reset, Boite waits a minute and resumes once per usage window. Stop or a new message cancels the resume.',
+    providers: 'Manage providers',
+    unavailable: 'No quota reading available.',
+    refresh: 'Refresh quotas',
+    /** The sidebar's gauge button and the popover it opens. */
+    glance: 'Account limits',
+    /** The glance's tag on the account the open thread runs on. */
+    thisThread: 'This thread',
+    /** The list column's limits line: whose limit it reads, the account named where its provider has several. */
+    lineLeft: '{percent}% of {provider}\'s {window} limit left',
+    lineLeftAccount: '{percent}% of {provider}\'s {window} limit left on {account}',
+    /** Nothing left on any account that could serve: whose limit. The rail's card adds the wait under it (app.rail.limitsBack). */
+    lineOut: '{provider}\'s {window} limit is used up',
+    lineOutAll: 'Every {provider} account is out',
+    /** The popover's way to the Limits page in Settings. */
+    allLimits: 'Limits page',
+    /** A read of the limits failed; the core's reason follows. */
+    readFailed: "Couldn't read the limits: {error}",
+    quit: 'Quit Boite',
+    /** The bell of an account's card and the alert choices it opens. */
+    alerts: 'Alerts',
+    alertsOf: 'Alerts for {account}',
+    alertsHint: 'A notification each time a window falls to a share left you picked, once per window. Pick several, or add your own. The limits are read every five minutes while an alert is set.',
+    /** Beside the heading: the chips are shares left, as the bars show them. */
+    alertsLeft: '% left',
+    alertAt: '{percent}%',
+    alertCustom: 'Custom',
+    alertCustomLabel: 'Custom share left, 0 to 99',
+    alertCustomPlaceholder: '0-99',
+    alertRemove: 'Remove {percent}%',
+    alertPeriods: { fiveHour: '5 hours', weekly: 'Weekly' },
+    alertSet: '{period}: {percents} left',
+    alertFailed: "Couldn't save the alert: {error}",
+  }
+} as const;

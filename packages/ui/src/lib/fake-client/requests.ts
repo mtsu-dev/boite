@@ -1,11 +1,14 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionRequest, type Thread, type ThreadId, type Turn } from '@boite/contracts';
+import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
+import { checkDecision, ownerAnswers, recordDecision, settledDecision, type SurfaceCheck } from './decisions';
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import type { FakeContext, FakeMethods } from './context';
 
 export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn, message: Message): Promise<void> {
+  if (thread.permissionMode === 'yolo') return;
   const requestId = `req-${++ctx.seq}`;
   const partIndex = message.parts.length;
   const part: MessagePart = {
@@ -105,6 +108,12 @@ export function settleQuestion(
       allowText: request.allowText,
       multiple: request.multiple,
       ...(request.async === true ? { async: true } : {}),
+      ...(request.setting === undefined ? {} : { setting: request.setting }),
+      ...(request.agentSetting === undefined ? {} : { agentSetting: request.agentSetting }),
+      ...(request.team === undefined ? {} : { team: request.team }),
+      ...(request.open === undefined ? {} : { open: request.open }),
+      ...(request.decision === undefined ? {} : { decision: request.decision }),
+      ...(request.mailAccess === undefined ? {} : { mailAccess: request.mailAccess }),
       answer
     }
   });
@@ -116,14 +125,105 @@ export function settleQuestion(
  * assistant message of the last turn, and nothing waits on it. The answer
  * comes back as a prompt quoting the question, once the thread is free.
  */
-export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean): string {
+export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: Message | null, text: string, labels: string[], multiple: boolean, open?: string): string {
+  return drawAsync(ctx, thread, turn, running, { text, options: labels.map((label, index) => ({ id: String(index + 1), label })), allowText: true, multiple, ...(open === undefined ? {} : { open: { url: open } }) });
+}
+
+/** The core's `requestSetting`: a settings card, drawn and answered like any card asked without stopping. */
+export function askSetting(ctx: FakeContext, thread: Thread, turn: Turn, reason: string, options: QuestionOption[], setting: SettingCardAsk): string {
+  return drawAsync(ctx, thread, turn, null, { text: reason, options, allowText: false, multiple: false, setting });
+}
+
+/** The core's `AgentSettingCards.request`: an agent setting card, drawn and answered like any card asked without stopping. */
+export function askAgentSetting(ctx: FakeContext, thread: Thread, turn: Turn, reason: string, options: QuestionOption[], agentSetting: AgentSettingAsk): string {
+  return drawAsync(ctx, thread, turn, null, { text: reason, options, allowText: false, multiple: false, agentSetting });
+}
+
+/** The core's `TeamStore` cards: a bot's proposal, drawn like any card asked without stopping; Apply is the owner's team method. */
+export function askTeam(ctx: FakeContext, thread: Thread, turn: Turn, text: string, team: TeamAsk): string {
+  return drawAsync(ctx, thread, turn, null, { text, options: [{ id: 'refuse', label: 'Refuse' }], allowText: false, multiple: false, team });
+}
+
+/** As the core's `AgentSettingCards.answerText`: what the asking thread reads, projects by name. */
+function agentSettingText(ctx: FakeContext, setting: AgentSettingAsk, answer: QuestionAnswer): string {
+  const names = new Map(ctx.projects.map((project) => [project.id, project.name]));
+  return agentSettingAnswerText(setting, answer, (value) => JSON.stringify(setting.key === 'projects' && Array.isArray(value) ? value.map((id) => names.get(String(id)) ?? id) : value ?? null));
+}
+
+/**
+ * As the core's `settleSettings`, or `settleClient` with `report`: a core
+ * setting's card closes once its setting left the value it was asked from, an
+ * experiment's once an app flipped its switch.
+ */
+export function settleSettings(ctx: FakeContext, settings: Settings, report?: { preferences: ClientPreferences; before: readonly ExperimentId[] | null }): void {
+  settleWith(ctx, setting => (report ? settledExperiment(setting, report.preferences, report.before) : settledSetting(setting, settings, ctx.core.version)));
+}
+
+/** As the core's `setting.changed`: the cards of `ctx` about that machine's setting settle. */
+export function settleMachineSetting(ctx: FakeContext, coreId: string, key: string, value: unknown): void {
+  settleWith(ctx, setting => settledMachineSetting(setting, coreId, key, value));
+}
+
+function settleWith(ctx: FakeContext, pick: (setting: SettingCardAsk) => QuestionAnswer | null): void {
+  for (const [questionId, pending] of [...ctx.pendingQuestions]) {
+    const setting = pending.request.setting;
+    const answer = setting === undefined ? null : pick(setting);
+    if (answer === null) continue;
+    ctx.pendingQuestions.delete(questionId);
+    pending.resolve(answer);
+  }
+}
+
+/** Another fake core of this page's group, as `memberNamed` finds it: by name, core id or a prefix of six hex digits. */
+export function fakeMember(ctx: FakeContext, query: string, method: string): SettingMachine {
+  const wanted = query.trim();
+  const fold = (name: string) => name.trim().replace(/\s+/g, '-').toLowerCase();
+  const roster = ctx.roster;
+  if (roster === null) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${method}.machine: this machine is in no group; --machine names another machine of its group`, data: { field: 'machine' } });
+  const refuse = (message: string, expected?: string[]) => new RpcFailure({ code: RpcErrorCode.Refused, message: `${method}.machine: ${message}`, data: { field: 'machine', ...(expected === undefined ? {} : { expected }) } });
+  const others = roster.cores.filter(core => core.coreId !== ctx.identity.coreId);
+  const found = others.filter(core => core.coreId === wanted || fold(core.name) === fold(wanted) || (/^[0-9a-f]{6,}$/.test(wanted) && core.coreId.startsWith(wanted)));
+  const self = roster.cores.find(core => core.coreId === ctx.identity.coreId);
+  if (self !== undefined && (self.coreId === wanted || (fold(self.name) === fold(wanted) && found.length === 0))) throw refuse(`${self.name} is this machine; leave --machine out`);
+  if (found.length === 1) return { coreId: found[0]!.coreId, name: found[0]!.name };
+  const names = others.map(core => roster.cores.some(other => other.coreId !== core.coreId && fold(other.name) === fold(core.name)) ? core.coreId.slice(0, 8) : core.name.replace(/\s+/g, '-'));
+  if (found.length === 0) throw refuse(`no machine ${wanted} in this group; ${names.length === 0 ? 'it has no other machine' : `the others are ${names.join(', ')}`}`, names);
+  throw refuse(`${found.length} machines are named ${wanted}; name one by a core id prefix: ${found.map(core => core.coreId.slice(0, 8)).join(', ')}`);
+}
+
+/** `settings.request` on a thread whose turn is known; the fake agent's `[settings]` markers come here too. */
+export function requestSetting(ctx: FakeContext, thread: Thread, turn: Turn, params: SettingRequestParams): { questionId: string; setting: SettingAsk } {
+  const open = [...ctx.pendingQuestions.values()].flatMap((pending) => (pending.request.threadId === thread.id && pending.request.setting ? [pending.request.setting] : []));
+  // As the core: a card reads the settings in force, and proposes nothing the save would refuse.
+  let settings = ctx.settingsInForce();
+  let machine: SettingMachine | null = null;
+  if (params.machine !== undefined) {
+    if (!isMachineSetting(params.key)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${String(params.key)} is this machine's own; a card for another machine asks about ${MACHINE_SETTINGS.join(', ')}`, data: { field: 'key' } });
+    machine = fakeMember(ctx, params.machine, 'settings.request');
+    const other = fakeCore(machine.coreId);
+    if (other === undefined) throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${machine.name} did not answer`, data: { field: 'machine' } });
+    settings = { ...settings, [params.key]: other.settings[params.key] };
+  }
+  const checked = checkSettingRequest(params, settings, (patch) => {
+    const result = checkSettingsPatch(patch);
+    const experiment = result.ok ? experimentalSettingRefusal(result.patch, ctx.core.version) : null;
+    if (experiment !== null) return { ok: false, message: experiment.message, field: experiment.key };
+    return result.ok ? { ok: true, patch: result.patch } : { ok: false, message: result.message, field: result.field };
+  }, open, ctx.clientPreferences, machine, ctx.core.version);
+  if (!checked.ok) throw new RpcFailure({ code: RpcErrorCode.Refused, message: checked.message, data: checked.data });
+  return { questionId: askSetting(ctx, thread, turn, checked.reason, checked.options, checked.setting), setting: checked.setting };
+}
+
+/** A card asked without stopping, as the core's `ThreadCards.drawAsync`; `agent-mail.ts` draws its plan and access cards with it. */
+export function drawAsync(
+  ctx: FakeContext,
+  thread: Thread,
+  turn: Turn,
+  running: Message | null,
+  asked: { text: string; options: QuestionOption[]; allowText: boolean; multiple: boolean; setting?: SettingCardAsk; agentSetting?: AgentSettingAsk; team?: TeamAsk; open?: { url: string }; decision?: DecisionAsk; mailAccess?: AgentMailAccessAsk }
+): string {
   const questionId = `qst-${++ctx.seq}`;
-  const asked = {
-    text,
-    options: labels.map((label, index) => ({ id: String(index + 1), label })),
-    allowText: true,
-    multiple
-  };
+  const text = asked.text;
   let message = running;
   if (message === null) {
     message = { id: `m-${++ctx.seq}`, threadId: thread.id, turnId: turn.id, role: 'assistant', parts: [], state: 'complete', createdAt: ctx.now() };
@@ -141,13 +241,39 @@ export function askAsync(ctx: FakeContext, thread: Thread, turn: Turn, running: 
     request,
     resolve: (answer) => {
       settleQuestion(ctx, thread, host, partIndex, request, answer);
+      countOpenQuestions(ctx, thread);
       if (answer === null) return;
+      settledDecision(ctx, request, answer);
+      if (asked.decision) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${decisionAnswerText(questionId, answer)}`);
+        return;
+      }
+      if (asked.mailAccess) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${mailAccessAnswerText(answer)}`);
+        return;
+      }
+      if (asked.setting) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${settingAnswerText(asked.setting, answer)}`);
+        return;
+      }
+      if (asked.agentSetting) {
+        holdAnswer(ctx, thread, `> ${text}\n\n${agentSettingText(ctx, asked.agentSetting, answer)}`);
+        return;
+      }
       const picked = answer.optionIds.map((id) => asked.options.find((option) => option.id === id)?.label ?? id).join(', ');
-      const reply = [picked, answer.text ?? ''].filter((line) => line.length > 0).join('\n');
+      const files = (answer.attachments ?? []).map((file) => `[file ${file.mimeType}, ${file.bytes} bytes, ${file.name ?? 'attachment'}]`).join('\n');
+      const reply = [picked, answer.text ?? '', files].filter((line) => line.length > 0).join('\n');
       holdAnswer(ctx, thread, `> ${text}\n\n${reply}`);
     }
   });
+  countOpenQuestions(ctx, thread);
   return questionId;
+}
+
+/** As the core's `openQuestions`: the cards asked without stopping still open, sent with the row. */
+function countOpenQuestions(ctx: FakeContext, thread: Thread): void {
+  thread.openQuestions = [...ctx.pendingQuestions.values()].filter(pending => pending.request.threadId === thread.id && pending.request.async === true).length;
+  ctx.touch(thread);
 }
 
 /** As the core's deferred answers: the ones given while a turn runs start one turn together after it. */
@@ -155,9 +281,13 @@ function holdAnswer(ctx: FakeContext, thread: Thread, prompt: string): void {
   const held = ctx.heldAnswers.get(thread.id);
   if (held) {
     held.push(prompt);
+    thread.pendingAnswers = [...held];
+    ctx.touch(thread);
     return;
   }
   ctx.heldAnswers.set(thread.id, [prompt]);
+  thread.pendingAnswers = [prompt];
+  ctx.touch(thread);
   void flushAnswers(ctx, thread);
 }
 
@@ -167,6 +297,8 @@ async function flushAnswers(ctx: FakeContext, thread: Thread): Promise<void> {
   }
   const held = ctx.heldAnswers.get(thread.id) ?? [];
   ctx.heldAnswers.delete(thread.id);
+  thread.pendingAnswers = [];
+  ctx.touch(thread);
   if (held.length > 0 && !thread.archived) ctx.startTurn(thread.id, held.join('\n\n'));
 }
 
@@ -210,7 +342,7 @@ export function clearRequestsOf(ctx: FakeContext, threadId: ThreadId): void {
   }
 }
 
-export function requestMethods(ctx: FakeContext) {
+export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
   return {
     'permissions.list': async (params) => {
       const requests = [...ctx.pendingPermissions.values()]
@@ -236,6 +368,15 @@ export function requestMethods(ctx: FakeContext) {
     'questions.ask': async (params) => {
       const thread = ctx.thread(params.threadId);
       if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot ask on an archived thread', data: { threadId: thread.id } });
+      if (params.decision !== undefined) {
+        // As the core: a mochi's decision card, Go or Not yet, written down by its book.
+        const { agentId, text, decision } = checkDecision(ctx, thread, params, checkSurface);
+        const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
+        if (!turn) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread has no turn to ask in yet', data: { threadId: params.threadId } });
+        const questionId = drawAsync(ctx, thread, turn, null, { text, options: DECISION_OPTIONS.map((option) => ({ ...option })), allowText: false, multiple: false, decision });
+        recordDecision(ctx, agentId, questionId, decision);
+        return { questionId };
+      }
       const asked = checkAsk(params);
       const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
       if (!turn) {
@@ -245,17 +386,55 @@ export function requestMethods(ctx: FakeContext) {
           data: { threadId: params.threadId }
         });
       }
-      return { questionId: askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple) };
+      return { questionId: askAsync(ctx, thread, turn, null, asked.text, asked.labels, asked.multiple, params.open) };
+    },
+    'settings.request': async (params) => {
+      const thread = ctx.thread(params.threadId);
+      if (thread.archived) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'cannot ask on an archived thread', data: { threadId: thread.id } });
+      const turn = thread.turns.find((entry) => entry.status === 'running') ?? thread.turns.at(-1);
+      if (!turn) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the thread has no turn to ask in yet', data: { threadId: params.threadId } });
+      return requestSetting(ctx, thread, turn, params);
+    },
+    'agent.settings': async () => ({
+      app: ctx.clientPreferences === null ? null : { language: ctx.clientPreferences.language, device: null, client: null },
+      settings: readSettings(ctx.settingsInForce(), ctx.clientPreferences, ctx.core.version),
+    }),
+    'client.preferences': async (params) => {
+      const checked = checkClientPreferences(params);
+      if (!checked.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: checked.message, data: { field: checked.field } });
+      const before = ctx.clientApps.get(checked.preferences.app)?.experiments ?? null;
+      // As the core: what the app chose, read for the build this core is.
+      const preferences = { ...checked.preferences, experiments: effectiveExperiments(checked.preferences.experiments, ctx.core.version) };
+      ctx.clientApps.set(preferences.app, preferences);
+      ctx.clientPreferences = preferences;
+      settleSettings(ctx, ctx.settingsInForce(), { preferences, before });
+      return { ok: true, desktop: ctx.desktopExperiments === null ? null : withFinished(effectiveExperiments(ctx.desktopExperiments, ctx.core.version)), desktopChosen: ctx.desktopExperiments === null ? null : withFinished(ctx.desktopExperiments) };
+    },
+    'questions.skip': async (params) => {
+      const pending = ctx.pendingQuestions.get(params.questionId);
+      if (!pending) throw ctx.notFound('question', params.questionId);
+      ownerAnswers(pending.request, ctx.bus.principal);
+      if (pending.request.threadId !== params.threadId) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the question belongs to another thread', data: { ...params, expected: pending.request.threadId } });
+      }
+      ctx.pendingQuestions.delete(params.questionId);
+      settledDecision(ctx, pending.request, null);
+      pending.resolve(null);
+      return { ok: true };
     },
     'questions.answer': async (params) => {
       const pending = ctx.pendingQuestions.get(params.questionId);
       if (!pending) throw ctx.notFound('question', params.questionId);
       // Every refusal comes before the delete, so a refused answer leaves the card pending.
+      ownerAnswers(pending.request, ctx.bus.principal);
       checkAnswer(pending.request, params);
       ctx.pendingQuestions.delete(params.questionId);
       const text = params.text ?? '';
       const answer: QuestionAnswer =
-        text.length > 0 ? { optionIds: params.optionIds, text } : { optionIds: params.optionIds };
+        text.length > 0 ? { optionIds: [...params.optionIds], text } : { optionIds: [...params.optionIds] };
+      // The core writes the bytes to its disk and keeps this list on the card.
+      const files = params.attachments ?? [];
+      if (files.length > 0) answer.attachments = files.map((file) => ({ kind: file.kind, mimeType: file.mimeType, name: file.name, bytes: Math.floor(file.data.length * 3 / 4) - (file.data.match(/=*$/)?.[0].length ?? 0) }));
       pending.resolve(answer);
       return { ok: true };
     },

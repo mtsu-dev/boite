@@ -1,13 +1,23 @@
-import type { ProcessRecord, ThreadResources } from '@boite/contracts';
+import { TRACE_LIMIT, type ProcessRecord, type ThreadResources } from '@boite/contracts';
 import type { Core } from './core.ts';
-
-const DEFAULT_TRACE_LIMIT = 200;
+import { invalidParams } from './errors.ts';
+import { machineResources } from './machine-resources.ts';
 
 
 export function registerTraceMethods(core: Core): void {
+  core.router.register('resources.usage', (params, { connection }) => {
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) throw invalidParams('resources.usage: expected an object');
+    if (params.watch !== undefined && typeof params.watch !== 'boolean') throw invalidParams('watch: expected a boolean');
+    core.procs.watchResources(connection.id, params.watch);
+    return core.procs.resourceUsage();
+  });
   core.router.register('resources.memoryStatus', () => core.procs.memory.status());
+  core.router.register('resources.machine', (params) => {
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) throw invalidParams('resources.machine: expected an object');
+    return machineResources(core.procs);
+  });
   core.router.register('trace.get', (params): ProcessRecord[] =>
-    core.journal.listProcesses(params.threadId, params.limit ?? DEFAULT_TRACE_LIMIT),
+    core.journal.listProcesses(params.threadId, params.limit ?? TRACE_LIMIT),
   );
   core.router.register('resources.list', (): ThreadResources[] => {
     // Live only: a task manager shows what runs now. The client polls it while
@@ -23,10 +33,13 @@ export function registerTraceMethods(core: Core): void {
         status: thread.status,
         live,
         load: core.procs.loadOf(threadId) ?? { processes: live.length, cpuPercent: 0, memoryBytes: 0 },
+        // A CPU this machine cannot read (macOS) is unknown, not 0 %.
+        loadAvailable: core.procs.loadAvailableOf(threadId),
       });
     }
     return out.sort((a, b) => b.load.cpuPercent - a.load.cpuPercent);
   });
+  core.router.register('resources.keepAwake', () => core.keepAwake.status());
   core.router.register('resources.killTree', (params) => {
     core.threads.require(params.threadId);
     return { killed: core.procs.killTree(params.threadId) };

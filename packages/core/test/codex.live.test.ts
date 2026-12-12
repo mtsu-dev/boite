@@ -171,4 +171,138 @@ live('codex app-server driver, live', () => {
     },
     TURN_TIMEOUT_MS * 2,
   );
+
+  test(
+    'a session the Codex CLI ran itself is listed for the folder, imported, and resumed on its own rollout',
+    async () => {
+      const client = await harness.connect();
+      await client.call('settings.set', { warmProcessMinutes: 0 });
+      const project = await client.call('projects.add', { path: projectDir, name: 'live codex import' });
+      const account = (await client.call('accounts.list', {})).find((entry) => entry.providerId === 'codex' && entry.label === 'Default');
+      if (account === undefined) throw new Error('no default codex account on this machine');
+      expect(await client.call('imports.list', { projectId: project.id })).toEqual([]);
+
+      // The smallest model the login lists, by name; the CLI's own default when none says so.
+      const probe = await client.call('providers.probe', { providerId: 'codex', accountId: account.id });
+      const small = probe.models.find((model) => /nano/i.test(model.id)) ?? probe.models.find((model) => /mini/i.test(model.id));
+      const args = ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-C', projectDir, '-c', 'model_reasoning_effort="low"'];
+      if (small !== undefined) args.push('-m', small.id);
+      args.push('Remember the word quokka. Reply with exactly: ok');
+      // The CLI as a person runs it, outside Boite: the session this test imports.
+      const cli = Bun.spawn(['codex', ...args], { cwd: projectDir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+      const stop = setTimeout(() => cli.kill(), TURN_TIMEOUT_MS);
+      const [code, stderr] = await Promise.all([cli.exited, new Response(cli.stderr).text(), new Response(cli.stdout).text()]);
+      clearTimeout(stop);
+      if (code !== 0) throw new Error(`codex exec exited ${code}: ${stderr.slice(-600)}`);
+
+      let rollout: string | null = null;
+      try {
+        const listed = await client.call('imports.list', { projectId: project.id });
+        expect(listed).toHaveLength(1);
+        const mine = listed[0]!;
+        rollout = mine.file;
+        expect(mine).toMatchObject({ providerId: 'codex', accountId: account.id, threadId: null, title: 'Remember the word quokka. Reply with exactly: ok' });
+        expect(mine.file.endsWith(`-${mine.sessionId}.jsonl`)).toBe(true);
+
+        const imported = await client.call('imports.run', { projectId: project.id, accountId: account.id, sessionId: mine.sessionId });
+        expect(imported.sessionId).toBe(mine.sessionId);
+        const history = await client.call('threads.get', { threadId: imported.id });
+        expect(history.turns).toHaveLength(1);
+        expect(history.messages[0]?.parts).toEqual([{ type: 'text', text: 'Remember the word quokka. Reply with exactly: ok' }]);
+        expect(assistantText(history.messages).toLowerCase()).toContain('ok');
+
+        // Only the new prompt goes out: the word comes back from the rollout, through thread/resume.
+        await client.call('threads.subscribe', { threadId: imported.id });
+        const resumed = client.next('turn.finished', (turn) => turn.threadId === imported.id, TURN_TIMEOUT_MS);
+        await client.call('turns.start', { threadId: imported.id, prompt: 'Which word did I ask you to remember? Reply with that word only.' });
+        const done = await resumed;
+        expect(done.error).toBeNull();
+        expect(done.status).toBe('done');
+        const full = await client.call('threads.get', { threadId: imported.id });
+        // A lost session would have been replayed on a new Codex thread, under another id.
+        expect(full.sessionId).toBe(mine.sessionId);
+        expect(assistantText(full.messages).toLowerCase()).toContain('quokka');
+        console.info('Codex import proof:', JSON.stringify({ model: imported.model, sessionId: full.sessionId, answer: assistantText(full.messages), usage: done.usage }));
+        await waitFor(() => harness.core.procs.liveCount(imported.id) === 0, 30_000);
+      } finally {
+        // The one file this test made in the user's Codex home, by its exact path.
+        if (rollout !== null && /[\\/]sessions[\\/].*rollout-[^\\/]+\.jsonl$/.test(rollout)) rmSync(rollout, { force: true });
+      }
+    },
+    TURN_TIMEOUT_MS * 2 + 60_000,
+  );
+
+  test(
+    'an effort changed while a real turn runs a command reaches that turn',
+    async () => {
+      const client = await harness.connect();
+      const project = await client.call('projects.add', { path: projectDir, name: 'live effort' });
+      const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'codex' && entry.label === 'Default');
+      if (!account) throw new Error('no default codex account on this machine');
+      const probe = await client.call('providers.probe', { providerId: 'codex', accountId: account.id });
+      const model = probe.models.find(entry => (entry.effort?.levels.length ?? 0) >= 2 && !entry.legacy);
+      if (!model?.effort) throw new Error('no codex model with two effort levels on this account');
+      const [from, to] = [model.effort.levels[0]!.id, model.effort.levels[1]!.id];
+      const thread = await client.call('threads.create', {
+        projectId: project.id, providerId: 'codex', accountId: account.id, cwd: projectDir,
+        title: 'live effort', model: model.id, effort: from, permissionMode: 'bypassPermissions',
+      });
+      await client.call('threads.update', { threadId: thread.id, title: 'live effort' });
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const finished = client.next('turn.finished', turn => turn.threadId === thread.id, TURN_TIMEOUT_MS);
+      const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'Run the shell command `sleep 8; echo one`. When it has finished, answer with the single word done.' });
+      // The command is running: the agent has at least one more model request to make.
+      const deadline = Date.now() + TURN_TIMEOUT_MS;
+      while (!harness.core.journal.listMessages(thread.id).some(message => message.parts.some(part => part.type === 'tool'))) {
+        if (Date.now() > deadline) throw new Error('the agent never started its command');
+        await Bun.sleep(100);
+      }
+      expect(harness.core.journal.getTurn(turn.id)?.status).toBe('running');
+      await client.call('threads.update', { threadId: thread.id, effort: to });
+      while (harness.core.journal.getTurn(turn.id)?.execution?.effort !== to) {
+        if (Date.now() > deadline || harness.core.journal.getTurn(turn.id)?.status !== 'running') throw new Error(`the running turn stayed on ${harness.core.journal.getTurn(turn.id)?.execution?.effort}`);
+        await Bun.sleep(50);
+      }
+      expect((await finished).status).toBe('done');
+      expect(harness.core.journal.getTurn(turn.id)?.execution).toMatchObject({ model: model.id, effort: to });
+      expect(assistantText(harness.core.journal.listMessages(thread.id)).toLowerCase()).toContain('done');
+      expect(harness.core.journal.listTurns(thread.id)).toHaveLength(1);
+    },
+    TURN_TIMEOUT_MS + 30_000,
+  );
+
+  // A spoken recording and a word it says: `BOITE_E2E_CODEX_AUDIO=<file.wav>` and `BOITE_E2E_CODEX_AUDIO_WORD=<word>`.
+  const recording = process.env['BOITE_E2E_CODEX_AUDIO'];
+  const word = process.env['BOITE_E2E_CODEX_AUDIO_WORD']?.toLowerCase();
+  test.skipIf(!recording || !word)(
+    'a model that hears sound answers from an attached recording',
+    async () => {
+      const client = await harness.connect();
+      await client.call('settings.set', { warmProcessMinutes: 0 });
+      const project = await client.call('projects.add', { path: projectDir, name: 'live codex sound' });
+      const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'codex' && entry.label === 'Default');
+      if (account === undefined) throw new Error('no default codex account on this machine');
+      const probe = await client.call('providers.probe', { providerId: 'codex', accountId: account.id });
+      const model = probe.models.find(entry => entry.media?.includes('audio'));
+      if (model === undefined) throw new Error(`no model of this login hears sound: ${probe.models.map(entry => entry.id).join(', ')}`);
+      const thread = await client.call('threads.create', {
+        projectId: project.id, providerId: 'codex', accountId: account.id, title: 'live Codex sound',
+        model: model.id, ...(model.effort?.levels.some(level => level.id === 'low') ? { effort: 'low' } : {}), permissionMode: 'dontAsk',
+      });
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const finished = client.next('turn.finished', turn => turn.threadId === thread.id, TURN_TIMEOUT_MS);
+      await client.call('turns.start', {
+        threadId: thread.id,
+        prompt: 'Listen to the attached recording and write down exactly what the voice says. Do not run any command.',
+        attachments: [{ kind: 'file', mimeType: 'audio/wav', name: 'recording.wav', data: readFileSync(recording!).toString('base64') }],
+      });
+      const done = await finished;
+      expect(done.error).toBeNull();
+      expect(done.status).toBe('done');
+      const answer = assistantText(harness.core.journal.listMessages(thread.id));
+      console.info('Codex sound proof:', JSON.stringify({ model: model.id, media: model.media, answer }));
+      expect(answer.toLowerCase()).toContain(word!);
+    },
+    TURN_TIMEOUT_MS + 30_000,
+  );
 });

@@ -1,11 +1,21 @@
-import { homedir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { homedir, hostname } from 'node:os';
+import { existsSync } from 'node:fs';
+import { join, posix, relative, sep } from 'node:path';
 import type { Channel, Os } from '@boite/contracts';
 
 export function currentOs(): Os {
   if (process.platform === 'win32') return 'windows';
   if (process.platform === 'darwin') return 'macos';
   return 'linux';
+}
+
+/**
+ * What other machines and clients call this one: `BOITE_MACHINE_NAME`, else
+ * the host name. Android tells every app its host is `localhost`, so the
+ * phone's server names the phone itself.
+ */
+export function machineName(env: Record<string, string | undefined> = process.env): string {
+  return env.BOITE_MACHINE_NAME?.trim().slice(0, 100) || hostname();
 }
 
 /**
@@ -18,17 +28,29 @@ export function dataDirName(channel: Channel): string {
   return channel === 'dev' ? 'boite2-dev' : 'boite2';
 }
 
-export function defaultDataDir(channel: Channel = 'stable'): string {
+export function defaultDataDir(
+  channel: Channel = 'stable',
+  os: Os = currentOs(),
+  env: Record<string, string | undefined> = process.env,
+  home = homedir(),
+  exists: (path: string) => boolean = existsSync,
+): string {
   const name = dataDirName(channel);
-  switch (currentOs()) {
+  switch (os) {
     case 'windows': {
-      const local = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local');
+      const local = env.LOCALAPPDATA ?? join(home, 'AppData', 'Local');
       return join(local, name);
     }
     case 'macos':
-      return join(homedir(), 'Library', 'Application Support', name);
-    default:
-      return join(homedir(), '.local', 'share', name);
+      return posix.join(home, 'Library', 'Application Support', name);
+    default: {
+      const dataHome = env.XDG_DATA_HOME;
+      const legacy = posix.join(home, '.local', 'share', name);
+      if (!dataHome || !posix.isAbsolute(dataHome)) return legacy;
+      const directory = posix.join(dataHome, name);
+      // An upgrade must not hide conversations stored before XDG support.
+      return exists(posix.join(legacy, 'journal.db')) && !exists(posix.join(directory, 'journal.db')) ? legacy : directory;
+    }
   }
 }
 
@@ -71,19 +93,38 @@ export function agentsDirPath(dataDir: string, providerId: string): string {
 }
 
 /**
- * What `{browserNoop}` becomes in a descriptor: a launcher that takes a URL and
- * exits without opening anything. An agent that would otherwise pop the user's
- * browser mid-turn is pointed at it through `BROWSER`, and the link it printed
- * reaches the user through Boite instead. Written by `AccountStore` before the
- * first spawn, never by the loader.
+ * What `{browserNoop}` becomes in a descriptor: a `BROWSER` value that takes a
+ * URL and exits 0 without opening anything. An agent that would otherwise pop
+ * the user's browser mid-turn is pointed at it, and the link it printed reaches
+ * the user through Boite instead.
+ *
+ * Off Windows it is the script at `browserNoopPath`, written by `AccountStore`
+ * before the first spawn. On Windows it is a Python `webbrowser` command line,
+ * since a `.cmd` file cannot take a sign-in link: Python starts it through
+ * `cmd.exe`, which splits the URL at every `&`, fails, and lets Python fall back
+ * to the default browser. The `%s` makes Python split the value like a POSIX
+ * shell (single quotes keep the backslashes), the URL arrives quoted so `cmd`
+ * reads no `&` in it, and `exit 0` ends before anything else runs. The path
+ * needs backslashes: `cmd` reads `C:/Windows` as switches.
  */
-export function browserNoopPath(dataDir: string): string {
-  return join(dataDir, currentOs() === 'windows' ? 'browser-noop.cmd' : 'browser-noop.sh');
+export function browserNoopCommand(
+  dataDir: string,
+  os: Os = currentOs(),
+  env: Record<string, string | undefined> = process.env,
+): string {
+  if (os !== 'windows') return browserNoopPath(dataDir);
+  const root = [env.SystemRoot, env.SYSTEMROOT, env.windir].find((value) => value !== undefined && /^[a-z]:\\[^'%"]*$/i.test(value)) ?? 'C:\\Windows';
+  return `'${root.replace(/\\+$/, '')}\\System32\\cmd.exe' /d /c exit 0 '"%s"'`;
 }
 
-/** What that launcher holds: a script that ignores its argument and succeeds. */
+/** Where the script `{browserNoop}` names off Windows lives. */
+export function browserNoopPath(dataDir: string): string {
+  return join(dataDir, 'browser-noop.sh');
+}
+
+/** What that script holds: it ignores its argument and succeeds. */
 export function browserNoopScript(): string {
-  return currentOs() === 'windows' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n';
+  return '#!/bin/sh\nexit 0\n';
 }
 
 /**

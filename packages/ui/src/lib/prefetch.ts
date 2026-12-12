@@ -1,3 +1,7 @@
+import { agentsPage as lazyAgentsPage } from './agents-views';
+import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './navigation-views';
+import type { Store } from './store.svelte';
+
 /**
  * The idle prefetch of the chunks the first screen does not draw (App.svelte).
  * Each chunk still loads the moment it is asked for; this only decides what is
@@ -18,18 +22,29 @@ export function prefetchAllowed(link = (globalThis.navigator as (Navigator & { c
 
 /**
  * What is worth fetching ahead: the tour only for a device that has not seen
- * it, the terminal only for the owner, since a paired device cannot open one.
+ * it, the terminal and its drawer only for the owner, since a paired device cannot open one.
  */
 export function prefetchNames<Name extends string>(names: Name[], device: { tourSeen: boolean; owner: boolean }): Name[] {
-  return names.filter((name) => !(name === 'Onboarding' && device.tourSeen) && !(name === 'TerminalDrawer' && !device.owner));
+  return names.filter((name) => !(name === 'Onboarding' && device.tourSeen) && !((name === 'TerminalView' || name === 'TerminalDrawer') && !device.owner));
 }
 
-/** Runs `task` once the page is idle, after the first paint. Safari has no requestIdleCallback. Returns the cancel. */
-export function whenIdle(task: () => void): () => void {
-  if (typeof requestIdleCallback === 'function') {
-    const id = requestIdleCallback(task, { timeout: 1500 });
-    return () => cancelIdleCallback(id);
+/**
+ * The pages beside the chat and the terminal's code, fetched in the same idle
+ * pass: Settings, the Agents page with its first snapshot when its experiment
+ * is on, and xterm for the owner. A first visit then draws its content instead
+ * of "loading"; App's own `import()` of each finds the module already there.
+ */
+export function warmPages(store: Store, agents: boolean): void {
+  const quiet = () => undefined;
+  void lazySettingsShell.load().catch(quiet);
+  if (agents) {
+    void Promise.all([
+      Promise.all([lazyAgentsLayout.load(), lazyAgentsPage.load()]),
+      import('./agents.svelte')
+    ]).then(async ([, { AgentsView }]) => {
+      const view = AgentsView.of(store);
+      if (!view.snapshot && store.connection === 'ready') await view.refresh();
+    }).catch(quiet);
   }
-  const id = setTimeout(task, 300);
-  return () => clearTimeout(id);
+  if (store.owner) void Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-web-links')]).catch(quiet);
 }

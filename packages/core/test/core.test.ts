@@ -1,11 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { echoThread, removeDir, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 import { newId } from '../src/ids.ts';
-import { lockDataDir, parseFlags, resolveHost } from '../src/main.ts';
+import { lockDataDir } from '../src/data-lock.ts';
+import { parseFlags, prepareDataDir, sourceBuildVersion, withUtf8Locale } from '../src/main.ts';
+import { resolveHost } from '../src/listen-host.ts';
 import { dataDirName, defaultDataDir, resolveDataDir } from '../src/paths.ts';
 import { processPlatform } from '../src/platform/index.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
@@ -20,28 +23,112 @@ afterEach(async () => {
   await harness.stop();
 });
 
+test('shutdown still stops owned children and closes the journal when both startup cleanups fail', async () => {
+  const core = harness.core;
+  const child = core.procs.spawn('shutdown-cleanup-fixture', process.execPath,
+    ['-e', 'setInterval(() => {}, 1000);'], { cwd: harness.dataDir });
+  const drafts = spyOn(core.drafts, 'close').mockRejectedValue(new Error('draft cleanup fixture'));
+  const uploads = spyOn(core.attachmentUploads, 'close').mockRejectedValue(new Error('upload cleanup fixture'));
+  const log = spyOn(core, 'log');
+  try {
+    expect(await harness.stop()).toBeUndefined();
+    expect(drafts).toHaveBeenCalledTimes(1);
+    expect(uploads).toHaveBeenCalledTimes(1);
+    expect(core.journal.isClosed()).toBe(true);
+    expect(await child.exited).not.toBe(0);
+    // Shutdown closes native exit tracing; inspect the captured child itself.
+    expect(processPlatform.runningSince(child.record.pid)).toBeNull();
+    const warnings = log.mock.calls.filter(([level]) => level === 'warn').map(([, message]) => message);
+    expect(warnings).toContain('draft shutdown cleanup failed: Error: draft cleanup fixture');
+    expect(warnings).toContain('attachment shutdown cleanup failed: Error: upload cleanup fixture');
+  } finally {
+    drafts.mockRestore(); uploads.mockRestore(); log.mockRestore();
+    if (!core.journal.isClosed()) await core.close();
+    await child.exited;
+    await removeDir(harness.dataDir);
+  }
+});
+
 describe('projects', () => {
-  test('removing a project drains turns and deletes its projection rows', async () => {
-    const client = await harness.connect();
-    const { threadId } = await echoThread(harness, client);
-    const projectId = harness.core.projects.require(harness.core.threads.require(threadId).projectId).id;
-    await client.call('turns.start', { threadId, prompt: '[sleep:60000]', clientRequestId: 'remove-request' });
-    expect(harness.core.journal.turnRequest(threadId, 'remove-request')).not.toBeNull();
-    await client.call('projects.remove', { projectId });
-    expect(harness.core.scheduler.state().running).toHaveLength(0);
-    expect(harness.core.journal.listTurns(threadId)).toEqual([]);
-    expect(harness.core.journal.listMessages(threadId)).toEqual([]);
-    expect(harness.core.journal.getThread(threadId)).toBeNull();
-    expect(harness.core.journal.turnRequest(threadId, 'remove-request')).toBeNull();
+  test('removing a project drains turns and re-adding its folder restores the history after restart', async () => {
+    await harness.stop();
+    const dataDir = mkdtempSync(join(tmpdir(), 'boite-removed-project-'));
+    try {
+      harness = await startTestCore({ dataDir });
+      const client = await harness.connect();
+      const { threadId } = await echoThread(harness, client);
+      const project = harness.core.projects.require(harness.core.threads.require(threadId).projectId);
+      const doneThread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: harness.core.threads.require(threadId).accountId });
+      const plugin = { pluginId: 'review-fixture', pluginName: 'Review fixture' };
+      const done = harness.core.threads.archive(doneThread.id, true, true, plugin);
+      expect(done.doneAt).toBeNumber();
+      const turn = await client.call('turns.start', { threadId, prompt: '[sleep:60000]', clientRequestId: 'remove-request' });
+      await client.call('projects.remove', { projectId: project.id });
+      expect(harness.core.scheduler.state().running).toHaveLength(0);
+      expect(harness.core.journal.getThread(threadId)).toBeNull();
+      expect(harness.core.journal.getProject(project.id)).toBeNull();
+      await harness.stop();
+
+      harness = await startTestCore({ dataDir });
+      const restarted = await harness.connect();
+      expect(await restarted.call('threads.list', { includeArchived: true })).toEqual([]);
+      expect(await restarted.call('projects.list', {})).toEqual([]);
+      expect(await restarted.call('projects.add', { path: project.path })).toMatchObject({ id: project.id, doneThreads: 1 });
+      expect(await restarted.call('threads.get', { threadId: done.id })).toMatchObject({
+        id: done.id, archived: true, doneAt: done.doneAt, archiveReason: { type: 'plugin', ...plugin },
+      });
+      const restored = await restarted.call('threads.get', { threadId });
+      expect(restored.archived).toBe(false);
+      expect(restored.turns.map(row => row.id)).toEqual([turn.id]);
+      expect(restored.messages[0]?.parts[0]).toMatchObject({ text: '[sleep:60000]' });
+      expect(harness.core.journal.turnRequest(threadId, 'remove-request')?.turn_id).toBe(turn.id);
+    } finally {
+      await harness.stop();
+      await removeDir(dataDir);
+    }
   });
-  test('removing a project stops remaining processes before deleting their rows', async () => {
+  test('a thread archived before its project is removed comes back as it was, and an add during the removal is refused before any write', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const project = harness.core.projects.require(harness.core.threads.require(threadId).projectId);
+    await client.call('threads.archive', { threadId, archived: true });
+    const before = harness.core.journal.getThread(threadId)!;
+    const open = (await echoThread(harness, client, 'still open')).threadId;
+    expect(harness.core.threads.require(open).projectId).toBe(project.id);
+    const removing = harness.core.projects.remove(project.id);
+    expect(() => harness.core.projects.add(project.path)).toThrow('this project is being removed');
+    // Another client cannot reopen a thread to run a turn on it while its project goes.
+    expect(() => harness.core.threads.archive(open, false)).toThrow('project is being removed');
+    await removing;
+    expect((await client.call('projects.list', {})).some((listed) => listed.id === project.id)).toBe(false);
+    await client.call('projects.add', { path: project.path });
+    expect(harness.core.journal.getThread(threadId)).toEqual(before);
+  });
+  test('a removal that fails leaves the project listed and its open threads open', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const projectId = harness.core.threads.require(threadId).projectId!;
+    const stopThread = harness.core.terminals.stopThread.bind(harness.core.terminals);
+    harness.core.terminals.stopThread = async () => { throw new Error('a shell would not stop'); };
+    try {
+      expect(await thrown(client.call('projects.remove', { projectId }))).toThrow();
+    } finally {
+      harness.core.terminals.stopThread = stopThread;
+    }
+    expect(harness.core.journal.getThread(threadId)?.archived).toBe(false);
+    expect((await client.call('projects.list', {})).some((listed) => listed.id === projectId)).toBe(true);
+  });
+  test('removing a project stops remaining processes and keeps their trace', async () => {
     const client = await harness.connect();
     const { threadId } = await echoThread(harness, client);
     const projectId = harness.core.projects.require(harness.core.threads.require(threadId).projectId).id;
-    harness.core.procs.spawnChild(threadId, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: harness.dataDir });
+    const child = harness.core.procs.spawnChild(threadId, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: harness.dataDir });
     await client.call('projects.remove', { projectId });
     expect(harness.core.procs.liveCount(threadId)).toBe(0);
-    expect(harness.core.journal.listProcesses(threadId, 10)).toEqual([]);
+    // Native Windows events also trace descendants: a console host the removal
+    // kills before it can be read stays as a nameless row. Count what this core launched.
+    const launched = harness.core.journal.listProcesses(threadId, 10).filter((row) => row.parentPid === process.pid);
+    expect(launched.map((row) => row.pid)).toEqual([child.pid!]);
   });
   test('a path that is not a directory is refused with the path', async () => {
     const client = await harness.connect();
@@ -69,6 +156,8 @@ describe('settings', () => {
     const client = await harness.connect();
     const defaults = await client.call('settings.get', {});
     expect(defaults).toEqual({
+      threadDeletionRetentionDays: 30,
+      threadDoneRetentionDays: 3,
       worktreeStorage: { mode: 'project', directory: null },
       warmProcessMinutes: 0,
       listenOnLan: false,
@@ -76,12 +165,19 @@ describe('settings', () => {
       agentMemoryBudgetPercent: 60,
       threadMemoryCapMb: 0,
       memoryReserveMb: 0,
+      memoryProtection: true,
       focusGuard: true,
       muteAgents: true,
       reapOrphans: true,
       autoUpdateHarnesses: false,
+      autoCompact: { tokens: null, moments: ['cache-expiry'] },
       // Off only because the harness turns it off; a missing value reads as on.
       asyncQuestions: false,
+      shortAnswers: false,
+      // Open only because the harness opens them; a first start closes all three.
+      agentBotCreation: 'free',
+      coordinationReach: 'group',
+      contacts: true,
     });
 
     const next = await client.call('settings.set', { warmProcessMinutes: 3 });
@@ -258,6 +354,26 @@ describe('the bind address', () => {
   });
 });
 
+test('a core started without a locale gives its agents UTF-8, and keeps any locale it was given', () => {
+  const bare: Record<string, string | undefined> = {};
+  withUtf8Locale(bare, 'darwin');
+  expect(bare['LANG']).toBe('en_US.UTF-8');
+  const chosen: Record<string, string | undefined> = { LC_ALL: 'fr_FR.UTF-8' };
+  withUtf8Locale(chosen, 'linux');
+  expect(chosen['LANG']).toBeUndefined();
+  const windows: Record<string, string | undefined> = {};
+  withUtf8Locale(windows, 'win32');
+  expect(windows).toEqual({});
+});
+
+test('a core from the sources runs as the build the test harness names, and a bundle keeps its stamped version', () => {
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '2.0.0-test.0' }, false)).toBe('2.0.0-test.0');
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '' }, false)).toBeUndefined();
+  expect(sourceBuildVersion({}, false)).toBeUndefined();
+  // A Release bundle told to be a Dev build stays the Release it was compiled as.
+  expect(sourceBuildVersion({ BOITE_BUILD_VERSION: '2.0.0-test.0' }, true)).toBeUndefined();
+});
+
 describe('the data directory lock', () => {
   // A pid nothing holds: high enough that no live process wears it here, and
   // `alive()` says so on both platforms.
@@ -324,6 +440,42 @@ describe('the data directory lock', () => {
     release();
   });
 
+  test('a start key decides alone: a stepped wall clock leaves the holder its lock, another run loses it', () => {
+    // An NTP step after the core started: its Linux start and boot times read
+    // hours after the time it wrote, yet the boot and start ticks are the same.
+    const file = join(dir, 'core.lock');
+    const lockedAt = Date.parse('2026-09-27T03:29:39Z');
+    const drifted = () => lockedAt + 3_600_000;
+    const key = () => 'boot-a:4242';
+    writeFileSync(file, JSON.stringify({ pid: process.ppid, startedAt: lockedAt, startKey: 'boot-a:4242' }), 'utf8');
+    expect(() => lockDataDir(dir, drifted, drifted, key)).toThrow(`another core is already running on ${dir}`);
+    // A later boot, or a later process in the same boot, is another run.
+    for (const other of ['boot-b:4242', 'boot-a:9000']) {
+      writeFileSync(file, JSON.stringify({ pid: process.ppid, startedAt: lockedAt, startKey: other }), 'utf8');
+      const release = lockDataDir(dir, () => lockedAt, () => 0, key);
+      expect(JSON.parse(readFileSync(file, 'utf8')) as { pid: number }).toMatchObject({ pid: process.pid });
+      release();
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('the data directory is private to its owner, an existing one included', () => {
+    chmodSync(dir, 0o755);
+    prepareDataDir(dir);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    const fresh = join(dir, 'fresh', 'boite2');
+    prepareDataDir(fresh);
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+  });
+
+  test('a lock written before the last boot is taken over even when no start time can be read', () => {
+    // macOS: startedAt is null, and after a power cut the dead core's pid is worn by a daemon.
+    const file = join(dir, 'core.lock');
+    writeFileSync(file, JSON.stringify({ pid: process.ppid, startedAt: Date.parse('2026-09-27T03:29:39Z') }), 'utf8');
+    const release = lockDataDir(dir, () => null, () => Date.parse('2026-09-27T08:00:00Z'));
+    expect(JSON.parse(readFileSync(file, 'utf8')) as { pid: number }).toMatchObject({ pid: process.pid });
+    release();
+  });
+
   test('a holder that started before its lock, within the clock margin, or at a time nobody can read keeps it', () => {
     const lockedAt = Date.now();
     for (const started of [lockedAt - 300, lockedAt + 500, null]) {
@@ -339,6 +491,11 @@ describe('the data directory lock', () => {
     expect(started!).toBeLessThanOrEqual(Date.now());
     expect(started!).toBeGreaterThanOrEqual(Date.now() - process.uptime() * 1000 - 2000);
     expect(processPlatform.startedAt(DEAD_PID)).toBeNull();
+    if (process.platform === 'linux') {
+      expect(processPlatform.startKey?.(process.pid)).toMatch(/^[0-9a-f-]{36}:\d+$/);
+      expect(processPlatform.startKey?.(process.pid)).toBe(processPlatform.startKey?.(process.pid) ?? '');
+      expect(processPlatform.startKey?.(DEAD_PID)).toBeNull();
+    }
     // A lock older than the parent process names it, and the real reading takes it over.
     writeFileSync(join(dir, 'core.lock'), JSON.stringify({ pid: process.ppid, startedAt: 0 }), 'utf8');
     const release = lockDataDir(dir);

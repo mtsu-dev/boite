@@ -1,4 +1,7 @@
 import { resolve } from 'node:path';
+import { coreFiles, coreShards, parseShard, runnerKey } from '../../../scripts/ci/core-shards.ts';
+import { announce, failedTests, namePattern, quarantined } from '../../../scripts/ci/flaky.ts';
+import { buildLauncher } from './build-launcher.ts';
 
 // Fresh processes avoid reusing native runtime state between test files.
 const core = resolve(import.meta.dir, '..');
@@ -11,14 +14,32 @@ const workers = Number(workerValue);
 if (!Number.isInteger(workers) || workers < 1 || workers > 8) {
   throw new Error(`BOITE_TEST_WORKERS/--workers: expected an integer from 1 to 8, received ${workerValue}`);
 }
+// One CI shard of the files, cut on their recorded seconds on this platform (scripts/ci/core-shards.ts).
+const shardOption = args.indexOf('--shard');
+const shardValue = shardOption < 0 ? process.env.BOITE_TEST_SHARD || undefined : args.splice(shardOption, 2)[1] ?? '';
+const shard = shardValue === undefined ? undefined : parseShard(shardValue);
 if (!args.some(arg => arg === '--timeout' || arg.startsWith('--timeout='))) {
   args.push('--timeout', '60000');
 }
 
-const files = [...new Bun.Glob('**/*.test.ts').scanSync({ cwd: resolve(core, 'test') })].sort();
-if (!files.length) throw new Error(`${resolve(core, 'test')}: expected at least one .test.ts file`);
-const running = new Set<Bun.Subprocess>();
+// A file whose process stops answering, its event loop blocked where no test timeout can fire, is
+// ended here with what it printed, rather than holding the whole run until the job is cancelled.
+const fileDeadlineMs = Number(process.env.BOITE_TEST_FILE_DEADLINE_MS ?? 300_000);
+if (!Number.isInteger(fileDeadlineMs) || fileDeadlineMs < 1000) {
+  throw new Error(`BOITE_TEST_FILE_DEADLINE_MS: expected at least 1000, received ${process.env.BOITE_TEST_FILE_DEADLINE_MS}`);
+}
+
+// The Linux launcher the registry spawns agents through (src/platform/linux-launcher.ts), built from source first.
+if (process.platform === 'linux') buildLauncher();
+
+const all = coreFiles(resolve(core, 'test'));
+if (!all.length) throw new Error(`${resolve(core, 'test')}: expected at least one .test.ts file`);
+// Longest recorded first, so a slow file does not start last and hold the run alone.
+const files = coreShards(all, shard?.count ?? 1, runnerKey())[(shard?.index ?? 1) - 1]!.files;
+if (shard) console.log(`Core shard ${shard.index}/${shard.count}: ${files.length} of ${all.length} files`);
+const running = new Map<Bun.Subprocess, () => Promise<void>>();
 const failures: string[] = [];
+const retried: string[] = [];
 const totals = { pass: 0, skip: 0, fail: 0 };
 const started = performance.now();
 let next = 0;
@@ -29,36 +50,76 @@ let interrupted = false;
 function stop() {
   interrupted = true;
   halted = true;
-  for (const child of running) child.kill();
+  for (const terminate of running.values()) void terminate();
 }
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 
-async function runFile(file: string) {
-  const child = Bun.spawn([process.execPath, 'test', resolve(core, 'test', file), ...args], {
+async function attempt(file: string, extra: string[]) {
+  // The capture process and its fixtures need a private WinSta0 desktop.
+  const desktop = process.platform === 'win32' && file === 'window-capture-windows.test.ts';
+  const entry = desktop ? resolve(core, 'test/fixtures/window-capture-desktop.ts') : 'test';
+  const child = Bun.spawn([process.execPath, entry, resolve(core, 'test', file), ...args, ...extra], {
     cwd: core, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', windowsHide: true,
     env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
   });
-  running.add(child);
+  let stopping: Promise<void> | undefined;
+  const terminate = () => stopping ??= (async () => {
+    if (child.exitCode !== null) return;
+    if (desktop) {
+      // The launcher starts Bun and its PowerShell fixtures on the private desktop.
+      const { treeKill } = await import('../src/platform/windows/tree-kill.ts');
+      if (child.exitCode !== null) return;
+      await treeKill(child.pid);
+    }
+    if (child.exitCode === null) child.kill();
+  })();
+  running.set(child, terminate);
+  let overdue = false;
+  const begun = performance.now();
+  const deadline = setTimeout(() => {
+    overdue = true;
+    void terminate();
+  }, fileDeadlineMs);
   try {
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
     ]);
-    console.log(`\n=== ${file} (exit ${code}) ===`);
+    const label = extra.length ? `${file}, retry` : file;
+    // The seconds feed core-durations.json (bun scripts/ci/core-shards.ts refresh <run id>).
+    const seconds = ((performance.now() - begun) / 1000).toFixed(2);
+    console.log(`\n=== ${label} (exit ${code}, ${seconds} s${overdue ? `, ended after ${fileDeadlineMs} ms without finishing` : ''}) ===`);
     if (stdout) process.stdout.write(stdout);
     if (stderr) process.stderr.write(stderr);
-    const output = (stdout + '\n' + stderr).replace(/\x1b\[[0-9;]*m/g, '');
-    for (const field of ['pass', 'skip', 'fail'] as const) {
-      totals[field] += Number(output.match(new RegExp(`(?:^|\\n)\\s*(\\d+) ${field}\\s*(?:\\n|$)`))?.[1] ?? 0);
-    }
-    if (code !== 0) failures.push(file);
-    completed++;
+    return { code, overdue, output: (stdout + '\n' + stderr).replace(/\x1b\[[0-9;]*m/g, '') };
   } finally {
+    clearTimeout(deadline);
     // Also reap a captured process if reading its output failed.
-    if (child.exitCode === null) child.kill();
+    await terminate();
     await child.exited;
     running.delete(child);
   }
+}
+
+async function runFile(file: string) {
+  const first = await attempt(file, []);
+  for (const field of ['pass', 'skip', 'fail'] as const) {
+    totals[field] += Number(first.output.match(new RegExp(`(?:^|\\n)\\s*(\\d+) ${field}\\s*(?:\\n|$)`))?.[1] ?? 0);
+  }
+  // A known flaky test gets one more run on its own (scripts/ci/quarantine.json).
+  const retry = first.code !== 0 && !first.overdue && !halted
+    ? quarantined(failedTests(first.output), [resolve(core, 'test', file)])
+    : undefined;
+  if (retry) {
+    announce(retry);
+    const second = await attempt(file, ['-t', namePattern(retry)]);
+    if (second.code === 0) {
+      totals.fail -= retry.length;
+      totals.pass += retry.length;
+      retried.push(...retry.map(entry => `${file} > ${entry.test}`));
+    } else failures.push(file);
+  } else if (first.code !== 0) failures.push(file);
+  completed++;
 }
 
 try {
@@ -73,8 +134,8 @@ try {
   if (errors.length) throw new AggregateError(errors.map(result => result.reason), 'Core test runner failed');
 } finally {
   halted = true;
-  for (const child of running) child.kill();
-  await Promise.all([...running].map(child => child.exited));
+  await Promise.all([...running.values()].map(terminate => terminate()));
+  await Promise.all([...running.keys()].map(child => child.exited));
   process.removeListener('SIGINT', stop);
   process.removeListener('SIGTERM', stop);
 }

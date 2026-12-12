@@ -1,11 +1,25 @@
 <script lang="ts">
+  import SettingsSection from './SettingsSection.svelte';
+  import PolicyLock from './PolicyLock.svelte';
+  import SettingField from './SettingField.svelte';
+  import SettingSwitch from './SettingSwitch.svelte';
+  import { lockedBy } from '../lib/policy';
+  import { errorText } from '../lib/errors';
   import InfoTip from './InfoTip.svelte';
+  import VoiceInputSettings from './VoiceInputSettings.svelte';
+  import ChoiceSelect from './ChoiceSelect.svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { AlertTriangle, Check, Download, LoaderCircle, Trash2 } from '@lucide/svelte';
   import { RpcErrorCode, type SpeechConfig, type SpeechModel, type SpeechStatus } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   let { store, readOnly = false }: { store: Store; readOnly?: boolean } = $props();
+  /** A phone reads the engine as a label and its value, the row opening a sheet, as Appearance does. */
+  const phone = new MediaQuery('(max-width: 720px)');
+  /** The admin policy's dictation: `local` keeps the cloud engines off, `off` every engine and download. */
+  const dictation = $derived(lockedBy(store.policy, 'dictation') ? store.policy?.values.dictation ?? null : null);
+  const off = $derived(dictation === 'off');
   let config = $state<SpeechConfig | null>(null);
   let status = $state<SpeechStatus | null>(null);
   let groqKey = $state(''), openrouterKey = $state('');
@@ -17,7 +31,7 @@
   let unsupported = $state(false);
   let savedTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+  const message = (cause: unknown): string => (errorText(cause));
   const missing = (cause: unknown): boolean => cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound;
   const machine = $derived(store.core?.hostname ?? strings.app.name);
 
@@ -63,14 +77,30 @@
     savedTimer = setTimeout(() => (saved = false), 2400);
   }
 
-  /** Every choice applies at once. Typed keys and paths wait for their own button. */
-  async function apply(patch: Partial<SpeechConfig> = {}, keys: { groqKey?: string; openrouterKey?: string } = {}) {
+  let applying: Promise<unknown> = Promise.resolve();
+  /** How many times each typed field was edited: a value typed back to what it was is still an edit. */
+  const edits: Partial<Record<keyof SpeechConfig, number>> = {};
+  const edited = (key: keyof SpeechConfig) => { edits[key] = (edits[key] ?? 0) + 1; };
+  /**
+   * Every choice applies at once, a path when its field loses focus, typed keys with their button.
+   * One write at a time, each sending the fields as they are when its turn comes, so an older answer
+   * never lands after a newer one. A field edited while a write is out keeps the edit, the patched
+   * field included: the answer lands its patch only on a field nobody typed in since it left.
+   */
+  function apply(patch: Partial<SpeechConfig> = {}, keys: { groqKey?: string; openrouterKey?: string } = {}): Promise<void> {
+    const run = applying.then(() => write(patch, keys));
+    applying = run.catch(() => undefined);
+    return run;
+  }
+  async function write(patch: Partial<SpeechConfig>, keys: { groqKey?: string; openrouterKey?: string }) {
     if (!config || !store.client) return;
+    const seen = { ...edits };
     const next = { ...config, ...patch };
     busy = true; saved = false; error = '';
     try {
       status = await store.client.call('speech.configure', { ...next, ...keys });
-      config = next;
+      const landed = Object.fromEntries(Object.entries(patch).filter(([key]) => edits[key as keyof SpeechConfig] === seen[key as keyof SpeechConfig]));
+      config = { ...config!, ...landed };
       if (keys.groqKey !== undefined) groqKey = '';
       if (keys.openrouterKey !== undefined) openrouterKey = '';
       flash();
@@ -98,12 +128,14 @@
 
   async function addLink(event: SubmitEvent) {
     event.preventDefault();
+    if (off) return;
     const url = link.trim();
     if (url && await manage('speech.install', { url })) link = '';
   }
 
   function saveKeys(event: SubmitEvent) {
     event.preventDefault();
+    if (dictation !== null) return;
     void apply({}, { ...(groqKey.trim() ? { groqKey: groqKey.trim() } : {}), ...(openrouterKey.trim() ? { openrouterKey: openrouterKey.trim() } : {}) });
   }
 
@@ -113,11 +145,16 @@
   /** A path set by hand wins over the list, so no row is the one in use. */
   const active = $derived(config && !config.modelPath ? config.model : null);
   const current = $derived(status?.models.find((model) => model.id === config?.model));
+  const mainModels = $derived(status?.models.filter((model) => !model.legacy) ?? []);
+  const legacyModels = $derived(status?.models.filter((model) => model.legacy && (model.installed || model.id === config?.model || model.id === status?.downloading)) ?? []);
   const fetching = $derived(status?.models.find((model) => model.id === status?.downloading));
   const modelName = $derived(config?.modelPath ? config.modelPath.split(/[\\/]/).at(-1) ?? '' : current?.name ?? config?.model ?? '');
   const meta = (model: SpeechModel): string => [
     model.bytes ? `${megabytes(model.bytes)} ${strings.units.megabytes}` : '',
     model.tier ? strings.speech.tiers[model.tier] : model.host ?? '',
+    model.backend === 'whistle' ? strings.speech.whistleLanguages : model.backend === 'parakeet' ? strings.speech.parakeetLanguages : model.backend === 'cohere' ? strings.speech.cohereLanguages : '',
+    // A core from before the live tier marks Nemotron by its streaming flag alone.
+    model.streaming && model.tier !== 'live' ? strings.speech.streaming : '',
   ].filter(Boolean).join(' · ');
   /** What the top line says: one state, at most one action. */
   const stage = $derived.by((): 'ready' | 'downloading' | 'failed' | 'broken' | 'local' | 'api' => {
@@ -131,24 +168,39 @@
   const tone = $derived(stage === 'ready' ? 'ok' : stage === 'failed' || stage === 'broken' ? 'bad' : stage === 'downloading' ? 'busy' : '');
 </script>
 
+{#snippet modelRow(model: SpeechModel)}
+  <div class="switch-row model" data-testid="voice-model-{model.id}">
+    <button type="button" role="radio" class="pick" aria-checked={active === model.id} disabled={busy || off || status?.downloading === model.id} onclick={() => pick(model)}>
+      <span class="radio" aria-hidden="true"></span>
+      <span class="text">{model.name}<span class="hint">{meta(model)}</span></span>
+    </button>
+    {#if status?.downloading === model.id}
+      <LoaderCircle size={16} class="spinner" aria-label={strings.speech.downloading} />
+    {:else if model.installed}
+      <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void manage('speech.uninstall', { model: model.id })}><Trash2 size={15} /></button>
+    {:else}
+      <button type="button" class="quiet small" data-testid="voice-model-download-{model.id}" disabled={busy || off || status?.installing} onclick={() => void manage('speech.install', { model: model.id })}><Download size={14} /><span class="ui-label">{strings.speech.download}</span></button>
+    {/if}
+  </div>
+{/snippet}
+
 <div class="page" data-testid="voice-settings">
-  <header>
-    <h1>{strings.speech.heading}<InfoTip topic={strings.speech.heading} text={strings.speech.description} /></h1>
-    {#if saved}<span class="saved" role="status"><Check size={14} />{strings.speech.saved}</span>{/if}
-  </header>
+  {#if saved}<p class="saved" role="status"><Check size={14} /><span class="ui-label">{strings.speech.saved}</span></p>{/if}
+
+  <VoiceInputSettings />
 
   {#if unsupported}
     <section class="card status" data-testid="voice-status" data-state="unsupported">
       <div class="status-line">
         <AlertTriangle size={16} class="alert" />
-        <div class="text">{strings.speech.unsupported.replace('{machine}', machine)}<span class="hint">{strings.speech.unsupportedHint}</span></div>
+        <div class="text">{fill(strings.speech.unsupported, { machine })}<span class="hint">{strings.speech.unsupportedHint}</span></div>
       </div>
     </section>
   {:else if !store.owner || readOnly}
     <section class="card status" data-testid="voice-status" data-state={status?.ready ? 'ready' : 'setup'}>
       <div class="status-line">
         <span class="dot" class:ok={status?.ready}></span>
-        <div class="text">{status?.ready ? strings.speech.ready : strings.speech.notReady}<span class="hint">{strings.speech.ownerOnly}</span></div>
+        <div class="text ui-label-box"><span class="ui-label">{status?.ready ? strings.speech.ready : strings.speech.notReady}</span><InfoTip topic={strings.speech.heading} text={strings.speech.ownerOnly} /></div>
       </div>
     </section>
   {:else if config && status}
@@ -173,15 +225,15 @@
           {/if}
         </div>
         {#if stage === 'downloading'}
-          <button type="button" class="quiet small" disabled={busy} data-testid="voice-install-cancel" onclick={() => void manage('speech.installCancel')}>{strings.common.cancel}</button>
+          <button type="button" class="quiet small" disabled={busy} data-testid="voice-install-cancel" onclick={() => void manage('speech.installCancel')}><span class="ui-label">{strings.common.cancel}</span></button>
         {:else if stage === 'broken'}
-          <button type="button" class="primary small" data-testid="voice-repair" disabled={busy} onclick={() => void apply()}>{strings.speech.repair}</button>
+          <button type="button" class="primary small" data-testid="voice-repair" disabled={busy || off} onclick={() => void apply()}><span class="ui-label">{strings.speech.repair}</span></button>
         {:else if stage === 'local' || stage === 'failed'}
-          <button type="button" class="primary small" data-testid="voice-install" disabled={busy} onclick={() => void manage('speech.install')}>
-            <Download size={14} />{stage === 'failed' ? strings.speech.tryAgain : strings.speech.setUp}
+          <button type="button" class="primary small" data-testid="voice-install" disabled={busy || off} onclick={() => void manage('speech.install')}>
+            <Download size={14} /><span class="ui-label">{stage === 'failed' ? strings.common.retry : strings.speech.setUp}</span>
           </button>
         {:else if stage === 'ready' && status.engine === 'local' && status.runtimeOutdated}
-          <button type="button" class="small" data-testid="voice-update" disabled={busy} onclick={() => void manage('speech.install')}>{strings.speech.update}</button>
+          <button type="button" class="small" data-testid="voice-update" disabled={busy || off} onclick={() => void manage('speech.install')}><span class="ui-label">{strings.speech.update}</span></button>
         {/if}
       </div>
       {#if stage === 'downloading'}<progress value={status.downloadedBytes} max={status.totalBytes || undefined}></progress>{/if}
@@ -193,104 +245,106 @@
     {#if pollError && pollError !== error}<p class="error" role="alert" data-testid="voice-poll-error">{pollError}</p>{/if}
 
     <section class="card">
-      <div class="switch-row">
-        <span class="text">{strings.speech.engine}<InfoTip topic={strings.speech.engine} text={strings.speech.engineHint} /></span>
+      <SettingField title={strings.speech.engine} help={strings.speech.engineHint} field={false} class={phone.current ? 'value' : ''}>
+        {#snippet actions()}<PolicyLock {store} keys={['dictation']} />{/snippet}
+        {#snippet control()}
+        {#if phone.current}
+          <ChoiceSelect row label={strings.speech.engine} value={config!.engine} testid="voice-engine-current" optionTestid={(id) => `voice-${id}`}
+            options={[{ id: 'local' as const, name: strings.speech.local, disabled: busy || off }, { id: 'api' as const, name: strings.speech.api, disabled: busy || dictation !== null }]}
+            onpick={(engine) => { if (config!.engine !== engine) void apply({ engine }); }} />
+        {:else}
         <div class="segmented" role="radiogroup" aria-label={strings.speech.engine}>
-          <button type="button" role="radio" class:on={config.engine === 'local'} aria-checked={config.engine === 'local'} data-testid="voice-local" disabled={busy} onclick={() => { if (config!.engine !== 'local') void apply({ engine: 'local' }); }}>{strings.speech.local}</button>
-          <button type="button" role="radio" class:on={config.engine === 'api'} aria-checked={config.engine === 'api'} data-testid="voice-api" disabled={busy} onclick={() => { if (config!.engine !== 'api') void apply({ engine: 'api' }); }}>{strings.speech.api}</button>
+          <button type="button" role="radio" class:on={config!.engine === 'local'} aria-checked={config!.engine === 'local'} data-testid="voice-local" disabled={busy || off} onclick={() => { if (config!.engine !== 'local') void apply({ engine: 'local' }); }}><span class="ui-label">{strings.speech.local}</span></button>
+          <button type="button" role="radio" class:on={config!.engine === 'api'} aria-checked={config!.engine === 'api'} data-testid="voice-api" disabled={busy || dictation !== null} onclick={() => { if (config!.engine !== 'api') void apply({ engine: 'api' }); }}><span class="ui-label">{strings.speech.api}</span></button>
         </div>
-      </div>
-      <div class="switch-row">
-        <span class="text" id="voice-language-label">{strings.speech.language}<InfoTip topic={strings.speech.language} text={strings.speech.languageHint} /></span>
-        <input class="language" data-testid="voice-language" maxlength="2" pattern={'[a-z]{2}|'} value={config.language} placeholder="auto" aria-labelledby="voice-language-label" spellcheck="false"
-          onchange={(event) => { const value = event.currentTarget.value.trim().toLowerCase(); if (value !== config!.language && /^([a-z]{2})?$/.test(value)) void apply({ language: value }); }} />
-      </div>
+        {/if}
+        {/snippet}
+      </SettingField>
+      <SettingField title={strings.speech.language} help={strings.speech.languageHint}>
+        {#snippet control(attributes)}
+          <input {...attributes} class="language" data-testid="voice-language" maxlength="2" pattern={'[a-z]{2}|'} value={config!.language} placeholder={strings.speech.languageAuto} spellcheck="false" disabled={off}
+            onchange={(event) => { const value = event.currentTarget.value.trim().toLowerCase(); if (value !== config!.language && /^([a-z]{2})?$/.test(value)) void apply({ language: value }); }} />
+        {/snippet}
+      </SettingField>
     </section>
 
     {#if config.engine === 'local'}
-      <section class="card" data-testid="voice-models">
+      <SettingsSection testid="voice-models" title={strings.speech.model} info={strings.speech.modelHint}>
         {#if status.models}
-        <h2>{strings.speech.model}<InfoTip topic={strings.speech.model} text={strings.speech.modelHint} /></h2>
         <div class="models" role="radiogroup" aria-label={strings.speech.model}>
-          {#each status.models as model (model.id)}
-            <div class="switch-row model" data-testid="voice-model-{model.id}">
-              <button type="button" role="radio" class="pick" aria-checked={active === model.id} disabled={busy || status.downloading === model.id} onclick={() => pick(model)}>
-                <span class="radio" aria-hidden="true"></span>
-                <span class="text">{model.name}<span class="hint">{meta(model)}</span></span>
-              </button>
-              {#if status.downloading === model.id}
-                <LoaderCircle size={16} class="spinner" aria-label={strings.speech.downloading} />
-              {:else if model.installed}
-                <button type="button" class="icon ghost" title={fill(strings.speech.remove, { model: model.name })} aria-label={fill(strings.speech.remove, { model: model.name })} data-testid="voice-model-remove-{model.id}" disabled={busy} onclick={() => void manage('speech.uninstall', { model: model.id })}><Trash2 size={15} /></button>
-              {:else}
-                <button type="button" class="quiet small" data-testid="voice-model-download-{model.id}" disabled={busy || status.installing} onclick={() => void manage('speech.install', { model: model.id })}><Download size={14} />{strings.speech.download}</button>
-              {/if}
-            </div>
+          {#each mainModels as model (model.id)}
+            {@render modelRow(model)}
           {/each}
         </div>
         <form class="switch-row link" onsubmit={addLink}>
-          <span class="text" id="voice-link-label">{strings.speech.link}<InfoTip topic={strings.speech.link} text={strings.speech.linkHint} /></span>
+          <span class="text ui-label-box" id="voice-link-label"><span class="ui-label">{strings.speech.link}</span><InfoTip topic={strings.speech.link} text={strings.speech.linkHint} /></span>
           <div class="field">
-            <input type="url" inputmode="url" spellcheck="false" autocomplete="off" data-testid="voice-model-url" aria-labelledby="voice-link-label" placeholder={strings.speech.linkPlaceholder} bind:value={link} />
-            <button type="submit" class="small" data-testid="voice-model-add" disabled={busy || status.installing || !link.trim()}>{strings.speech.add}</button>
+            <input type="url" inputmode="url" spellcheck="false" autocomplete="off" data-testid="voice-model-url" aria-labelledby="voice-link-label" placeholder={strings.speech.linkPlaceholder} disabled={off} bind:value={link} />
+            <button type="submit" class="small" data-testid="voice-model-add" disabled={busy || off || status.installing || !link.trim()}><span class="ui-label">{strings.speech.add}</span></button>
           </div>
         </form>
         {/if}
-        <details class="disclosure">
-          <summary>{strings.speech.advanced}</summary>
-          <div class="paths">
-            <label>{strings.speech.executable}<input data-testid="voice-executable" bind:value={config.executable} spellcheck="false" placeholder={status.canInstallRuntime ? '' : 'whisper-cli'} /></label>
-            <label>{strings.speech.modelPath}<input data-testid="voice-model-path" bind:value={config.modelPath} spellcheck="false" /></label>
-            <div class="actions">
-              <button type="button" class="small" data-testid="voice-save-paths" disabled={busy} onclick={() => void apply()}>{strings.speech.savePaths}</button>
-              <InfoTip topic={strings.speech.advanced} text={strings.speech.pathHint} />
+        <details class="disclosure" open={legacyModels.some((model) => model.id === active)}>
+          <summary><span class="ui-label">{strings.speech.advanced}</span></summary>
+          {#if legacyModels.length}
+            <div class="models" role="radiogroup" aria-label={strings.speech.advanced}>
+              {#each legacyModels as model (model.id)}
+                {@render modelRow(model)}
+              {/each}
             </div>
+          {/if}
+          <div class="paths">
+            <label>{strings.speech.executable}<input data-testid="voice-executable" disabled={off} bind:value={config.executable} oninput={() => edited('executable')} onchange={() => void apply()} spellcheck="false" placeholder={status.canInstallRuntime ? '' : 'whisper-cli'} /></label>
+            <label>{strings.speech.modelPath}<input data-testid="voice-model-path" disabled={off} bind:value={config.modelPath} oninput={() => edited('modelPath')} onchange={() => void apply()} spellcheck="false" /></label>
+            <div class="actions"><InfoTip topic={strings.speech.advanced} text={strings.speech.pathHint} /></div>
           </div>
         </details>
-      </section>
+      </SettingsSection>
     {:else}
       <form class="card" onsubmit={saveKeys}>
-        <div class="switch-row">
-          <span class="text">{strings.speech.provider}<InfoTip topic={strings.speech.provider} text={strings.speech.providerHint} /></span>
+        <SettingField title={strings.speech.provider} help={strings.speech.providerHint} field={false}>
+          {#snippet control()}
           <div class="segmented" role="radiogroup" aria-label={strings.speech.provider}>
             {#each PROVIDERS as id (id)}
-              <button type="button" role="radio" class:on={config.apiProvider === id} aria-checked={config.apiProvider === id} data-testid="voice-provider-{id}" disabled={busy} onclick={() => { if (config!.apiProvider !== id) void apply({ apiProvider: id }); }}>{provider(id)}</button>
+              <button type="button" role="radio" class:on={config!.apiProvider === id} aria-checked={config!.apiProvider === id} data-testid="voice-provider-{id}" disabled={busy || dictation !== null} onclick={() => { if (config!.apiProvider !== id) void apply({ apiProvider: id }); }}><span class="ui-label">{provider(id)}</span></button>
             {/each}
           </div>
-        </div>
+          {/snippet}
+        </SettingField>
         {#each PROVIDERS as id (id)}
           {@const set = id === 'groq' ? status.groqKeySet : status.openrouterKeySet}
           <div class="switch-row key">
             <span class="text" id="voice-{id}-label">{id === 'groq' ? strings.speech.groqKey : strings.speech.openrouterKey}{#if set}<span class="hint ok">{strings.speech.keySaved}</span>{/if}</span>
             <div class="field">
               {#if id === 'groq'}
-                <input type="password" autocomplete="new-password" data-testid="voice-groq-key" aria-labelledby="voice-groq-label" bind:value={groqKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
+                <input type="password" autocomplete="new-password" data-testid="voice-groq-key" disabled={dictation !== null} aria-labelledby="voice-groq-label" bind:value={groqKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {:else}
-                <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
+                <input type="password" autocomplete="new-password" data-testid="voice-openrouter-key" disabled={dictation !== null} aria-labelledby="voice-openrouter-label" bind:value={openrouterKey} placeholder={set ? strings.speech.keyReplace : strings.speech.keyEmpty} />
               {/if}
-              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy} onclick={() => void apply({}, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}>{strings.speech.removeKey}</button>{/if}
+              {#if set}<button type="button" class="quiet small" data-testid="voice-{id}-remove" disabled={busy || dictation !== null} onclick={() => void apply({}, id === 'groq' ? { groqKey: '' } : { openrouterKey: '' })}><span class="ui-label">{strings.speech.removeKey}</span></button>{/if}
             </div>
           </div>
         {/each}
         {#if groqKey.trim() || openrouterKey.trim()}
-          <div class="actions save"><button type="submit" class="primary small" data-testid="voice-save" disabled={busy}>{strings.speech.saveKeys}</button></div>
+          <div class="actions save"><button type="submit" class="primary small" data-testid="voice-save" disabled={busy || dictation !== null}><span class="ui-label">{strings.speech.saveKeys}</span></button></div>
         {/if}
-        <label class="switch-row">
-          <span class="text">{strings.speech.fallback}<InfoTip topic={strings.speech.fallback} text={strings.speech.fallbackHint} /></span>
-          <input type="checkbox" role="switch" data-testid="voice-fallback" checked={config.fallback} disabled={busy} onchange={(event) => void apply({ fallback: event.currentTarget.checked })} />
-        </label>
+        <SettingField title={strings.speech.fallback} help={strings.speech.fallbackHint}>
+          {#snippet control(attributes)}
+            <SettingSwitch {...attributes} data-testid="voice-fallback" checked={config!.fallback} disabled={busy || dictation !== null}
+              onchange={(event) => void apply({ fallback: event.currentTarget.checked })} />
+          {/snippet}
+        </SettingField>
       </form>
     {/if}
   {/if}
 </div>
 
 <style>
-  header h1 { display: flex; align-items: center; gap: 6px; }
   .saved { display: inline-flex; gap: 6px; align-items: center; font-size: var(--text-sm); white-space: nowrap; color: var(--color-success); }
 
   /* The one line that answers "can I dictate now", with the single action that gets there. */
   .status-line { display: flex; align-items: center; gap: 12px; }
-  .status-line .text { flex: 1; min-width: 0; font-weight: 500; }
+  .status-line .text { flex: 1; min-width: 0; font-weight: 400; }
   .status-line .hint, .model .hint, .key .hint { display: block; margin-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-sm); font-weight: 400; }
   .status-line > button { flex: none; }
   .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-subtle); }
@@ -301,20 +355,19 @@
   .hint.ok { color: var(--color-success); }
   .bytes { font-variant-numeric: tabular-nums; }
   progress { display: block; width: 100%; height: 4px; margin-top: 12px; accent-color: var(--color-accent); }
-  .error { max-width: var(--settings-width); margin: 0 0 16px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .error { max-width: var(--settings-width); margin: 0 0 16px; }
 
-  .language { width: 88px; text-align: center; }
+  .language { width: 10em; text-align: center; }
 
   /* A model is a radio with its size; the action on its right downloads or removes it. */
   .model { gap: 12px; }
   .pick { flex: 1; min-width: 0; height: auto; display: flex; align-items: center; gap: 12px; padding: 0; text-align: left; white-space: normal; font: inherit; color: inherit; background: none; border: none; box-shadow: none; }
   .pick:disabled { opacity: 1; }
-  .pick .text { font-weight: 500; }
+  .pick .text { font-weight: 400; }
   .radio { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--color-edge); transition: border-color var(--dur-2) var(--ease-out-quint), border-width var(--dur-2) var(--ease-out-quint); }
   .pick:hover:not(:disabled) .radio { border-color: var(--color-muted-foreground); }
-  .pick[aria-checked='true'] .radio { border: 5px solid var(--color-accent); }
-  .model :global(.spinner) { flex: none; margin: 0 8px; color: var(--color-muted-foreground); animation: spin 1s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  .pick[aria-checked='true'] .radio { border: 5px solid var(--color-foreground); }
+  .model :global(.spinner) { flex: none; margin: 0 8px; color: var(--color-muted-foreground); animation: spin 1s linear infinite var(--loops); }
 
   .field { display: flex; align-items: center; gap: 8px; flex: 0 1 380px; min-width: 0; }
   .field input { flex: 1; min-width: 0; }
@@ -324,11 +377,7 @@
   .paths label { display: grid; gap: 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   details { margin-top: 8px; }
 
-  /* The options in one track, the chosen one filled like a primary button, as on Appearance. */
-  .segmented { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--color-edge); border-radius: var(--radius-md); background: var(--color-surface-2); }
-  .segmented button { height: var(--control-sm); padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-muted-foreground); font-size: var(--text-sm); box-shadow: none; }
-  .segmented button:hover:not(.on):not(:disabled) { background: var(--color-surface-3); color: var(--color-foreground); }
-  .segmented button.on { background: var(--color-foreground); border-color: var(--color-foreground); color: var(--color-on-foreground); }
+  /* The track and its lit option are app.css's settings segments, as on Appearance; a read-only one stays legible. */
   .segmented button:disabled { opacity: 1; }
 
   @media (max-width: 720px) {
@@ -341,5 +390,7 @@
     .status-line { flex-wrap: wrap; }
     .status-line > button { flex-basis: 100%; min-height: var(--touch-target); }
   }
+  /* VoiceInputSettings stacks its microphone row here; the page's own row rule would centre it. */
+  @media (max-width: 480px) { .page :global(.switch-row.microphone-row) { align-items: stretch; } }
   @media (prefers-reduced-motion: reduce) { .model :global(.spinner) { animation: none; } }
 </style>

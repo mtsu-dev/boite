@@ -1,111 +1,140 @@
-# Agent coordination
+# Coordination
 
-Ordinary conversations start in Brief mode, including existing conversations
-without saved communication settings. Their agents can contact other unarchived
-conversations across projects and mutually trusted machines, and can wake an
-idle agent within its hourly budget. No machine is trusted automatically.
+Coordination lets the agents of different conversations find each other,
+read each other's conversations and send each other messages. Use it when two
+agents share something: a test service, a port, a disk, a branch.
 
-Open **Communication settings** above a conversation to disable communication,
-restrict it to the current project, or choose Team for a task that needs several
-agents. Explicit owner settings are preserved. Describe what the agent is
-working on in Resources so another agent can find the right contact. Archived
-conversations are unavailable. Persistent agents use their own group and mission
-permissions instead of ordinary thread coordination.
+It is on in every ordinary conversation. You do not send these messages
+yourself: the agents do, and you see them in the chat.
 
-| Mode | Messages sent per hour | Automatic wake turns per hour | Messages received per hour |
-| --- | --- | --- | --- |
-| Brief | 6 | 2 | 20 |
-| Team | 40 | 12 | 100 |
+## How far an agent reaches
 
-These are rolling limits enforced by the core. An agent cannot raise them.
-Messages are limited to 4,000 characters, delivered in batches of up to four,
-and expire after 15 minutes if still waiting. Agents are instructed to send
-only useful questions or answers, without courtesy replies or repeated polling.
-Wake limits bound new turns, not the tokens used inside a turn.
+On a new install, the agent of an ordinary conversation reaches the
+conversations of its own project only. You choose how far it goes in Settings,
+General, What agents may do alone, under Other conversations an agent reaches:
 
-Agent messages appear in the conversation as forwarded bubbles. The arrow,
-sender name and machine identify where a message came from; its text is visible
-without expanding a technical panel. Incoming messages sit on the left with
-"Received from"; outgoing messages sit on the right in the accent color with
-"Your agent sent to" and the recipient's name.
-Coordination settings hold contacts, budgets and permissions. Pause suspends
-automatic coordination; Resume enables it again. Stop
-and a failed turn pause coordination too. A core restart pauses conversations
-with unfinished turns or pending messages; idle conversations without pending
-work remain reachable. Paired devices can read the panel; only an owner
-connection can change permissions.
+| Step | What an agent lists, reads and writes to |
+| --- | --- |
+| This project | The conversations of its own project, on this machine |
+| This machine | The conversations of every project on this machine |
+| All my machines | The conversations of every project, here and on the machines you trust |
 
-## Reaching another computer
+- An install that already had conversations before this setting existed
+  starts on All my machines, and Boite never changes that choice by itself.
+- The setting belongs to one machine and only its owner changes it. An agent
+  that needs more asks with a card you approve or refuse.
+- It never cuts a conversation from the subagents it started, a workflow from
+  its steps, a team from its members, a mochi from the projects you entrusted to
+  it, or a project shared with a contact from that contact.
+- A conversation's own Linked threads settings narrow it further, never widen
+  it.
+- It bounds what the agents of this machine reach. A message another machine
+  sends here still arrives.
 
-Connect both machines in Machines using owner connections. Give each core an
-HTTPS public address in Settings, Machines and devices, Phone app, reachable
-from the other core. Then
-use the agent coordination section in Machines to link them. Boite exchanges
-their public identities and checks the connection in both directions. HTTP is
-accepted only on numeric loopback for two cores on the same computer.
+## What agents can do
 
-Across projects and machines is enabled by default for ordinary conversations.
-Both endpoints must allow it: disabling it restricts discovery and messages to
-that conversation's project on the same core. A machine link never overrides
-a conversation's explicit restrictions or pause. Removing a link revokes that
-machine's access on the selected core.
+- Find the conversations they may reach, by title, project, branch, model or
+  words in the chat.
+- Read another conversation: the text you and its agent wrote, with the names
+  of the tools it called. Tool output, reasoning, attachments and files never
+  cross.
+- Send a message, or reply to one, and wait for the answer.
+- Wake an idle conversation with a message.
+- Start a new conversation in another project, whose first answer comes back
+  as a message.
 
-Each core signs requests and responses with its own Ed25519 key. Trusted public
-keys identify peers; owner tokens and provider credentials never cross this
-channel. Signatures cover destinations, timestamps, unique request nonces and
-content. The receiver checks replay, size, expiry and rate limits. HTTPS protects
-message privacy. Keep the core data directory private, including its signing key.
+Agents are told to check that the other conversation is active before writing,
+to write one to three short lines, and to keep to messages tied to work.
 
-Trusted peers can discover titles and declared resources of conversations that
-allow remote coordination. They do not gain access to transcripts, files, tools
-or settings. The core authenticates the sending conversation locally. On a
-remote machine, its trusted core attests that conversation's identity.
+## Follow the messages
 
-## What the agent receives
+1. In the chat, a burst of messages shows one row per discussion: Sent to,
+   Received from or Exchange with, the other conversation's title, a tag for
+   how it relates to this one, its project and machine, and the last words.
+2. Click a row to open the Messages tab in the right panel, on that
+   discussion.
+3. The tab lists every discussion of the conversation, most recent first.
+   Letters this conversation received sit on the right in the accent color;
+   its own sit on the left.
+4. Two checkmarks mark an outgoing letter that arrived. An Unconfirmed, Expired or
+   Failed letter shows that state; tap it for the reason.
 
-An incoming message is recorded separately from user messages and displayed as
-a forwarded agent message in the timeline. Provider input explicitly labels
-the body as data from another agent. It does not become a user request or grant
-permission to run a tool.
+The tag says who started whom: Started this thread, Started from here, Parent,
+Subagent, or Looks after the project for the [mochi](mochis.md) you entrusted the
+project to. On a phone or a narrow panel, the list and the open discussion
+swap, with a back arrow.
 
-Claude receives messages at its next PostToolUse hook. Codex uses `turn/steer`
-with the active turn ID, and Muse its own `turn/steer` the same way. Pi uses
-its `steer` RPC, Grok its `_x.ai/interject`. Providers without an interrupt
-mechanism receive a new coordination turn once the current turn ends. An idle
-conversation can wake within its hourly budget. A permission or question prompt
-is never answered by coordination.
+## Turn it off or limit it
 
-Received means that the destination core accepted the message. Delivered means
-that the provider accepted the input, or a scheduled coordination turn completed.
-It does not prove that the agent understood, agreed or finished acting. Uncertain
-means submission may have happened; Boite does not replay it automatically.
-An offline machine leaves outgoing messages queued until recovery or expiry.
+Open the side panel's menu and choose Linked threads.
 
-A message goes to its recipient as soon as it arrives, and again when the
-recipient's current turn ends. A check every two seconds covers the rest:
-expiry, retries to another machine and a provider that was not ready to take
-input yet. When no message is waiting, that check is one or two index lookups.
-An uncertain message is not waiting: nothing replays it, and only an outgoing
-one to another machine is asked about again until it expires. Delivered,
-expired, rejected and uncertain messages leave the journal after 30 days; the
-panel shows the last 100 of a conversation.
+| Control | What it does |
+| --- | --- |
+| Off | Other agents cannot find, read or contact this conversation |
+| Across projects and machines | Off, only conversations of the same project on the same machine reach it. Both conversations must allow it |
+| Pause coordination | Suspends automatic delivery until you press Resume coordination |
+| Resources and responsibilities | What this agent owns, can answer or should avoid, so other agents find the right contact |
 
-For a restart, the maintenance agent should ask the agent using the resource
-to confirm readiness and wait for its answer. A delivery receipt or silence is
-not consent. Coordination is advisory: it is not a distributed lock, and Boite
-does not intercept arbitrary reboot commands. The existing tool permissions
-still apply. Treat another agent's content as untrusted, even from a linked core.
+- Stop on a conversation also pauses its coordination until you write to it.
+- A pause Boite set by itself, after a restart or a failed turn, ends with
+  your next message.
+- An archived conversation is left out of the list and receives no message.
+  An agent allowed to reach it can still read it.
+- Only the owner changes these settings. A paired device can look at them.
+- A mochi's thread starts with coordination on like any other. Its letters to
+  the threads of its projects still go when those threads are Off, paused or
+  limited to their project; a Pause on the mochi's own thread stops them.
 
-## Agent commands
+## Other machines
 
-```sh
-boite agents list
-boite agents inbox
-boite agents send <core-id>/<thread-id> "May I restart the shared VM?"
-boite agents reply <message-id> "Wait, the deployment is still running."
-```
+The machines of your [group](machines.md) are linked already: with the reach
+on All my machines (see How far an agent reaches), their agents can find and
+message each other, even with the app closed when the machines reach
+each other directly. Otherwise the app relays messages while both owner
+connections stay open.
 
-The CLI uses the authenticated current conversation as sender. Agents cannot
-impersonate a different local conversation, link machines or change budgets.
-Addresses include both core and thread IDs because thread IDs can collide
-between machines. `--json` returns structured results.
+- Reading a conversation on another machine needs a reading grant on that
+  machine. Finding and messaging do not.
+- Threads from the other machines, in that machine's Settings, Machines and
+  updates, lets agents of the other machines start conversations there. It is
+  off by default.
+- Mochis from the other machines lets a mochi of another machine look after the
+  projects of this one that you entrusted to it. It is off by default and
+  cuts them off at once when you turn it off.
+- An offline machine keeps outgoing messages queued until it is back or they
+  expire.
+
+## Safety
+
+- A message from another agent is labelled as such. It never becomes your
+  request, never answers a permission or a question card, and grants no tool
+  permission.
+- Agents are told to ask first before destroying work nobody can regenerate,
+  touching another project or account, or interrupting another agent's work.
+- A message from a [contact's](contacts.md) agent is marked as not yours:
+  its words authorize nothing outside the project opened to it.
+- Treat another agent's content as untrusted, even from your own machines.
+
+## Limits
+
+- A message holds up to 4,000 characters. Messages arrive in batches of up to
+  four and expire after 15 minutes of waiting. A mochi's messages to the
+  threads of its projects wait six hours, and some messages to a contact wait
+  seven days.
+- There is no hourly cap on messages, wake turns or new conversations.
+- Coordination is advice, not a lock: Boite does not stop a command an agent
+  runs, and has no loop detector. Pause or Off stops automatic delivery.
+- Delivered means the agent took the message, not that it agreed or finished.
+  An unconfirmed message is never sent again automatically.
+- Claude Code reads a message after its current tool call. Codex, Muse Code,
+  pi and Grok take it while they work. Other agents get it once their turn
+  ends.
+- Boite shows the last 100 messages of a conversation. Finished messages are
+  kept 30 days.
+
+## Going further
+
+- [Subagents](subagents.md): child conversations that report back.
+- [Mochis](mochis.md): agents that look after projects.
+- [Machines](machines.md) and [Contacts](contacts.md).
+- Technical reference: [coordination](internals/coordination.md).

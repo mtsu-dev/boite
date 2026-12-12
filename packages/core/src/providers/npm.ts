@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { currentOs, homePath } from '../paths.ts';
-import { which } from './which.ts';
+import { Remembered, which } from './which.ts';
 
 /**
  * A CLI published on npm, found where a global install really put it. npm
@@ -105,7 +106,7 @@ function scriptIn(root: string, name: string, bin: string | null): string | null
 }
 
 /** Node beside the install first, since that is the one its shims would run, then PATH, then Bun. */
-export function scriptRuntime(root: string): string | null {
+function scriptRuntime(root: string): string | null {
   const windows = currentOs() === 'windows';
   const exe = windows ? 'node.exe' : 'node';
   const beside = windows ? join(root, '..', exe) : join(root, '..', '..', 'bin', exe);
@@ -122,8 +123,22 @@ export function scriptRuntime(root: string): string | null {
   return which('bun');
 }
 
-/** The command an `npm` candidate resolves to, or null when the package or a runtime for it is missing. */
+const resolved = new Remembered<NpmCommand | null>();
+
+/**
+ * The command an `npm` candidate resolves to, or null when the package or a
+ * runtime for it is missing. Every provider list resolves the same specs, and
+ * each walk stats about ten roots, so an answer is kept as long as a PATH
+ * lookup and dropped with them by `forgetWhich` (a reload, an install, an
+ * update). A kept answer whose script or runtime is gone is resolved again.
+ */
 export function resolveNpm(spec: string): NpmCommand | null {
+  const env = process.env;
+  const key = [spec, env['PATH'], env['npm_config_prefix'], env['NPM_CONFIG_PREFIX'], env['APPDATA'], env['LOCALAPPDATA'], env['PNPM_HOME'], env['BUN_INSTALL'], homePath()].join('\0');
+  return resolved.get(key, () => walkRoots(spec), (found) => found === null || (existsSync(found.script) && existsSync(found.executable)));
+}
+
+function walkRoots(spec: string): NpmCommand | null {
   const { name, bin } = splitSpec(spec);
   for (const root of globalRoots(bin)) {
     const script = scriptIn(root, name, bin);
@@ -133,4 +148,131 @@ export function resolveNpm(spec: string): NpmCommand | null {
     return { executable, script };
   }
   return null;
+}
+
+/** Where a global npm install put a program: the prefix its updater must install into, and what it replaces. */
+export interface NpmInstall {
+  /** The `--prefix` npm used: `/usr` for `/usr/lib/node_modules`, `%APPDATA%\npm` on Windows. */
+  prefix: string;
+  /** The package's own directory under `<prefix>/lib/node_modules`, or `<prefix>\node_modules` on Windows. */
+  packageDir: string;
+  /** The package as npm names it, `@anthropic-ai/claude-code`. */
+  name: string;
+}
+
+/** The command names a package's `bin` declares, read from its own `package.json`. */
+export function binNames(packageDir: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as { name?: unknown; bin?: unknown };
+    if (typeof parsed.bin === 'string' && typeof parsed.name === 'string') return [parsed.name.split('/').at(-1)!];
+    if (typeof parsed.bin === 'object' && parsed.bin !== null) return Object.keys(parsed.bin);
+  } catch { /* No readable manifest: not a package npm installed. */ }
+  return [];
+}
+
+/**
+ * The global npm install a program belongs to, read from where its links lead.
+ * An agent's updater runs `npm install -g`, which writes under npm's configured
+ * prefix, not necessarily where the running copy lives: a copy under
+ * `/opt/agents` updated with npm's `/usr` prefix lands beside it and PATH keeps
+ * the old one. Two layouts are recognised: `<prefix>/lib/node_modules` on Unix,
+ * and on Windows `<prefix>\node_modules` with npm's `.cmd` shim for one of the
+ * package's commands in the prefix itself. pnpm and Bun put their packages
+ * elsewhere, or their shims elsewhere, and are left to their own configuration.
+ */
+export function npmInstallOf(program: string): NpmInstall | null {
+  const windows = currentOs() === 'windows';
+  const real = realpathOr(program);
+  const marker = windows ? `${sep}node_modules${sep}` : `${sep}lib${sep}node_modules${sep}`;
+  // Windows paths compare without case: `Node_Modules` is the same folder.
+  const at = (windows ? real.toLowerCase() : real).indexOf(marker);
+  if (at < 0) return null;
+  const prefix = at === 0 ? sep : real.slice(0, at);
+  const [first = '', second = ''] = real.slice(at + marker.length).split(sep);
+  if (first === '' || (first.startsWith('@') && second === '')) return null;
+  const name = first.startsWith('@') ? `${first}/${second}` : first;
+  const packageDir = join(prefix, ...(windows ? ['node_modules'] : ['lib', 'node_modules']), first, ...(first.startsWith('@') ? [second] : []));
+  // A `node_modules` alone proves nothing on Windows: npm's own shim beside it does.
+  if (windows && !binNames(packageDir).some((bin) => existsSync(join(prefix, `${bin}.cmd`)))) return null;
+  return { prefix, packageDir, name };
+}
+
+/**
+ * npm's own CLI, run by Node: the `npm` on PATH is a `.cmd` shim on Windows,
+ * which Bun cannot spawn, and the script it starts is the same everywhere.
+ */
+export function npmCli(): NpmCommand | null {
+  return resolveNpm('npm');
+}
+
+/**
+ * The first directory `npm install -g` must write to replace this install and
+ * that this user cannot write, or null. npm swaps the package inside its parent
+ * directory and relinks it under `<prefix>/bin`, or the prefix on Windows.
+ */
+export function unwritableDir(install: NpmInstall): string | null {
+  // npm's shims sit in the prefix itself on Windows.
+  const bin = currentOs() === 'windows' ? install.prefix : join(install.prefix, 'bin');
+  for (const dir of [dirname(install.packageDir), ...(existsSync(bin) ? [bin] : [])]) {
+    try {
+      accessSync(dir, constants.W_OK);
+    } catch {
+      return dir;
+    }
+  }
+  return null;
+}
+
+/**
+ * Where npm parks a path it replaces until the install is over: `.<name>-<hash>`
+ * beside it, the hash the first eight letters and digits of the path's SHA-1
+ * in base64, as arborist's `retire-path.js` names it. npm moves it back by
+ * itself when the install fails, or when a signal reaches it between two of
+ * its steps; a kill in the middle of a step, the unpacking of a large package
+ * included, leaves it parked and the command gone.
+ */
+export function npmRetirePath(path: string): string {
+  const hash = createHash('sha1').update(path).digest('base64').replace(/[^a-zA-Z0-9]+/g, '').slice(0, 8);
+  return resolve(dirname(path), `.${basename(path)}-${hash}`);
+}
+
+/** The paths `npm install -g` of this package parks before it unpacks the new release: the package and its command links. */
+export function npmReplacedPaths(install: NpmInstall): string[] {
+  const windows = currentOs() === 'windows';
+  const links = binNames(install.packageDir).flatMap((bin) => windows
+    ? [join(install.prefix, bin), join(install.prefix, `${bin}.cmd`), join(install.prefix, `${bin}.ps1`)]
+    : [join(install.prefix, 'bin', bin)]);
+  return [install.packageDir, ...links];
+}
+
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The parked copies of these paths that are there now: the ones an install about to run did not park. */
+export function npmParked(paths: string[]): Set<string> {
+  return new Set(paths.map(npmRetirePath).filter(present));
+}
+
+/**
+ * Moves back what an `npm install -g` cut short left parked, as npm's own
+ * rollback does: the half-unpacked release and its links go, the copy that ran
+ * before returns under its name. A parked copy that was already there before
+ * the install (`before`) is someone else's and stays. Returns the paths put back.
+ */
+export function restoreNpmParked(paths: string[], before: Set<string>): string[] {
+  const restored: string[] = [];
+  for (const path of paths) {
+    const parked = npmRetirePath(path);
+    if (before.has(parked) || !present(parked)) continue;
+    rmSync(path, { recursive: true, force: true });
+    renameSync(parked, path);
+    restored.push(path);
+  }
+  return restored;
 }

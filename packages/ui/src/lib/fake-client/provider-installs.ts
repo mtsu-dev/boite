@@ -3,6 +3,7 @@ import { RpcErrorCode, type HarnessUpdate, type ProviderInstallState, type Provi
 import { RpcFailure } from '../client';
 import { INSTALL_STEP_MS, INSTALL_STEPS, MANAGED_ARCHIVE_BYTES, MANAGED_EXE, MANAGED_ID, MANAGED_VERSION, RELEASES } from './providers';
 import { DATA_DIR } from './shared';
+import { announceProviders } from './provider-catalog';
 import type { FakeContext, FakeMethods } from './context';
 
 /** Keep update notices out of ordinary demo fixtures. */
@@ -22,8 +23,8 @@ export function initialHarnessUpdates(): HarnessUpdate[] {
     { providerId: 'claude', name: 'Claude Code', route: 'self', current: '2.1.267', latest: '2.1.278', pending: true, skipped: null, state: 'idle', message: null, checkedAt: Date.now() },
     { providerId: 'codex', name: 'Codex', route: 'managed', current: '0.154.0', latest: '0.155.1', pending: true, skipped: null, state: 'idle', message: null, checkedAt: Date.now() },
     { providerId: 'opencode', name: 'OpenCode', route: 'self', current: '1.18.31', latest: '1.18.31', pending: false, skipped: null, state: 'idle', message: null, checkedAt: Date.now() },
-    // No way to name its newest release: the row that offers the updater itself.
-    { providerId: 'antigravity-cli', name: 'Antigravity CLI', route: 'self', current: '1.2.7', latest: null, pending: false, skipped: null, state: 'idle', message: null, checkedAt: Date.now() }
+    // Its check named no newest release: the row that offers the updater itself.
+    { providerId: 'grok', name: 'Grok', route: 'self', current: '0.1.210', latest: null, pending: false, skipped: null, state: 'idle', message: null, checkedAt: Date.now() }
   ] satisfies HarnessUpdate[]).map((update) => (quietUpdates() ? { ...update, current: update.latest ?? update.current, pending: false } : update));
 }
 
@@ -33,7 +34,7 @@ function harnessUpdate(ctx: FakeContext, providerId: string): HarnessUpdate {
   return update;
 }
 
-function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'providers.update'> {
+export function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'providers.update'> {
   const update = harnessUpdate(ctx, providerId);
   if (update.state === 'updating') throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${update.name} is already updating` });
   if (update.latest !== null && update.current === update.latest) {
@@ -41,15 +42,21 @@ function updateHarness(ctx: FakeContext, providerId: string): RpcResult<'provide
   }
   update.state = 'updating';
   update.pending = false;
+  // The real core pauses each running turn of the agent after its tool call first; the fake shows them as waited for.
+  const running = [...ctx.threads.values()].filter((thread) => thread.providerId === providerId && ['running', 'waiting'].includes(thread.status)).length;
+  update.waitingFor = running;
   ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
   setTimeout(() => {
+    delete update.waitingFor;
     update.state = 'idle';
     update.current = update.latest ?? update.current;
     // An updater that checks by itself names its newest release by running: the one it reports now.
     if (update.route === 'self') update.latest = update.current;
     update.checkedAt = Date.now();
+    // As the core: the update dropped the agent's model lists, then the row settles.
+    announceProviders(ctx, [providerId]);
     ctx.emit('providers.updatesChanged', structuredClone(ctx.harnessUpdates));
-  }, 1200);
+  }, running > 0 ? 8000 : 1200);
   return structuredClone(update);
 }
 
@@ -155,7 +162,7 @@ async function runInstall(
     available: release.version
   };
   provider.install = installed;
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [provider.id]);
   setInstall(ctx, provider, installed);
 }
 
@@ -197,7 +204,7 @@ function uninstall(ctx: FakeContext, providerId: string): ProviderInstallState {
     archiveBytes: release.archiveBytes
   };
   setInstall(ctx, provider, state);
-  ctx.emit('providers.updated', { loaded: structuredClone(ctx.providers), rejected: [] });
+  announceProviders(ctx, [providerId]);
   return state;
 }
 
@@ -213,6 +220,8 @@ export function providerInstallMethods(ctx: FakeContext) {
       return uninstall(ctx, params.providerId);
     },
     'providers.updates': async (params) => {
+      // As the real core: a check stamps every agent it read.
+      if (params.refresh === true) for (const update of ctx.harnessUpdates) if (update.state === 'idle') update.checkedAt = Date.now();
       return structuredClone(ctx.harnessUpdates);
     },
     'providers.update': async (params) => {

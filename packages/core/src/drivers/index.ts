@@ -1,107 +1,60 @@
+import { providerOffFailure } from '../policy.ts';
 import type {
   Account,
   AccountId,
   ModelInfo,
   Protocol,
+  ProviderDescriptor,
   ProviderId,
   ProviderSummary,
   ThreadId,
 } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
-import { createAcpDriver } from './acp.ts';
-import { createClaudeDriver } from './claude.ts';
+import { CODEX_MEDIA } from './codex/protocol.ts';
 import { echoDriver } from './echo.ts';
-import type { Driver, ProbeContext, ProbeFilter, ProbeResult, TitleContext, TurnContext, TurnHandle } from './types.ts';
-
-/**
- * A driver whose module is imported on its first turn. The Claude and ACP
- * drivers load their SDK that way; the Codex one carries its own transport, so
- * the whole module is what stays out of core start.
- */
-function lazyDriver(protocol: Protocol, load: () => Promise<Driver>, options: { titles?: boolean } = {}): Driver {
-  let loaded: Driver | null = null;
-  let loading: Promise<Driver> | null = null;
-  const ready = async (): Promise<Driver> => {
-    if (loaded !== null) return loaded;
-    // Concurrent first turns must share the driver and its warm-session registry.
-    loading ??= load().then(driver => { loaded = driver; return driver; }).finally(() => { loading = null; });
-    return loading;
-  };
-  return {
-    protocol,
-    // Declared up front, since `writesTitles` asks before anything is loaded.
-    ...(options.titles === true
-      ? { title: async (ctx: TitleContext): Promise<string | null> => (await ready()).title?.(ctx) ?? null }
-      : {}),
-    startTurn(ctx: TurnContext): TurnHandle {
-      let inner: TurnHandle | null = null;
-      let stopped = false;
-      const done = ready().then((driver) => {
-        inner = driver.startTurn(ctx);
-        if (stopped) inner.stop();
-        return inner.done;
-      });
-      return {
-        done,
-        get steer() { return inner?.steer?.bind(inner); },
-        stop: (): void => {
-          stopped = true;
-          inner?.stop();
-        },
-      };
-    },
-    // A probe is the other reason to load the module, so it awaits it like a
-    // turn does. The two synchronous ones never load anything: a module that
-    // has not run has probed nothing and caches nothing to forget.
-    async probe(ctx: ProbeContext): Promise<ProbeResult> {
-      const driver = await ready();
-      if (driver.probe === undefined) return { models: ctx.provider.models, probedAt: Date.now() };
-      return driver.probe(ctx);
-    },
-    probedModels(providerId: ProviderId, accountId: AccountId): ModelInfo[] | null {
-      return loaded?.probedModels?.(providerId, accountId) ?? null;
-    },
-    forgetProbes(filter: ProbeFilter): void {
-      loaded?.forgetProbes?.(filter);
-    },
-    releaseThread(threadId: ThreadId): void {
-      loaded?.releaseThread?.(threadId);
-    },
-    shutdown(): void {
-      loaded?.shutdown?.();
-    },
-  };
-}
+import { lazyDriver } from './lazy.ts';
+import type { Driver, ProbeContext, ProbeFilter, ProbeResult } from './types.ts';
 
 const DRIVERS = new Map<Protocol, Driver>([
   ['echo', echoDriver],
   [
     'claude-sdk',
-    createClaudeDriver({
-      loadQuery: () => import('@anthropic-ai/claude-agent-sdk').then((module) => module.query),
-    }),
+    lazyDriver('claude-sdk', () => import('./claude.ts').then(module => module.createClaudeDriver({
+      loadQuery: () => import('@anthropic-ai/claude-agent-sdk/core').then(sdk => sdk.query),
+    // Declared here, not read from the module: the core checks it before the driver loads.
+    })), { titles: true, prepare: true, sideQuestion: true, capabilities: { stepSwap: true } }),
   ],
   [
     'acp',
-    createAcpDriver({
-      loadSdk: () => import('@agentclientprotocol/sdk'),
-    }),
+    lazyDriver('acp', () => import('./acp.ts').then(module => module.createAcpDriver({
+      loadSdk: () => import('@agentclientprotocol/sdk/unstable'),
+    })), { prepare: true }),
   ],
   [
     'codex-appserver',
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true }),
+    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA } }),
   ],
-  ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()))],
-  ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()))],
-  ['agy', lazyDriver('agy', () => import('./agy.ts').then((module) => module.createAgyDriver()))],
+  ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
+  ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],
 ]);
 
-const RUNNABLE = new Set<Protocol>(['echo', 'claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi', 'agy']);
+const RUNNABLE = new Set<Protocol>(['echo', 'claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi']);
 
 export function getDriver(protocol: Protocol): Driver {
   const driver = DRIVERS.get(protocol);
   if (driver === undefined) throw unavailable(`no driver for protocol ${protocol}`, { protocol });
   return driver;
+}
+
+/**
+ * Protocols whose agent takes Boite's guide in its system prompt
+ * (`TurnContext.systemGuide`) instead of in the first message. Claude's preset
+ * prompt keeps it through compaction and in the cached prefix.
+ */
+const SYSTEM_GUIDE = new Set<Protocol>(['claude-sdk']);
+
+export function takesSystemGuide(protocol: Protocol): boolean {
+  return SYSTEM_GUIDE.has(protocol);
 }
 
 /** Whether this protocol's agent writes thread titles (`Driver.title`). */
@@ -118,6 +71,9 @@ export function assertDriverRunnable(
   launcherScript: () => string | null = () => null,
 ): void {
   if (!RUNNABLE.has(protocol)) throw unavailable(`no driver for protocol ${protocol}`, { protocol });
+  if (provider !== undefined && provider.enabled === false) {
+    throw providerOffFailure(provider.name, provider.policy, { providerId: account.providerId });
+  }
   if (provider === undefined || !provider.available) {
     const script = provider === undefined ? null : launcherScript();
     throw unavailable(
@@ -152,23 +108,116 @@ export function probeModels(protocol: Protocol, ctx: ProbeContext): Promise<Prob
   return driver.probe(ctx);
 }
 
+/**
+ * The catalog an account had when the user asked for a fresh one, kept until
+ * that read settles. A model picked from the list on screen while the agent is
+ * still answering is then accepted instead of refused for an empty catalog.
+ */
+const refreshing = new Map<string, { providerId: ProviderId; accountId: AccountId; models: ModelInfo[]; valid?: () => boolean }>();
+const refreshKey = (providerId: ProviderId, accountId: AccountId): string => JSON.stringify([providerId, accountId]);
+
+function heldCatalog(key: string) {
+  const held = refreshing.get(key);
+  if (held?.valid?.() !== false) return held;
+  refreshing.delete(key);
+  return undefined;
+}
+
+const externalModels = new Map<string, { providerId: ProviderId; accountId: AccountId; models: ModelInfo[] }>();
+
+export function rememberExternalModels(protocol: Protocol, providerId: ProviderId, accountId: AccountId, models: ModelInfo[]): void {
+  externalModels.set(JSON.stringify([protocol, providerId, accountId]), { providerId, accountId, models });
+}
+
+/**
+ * What the account's agent itself listed, a gateway's list included, without
+ * a list held for it during a refresh. Null when nothing was read.
+ */
+export function readModelsOf(protocol: Protocol, providerId: ProviderId, accountId: AccountId): ModelInfo[] | null {
+  return externalModels.get(JSON.stringify([protocol, providerId, accountId]))?.models
+    ?? DRIVERS.get(protocol)?.probedModels?.(providerId, accountId)
+    ?? null;
+}
+
 /** The models a probe already read for this account, or null if none ever ran. */
 export function probedModelsOf(
   protocol: Protocol,
   providerId: ProviderId,
   accountId: AccountId,
 ): ModelInfo[] | null {
-  return DRIVERS.get(protocol)?.probedModels?.(providerId, accountId) ?? null;
+  const models = readModelsOf(protocol, providerId, accountId);
+  if (models !== null) return models;
+  return heldCatalog(refreshKey(providerId, accountId))?.models ?? null;
+}
+
+/**
+ * A `session/new` answer the account's sign-in read becomes its probe, so the
+ * models are listed without a second agent process. Null for a protocol that
+ * cannot take one.
+ */
+export function rememberSessionModels(provider: ProviderDescriptor, accountId: AccountId, created: unknown): Promise<ModelInfo[] | null> | null {
+  return DRIVERS.get(provider.protocol)?.rememberSession?.(provider, accountId, created) ?? null;
 }
 
 /** A reload, a changed account or a removed one: what a probe cached is stale. */
 export function forgetProbes(filter: ProbeFilter = {}): void {
+  for (const [key, entry] of externalModels) {
+    if ((!filter.providerId || entry.providerId === filter.providerId) && (!filter.accountId || entry.accountId === filter.accountId)) externalModels.delete(key);
+  }
   for (const driver of DRIVERS.values()) driver.forgetProbes?.(filter);
+  for (const [key, entry] of refreshing) {
+    if (filter.providerId !== undefined && filter.providerId !== entry.providerId) continue;
+    if (filter.accountId !== undefined && filter.accountId !== entry.accountId) continue;
+    refreshing.delete(key);
+  }
+}
+
+/**
+ * The user asked for a fresh catalog: the driver reads it again, and the one it
+ * had answers model checks until `settleRefresh`. Nothing changed about the
+ * account, so its last list is still the best one known.
+ */
+export function refreshProbes(protocol: Protocol, providerId: ProviderId, accountId: AccountId, valid?: () => boolean): void {
+  const current = probedModelsOf(protocol, providerId, accountId);
+  externalModels.delete(JSON.stringify([protocol, providerId, accountId]));
+  for (const driver of DRIVERS.values()) driver.forgetProbes?.({ providerId, accountId, refresh: true });
+  if (current !== null) refreshing.set(refreshKey(providerId, accountId), { providerId, accountId, models: current, valid });
+}
+
+/**
+ * A read the core refused to publish: what the driver kept of it goes, and the
+ * list held behind a refresh stays until the next read settles.
+ */
+export function discardProbes(protocol: Protocol, providerId: ProviderId, accountId: AccountId): void {
+  externalModels.delete(JSON.stringify([protocol, providerId, accountId]));
+  for (const driver of DRIVERS.values()) driver.forgetProbes?.({ providerId, accountId, refresh: true });
+}
+
+/**
+ * A list saved by an earlier core stands for the account until the read that
+ * replaces it settles, as a refreshed one does. A list already read wins.
+ */
+export function holdModels(providerId: ProviderId, accountId: AccountId, models: ModelInfo[], valid?: () => boolean): void {
+  const key = refreshKey(providerId, accountId);
+  if (heldCatalog(key) === undefined) refreshing.set(key, { providerId, accountId, models, valid });
+}
+
+/**
+ * The fresh read answered: the driver's own cache is the catalog again. A read
+ * that failed leaves the held one, as the picker keeps showing it.
+ */
+export function settleRefresh(providerId: ProviderId, accountId: AccountId): void {
+  refreshing.delete(refreshKey(providerId, accountId));
 }
 
 /** A thread that is archived or gone keeps no warm process: every driver drops it. */
 export function releaseThread(threadId: ThreadId): void {
   for (const driver of DRIVERS.values()) driver.releaseThread?.(threadId);
+}
+
+/** Viewing pins only existing sessions; it never loads an unsupported driver. */
+export function setThreadViewed(threadId: ThreadId, viewed: boolean): void {
+  for (const driver of DRIVERS.values()) driver.setViewed?.(threadId, viewed);
 }
 
 /** Core shutdown: what a driver kept between turns goes before the journal closes. */
@@ -188,11 +237,7 @@ export function setDriver(protocol: Protocol, driver: Driver): () => void {
 
 export type {
   Driver,
-  TurnContext,
-  TurnHandle,
   TurnResult,
-  EmitSink,
-  PermissionTicket,
   ProbeContext,
   ProbeFilter,
   ProbeResult,

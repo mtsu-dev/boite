@@ -1,250 +1,389 @@
 <script lang="ts">
-  import { onMount, untrack, type Component } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { ArrowLeft, Bot, Brain, CalendarClock, Ellipsis, History, Settings2, Target, Users } from '@lucide/svelte';
-  import type { AgentScope } from '@boite/contracts';
-  import { AgentsView, agentChats, attentionOf, chatKey, missionHome, missionPreset, missionsOf, type AgentChat, type AgentEntryKind, type AgentFocus, type AgentSelection } from '../../lib/agents.svelte';
+  import { ArrowLeft, CircleAlert, WifiOff } from '@lucide/svelte';
+  import Notice from '../Notice.svelte';
+  import EmptyState from '../EmptyState.svelte';
+  import type { Team } from '@boite/contracts';
+  import { AgentsView, agentOfThread, agentRows, firstDeskVisit, lastOpenedAgent, openAgent, rememberAgent, statusOf, type AgentFocus } from '../../lib/agents.svelte';
+  import { agentDirectory } from '../../lib/agent-directory.svelte';
+  import { agentsIntent, takeAgentsIntent } from '../../lib/agents-view.svelte';
   import { mobileOverlay } from '../../lib/mobile-history';
+  import { mobileChrome } from '../../lib/mobile-chrome.svelte';
+  import { agentsChat } from '../../lib/keep-screen-on.svelte';
+  import { titleSlot } from '../../lib/title-slot.svelte';
+  import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
-  import Menu from '../Menu.svelte';
-  import InfoTip from '../InfoTip.svelte';
-  import AgentsRail from './AgentsRail.svelte';
+  import { teamsOf } from '../../lib/teams.svelte';
+  import { workspace, type Machine } from '../../lib/workspace.svelte';
+  import ChatView from '../ChatView.svelte';
+  import ThreadLoading from '../ThreadLoading.svelte';
+  import { awaitsFirstTask } from '../../lib/bot-first-task';
+  import { focusComposer } from '../../lib/focus';
   import AgentAvatar from './AgentAvatar.svelte';
+  import { avatarLit } from '../../lib/avatar-lit';
+  import AgentsRail from './AgentsRail.svelte';
+  import AgentHeader from './AgentHeader.svelte';
+  import AgentSheet from './AgentSheet.svelte';
+  import AgentProblem from './AgentProblem.svelte';
   import AgentEditor from './AgentEditor.svelte';
-  import AgentConversation from './AgentConversation.svelte';
-  import AgentMembers from './AgentMembers.svelte';
-  import AgentMissions from './AgentMissions.svelte';
-  import AgentMissionView from './AgentMissionView.svelte';
-  import AgentWorkCard from './AgentWorkCard.svelte';
-  import AgentKnowledge from './AgentKnowledge.svelte';
-  import AgentRuntimeSettings from './AgentRuntimeSettings.svelte';
-  import AgentBrainEditor from './AgentBrainEditor.svelte';
-  import AgentRoutines from './AgentRoutines.svelte';
   import AgentEngineSettings from './AgentEngineSettings.svelte';
+  import { teamsParts } from '../../lib/teams-entry';
+  import { experimentOn } from '../../lib/experiments.svelte';
   import './agents.css';
 
-  type Pane = 'conversation' | 'members' | 'missions' | 'activity' | 'memory' | 'routines' | 'settings' | 'tasks';
-  type Creating = { kind: AgentEntryKind; preset?: { memberIds: string[]; teamId: string | null }; from?: AgentSelection | null };
-
+  /**
+   * The Agents page is the chat beside the window's sidebar, which lists the
+   * mochis at its head: an agent's conversation is its own thread, opened on the machine that owns
+   * it and drawn by the ordinary chat view with the ordinary composer, under
+   * the agent's header. The right panel beside it is that thread's, drawn by
+   * the app like any thread's. The card shows a form instead while a new agent
+   * is written, and the engine settings when asked.
+   *
+   * A phone shows the list, then the conversation full screen with a back
+   * arrow to the list.
+   */
   let { store }: { store: Store } = $props();
-  const view = new AgentsView(untrack(() => store));
+  const view = AgentsView.of(untrack(() => store));
   const narrow = new MediaQuery('(max-width: 720px)');
-  let chosen = $state<AgentFocus | null>(null);
-  let creating = $state<Creating | null>(null);
-  /** The pane beside the conversation the header opened; null is the record's first pane. */
-  let pane = $state<Pane | null>(null);
-  /** The conversation a mission was opened from: its back arrow returns there. */
-  let origin = $state<AgentSelection | null>(null);
-
   const labels = $derived(strings.agents);
-  const icons: Record<Pane, Component<{ size?: number; strokeWidth?: number }>> = { conversation: Users, members: Users, missions: Target, activity: History, memory: Brain, routines: CalendarClock, settings: Settings2, tasks: Target };
+  let focus = $state<AgentFocus | null>(null);
+  let pane = $state<AgentPane | null>(null);
+  /** A phone went back to the list: the thread stays open behind it. */
+  let listShown = $state(false);
+  /** The pane a link asked for, opened once its agent's thread is on screen. */
+  let wanted: { agentId: string; pane: AgentPane } | null = null;
+  /** The agent currently being opened so its header and skeleton show immediately instead of a blank screen. */
+  let openingAgentId = $state<string | null>(untrack(() => store.agentsTarget?.agentId ?? null));
+
+  /**
+   * The list shows every connected machine's agents, the way the thread list
+   * shows every machine's threads. The page itself works on one machine at a
+   * time: a row of another opens that machine.
+   */
+  const machines = $derived(workspace.machinesOr(store));
+  const here = $derived(machines.find(m => m.store === store) ?? null);
+  const others = $derived(machines.filter(m => m.store !== store).map(machine => ({ machine, view: AgentsView.of(machine.store) })));
+  const lists = $derived([...(here ? [{ machine: here, view }] : []), ...others]);
   const snapshot = $derived(view.snapshot);
-  const attention = $derived(snapshot ? attentionOf(snapshot, store.threads) : { work: [], review: [] });
-  const chats = $derived(snapshot ? agentChats(snapshot, view.seen.messages, view.readAt, attention) : []);
+  const rows = $derived(agentRows(snapshot));
+  const elsewhere = $derived(others.some(o => agentRows(o.view.snapshot).length > 0));
+
+  /** The agent thread on screen: an ordinary thread left open from the chat is not drawn here. */
+  const thread = $derived(store.openThread?.agentSessionId ? store.openThread : null);
+  /** A team's chat on screen, while Teams is on (`docs/internals/teams.md`): the rail lists the teams above the bots. */
+  const teamsOn = $derived(experimentOn('teams'));
+  const teamThread = $derived(teamsOn && !thread && store.openThread?.teamId ? store.openThread : null);
+  const team = $derived(teamThread ? teamsOf(store).ofThread(teamThread.id) : null);
+  // The team's dialog and header load through their entry (lib/teams-entry.ts).
+  let TeamDialog = $state.raw<typeof import('../teams/TeamDialog.svelte').default>();
+  let TeamHeader = $state.raw<typeof import('../teams/TeamHeader.svelte').default>();
+  $effect(() => {
+    if (!teamsOn || TeamDialog || !teamsParts) return;
+    void Promise.all([teamsParts.TeamDialog(), teamsParts.TeamHeader()]).then(([dialog, header]) => { TeamDialog = dialog.default; TeamHeader = header.default; }).catch(() => {});
+  });
+  /** The dialog that creates a team by hand is open (`docs/internals/teams.md`, In the app). */
+  let creatingTeam = $state(false);
+  /** The team the window's rail asked to edit, on this page's machine. */
+  let editingTeam = $state<string | null>(null);
+  const teamToEdit = $derived(editingTeam ? teamsOf(store).teams.find(row => row.id === editingTeam) ?? null : null);
+  const directory = $derived(agentDirectory(store));
+  const threadId = $derived(thread?.id ?? teamThread?.id ?? null);
+  const agent = $derived(thread ? agentOfThread(snapshot, thread.id) ?? directory.ownerOf(thread) : null);
+  /** The open agent's id: every snapshot brings a new profile object, the id moves only when another agent opens. */
+  const agentId = $derived(agent?.id ?? null);
+  const status = $derived(agent ? statusOf(snapshot, agent.id) : null);
+  /** The profile of an agent currently opening before its thread lands, from the snapshot or rail directory. */
+  const pendingAgent = $derived.by(() => {
+    if (focus || (thread && agent) || teamThread || !openingAgentId) return null;
+    return snapshot?.profiles.find(p => p.id === openingAgentId)
+      ?? directory.snapshot?.profiles.find(p => p.id === openingAgentId)
+      ?? null;
+  });
+  const pendingStatus = $derived(
+    pendingAgent
+      ? statusOf(snapshot, pendingAgent.id) ?? statusOf(directory.snapshot, pendingAgent.id)
+      : null
+  );
+  /** The conversation of an archived agent reads, and takes nothing more. */
+  const locked = $derived(agent?.status === 'archived' ? labels.archivedNotice : null);
+  const detail = $derived(!!focus || (!!(thread || teamThread || pendingAgent) && !listShown));
+  /** A bot with nothing yet: its first task is the page's one prompt, centred over the empty conversation. */
+  const firstTask = $derived(!!agent && !locked && awaitsFirstTask(store, view, agent.id));
+
+  onMount(() => {
+    view.primeDesk(store.agentsTarget?.agentId ?? openingAgentId ?? agentId);
+    view.start();
+    return () => view.pause();
+  });
+  // The other machines' snapshots load while their rows are listed.
+  $effect(() => {
+    const shown = others.map(o => o.view);
+    untrack(() => { for (const other of shown) other.start(); });
+    return () => { for (const other of shown) other.pause(); };
+  });
+  // The snapshot carries the open agent's desk only.
+  $effect(() => { const id = agentId ?? openingAgentId; untrack(() => view.showDesk(id)); });
+  // The directory names the agent of a thread the snapshot does not list yet, a new one.
+  $effect(() => { const target = directory; return untrack(() => target.watch()); });
+  // A reconnect reads the snapshot again; the first visit already asked in `start`.
+  let wasReady = untrack(() => store.connection === 'ready');
+  $effect(() => {
+    const ready = store.connection === 'ready';
+    if (ready && !wasReady) void view.refresh();
+    wasReady = ready;
+  });
+  // The agent on screen is the one this machine reopens next time; a new thread brings the conversation back on a phone.
+  $effect(() => {
+    const id = agentId;
+    void threadId;
+    untrack(() => {
+      if (id) {
+        rememberAgent(store, id);
+        if (openingAgentId === id) openingAgentId = null;
+      }
+      listShown = false;
+      pane = wanted && wanted.agentId === id ? wanted.pane : null;
+      if (wanted?.agentId === id) wanted = null;
+    });
+  });
+  // The first time an agent opens on a wide window, its desk opens beside the conversation.
+  // A panel already in use keeps the visit unspent: the desk opens the next time it is free.
+  $effect(() => {
+    const id = agentId;
+    if (!id || !threadId || narrow.current) return;
+    untrack(() => { if (!store.panel.isOpen && store.panel.surfaces.length === 0 && firstDeskVisit(id)) store.panel.open('desk'); });
+  });
+  // The window's rail asks for a new bot, a new team, a team's chat or edit, or the engine settings: the page owns those forms.
+  $effect(() => {
+    void agentsIntent.request;
+    untrack(() => {
+      const intent = takeAgentsIntent(store);
+      if (intent?.kind === 'new-bot') focus = { kind: 'new' };
+      else if (intent?.kind === 'engine') focus = { kind: 'engine' };
+      else if (intent?.kind === 'new-team' && teamsOn && store.owner) creatingTeam = true;
+      else if (intent?.kind === 'team' && teamsOn) {
+        // Asked from the rail, which stopped any load in flight: select again even when this thread was already asked for.
+        showTeamChat(intent.threadId, true);
+        if (intent.edit && store.owner) editingTeam = intent.teamId;
+      }
+    });
+  });
+  /** The desktop's default agent was opened, or gave way to one named on the way in. */
+  let tried = false;
+  /** The default agent could not be opened: the card offers a retry instead of loading. */
+  let openFailed = $state(false);
+  /** Monotonic token for the active `beginOpen` so a cancelled or superseded call never clears a newer open. */
+  let openToken = 0;
+  function clearOpening() {
+    openToken += 1;
+    openingAgentId = null;
+  }
+  function beginOpen(id: string): Promise<string | null> {
+    const token = ++openToken;
+    openingAgentId = id;
+    return openAgent(store, id).finally(() => {
+      if (openToken !== token) return;
+      openingAgentId = null;
+      // The agent on screen was read again under the same IDs, so the effect that hands over `wanted` does not run: its pane opens here.
+      if (wanted?.agentId === id && agentId === id) { pane = wanted.pane; wanted = null; }
+    });
+  }
+  // A link from elsewhere (a thread an agent runs, a settings card) names the agent to open.
+  $effect(() => {
+    const target = store.agentsTarget;
+    if (!target) return;
+    untrack(() => {
+      store.agentsTarget = null;
+      // The named agent is this visit's choice: the default below gives way to it.
+      tried = true;
+      focus = null;
+      listShown = false;
+      if (target.agentId === agent?.id && thread && shown(thread.id)) {
+        if (openingAgentId !== null) store.showAgents();
+        clearOpening();
+        wanted = null;
+        pane = target.pane ?? null;
+        return;
+      }
+      wanted = target.pane ? { agentId: target.agentId, pane: target.pane } : null;
+      void beginOpen(target.agentId);
+    });
+  });
   /**
-   * A team folded into its group opens as that group, and a record that is gone
-   * lets go. A desktop opens on the newest conversation, a phone on the list.
+   * A desktop always has a conversation in the card: the agent shown last on
+   * this machine, else the one that spoke last. Asked once per visit, so an
+   * agent that cannot be opened leaves the card alone.
    */
-  const focus = $derived.by<AgentFocus | null>(() => {
-    const next = chosen;
-    if (next?.kind === 'team') {
-      const host = chats.find(c => c.kind === 'group' && c.teamId === next.id);
-      if (host) return { kind: 'group', id: host.id };
+  $effect(() => {
+    if (narrow.current || focus || thread || teamThread || !snapshot || !rows.length || store.agentsTarget || tried) return;
+    tried = true;
+    untrack(openDefault);
+  });
+  function openDefault() {
+    openFailed = false;
+    const last = lastOpenedAgent(store);
+    const chosen = rows.some(r => r.profile.id === last) ? last! : rows[0]!.profile.id;
+    const token = openToken + 1;
+    void beginOpen(chosen).then(opened => { if (!opened && openToken === token) openFailed = true; });
+  }
+  // On a phone the open conversation hides the list; the root carries it as a class, as `.app:has(...)` would restyle every node.
+  $effect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('agents-detail-open', detail);
+    return () => root.classList.remove('agents-detail-open');
+  });
+  // On a phone every level past the list holds one history entry: Back steps out of it.
+  $effect(() => { if (narrow.current && detail) return mobileOverlay(back); });
+  // An agent's page on a phone is pushed over the list, as a thread is: the bottom bar steps aside.
+  $effect(() => {
+    if (!narrow.current || !detail) return;
+    mobileChrome.detail = true;
+    return () => { mobileChrome.detail = false; };
+  });
+
+  // The screen's hold follows the conversation this page has on screen (lib/keep-screen-on.svelte.ts).
+  $effect(() => {
+    agentsChat.shown = !focus && !pane && !creatingTeam && !teamToEdit && !!(thread || teamThread) && !(narrow.current && listShown);
+    return () => { agentsChat.shown = false; };
+  });
+
+  // On a desktop the bot's name and buttons, or the open team's, stand in the window's top bar, not in the card.
+  $effect(() => {
+    if (narrow.current || focus || !((thread && agent) || pendingAgent || (teamThread && TeamHeader))) return;
+    titleSlot.current = barHead;
+    return () => { if (titleSlot.current === barHead) titleSlot.current = null; };
+  });
+
+  /** The open conversation needs no new read: offline nothing can read it, and online it is followed and read since the link came back (`caughtUp`). */
+  function shown(threadId: string): boolean {
+    return store.connection !== 'ready' || (store.subscribedThreadId === threadId && store.caughtUp);
+  }
+  /** Opens an agent from the list, with one of its panes when named (its row's Edit opens its settings). */
+  function open(machine: Machine, agentId: string, next?: AgentPane) {
+    // Read now: the page, and the row's values with it, is drawn again for the other machine.
+    const target = machine.store;
+    if (target !== store) { workspace.showAgents(target, agentId, next); return; }
+    focus = null; listShown = false;
+    if (agentId === agent?.id && thread && shown(thread.id)) {
+      if (openingAgentId !== null) store.showAgents();
+      clearOpening();
+      wanted = null;
+      pane = next ?? null;
+      return;
     }
-    if (next && (!('id' in next) || exists(next))) return next;
-    return !narrow.current && chats[0] ? { kind: chats[0].kind, id: chats[0].id } : null;
-  });
-  function exists(next: AgentSelection): boolean {
-    const list: { id: string }[] = !snapshot ? [] : next.kind === 'profile' ? snapshot.profiles : next.kind === 'group' ? snapshot.groups : next.kind === 'team' ? snapshot.teams : snapshot.missions;
-    return !snapshot || list.some(r => r.id === next.id);
-  }
-  const selected = $derived(focus && 'id' in focus ? focus : null);
-  const chat = $derived(selected && selected.kind !== 'mission' ? chats.find(c => c.kind === selected.kind && c.id === selected.id) ?? null : null);
-  const profile = $derived(selected?.kind === 'profile' ? snapshot?.profiles.find(a => a.id === selected.id) ?? null : null);
-  const group = $derived(selected?.kind === 'group' ? snapshot?.groups.find(g => g.id === selected.id) ?? null : null);
-  const team = $derived(selected?.kind === 'team' ? snapshot?.teams.find(t => t.id === selected.id) ?? null : group && chat?.teamId ? snapshot?.teams.find(t => t.id === chat.teamId) ?? null : null);
-  const mission = $derived(selected?.kind === 'mission' ? snapshot?.missions.find(m => m.id === selected.id) ?? null : null);
-  const record = $derived(profile ?? group ?? team ?? mission);
-  const title = $derived(profile?.name ?? group?.name ?? team?.name ?? mission?.title ?? '');
-  /** An archived agent, opened from a search, has no row: it reads as one of its own. */
-  const partner = $derived<Pick<AgentChat, 'kind' | 'id' | 'teamId' | 'members'> | null>(chat ?? (profile ? { kind: 'profile', id: profile.id, teamId: null, members: [profile.id] } : null));
-  const members = $derived((partner?.members ?? mission?.agentIds ?? []).flatMap(id => snapshot?.profiles.find(a => a.id === id) ?? []));
-  const parent = $derived.by<AgentSelection | null>(() => {
-    if (!mission || !snapshot) return null;
-    if (origin) return origin;
-    const key = missionHome(snapshot, mission);
-    const home = chats.find(c => chatKey(c.kind, c.id) === key);
-    return home ? { kind: home.kind, id: home.id } : null;
-  });
-  const parentName = $derived(parent ? chats.find(c => c.kind === parent.kind && c.id === parent.id)?.name ?? snapshot?.profiles.find(a => a.id === parent.id)?.name ?? '' : '');
-  const active = $derived(creating ? (creating.from ? `${creating.from.kind}:${creating.from.id}` : null) : focus?.kind === 'attention' ? 'attention' : selected?.kind === 'mission' ? (parent ? `${parent.kind}:${parent.id}` : null) : selected ? `${selected.kind}:${selected.id}` : null);
-
-  const panes = $derived.by<Pane[]>(() => {
-    const all: Pane[] = selected?.kind === 'profile' ? ['conversation', 'missions', 'activity', 'memory', 'routines', 'settings']
-      : selected?.kind === 'group' ? ['conversation', 'members', 'missions', 'activity', 'memory', 'settings']
-      : selected?.kind === 'team' ? ['members', 'missions', 'activity', 'memory', 'settings']
-      : ['tasks', 'activity', 'memory', 'settings'];
-    return all.filter(p => p !== 'settings' || store.owner);
-  });
-  const current = $derived(pane && panes.includes(pane) ? pane : panes[0]!);
-  const status = $derived.by<{ text: string; tone?: 'running' | 'waiting' }>(() => {
-    if (mission) return { text: labels[mission.status], tone: mission.status === 'active' ? 'running' : mission.status === 'review' || mission.status === 'waiting' ? 'waiting' : undefined };
-    const now = chat?.status ?? (profile?.status === 'paused' ? 'paused' : 'idle');
-    if (now === 'running' || now === 'waiting') return { text: labels[now], tone: now };
-    if (profile?.status === 'archived') return { text: labels.archived };
-    if (now === 'paused') return { text: labels.paused };
-    return { text: profile ? labels.idle : members.map(a => a.name).join(', ') };
-  });
-
-  const missions = $derived(snapshot && partner ? missionsOf(snapshot, partner) : []);
-  const teamMissions = $derived(team && snapshot ? snapshot.missions.filter(m => m.teamId === team.id) : []);
-  const scopes = $derived<AgentScope[]>([
-    ...(group ? [{ kind: 'group' as const, id: group.id }] : []),
-    ...(mission ? [{ kind: 'mission' as const, id: mission.id }] : teamMissions.map(m => ({ kind: 'mission' as const, id: m.id })))
-  ]);
-  const work = $derived(view.seen.work.filter(w => profile ? w.agentId === profile.id : scopes.some(s => s.kind === w.scope.kind && s.id === w.scope.id)).reverse());
-  /** The history page the activity pane asks for: the same filter as `work`. */
-  const workHistory = $derived<{ kind: 'work'; agentId?: string; scopes?: AgentScope[] } | null>(profile ? { kind: 'work', agentId: profile.id } : scopes.length ? { kind: 'work', scopes } : null);
-  const workKey = $derived(selected ? `work:${selected.kind}:${selected.id}` : '');
-  const conversation = $derived<AgentScope | null>(chat?.scope ?? (profile ? { kind: 'agent', id: profile.id } : null));
-  const memoryScope = $derived<AgentScope | null>(profile ? { kind: 'agent', id: profile.id } : group ? { kind: 'group', id: group.id } : team ? { kind: 'team', id: team.id } : mission ? { kind: 'mission', id: mission.id } : null);
-  const backLabel = $derived(narrow.current && current !== panes[0] ? labels.backToChat : parent ? fill(labels.backTo, { name: parentName }) : labels.list);
-
-  /**
-   * On a phone every level past the list holds one history entry: the
-   * conversation, a pane, a mission, a form. Back steps out one level, and the
-   * next level pushes its own entry.
-   */
-  const level = $derived(narrow.current && (chosen || creating) ? `${creating ? 'new' : ''}|${focus?.kind}:${selected?.id ?? ''}|${current}` : '');
-  $effect(() => { if (level) return mobileOverlay(back); });
-
-  onMount(() => { view.start(); return () => view.close(); });
-  $effect(() => { if (store.connection === 'ready') void view.refresh(); });
-  $effect(() => { if (current === 'activity' && workHistory) view.fill(workKey, workHistory, work); });
-
-  function open(next: AgentFocus, from: AgentSelection | null = null) {
-    chosen = next;
-    creating = null;
     pane = null;
-    origin = from;
+    wanted = next ? { agentId, pane: next } : null;
+    void beginOpen(agentId);
   }
-  /** One step out: a form, a pane, a mission (back to the missions it was opened from), then the list. */
+  /** A team's row: its chat, on the machine that holds it. The desktop's default agent gives way to it. */
+  function openTeam(machine: Machine, chosen: Team) {
+    if (machine.store === store) showTeamChat(chosen.threadId);
+    else void workspace.select(machine.store, chosen.threadId);
+  }
+  /** A team's chat on this page's machine, in place of a form or a pane; `again` selects it even when it is open. */
+  function showTeamChat(threadId: string, again = false) {
+    tried = true;
+    clearOpening();
+    focus = null; pane = null; listShown = false;
+    if (again || teamThread?.id !== threadId || !shown(threadId)) void workspace.select(store, threadId);
+  }
+  /** One step out: a form, then the conversation, then the list. */
   function back() {
-    if (creating) creating = null;
-    else if (current !== panes[0]) pane = null;
-    else if (parent) { const from = origin; open(parent); if (from) pane = 'missions'; }
-    else { chosen = null; origin = null; }
-  }
-  function toggle(next: Pane) { pane = current === next ? null : next; }
-  function startMission() {
-    if (!snapshot || !partner || !selected) return;
-    creating = { kind: 'mission', preset: missionPreset(snapshot, partner), from: selected };
+    clearOpening();
+    wanted = null;
+    if (focus) focus = null;
+    else {
+      listShown = true;
+      store.showAgents();
+    }
   }
 </script>
 
-{#snippet backButton(label: string)}
-  <button type="button" class="ghost icon agent-mobile-back" aria-label={label} title={label} onclick={back}><ArrowLeft size={18} strokeWidth={1.75} /></button>
+{#snippet barHead()}
+  {#if thread && agent}
+    <AgentHeader {store} {view} {agent} {status} {thread} onpane={next => { pane = pane === next ? null : next; }} />
+  {:else if pendingAgent}
+    <AgentHeader {store} {view} agent={pendingAgent} status={pendingStatus} thread={null} onpane={next => { pane = pane === next ? null : next; }} />
+  {:else if teamThread && TeamHeader && !focus}
+    <TeamHeader {store} {view} {others} thread={teamThread} {team} />
+  {/if}
 {/snippet}
 
-{#snippet simpleHead(heading: string, tip?: string)}
-  <header class="agents-detail-head">
-    {#if narrow.current}{@render backButton(labels.list)}{/if}
-    <h2 class="agents-detail-heading">{heading}{#if tip}<InfoTip topic={heading} text={tip} />{/if}</h2>
-  </header>
-{/snippet}
+<!-- A phone lists the mochis on a screen of their own; a desktop keeps its sidebar beside the card, the mochis at its head (SidebarMochis.svelte). -->
+{#if narrow.current}
+  <AgentsRail {view} {lists} active={focus ? null : (agent?.id ?? openingAgentId)} activeTeam={focus ? null : teamThread?.id ?? null}
+    onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} />
+{/if}
 
-<section class="agents-page" style:--sidebar={`${store.sidebarWidth}px`} class:detail-open={!!chosen || !!creating} class:no-chats={!!snapshot && !chats.length} data-testid="agents-page">
-  <AgentsRail {view} {chats} {active} attention={attention.work.length + attention.review.length} onfocus={next => open(next)} oncreate={kind => { creating = { kind }; }} />
+{#if teamsOn && teamToEdit && TeamDialog}
+  <TeamDialog {view} {others} team={teamToEdit} onclose={() => { editingTeam = null; }} ondone={() => {}} />
+{/if}
+{#if teamsOn && creatingTeam && TeamDialog}
+  <TeamDialog {view} {others} onclose={() => { creatingTeam = false; }} ondone={created => { if (here) openTeam(here, created); }} />
+{/if}
 
-  <main class="agents-main framed">
+<main class="agents-main" class:open={detail} data-testid="agents-page">
+  <div class="agents-card framed" class:chat={!focus && !!(thread || teamThread || pendingAgent)}>
     {#if view.error || view.loadError}
-      <div class="agent-error" role="alert">{view.error || view.loadError}<button type="button" class="ghost small" onclick={() => { view.error = ''; void view.refresh(); }}>{labels.retry}</button></div>
+      <div class="agent-error"><Notice icon={CircleAlert} tone="danger" role="alert" detail={view.error || view.loadError}>
+        {#snippet actions()}<button type="button" class="small" onclick={() => { view.error = ''; void view.refresh(); }}>{labels.retry}</button>{/snippet}
+      </Notice></div>
     {/if}
-    {#if snapshot && store.connection !== 'ready'}<p class="agent-error" role="status">{labels.stale}</p>{/if}
+    {#if snapshot && store.connection !== 'ready'}<div class="agent-error"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
 
-    {#if !snapshot}
-      <p class="agent-empty">{view.error || view.loadError ? labels.offline : strings.app.loading}</p>
-    {:else if creating}
+    {#if focus}
       <header class="agents-detail-head">
-        {#if narrow.current || creating.from}{@render backButton(creating.from ? labels.backToChat : labels.list)}{/if}
-        <h2 class="agents-detail-heading">{labels.newTitle[creating.kind]}</h2>
+        <button type="button" class="ghost icon agent-mobile-back" aria-label={labels.backToChat} title={labels.backToChat} onclick={back}><ArrowLeft size={18} strokeWidth={1.75} /></button>
+        <h2 class="agents-detail-heading">{focus.kind === 'new' ? labels.newAgent : labels.engineSettings}</h2>
       </header>
       <div class="agents-body">
-        {#key creating}<AgentEditor {view} kind={creating.kind} preset={creating.preset} ondone={next => open(next, creating?.from ?? null)} oncancel={() => { creating = null; }} />{/key}
-      </div>
-    {:else if focus?.kind === 'attention'}
-      {@render simpleHead(labels.attention)}
-      <div class="agents-body">
-        {#each attention.work as item (item.id)}<AgentWorkCard {view} work={item} />{/each}
-        {#each attention.review as task (task.id)}
-          <button type="button" class="agent-link-row" onclick={() => open({ kind: 'mission', id: task.missionId })}>{task.title}<span class="agent-state" data-status="review">{labels.review}</span></button>
-        {/each}
-        {#if !attention.work.length && !attention.review.length}<p class="agent-empty">{labels.noAttention}</p>{/if}
-      </div>
-    {:else if focus?.kind === 'engine'}
-      {@render simpleHead(labels.engineSettings, labels.engineSettingsHint)}
-      <div class="agents-body"><AgentEngineSettings {view} /></div>
-    {:else if selected && record}
-      <header class="agents-detail-head">
-        {#if narrow.current || parent}{@render backButton(backLabel)}{/if}
-        <button type="button" class="ghost agents-identity" onclick={() => { pane = null; }} aria-label={title}>
-          <AgentAvatar kind={selected.kind} id={selected.id} name={title} avatar={profile?.avatar} {members} status={chat?.status ?? 'idle'} size={36} />
-          <span class="agents-identity-text">
-            <strong>{title}</strong>
-            <small data-status={status.tone}>{status.text}</small>
-          </span>
-        </button>
-        {#if narrow.current}
-          {#if panes.length > 1}
-            <Menu placement="bottom" align="end" variant="ghost" label={labels.more} testid="agent-panes" items={panes.slice(1).map(p => ({ id: p, label: labels[p], glyph: icons[p], active: current === p }))} onpick={id => toggle(id as Pane)}>
-              <Ellipsis size={18} strokeWidth={1.75} />
-            </Menu>
-          {/if}
+        {#if focus.kind === 'new'}
+          <AgentEditor {view} ondone={created => { focus = null; void beginOpen(created.id); }} oncancel={() => { focus = null; }} />
         {:else}
-          <nav class="agents-actions" aria-label={title}>
-            {#each panes.slice(1) as item (item)}
-              {@const Icon = icons[item]}
-              <button type="button" class="ghost icon" class:active={current === item} aria-pressed={current === item} aria-label={labels[item]} title={labels[item]} onclick={() => toggle(item)} data-testid="agent-tab-{item}"><Icon size={16} strokeWidth={1.75} /></button>
-            {/each}
-          </nav>
+          <AgentEngineSettings {view} />
         {/if}
-      </header>
-      {#key `${selected.kind}:${selected.id}:${current}`}
-        <div class="agents-body" class:chat={current === 'conversation'}>
-          {#if current === 'conversation' && conversation}
-            <AgentConversation {view} scope={conversation} />
-          {:else if current === 'members' && partner}
-            <AgentMembers {view} memberIds={partner.members} {group} {team} onopen={id => open({ kind: 'profile', id })} />
-          {:else if current === 'missions'}
-            <AgentMissions {view} {missions} onopen={id => open({ kind: 'mission', id }, selected)} oncreate={startMission} />
-          {:else if current === 'activity'}
-            {#each work as item (item.id)}<AgentWorkCard {view} work={item} />{:else}<p class="agent-empty">{labels.noWork}</p>{/each}
-            {#if workHistory && view.hasOlder(workKey, 'work')}<button type="button" class="ghost small agent-older" disabled={view.loadingOlder === workKey} onclick={() => void view.loadOlder(workKey, workHistory, work)} data-testid="agent-work-older">{labels.loadEarlier}</button>{/if}
-          {:else if current === 'memory' && memoryScope}
-            {#if profile}<AgentBrainEditor {view} agentId={profile.id} />{/if}
-            <AgentKnowledge {view} scope={memoryScope} />
-            {#if group && team}
-              <h3 class="section-label">{team.name}</h3>
-              <AgentKnowledge {view} scope={{ kind: 'team', id: team.id }} />
-            {/if}
-          {:else if current === 'routines' && profile}
-            <AgentRoutines {view} agentId={profile.id} />
-          {:else if current === 'settings'}
-            <AgentEditor {view} kind={selected.kind} {record} embedded ondone={() => {}} oncancel={() => {}} />
-            {#if profile}<AgentRuntimeSettings {view} agent={profile} />{/if}
-            {#if group && team}{#key team.id}<AgentEditor {view} kind="team" record={team} heading={team.name} embedded ondone={() => {}} oncancel={() => {}} />{/key}{/if}
-          {:else if current === 'tasks' && mission}
-            <AgentMissionView {view} {mission} />
-          {/if}
-        </div>
-      {/key}
-    {:else}
-      <div class="agent-welcome" data-testid="agents-empty">
-        <Bot size={32} strokeWidth={1.5} />
-        <p>{labels.noAgents}</p>
-        {#if store.owner}<button type="button" class="primary" onclick={() => { creating = { kind: 'profile' }; }} data-testid="agents-first">{labels.createAgent}</button>{/if}
       </div>
+    {:else if thread && agent}
+      {#if narrow.current}<AgentHeader {store} {view} {agent} {status} {thread} onpane={next => { pane = pane === next ? null : next; }} onback={back} />{/if}
+      {#if status?.problem && agent.status !== 'archived'}
+        <AgentProblem {view} {agent} problem={status.problem} onfix={() => { pane = 'settings'; }} />
+      {/if}
+      <div class="agents-chat">
+        <ChatView {store} {locked} />
+        {#if firstTask && agent}
+          <div class="agent-first-task" data-testid="bot-first-task">
+            <AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} size={40} lit={avatarLit({ open: true })} />
+            <p>{labels.deskPanel.workEmpty}</p>
+            {#if store.owner}<button type="button" class="small" data-testid="desk-work-start" onclick={() => focusComposer({ typing: true })}><span class="ui-label">{labels.deskPanel.workStart}</span></button>{/if}
+          </div>
+        {/if}
+      </div>
+      <AgentSheet {view} {agent} {pane} onclose={() => { pane = null; }} onpane={next => { pane = next; }} />
+    {:else if thread}
+      <!-- A thread the snapshot does not name yet, a moment after the agent was created. -->
+      <div class="agents-chat"><ChatView {store} /></div>
+    {:else if teamThread}
+      {#if TeamHeader && narrow.current}<TeamHeader {store} {view} {others} thread={teamThread} {team} onback={back} />{/if}
+      <div class="agents-chat"><ChatView {store} /></div>
+    {:else if !snapshot && view.loadError}
+      <p class="agent-empty">{labels.offline}</p>
+    {:else if snapshot && !rows.length}
+      <!-- The app's one empty view: the house bot, the line, then what a bot is for and the way to make one. -->
+      <EmptyState line={elsewhere && here ? fill(labels.noAgentsOn, { machine: here.label }) : labels.noAgents} testid="agents-empty">
+        {#snippet action()}
+          <p>{labels.welcomeHint}</p>
+          {#if store.owner}<button type="button" class="primary" onclick={() => { focus = { kind: 'new' }; }} data-testid="agents-first"><span class="ui-label">{labels.createAgent}</span></button>{/if}
+        {/snippet}
+      </EmptyState>
+    {:else if openFailed}
+      <div class="agent-error"><Notice icon={CircleAlert} tone="danger" role="alert" detail={labels.openFailed}>
+        {#snippet actions()}<button type="button" class="small" onclick={openDefault} data-testid="agents-open-retry">{labels.retry}</button>{/snippet}
+      </Notice></div>
+    {:else}
+      {#if pendingAgent && narrow.current}<AgentHeader {store} {view} agent={pendingAgent} status={pendingStatus} thread={null} onpane={next => { pane = pane === next ? null : next; }} onback={back} />{/if}
+      <div class="agents-chat"><ThreadLoading progress={store.loadingBytes ?? null} /></div>
     {/if}
-  </main>
-</section>
+  </div>
+</main>

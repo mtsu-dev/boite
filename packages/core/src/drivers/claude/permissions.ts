@@ -1,5 +1,6 @@
 import type { CanUseTool, HookInput, HookJSONOutput, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import type { QuestionAnswer } from '@boite/contracts';
+import { answerText } from '../../attachments.ts';
 import type { TurnContext } from '../types.ts';
 import type { ClaudeTurn } from './turn.ts';
 
@@ -44,10 +45,32 @@ function askedQuestions(raw: unknown): AskedQuestion[] {
   return out;
 }
 
+type AskOptions = Parameters<CanUseTool>[2];
+
+/**
+ * Auto (`bypassPermissions`) promises a run that never waits on the user, yet
+ * Claude Code still asks for its own safety checks there: in 2.1.323 a
+ * `rm -rf "$D/$p"` whose variables may be empty stops on a card until someone
+ * answers. Such an ask is the one that refuses an "always allow" rule
+ * (`suppressAlwaysAllowRule`); a PreToolUse hook's ask does not set it, so the
+ * user's own guards keep their card, and so does an ask rule of their settings.
+ * The refusal carries the CLI's reason, which says how to write the call so it
+ * needs no approval, and the agent goes on with that.
+ */
+function autoRefusal(mode: string, options: AskOptions): { reason: string; message: string } | null {
+  if (mode !== 'bypassPermissions' || options.suppressAlwaysAllowRule !== true || options.matchedAskRule !== undefined) return null;
+  // The reason may carry ANSI escapes.
+  const reason = (options.decisionReason ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim() || 'a Claude Code safety check';
+  return {
+    reason,
+    message: `Not run: Claude Code asks for approval here (${reason}), and this thread runs in Auto, where nobody is asked. Do the same thing in a form that needs no approval.`,
+  };
+}
+
 /** What the gate reads from its session: the turn the CLI is on, and the context of the last turn attached. */
 export interface GateHost {
   head(): ClaudeTurn | null;
-  ctx(): TurnContext;
+  ctx(): Pick<TurnContext, 'log'>;
 }
 
 /** The permission callback and the two tool hooks one session hands the SDK. */
@@ -66,6 +89,13 @@ export function toolGate(host: GateHost): ToolGate {
       return { behavior: 'deny', message: DENIED };
     }
     if (toolName === ASK_TOOL) return askUser(turn, input);
+    if (turn.isStopped || options.signal.aborted) return { behavior: 'deny', message: DENIED };
+    if (turn.ctx.thread.permissionMode === 'yolo') return { behavior: 'allow', updatedInput: input };
+    const refusal = autoRefusal(turn.ctx.thread.permissionMode, options);
+    if (refusal !== null) {
+      turn.ctx.log('info', `claude safety check on ${toolName} in Auto: refused without a card (${refusal.reason})`);
+      return { behavior: 'deny', message: refusal.message };
+    }
     const ticket = turn.ctx.requestPermission(toolName, input, options.title ?? options.description ?? null);
     const index = turn.takeIndex();
     turn.part(index, { type: 'permission', requestId: ticket.requestId, toolName, decision: null });
@@ -102,9 +132,10 @@ export function toolGate(host: GateHost): ToolGate {
 
   /**
    * Only the context the turn takes in mid-way: other agents' messages and the
-   * user's asynchronous answers, since Claude has no steer. The tool's result is the `tool_result` the
-   * CLI sends next, with its own text and error flag; `tool_response` here is
-   * the raw object, a whole `originalFile` for an Edit, that no card shows.
+   * user's asynchronous answers that native input has not accepted. The tool's
+   * result is the `tool_result` the CLI sends next, with its own text and error
+   * flag; `tool_response` here is the raw object, a whole `originalFile` for an
+   * Edit, that no card shows.
    */
   const postToolUse = async (input: HookInput): Promise<HookJSONOutput> => {
     // A subagent's tool call is its own conversation: what it took, the main agent would never read.
@@ -139,7 +170,8 @@ async function askUser(turn: ClaudeTurn, input: Record<string, unknown>): Promis
     if (answer === null) return { behavior: 'deny', message: DENIED };
     turn.part(index, { type: 'question', questionId: ticket.questionId, ...ask, answer });
     const labels = answer.optionIds.map(id => options.find(option => option.id === id)?.label ?? id);
-    answers[question.question] = [...labels, ...(answer.text ? [answer.text] : [])].join(', ');
+    const text = answerText(answer);
+    answers[question.question] = [...labels, ...(text ? [text] : [])].join(', ');
   }
   return { behavior: 'allow', updatedInput: { ...input, answers } };
 }

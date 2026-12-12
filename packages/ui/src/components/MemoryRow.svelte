@@ -3,34 +3,37 @@
   import { strings } from '../lib/strings';
   import { bytes } from '../lib/format';
   import { TriangleAlert } from '@lucide/svelte';
+  import Notice from './Notice.svelte';
 
-  let { event }: { event: MemoryEvent } = $props();
-  const text = $derived(event.kind === 'killed' ? strings.resources.killReason[event.reason](bytes(event.limitBytes)) : event.kind === 'thread-cap' ? strings.resources.threadCap : event.kind === 'budget' ? strings.resources.budget : strings.resources.states[event.state]);
+  /**
+   * A memory stop or limit as one line of the thread: what was stopped, how
+   * much, and the way to the memory settings. The reason and every stopped
+   * process sit behind the "i". In the notification corner (MemoryCorner) it
+   * also puts itself away.
+   */
+  let { event, events = [event], onconfigure, ondismiss }: { event: MemoryEvent; events?: MemoryEvent[]; onconfigure?: () => void; ondismiss?: () => void } = $props();
+  function describeNotice(notice: MemoryEvent): string {
+    if (notice.kind === 'killed') return strings.resources.killReason[notice.reason](bytes(notice.limitBytes));
+    if (notice.kind === 'throttled') return strings.resources.throttled(bytes(notice.limitBytes));
+    if (notice.kind === 'thread-cap') return strings.resources.threadCap;
+    if (notice.kind === 'budget') return strings.resources.budget;
+    return strings.resources.states[notice.state];
+  }
+  const processOf = (stopped: MemoryEvent) => stopped.exe?.split(/[\\/]/).pop() ?? null;
+  const reason = $derived(describeNotice(event));
+  const killed = $derived(event.kind === 'killed');
+  /** A plain first line says what happened to the user's work; the process and its size follow, quieter. */
+  const title = $derived(!killed ? undefined : events.length > 1 ? strings.resources.killCount(events.length) : strings.resources.killTitle);
+  /** One stop names its process and size; several keep their list behind the "i". */
+  const detail = $derived(!killed ? reason : events.length > 1 ? undefined
+    : [processOf(event), event.bytes !== undefined ? bytes(event.bytes) : null].filter(Boolean).join(', ') || undefined);
+  /** Several stops list each process and its size after the reason. */
+  const info = $derived(!killed ? undefined : events.length === 1 ? reason
+    : `${reason} ${events.map((stopped) => `${processOf(stopped) ?? strings.resources.unknown}${stopped.bytes !== undefined ? ` (${bytes(stopped.bytes)})` : ''}`).join(', ')}`);
 </script>
 
-<div class="memory-row" data-testid="memory-row" data-kind={event.kind}>
-  <span class="icon" aria-hidden="true"><TriangleAlert size={16} /></span>
-  <div class="content">
-    {#if event.kind === 'killed'}
-      <div class="heading"><span class="title">{strings.resources.killTitle}</span></div>
-      <p>{text}</p>
-      <div class="details">
-        <span class="process">{event.exe?.split(/[\\/]/).pop() ?? strings.resources.unknown}</span>
-        {#if event.bytes !== undefined}<span class="size">{bytes(event.bytes)}</span>{/if}
-      </div>
-    {:else}<p>{text}</p>{/if}
-  </div>
-</div>
-
-<style>
-  .memory-row { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border: 1px solid color-mix(in oklch, var(--color-live) 20%, var(--color-border)); border-radius: var(--radius-lg); background: color-mix(in oklch, var(--color-live) 4%, var(--color-background)); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
-  .icon { display: flex; align-items: center; justify-content: center; flex: 0 0 28px; height: 28px; border-radius: var(--radius-md); background: color-mix(in oklch, var(--color-live) 10%, transparent); color: var(--color-live); }
-  .content { min-width: 0; }
-  .heading { min-height: 24px; display: flex; align-items: center; }
-  .title { color: var(--color-foreground); font-weight: 600; }
-  p { margin: 0; color: var(--color-muted-foreground); }
-  .details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-top: 8px; font-size: var(--text-xs); }
-  .process { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-surface-2); color: var(--color-foreground); font-family: var(--font-mono); }
-  .size { color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
-  @media (max-width: 720px) { .memory-row { padding: 12px; gap: 10px; } }
-</style>
+{#snippet actions()}
+  <!-- The way to the memory settings: a small text button beside the words, in the row and in the corner card. -->
+  {#if onconfigure}<button type="button" class="small configure" onclick={onconfigure}><span class="ui-label">{strings.resources.memorySettings}</span></button>{/if}
+{/snippet}
+<Notice icon={TriangleAlert} tone="caution" testid="memory-row" kind={event.kind} {title} {detail} {info} floating={!!ondismiss} actions={onconfigure ? actions : undefined} {ondismiss} dismissId="memory-row-dismiss" />

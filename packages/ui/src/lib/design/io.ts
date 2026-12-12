@@ -1,7 +1,9 @@
 /** Pure helpers for DesignSurface: dropped file parsing, starter frames, and pin feedback prompts. */
-import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
+import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_IMPORT_MAX_BYTES, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
 
-export function bytesToBase64(bytes: Uint8Array): string {
+import { strings } from '../strings';
+
+function bytesToBase64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
     bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -10,6 +12,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export async function fileToImportSource(file: File): Promise<DesignImportSource | null> {
+  if (file.size > DESIGN_IMPORT_MAX_BYTES) throw new Error(strings.design.importTooLarge);
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.fig')) {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -70,12 +73,12 @@ export function designPinsToReferences(doc: DesignDocument, pinIds?: readonly st
   const frameMap = new Map(doc.frames.map((f) => [f.id, f]));
   return open.slice(0, DESIGN_PIN_REFERENCES_PER_TURN).map((pin) => {
     const frame = frameMap.get(pin.frameId);
-    const id = `pin-${doc.slug.slice(0, 32)}-${pin.id.slice(0, 40)}`.replace(/[^\w-]/g, '-');
+    const id = crypto.randomUUID();
     return {
       id,
       url: 'about:srcdoc',
       selector: (pin.selector ?? '').slice(0, 1000),
-      text: pin.text.slice(0, 1000),
+      text: pin.text,
       bounds: { x: Math.round(pin.x), y: Math.round(pin.y), width: 0, height: 0 },
       design: {
         slug: doc.slug,
@@ -88,20 +91,4 @@ export function designPinsToReferences(doc: DesignDocument, pinIds?: readonly st
       },
     };
   });
-}
-
-export function formatPinsPrompt(doc: DesignDocument): { text: string; count: number } {
-  const open = doc.annotations.filter((a) => !a.resolved);
-  const frameMap = new Map(doc.frames.map((f) => [f.id, f]));
-  const lines = [
-    `Design feedback for \`${DESIGN_ROOT}/${doc.slug}\` (${doc.title}):`,
-    ...open.map((pin, idx) => {
-      const frame = frameMap.get(pin.frameId);
-      const where = frame ? `${frame.title} (${frame.file})` : pin.frameId;
-      const sel = pin.selector ? ` selector \`${pin.selector}\`` : '';
-      return `${idx + 1}. [${pin.id}] ${where} at (${Math.round(pin.x)}, ${Math.round(pin.y)})${sel}: ${pin.text}`;
-    }),
-    `Please update the artboards and resolve applied pins with \`boite design resolve ${doc.slug} <pin-id>\`.`,
-  ];
-  return { text: lines.join('\n'), count: open.length };
 }

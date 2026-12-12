@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SurfaceKind } from '../lib/right-panel.svelte';
   import { strings } from '../lib/strings';
-  import { offeredCards, kindHint, kindName, unavailable } from '../lib/surface-labels';
+  import { offeredCards, kindName } from '../lib/surface-labels';
   import SurfaceIcon from './SurfaceIcon.svelte';
 
   /** The empty panel: one card per kind of surface, each with the letter that opens it. */
@@ -18,7 +18,8 @@
     /** Where the cards come back from once every one is put away. */
     oncustomize: () => void;
   } = $props();
-  let cards = $derived(offeredCards());
+  // A kind this client cannot open has no card: no line under a card to say why.
+  let cards = $derived(offeredCards().filter((card) => available(card.kind)));
 </script>
 
 <div class="launcher" data-testid="panel-launcher">
@@ -26,37 +27,37 @@
   {#if cards.length === 0}
     <div class="none" data-testid="launcher-none">
       <p>{strings.controls.allHidden}</p>
-      <button type="button" data-testid="launcher-customize" onclick={oncustomize}>{strings.controls.customize}</button>
+      <button type="button" data-testid="launcher-customize" onclick={oncustomize}><span class="ui-label">{strings.controls.customize}</span></button>
     </div>
   {/if}
   <div class="cards">
-    <!-- A card that cannot open stays and says why: a page needs the
-         desktop shell's webview, and the rest read what a paired device
-         is refused. -->
     {#each cards as card (card.kind)}
       <button
         type="button"
         class="card"
-        disabled={!available(card.kind)}
-        data-testid="launch-{card.kind}"
+        data-testid="launch-{card.kind}" data-preload-view={card.kind === 'agents' ? 'panel-agents' : undefined}
         onclick={() => onlaunch(card.kind)}
         oncontextmenu={(event) => onmenu(event, card.kind)}
       >
-        <SurfaceIcon kind={card.kind} size={16} />
-        <span class="card-name">{kindName(card.kind)}</span>
-        <span class="card-hint">{available(card.kind) ? kindHint(card.kind) : unavailable(card.kind)}</span>
-        <span class="kbd">{card.key}</span>
+        <SurfaceIcon kind={card.kind} size={22} />
+        <span class="card-name ui-label">{kindName(card.kind)}</span>
+        <span class="kbd ui-label-box"><span class="ui-label">{card.key}</span></span>
       </button>
     {/each}
   </div>
 </div>
 
 <style>
+  /* The empty panel lists what it can open: compact tiles of one size at its top, as many to a row as its width holds.
+     A tile never stretches with the panel: wide or tall, the panel only leaves more room around them. */
   .launcher {
-    padding: 16px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-3);
     animation: rise var(--dur-3) var(--ease-out-quint);
   }
 
@@ -69,49 +70,61 @@
     font-size: var(--text-sm);
   }
 
+  /* Three tiles to a row at the panel's default width, two at its narrowest. */
   .cards {
+    flex: none;
     display: grid;
-    /* Five cards now, on a panel dragged to any width: the row fills with what
-       fits instead of staying at two columns. */
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, var(--tile-width));
+    grid-auto-rows: var(--tile-height);
+    gap: var(--space-2);
+    --tile-width: 116px;
+    --tile-height: 84px;
   }
 
   .card {
     position: relative;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    height: auto;
-    padding: 12px 12px 14px;
-    border: 1px solid var(--color-border);
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    width: var(--tile-width);
+    height: var(--tile-height);
+    padding: var(--space-3) var(--space-2) var(--space-2);
     border-radius: var(--radius-lg);
     background: var(--color-surface-2);
     color: var(--color-muted-foreground);
-    text-align: left;
+    text-align: center;
     white-space: normal;
+    transition: border-color var(--dur-2) var(--ease-out-quint), background var(--dur-2) var(--ease-out-quint), color var(--dur-2) var(--ease-out-quint);
   }
 
   .card:hover:not(:disabled) {
     border-color: var(--color-edge);
     background: var(--color-surface-3);
+    color: var(--color-foreground);
   }
 
   .card-name {
     color: var(--color-foreground);
-    font-weight: 600;
-    margin-top: 6px;
-  }
-
-  .card-hint {
     font-size: var(--text-sm);
-    line-height: 1.4;
+    font-weight: 600;
   }
 
+  /* The letter that opens it, quiet in the corner until the tile is pointed at. */
   .card .kbd {
     position: absolute;
-    top: 8px;
-    right: 8px;
+    top: 6px;
+    right: 6px;
+    opacity: .6;
+    transition: opacity var(--dur-2) var(--ease-out-quint);
+  }
+  .card:hover .kbd, .card:focus-visible .kbd { opacity: 1; }
+
+  /* A phone has no keyboard to press the letter with, and three tiles share its width evenly. */
+  @media (max-width: 720px) {
+    .card .kbd { display: none; }
+    .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .card { width: auto; }
   }
 </style>

@@ -1,0 +1,158 @@
+/**
+ * Agent links between the machines this app holds owner connections to.
+ * Two owner machines ready at the same time are linked for agent coordination
+ * without a click, once per pair until one of them reconnects.
+ */
+import { errorText } from './errors';
+import { untrack } from 'svelte';
+import type { CoordinationPeer } from '@boite/contracts';
+import { workspace, type Machine } from './workspace.svelte';
+import { fill, strings } from './strings';
+import { bridgeMachines, closeBridges, forgetBridge, pruneBridges } from './agent-link-bridge';
+
+/**
+ * The pairs an earlier version let the user unlink. Nothing has written it
+ * since that switch went away, so it only kept those pairs apart for good:
+ * it is dropped once, at start, and they link again like any other.
+ */
+const RETIRED_UNLINKED_KEY = 'boite.agent-links.unlinked';
+
+/** A loopback contact cannot be dialled by another machine. The authenticated
+ * connection can supply its HTTPS origin when no public address was configured. */
+function reachableIdentity(machine: Machine, identity: CoordinationPeer, bridge = false): CoordinationPeer {
+  const usable = (raw: string): string | null => {
+    try {
+      const url = new URL(raw);
+      if (url.protocol !== 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+      return url.origin;
+    } catch { return null; }
+  };
+  const url = usable(identity.url) ?? usable(machine.store.endpointUrl ?? '');
+  if (!url && bridge) return { ...identity, viaClient: true };
+  if (!url) throw new Error(fill(strings.machines.agentLinkAddressRequired, { machine: machine.label }));
+  return { ...identity, url, viaClient: false };
+}
+
+/**
+ * Each core trusts the other, then both check the link in both directions.
+ * A failure puts back what either core trusted before and throws.
+ */
+async function linkMachines(a: Machine, b: Machine): Promise<void> {
+  let trustedA = false;
+  let trustedB = false;
+  let aIdentity: CoordinationPeer | null = null;
+  let bIdentity: CoordinationPeer | null = null;
+  let previousA: CoordinationPeer | undefined;
+  let previousB: CoordinationPeer | undefined;
+  try {
+    [aIdentity, bIdentity] = await Promise.all([a.store.coordinationIdentity(), b.store.coordinationIdentity()]);
+    aIdentity = reachableIdentity(a, aIdentity, true);
+    bIdentity = reachableIdentity(b, bIdentity, true);
+    const [peersA, peersB] = await Promise.all([a.store.coordinationPeers(), b.store.coordinationPeers()]);
+    previousA = peersA.find(p => p.coreId === bIdentity!.coreId);
+    previousB = peersB.find(p => p.coreId === aIdentity!.coreId);
+    await a.store.trustCoordinationPeer(bIdentity);
+    trustedA = true;
+    await b.store.trustCoordinationPeer(aIdentity);
+    trustedB = true;
+    if (!await bridgeMachines(a, b, aIdentity.coreId, bIdentity.coreId)) {
+      // Older cores can still use direct HTTPS links, but cannot relay an unpublished local core.
+      reachableIdentity(a, aIdentity); reachableIdentity(b, bIdentity);
+    }
+    await Promise.all([a.store.checkCoordinationPeer(bIdentity.coreId), b.store.checkCoordinationPeer(aIdentity.coreId)]);
+  } catch (cause) {
+    forgetBridge(a, b);
+    let message = errorText(cause);
+    const rollbacks = await Promise.allSettled([
+      (async () => { if (trustedA && bIdentity) { if (previousA) await a.store.trustCoordinationPeer(previousA); else await a.store.untrustCoordinationPeer(bIdentity.coreId); } })(),
+      (async () => { if (trustedB && aIdentity) { if (previousB) await b.store.trustCoordinationPeer(previousB); else await b.store.untrustCoordinationPeer(aIdentity.coreId); } })(),
+    ]);
+    for (const rollback of rollbacks) if (rollback.status === 'rejected') message += ` ${errorText(rollback.reason)}`;
+    throw new Error(message);
+  }
+}
+
+function ownerMachines(): Machine[] {
+  return workspace.machines.filter(machine => machine.store.owner && machine.store.connection === 'ready');
+}
+
+function machinePair(a: Machine, b: Machine): string {
+  return [a.id, b.id].sort().join('\0');
+}
+
+class AgentAutoLink {
+  #tried = new Set<string>();
+  #running = false;
+  #again = false;
+
+  async sweep(): Promise<void> {
+    const ready = ownerMachines();
+    pruneBridges(ready);
+    const ids = new Set(ready.map(machine => machine.id));
+    // A machine that dropped is tried again when it comes back: its identity or address may have changed.
+    for (const key of [...this.#tried]) {
+      if (key.split('\0').some(id => !ids.has(id))) this.#tried.delete(key);
+    }
+    if (this.#running) { this.#again = true; return; }
+    this.#running = true;
+    try {
+      do {
+        this.#again = false;
+        const machines = ownerMachines();
+        for (let i = 0; i < machines.length; i += 1) for (let j = i + 1; j < machines.length; j += 1) await this.#pair(machines[i]!, machines[j]!);
+      } while (this.#again);
+    } finally { this.#running = false; }
+  }
+
+  async #pair(a: Machine, b: Machine): Promise<void> {
+    const key = machinePair(a, b);
+    if (this.#tried.has(key)) return;
+    this.#tried.add(key);
+    try {
+      // Whether the two share a group decides what is written: wait until both have said.
+      if (!a.store.groupKnown || !b.store.groupKnown) { this.#tried.delete(key); return; }
+      const [left, right] = await Promise.all([a.store.coordinationIdentity(), b.store.coordinationIdentity()]);
+      // Two connections to one core are one machine.
+      if (left.coreId === right.coreId) return;
+      const [peersA, peersB] = await Promise.all([a.store.coordinationPeers(), b.store.coordinationPeers()]);
+      // Machines of one group trust each other while both are members. A link written here
+      // would outlive that: a machine removed from the group would keep reaching the other's agents.
+      // What a machine says of its own group is not asked: a machine the group brought, or one
+      // the other's roster lists, gets no standing link from this app, whatever it claims.
+      const grouped = a.coreId !== undefined || b.coreId !== undefined
+        || a.store.group?.cores.some(core => core.coreId === right.coreId) === true
+        || b.store.group?.cores.some(core => core.coreId === left.coreId) === true;
+      const linked = peersA.some(peer => peer.coreId === right.coreId) && peersB.some(peer => peer.coreId === left.coreId);
+      if (grouped && !linked) {
+        // No relay through this app: tried again when one of the two reconnects.
+        if (!await bridgeMachines(a, b, left.coreId, right.coreId)) throw new Error(fill(strings.machines.agentLinkAddressRequired, { machine: b.label }));
+      } else if (linked) {
+        await bridgeMachines(a, b, left.coreId, right.coreId);
+        // Persisted trust is configuration, not proof that either signed route still works.
+        await Promise.all([a.store.checkCoordinationPeer(right.coreId), b.store.checkCoordinationPeer(left.coreId)]);
+      } else await linkMachines(a, b);
+    } catch {
+      // Tried again when one of the two reconnects.
+    }
+  }
+
+  /** Watches the owner machines for the life of the app; the returned function stops it. */
+  start(): () => void {
+    try { localStorage.removeItem(RETIRED_UNLINKED_KEY); } catch { /* nothing kept */ }
+    const stop = $effect.root(() => {
+      $effect(() => {
+        ownerMachines().map(machine => `${machine.id}\0${machine.store.groupKnown}\0${machine.store.group?.id ?? ''}`).join('\0');
+        untrack(() => { void this.sweep(); });
+      });
+    });
+    return () => { stop(); closeBridges(); };
+  }
+
+  /** Tests start from nothing tried. */
+  reset(): void {
+    closeBridges();
+    this.#tried.clear();
+  }
+}
+
+export const agentAutoLink = new AgentAutoLink();

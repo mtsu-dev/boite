@@ -1,260 +1,172 @@
-# A core on a server
+# Run Boite on a server
 
-The core is a Bun program with no window, so it runs as well on a Linux machine
-nobody sits at as it does beside the desktop shell. The agents it starts run on
-that machine too, under the account that runs the core, with that account's
-logins and that machine's files. The desktop app on another computer drives it
-through a pairing key; the phone reaches it the same way it reaches any core.
+Boite can run without the desktop app, on a server or a spare Android phone.
+The agents run there under that machine's account, and your desktop app,
+browser and phone connect to it.
 
-## Docker
+## With Docker
 
-The image includes the built UI, Bun, Node.js, Git, ripgrep and pinned Claude
-Code, Codex, OpenCode and pi CLIs. It runs as UID 1000. Grok, Antigravity and
-Muse Code are not preinstalled, and neither is the Antigravity CLI. Antigravity
-has a managed installer on Linux; Grok, Muse Code and the Antigravity CLI have
-none there, so they need a custom image. The x64 image carries OpenCode's
-baseline build only, which also runs on CPUs without AVX2. Agent
-authentication is still required. No login is built into the image.
+The image holds the Boite web app, Git, ripgrep and the Claude Code, Codex,
+OpenCode and pi agents, for Linux x64 and ARM64. Grok and Muse Code need an
+image of your own. No sign-in is built in.
 
-Release workflows publish `ghcr.io/beboite/boite/boite-server` for Linux x64 and ARM64.
-Until the first image has been published, build it from this checkout:
+1. Download [compose.yaml](../compose.yaml) into an empty folder.
+2. Start it and ask for a link:
 
-```sh
-docker build -t boite-server:local .
-BOITE_IMAGE=boite-server:local docker compose up -d
-```
+   ```sh
+   docker compose pull
+   docker compose up -d
+   docker compose exec boite-server boite-server pair --owner
+   ```
 
-For a published stable image, download [compose.yaml](../compose.yaml) into an
-empty directory, then:
+3. Paste the printed link in your desktop app, Settings, Machines and
+   updates, Add machine. It works once: keep it out of logs.
+4. Sign the agents in from Settings, Providers, or in the container, such as
+   `docker compose exec boite-server codex login --device-auth`.
 
-```sh
-docker compose pull
-docker compose up -d
-docker compose exec boite-server boite-server pair --owner
-```
+The server answers on `http://127.0.0.1:7337` of the Docker host. Put your
+repositories in `/workspace`; paths you type in Boite are the container's.
 
-Open the printed one-time link. The default listener is
-`http://127.0.0.1:7337` on the Docker host. Pairing links are credentials;
-keep them out of logs and reports.
-
-| Named volume | Container path | Contents |
+| Volume | Path | Holds |
 | --- | --- | --- |
-| `boite-data` | `/data` | Journal, accounts, settings and core token |
-| `boite-home` | `/home/node` | Default CLI logins, sessions and user tools |
-| `boite-workspace` | `/workspace` | Project repositories and worktrees |
+| `boite-data` | `/data` | Conversations, accounts, settings |
+| `boite-home` | `/home/node` | Agent sign-ins and your own tools |
+| `boite-workspace` | `/workspace` | Your repositories and worktrees |
 
-Clone projects into `/workspace` or replace its volume with a bind mount.
-Bind-mounted files must be writable by UID 1000. Paths entered in boite refer
-to the container. Do not mount the Docker socket or the host's complete home.
+- A bind mount must be writable by UID 1000. Do not mount the Docker socket
+  or the host's whole home.
+- The memory cap is 4 GB and there is no CPU cap. Set `BOITE_MEM=2g` or
+  `BOITE_CPUS=2` in a `.env` file beside `compose.yaml` to change them.
 
-The container has no CPU cap and a 4 GB memory cap by default. Set `BOITE_CPUS`
-in a local `.env` file to cap its CPUs, for example `BOITE_CPUS=2`; the value
-must not exceed the host's CPU count, or Docker refuses to start the container.
-`BOITE_MEM` sets the memory cap, for example `BOITE_MEM=2g`.
-
-For a Codex login, for example:
+To update, stop the server, back up the three volumes, then pull:
 
 ```sh
-docker compose exec boite-server codex login --device-auth
-```
-
-For isolated accounts, use the Providers page. Default CLI logins persist in
-the home volume; isolated accounts persist in the data volume. See
-[accounts](accounts.md). Install additional system tools in a derived image,
-or user tools under `/home/node/.local`, whose `bin` directory is on `PATH`.
-
-### Updates and rollback
-
-Record the current image digest and stop the core before backing up:
-
-```sh
-docker image inspect ghcr.io/beboite/boite/boite-server:latest --format '{{index .RepoDigests 0}}'
-docker compose stop
-```
-
-Back up all three volumes, including the complete SQLite data directory. Then:
-
-```sh
+docker compose stop -t 60
 docker compose pull
 docker compose up -d
-docker compose ps
 ```
 
-The image health check polls `/health` on the port and host the running core
-wrote to `/data/core.json`, so a `--port` passed in `command:` is followed.
-Compose restarts exited containers;
-Docker does not automatically restart an unhealthy process.
+`-t 60` lets running agents finish their current step; they resume after.
+Pin a release with `BOITE_IMAGE=ghcr.io/mtsu-dev/boite/boite-server:v<version>`
+in `.env`. To roll back, restore the matching backup and set `BOITE_IMAGE` to
+the old image: an older version may not read newer data. Do not update with
+`docker compose down -v`, which deletes your data. Give a nightly its own volumes.
 
-To pin a release, set `BOITE_IMAGE=ghcr.io/beboite/boite/boite-server:v<version>` in
-a local `.env` file. To roll back, stop the server, restore the matching volume
-backup and set `BOITE_IMAGE` to the old recorded digest before starting again.
-An older binary may not understand a journal migrated by a newer one.
-`docker compose down -v` deletes the named volumes and is not an update command.
+## Reach it from other devices
 
-Nightlies use the `nightly` image tag after [activation](ci.md). Use a separate
-Compose directory and project name, such as `boite-nightly`, with a different
-host port and separate volumes. Never share a stable journal with a nightly.
+- On a private network or VPN, set `BOITE_BIND` in `.env` to the host's
+  private address, and change the host of the printed link to that address.
+- For HTTPS, put a reverse proxy in front that forwards WebSockets and keeps
+  the `Host` and `Origin` headers, and add `BOITE_PUBLIC_URL`, set to its exact
+  `https://` address, under `environment:` of the service in `compose.yaml`.
+  A value in `.env` alone does not reach the server. Never expose plain HTTP
+  to the internet.
 
-### Remote access
+## Without Docker
 
-Keep the localhost binding for a local reverse proxy. For a private network or
-VPN, set `BOITE_BIND` to the host's private interface address. Change only the
-host part of the printed pairing URL to that reachable address.
-
-The core does not terminate TLS. Public access needs an HTTPS reverse proxy
-that forwards WebSocket upgrades and preserves `Host` and `Origin`. Serve the
-UI and `/rpc` from the same origin. Do not expose plain HTTP to the internet.
-Set `BOITE_PUBLIC_URL` or `--public-url` to that exact HTTPS origin so pairing
-links and the WebSocket origin check use it. [Phone setup](phone.md) includes
-a Caddy example, installation steps and Web Push configuration.
-
-Before connecting through the proxy, add its exact browser origin, such as
-`https://boite.example.com`, to the core's `browserOrigins` setting. Connect the
-desktop shell directly as an owner, select that machine, open Machines > Allowed
-browser origins, and configure the origins there. Keep any existing origins that are
-still needed. Origins contain a scheme, hostname and optional port; the core
-stores a pasted address without its trailing slash or path. See
-[machine connections](machines.md).
-
-Preserving the proxy headers alone is not enough: an HTTPS origin on port 443
-differs from the core listening on port 7337. An origin that is not allowed gets
-HTTP 403 on `/rpc`, even when the pairing token is valid. Keep the allowlist
-explicit; do not strip the `Origin` header to bypass this check.
-
-### Image verification
-
-From a Linux checkout with Docker:
-
-```sh
-docker build -t boite-server:test .
-bash docker/smoke.sh boite-server:test
-```
-
-The test creates its own container and data volume. It verifies the built UI,
-authentication, installed provider executables, an echo turn, graceful shutdown
-and persistence after restart, then removes its container and volume. It makes
-no real provider call and uses no existing login directory.
-
-## Building without Docker
-
-```bash
-bun run build:ui
-bun run build:core:linux
-```
-
-That is `build:core` followed by `bun build --compile --target=bun-linux-x64-baseline`,
-which writes `packages/core/dist/boite-core-linux-x64`: one executable for x64
-glibc Linux that carries its own Bun, in the baseline build that also runs on
-CPUs without AVX2. The image's Bun comes from `oven/bun`, whose x64 build is the
-baseline one too. Cross-compiling works from Windows. Copy it
-to the server with `packages/ui/dist` beside it, renamed `ui`, since a compiled
-core looks for the UI next to its own executable. The build also writes
-`packages/core/dist/boite`, the shim behind the `boite` command an agent runs
-([CLI](cli.md)). Copy it beside the executable too: the core puts that directory
-on the PATH of every agent it starts, and warns at start when the shim is
-missing, since no agent can then reach the panel or the task list.
-
-```
-~/.local/lib/boite/
-  boite-core      (the executable, mode 755)
-  boite           (the CLI shim, mode 755)
-  ui/             (packages/ui/dist)
-```
-
-The Job Object and focus guard workers are Windows only and are not needed here.
-
-## Running it
-
-The core binds `127.0.0.1` unless told otherwise. On a server, give it the
-address of a private network the other computers share, a VPN interface say, and
-a fixed port:
-
-```bash
-~/.local/lib/boite/boite-core --host <private address> --port <port>
-```
-
-There is no TLS on the socket. Never bind a public address: the key a pairing
-link becomes travels in the first frame, and `ws://` carries it in the clear.
-
-Anything on that network can still knock, so the core bounds what an
-unauthenticated peer costs it. A socket gets 5 seconds to say hello, and a
-frame over 64 KB before hello closes it unread. At most 32 sockets from other
-machines may wait for their hello at once, and 8 from any one LAN address; the
-next upgrade gets a 503. The address is the TCP peer's, so it cannot be forged.
-A socket from this machine that also dialled a loopback name is never counted,
-so a flood cannot lock the owner's shell or agents out. Peers behind a tunnel on
-this machine arrive from loopback with a public `Host`: they are counted, under
-the 32 only. An HTTP connection idle for
-60 seconds is closed. An authenticated socket reads frames up to 16 MB, the
-limit the attachments of one turn are sized for. The UI page is served with
-`frame-ancestors 'self'`, so no other site can frame it.
-
-A systemd user unit keeps it running, with `loginctl enable-linger <account>` so
-it starts at boot without a login:
+From a checkout of Boite, `bun run build:ui` then `bun run build:core:linux`
+build a Linux x64 server. Copy `packages/core/dist/boite-core-linux-x64` as
+`boite-core`, `packages/core/dist/boite`, and `packages/ui/dist` as `ui`, into
+one folder such as `~/.local/lib/boite/`. Give it a private address and a
+fixed port, never a public address: the connection is not encrypted. Keep it
+running with `loginctl enable-linger <account>` and a systemd user service:
 
 ```ini
 # ~/.config/systemd/user/boite.service
-[Unit]
-Description=Boite core
-After=network-online.target
-
 [Service]
 ExecStart=%h/.local/lib/boite/boite-core --host <private address> --port <port>
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=BOITE_MACHINE_NAME=build-server
 Restart=on-failure
 RestartSec=5
+KillMode=mixed
+TimeoutStopSec=60
 
 [Install]
 WantedBy=default.target
 ```
 
-Each process the core starts leads a process group of its own, and stopping a
-thread signals that group: SIGTERM, then SIGKILL two seconds later to a group
-that still has members. The core's own shutdown, on SIGTERM, SIGINT or SIGHUP,
-does the same to every group and waits for it before it exits. A tool that
-leaves the group on purpose (a daemon calling `setsid`) escapes it, and a core
-killed hard leaves the groups it started running. Stopping the unit still reaps
-them: systemd's default `KillMode=control-group` stops everything in the
-service's cgroup, so keep that default and never set `KillMode=process`.
+`BOITE_MACHINE_NAME` is the name your devices see, else the host name. Data
+lives in `~/.local/share/boite2`, or `$XDG_DATA_HOME/boite2` when
+`XDG_DATA_HOME` is set; `--data-dir` or `BOITE_DATA_DIR` picks another folder. On the server, run these with the path of
+the install folder, here `~/.local/lib/boite/`:
 
-The data directory is `~/.local/share/boite2` on the stable channel and
-`~/.local/share/boite2-dev` on the dev one, or whatever `--data-dir` or
-`BOITE_DATA_DIR` names: the journal, the accounts, `core.json` with the core
-token (mode 600) and `core.lock`. `$XDG_DATA_HOME` is not read.
+- `~/.local/lib/boite/boite-core pair --owner` prints a link for a desktop
+  app's Add machine.
+- `~/.local/lib/boite/boite-core group join` joins your [group](machines.md)
+  instead, so every desktop of the group drives it. It reads the invitation
+  on standard input: paste it, then end the input.
+- `~/.local/lib/boite/boite-core tailscale on` serves it on its tailnet
+  HTTPS address. Linux may first need `sudo tailscale set --operator=$USER`.
 
-## Pairing the desktop app with it
+Such a server, and the Android one below, update from Settings, Machines and
+updates with owner access: Update installs, Cancel stops a download, and a
+failed update restores the previous version and its data. The systemd server
+updates only when it runs from the folder laid out above, which its account
+can write, under a user service named `boite.service` (or the name in
+`BOITE_SERVER_SERVICE`) with `Restart=on-failure` or `no`. On the server:
+`boite server check`, `boite server update`, `boite server cancel`.
 
-On the server, as the account that runs the core:
+A server run by a systemd user service also chooses its channel there: its
+row has the same Release and Nightly buttons as the app, and Nightly asks for
+the same confirmation. On the server, `boite server channel` shows it,
+`boite server channel stable` or `boite server channel nightly --yes` changes
+it. The server then checks at once, and it may offer a lower version: going
+back to Release offers the newest Release. A Release that cannot read the
+data Nightly wrote is not installed; the row says so until one can. A server
+found on Nightly without that confirmation moves to Release once and installs
+it by itself, from the first Release that keeps this choice; until then it
+stays on its build and its row says so. Docker follows its image tag (`latest` or `nightly`) and the
+Android server its app's setting, so neither offers the choice.
 
-```bash
-~/.local/lib/boite/boite-core pair --owner
+## On an Android phone
+
+The Boite Server app runs Boite and its agents on the phone itself, in
+[Termux](https://termux.dev); it is not the [phone app](phone.md). It needs a
+64-bit ARM phone on Android 7 or later and Termux from F-Droid or GitHub.
+
+1. Install Termux and Boite Server (`boite-server-android-<version>.apk` on
+   each nightly release), then open Boite Server.
+2. Allow it to run commands in Termux, then run the install command it shows.
+3. Under Agents, press Sign in for Claude Code or Codex.
+4. Run `boite-server pair` for a phone or browser link, or with `--owner` for
+   a desktop app. The app also shows the link as a QR code.
+
+`boite-server config host lan|tailscale|local` sets where it listens, and
+`boite-server config name <text>` the name others see, from the next start.
+Follow the app's Keep it running section: many phones stop background apps.
+
+## The agent's browser
+
+The agent's [browser](browser.md) runs on the server, headless, with a browser
+installed there; the Docker image has none. Install Google Chrome. Chrome for
+Testing, the build Playwright installs, and Chromium present themselves as
+Chromium rather than Google Chrome, and some sites refuse them even where your
+own Chrome, at the same address, opens the page. On Debian or Ubuntu on x64:
+
+```sh
+wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt-get install -y /tmp/chrome.deb
 ```
 
-The command reads the port and the core token from `core.json`, asks the running
-core for a one-time link over its own socket, and prints it on stdout; stderr
-says which role it carries and until when it works. Without `--owner` the link
-is a phone's. `--data-dir` and `--channel` name another core, as they do at
-start.
+Boite uses it when the agent's browser next starts, a minute after its last
+tab closed, unless `BOITE_BROWSER` names another executable: remove that
+variable from the server's environment, or point it at
+`/opt/google/chrome/chrome`, then restart the server. To see which browser it
+found, ask the agent. Run the server under an ordinary account: under root,
+Chrome starts only without its sandbox, which Boite never turns off.
 
-On the desktop, open Settings, Machines, and paste the link under Add machine.
-The grant is spent on the first hello and the resulting key is stored in that
-app. The server's projects join those of the local core and any other connected
-machines. Disconnect forgets that host locally; Revoke on its paired-device list
-invalidates the key. [machines.md](machines.md) covers the two thread views,
-reconnection and the origins needed by a browser or phone.
+## What changes when Boite runs elsewhere
 
-A key paired with `--owner` says hello as the owner, so it reaches every method:
-accounts, projects, settings, minting more links. The server lists it among the
-paired devices tagged full control, and revokes it like any other.
+- Paths are the server's: the project picker lists the server's folders, or
+  you type a path. Your computer's own folder dialog is not offered.
+- Agents sign in on the server. Use the device-code sign-ins of
+  [accounts](accounts.md), since a server has no browser.
+- The CPU cap, focus guard and audio mute work on Windows only.
 
-## What changes when the core is elsewhere
+## Going further
 
-- Paths are the server's. The native folder picker is hidden while the shell
-  drives a core that is not its own, and a project is added by typing the path
-  on the server.
-- Agent logins happen on the server, for the account running the core. A login
-  that opens a browser needs a way to reach that browser, which a headless
-  machine does not have; the device-code flows in [accounts.md](accounts.md)
-  work.
-- The trace, the CPU and memory caps, the focus guard and the audio mute are
-  Windows work today. [trace.md](trace.md) says what Linux gets.
+- [Machines](machines.md): groups and switching between machines.
+- [Phone](phone.md): HTTPS, installation and notifications.
+- [Updates](updates.md): updating every machine.
+- Technical reference: [server](internals/server.md), [Android](internals/android-server.md).

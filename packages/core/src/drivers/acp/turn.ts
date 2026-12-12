@@ -9,20 +9,21 @@ import type {
   ToolCallContent,
   ToolCallStatus,
   Usage as AcpUsage,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type {
   AgentCommand,
   ImageAttachment,
-  MessageId,
-  MessagePart,
   ToolDocument,
   ToolStatus,
   Usage,
 } from '@boite/contracts';
 import { ANTHROPIC_DEFAULT, openAiCacheLife } from '../../prompt-cache.ts';
-import { normalizeAntigravityTool } from '../antigravity.ts';
+import { isOpenCode } from '../../providers/opencode.ts';
+import { antigravitySubagentBatch, normalizeAntigravityTool, type AntigravityLaunch } from '../antigravity.ts';
 import { imageDocument } from '../documents.ts';
-import type { PromptCacheLife, TurnContext, TurnResult } from '../types.ts';
+import type { PromptCacheLife, TurnContext, TurnRefusal, TurnResult } from '../types.ts';
+import { stringify } from '../tool-text.ts';
+import { TurnParts } from '../turn-parts.ts';
 
 /**
  * The prompt cache lifetime of an ACP agent's turn, from the thread's model.
@@ -32,7 +33,7 @@ import type { PromptCacheLife, TurnContext, TurnResult } from '../types.ts';
  * own gateway publish no lifetime, so their threads show no timer.
  */
 export function acpCacheLife(providerId: string, model: string | null): PromptCacheLife | null {
-  if (providerId !== 'opencode' || model === null) return null;
+  if (!isOpenCode(providerId) || model === null) return null;
   if (model.startsWith('anthropic/')) return ANTHROPIC_DEFAULT;
   if (model.startsWith('openai/')) return openAiCacheLife(model);
   return null;
@@ -57,6 +58,8 @@ interface ToolEntry {
   output: string | null;
   status: ToolStatus;
   documents: ToolDocument[];
+  launch: AntigravityLaunch | null;
+  hermesDelegation?: true;
 }
 
 /**
@@ -105,26 +108,35 @@ export function commandsOf(list: AvailableCommand[]): AgentCommand[] {
 }
 
 /**
+ * Antigravity's answer to `session/cancel`: message chunks carrying this
+ * sentence, then the `cancelled` stop reason. It reports Boite's own stop, so
+ * it is not drawn as the agent's answer.
+ */
+const ANTIGRAVITY_CANCEL_NOTICE = 'The request was cancelled by the client.';
+
+/**
  * One `session/prompt` and what it wrote. The parts are drawn the way every
  * other driver draws them: one text part the chunks append to, one part per
  * tool call, one part per permission question.
  */
-export class AcpTurn {
-  private messageId: MessageId | null = null;
-  private nextIndex = 0;
-  private textIndex: number | null = null;
-  private thinkingIndex: number | null = null;
-  private readonly tools = new Map<string, ToolEntry>();
+/** The meter between turns: the last turn's writer, its window and whether a compaction left it unmeasured. */
+/** `model` is the one the window was read for: a turn on another model keeps none of it. */
+export interface BetweenTurns { write: TurnContext['context']; window: number | null; pending: boolean; model: string | null }
 
-  private status: TurnResult['status'] = 'done';
-  private error: string | null = null;
-  private usage: Usage | null = null;
-  private resolve: (result: TurnResult) => void = () => undefined;
-  private wake: () => void = () => undefined;
+export class AcpTurn extends TurnParts {
+  readonly #tools = new Map<string, ToolEntry>();
+  readonly #unannouncedTools = new Set<string>();
+  #awaitingUser = 0;
 
-  readonly done: Promise<TurnResult>;
-  /** Resolves on `stop()`, so a permission still waiting can answer "cancelled". */
-  readonly stopped: Promise<void>;
+  #status: TurnResult['status'] = 'done';
+  #error: string | null = null;
+  #diagnosticError: string | undefined;
+  #refusal: TurnRefusal | undefined;
+  #executionError: string | null = null;
+  #usage: Usage | null = null;
+  #queuedInputCancelled = false;
+  /** Antigravity's text after a cancel, held until it is known not to be its cancel notice. */
+  #heldText = '';
 
   sessionId: string | null;
   /**
@@ -133,40 +145,139 @@ export class AcpTurn {
    * `costBefore`.
    */
   costUsdEquivalent: number | null = null;
-  /** What the session had already cost when this turn began: see `AcpSession.costBaseline`. */
-  costBefore = 0;
+  /** The session's cost before this turn, or null when the native total was unavailable. */
+  costBefore: number | null = 0;
   /** `used` and `size` of the last `usage_update`, reported once when the turn ends. */
   contextUse: { tokens: number; window: number | null } | null = null;
+  /**
+   * Set while the meter is pending, from a compaction in this turn or an
+   * earlier one, until the next reading: the window the meter keeps.
+   */
+  #compactedWindow: number | null | undefined = undefined;
+  /** The window the meter knew between turns, which the thread's last write may not hold yet. */
+  #knownWindow: number | null = null;
+  /** Compactions this session already ended, shared by its turns: a later patch of one ends nothing. */
+  endedCompactions = new Set<string>();
   /**
    * The agent refused to load the thread's session in a way that says it no
    * longer has it: the thread's next turn starts a new session and carries the
    * conversation so far in its prompt.
    */
   sessionLost = false;
-  isStopped = false;
-  settled = false;
 
   /** This agent's dialect fixes, read once from the descriptor. */
   readonly antigravity: boolean;
+  readonly activeCompactions = new Set<string>();
+  stoppedForQueuedInput = false;
+  outputRevision = 0;
 
-  constructor(readonly ctx: TurnContext) {
+  constructor(ctx: TurnContext) {
+    super(ctx);
     this.antigravity = ctx.provider.quirks?.includes('antigravity') === true;
     this.sessionId = ctx.sessionId;
-    this.done = new Promise<TurnResult>((resolve) => {
-      this.resolve = resolve;
-    });
-    this.stopped = new Promise<void>((resolve) => {
-      this.wake = resolve;
-    });
+    if (ctx.thread.context?.pending === true) this.#compactedWindow = ctx.thread.context.window;
+  }
+
+  override takeIndex(): number {
+    this.#releaseHeld();
+    return super.takeIndex();
+  }
+
+  override writeText(text: string): void {
+    // Once a stop or a queued message sent `session/cancel`, Antigravity's
+    // text may be its cancel notice, which arrives in several chunks: what
+    // follows decides.
+    if (text.length > 0 && this.antigravity && (this.isStopped || this.stoppedForQueuedInput) && !this.settled) {
+      this.#heldText += text;
+      return;
+    }
+    super.writeText(text);
+  }
+
+  override writeThinking(text: string): void {
+    if (text.length > 0) this.#releaseHeld();
+    super.writeThinking(text);
+  }
+
+  /** Held text goes out before anything drawn after it, without a cancel notice at its end. */
+  #releaseHeld(): void {
+    let held = this.#heldText;
+    if (held.length === 0) return;
+    this.#heldText = '';
+    const trimmed = held.trimEnd();
+    if (trimmed.endsWith(ANTIGRAVITY_CANCEL_NOTICE)) held = trimmed.slice(0, -ANTIGRAVITY_CANCEL_NOTICE.length).trimEnd();
+    if (held.length > 0) super.writeText(held);
   }
 
   noteSession(sessionId: string): void {
     this.sessionId = sessionId;
   }
 
-  markStopped(): void {
-    this.isStopped = true;
-    this.wake();
+  get hasExecutionError(): boolean {
+    return this.#executionError !== null;
+  }
+
+  noteExecutionError(text: string): void {
+    this.#executionError = text;
+  }
+
+  /** Output continued past the candidate error or the prompt ended for another reason. */
+  flushExecutionError(): void {
+    const text = this.#executionError;
+    this.#executionError = null;
+    if (text !== null && !this.isStopped) this.writeText(text);
+  }
+
+  /** The id of every tool call this turn drew. */
+  toolCallIds(): Set<string> {
+    return new Set(this.#tools.keys());
+  }
+
+  /** A completed launch can leave children working in the agent process. */
+  mayHaveDetachedChildren(): boolean {
+    const hermes = this.ctx.provider.quirks?.includes('hermes');
+    if (!this.antigravity && !hermes) return false;
+    for (const tool of this.#tools.values()) {
+      // A Hermes delegation can announce completion before its result names the mode.
+      if (tool.status !== 'error' && (tool.launch === 'subagent' || tool.launch === 'swarm' || tool.hermesDelegation)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A tool call of this turn, not one in `before`, still running. A subagent
+   * launch is left out: Antigravity never closes it, and its children are
+   * counted from their records.
+   */
+  hasRunningTool(before: ReadonlySet<string>): boolean {
+    for (const [id, entry] of this.#tools) {
+      if (!before.has(id) && entry.status === 'running' && entry.launch !== 'subagent') return true;
+    }
+    return false;
+  }
+
+  /** A permission grant can precede the agent's first update for that tool. */
+  expectPermittedTool(toolCallId: string): void {
+    if (!this.#tools.has(toolCallId)) this.#unannouncedTools.add(toolCallId);
+  }
+
+  get hasUnannouncedTools(): boolean {
+    return this.#unannouncedTools.size > 0;
+  }
+
+  /** True while a permission request or a question of this turn waits for the user. */
+  get awaitingUser(): boolean {
+    return this.#awaitingUser > 0;
+  }
+
+  /** `answer`, counted in `awaitingUser` until it settles. */
+  async awaitUser<T>(answer: Promise<T>): Promise<T> {
+    this.#awaitingUser += 1;
+    try {
+      return await answer;
+    } finally {
+      this.#awaitingUser -= 1;
+    }
   }
 
   /**
@@ -175,49 +286,104 @@ export class AcpTurn {
    * error part; a turn that already failed stays failed.
    */
   stopNow(): void {
-    if (this.settled || this.status === 'error') return;
-    this.status = 'stopped';
+    if (this.settled || this.#status === 'error') return;
+    this.#status = 'stopped';
   }
 
-  /** `usage_update`: only the latest reading counts, and it is reported once, at the end. */
+  /**
+   * `usage_update`: only the latest reading counts, and it is reported once, at
+   * the end, except the first after a compaction, which the meter waits for.
+   */
   noteContext(used: number, size: number): void {
     if (!Number.isFinite(used) || used < 0) return;
-    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : null };
+    this.contextUse = { tokens: used, window: Number.isFinite(size) && size > 0 ? size : this.#lastWindow() };
+    if (this.#compactedWindow === undefined) return;
+    this.#compactedWindow = undefined;
+    this.ctx.context(this.contextUse);
+  }
+
+  /**
+   * What the meter learned between the previous turn and this prompt: the
+   * window a reading there named, and, when a compaction left it pending,
+   * that this turn's first reading is written at once.
+   */
+  followBetween(between: Pick<BetweenTurns, 'window' | 'pending' | 'model'>): void {
+    if (this.contextUse !== null) return;
+    const window = between.model === this.ctx.thread.model ? between.window : null;
+    this.#knownWindow = window;
+    // The latest window wins over the one the turn was created with.
+    if (between.pending || this.#compactedWindow !== undefined) this.#compactedWindow = window;
+  }
+
+  /** The last window known, for a reading that names none: the agent keeps its window until it names another. */
+  #lastWindow(): number | null {
+    return this.#compactedWindow ?? this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+  }
+
+  /** The meter as this turn left it, for a compaction or a reading the agent sends once no turn runs. */
+  betweenTurns(): BetweenTurns {
+    const window = this.contextUse?.window ?? this.#compactedWindow ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+    return { write: this.ctx.context, window, pending: this.contextUse === null && this.#compactedWindow !== undefined, model: this.ctx.thread.model };
+  }
+
+  /**
+   * The agent compacted its context. A reading taken before is of the old
+   * conversation, so it goes, and the meter shows pending until the agent's
+   * next reading, written as soon as it comes.
+   */
+  compacted(): void {
+    this.#compactedWindow = this.contextUse?.window ?? this.#knownWindow ?? this.ctx.thread.context?.window ?? null;
+    this.contextUse = null;
+    this.ctx.context({ tokens: 0, window: this.#compactedWindow, pending: true });
   }
 
   settle(): void {
     if (this.settled) return;
+    this.#releaseHeld();
     this.settled = true;
     this.wake();
     if (this.contextUse !== null) this.ctx.context(this.contextUse);
-    if (this.messageId !== null) {
-      this.ctx.emit.complete(this.messageId, this.status === 'error' ? 'error' : 'complete');
-    }
-    this.resolve({
-      status: this.status,
+    this.resolve(this.#status, () => ({
+      status: this.#status,
       sessionId: this.sessionId,
-      usage: this.usage,
-      error: this.error ?? undefined,
+      usage: this.#usage,
+      error: this.#error ?? undefined,
+      ...(this.#diagnosticError === undefined ? {} : { diagnosticError: this.#diagnosticError }),
+      ...(this.#refusal === undefined ? {} : { refusal: this.#refusal }),
       promptCache: acpCacheLife(this.ctx.provider.id, this.ctx.thread.model),
       ...(this.sessionLost ? { sessionLost: true } : {}),
-    });
+      ...(this.#queuedInputCancelled ? { queuedInputCancelled: true } : {}),
+      ...(this.stoppedForQueuedInput && !this.#queuedInputCancelled
+        ? this.#status === 'done' ? { queuedInputCompleted: true } : { queuedInputInterrupted: true }
+        : {}),
+    }));
   }
 
   /** The turn's share of the session's running cost; a total below what came before is a session that started over. */
-  private turnCost(): number | null {
+  #turnCost(): number | null {
     const total = this.costUsdEquivalent;
-    if (total === null) return null;
+    if (total === null || this.costBefore === null) return null;
     return total >= this.costBefore ? total - this.costBefore : total;
   }
 
   /** The prompt response: the stop reason becomes the status, the usage the numbers. */
   finish(response: PromptResponse): void {
-    this.usage = mapUsage(response.usage ?? null, this.turnCost());
+    this.#usage = mapUsage(response.usage ?? null, this.#turnCost());
+    if (response.stopReason !== 'end_turn') this.flushExecutionError();
     switch (response.stopReason) {
-      case 'end_turn':
+      case 'end_turn': {
+        const text = this.#executionError;
+        this.#executionError = null;
+        // A concurrent permission or update stop must keep the refusal so the queue can recover the input.
+        if (text !== null && (!this.isStopped || this.stoppedForQueuedInput)) this.fail(text.trim(), undefined, { kind: 'capacity' });
         break;
+      }
       case 'cancelled':
-        this.status = 'stopped';
+        // A compaction that already reported its failure stays failed unless
+        // the user stopped it: the message queued behind it is held on it.
+        if (this.#status === 'error' && !this.isStopped && this.ctx.turn?.execution?.operation === 'compact') break;
+        this.#status = 'stopped';
+        this.#queuedInputCancelled = this.stoppedForQueuedInput;
         break;
       default:
         this.fail(`the agent stopped: ${response.stopReason}`);
@@ -225,62 +391,35 @@ export class AcpTurn {
     }
   }
 
-  fail(reason: string): void {
-    if (this.status === 'error') return;
-    this.status = 'error';
-    this.error = reason;
+  fail(reason: string, diagnostic?: string, refusal?: TurnRefusal): void {
+    if (this.#status === 'error') return;
+    this.flushExecutionError();
+    this.#status = 'error';
+    this.#error = reason;
+    this.#diagnosticError = diagnostic;
+    this.#refusal = refusal;
     this.part(this.takeIndex(), { type: 'error', message: reason });
   }
 
+  /**
+   * The agent no longer has this session. No error part: the runner starts a
+   * fresh session and sends the turn again, so the conversation shows the answer.
+   */
+  loseSession(reason: string): void {
+    if (this.#status === 'error') return;
+    this.sessionLost = true;
+    this.#status = 'error';
+    this.#error = reason;
+  }
+
   // -- parts ----------------------------------------------------------------
-
-  private message(): MessageId {
-    if (this.messageId === null) this.messageId = this.ctx.emit.startMessage('assistant');
-    return this.messageId;
-  }
-
-  part(index: number, part: MessagePart): void {
-    this.ctx.emit.part(this.message(), index, part);
-  }
-
-  takeIndex(): number {
-    this.textIndex = null;
-    this.thinkingIndex = null;
-    const index = this.nextIndex;
-    this.nextIndex += 1;
-    return index;
-  }
-
-  writeText(text: string): void {
-    if (text.length === 0) return;
-    if (this.textIndex === null) {
-      const index = this.nextIndex;
-      this.nextIndex += 1;
-      this.textIndex = index;
-      // A text chunk after a thought chunk answers in its own part.
-      this.thinkingIndex = null;
-      this.part(index, { type: 'text', text: '' });
-    }
-    this.ctx.emit.delta(this.message(), this.textIndex, text);
-  }
-
-  /** `agent_thought_chunk`, the reasoning the UI folds. Its own part, like the text. */
-  writeThinking(text: string): void {
-    if (text.length === 0) return;
-    if (this.thinkingIndex === null) {
-      const index = this.nextIndex;
-      this.nextIndex += 1;
-      this.thinkingIndex = index;
-      this.textIndex = null;
-      this.part(index, { type: 'thinking', text: '' });
-    }
-    this.ctx.emit.delta(this.message(), this.thinkingIndex, text);
-  }
 
   /**
    * `tool_call` opens the part, `tool_call_update` replaces the same one by id.
    * `content` replaces the documents when the agent sends one, the protocol's
    * own word for that field; null or absent leaves the ones already there.
+   * `launch` is what this update says the call is, kept from the first
+   * update that says it: the later ones carry no title.
    */
   upsertTool(
     toolCallId: string,
@@ -289,16 +428,22 @@ export class AcpTurn {
     output: unknown,
     status: ToolCallStatus | null | undefined,
     content: ToolCallContent[] | null | undefined,
+    launch: AntigravityLaunch | null = null,
+    fallbackName: string | null = null,
   ): void {
-    const entry = this.tools.get(toolCallId) ?? {
+    const entry: ToolEntry = this.#tools.get(toolCallId) ?? {
       index: this.takeIndex(),
-      name: toolCallId,
+      name: name ?? fallbackName ?? toolCallId,
       input: null,
       output: null,
       status: 'running' as ToolStatus,
       documents: [] as ToolDocument[],
+      launch: null,
     };
+    if (launch === 'mcp' || entry.launch === null) entry.launch = launch;
     if (name !== null && name.length > 0) entry.name = name;
+    // A later update can change the card's title, even before its result arrives.
+    if (this.ctx.provider.quirks?.includes('hermes') && /^delegate_task(?::|$)/.test(entry.name)) entry.hermesDelegation = true;
     // Antigravity carries a shell call's command, its cwd and its combined
     // output under half a dozen spellings, and pads `_meta` with base64
     // images: the quirk folds those into what the card already draws.
@@ -313,8 +458,17 @@ export class AcpTurn {
       if (output !== undefined && output !== null) entry.output = boundText(toolOutputText(output));
     }
     if (status !== null && status !== undefined) entry.status = toolStatus(status);
-    if (content !== null && content !== undefined) entry.documents = documentsOf(content);
-    this.tools.set(toolCallId, entry);
+    if (content !== null && content !== undefined) {
+      // OpenCode 2 puts stdout in ACP content and only metadata in rawOutput.
+      // Text is the tool output; images and diffs are separate documents.
+      if (this.ctx.provider.id === 'opencode-v2') {
+        const text = content.flatMap(item => item.type === 'content' && item.content.type === 'text' ? [item.content.text] : []);
+        if (text.length > 0) entry.output = boundText(text.join('\n'));
+        entry.documents = documentsOf(content.filter(item => item.type !== 'content' || item.content.type !== 'text'));
+      } else entry.documents = documentsOf(content);
+    }
+    this.#tools.set(toolCallId, entry);
+    this.#unannouncedTools.delete(toolCallId);
     this.part(entry.index, {
       type: 'tool',
       toolId: toolCallId,
@@ -323,6 +477,7 @@ export class AcpTurn {
       output: entry.output,
       status: entry.status,
       ...(entry.documents.length > 0 ? { documents: entry.documents } : {}),
+      ...(entry.launch === 'subagent' ? { nativeAgents: [antigravitySubagentBatch(toolCallId, entry.status, entry.output)] } : {}),
     });
   }
 }
@@ -336,7 +491,7 @@ export class AcpTurn {
  */
 export function toolOutputText(output: unknown): string {
   if (typeof output === 'string') return output;
-  if (output === null || typeof output !== 'object' || Array.isArray(output)) return stringify(output);
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return stringify(output) ?? '';
   const record = output as Record<string, unknown>;
   const inner = record['output'];
   if (typeof inner === 'string') return inner;
@@ -351,7 +506,7 @@ export function toolOutputText(output: unknown): string {
       if (typeof content === 'string') return content;
     }
   }
-  return stringify(output);
+  return stringify(output) ?? '';
 }
 
 function toolStatus(status: ToolCallStatus): ToolStatus {
@@ -387,12 +542,3 @@ function mapUsage(usage: AcpUsage | null, costUsdEquivalent: number | null): Usa
   };
 }
 
-function stringify(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === null || value === undefined) return '';
-  try {
-    return JSON.stringify(value) ?? '';
-  } catch {
-    return String(value);
-  }
-}

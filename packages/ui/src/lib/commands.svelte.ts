@@ -4,33 +4,14 @@
  */
 
 import type { KeybindingCommand } from '@boite/contracts';
-import { archiveThread, reopenLastArchived } from './archive';
-import { lastAnswer } from './message-display';
-import { sidebarRows } from './sidebar-rows.svelte';
-import { workspace } from './workspace.svelte';
-import { projectView } from './project-view.svelte';
+import { drawerCommandAvailable } from './command-table';
 import { experimentOn } from './experiments.svelte';
-import { openTour } from './onboarding.svelte';
 import type { PaletteItem } from './palette';
-import { fill, strings } from './strings';
+import { strings } from './strings';
 import type { Store } from './store.svelte';
-import { setTheme } from './theme';
 
 /** What marks an agent's own command apart from Boite's in a mixed list. */
 export const AGENT_PREFIX = 'agent:';
-
-/** The commands that end in a method only the owner may call. */
-const OWNER_COMMANDS = new Set<string>([
-  'add-project',
-  'import-session',
-  'trace',
-  'changes',
-  'files',
-  'tasks',
-  'providers',
-  'pair',
-  'terminal'
-]);
 
 /** True while this row is a command the agent reported, not one of Boite's. */
 export function isAgentCommand(item: PaletteItem): boolean {
@@ -44,10 +25,10 @@ export function slashName(item: PaletteItem): string {
 
 /**
  * Every command Boite runs itself, in the order the palette shows them. The
- * ones that need an open thread are only there while one is.
+ * ones that need an open thread are only there while one is. A phone, which
+ * leaves Providers to the desktop (`desktopSettings`), is offered no way to it.
  */
-export function appCommands(store: Store, inShell: boolean): PaletteItem[] {
-  void inShell;
+export function appCommands(store: Store, phone: boolean): PaletteItem[] {
   const open = store.openThread;
   const items: PaletteItem[] = [];
   /** One row, its hint the chord the keyboard table holds for it, if any. */
@@ -56,39 +37,42 @@ export function appCommands(store: Store, inShell: boolean): PaletteItem[] {
     return { id, kind: 'command', label, ...(hint === null ? {} : { hint }), ...(keywords === undefined ? {} : { keywords }) };
   };
   if (store.projects.length > 0) items.push(row('new-thread', strings.palette.newThread, 'draft start'));
-  // Opening a folder, reading a transcript, listing processes and everything
-  // Providers and pairing do are the owner's: `packages/core/src/access.ts`
-  // refuses them to a paired device, so they are not offered to one.
-  if (store.owner) items.push(row('add-project', strings.palette.addProject, 'folder open'));
+  // Reading a transcript, listing processes and everything Providers and
+  // pairing do are the owner's: `packages/core/src/access.ts` refuses them to
+  // a paired device, so they are not offered to one. Adding a project is the
+  // device's too once its core says so (`deviceProjects`).
+  if (store.addsProjects) items.push(row('add-project', strings.palette.addProject, 'folder open'));
   if (store.owner && store.projects.length > 0 && experimentOn('session-import')) items.push(row('import-session', strings.palette.importSession, 'transcript history resume'));
   if (open) {
     items.push(row('pin', open.pinned ? strings.palette.unpin : strings.palette.pin, 'favourite top'));
     items.push(row('rename', strings.palette.rename, 'title'));
     items.push(row('retitle', strings.palette.retitle, 'title agent name'));
-    items.push(row('find', strings.keyboard.commands.find, 'search text ctrl+f'));
+    items.push(row('find', strings.palette.find, 'search text ctrl+f'));
     items.push(row('copy-answer', strings.keyboard.commands.copyAnswer, 'clipboard reply response'));
+    if (!open.councilId) items.push({ id: 'export-thread', kind: 'command', label: strings.threadExport.title, keywords: 'download markdown html transcript save' });
     items.push(row('panel', strings.palette.panel, 'browser surface'));
-    // Following a run is open to a paired device; starting one is the owner's, in the surface.
-    items.push({ id: 'workflows', kind: 'command', label: strings.palette.workflows, keywords: 'workflow steps graph plan run' });
-    // The three read the working directory or the project's todos, which
-    // `packages/core/src/access.ts` refuses to a paired device.
+    // Following subagents and workflow runs is open to a paired device.
+    items.push({ id: 'subagents', kind: 'command', label: strings.palette.subagents, keywords: 'subagent agent team workflow steps graph plan run' });
+    // A paired device reads the working tree (`DEVICE_METHODS`), never the
+    // project's todos, the trace or a terminal.
+    items.push(row('changes', strings.palette.changes, 'git diff working tree'));
+    items.push(row('files', strings.palette.files, 'tree directory explorer'));
     if (store.owner) {
-      items.push(row('changes', strings.palette.changes, 'git diff working tree'));
-      items.push(row('files', strings.palette.files, 'tree directory explorer'));
       items.push(row('tasks', strings.palette.tasks, 'todo goal loop'));
       // A button put away in Appearance stays here: the palette is the way back to it.
       items.push(row('trace', strings.palette.trace, 'processes load'));
-      items.push(row('terminal', strings.palette.terminal, 'shell console powershell cmd bash'));
+      if (drawerCommandAvailable(store)) items.push(row('terminal', strings.palette.terminal, 'shell console powershell cmd bash'));
     }
   }
   items.push(row('sidebar', strings.palette.sidebar));
   items.push(row('settings', strings.palette.settings, 'preferences'));
   items.push(row('appearance', strings.palette.appearance, 'theme material buttons toolbar'));
+  items.push({ id: 'task-manager', kind: 'command', label: strings.taskManager.title, keywords: 'cpu gpu ram memory disk storage network processes usage' });
   // The one way back to an archived thread: no chord, so written like the tour.
   items.push({ id: 'archived', kind: 'command', label: strings.settings.archived.heading, keywords: 'archive restore unarchive old hidden' });
   items.push(row('reopen-thread', strings.keyboard.commands.reopenThread, 'undo closed restore unarchive last'));
   if (store.owner) {
-    items.push(row('providers', strings.palette.providers, 'accounts login install'));
+    if (!phone) items.push(row('providers', strings.palette.providers, 'accounts login install'));
     items.push(row('pair', strings.palette.pair, 'phone link devices'));
   }
   // The tour again. It is no chord's command, so it is written here rather
@@ -101,97 +85,4 @@ export function appCommands(store: Store, inShell: boolean): PaletteItem[] {
   return items;
 }
 
-/** The label of every command a chord can reach, the palette's words where it has them. */
-export function commandLabel(id: KeybindingCommand): string {
-  switch (id) {
-    case 'new-thread': return strings.palette.newThread;
-    case 'palette': return strings.keyboard.commands.palette;
-    case 'sidebar': return strings.palette.sidebar;
-    case 'panel': return strings.palette.panel;
-    case 'browser': return strings.keyboard.commands.browser;
-    case 'changes': return strings.keyboard.commands.changes;
-    case 'files': return strings.keyboard.commands.files;
-    case 'tasks': return strings.keyboard.commands.tasks;
-    case 'close-surface': return strings.keyboard.commands.closeSurface;
-    case 'settings': return strings.palette.settings;
-    case 'stash': return strings.keyboard.commands.stash;
-    case 'send-and-draft': return strings.keyboard.commands.sendAndDraft;
-    case 'add-project': return strings.palette.addProject;
-    case 'pin': return strings.keyboard.commands.pin;
-    case 'rename': return strings.palette.rename;
-    case 'retitle': return strings.palette.retitle;
-    case 'trace': return strings.palette.trace;
-    case 'appearance': return strings.palette.appearance;
-    case 'providers': return strings.palette.providers;
-    case 'pair': return strings.palette.pair;
-    case 'theme-dark': return strings.palette.themeDark;
-    case 'theme-light': return strings.palette.themeLight;
-    case 'theme-system': return strings.palette.themeSystem;
-    case 'archive': return strings.palette.archive;
-    case 'import-session': return strings.palette.importSession;
-    case 'terminal': return strings.palette.terminal;
-    case 'reopen-thread': return strings.keyboard.commands.reopenThread;
-    case 'copy-answer': return strings.keyboard.commands.copyAnswer;
-    case 'find': return strings.keyboard.commands.find;
-    default: return fill(strings.keyboard.commands.thread, { n: id.slice('thread-'.length) });
-  }
-}
-
-/**
- * Runs one of them. `inShell` picks the native folder dialog over the settings
- * page for `add-project`: a browser has no folder picker to offer.
- */
-export function runCommand(store: Store, id: string, inShell: boolean): void {
-  const open = store.openThread;
-  // A chord reaches this without a row to hide, so the boundary is checked here
-  // too: these five are the owner's, whatever key was pressed.
-  if (!store.owner && OWNER_COMMANDS.has(id)) return;
-  switch (id) {
-    case 'new-thread': {
-      const selected = workspace.view === 'recent' ? projectView.selected(workspace.machines.flatMap(machine => machine.store.projects.filter(project => !project.archived).map(project => ({ machine, project })))) : undefined;
-      if (selected) void workspace.select(selected.machine.store, undefined, selected.project.id);
-      else { store.showChat(); store.startDraft(); }
-      break;
-    }
-    case 'palette': store.paletteOpen = !store.paletteOpen; break;
-    case 'add-project':
-      store.projectPickerOpen = true;
-      break;
-    case 'pin': if (open) void store.pin(open.id, !open.pinned); break;
-    case 'rename': store.showChat(); store.renameRequested = true; break;
-    case 'retitle': if (open) void store.retitle(open.id); break;
-    case 'panel': store.showChat(); store.togglePanel(); break;
-    case 'trace': store.showChat(); store.panel.toggleKind('trace'); break;
-    case 'changes': store.showChat(); store.panel.toggleKind('changes'); break;
-    case 'files': store.showChat(); store.panel.toggleKind('files'); break;
-    case 'tasks': store.showChat(); store.panel.toggleKind('tasks'); break;
-    case 'workflows': store.showChat(); store.panel.toggleKind('workflow'); break;
-    case 'terminal': if (open) { store.showChat(); store.toggleTerminal(); } break;
-    case 'sidebar': store.toggleSidebar(); break;
-    case 'settings': store.showSettings(); break;
-    case 'appearance': store.showSettings('appearance'); break;
-    case 'archived': store.showSettings('general', 'archived'); break;
-    case 'providers': store.showSettings('accounts'); break;
-    case 'pair': store.showSettings('machines', 'devices'); break;
-    case 'tour': store.showChat(); openTour(); break;
-    case 'theme-dark': setTheme('dark'); break;
-    case 'theme-light': setTheme('light'); break;
-    case 'theme-system': setTheme('system'); break;
-    case 'archive': if (open) void archiveThread(store, open.id); break;
-    case 'reopen-thread': void reopenLastArchived(store); break;
-    case 'copy-answer': if (open) { const text = lastAnswer(open.messages); if (text) void store.copy(text); } break;
-    case 'find': if (open) { store.showChat(); store.findOpen = true; store.findRequest += 1; } break;
-    case 'thread-1': case 'thread-2': case 'thread-3': case 'thread-4': case 'thread-5':
-    case 'thread-6': case 'thread-7': case 'thread-8': case 'thread-9': {
-      const target = sidebarRows.list[Number(id.slice('thread-'.length)) - 1];
-      if (target) { store.showChat(); void workspace.select(target.store, target.threadId); }
-      break;
-    }
-    case 'import-session': {
-      const projectId = open?.projectId ?? store.draft?.projectId ?? store.projects[0]?.id;
-      if (projectId !== undefined) void store.openImports(projectId);
-      break;
-    }
-    default: break;
-  }
-}
+export { commandLabel, runCommand } from './command-table';

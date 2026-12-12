@@ -1,13 +1,27 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
-import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderSelfUpdate } from '@boite/contracts';
+import { ACTIVE_THREAD_STATUSES } from '@boite/contracts';
+import { join, resolve } from 'node:path';
+import type { HarnessUpdate, OsProfile, ProviderDescriptor, ProviderId, ProviderInstall, ProviderSelfUpdate, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { forgetProbes } from '../drivers/index.ts';
+import { forgetReleaseCatalogs } from './saved-catalogs.ts';
 import { notFound, refused } from '../errors.ts';
+import { providerAgentDir } from '../paths.ts';
 import type { InstallOutcome } from './install.ts';
-import { profileFor, resolveCommand } from './resolve.ts';
+import { npmCli, type NpmCommand } from './npm.ts';
+import { UpdateUndone, installKeepingStart, npmLatest, npmUpdate, runNpmUpdate, type NpmUpdate } from './update-npm.ts';
+import { profileFor, programBehindWrappers, resolveCommand } from './resolve.ts';
+import { BACKGROUND_LIMIT_MS, backgroundHolders, resumeCut, withCut } from './update-background.ts';
+import { readReadings, readSkips, writeReadings, writeSkips, type Entry } from './update-readings.ts';
+import { resumeAfterUpdate, resumePostponed, resumeUnwaited, type Resume } from './update-resume.ts';
+import { AptPackages, prefixPackageOf, type Via } from './termux.ts';
+import { readVersion, recheckVersions } from './versions.ts';
 import { forgetWhich } from './which.ts';
+import { compareVersions, INSTALL_LATEST_MAX_AGE_MS, upToDate } from './install-latest.ts';
+import { logUpdate } from './install-log.ts';
+import { capture, failureSummary, stuckReason } from './update-output.ts';
+import { NPM_REGISTRY, replaceStandalone, STANDALONE_IDLE_MS, STANDALONE_WAIT_MS, standaloneRelease, type StandaloneRelease } from './update-standalone.ts';
+import { assertNpmWritable, inside, programIdentity, updaterEnv, whoRuns } from './update-program.ts';
+
+export { inside, readVersion };
 
 /**
  * The earliest automatic check after the core is up, so nothing spawns or
@@ -16,103 +30,57 @@ import { forgetWhich } from './which.ts';
  */
 const FIRST_CHECK_MS = 10 * 60 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
-/** An automatic check or update that found a turn in flight looks again this often. */
+/** An automatic check that found a turn in flight looks again this often. */
 const BUSY_RETRY_MS = 10 * 60 * 1000;
+/**
+ * How long a paused turn waits for the other turns of its agent to pause. Past
+ * it the paused turns go on, on the version they started with, and the update
+ * waits for a moment when none of the agent's turns runs: a turn that waits on
+ * another one through a tool call would otherwise never let it go.
+ */
+const PAUSE_LIMIT_MS = 15 * 60 * 1000;
 const VERSION_TIMEOUT_MS = 20_000;
 /** How long a timed-out run's pipes may stay open once its tree was killed, for a descendant killTree cannot reach. */
 const PIPE_GRACE_MS = 2_000;
-/** What is kept of each stream of an agent's run: its end, where the error line is. */
-const OUTPUT_MAX_BYTES = 256 * 1024;
 /** Agents read at once by a check, so an old machine never starts all of them together. */
 const CHECK_PARALLEL = 2;
 /** An agent's own updater. A managed update has no such limit: its download stops by itself on a dead connection. */
 const UPDATE_TIMEOUT_MS = 15 * 60 * 1000;
-const SKIPS_FILE = 'harness-updates.json';
-/** The last check's readings, so a restart shows them without spawning anything. */
-const READINGS_FILE = 'harness-versions.json';
-const VERSION_PATTERN = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/;
 
 /** The synthetic thread an update's processes are traced under. */
-export function updateThreadId(providerId: ProviderId): string {
+function updateThreadId(providerId: ProviderId): string {
   return `update:${providerId}`;
 }
 
-/** Newer, older or the same, reading the numbers first and a pre-release tag as older than none. */
-export function compareVersions(a: string, b: string): number {
-  const split = (value: string): { numbers: number[]; tag: string } => {
-    const [core = '', ...rest] = value.split('-');
-    return { numbers: core.split('.').map((part) => Number.parseInt(part, 10) || 0), tag: rest.join('-') };
-  };
-  const left = split(a), right = split(b);
-  for (let index = 0; index < Math.max(left.numbers.length, right.numbers.length); index += 1) {
-    const delta = (left.numbers[index] ?? 0) - (right.numbers[index] ?? 0);
-    if (delta !== 0) return delta < 0 ? -1 : 1;
-  }
-  if (left.tag === right.tag) return 0;
-  if (left.tag === '') return 1;
-  if (right.tag === '') return -1;
-  // beta.10 is after beta.2: a numeric part compares as a number.
-  return left.tag.localeCompare(right.tag, 'en', { numeric: true }) < 0 ? -1 : 1;
-}
 
-/** True when the path sits under that directory, a sibling sharing its first letters left out. */
-export function inside(dir: string, path: string): boolean {
-  const fold = (value: string): string => (process.platform === 'linux' ? value : value.toLowerCase());
-  return fold(path).startsWith(fold(dir.endsWith(sep) ? dir : dir + sep));
-}
-
-export function readVersion(output: string): string | null {
-  return VERSION_PATTERN.exec(output)?.[0] ?? null;
-}
-
-interface Entry {
-  route: HarnessUpdate['route'];
-  current: string | null;
-  latest: string | null;
-  state: HarnessUpdate['state'];
-  message: string | null;
-  checkedAt: number | null;
+/**
+ * An update asked for while agents of its provider work. `background`: an
+ * automatic update waits for the work agents at rest still run in the
+ * background, turns going on meanwhile. `pause`: each running turn pauses at
+ * its next tool boundary. `idle`: the pause limit passed, the paused turns
+ * went on, and the update waits for none to run. `run`: the updater runs,
+ * and the scheduler holds the agent's queued turns until it is done.
+ */
+interface Drain {
+  target: Target;
+  before: Entry;
+  phase: 'background' | 'pause' | 'idle' | 'run';
+  limit: ReturnType<typeof setTimeout> | null;
+  resume: ReturnType<typeof Promise.withResolvers<Resume | null>>;
+  waitingFor: number;
+  /** Set once background work no longer holds the update: asked by hand, or past the background limit. */
+  forced: boolean;
+  bound: ReturnType<typeof setTimeout> | null;
+  /** The agents released with background work still running, and that work, resumed after the update. */
+  cut: Map<ThreadId, string>;
 }
 
 interface Target {
   descriptor: ProviderDescriptor;
   profile: OsProfile;
   route: HarnessUpdate['route'];
-}
-
-/** Reads a stream to its end, keeping its last OUTPUT_MAX_BYTES, so a chatty program never blocks on a full pipe. */
-async function capture(reader: { read(): Promise<{ done: boolean; value?: Uint8Array }> }): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done || chunk.value === undefined) break;
-    chunks.push(chunk.value);
-    size += chunk.value.length;
-    while (size > OUTPUT_MAX_BYTES && chunks.length > 1) size -= chunks.shift()!.length;
-  }
-  const text = Buffer.concat(chunks);
-  return text.subarray(Math.max(0, text.length - OUTPUT_MAX_BYTES)).toString('utf8');
-}
-
-/** stderr carries the failure; stdout often only announces the updater. */
-function failureSummary(stdout: string, stderr: string): string | undefined {
-  const lines = (output: string): string[] => stripVTControlCharacters(output).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const errors = lines(stderr);
-  const output = errors.length > 0 ? errors : lines(stdout);
-  // npm ends with its log location, after the error explaining the failed operation.
-  return output.find((line) => /\berror:|\b(?:EACCES|EPERM)\b.*(?:permission denied|operation not permitted)/i.test(line)) ?? output.at(-1);
-}
-
-async function npmLatest(name: string): Promise<string> {
-  const response = await fetch(`https://registry.npmjs.org/${name.replaceAll('/', '%2F')}/latest`, {
-    signal: AbortSignal.timeout(VERSION_TIMEOUT_MS),
-    headers: { accept: 'application/json' },
-  });
-  if (!response.ok) throw new Error(`the npm registry answered ${response.status} for ${name}`);
-  const body = (await response.json()) as { version?: unknown };
-  if (typeof body.version !== 'string') throw new Error(`the npm registry named no version for ${name}`);
-  return body.version;
+  /** The copy the route runs now, links followed: on the self route, the one behind a wrapper first on PATH. */
+  program: string;
 }
 
 /**
@@ -122,22 +90,41 @@ async function npmLatest(name: string): Promise<string> {
  * on does it with nobody connected.
  */
 export class HarnessUpdates {
-  private readonly entries = new Map<ProviderId, Entry>();
-  private skips: Record<string, string> = {};
-  private checking: Promise<HarnessUpdate[]> | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private closed = false;
+  readonly #core: Core;
+
+  readonly #entries = new Map<ProviderId, Entry>();
+  #skips: Record<string, string> = {};
+  #checking: Promise<HarnessUpdate[]> | null = null;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #closed = false;
+  readonly #drains = new Map<ProviderId, Drain>();
   /** When the last whole check finished, kept across restarts. */
-  private lastCheckAt: number | null = null;
-  /** Test seams: the registry read, the only providers a check may touch, and how long a version read may take. */
-  npmLatest: (name: string) => Promise<string> = npmLatest;
+  #lastCheckAt: number | null = null;
+  /** Test seams: the registry read, npm's own CLI, the only providers a check may touch, how long a version read, an updater, a pause and background work may take. */
+  npmLatest: (name: string) => Promise<string> = (name) => npmLatest(name, VERSION_TIMEOUT_MS);
+  /** Test seams: the registry a standalone copy's release comes from, and how long its swap waits for the agent's processes. */
+  npmRegistry = NPM_REGISTRY;
+  standaloneWaitMs = STANDALONE_WAIT_MS;
+  /** Ends a standalone download in flight when the core closes. */
+  readonly #stop = new AbortController();
+  npmCli: () => NpmCommand | null = npmCli;
   only: ReadonlySet<ProviderId> | null = null;
   versionTimeoutMs = VERSION_TIMEOUT_MS;
+  updateTimeoutMs = UPDATE_TIMEOUT_MS;
+  readonly #apt = new AptPackages();
+  pauseLimitMs = PAUSE_LIMIT_MS;
+  backgroundLimitMs = BACKGROUND_LIMIT_MS;
 
-  constructor(private readonly core: Core) {
-    this.skips = this.readSkips();
-    this.readReadings();
-    core.providers.installs.onSettled((outcome) => this.installSettled(outcome));
+  constructor(core: Core) {
+    this.#core = core;
+    const log = (level: 'warn', message: string): void => core.log(level, message);
+    this.#skips = readSkips(core.dataDir, log);
+    this.#lastCheckAt = readReadings(core.dataDir, this.#entries, log);
+    core.providers.installs.onSettled((outcome) => this.#installSettled(outcome));
+    // A turn that ends, or background work that ends, may be the last thing an update waits for.
+    core.bus.onAny((name) => {
+      if ((name === 'turn.finished' || name === 'thread.background') && this.#drains.size > 0) setTimeout(() => this.#advanceAll(), 0);
+    });
   }
 
   /**
@@ -147,53 +134,70 @@ export class HarnessUpdates {
    */
   start(): void {
     this.refreshRestored();
-    this.schedule(this.firstDelay());
+    this.#schedule(this.firstDelay());
   }
 
   /**
    * Brings the readings kept from the last run up to this build without
    * spawning anything. A managed row is read again at once, since its read is
    * the release on disk and the version this Boite pins, and a new build may
-   * pin a newer one. A row whose provider lost its route, or took another, is
-   * dropped. A 'self' row keeps its reading until the scheduled check, which
-   * has to run the agent to read it.
+   * pin a newer one. A row whose provider lost its route, took another, or now
+   * resolves to another program is dropped. A 'self' row keeps its reading
+   * until the scheduled check, which has to run the agent to read it. A 'self'
+   * row dropped because its program moved leaves nothing to show for that
+   * agent, so the last check stops counting: the first one comes at the usual
+   * ten minutes rather than up to six hours later.
    */
   refreshRestored(): void {
     let changed = false;
-    for (const [id, entry] of [...this.entries]) {
+    let moved = false;
+    for (const [id, entry] of [...this.#entries]) {
       if (entry.state === 'updating' || entry.state === 'checking') continue;
-      if (this.targetOf(id)?.route !== entry.route) {
-        this.entries.delete(id);
+      const target = this.#targetOf(id);
+      if (target?.route !== entry.route) {
+        this.#entries.delete(id);
         changed = true;
+      } else if (entry.program !== null && target.program !== entry.program) {
+        this.#entries.delete(id);
+        changed = true;
+        moved ||= entry.route === 'self';
       }
     }
-    for (const summary of this.core.providers.list().loaded) {
+    for (const summary of this.#core.providers.list().loaded) {
       const id = summary.id;
-      if (this.core.providers.installs.installedVersion(id) === null) continue;
-      const target = this.targetOf(id);
-      const previous = this.entries.get(id);
+      if (this.#core.providers.installs.installedVersion(id) === null) continue;
+      const target = this.#targetOf(id);
+      const previous = this.#entries.get(id);
       if (target?.route !== 'managed' || previous?.state === 'updating' || previous?.state === 'checking') continue;
-      const read = this.readManaged(target);
+      const read = this.#readManaged(target);
       if (previous !== undefined && previous.current === read.current && previous.latest === read.latest) continue;
-      this.entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now() });
+      this.#entries.set(id, { route: 'managed', ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
       changed = true;
     }
+    if (moved) this.#lastCheckAt = null;
     if (!changed) return;
-    this.writeReadings();
-    this.emit();
+    this.#writeReadings();
+    this.#emit();
   }
 
   /** How long after start the first automatic check waits: ten minutes, or until the kept reading is six hours old. */
   firstDelay(now = Date.now()): number {
-    const due = this.lastCheckAt === null ? 0 : this.lastCheckAt + CHECK_EVERY_MS - now;
+    const due = this.#lastCheckAt === null ? 0 : this.#lastCheckAt + CHECK_EVERY_MS - now;
     return Math.min(CHECK_EVERY_MS, Math.max(FIRST_CHECK_MS, due));
   }
 
   close(): void {
-    this.closed = true;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = null;
-    for (const id of this.entries.keys()) this.core.procs.killTree(updateThreadId(id));
+    this.#closed = true;
+    this.#stop.abort();
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    for (const id of this.#entries.keys()) this.#core.procs.killTree(updateThreadId(id));
+    for (const drain of this.#drains.values()) {
+      if (drain.limit !== null) clearTimeout(drain.limit);
+      if (drain.bound !== null) clearTimeout(drain.bound);
+      drain.resume.resolve(null);
+    }
+    this.#drains.clear();
   }
 
   /**
@@ -202,203 +206,285 @@ export class HarnessUpdates {
    * reading as `providers.updatesChanged`.
    */
   async list(refresh = false): Promise<HarnessUpdate[]> {
-    return refresh ? this.check() : this.snapshot();
+    return refresh ? this.check() : this.#snapshot();
   }
 
   check(): Promise<HarnessUpdate[]> {
-    if (this.closed || this.core.stopping) return Promise.reject(refused('the core is stopping; agent updates are closed'));
-    this.checking ??= this.runCheck().finally(() => {
-      this.checking = null;
+    if (this.#closed || this.#core.stopping) return Promise.reject(refused('the core is stopping; agent updates are closed'));
+    if (this.#core.policy.update('agents') === 'off') return Promise.reject(this.#core.policy.refusal('updates.agents', 'the version check'));
+    this.#checking ??= this.#runCheck().finally(() => {
+      this.#checking = null;
     });
-    return this.checking;
+    return this.#checking;
   }
 
-  async update(providerId: ProviderId): Promise<HarnessUpdate> {
-    this.assertOpen();
-    const target = this.targetOf(providerId);
+  /**
+   * `automatic`: the periodic check asked, not the owner. Such an update also
+   * waits, up to the background limit, for the work agents of the provider
+   * still run in the background; one asked by hand goes on at once.
+   */
+  async update(providerId: ProviderId, automatic = false): Promise<HarnessUpdate> {
+    this.#assertOpen();
+    this.#core.policy.assert(this.#core.policy.update('agents') === 'off', 'updates.agents', providerId);
+    const target = this.#targetOf(providerId);
     if (target === null) throw refused(`${providerId} has no update Boite can run on this machine`, { providerId });
     // A check in flight writes its reading when it lands: an update started under it
     // would be written over as idle, and a second updater could then start.
-    if (this.checking !== null) await this.checking.catch(() => {});
-    let entry = this.entries.get(providerId);
-    // A reading kept from before a restart may name a route this machine no longer takes.
-    if (entry === undefined || entry.route !== target.route) {
+    if (this.#checking !== null) await this.#checking.catch(() => {});
+    let entry = this.#entries.get(providerId);
+    // A reading kept from before a restart may name a route this machine no longer
+    // takes, or a program PATH no longer finds.
+    if (entry === undefined || entry.route !== target.route || (entry.program !== null && entry.program !== target.program)) {
       await this.check();
-      entry = this.entries.get(providerId);
+      entry = this.#entries.get(providerId);
     }
-    this.assertOpen();
+    this.#assertOpen();
     if (entry === undefined) throw notFound('provider update', providerId);
+    // Asked by hand while an automatic update waits on background work: it goes on now.
+    if (!automatic && this.#drains.get(providerId)?.forced === false) {
+      this.#force(providerId, true);
+      return this.#describe(providerId)!;
+    }
     if (entry.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+    // A failed row keeps what was read before it failed: the program may have
+    // reached the newest release since, by hand or by its own updater. It is read
+    // again, and one that has calms down rather than run an updater for nothing.
+    if (entry.state === 'failed' && target.route === 'self') {
+      const read = await this.#read(target).catch(() => null);
+      this.#assertOpen();
+      const now = this.#entries.get(providerId);
+      if (now?.state === 'updating') throw refused(`${target.descriptor.name} is already updating`, { providerId });
+      if (read !== null && now?.state === 'failed') {
+        entry = { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program };
+        this.#put(providerId, entry);
+        this.#writeReadings();
+        if (entry.latest !== null && !this.#newer(entry)) return this.#describe(providerId)!;
+      } else if (now !== undefined) entry = now;
+    }
     // An agent with no way to name its newest release is still updated on request:
     // its updater checks by itself, and what it installed is read afterwards.
     const blind = target.route === 'self' && entry.latest === null && entry.current !== null;
-    if (!blind && !this.newer(entry)) {
+    if (!blind && !this.#newer(entry)) {
       throw refused(`${target.descriptor.name} is already on its newest known version`, {
         providerId,
         current: entry.current,
         latest: entry.latest,
       });
     }
-    const busy = this.busyThreads(providerId);
-    if (busy > 0) {
-      throw refused(`${target.descriptor.name} has ${busy} turn${busy === 1 ? '' : 's'} in flight; update it once they finish`, {
-        providerId,
-        busy,
-      });
+    // Turns of this agent in flight pause between two tool calls rather than refuse the update.
+    const held = automatic && backgroundHolders(this.#core, providerId).size > 0;
+    const drain: Drain = { target, before: entry, phase: held ? 'background' : 'pause', limit: null, resume: Promise.withResolvers(), waitingFor: 0, forced: !automatic, bound: null, cut: new Map() };
+    this.#drains.set(providerId, drain);
+    this.#entries.set(providerId, { ...entry, state: 'updating', message: null });
+    // Work an agent starts in the background later holds it too, never past the limit.
+    if (automatic) {
+      drain.bound = setTimeout(() => this.#force(providerId), this.backgroundLimitMs);
+      drain.bound.unref?.();
     }
-    // A running program cannot be replaced, and a warm session is one.
-    for (const thread of this.core.journal.listThreads()) {
-      if (thread.providerId === providerId) this.core.threads.releaseAgent(thread.id);
-    }
-    this.put(providerId, { ...entry, state: 'updating', message: null });
-    void this.runUpdate(target, entry).catch((error: unknown) => {
-      this.core.log('error', `updating ${providerId}: ${error instanceof Error ? error.message : String(error)}`);
-    });
-    return this.describe(providerId)!;
+    if (!held) for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.requestPause(threadId, providerId);
+    drain.waitingFor = this.#waitingFor(providerId, drain);
+    // `advance` logs only a change of this count: the first wait is said here.
+    if (drain.waitingFor > 0) logUpdate(this.#core, providerId, 'waiting', { running: drain.waitingFor });
+    this.#emit();
+    this.#advance(providerId);
+    return this.#describe(providerId)!;
   }
 
-  /** True while this provider's program is being replaced: a turn started now would run on half of it. */
-  updating(providerId: ProviderId): boolean {
-    return this.entries.get(providerId)?.state === 'updating';
+  /** The version last read from this provider's program, null before the first check. */
+  current(providerId: ProviderId): string | null {
+    return this.#entries.get(providerId)?.current ?? null;
+  }
+
+  /** True while this provider's update is asked for and not done. */
+  updating(providerId: ProviderId): boolean { return this.#entries.get(providerId)?.state === 'updating'; }
+
+  /** Any update asked for and not done, its pause included: an idle restart must not land inside one. */
+  get busy(): boolean { return [...this.#entries.values()].some((entry) => entry.state === 'updating'); }
+
+  /** True while this provider's turns should pause at their next tool boundary. */
+  wantsPause(providerId: ProviderId): boolean {
+    return this.#drains.get(providerId)?.phase === 'pause';
+  }
+
+  /** True while the updater runs: the scheduler starts none of this provider's turns. */
+  holds(providerId: ProviderId | undefined): boolean {
+    return providerId !== undefined && this.#drains.get(providerId)?.phase === 'run';
+  }
+
+  /** What a turn of that thread paused for this provider's update waits on, told when the release ended its background work. */
+  resumeOf(providerId: ProviderId, threadId?: ThreadId): Promise<Resume | null> {
+    const drain = this.#drains.get(providerId);
+    if (drain !== undefined) {
+      return drain.resume.promise.then((resume) => resume === null || threadId === undefined ? resume : withCut(resume, drain.target.descriptor.name, drain.cut.get(threadId)));
+    }
+    return Promise.resolve(resumeUnwaited(this.#core.providers.get(providerId)?.name ?? providerId));
+  }
+
+  /** A turn paused: the update may start, and the pause limit runs from the first one. */
+  turnPaused(providerId: ProviderId): void {
+    const drain = this.#drains.get(providerId);
+    if (drain === undefined) return;
+    if (drain.limit === null && drain.phase === 'pause') {
+      drain.limit = setTimeout(() => this.#postpone(providerId), this.pauseLimitMs);
+      drain.limit.unref?.();
+    }
+    this.#advance(providerId);
   }
 
   skip(providerId: ProviderId, version: string | null): HarnessUpdate {
-    const current = this.describe(providerId);
+    const current = this.#describe(providerId);
     if (current === null) throw notFound('provider update', providerId);
-    if (version === null) delete this.skips[providerId];
-    else this.skips[providerId] = version;
-    this.writeSkips();
-    this.emit();
-    return this.describe(providerId)!;
+    if (version === null) delete this.#skips[providerId];
+    else this.#skips[providerId] = version;
+    writeSkips(this.#core.dataDir, this.#skips);
+    this.#emit();
+    return this.#describe(providerId)!;
   }
 
   // ---------------------------------------------------------------------
 
-  private schedule(delay: number): void {
-    if (this.closed) return;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      void this.tick();
+  #schedule(delay: number): void {
+    if (this.#closed) return;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      void this.#tick();
     }, delay);
-    this.timer.unref?.();
+    this.#timer.unref?.();
   }
 
-  private async tick(): Promise<void> {
-    let deferred = false;
+  async #tick(): Promise<void> {
     try {
+      // Checks turned off by the admin policy: the timer keeps its pace and reads nothing.
+      if (this.#core.policy.update('agents') === 'off') { this.#schedule(CHECK_EVERY_MS); return; }
       // A check started by hand since the timer was armed already counts.
-      const recent = this.lastCheckAt !== null && Date.now() - this.lastCheckAt < CHECK_EVERY_MS - BUSY_RETRY_MS;
+      const recent = this.#lastCheckAt !== null && Date.now() - this.#lastCheckAt < CHECK_EVERY_MS - BUSY_RETRY_MS;
       if (!recent) {
         // Reading every agent while a turn runs competes with it: wait for a quiet moment.
-        if (this.anyBusy()) {
-          this.schedule(BUSY_RETRY_MS);
+        if (this.#anyBusy()) {
+          this.#schedule(BUSY_RETRY_MS);
           return;
         }
         await this.check();
       }
-      if (this.closed || this.core.stopping) return;
-      if (this.core.settings.get().autoUpdateHarnesses) {
-        for (const update of this.snapshot()) {
+      if (this.#closed || this.#core.stopping) return;
+      if (this.#core.settings.get().autoUpdateHarnesses) {
+        for (const update of this.#snapshot()) {
           if (!update.pending) continue;
-          if (this.busyThreads(update.providerId) > 0) {
-            deferred = true;
-            continue;
-          }
-          await this.update(update.providerId).catch((error: unknown) => {
-            this.core.log('warn', `automatic update of ${update.providerId}: ${error instanceof Error ? error.message : String(error)}`);
+          // A turn in flight pauses at its next tool boundary for it, and goes on after.
+          await this.update(update.providerId, true).catch((error: unknown) => {
+            this.#core.log('warn', `automatic update of ${update.providerId}: ${error instanceof Error ? error.message : String(error)}`);
           });
         }
       }
     } catch (error) {
-      if (this.closed || this.core.stopping) return;
-      this.core.log('warn', `checking agent updates: ${error instanceof Error ? error.message : String(error)}`);
+      if (this.#closed || this.#core.stopping) return;
+      this.#core.log('warn', `checking agent updates: ${error instanceof Error ? error.message : String(error)}`);
     }
-    this.schedule(deferred ? BUSY_RETRY_MS : CHECK_EVERY_MS);
+    this.#schedule(CHECK_EVERY_MS);
   }
 
   /** The route this provider updates by on this machine, null when there is none. */
-  private targetOf(providerId: ProviderId): Target | null {
-    const descriptor = this.core.providers.get(providerId);
-    const summary = this.core.providers.summary(providerId);
-    if (descriptor === undefined || summary === undefined || !summary.available) return null;
+  #targetOf(providerId: ProviderId): Target | null {
+    const descriptor = this.#core.providers.get(providerId);
+    const summary = this.#core.providers.summary(providerId);
+    // A provider turned off is never asked its version and never updated.
+    if (descriptor === undefined || summary === undefined || !summary.available || summary.enabled === false) return null;
     if (this.only !== null && !this.only.has(providerId)) return null;
     const profile = profileFor(descriptor);
     if (profile === undefined) return null;
     const command = resolveCommand(profile);
-    const managedDir = resolve(this.core.providers.installs.currentDir(providerId));
+    const managedDir = resolve(this.#core.providers.installs.currentDir(providerId));
     // A release on disk under `current` is what makes the route managed, whatever
     // the install card is doing: an update under way or a failed one still leave it there.
     const runsManaged =
-      this.core.providers.installs.installedVersion(providerId) !== null &&
+      this.#core.providers.installs.installedVersion(providerId) !== null &&
       command !== null &&
       inside(managedDir, resolve(command.executable));
-    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed' };
+    if (runsManaged && profile.install !== undefined) return { descriptor, profile, route: 'managed', program: programIdentity(command.shown) };
     // A download in flight belongs to the install card, not to this list.
-    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self' };
+    if (profile.update !== undefined && command !== null) return { descriptor, profile, route: 'self', program: programIdentity(programBehindWrappers(command.shown)) };
     return null;
   }
 
-  private async runCheck(): Promise<HarnessUpdate[]> {
-    const targets = this.core.providers
+  async #runCheck(): Promise<HarnessUpdate[]> {
+    const targets = this.#core.providers
       .list()
-      .loaded.map((summary) => this.targetOf(summary.id))
+      .loaded.map((summary) => this.#targetOf(summary.id))
       .filter((target): target is Target => target !== null);
-    for (const id of [...this.entries.keys()]) {
-      if (!targets.some((target) => target.descriptor.id === id)) this.entries.delete(id);
+    for (const id of [...this.#entries.keys()]) {
+      // An update under way may have the program gone for a moment: its row stays.
+      if (!targets.some((target) => target.descriptor.id === id) && this.#entries.get(id)?.state !== 'updating') this.#entries.delete(id);
     }
     for (const target of targets) {
-      const previous = this.entries.get(target.descriptor.id);
+      const previous = this.#entries.get(target.descriptor.id);
       if (previous?.state === 'updating') continue;
-      this.entries.set(target.descriptor.id, {
+      this.#entries.set(target.descriptor.id, {
         route: target.route,
         current: previous?.current ?? null,
         latest: previous?.latest ?? null,
         state: 'checking',
         message: null,
         checkedAt: previous?.checkedAt ?? null,
+        program: target.program,
       });
     }
-    this.emit();
+    this.#emit();
     const queue = [...targets];
     const readNext = async (): Promise<void> => {
       for (let target = queue.shift(); target !== undefined; target = queue.shift()) {
         const id = target.descriptor.id;
-        if (this.entries.get(id)?.state === 'updating') continue;
+        if (this.#entries.get(id)?.state === 'updating') continue;
         try {
-          const read = await this.read(target);
-          if (this.entries.get(id)?.state === 'updating') continue;
-          this.entries.set(id, { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now() });
+          const read = await this.#read(target);
+          if (this.#entries.get(id)?.state === 'updating') continue;
+          this.#entries.set(id, { route: target.route, ...read, state: 'idle', message: null, checkedAt: Date.now(), program: target.program });
         } catch (error) {
-          const previous = this.entries.get(id);
+          const previous = this.#entries.get(id);
           if (previous?.state === 'updating') continue;
-          this.entries.set(id, {
+          this.#entries.set(id, {
             route: target.route,
             current: previous?.current ?? null,
             latest: previous?.latest ?? null,
             state: 'failed',
+            failedPhase: 'check',
             message: error instanceof Error ? error.message : String(error),
             checkedAt: Date.now(),
+            program: target.program,
           });
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(CHECK_PARALLEL, queue.length) }, readNext));
-    this.lastCheckAt = Date.now();
-    this.writeReadings();
-    this.emit();
-    return this.snapshot();
+    this.#lastCheckAt = Date.now();
+    this.#writeReadings();
+    this.#emit();
+    return this.#snapshot();
   }
 
-  private async read(target: Target): Promise<{ current: string | null; latest: string | null }> {
-    if (target.route === 'managed') return this.readManaged(target);
-    const spec = target.profile.update as ProviderSelfUpdate;
-    const current = readVersion(await this.run(target, spec.versionArgs ?? ['--version'], this.versionTimeoutMs));
+  /** The version the agent's own program prints: it throws when that program no longer starts. */
+  async #current(target: Target): Promise<string> {
+    const current = readVersion(await this.#run(target, (target.profile.update as ProviderSelfUpdate).versionArgs ?? ['--version'], this.versionTimeoutMs));
     if (current === null) throw new Error(`${target.descriptor.name} printed no version`);
+    return current;
+  }
+
+  /** `maxAgeMs` is how old a publisher's answer may be: a check asks again, a read right after an install need not. */
+  async #read(target: Target, maxAgeMs = 0): Promise<{ current: string | null; latest: string | null }> {
+    if (target.route === 'managed') {
+      // A release that follows its publisher reads it, and nothing runs.
+      await this.#freshInstall(target, maxAgeMs);
+      return this.#readManaged(target);
+    }
+    const spec = target.profile.update as ProviderSelfUpdate;
+    const current = await this.#current(target);
     let latest: string | null = null;
-    if (spec.latestNpm !== undefined) latest = await this.npmLatest(spec.latestNpm);
+    // A copy a prefix package manager installed gets that manager's release, whatever the descriptor reads.
+    const pkg = prefixPackageOf(target.program);
+    if (pkg !== null) latest = await this.#apt.latest(pkg, target.program, maxAgeMs, this.versionTimeoutMs, (...run) => this.#run(target, ...run));
+    else if (spec.latestNpm !== undefined) latest = await this.npmLatest(spec.latestNpm);
     else if (spec.latestArgs !== undefined) {
-      const output = await this.run(target, spec.latestArgs, this.versionTimeoutMs);
+      const output = await this.#run(target, spec.latestArgs, this.versionTimeoutMs);
       const start = output.indexOf('{');
       const end = output.lastIndexOf('}');
       try {
@@ -412,19 +498,37 @@ export class HarnessUpdates {
     return { current, latest };
   }
 
-  /** A managed release is read off disk and the descriptor's pin: nothing runs. */
-  private readManaged(target: Target): { current: string | null; latest: string | null } {
-    return { current: this.core.providers.installs.installedVersion(target.descriptor.id), latest: target.profile.install?.version ?? null };
+  /**
+   * A managed release is read off disk and the install block: the pin, or the
+   * newest release its publisher named. Nothing runs. A release that follows
+   * its publisher never offers an older one than it has, which the pin is
+   * after a restart until the publisher is read again.
+   */
+  #readManaged(target: Target): { current: string | null; latest: string | null } {
+    const id = target.descriptor.id;
+    const current = this.#core.providers.installs.installedVersion(id);
+    const install = this.#core.providers.installBlock(id);
+    const latest = install?.version ?? null;
+    return { current, latest: install !== undefined && upToDate(current, install) ? current : latest };
   }
 
-  /** One short run of the agent's own program, traced like every process of an agent. */
-  private async run(target: Target, args: string[], timeoutMs: number): Promise<string> {
-    this.assertOpen();
-    const command = resolveCommand(target.profile);
+  /**
+   * Runs the agent's program with `args`, or with `via` another program in its
+   * name (npm installing it), and returns what it printed. `label` names the
+   * command in a failure.
+   */
+  async #run(target: Target, args: string[], timeoutMs: number, via?: Via): Promise<string> {
+    this.#assertOpen();
+    // An updater just rewrote the program, or it was never asked its version: a
+    // candidate that names a major resolves once the program has answered.
+    // The program as installed, a launcher included: an updater reads its install method from what the launcher sets.
+    if (via === undefined && resolveCommand(target.profile, true, true) === null) await this.#core.providers.settle(this.versionTimeoutMs);
+    const command = via?.command ?? resolveCommand(target.profile, true, true);
     if (command === null) throw new Error(`${target.descriptor.name} is not on this machine any more`);
-    const spawned = this.core.procs.spawnPiped(updateThreadId(target.descriptor.id), command.executable, [...command.prefix, ...args], {
-      cwd: this.core.dataDir,
-      env: { ...process.env, ...command.updateEnv },
+    const label = via?.label ?? args.join(' ');
+    const spawned = this.#core.procs.spawnPiped(updateThreadId(target.descriptor.id), command.executable, [...command.prefix, ...args], {
+      cwd: this.#core.dataDir,
+      env: updaterEnv(programBehindWrappers(command.shown), command.updateEnv, via !== undefined && 'install' in via ? (via as NpmUpdate).install.prefix : undefined),
     });
     spawned.proc.stdin.end();
     const readers = [spawned.proc.stdout.getReader(), spawned.proc.stderr.getReader()] as const;
@@ -438,16 +542,16 @@ export class HarnessUpdates {
       timedOut = true;
       // The whole tree: a launcher's child that inherited the pipes would hold them open.
       // A check and an update of one agent never overlap, so nothing else runs under this id.
-      this.core.procs.killTree(updateThreadId(target.descriptor.id));
+      this.#core.procs.killTree(updateThreadId(target.descriptor.id));
       grace = setTimeout(giveUp, PIPE_GRACE_MS);
     }, timeoutMs);
     try {
       const ran = await Promise.race([Promise.all([capture(readers[0]), capture(readers[1]), spawned.exited]), late]);
-      if (ran === 'late' || timedOut) throw new Error(`${target.descriptor.name} did not answer \`${args.join(' ')}\` within ${Math.round(timeoutMs / 1000)} s`);
+      if (ran === 'late' || timedOut) throw new Error(`${target.descriptor.name} did not answer \`${label}\` within ${Math.round(timeoutMs / 1000)} s`);
       const [stdout, stderr, code] = ran;
       if (code !== 0) {
         const last = failureSummary(stdout, stderr);
-        throw new Error(`\`${args.join(' ')}\` exited with ${code}${last === undefined ? '' : `: ${last.slice(0, 300)}`}`);
+        throw new Error(`\`${label}\` exited with ${code}${last === undefined ? '' : `: ${last.slice(0, 300)}`}`);
       }
       return `${stdout}\n${stderr}`;
     } finally {
@@ -458,55 +562,133 @@ export class HarnessUpdates {
     }
   }
 
-  private async runUpdate(target: Target, before: Entry): Promise<void> {
+  async #runUpdate(target: Target, before: Entry): Promise<void> {
     const id = target.descriptor.id;
+    let said = '', ran = false;
     try {
-      if (target.route === 'managed') await this.runManaged(target);
-      else await this.run(target, (target.profile.update as ProviderSelfUpdate).args, UPDATE_TIMEOUT_MS);
+      const pkg = target.route === 'self' ? prefixPackageOf(target.program) : null;
+      if (target.route === 'managed') await this.#runManaged(target);
+      else if (pkg !== null) said = await this.#apt.upgrade(pkg, target.program, this.versionTimeoutMs, this.updateTimeoutMs, (...run) => this.#run(target, ...run));
+      else {
+        const spec = target.profile.update as ProviderSelfUpdate;
+        const standalone = standaloneRelease(target.program, target.profile);
+        if (standalone !== null) said = await this.#runStandalone(target, before, standalone);
+        else {
+          assertNpmWritable(target.descriptor.name, target.program);
+          const npm = npmUpdate(target.program, spec.latestNpm, before.latest, this.npmCli());
+          said = npm === null ? await this.#run(target, spec.args, this.updateTimeoutMs) : await this.#runNpm(target, before, npm);
+        }
+      }
+      // The new release may list other models: its lists go before anything waits on a registry (a managed one's as it landed).
+      ran = true;
+      if (target.route !== 'managed') forgetReleaseCatalogs(this.#core, id);
       // An updater may have moved the program on PATH.
       forgetWhich();
-      const read = await this.read(target);
-      if (this.closed || this.core.stopping) return;
-      const stuck = target.route === 'self' && before.current !== null && read.current === before.current && this.newer({ ...before, ...read });
+      recheckVersions();
+      const read = await this.#read(target, INSTALL_LATEST_MAX_AGE_MS);
+      if (this.#closed || this.#core.stopping) return;
+      const stuck = target.route === 'self' && before.current !== null && read.current === before.current && this.#newer({ ...before, ...read });
+      const reason = stuck ? stuckReason(said) : undefined;
       // An updater that checks by itself and exits cleanly has just named its
       // newest release: the one it now reports, moved or not. Without this the
       // row would offer the same run again, as if nothing had happened.
       const confirmed = target.route === 'self' && read.latest === null ? { ...read, latest: read.current } : read;
-      this.entries.set(id, {
+      this.#entries.set(id, {
         route: target.route,
         ...confirmed,
         state: stuck ? 'failed' : 'idle',
-        message: stuck ? `${target.descriptor.name} ran its updater and still reports ${read.current}` : null,
+        ...(stuck ? { failedPhase: 'install' as const } : {}),
+        message: stuck ? `${target.descriptor.name} ran its updater and still reports ${read.current}${reason === undefined ? '' : `: ${reason}`}` : null,
         checkedAt: Date.now(),
+        program: this.#targetOf(id)?.program ?? target.program,
       });
-      // A new release may list other models, and the path may have moved.
-      forgetProbes({ providerId: id });
       forgetWhich();
-      this.core.bus.emit('providers.updated', this.core.providers.list());
+      recheckVersions();
+      // The list that goes out names the program as it stands after the update.
+      await this.#core.providers.settle(this.versionTimeoutMs);
+      if (this.#closed || this.#core.stopping) return;
+      this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } catch (error) {
-      this.entries.set(id, { ...before, state: 'failed', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now() });
+      const undone = error instanceof UpdateUndone ? { current: error.current } : {};
+      // A failed updater may still have replaced the program; an npm release undone dropped them as it settled, a managed one as it landed.
+      if (!ran && target.route !== 'managed' && !(error instanceof UpdateUndone)) forgetReleaseCatalogs(this.#core, id);
+      this.#entries.set(id, { ...before, ...undone, state: 'failed', failedPhase: 'install', message: error instanceof Error ? error.message : String(error), checkedAt: Date.now(), program: target.program });
     }
-    this.writeReadings();
-    this.emit();
+    this.#writeReadings();
+    this.#emit();
+  }
+
+  /** npm's install, the release that ran before put back when the new one no longer starts ({@link installKeepingStart}). */
+  async #runNpm(target: Target, before: Entry, npm: NpmUpdate): Promise<string> {
+    const id = target.descriptor.id;
+    const install = (via: NpmUpdate): Promise<string> => runNpmUpdate(via, () => this.#run(target, via.args, this.updateTimeoutMs, via), () => this.#core.procs.waitForExit(updateThreadId(id), undefined, { native: true, stops: true }));
+    return installKeepingStart(npm, before.current, target.descriptor.name, {
+      starts: () => this.#current(target),
+      profile: target.profile,
+      install,
+      broken: () => this.#skipBroken(id, npm.version),
+      settled: () => this.#settleUndone(id),
+    });
+  }
+
+  /** The newest release put in place of a copy no installer owns ({@link replaceStandalone}), skipped once it does not start here. */
+  async #runStandalone(target: Target, before: Entry, release: StandaloneRelease): Promise<string> {
+    const id = target.descriptor.id;
+    const installs = this.#core.providers.installs;
+    // An update asked for with no reading of the newest release reads it now.
+    const version = before.latest ?? await this.npmLatest(release.latestNpm);
+    return replaceStandalone({
+      name: target.descriptor.name, program: target.program, version, pkg: release.pkg, member: release.member, registry: this.npmRegistry,
+      stageDir: join(providerAgentDir(this.#core.dataDir, id), 'standalone'), dataDir: this.#core.dataDir, user: whoRuns(),
+      signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(this.updateTimeoutMs)]), idleMs: STANDALONE_IDLE_MS,
+      // The file under the program's path changed: what was read of it before no longer counts.
+      starts: () => { forgetWhich(); recheckVersions(); return this.#current(target); },
+      unleased: (timeoutMs) => installs.whenUnleased(id, timeoutMs), leases: () => installs.leaseCount(id), leaseWaitMs: this.standaloneWaitMs,
+      broken: () => this.#skipBroken(id, version), settled: () => this.#settleUndone(id), log: (level, message) => this.#core.log(level, message),
+    });
+  }
+
+  /** A release that did not start here is skipped until a newer one. */
+  #skipBroken(id: ProviderId, version: string): void {
+    this.#skips[id] = version;
+    writeSkips(this.#core.dataDir, this.#skips);
+  }
+
+  /** A release undone left the program back or gone for good: clients list it as it stands. */
+  async #settleUndone(id: ProviderId): Promise<void> {
+    forgetReleaseCatalogs(this.#core, id);
+    await this.#core.providers.settle(this.versionTimeoutMs);
+    if (this.#closed || this.#core.stopping) return;
+    this.#core.bus.emit('providers.updated', this.#core.providers.list());
   }
 
   /**
    * The install block's own download, waited on for as long as it takes: its
    * card shows the progress meanwhile, and the download fails by itself once
    * the connection stays dead. A download the install card already started is
-   * joined rather than refused as already running.
+   * joined rather than refused as already running; when it lands an older
+   * release than the publisher now names, that one is fetched after it.
    */
-  private async runManaged(target: Target): Promise<void> {
+  async #runManaged(target: Target): Promise<void> {
     const id = target.descriptor.id;
-    const installs = this.core.providers.installs;
-    let done = installs.whenDone(id);
-    if (done === null) {
-      installs.start(id, target.profile.install!);
-      done = installs.whenDone(id);
-    }
-    const result = await done;
-    if (result === null || result.outcome === 'cancelled') throw new Error('the download was cancelled');
-    if (result.state.state === 'failed') throw new Error(result.state.message);
+    const installs = this.#core.providers.installs;
+    const settled = async (done: ReturnType<typeof installs.whenDone>): Promise<void> => {
+      const result = await done;
+      if (result === null || result.outcome === 'cancelled') throw new Error('the download was cancelled');
+      if (result.state.state === 'failed') throw new Error(result.state.message);
+    };
+    const joined = installs.whenDone(id);
+    if (joined !== null) await settled(joined);
+    const install = await this.#freshInstall(target, INSTALL_LATEST_MAX_AGE_MS);
+    if (install === undefined) throw new Error(`${target.descriptor.name} has nothing for Boite to install on this platform`);
+    // Nothing to fetch: the joined download landed it, or the publisher names what is on disk.
+    if (upToDate(installs.installedVersion(id), install)) return;
+    if (installs.whenDone(id) === null) installs.start(id, install);
+    await settled(installs.whenDone(id));
+  }
+
+  #freshInstall(target: Target, maxAgeMs: number): Promise<ProviderInstall | undefined> {
+    return this.#core.providers.freshInstallBlock(target.descriptor.id, (level, message) => this.#core.log(level, message), maxAgeMs);
   }
 
   /**
@@ -514,148 +696,190 @@ export class HarnessUpdates {
    * too: the row is read again at once rather than offering, until the next
    * check, an update that is already on disk.
    */
-  private installSettled(outcome: InstallOutcome): void {
-    const entry = this.entries.get(outcome.providerId);
-    if (this.closed || outcome.outcome !== 'installed' || entry?.route !== 'managed' || entry.state === 'updating') return;
-    const target = this.targetOf(outcome.providerId);
+  #installSettled(outcome: InstallOutcome): void {
+    const entry = this.#entries.get(outcome.providerId);
+    if (this.#closed || outcome.outcome !== 'installed' || entry?.route !== 'managed' || entry.state === 'updating') return;
+    const target = this.#targetOf(outcome.providerId);
     if (target?.route !== 'managed') return;
-    void this.read(target).then((read) => {
-      if (this.entries.get(outcome.providerId)?.state === 'updating') return;
-      this.put(outcome.providerId, { ...entry, ...read, state: 'idle', message: null, checkedAt: Date.now() });
-      this.writeReadings();
+    void this.#read(target, INSTALL_LATEST_MAX_AGE_MS).then((read) => {
+      if (this.#entries.get(outcome.providerId)?.state === 'updating') return;
+      this.#put(outcome.providerId, { ...entry, ...read, state: 'idle', message: null, checkedAt: Date.now() });
+      this.#writeReadings();
     }).catch((error: unknown) => {
-      this.core.log('warn', `reading ${outcome.providerId} after its install: ${error instanceof Error ? error.message : String(error)}`);
+      this.#core.log('warn', `reading ${outcome.providerId} after its install: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
 
-  /** True while any turn of any agent is queued, running or waiting. */
-  private anyBusy(): boolean {
-    return this.core.journal.unfinishedTurns().length > 0 ||
-      this.core.journal.listThreads().some((thread) => ['queued', 'running', 'waiting'].includes(thread.status));
-  }
-
-  private busyThreads(providerId: ProviderId): number {
-    const busy = new Set(this.core.journal
-      .listThreads()
-      .filter((thread) => thread.providerId === providerId && ['queued', 'running', 'waiting'].includes(thread.status))
-      .map(thread => thread.id));
-    // The picker changes the next turn, not the execution target already accepted.
-    for (const turn of this.core.journal.unfinishedTurns()) {
-      if (turn.execution?.providerId === providerId) busy.add(turn.threadId);
+  /** The threads whose turn of this provider is running, a paused one included. */
+  #runningThreads(providerId: ProviderId): ThreadId[] {
+    const threads = new Set<ThreadId>();
+    for (const turn of this.#core.journal.unfinishedTurns()) {
+      if (turn.status !== 'running') continue;
+      const owner = turn.execution?.providerId ?? this.#core.journal.getThread(turn.threadId)?.providerId;
+      if (owner === providerId) threads.add(turn.threadId);
     }
-    return busy.size;
+    return [...threads];
   }
 
-  private newer(entry: Pick<Entry, 'route' | 'current' | 'latest'>): boolean {
+  /**
+   * What the updater waits for: the running turns of this provider that have
+   * not paused, and, until the update is forced, the agents at rest whose
+   * background work still runs.
+   */
+  #waitingFor(providerId: ProviderId, drain: Drain): number {
+    const turns = this.#runningThreads(providerId).filter((threadId) => !this.#core.threads.runner.isPaused(threadId)).length;
+    return turns + (drain.forced ? 0 : backgroundHolders(this.#core, providerId).size);
+  }
+
+  #advanceAll(): void {
+    for (const id of [...this.#drains.keys()]) this.#advance(id);
+  }
+
+  /** Starts the updater once no turn of the provider runs unpaused and no background work holds it, or says how many it still waits for. */
+  #advance(providerId: ProviderId): void {
+    const drain = this.#drains.get(providerId);
+    if (drain === undefined || drain.phase === 'run' || this.#closed) return;
+    // The background work ended or stopped holding the update: the turns in flight pause for it now.
+    if (drain.phase === 'background' && (drain.forced || backgroundHolders(this.#core, providerId).size === 0)) {
+      drain.phase = 'pause';
+      for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.requestPause(threadId, providerId);
+    }
+    const waiting = this.#waitingFor(providerId, drain);
+    if (waiting > 0) {
+      if (waiting !== drain.waitingFor) {
+        logUpdate(this.#core, providerId, 'waiting', { running: waiting });
+        drain.waitingFor = waiting;
+        this.#emit();
+      }
+      return;
+    }
+    drain.phase = 'run';
+    drain.waitingFor = 0;
+    if (drain.limit !== null) clearTimeout(drain.limit);
+    if (drain.bound !== null) clearTimeout(drain.bound);
+    drain.limit = null;
+    drain.bound = null;
+    // What the release below ends in the background, and whose agents are resumed on the new version.
+    drain.cut = backgroundHolders(this.#core, providerId);
+    // A running program cannot be replaced, and a warm session is one: a paused turn's included.
+    for (const thread of this.#core.journal.listThreads()) {
+      if (thread.providerId === providerId) this.#core.threads.releaseAgent(thread.id);
+    }
+    // Planned now rather than after the updater, so a Stop meanwhile cancels the resume and a crash keeps it.
+    resumeCut(this.#core, drain.cut, drain.target.descriptor.name);
+    this.#emit();
+    const updateAt = logUpdate(this.#core, providerId, 'started', { from: drain.before.current });
+    void this.#runUpdate(drain.target, drain.before)
+      // A shutdown leaves the entry mid-update: no finish happened to log.
+      .then(() => {
+        if (this.#closed || this.#core.stopping) return;
+        const entry = this.#entries.get(providerId);
+        // A failure says why in the log too: the row's message is gone at the next check.
+        logUpdate(this.#core, providerId, 'finished', { from: drain.before.current, to: entry?.current ?? null, state: entry?.state ?? null, ...(entry?.state === 'failed' ? { reason: entry.message } : {}) }, updateAt);
+      })
+      .catch((error: unknown) => {
+        this.#core.log('error', `updating ${providerId}: ${error instanceof Error ? error.message : String(error)}`);
+      })
+      .finally(() => {
+        if (this.#drains.get(providerId) !== drain) return;
+        this.#drains.delete(providerId);
+        const entry = this.#entries.get(providerId);
+        drain.resume.resolve(this.#closed || this.#core.stopping ? null
+          : resumeAfterUpdate(drain.target.descriptor.name, drain.before.current, entry?.current ?? null, entry?.state === 'failed'));
+        // The turns queued while the updater ran start now, on the new version.
+        if (!this.#closed && !this.#core.stopping) this.#core.scheduler.retry();
+      });
+  }
+
+  /**
+   * The background limit passed, or the owner asked by hand: work still
+   * running stops holding the update, and its agents are resumed after it.
+   */
+  #force(providerId: ProviderId, byHand = false): void {
+    const drain = this.#drains.get(providerId);
+    if (drain === undefined || drain.phase === 'run') return;
+    if (drain.bound !== null) clearTimeout(drain.bound);
+    drain.bound = null;
+    drain.forced = true;
+    const why = byHand ? 'asked by hand' : `background work still running after ${Math.round(this.backgroundLimitMs / 60000)} min`;
+    this.#core.log('info', `${drain.target.descriptor.name}: ${why}; the update goes on and resumes those agents after it`);
+    this.#advance(providerId);
+  }
+
+  /**
+   * The pause limit passed with turns still inside a tool call: the paused
+   * ones go on, and the update waits for none of the agent's turns to run.
+   */
+  #postpone(providerId: ProviderId): void {
+    const drain = this.#drains.get(providerId);
+    if (drain === undefined || drain.phase !== 'pause') return;
+    drain.limit = null;
+    drain.phase = 'idle';
+    for (const threadId of this.#runningThreads(providerId)) this.#core.threads.runner.cancelPause(threadId);
+    const name = drain.target.descriptor.name;
+    const waiting = drain.resume;
+    drain.resume = Promise.withResolvers();
+    this.#core.log('info', `${name}: turns still in a tool call after ${Math.round(this.pauseLimitMs / 60000)} min; the paused ones go on and the update waits for an idle moment`);
+    waiting.resolve(resumePostponed(name));
+    this.#advance(providerId);
+  }
+
+  /** True while any turn of any agent is queued, running or waiting. */
+  #anyBusy(): boolean {
+    return this.#core.journal.unfinishedTurns().length > 0 ||
+      this.#core.journal.hasThreadsWithStatus(ACTIVE_THREAD_STATUSES);
+  }
+
+  #newer(entry: Pick<Entry, 'route' | 'current' | 'latest'>): boolean {
     if (entry.current === null || entry.latest === null) return false;
     // A managed release is whatever this Boite pins, newer or not.
     return entry.route === 'managed' ? entry.current !== entry.latest : compareVersions(entry.latest, entry.current) > 0;
   }
 
-  private put(providerId: ProviderId, entry: Entry): void {
-    this.entries.set(providerId, entry);
-    this.emit();
+  #put(providerId: ProviderId, entry: Entry): void {
+    this.#entries.set(providerId, entry);
+    this.#emit();
   }
 
-  private describe(providerId: ProviderId): HarnessUpdate | null {
-    const entry = this.entries.get(providerId);
-    const descriptor = this.core.providers.get(providerId);
+  #describe(providerId: ProviderId): HarnessUpdate | null {
+    const entry = this.#entries.get(providerId);
+    const descriptor = this.#core.providers.get(providerId);
     if (entry === undefined || descriptor === undefined) return null;
-    const skipped = this.skips[providerId] ?? null;
+    const skipped = this.#skips[providerId] ?? null;
     return {
       providerId,
       name: descriptor.name,
       route: entry.route,
       current: entry.current,
       latest: entry.latest,
-      pending: entry.state !== 'updating' && entry.state !== 'checking' && this.newer(entry) && skipped !== entry.latest,
+      pending: entry.state !== 'updating' && entry.state !== 'checking' && this.#newer(entry) && skipped !== entry.latest,
       skipped,
       state: entry.state,
       message: entry.message,
+      ...(entry.state === 'failed' && entry.failedPhase ? { failedPhase: entry.failedPhase } : {}),
       checkedAt: entry.checkedAt,
+      ...(entry.state === 'updating' ? { waitingFor: this.#drains.get(providerId)?.waitingFor ?? 0 } : {}),
     };
   }
 
-  private snapshot(): HarnessUpdate[] {
-    return [...this.entries.keys()]
-      .map((id) => this.describe(id))
+  #snapshot(): HarnessUpdate[] {
+    return [...this.#entries.keys()]
+      .map((id) => this.#describe(id))
       .filter((update): update is HarnessUpdate => update !== null)
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  private emit(): void {
-    if (this.closed || this.core.stopping) return;
-    this.core.bus.emit('providers.updatesChanged', this.snapshot());
+  #emit(): void {
+    if (this.#closed || this.#core.stopping) return;
+    this.#core.bus.emit('providers.updatesChanged', this.#snapshot());
   }
 
-  private assertOpen(): void {
-    if (this.closed || this.core.stopping) throw refused('the core is stopping; agent updates are closed');
+  #assertOpen(): void {
+    if (this.#closed || this.#core.stopping) throw refused('the core is stopping; agent updates are closed');
   }
 
-  private readSkips(): Record<string, string> {
-    const file = join(this.core.dataDir, SKIPS_FILE);
-    if (!existsSync(file)) return {};
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { skipped?: unknown };
-      const out: Record<string, string> = {};
-      if (typeof parsed.skipped === 'object' && parsed.skipped !== null) {
-        for (const [key, value] of Object.entries(parsed.skipped)) if (typeof value === 'string') out[key] = value;
-      }
-      return out;
-    } catch (error) {
-      this.core.log('warn', `${file}: unreadable, expected {"skipped": {"<provider id>": "<version>"}}; no version is skipped (${error instanceof Error ? error.message : String(error)})`);
-      return {};
-    }
+  #writeReadings(): void {
+    if (this.#closed || this.#core.stopping) return;
+    writeReadings(this.#core.dataDir, this.#entries, this.#lastCheckAt, (level, message) => this.#core.log(level, message));
   }
-
-  /** Loads the last check's readings. A missing or broken file is no reading: the next check makes one. */
-  private readReadings(): void {
-    const file = join(this.core.dataDir, READINGS_FILE);
-    if (!existsSync(file)) return;
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { checkedAt?: unknown; readings?: unknown };
-      if (typeof parsed.checkedAt === 'number' && Number.isFinite(parsed.checkedAt)) this.lastCheckAt = Math.min(parsed.checkedAt, Date.now());
-      if (typeof parsed.readings !== 'object' || parsed.readings === null) return;
-      const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-      for (const [id, raw] of Object.entries(parsed.readings as Record<string, Record<string, unknown> | null>)) {
-        if (typeof raw !== 'object' || raw === null || (raw['route'] !== 'self' && raw['route'] !== 'managed')) continue;
-        const failed = raw['state'] === 'failed';
-        this.entries.set(id as ProviderId, {
-          route: raw['route'],
-          current: text(raw['current']),
-          latest: text(raw['latest']),
-          // A check or an update the last run left half done is only its last reading now.
-          state: failed ? 'failed' : 'idle',
-          message: failed ? text(raw['message']) : null,
-          checkedAt: typeof raw['checkedAt'] === 'number' ? raw['checkedAt'] : null,
-        });
-      }
-    } catch (error) {
-      this.core.log('warn', `${file}: unreadable, expected {"checkedAt": <ms>, "readings": {"<provider id>": {...}}}; the next check reads again (${error instanceof Error ? error.message : String(error)})`);
-    }
-  }
-
-  private writeReadings(): void {
-    if (this.closed || this.core.stopping) return;
-    const readings: Record<string, Entry> = {};
-    for (const [id, entry] of this.entries) {
-      if (entry.state === 'checking' || entry.state === 'updating') continue;
-      readings[id] = entry;
-    }
-    try {
-      writeFileSync(join(this.core.dataDir, READINGS_FILE), `${JSON.stringify({ checkedAt: this.lastCheckAt, readings }, null, 2)}\n`);
-    } catch (error) {
-      this.core.log('warn', `writing ${READINGS_FILE}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  private writeSkips(): void {
-    writeFileSync(join(this.core.dataDir, SKIPS_FILE), `${JSON.stringify({ skipped: this.skips }, null, 2)}\n`);
-  }
-}
-
-export function registerUpdateMethods(core: Core): void {
-  core.router.register('providers.updates', (params) => core.updates.list(params.refresh === true));
-  core.router.register('providers.update', (params) => core.updates.update(core.providers.require(params.providerId).id));
-  core.router.register('providers.updateSkip', (params) => core.updates.skip(core.providers.require(params.providerId).id, params.version));
 }

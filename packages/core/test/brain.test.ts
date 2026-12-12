@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { scanBrain } from '../src/brain.ts';
+import { SHORT_ANSWERS } from '../src/agent-guide.ts';
+import { nativeSkillFiles, scanBrain } from '../src/brain.ts';
 import { BrainStore } from '../src/brain.ts';
 import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
+import { CAPACITY_CONTINUE_PROMPT, CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 
 let h: TestCore;
 let root: string;
@@ -69,7 +72,7 @@ test('automatic pull settings persist and reject invalid intervals', async () =>
   expect(changes[0]).toMatchObject({ path: root, enabled: true, autoPull });
   expect(new BrainStore(h.core).config().autoPull).toEqual(autoPull);
   for (const intervalMinutes of [-1, 0.5, 1441, NaN]) {
-    await expect(h.core.brain.configure({ path: root, enabled: true, autoPull: { onStartup: true, intervalMinutes } })).rejects.toThrow('intervalMinutes');
+    expect(await thrown(h.core.brain.configure({ path: root, enabled: true, autoPull: { onStartup: true, intervalMinutes } }))).toThrow('intervalMinutes');
   }
   await h.core.brain.configure({ path: root, enabled: false });
   expect(h.core.brain.config().autoPull).toEqual(autoPull);
@@ -122,7 +125,9 @@ test('startup and periodic pulls fetch without publishing and stop when disabled
     expect(pending!.ms).toBe(5 * 60_000);
   } finally { await brain.close(); }
   expect(pending).toBeNull();
-}, 30_000);
+  // About twenty git processes: 10 to 15 s on a Windows runner, past 30 s when its parallel workers load it
+  // (three PR runs on 2026-10-14), and the harness then stops the core under the last fetch.
+}, 90_000);
 
 test('automatic pulls wait for completion and shutdown drains the active attempt', async () => {
   await h.core.brain.configure({ path: root, enabled: true, autoPull: { onStartup: true, intervalMinutes: 1 } });
@@ -164,6 +169,14 @@ test('detects instructions, YAML skills and both plugin manifests; reports malfo
   expect(result.problems).toEqual([]);
 });
 
+test('a skill folder is not searched for further skills, however deep its assets go', () => {
+  file(join(root, 'skills/video/SKILL.md'), '---\nname: video\ndescription: Render videos.\n---\n');
+  file(join(root, 'skills/video/assets/corpus/tier-3/remotion/src/components/scenes/deep/SKILL.md'), '---\nname: fixture\ndescription: A test fixture.\n---\n');
+  const result = scanBrain(root);
+  expect(result.entries.map(e => e.name)).toEqual(['video']);
+  expect(result.problems).toEqual([]);
+});
+
 test('junction cycles are bounded and outside catalog links are refused without reading their files', () => {
   mkdirSync(join(root, 'skills'));
   symlinkSync(root, join(root, 'skills/cycle'), process.platform === 'win32' ? 'junction' : 'dir');
@@ -185,11 +198,11 @@ test('a brain reached through a directory alias has the same catalog', () => {
 
 test('owner configures, disables and disconnects the brain; invalid paths preserve the previous config', async () => {
   const owner = await h.connect();
-  await expect(owner.call('brain.configure', { path: 'relative', enabled: true })).rejects.toThrow('absolute');
+  expect(await thrown(owner.call('brain.configure', { path: 'relative', enabled: true }))).toThrow('absolute');
   const result = await owner.call('brain.configure', { path: root, enabled: true });
   expect(result.config).toEqual({ path: root, enabled: true });
   expect(result.git).toBeNull();
-  await expect(owner.call('brain.configure', { path: join(root, 'missing'), enabled: true })).rejects.toThrow('existing');
+  expect(await thrown(owner.call('brain.configure', { path: join(root, 'missing'), enabled: true }))).toThrow('existing');
   expect((await owner.call('brain.status', {})).config.path).toBe(root);
   await owner.call('brain.configure', { path: root, enabled: false });
   expect(h.core.brain.instructions()).toBe('');
@@ -197,8 +210,8 @@ test('owner configures, disables and disconnects the brain; invalid paths preser
   const { grant } = await owner.call('pairing.grant', {});
   const device = await connect(h.url, '', { grant, client: { name: 'pwa', version: 'test' } });
   try {
-    for (const method of ['brain.status', 'brain.sync'] as const) await expect(device.call(method, {})).rejects.toThrow('owner');
-    await expect(device.call('brain.configure', { path: root, enabled: true })).rejects.toThrow('owner');
+    for (const method of ['brain.status', 'brain.sync'] as const) expect(await thrown(device.call(method, {}))).toThrow('owner');
+    expect(await thrown(device.call('brain.configure', { path: root, enabled: true }))).toThrow('owner');
   } finally { device.close(); }
 });
 
@@ -219,7 +232,35 @@ test('normal turns receive current instructions and skill paths without changing
   expect(h.core.brain.instructions()).toContain('Shared convention two');
 });
 
-test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reaches every normal turn with a %s brain', async state => {
+test('Claude gets no skill twice: the catalog leaves out what its own skills folder lists', async () => {
+  const owner = await h.connect();
+  file(join(root, 'skills/review/SKILL.md'), '---\nname: review\ndescription: Review changes.\n---\nBody');
+  file(join(root, 'skills/ship/SKILL.md'), '---\nname: ship\ndescription: Ship a release.\n---\nBody');
+  await owner.call('brain.configure', { path: root, enabled: true });
+  const config = join(h.dataDir, 'claude-config');
+  mkdirSync(join(config, 'skills'), { recursive: true });
+  // How a brain's setup shares a skill with Claude Code: one link per skill.
+  symlinkSync(join(root, 'skills/review'), join(config, 'skills/review'), 'junction');
+  file(join(config, 'skills/own/SKILL.md'), '---\nname: own\ndescription: Outside the brain.\n---\n');
+  // A project skill: Claude Code lists it too when the thread runs in the brain's folder.
+  file(join(root, '.claude/skills/local/SKILL.md'), '---\nname: local\ndescription: A project skill.\n---\nBody');
+  const listed = nativeSkillFiles('claude-sdk', { CLAUDE_CONFIG_DIR: config }, { cwd: root });
+  expect([...listed].sort()).toEqual([
+    realpathSync(join(root, 'skills/review/SKILL.md')), realpathSync(join(config, 'skills/own/SKILL.md')), realpathSync(join(root, '.claude/skills/local/SKILL.md')),
+  ].sort());
+  const claude = h.core.brain.instructions('claude', listed);
+  expect(claude).not.toContain(join(root, 'skills/review/SKILL.md'));
+  expect(claude).not.toContain(join(root, '.claude/skills/local/SKILL.md'));
+  expect(claude).toContain(join(root, 'skills/ship/SKILL.md'));
+  // Elsewhere the project skill is the brain's alone to announce.
+  expect(h.core.brain.instructions('claude', nativeSkillFiles('claude-sdk', { CLAUDE_CONFIG_DIR: config }))).toContain(join(root, '.claude/skills/local/SKILL.md'));
+  // Another harness, or a Claude context mode without the Skill tool, keeps the whole catalog.
+  expect(nativeSkillFiles('codex-appserver', { CLAUDE_CONFIG_DIR: config }).size).toBe(0);
+  expect(nativeSkillFiles('claude-sdk', { CLAUDE_CONFIG_DIR: config }, { cwd: root, skillTool: false }).size).toBe(0);
+  expect(h.core.brain.instructions('codex')).toContain(join(root, 'skills/review/SKILL.md'));
+});
+
+test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reaches the first session turn with a %s brain', async state => {
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
   file(join(root, 'AGENTS.md'), 'Shared convention');
@@ -232,23 +273,28 @@ test.each(['connected', 'disabled', 'disconnected'] as const)('Boite guide reach
   };
   const first = await run('Hello');
   expect(first).toContain('boite where');
+  expect(first).toContain('Task tracking is optional.');
+  expect(first).toContain('Use it only when steps help you and the user.');
   if (state === 'connected') {
     expect(first).toContain('Shared convention');
-    expect(first.indexOf('Shared convention')).toBeLessThan(first.indexOf('boite where'));
+    expect(first.indexOf('boite where')).toBeLessThan(first.indexOf('Shared convention'));
   }
   else expect(first).not.toContain('Shared convention');
-  expect(first).toContain('boite agents send');
-  expect(first).not.toContain('boite delegate spawn');
+  expect(first).toContain('boite threads send');
+  // Native subagent tools are off in Boite, so a fresh session always learns the Boite way.
+  expect(first).toContain('boite delegate spawn');
   expect(first.indexOf('boite where')).toBeLessThan(first.indexOf('Hello'));
   expect(readdirSync(root)).toEqual(files);
   expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toBe('Shared convention');
   expect(h.core.journal.listMessages(threadId).filter(m => m.role === 'user')[0]?.parts).toEqual([{ type: 'text', text: 'Hello' }]);
   const second = await run('Again');
-  if (state === 'connected') expect(second).toContain('Shared convention');
-  expect(second).toContain('boite where');
+  // The session holds the brain like the guide: neither comes again unchanged.
+  expect(second).not.toContain('Shared convention');
+  expect(second).not.toContain('boite where');
+  expect(second).not.toContain('boite delegate spawn');
 });
 
-test('legacy guide preferences cannot disable automatic context, and echo omits the ask command', async () => {
+test('the Boite guide switch persists, and echo never receives the ask command', async () => {
   const owner = await h.connect();
   file(join(root, 'AGENTS.md'), 'Shared convention');
   await owner.call('brain.configure', { path: root, enabled: true });
@@ -273,10 +319,115 @@ test('legacy guide preferences cannot disable automatic context, and echo omits 
   expect(await run()).not.toContain('boite ask');
   const off = await owner.call('brain.configure', { path: root, enabled: true, boiteGuide: false });
   expect(off.config.boiteGuide).toBe(false);
-  expect(await run()).toContain('boite where');
-  // Leaving the field out preserves the legacy value for older clients.
+  expect(await run()).not.toContain('boite where');
+  // Leaving the field out keeps the switch where it was.
   expect((await owner.call('brain.configure', { path: root, enabled: true })).config.boiteGuide).toBe(false);
-  await expect(owner.call('brain.configure', { path: root, enabled: true, boiteGuide: 'yes' as never })).rejects.toThrow('boiteGuide');
+  expect(await thrown(owner.call('brain.configure', { path: root, enabled: true, boiteGuide: 'yes' as never }))).toThrow('boiteGuide');
+});
+
+test('short answers ride every turn until switched off, and the first lists the built-in skills', async () => {
+  const owner = await h.connect();
+  const { threadId } = await echoThread(h, owner);
+  const prompts: string[] = [];
+  const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
+    prompts.push(ctx.prompt);
+    return echoDriver.startTurn({ ...ctx, prompt: 'Hello' });
+  } });
+  const run = async (prompt: string) => {
+    const turn = await owner.call('turns.start', { threadId, prompt });
+    await waitFor(() => h.core.journal.listTurns(threadId).find(t => t.id === turn.id)?.status === 'done');
+    return prompts.at(-1)!;
+  };
+  try {
+    h.core.settings.set({ shortAnswers: true });
+    file(join(root, 'AGENTS.md'), 'Shared fixture rules.');
+    await owner.call('brain.configure', { path: root, enabled: true, boiteGuide: true });
+    const first = await run('Hello');
+    expect(first).toStartWith('You run in Boite:');
+    expect(first.indexOf('boite where')).toBeLessThan(first.indexOf('Shared fixture rules.'));
+    // Said once a session, the style would fade: the warm second turn carries it as well.
+    const second = await run('Again');
+    expect(second).not.toContain('boite where');
+    for (const prompt of [first, second]) {
+      expect(prompt).toContain(SHORT_ANSWERS);
+      expect(prompt.indexOf(SHORT_ANSWERS)).toBeLessThan(prompt.indexOf('User request:'));
+    }
+    expect(first).toContain('boite-prove-it: ');
+    expect(first).toContain(join(h.dataDir, 'skills', 'boite-visual', 'SKILL.md'));
+    h.core.settings.set({ shortAnswers: false });
+    expect(await run('Third')).not.toContain('Answer style');
+    // Back on, the Boite guide switch still silences it with the rest of Boite's own text.
+    h.core.settings.set({ shortAnswers: true });
+    await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: false });
+    expect(await run('Fourth')).not.toContain('Answer style');
+  } finally { restore(); }
+});
+
+test('the brain goes once a native session: again when it changes, after a compaction, a failed turn or a new account, and in a continuation', async () => {
+  const owner = await h.connect();
+  const { threadId } = await echoThread(h, owner);
+  file(join(root, 'AGENTS.md'), 'Convention one');
+  await owner.call('brain.configure', { path: root, enabled: true });
+  const prompts: string[] = [];
+  let continuation = null as string | null;
+  let directive = 'Hello';
+  const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
+    prompts.push(ctx.prompt);
+    if (ctx.prompt.includes('Continue me')) void Promise.resolve(ctx.continuation?.()).then(value => { continuation = value?.prompt ?? null; });
+    if (directive === 'background compaction') {
+      // A compaction the agent ran in its own session, flagged as background, as pi reports one.
+      const id = ctx.emit.startMessage('assistant');
+      ctx.emit.part(id, 0, { type: 'compaction', trigger: 'auto', preTokens: 100, postTokens: null, background: true });
+      ctx.emit.complete(id, 'complete');
+    }
+    // The brain changes while the turn waits for a model at capacity.
+    if (directive.includes('[capacity:1]')) file(join(root, 'AGENTS.md'), 'Convention four');
+    // Echo plays the directive of this turn alone: a fresh session's prompt also carries the history.
+    const play = ctx.turn.execution?.operation === 'compact' || ctx.prompt === CAPACITY_CONTINUE_PROMPT ? ctx.prompt : directive === 'background compaction' ? 'Hello' : directive;
+    return echoDriver.startTurn({ ...ctx, prompt: play });
+  } });
+  const run = async (prompt: string, play = 'Hello') => {
+    directive = play;
+    const turn = await owner.call('turns.start', { threadId, prompt });
+    await waitFor(() => ['done', 'error'].includes(h.core.journal.listTurns(threadId).find(t => t.id === turn.id)?.status ?? ''));
+    return prompts.at(-1)!;
+  };
+  const brain = (prompt: string) => prompt.includes('Shared agent brain:');
+  try {
+    expect(brain(await run('First'))).toBe(true);
+    expect(await run('Second')).not.toContain('Shared agent brain:');
+    // The native session holds it, so a driver's fresh start is the one that must carry it.
+    const held = await run('Continue me');
+    expect(brain(held)).toBe(false);
+    expect(continuation).toContain('Convention one');
+    file(join(root, 'AGENTS.md'), 'Convention two');
+    expect(await run('Edited')).toContain('Convention two');
+    expect(brain(await run('Unchanged'))).toBe(false);
+    // The agent compacted by itself during the turn: the summary does not hold the brain.
+    await run('Long work', '[compact]');
+    expect(brain(await run('After auto compaction'))).toBe(true);
+    await owner.call('threads.compact', { threadId });
+    await waitFor(() => h.core.journal.listTurns(threadId).some(t => t.execution?.operation === 'compact' && t.status === 'done'));
+    expect(brain(await run('After compaction'))).toBe(true);
+    // A failed turn that carried it may never have handed it over.
+    file(join(root, 'AGENTS.md'), 'Convention three');
+    expect(await run('Fails', '[error]')).toContain('Convention three');
+    expect(await run('After the failure')).toContain('Convention three');
+    expect(brain(await run('Quiet again'))).toBe(false);
+    await run('Compacted in the background', 'background compaction');
+    expect(brain(await run('After a background compaction'))).toBe(true);
+    // The retry continues with a short prompt: the edit the first attempt missed comes with the next turn.
+    const delays = CAPACITY_RETRY.delaysMs;
+    CAPACITY_RETRY.delaysMs = [40, 40, 40];
+    try { await run('Busy model', 'first half [capacity:1] second half'); } finally { CAPACITY_RETRY.delaysMs = delays; }
+    expect(prompts.at(-1)).toBe(CAPACITY_CONTINUE_PROMPT);
+    expect(await run('After the capacity wait')).toContain('Convention four');
+    // Another account is another native session.
+    const spare = await owner.call('accounts.add', { providerId: 'echo', label: 'Spare' });
+    await owner.call('threads.update', { threadId, accountId: spare.id });
+    expect(brain(await run('On the spare account'))).toBe(true);
+    expect(brain(await run('Settled on the spare'))).toBe(false);
+  } finally { restore(); }
 });
 
 test('echo with the default guide and asynchronous questions finishes without asking', async () => {
@@ -284,7 +435,8 @@ test('echo with the default guide and asynchronous questions finishes without as
   const owner = await h.connect();
   const { threadId } = await echoThread(h, owner);
   const turn = await owner.call('turns.start', { threadId, prompt: 'container persistence check' });
-  await waitFor(() => h.core.journal.listTurns(threadId).find(t => t.id === turn.id)?.status === 'done', 1000);
+  // Echo streams the whole guide back at 16 characters per 5 ms: about 0.9 s here, longer on slow runners.
+  await waitFor(() => h.core.journal.listTurns(threadId).find(t => t.id === turn.id)?.status === 'done');
   const parts = h.core.journal.listMessages(threadId).filter(m => m.role === 'assistant').flatMap(m => m.parts);
   expect(parts.some(p => p.type === 'question')).toBe(false);
   expect(JSON.stringify(parts)).toContain('boite where');
@@ -374,7 +526,7 @@ test('closing the brain drains active Git and prevents subsequent commands', asy
   const operation = h.core.brain.sync().catch(cause => cause as Error);
   await h.core.brain.close();
   expect((await operation as Error).message).toContain('shutting down');
-  await expect(h.core.brain.sync()).rejects.toThrow('shutting down');
+  expect(await thrown(h.core.brain.sync())).toThrow('shutting down');
 });
 
 test('two checkouts exchange existing commits; dirty and diverged histories remain untouched', async () => {
@@ -398,17 +550,21 @@ test('two checkouts exchange existing commits; dirty and diverged histories rema
   await git(second, ['pull', '--ff-only']);
   expect(readFileSync(join(second, 'AGENTS.md'), 'utf8')).toBe('Local convention');
   file(join(root, 'untracked.txt'), 'Keep this');
-  await expect(h.core.brain.sync()).rejects.toThrow('local file changes');
+  expect(await thrown(h.core.brain.sync())).toThrow('local file changes');
+  // Refused before the fetch: the log carries no ahead/behind it never measured.
+  expect((await h.core.logs.select(record => record.event === 'brain.sync-failed', 1))[0]?.data).toEqual({ push: true });
   expect(readFileSync(join(root, 'untracked.txt'), 'utf8')).toBe('Keep this');
   await git(root, ['add', 'untracked.txt']);
   await git(root, ['commit', '-m', 'Keep local notes']);
   await commit(second, 'Diverged remote');
   await git(second, ['push']);
   const before = await git(root, ['rev-parse', 'HEAD']);
-  await expect(h.core.brain.sync()).rejects.toThrow('diverging');
+  expect(await thrown(h.core.brain.sync())).toThrow('diverging');
   expect(await git(root, ['rev-parse', 'HEAD'])).toBe(before);
   expect((await h.core.brain.status()).git).toMatchObject({ ahead: 1, behind: 1, dirty: false });
-}, 30_000);
+  // About thirty git processes: 17 to 24 s on a Windows runner, past 30 s under parallel load
+  // (PR #503 on 2026-10-15), and the harness then stops the core under the last sync.
+}, 90_000);
 
 test.each(['fetch', 'push'] as const)('switching branches during %s cannot publish the newly selected branch', async phase => {
   const remote = join(h.dataDir, 'remote.git');
@@ -435,7 +591,7 @@ test.each(['fetch', 'push'] as const)('switching branches during %s cannot publi
     return result;
   });
   try {
-    if (phase === 'fetch') await expect(h.core.brain.sync()).rejects.toThrow('changed during synchronization');
+    if (phase === 'fetch') expect(await thrown(h.core.brain.sync())).toThrow('changed during synchronization');
     else await h.core.brain.sync();
     expect(await git(remote, ['rev-parse', 'main'])).toBe(phase === 'fetch' ? base : mainHead);
     expect(await git(root, ['branch', '--show-current'])).toBe('other');

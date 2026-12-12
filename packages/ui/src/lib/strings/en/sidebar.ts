@@ -1,0 +1,238 @@
+export const strings = {
+
+  sidebar: {
+    doneThreads: 'Done',
+    /** Archived by hand to pick up later; done threads have their own group. */
+    archivedGroup: 'Archived',
+    workingThreads: 'Working',
+    projectWorkingThreads: '{project}: {count} working',
+    projectWaitingThreads: '{project}: {count} need you',
+    projectFailedThreads: '{project}: {count} failed',
+    projectMixedThreads: '{project}: {waiting} need you, {failed} failed',
+    loadingProjects: 'Loading projects',
+    threadListFailed: 'Could not load all conversations from {machine}.',
+    threadListRetrying: 'Reloading conversations from {machine}.',
+    projectDoneThreads: '{project}: {count} done',
+    projectArchivedThreads: '{project}: {count} archived',
+    /** The fold under the list for projects without a single conversation, and what choosing one does. */
+    idleProjects: 'No threads',
+    /** The section on top of the Projects view: projects whose every conversation is at work, so nothing there waits on the user. */
+    workingProjects: 'Working',
+    workingProjectsHint: 'Every conversation in these projects is at work. A project moves down once one needs you.',
+    /** The section under the open projects: conversations, none at work and none waiting on the user. */
+    pausedProjects: 'Inactive',
+    pausedProjectsHint: 'Nothing runs in these projects and nothing waits on you. A project moves up once a thread starts or needs you.',
+    idleProjectsHint: 'No thread in these projects, running or stopped. Choose one to start a thread.',
+    filter: 'Filter',
+    /** The Filter menu's group of switches: what the list folds away or shows. */
+    filterDisplay: 'Display',
+    /** A filter on, as a chip under the list's head (FilterChips.svelte): its press removes it. */
+    filterClear: 'Remove the {name} filter',
+    /** Recent's filter on the rows still at work, named on its chip. */
+    filterWorking: 'Working',
+    groupingOptions: 'Display options',
+    /** The thread list's name, in the rail and over the list. */
+    threads: 'Threads',
+    /** The phone's Mochis tab, read aloud: how many work now, and whether one needs the user. */
+    surfaceWorking: '{count} at work',
+    surfaceWaiting: '{count} at work, something needs you',
+    /** The two ways the display options can list threads. */
+    projectsView: 'Projects',
+    recentView: 'Recent',
+    /** The display options panel: its sections, and the short names its rows use under them. */
+    /** A project card's quiet threads folded under one action (FoldMore.svelte); a press shows them in place. */
+    moreThreads: 'Show {count} more',
+    /** The same action once they show: a press folds them back. */
+    lessThreads: 'Show less',
+    displayView: 'View',
+    /** The list head's two arrows: the views this window showed, as a mouse's back and forward buttons walk them. */
+    history: 'History', historyBack: 'Back', historyForward: 'Forward',
+    displayOrder: 'Sort by',
+    groupWorkingRow: 'Working threads',
+    groupIdleRow: 'Inactive projects',
+    showDoneRow: 'Done threads',
+    showDoneHint: 'Lists finished threads after the live ones, in Projects and Recent. This device only.',
+    autoArchiveMergedPrHint: 'After every PR merges or closes, Boite asks the agent whether the conversation is done. Applies to this project.',
+    autoRemoveWorktreesHint: 'An hour after every conversation in a worktree is done or archived, Boite deletes the worktree if nothing would be lost: its last commit is on another branch, or a merged pull request has that exact commit. A merged branch goes too. Uncommitted changes always stay. Applies to this project.',
+    noActiveProjects: 'No conversations need attention.',
+    markDone: 'Mark done',
+    /** Why Mark done is off, beside its disabled row. */
+    doneWhyWorking: 'Still working',
+    doneWhyOffline: 'Not connected',
+    doneWhyMoving: 'Moving',
+    doneToast: 'Marked "{title}" done',
+    doneLoadFailed: 'Some completed threads could not be loaded.',
+    archivedLoadFailed: 'Some archived threads could not be loaded.',
+    /** The pull request under a done or archived conversation, which opens it on the forge. */
+    prMerged: '#{number} merged',
+    prClosed: '#{number} closed',
+    prOpen: '#{number} open',
+    /** Under a conversation a plugin with the `threads.archive` permission marked done. */
+    archivedByPlugin: 'Archived by plugin {name}',
+    reopenThread: 'Move to Recent',
+    reopenNamedThread: 'Move "{title}" to Recent',
+    doneNotice: 'This thread is done',
+    archivedNotice: 'This thread was set aside',
+    /** Above the composer, or the done notice, of a thread whose worktree Boite removed. */
+    contactHold: {
+      title: 'Contact mail holds this thread',
+      toolsTitle: 'Contact mail restricts tools',
+      toolsBody: 'Boite limits sensitive tools because this conversation has read messages from a contact.',
+      body: 'Its history holds messages from {contacts}, sent outside a shared project. Boite cannot bound what that mail asks, so it refuses every turn here.',
+      trust: 'Trust this history',
+      trustTip: 'Trusting the history lifts the restrictions caused by that mail.',
+      ownerOnly: 'Trust it from the computer that runs this Boite.'
+    },
+    worktreeGone: {
+      title: 'This thread\'s folder was cleaned up',
+      merged: 'Boite removed this thread\'s worktree {when}, after #{number} was merged.',
+      clean: 'Boite removed this thread\'s worktree {when}: every commit in it was already on another branch.',
+      branchDeleted: 'Branch {branch} was deleted.',
+      branchKept: 'Branch {branch} is still there.',
+      done: 'This thread is done and its folder was cleaned up.'
+    },
+    allProjects: 'All projects',
+    filterProject: 'Filter by project',
+    recentOrder: 'Last activity',
+    customOrder: 'Custom order',
+    moveProjectUp: 'Move project up',
+    moveProjectDown: 'Move project down',
+    search: 'Search threads',
+    newThread: 'New thread',
+    /** The phone header's new thread button where the row is narrow; its label stays `newThread`. */
+    newShort: 'New',
+    newThreadIn: 'New thread in {project}',
+    addProject: 'Add a project',
+    noProjects: 'No project yet.',
+    noThreads: 'No thread yet.',
+    threadCountOne: '{count} thread',
+    threadCountMany: '{count} threads',
+    noMatch: 'Nothing matches.',
+    unread: 'Unread',
+    collapse: 'Hide sidebar',
+    expand: 'Show sidebar',
+    resize: 'Resize the sidebar, double-click to reset',
+    settings: 'Settings',
+    projectMenu: 'Project actions',
+    copyPath: 'Copy path',
+    copyThreadId: 'Copy thread ID',
+    manageProject: 'Manage project',
+    renameProject: 'Rename project',
+    projectName: 'Project name',
+    worktreeDefault: 'Worktree by default',
+    autoArchiveMergedPr: 'Ask to finish after merge',
+    autoRemoveWorktrees: 'Remove settled worktrees',
+    backToProjectMenu: 'Back',
+    backToThreadMenu: 'Back',
+    importSession: 'Import a session',
+    /** Out of the list, not out of Boite: its threads keep running and a new one brings it back. */
+    archiveProject: 'Archive project',
+    refreshIcon: 'Refresh icon',
+    projectArchivedToast: 'Archived {project}',
+    archivedProjects: 'Archived projects',
+    restoreProject: 'Restore',
+    restoreAndStart: 'Restore {project} and start a thread',
+    removeProject: 'Remove from Boite',
+    /** On a project whose folder was deleted, moved or renamed outside Boite. */
+    projectMissing: 'Folder not found',
+    projectMissingBody: 'The folder {path} does not exist any more: it was deleted, moved or renamed. Put it back to keep working here, or remove the project from Boite.',
+    projectMissingCheck: 'Check again',
+    removeProjectTitle: 'Remove {project} from Boite?',
+    removeProjectBody: 'Its conversations stop. Add the same folder again to recover their history and reopen the ones that were open. Files on disk stay in place.',
+    remove: 'Remove',
+    threadMenu: 'Thread actions',
+    /** A pencil on a thread's row: something typed in its box and not sent. */
+    unsentDraft: 'Unsent draft',
+    retitle: 'Regenerate title',
+    retitling: 'Writing a title',
+    /** What a row shows in place of its time while the agent works or has news. */
+    state: {
+      working: 'Working',
+      workingFor: 'Working for {elapsed}',
+      waiting: 'Needs you',
+      error: 'Failed',
+      done: 'Done',
+      queued: 'Queued',
+      /** The turn ended, the agent waits on the agents it delegated to: their results wake it. */
+      delegating: 'Sub-agents',
+      delegatingOne: 'Waiting on 1 sub-agent',
+      delegatingMany: 'Waiting on {count} sub-agents',
+      /** The chip a parent's row carries while its delegated agents work, in every state: its title. */
+      subagentsOne: '1 sub-agent at work',
+      subagentsMany: '{count} sub-agents at work',
+      /** The same chip once a sub-agent asks the user something: the parent reads Needs you. */
+      subagentsAskingOne: '1 sub-agent needs you',
+      subagentsAskingMany: '{count} sub-agents need you',
+      /** The turn ended, the agent still watches something: a monitor it left going. */
+      monitoring: 'Monitoring',
+      monitoringFor: 'Monitoring for {elapsed}',
+      /** The turn ended, the agent still runs a shell, a subagent or a workflow. */
+      background: 'In background',
+      backgroundFor: 'In background for {elapsed}',
+      /** The turn ended, Boite watches pull requests for the agent and wakes it when they need it. */
+      watching: 'Watching PR',
+      watchingMany: 'Watching {count} PRs',
+      /** A delegated agent's turn ended on its own background work, which wakes it: what it waits for. */
+      awaiting: 'Waiting on {what}',
+      /** That work ended without waking it: the agent stopped there, its result never came. */
+      interrupted: 'Stopped',
+      /** The word beside the work ring: what the agent waits on, as short as "Needs you" so the list keeps it. */
+      workWord: {
+        delegating: 'Sub-agents', monitoring: 'Monitoring', ci: 'CI running', mergeQueue: 'Merge queue',
+        shell: 'Command', agent: 'Agent', workflow: 'Workflow', other: 'Background'
+      },
+      /** Its machine stopped answering while it worked: what it does now is unknown until the machine is back. */
+      unreachableWas: 'Machine offline. Last known state: {state}',
+      interruptedBy: '{what} ended without reporting back: {reason}',
+      interruption: {
+        'error': 'the task failed',
+        'cancelled': 'the task was cancelled',
+        'no-longer-reported': 'its process ended',
+        'session-ended': 'the agent was stopped',
+        'core-restarted': 'Boite or the PC restarted'
+      }
+    },
+    /** A folded project's mark for the threads it hides: `2 threads: Needs you`. */
+    rollupOne: '1 thread: {state}',
+    rollupMany: '{count} threads: {state}',
+    /** The list's foot: what the tightest subscription window has left, `6% of your weekly limit left` (`quotaLimitName`). */
+    pin: 'Pin',
+    unpin: 'Unpin',
+    archive: 'Archive',
+    deleteUnavailable: 'Update Boite on the machine hosting this conversation to delete it. The conversation has been kept.',
+    deleteThreadTitle: 'Delete "{title}"?',
+    deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them.',
+    deleteThreadDay: 'This machine keeps deleted conversations for 1 day, then permanently deletes their history.',
+    deleteThreadDays: 'This machine keeps deleted conversations for {count} days, then permanently deletes their history.',
+    deletedToast: 'Deleted "{title}". You can restore it from Settings.',
+    /** The toast after an archive, with its way back: the button and Ctrl+Z. */
+    archivedToast: 'Archived "{title}"',
+    undo: 'Undo',
+    undoHint: 'Undo (Ctrl+Z)',
+    draft: 'New thread',
+    /** A draft row's menu: what is typed there and not sent goes. */
+    deleteDraft: 'Delete draft',
+    /** A draft sent while its machine was away: its conversation starts once the machine is back. */
+    draftQueued: 'Starts when {machine} is back',
+    draftStarting: 'Starting on {machine}',
+    draftQueueFailed: 'Not started: {reason}',
+    /** Its menu takes the queued prompt back into the draft, which then waits to be sent again. */
+    cancelQueuedDraft: 'Cancel the start',
+    /** The head of the desktop's list (SidebarMochis.svelte): the Mochis category, a card per mochi and team. */
+    mochis: {
+      heading: 'Mochis',
+      /** The category's tooltip: what it gathers and in which order. */
+      hint: 'Your mochis and teams: the ones that need you first, then the ones at work. Each lists the threads it still handles.',
+      add: 'New mochi or team',
+      /** The fold under the cards shown: the mochis and teams at rest past the fourth. */
+      moreResting: '{count} more at rest',
+      /** A card's chip, and the category's beside its count, folded or not: a mochi waits on the user. */
+      yourTurn: 'Your turn',
+      /** The category chip's tooltip and spoken name. */
+      yourTurnOne: '1 mochi needs you',
+      yourTurnMany: '{count} mochis need you',
+      /** The spoken name of the threads listed under a card. */
+      desk: 'Threads {name} handles',
+    }
+  }
+} as const;

@@ -1,55 +1,53 @@
-import type { Attachment, Message, MessageId, PreviewReference } from '@boite/contracts';
+import { type Attachment, type Message, type MessageId, type PreviewReference } from '@boite/contracts';
+import { readExperiments } from './experiments';
 import { promptText } from './message-display';
+import { secureId } from './secure-id';
 import type { Store } from './store.svelte';
 
 /** One input's state in the store: its text, attachments and the prompts queued behind a running turn. */
 export type ComposerState = NonNullable<Store['composerStates'][string]>;
 
+/** The id of a prompt drawn before the core has it; its turn id starts the same way until `turns.start` answers. */
+export const SENDING_PREFIX = 'local:';
+
+/** A prompt on its way to the core: it has no turn yet and cannot be edited, forked or retried. */
+export function isSending(message: Pick<Message, 'id'>): boolean {
+  return message.id.startsWith(SENDING_PREFIX);
+}
+
+/** The box gives up what just left it: its words, its files and its page references. */
+export function emptyBox(state: ComposerState): void {
+  state.text = '';
+  state.attachments = [];
+  state.previewReferences = [];
+  state.paused = false;
+}
+
 /**
- * Sends the prompts already queued together, in order. New arrivals wait for
- * the following turn. A refusal restores the original entries and pauses them.
+ * A prompt the core refused, or whose send was lost, back where it can be sent
+ * again. An empty box takes it. A box already holding the next prompt keeps
+ * that one, and this one waits, held, at the head of the queue.
  */
-export async function drainQueue(store: Store, threadId: string, state: ComposerState): Promise<void> {
-  if (state.sending || state.queued.length === 0) return;
-  const entries = state.queued.splice(0);
-  let text = '';
-  const attachments: Attachment[] = [];
-  const previewReferences: PreviewReference[] = [];
-  const referenceIds = new Set<string>();
-  for (const [index, entry] of entries.entries()) {
-    if (index > 0) text += '\n\n';
-    const offset = text.length;
-    text += entry.text;
-    attachments.push(...entry.attachments);
-    for (const reference of entry.previewReferences ?? []) {
-      let id = reference.id;
-      let suffix = 0;
-      while (referenceIds.has(id)) id = `${reference.id.slice(0, 60)}-queue-${++suffix}`;
-      referenceIds.add(id);
-      previewReferences.push({ ...reference, id,
-        ...(reference.mention ? { mention: { start: reference.mention.start + offset, end: reference.mention.end + offset } } : {})
-      });
-    }
+export function returnPrompt(state: ComposerState, text: string, attachments: Attachment[], previewReferences: PreviewReference[]): void {
+  if (state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length) {
+    state.text = text;
+    state.attachments = attachments;
+    state.previewReferences = previewReferences;
+    return;
   }
-  state.sending = true;
-  let accepted = false;
-  try {
-    accepted = await store.send(text, threadId, attachments, previewReferences);
-  } finally {
-    if (!accepted) {
-      state.queued.unshift(...entries);
-      // A lone refused prompt returns to the empty input. A batch keeps its
-      // separate entries in the queue so they remain editable.
-      state.paused = true;
-      if (state.queued.length === 1 && state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length) {
-        const back = state.queued.shift()!;
-        state.text = back.text;
-        state.attachments = back.attachments;
-        state.previewReferences = back.previewReferences ?? [];
-      }
-    }
-    state.sending = false;
-  }
+  // Its own id and experiments from the start, as `queuePrompt` gives: a put already on its way cannot then merge it away.
+  state.queued.unshift({ id: secureId(), text, attachments, experiments: readExperiments(), ...(previewReferences.length ? { previewReferences } : {}) });
+  state.paused = true;
+}
+
+/**
+ * Turns texts into queue entries that keep their identity while their text
+ * does. The bubbles are keyed by entry: a fresh object on every thread update
+ * would remount them and replay their arrival animation.
+ */
+export function textEntries(): (texts: readonly string[]) => { text: string; attachments: Attachment[] }[] {
+  let previous: { text: string; attachments: Attachment[] }[] = [];
+  return (texts) => (previous = texts.map((text, at) => previous[at]?.text === text ? previous[at]! : { text, attachments: [] }));
 }
 
 /** What a sent prompt held, as the composer takes it back: its words, its pictures and files, its page references. */
@@ -90,4 +88,21 @@ export function sentPrompts(messages: Message[]): SentPrompt[] {
 /** Words, files or design pins in a thread's box and not sent yet: what its row marks as a draft. */
 export function hasUnsentDraft(state: ComposerState | undefined): boolean {
   return state !== undefined && (state.text.trim().length > 0 || state.attachments.length > 0 || (state.previewReferences?.length ?? 0) > 0);
+}
+
+/**
+ * What Send now does to the queue: interrupt the running turn, resume it
+ * after a refusal held it, or nothing while a pending prompt is going out.
+ */
+export function sendNowAction(
+  composer: ComposerState | undefined,
+  thread: { status: string } | null,
+  store: Pick<Store, 'connection' | 'busy'>
+): 'steer' | 'resume' | null {
+  if (!composer?.queued.length || composer.sending || store.connection !== 'ready' || !thread) return null;
+  const head = composer.queued[0]!;
+  // A refused outbox prompt has its own Send again; one written offline is a turn of its own, not steering.
+  if (head.request?.failed !== undefined) return null;
+  if (thread.status === 'running') return head.request ? null : 'steer';
+  return store.busy ? null : composer.paused ? 'resume' : null;
 }

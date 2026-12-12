@@ -18,10 +18,10 @@ const ready: UpdateSnapshot = {
   supported: true
 };
 
-function setup() {
+function setup(initial: UpdateSnapshot = ready) {
   let publish!: (snapshot: UpdateSnapshot) => void;
   const backend: AppUpdateBackend = {
-    status: vi.fn(async () => ready),
+    status: vi.fn(async () => initial),
     check: vi.fn(async () => ready),
     download: vi.fn(async () => ready),
     install: vi.fn(async () => undefined),
@@ -74,4 +74,46 @@ test('a confirmed update installs only while its ready version and channel are u
   await expect(current).resolves.toBe(true);
   expect(backend.install).toHaveBeenCalledOnce();
   stop();
+});
+
+test('a release only found downloads after the answer, then installs once verified', async () => {
+  const { backend, updater, stop } = setup({ ...ready, phase: 'available', received: 0, total: null });
+  await updater.settled();
+  const install = new AppUpdateInstall();
+
+  const asked = install.request(updater);
+  flushSync();
+  // Nothing downloads while the question is open.
+  expect(backend.download).not.toHaveBeenCalled();
+  confirm.answer(true);
+  await expect(asked).resolves.toBe(true);
+  expect(backend.download).toHaveBeenCalledOnce();
+  expect(backend.install).toHaveBeenCalledOnce();
+  stop();
+});
+
+test('a retryable install failure keeps the verified release available to the install button', async () => {
+  const { backend, updater, publish, stop } = setup();
+  try {
+    const message = 'The installer could not start';
+    const retry = { ...ready, error: message };
+    vi.mocked(backend.install).mockImplementationOnce(async () => {
+      publish(retry);
+      throw new Error(message);
+    });
+    await updater.settled();
+    vi.mocked(backend.status).mockResolvedValue(retry);
+    const install = new AppUpdateInstall();
+    const first = install.request(updater);
+    confirm.answer(true);
+    expect(await first).toBe(true);
+    await updater.settled();
+    expect(updater.snapshot).toMatchObject({ phase: 'ready', error: message });
+    const second = install.request(updater);
+    confirm.answer(true);
+    expect(await second).toBe(true);
+    expect(backend.install).toHaveBeenCalledTimes(2);
+    expect(backend.check).not.toHaveBeenCalled();
+    expect(backend.download).not.toHaveBeenCalled();
+  } finally { stop(); }
 });

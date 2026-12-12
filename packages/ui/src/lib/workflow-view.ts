@@ -3,7 +3,10 @@
  * its edges, each step's route and progress. Pure, so the layout rules are
  * tested without a DOM.
  */
-import { workflowLevels, type DelegationProfile, type WorkflowNode, type WorkflowRun, type WorkflowStepStatus } from '@boite/contracts';
+import { loopBody, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
+import { formatTokens } from './format';
+import { fill, strings } from './strings';
+import { totalTokens } from './usage';
 
 /** Under this width per step a phase no longer fits in a row, and the graph reads as a plain list. */
 export const STEP_MIN = 150;
@@ -43,6 +46,37 @@ export function edgesOf(run: WorkflowRun): { from: string; to: string }[] {
   });
 }
 
+/**
+ * A `repeat` loop as the graph draws it: an arc from the step that closes it
+ * back up to the step it starts from, around every step it runs again.
+ */
+export type WorkflowLoop = {
+  from: string;
+  to: string;
+  body: string[];
+  round: number;
+  max: number;
+  until: WorkflowCondition;
+  /** live while one of its steps runs, failed once its closing step failed, over once it held. */
+  state: 'idle' | 'live' | 'over' | 'failed';
+};
+
+export function loopsOf(run: WorkflowRun): WorkflowLoop[] {
+  const byId = new Map(run.nodes.map(node => [node.id, node]));
+  return run.plan.steps.flatMap(step => {
+    const closing = byId.get(step.id);
+    if (!step.repeat || !closing) return [];
+    const body = [...loopBody(run.nodes, step.repeat.from, step.id)];
+    const state = body.some(id => byId.get(id)?.status === 'running') ? 'live' : closing.status === 'failed' || closing.status === 'stopped' ? 'failed' : closing.status === 'done' ? 'over' : 'idle';
+    return [{ from: step.repeat.from, to: step.id, body, round: closing.round ?? 1, max: step.repeat.max, until: step.repeat.until, state }];
+  });
+}
+
+/** `2/3` while the loop has rounds left, the bare round once a retry went past its last. */
+export function roundLabel(loop: Pick<WorkflowLoop, 'round' | 'max'>): string {
+  return loop.round > loop.max ? String(loop.round) : `${loop.round}/${loop.max}`;
+}
+
 /** Whether a phase of `steps` steps fits side by side in `width` pixels. */
 export function fitsPhase(width: number, steps: number): boolean {
   return steps <= 1 || width >= steps * STEP_MIN + (steps - 1) * STEP_GAP;
@@ -63,12 +97,35 @@ export function nodeProgress(node: WorkflowNode): { done: number; total: number;
   return { done: count('done'), total: node.instances.length, running: count('running'), failed: count('failed') + count('stopped') };
 }
 
-/** The route a step runs on: its first execution's once started, its profile's before. */
-export function routeOf(node: WorkflowNode, profiles: DelegationProfile[]): { providerId: string; model: string; profile: string } | null {
-  const started = node.instances.find(inst => inst.providerId !== null);
+/** The route a step runs on: its first execution's once started, its profile's before. Null before a step without profile starts: it takes the conversation's model. */
+export function routeOf(node: WorkflowNode, profiles: DelegationProfile[], step?: WorkflowStepPlan, instance?: WorkflowInstance) {
+  const started = instance ?? node.instances.find(inst => inst.providerId !== null);
   const profile = profiles.find(entry => entry.id === node.profileId);
-  if (started?.providerId) return { providerId: started.providerId, model: started.model ?? profile?.model ?? '', profile: profile?.name ?? node.profileId };
-  return profile ? { providerId: profile.providerId, model: profile.model, profile: profile.name } : null;
+  if (started?.providerId) return {
+    providerId: started.providerId,
+    accountId: started.accountId ?? (!started.machine && !started.compute && profile?.providerId === started.providerId ? profile.accountId : undefined),
+    model: started.model,
+    effort: started.effort === undefined ? step?.effort ?? profile?.effort ?? null : started.effort,
+  };
+  return profile && !step?.machine && !step?.compute && !step?.model ? { ...profile, effort: step?.effort ?? profile.effort } : null;
+}
+
+export function executionTokenLabel(tokens: number | null, partial = false): string {
+  return tokens === null ? strings.workflow.tokensUnknown : fill(partial ? strings.workflow.tokensPartial : strings.workflow.tokens, { tokens: formatTokens(tokens) });
+}
+
+export function workflowTokenLabel(instances: readonly WorkflowInstance[], aggregate?: Usage, coverage: { measured?: boolean; partial?: boolean } = {}): string {
+  const started = instances.filter(inst => inst.startedAt !== null || inst.usage != null);
+  const known = started.filter(inst => inst.usage != null);
+  const tokens = aggregate ? totalTokens(aggregate) : known.reduce((sum, inst) => sum + totalTokens(inst.usage!), 0);
+  return executionTokenLabel(known.length || tokens || coverage.measured ? tokens : null,
+    coverage.partial || known.length < started.length || (!known.length && tokens > 0 && !coverage.measured));
+}
+
+export function stepTitle(node: WorkflowNode): string {
+  if (node.title !== node.id) return node.title;
+  const words = node.id.replace(/[-_]+/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : node.id;
 }
 
 /** When the step started and ended, across its executions. */
@@ -79,10 +136,6 @@ export function nodeTiming(node: WorkflowNode): { startedAt: number | null; fini
   const ends = node.instances.map(inst => inst.finishedAt).filter((at): at is number => at !== null);
   const finishedAt = active ? null : ends.length ? Math.max(...ends) : node.finishedAt;
   return { startedAt, finishedAt, active };
-}
-
-export function runTokens(run: WorkflowRun): number {
-  return run.usage.inputTokens + run.usage.outputTokens + run.usage.cacheReadTokens + run.usage.cacheWriteTokens;
 }
 
 export function isLive(run: WorkflowRun): boolean {

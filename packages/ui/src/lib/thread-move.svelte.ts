@@ -1,36 +1,128 @@
-import type { ProjectId, ThreadId, ThreadStatus, ThreadSummary } from '@boite/contracts';
+import { threadActive, type ProjectId, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { Closing } from './closing.svelte';
 import { confirm } from './confirm.svelte';
-import { contextMenu } from './context-menu.svelte';
+import { focusedElement, restoreFocus } from './focus';
 import { projectName } from './format';
 import type { MenuItem } from './menu';
+import { startPointerDrag, type DragGrip } from './pointer-drag';
+import { addMention, composerAt, mentionAim, mentionDrag, mentionText, type MentionSource } from './composer-mention.svelte';
+import { projectRow, type ProjectRow } from './project-rows';
 import { fill, strings } from './strings';
 import type { Store } from './store.svelte';
-
-const LIVE: ThreadStatus[] = ['running', 'queued', 'waiting'];
+import type { Machine } from './workspace.svelte';
 
 /** What a thread row carries while it is dragged: the machine it lives on, so a drop elsewhere is ignored. */
 export interface ThreadDrag {
   machineId: string;
   threadId: ThreadId;
   projectId: ProjectId | null;
+  /** False for a row the move rule keeps where it is: it still goes into the message box. */
+  movable?: boolean;
 }
 
-/** The drag's data type, so a file or text dragged over the sidebar is never taken for a thread. */
-export const THREAD_DRAG_TYPE = 'application/x-boite-thread';
+/** The card that follows the mouse: the row's look, its width, and where the mouse took it. */
+export interface DragGhost extends DragGrip {
+  title: string;
+  providerId: string;
+}
 
 /**
- * The row being dragged. `dragover` cannot read a drag's data, only its types,
- * so the target project reads this to decide whether it takes the drop.
+ * The row being dragged, and the project section it would drop on, keyed as
+ * `dropKey` gives it: the section draws its outline from it. The ghost, the
+ * mouse and the target's name draw the card that follows the mouse.
  */
-export const threadDrag = $state<{ current: ThreadDrag | null }>({ current: null });
+export const threadDrag = $state<{
+  current: ThreadDrag | null;
+  over: string | null;
+  target: string | null;
+  ghost: DragGhost | null;
+  x: number;
+  y: number;
+}>({ current: null, over: null, target: null, ghost: null, x: 0, y: 0 });
+
+/** A project section's key while a row hovers it. */
+export function dropKey(machineId: string, projectId: ProjectId): string {
+  return `${machineId}:${projectId}`;
+}
 
 /** Whether a drop of the dragged row on this project would move it. */
 export function takesDrop(drag: ThreadDrag | null, machineId: string, projectId: ProjectId): boolean {
-  return drag !== null && drag.machineId === machineId && drag.projectId !== projectId;
+  return drag !== null && drag.movable !== false && drag.machineId === machineId && drag.projectId !== projectId;
+}
+
+/** A project section a row can land on: its machine, its id, and the name the card shows. */
+interface DropTarget {
+  machineId: string;
+  projectId: ProjectId;
+  name: string;
+}
+
+/** The project section or idle project row under a point, from its own data: each marks itself with `data-thread-drop`. */
+function sectionAt(x: number, y: number): DropTarget | null {
+  const section = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-thread-drop][data-project-id][data-machine-id]');
+  const projectId = section?.dataset['projectId'], machineId = section?.dataset['machineId'];
+  return projectId && machineId !== undefined ? { machineId, projectId: projectId as ProjectId, name: section?.dataset['projectName'] ?? '' } : null;
+}
+
+/**
+ * Drags a thread row with the mouse onto another project's section, from the
+ * row's `pointerdown` (`pointer-drag.ts` says why pointer events), or onto the
+ * message box of `box` (the machine on screen), which names the conversation
+ * there (`composer-mention.svelte.ts`). A press that does not travel stays a
+ * click; Escape cancels. `look` is what the card that follows the mouse shows
+ * of the row.
+ */
+export function startThreadDrag(event: PointerEvent, store: Store, drag: ThreadDrag, look: { title: string; providerId: string }, box?: Store): void {
+  const mention: MentionSource = { kind: 'thread', store, threadId: drag.threadId };
+  const named = box !== undefined && mentionText(mention, box) !== null;
+  if (drag.movable === false && !named) return;
+  const aim = box && named ? mentionAim(box) : null;
+  startPointerDrag(event, {
+    rootClass: 'thread-dragging',
+    begin: (grip) => {
+      threadDrag.ghost = { ...look, ...grip };
+      threadDrag.current = drag;
+      mentionDrag.awaited = named;
+      aim?.begin();
+    },
+    aim: (x, y) => {
+      threadDrag.x = x;
+      threadDrag.y = y;
+      const at = sectionAt(x, y);
+      const lands = at !== null && takesDrop(drag, at.machineId, at.projectId);
+      threadDrag.over = lands ? dropKey(at.machineId, at.projectId) : null;
+      threadDrag.target = lands ? at.name : null;
+      if (named) mentionDrag.armed = !lands && composerAt(x, y);
+    },
+    end: (drop) => {
+      threadDrag.current = null;
+      threadDrag.over = null;
+      threadDrag.target = null;
+      threadDrag.ghost = null;
+      mentionDrag.awaited = false;
+      mentionDrag.armed = false;
+      const target = drop && sectionAt(drop.x, drop.y);
+      const moves = target !== null && takesDrop(drag, target.machineId, target.projectId);
+      if (moves) void moveThread(store, drag.threadId, target.projectId);
+      aim?.settle(!moves && drop !== null && aim.holds() && box !== undefined && composerAt(drop.x, drop.y) && addMention(box, mention));
+    },
+  });
 }
 
 function find(store: Store, threadId: ThreadId): ThreadSummary | null {
   return store.threads.find((t) => t.id === threadId) ?? (store.openThread?.id === threadId ? store.openThread : null);
+}
+
+/** The threads a move takes, the core's rule: an ordinary, kept conversation inside a project, not a sub-thread. */
+export type Movable = Pick<ThreadSummary, 'projectId' | 'parentThreadId' | 'agentSessionId' | 'archived' | 'incognito'>;
+
+/**
+ * Whether the thread can change project at all: a persistent agent's session
+ * and a thread outside any project have no project to leave, a sub-thread
+ * moves with its parent. Every menu and the drag read this one rule.
+ */
+export function canMove(thread: Movable): boolean {
+  return !thread.parentThreadId && !thread.agentSessionId && thread.projectId !== null && !thread.archived && !thread.incognito;
 }
 
 /**
@@ -39,17 +131,34 @@ function find(store: Store, threadId: ThreadId): ThreadSummary | null {
  * The thread's own turn is no reason: its move waits for the turn to end.
  */
 export function moveBlocked(store: Store, threadId: ThreadId): boolean {
-  return store.threads.some((t) => t.parentThreadId === threadId && !t.archived && LIVE.includes(t.status));
+  return store.moveBlocked(threadId);
 }
 
-/** The picker's rows: every other project of the thread's machine, an archived one marked, or one row saying there is none. */
-export function moveTargets(store: Store, thread: Pick<ThreadSummary, 'projectId'>): MenuItem[] {
-  const others = store.projects.filter((p) => p.id !== thread.projectId);
-  if (others.length === 0) return [{ id: 'none', label: strings.threadMove.noOtherProject, disabled: true }];
-  return others.map((p) => ({
-    id: p.id,
+/**
+ * The picker's rows: every project of the thread's machine, an archived one
+ * marked, the thread's own checked; picking that one moves nothing. None when
+ * the machine has no other project, and the picker says so.
+ */
+export function moveTargets(store: Store, thread: Pick<ThreadSummary, 'projectId'>, machine: Machine): ProjectRow[] {
+  if (!store.projects.some((p) => p.id !== thread.projectId)) return [];
+  return store.projects.map((p) => projectRow(p, machine, {
+    several: false,
+    active: p.id === thread.projectId,
     label: p.archived === true ? fill(strings.threadMove.archivedProject, { project: projectName(p) }) : projectName(p),
-    hint: p.path,
+  }));
+}
+
+/**
+ * The rows of the same picker for a thread whose folder is gone
+ * (`folder-recovery.svelte.ts`): every project of its machine whose folder is
+ * there, its own included and checked, since picking it puts the thread back
+ * in the project's folder.
+ */
+export function recoverTargets(store: Store, thread: Pick<ThreadSummary, 'projectId'>, machine: Machine): ProjectRow[] {
+  return store.projects.filter((p) => p.missing !== true).map((p) => projectRow(p, machine, {
+    several: false,
+    active: p.id === thread.projectId,
+    label: p.archived === true ? fill(strings.threadMove.archivedProject, { project: projectName(p) }) : projectName(p),
   }));
 }
 
@@ -69,7 +178,7 @@ export async function moveThread(store: Store, threadId: ThreadId, projectId: Pr
   }
   const target = store.projects.find((p) => p.id === projectId);
   const names = { folder: thread.cwd, project: target ? projectName(target) : projectId };
-  const running = LIVE.includes(thread.status);
+  const running = threadActive(thread.status);
   const kinds = [thread, ...store.threads.filter((t) => t.parentThreadId === threadId)].flatMap((t) => t.backgroundWork?.kinds ?? []);
   let stopBackground: boolean | undefined;
   if (kinds.length > 0) {
@@ -99,18 +208,76 @@ export async function moveThread(store: Store, threadId: ThreadId, projectId: Pr
   return true;
 }
 
+/** What the move picker (`MoveProjectPicker.svelte`) lists for: the thread, on its own machine's store. */
+interface MoveRequest {
+  store: Store;
+  threadId: ThreadId;
+  projectId: ProjectId | null;
+  /** Where the keyboard goes back when the picker closes without a move. */
+  returnTo: HTMLElement | null;
+  /** Set for a thread whose folder is gone: a pick recovers it there instead of moving it (`recoverTargets`). */
+  recover?: RecoverChoice;
+}
+
+/** What a pick does for a thread whose folder is gone, and the "Open a folder" row where the shell has its dialog. */
+export interface RecoverChoice {
+  pick: (projectId: ProjectId) => void;
+  openFolder?: () => void;
+}
+
 /**
- * The project picker, opened from a pick of a thread menu. `anchor` places it
- * under a phone's title sheet trigger; without one it opens where the menu stood.
+ * The one "Move to project" picker of the app: the project search the draft's
+ * "Change project" opens, with the thread's own project checked. The request
+ * outlives the close, so the exit plays on the same rows.
  */
-export function openMovePicker(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, anchor?: HTMLElement | null): void {
-  const items = moveTargets(store, thread);
-  const pick = (id: string): void => {
-    if (id !== 'none') void moveThread(store, thread.id, id);
-  };
-  const rect = anchor?.getBoundingClientRect();
-  if (anchor && rect && rect.width > 0) contextMenu.show({ x: rect.left, y: rect.bottom }, items, pick, anchor);
-  else contextMenu.follow(items, pick);
+class MovePicker {
+  readonly popover = new Closing();
+  request = $state<MoveRequest | null>(null);
+
+  open(request: MoveRequest): void {
+    this.request = request;
+    this.popover.show();
+  }
+
+  /**
+   * However it closes, the keyboard goes back to what opened the menu: left
+   * on the page, the next Escape would stop the thread's running turn.
+   */
+  close(): void {
+    this.popover.hide();
+    restoreFocus(this.request?.returnTo ?? null);
+  }
+
+  /** A pick of a row: the move and its questions, or nothing for the thread's own project. */
+  pick(projectId: ProjectId): void {
+    const request = this.request;
+    this.popover.hide();
+    if (!request) return;
+    restoreFocus(request.returnTo);
+    if (request.recover) request.recover.pick(projectId);
+    else void moveThread(request.store, request.threadId, projectId);
+  }
+
+  /** The "Open a folder" row of a recovery: the folder becomes a project, the thread recovers into it. */
+  openFolder(): void {
+    const request = this.request;
+    this.popover.hide();
+    if (!request) return;
+    restoreFocus(request.returnTo);
+    request.recover?.openFolder?.();
+  }
+}
+
+export const movePicker = new MovePicker();
+
+/**
+ * The project picker, opened from a pick of a thread menu, or from the card
+ * of a thread whose folder is gone with `recover`. It opens where the
+ * command palette does, inside the window on a computer and a phone; `anchor`,
+ * the trigger of the menu it came from, gets the keyboard back.
+ */
+export function openMovePicker(store: Store, thread: Pick<ThreadSummary, 'id' | 'projectId'>, anchor?: HTMLElement | null, recover?: RecoverChoice): void {
+  movePicker.open({ store, threadId: thread.id, projectId: thread.projectId, returnTo: anchor ?? focusedElement(), ...(recover ? { recover } : {}) });
 }
 
 /**

@@ -4,11 +4,17 @@
  * thread, one streamed turn and a reconnect. Everything runs on the echo
  * driver in a fresh data directory, through the counting relay of `lib/wire.ts`.
  *
- *   bun run bench/bandwidth.ts [--rtt 150] [--sequence sequential|pipelined] [--core path/to/main.ts] [--json out.json]
+ *   bun run bench/bandwidth.ts [--rtt 150] [--sequence sequential|pipelined] [--core path/to/main.ts] [--locale en|fr] [--only page|reply] [--runs 5] [--json out.json]
  *
  * `--sequence` is which client the calls imitate: `sequential` is the UI before
  * 2026-09-19 (one call awaited after the other on a thread open), `pipelined`
- * the UI after it.
+ * the UI after it. `--locale` is the device's language: the page load adds the
+ * catalogue chunk index.html's head script preloads for it. `--only page`
+ * stops after the three page-load rows. `--only reply` streams the fixed
+ * sample reply of `SAMPLE_REPLY` `--runs` times at a model's pace and reports
+ * when its first word and its first sentence reach the phone, how many delta
+ * frames carry it and the longest wait between two of them; every full run
+ * ends with one such reply too.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,6 +39,13 @@ const JSON_OUT = flag('json', '');
 const REMOTE = { client: { name: 'bench', version: '2.0.0-beta.1' }, timeoutMs: 20_000, headers: { host: 'phone.bench.test' } };
 
 const CORE_MAIN = flag('core', '');
+const LOCALE = flag('locale', 'en');
+const ONLY = flag('only', '');
+const ONLY_PAGE = ONLY === 'page';
+const ONLY_REPLY = ONLY === 'reply';
+const RUNS = Math.max(1, Number(flag('runs', ONLY_REPLY ? '5' : '1')));
+/** What a browser opens to one host over HTTP/1.1, which is all Bun.serve speaks. */
+const CONNECTIONS = 6;
 
 /**
  * Text that deflates like prose rather than like `word0 word1 word2`: a fixed
@@ -62,6 +75,64 @@ function proseSource(seed: number): (count: number) => string {
   };
 }
 const words = proseSource(20260919);
+
+/**
+ * One fixed reply as an agent writes it: an opening sentence, paragraphs, a
+ * code block and a list. It goes out `REPLY_PIECE` characters every
+ * `REPLY_GAP_MS` plus the echo driver's own 5 ms, about 270 characters a
+ * second, which is a model streaming 65 tokens a second.
+ */
+const SAMPLE_REPLY = [
+  'The build fails because the cache key ignores the lockfile. The rest of this reply explains why and how to fix it.',
+  '',
+  'Each job restores the cache from a key made of the operating system and the branch name. When a dependency changes, the key stays the same, so the job restores a store that no longer matches the lockfile and the install step refuses it.',
+  '',
+  'Hashing the lockfile into the key solves it:',
+  '',
+  '```yaml',
+  '- uses: actions/cache@v4',
+  '  with:',
+  '    path: ~/.bun/install/cache',
+  '    key: bun-${{ runner.os }}-${{ hashFiles(\'bun.lock\') }}',
+  '    restore-keys: bun-${{ runner.os }}-',
+  '```',
+  '',
+  'Three things change with it:',
+  '',
+  '- a lockfile change gives a new key, so the store is rebuilt once;',
+  '- the restore key still finds the last store, so most packages come from it;',
+  '- two branches with the same lockfile share one store.',
+  '',
+  'Run the workflow twice after the change: the first run writes the new store, and the second should restore it in a few seconds.',
+].join('\n');
+const SAMPLE_FIRST_SENTENCE = 'The build fails because the cache key ignores the lockfile.';
+const REPLY_PIECE = 12;
+const REPLY_GAP_MS = 40;
+
+/** The prompt that makes the echo driver write `text` at a model's pace. */
+function pacedPrompt(text: string): string {
+  const pieces: string[] = [];
+  for (let at = 0; at < text.length; at += REPLY_PIECE) pieces.push(text.slice(at, at + REPLY_PIECE));
+  return pieces.join(`[sleep:${REPLY_GAP_MS}]`);
+}
+
+interface ReplyRun {
+  /** From sending `turns.start` to the first delta of the reply on the phone. */
+  firstMs: number;
+  /** To the moment the phone holds the whole first sentence. */
+  sentenceMs: number;
+  /** To `message.completed`. */
+  doneMs: number;
+  deltas: number;
+  /** The longest time between two delta frames while the reply streams. */
+  longestGapMs: number;
+  downBytes: number;
+}
+
+const median = (values: number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)] as number;
+};
 
 interface Row {
   name: string;
@@ -120,15 +191,71 @@ const UI_DIST = CORE_MAIN === ''
   : join(dirname(CORE_MAIN), '..', '..', 'ui', 'dist');
 const UI_INDEX = join(UI_DIST, 'index.html');
 
-async function staticLoad(base: string): Promise<{ files: number }> {
+/** The faces index.html preloads when Appearance was never touched (`--font-sans` and `--font-mono` in app.css): its script builds their URLs from names, so the mono one is read by its name. */
+function defaultFonts(html: string): string[] {
+  const mono = /['"`](GeistMono-[\w-]+)['"`]/.exec(html)?.[1] ?? 'GeistMono-latin';
+  return ['/fonts/Inter-latin.woff2', `/fonts/${mono}.woff2`];
+}
+
+/** What a browser keeps of one answer to decide the next load: its freshness and its validators. */
+interface Cached { path: string; cacheControl: string; etag: string | null; lastModified: string | null }
+
+/** The catalogue chunk the head script preloads for `locale` (`lib/locale-preload.ts`), if the build has one. */
+function catalogueOf(html: string, locale: string): string[] {
+  const map = /var c=(\{[^}]*\})/.exec(html)?.[1];
+  const chunk = map === undefined ? undefined : (JSON.parse(map) as Record<string, string>)[locale];
+  return chunk === undefined ? [] : [chunk.replace(/^\./, '')];
+}
+
+/** Runs `tasks` with at most `limit` in flight, in their order, as a browser queues requests to one host. */
+async function pooled<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]> {
+  const results: T[] = new Array(tasks.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < tasks.length) {
+      const at = next++;
+      results[at] = await (tasks[at] as () => Promise<T>)();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, lane));
+  return results;
+}
+
+/** The files a first load fetches: what the document loads by `src` or `href`, the device's catalogue, the default fonts, the manifest and the worker. */
+async function staticLoad(base: string): Promise<Cached[]> {
   const html = readFileSync(UI_INDEX, 'utf8');
-  const referenced = [...new Set(html.match(/\.\/(?:assets|fonts)\/[^\s"'<>]+/g) ?? [])].map((path) => path.slice(1));
-  const paths = ['/', ...referenced, '/manifest.webmanifest', '/sw.js'];
+  // Attributes, as the worker precaches, and the one catalogue of the locale map this device fetches.
+  const named = [...html.matchAll(/(?:src|href)="\.?(\/assets\/[^"]+)"/g)].map((found) => found[1] as string);
+  const referenced = [...new Set([...named, ...catalogueOf(html, LOCALE)])];
+  const paths = ['/', ...referenced, ...defaultFonts(html), '/manifest.webmanifest', '/sw.js'];
   // A browser opens six connections to one host; the order is the document's.
   const headers = { 'accept-encoding': 'gzip, deflate, br, zstd' };
-  await fetch(`${base}/`, { headers }).then((response) => response.arrayBuffer());
-  await Promise.all(paths.slice(1).map((path) => fetch(`${base}${path}`, { headers }).then((response) => response.arrayBuffer())));
-  return { files: paths.length };
+  const get = async (path: string): Promise<Cached> => {
+    const response = await fetch(`${base}${path}`, { headers });
+    await response.arrayBuffer();
+    return { path, cacheControl: response.headers.get('cache-control') ?? '', etag: response.headers.get('etag'), lastModified: response.headers.get('last-modified') };
+  };
+  const first = await get('/');
+  return [first, ...await pooled(paths.slice(1).map((path) => () => get(path)), CONNECTIONS)];
+}
+
+/**
+ * The same files on the next open with the HTTP cache warm and no service
+ * worker, as a phone on plain http: a file still fresh is not asked for, one
+ * with a validator is revalidated, and one with neither is fetched whole.
+ */
+async function warmLoad(base: string, cached: Cached[]): Promise<void> {
+  const fresh = (entry: Cached): boolean => !/no-cache|no-store/.test(entry.cacheControl) && /max-age=[1-9]/.test(entry.cacheControl);
+  const conditional = (entry: Cached): Record<string, string> => ({
+    'accept-encoding': 'gzip, deflate, br, zstd',
+    ...(entry.etag === null ? {} : { 'if-none-match': entry.etag }),
+    ...(entry.lastModified === null ? {} : { 'if-modified-since': entry.lastModified }),
+  });
+  const [shell, ...rest] = cached;
+  if (shell === undefined) return;
+  const get = (entry: Cached): Promise<ArrayBuffer> => fetch(`${base}${entry.path}`, { headers: conditional(entry) }).then((response) => response.arrayBuffer());
+  await get(shell);
+  await pooled(rest.filter((entry) => !fresh(entry)).map((entry) => () => get(entry)), CONNECTIONS);
 }
 
 /** Every script and stylesheet the document does not name: what the idle prefetch and the first visit to Settings bring in. */
@@ -139,12 +266,73 @@ async function lazyLoad(base: string): Promise<void> {
   await Promise.all(rest.map((name) => fetch(`${base}/assets/${name}`, { headers }).then((response) => response.arrayBuffer())));
 }
 
+function report(rows: Row[]): void {
+  const kb = (bytes: number): string => (bytes / 1024).toFixed(1);
+  console.log(`\nround trip ${RTT_MS} ms, ${SEQUENCE} client, ${LOCALE} device, ${new Date().toISOString().slice(0, 10)}\n`);
+  console.log('| scenario | down KB | up KB | relay reads down | ms |');
+  console.log('| --- | ---: | ---: | ---: | ---: |');
+  for (const row of rows) {
+    console.log(`| ${row.name} | ${row.downBytes === 0 && row.upBytes === 0 ? '' : kb(row.downBytes)} | ${row.downBytes === 0 && row.upBytes === 0 ? '' : kb(row.upBytes)} | ${row.chunksDown === 0 ? '' : row.chunksDown} | ${Math.round(row.ms)} |`);
+  }
+  if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ rttMs: RTT_MS, sequence: SEQUENCE, locale: LOCALE, rows }, null, 2)}\n`);
+}
+
+/** Streams `SAMPLE_REPLY` on `threadId` and times what `client`, subscribed behind the relay, receives of it. */
+async function streamReply(client: CoreClient, relay: ReturnType<typeof startWire>, threadId: string): Promise<ReplyRun> {
+  let messageId: string | null = null;
+  let text = '';
+  let deltas = 0;
+  let firstAt = 0, sentenceAt = 0, lastAt = 0, longestGap = 0;
+  const offStarted = client.on('message.started', (message) => {
+    if (message.threadId === threadId && message.role === 'assistant') messageId = message.id;
+  });
+  const offDelta = client.on('message.delta', (delta) => {
+    if (delta.messageId !== messageId) return;
+    const at = performance.now();
+    deltas += 1;
+    if (firstAt === 0) firstAt = at;
+    else longestGap = Math.max(longestGap, at - lastAt);
+    lastAt = at;
+    text += delta.text;
+    if (sentenceAt === 0 && text.includes(SAMPLE_FIRST_SENTENCE)) sentenceAt = at;
+  });
+  try {
+    relay.reset();
+    const completed = client.next('message.completed', (event) => event.threadId === threadId && event.messageId === messageId, 120_000);
+    const startedAt = performance.now();
+    await client.call('turns.start', { threadId, prompt: pacedPrompt(SAMPLE_REPLY) });
+    await completed;
+    const doneAt = performance.now();
+    await settle();
+    if (text !== SAMPLE_REPLY) throw new Error(`the phone put together ${text.length} characters, not the ${SAMPLE_REPLY.length} of the reply`);
+    return { firstMs: firstAt - startedAt, sentenceMs: sentenceAt - startedAt, doneMs: doneAt - startedAt, deltas, longestGapMs: longestGap, downBytes: relay.read().down };
+  } finally {
+    offStarted();
+    offDelta();
+  }
+}
+
+function reportReplies(runs: ReplyRun[]): void {
+  const row = (name: string, pick: (run: ReplyRun) => number, digits = 0): string =>
+    `| ${name} | ${median(runs.map(pick)).toFixed(digits)} | ${Math.min(...runs.map(pick)).toFixed(digits)} | ${Math.max(...runs.map(pick)).toFixed(digits)} |`;
+  console.log(`\nsample reply of ${SAMPLE_REPLY.length} characters, ${runs.length} runs, round trip ${RTT_MS} ms, ${new Date().toISOString().slice(0, 10)}\n`);
+  console.log('| reply on a phone | median | min | max |');
+  console.log('| --- | ---: | ---: | ---: |');
+  console.log(row('send to first word, ms', (run) => run.firstMs));
+  console.log(row('send to first sentence, ms', (run) => run.sentenceMs));
+  console.log(row('send to message.completed, ms', (run) => run.doneMs));
+  console.log(row('delta frames', (run) => run.deltas));
+  console.log(row('longest wait between frames, ms', (run) => run.longestGapMs));
+  console.log(row('down KB', (run) => run.downBytes / 1024, 1));
+}
+
 async function main(): Promise<void> {
-  if (!existsSync(UI_INDEX)) throw new Error('packages/ui/dist is missing: bun run build:ui first');
+  if (!ONLY_REPLY && !existsSync(UI_INDEX)) throw new Error('packages/ui/dist is missing: bun run build:ui first');
   const core = await startCore(CORE_MAIN === '' ? {} : { command: ['bun', 'run', CORE_MAIN] });
   const direct = await connect(core.url, core.token, { client: { name: 'bench', version: '2.0.0-beta.1' } });
   const directory = mkdtempSync(join(tmpdir(), 'boite-bench-project-'));
   const rows: Row[] = [];
+  let replyRuns: ReplyRun[] = [];
   let wire: ReturnType<typeof startWire> | undefined;
   let client: CoreClient | undefined;
 
@@ -152,6 +340,28 @@ async function main(): Promise<void> {
     const project = await direct.call('projects.add', { path: directory, name: 'bench' });
     const account = (await direct.call('accounts.list', {})).find((entry) => entry.providerId === 'echo');
     if (account === undefined) throw new Error('the core has no echo account');
+
+    const replies = async (relay: ReturnType<typeof startWire>, phone: CoreClient): Promise<ReplyRun[]> => {
+      const thread = await direct.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'reply' });
+      // The echo driver writes back what it is sent: the answer-style line and, on a thread's first turn, the agent guide go first.
+      await direct.call('settings.set', { shortAnswers: false });
+      const warm = direct.next('turn.finished', (event) => event.threadId === thread.id, 60_000);
+      await direct.call('turns.start', { threadId: thread.id, prompt: 'warm up' });
+      await warm;
+      await phone.call('threads.subscribe', { threadId: thread.id });
+      const runs: ReplyRun[] = [];
+      for (let run = 0; run < RUNS; run += 1) runs.push(await streamReply(phone, relay, thread.id));
+      return runs;
+    };
+    if (ONLY_REPLY) {
+      const relay = startWire(core.port, RTT_MS / 2);
+      wire = relay;
+      client = await connect(relay.url, core.token, REMOTE);
+      const runs = await replies(relay, client);
+      reportReplies(runs);
+      if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ rttMs: RTT_MS, runs }, null, 2)}\n`);
+      return;
+    }
 
     // A sidebar worth of threads, and one long conversation to open.
     for (let index = 0; index < 60; index += 1) {
@@ -176,12 +386,17 @@ async function main(): Promise<void> {
       rows.push({ name, downBytes: down, upBytes: up, chunksDown, ms });
     };
 
+    let cached: Cached[] = [];
     await measure('page load, cold cache (html, js, css, fonts, manifest, worker)', async () => {
-      await staticLoad(relay.url);
+      cached = await staticLoad(relay.url);
+    });
+    await measure('page load again, warm HTTP cache, no service worker', async () => {
+      await warmLoad(relay.url, cached);
     });
     await measure('every other script and stylesheet (idle prefetch, settings, highlighters)', async () => {
       await lazyLoad(relay.url);
     });
+    if (ONLY_PAGE) return report(rows);
 
     await measure('connect, hello and the boot calls', async () => {
       client = await connect(relay.url, core.token, REMOTE);
@@ -224,6 +439,7 @@ async function main(): Promise<void> {
       await boot(client);
       await openThread(remote(), long.id, held);
     });
+    replyRuns = await replies(relay, remote());
   } finally {
     client?.close();
     wire?.stop();
@@ -232,14 +448,8 @@ async function main(): Promise<void> {
     await removeDirectory(directory);
   }
 
-  const kb = (bytes: number): string => (bytes / 1024).toFixed(1);
-  console.log(`\nround trip ${RTT_MS} ms, ${SEQUENCE} client, ${new Date().toISOString().slice(0, 10)}\n`);
-  console.log('| scenario | down KB | up KB | relay reads down | ms |');
-  console.log('| --- | ---: | ---: | ---: | ---: |');
-  for (const row of rows) {
-    console.log(`| ${row.name} | ${row.downBytes === 0 && row.upBytes === 0 ? '' : kb(row.downBytes)} | ${row.downBytes === 0 && row.upBytes === 0 ? '' : kb(row.upBytes)} | ${row.chunksDown === 0 ? '' : row.chunksDown} | ${Math.round(row.ms)} |`);
-  }
-  if (JSON_OUT !== '') writeFileSync(JSON_OUT, `${JSON.stringify({ rttMs: RTT_MS, sequence: SEQUENCE, rows }, null, 2)}\n`);
+  report(rows);
+  reportReplies(replyRuns);
 }
 
 await main();

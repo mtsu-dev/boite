@@ -1,12 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { zipSync } from 'fflate';
-import type { HarnessUpdate, ProviderInstallState } from '@boite/contracts';
+import { tarball } from './fixtures/tarball.ts';
+import type { HarnessUpdate, ProviderInstall, ProviderInstallState } from '@boite/contracts';
+import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { newToken } from '../src/ids.ts';
+import { resolveLatestInstall } from '../src/providers/install-latest.ts';
+import { readSavedCatalog, saveCatalog } from '../src/providers/saved-catalogs.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 /** A fake agent binary and one file beside it: enough to prove the sizes are checked. */
 const EXE = new Uint8Array(4096).fill(0x42);
@@ -20,6 +25,16 @@ const EXE_V2 = new Uint8Array(6144).fill(0x43);
 const RELEASE = zipSync({ [EXE_PATH]: EXE, [NOTE_PATH]: NOTE });
 const RELEASE_V2 = zipSync({ [EXE_PATH]: EXE_V2, [NOTE_PATH]: NOTE });
 const ESCAPING = zipSync({ '../evil.txt': NOTE, [EXE_PATH]: EXE });
+
+/** A member path longer than the tar name field, so only its pax header names it. */
+const LONG_NOTE_PATH = `share/${'n'.repeat(120)}/note.txt`;
+const TARBALL = tarball([
+  { name: 'bin/', type: '5' },
+  { name: 'package.json', bytes: new TextEncoder().encode('{}') },
+  { name: EXE_PATH, bytes: EXE },
+  { name: LONG_NOTE_PATH, bytes: NOTE },
+]);
+const ESCAPING_TARBALL = tarball([{ name: '../evil.txt', bytes: NOTE }, { name: EXE_PATH, bytes: EXE }]);
 
 function sha256(bytes: Uint8Array): string {
   return new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
@@ -101,10 +116,10 @@ function url(path: string): string {
   return `${server.url.origin}${path}`;
 }
 
-function descriptor(install: Record<string, unknown>): Record<string, unknown> {
+function descriptor(install: Record<string, unknown>, executablePath = EXE_PATH): Record<string, unknown> {
   const profile = {
     detect: {},
-    executable: [{ kind: 'file', value: `{agentsDir}/${EXE_PATH}` }],
+    executable: [{ kind: 'file', value: `{agentsDir}/${executablePath}` }],
     isolation: { MANAGED_HOME: '{isolationDir}' },
     install,
   };
@@ -157,13 +172,22 @@ function nextInstall(): Record<string, unknown> {
 }
 
 /** Writes the descriptor and makes the core re-read it, the way a user would. */
-async function loadDescriptor(install: Record<string, unknown>): Promise<void> {
+async function loadDescriptor(install: Record<string, unknown>, executablePath = EXE_PATH): Promise<void> {
   const dir = join(harness.dataDir, 'providers');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'managed.json'), JSON.stringify(descriptor(install), null, 2), 'utf8');
+  writeFileSync(join(dir, 'managed.json'), JSON.stringify(descriptor(install, executablePath), null, 2), 'utf8');
   const client = await harness.connect();
   const { rejected } = await client.call('providers.reload', {});
   expect(rejected).toEqual([]);
+}
+
+/** Starts an install on a new client that records every state the install reports. */
+async function installing(providerId: string): Promise<{ client: CoreClient; states: ProviderInstallState[] }> {
+  const client = await harness.connect();
+  const states: ProviderInstallState[] = [];
+  client.on('providers.installProgress', (event) => states.push(event));
+  await client.call('providers.install', { providerId });
+  return { client, states };
 }
 
 function agentDir(...parts: string[]): string {
@@ -187,8 +211,25 @@ beforeEach(async () => {
       const path = new URL(request.url).pathname;
       if (path === '/release.zip') return new Response(RELEASE);
       if (path === '/agent.exe') return new Response(EXE);
+      const published = /^\/agent-(.+)\.exe$/.exec(path)?.[1];
+      if (published !== undefined && Object.hasOwn(PUBLISHED, published)) {
+        const bytes = PUBLISHED[published]!;
+        if (!SLOW_PUBLISHED.has(published)) return new Response(bytes);
+        let offset = 0;
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await Bun.sleep(25);
+            controller.enqueue(bytes.slice(offset, offset + 256));
+            offset += 256;
+            if (offset >= bytes.byteLength) controller.close();
+          },
+        });
+        return new Response(body);
+      }
       if (path === '/release-2.zip') return new Response(RELEASE_V2);
       if (path === '/escaping.zip') return new Response(ESCAPING);
+      if (path === '/release.tgz') return new Response(TARBALL);
+      if (path === '/escaping.tgz') return new Response(ESCAPING_TARBALL);
       if (path === '/tampered.zip') return new Response(tampered());
       // Two bytes short of what the descriptor promises.
       if (path === '/short.zip') return new Response(RELEASE.slice(0, RELEASE.byteLength - 2));
@@ -263,7 +304,7 @@ describe('managed installs', () => {
     await client.call('accounts.loginInput', { accountId: account.id, text: 'test-code' });
     await connected;
     await client.call('providers.reload', {});
-    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok' }]);
+    expect((await client.call('accounts.list', {})).filter(entry => entry.providerId === 'managed')).toEqual([{ ...account, status: 'ok', loginRevision: expect.any(String) }]);
     expect(existsSync(join(own, '.credentials.json'))).toBe(false);
   });
 
@@ -273,7 +314,7 @@ describe('managed installs', () => {
     const client = await harness.connect();
     const provider = (await client.call('providers.list', {})).loaded.find(value => value.id === 'managed');
     expect(provider?.install).toEqual({ state: 'failed', version: '1.0.0', message: `managed requires ${arch}; this machine is ${process.arch}` });
-    await expect(client.call('providers.install', { providerId: 'managed' })).rejects.toThrow(`requires ${arch}`);
+    expect(await thrown(client.call('providers.install', { providerId: 'managed' }))).toThrow(`requires ${arch}`);
     expect(existsSync(agentDir('downloads'))).toBe(false);
   });
 
@@ -323,8 +364,68 @@ describe('managed installs', () => {
     expect((await client.call('accounts.list', {})).filter(account => account.providerId === 'managed').length).toBe(1);
     expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
     expect((await client.call('providers.list', {})).loaded.find(provider => provider.id === 'managed')?.available).toBe(true);
+    // What it listed goes with it: the core forgets its lists, saved ones included, and tells every client.
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'installed-model', name: 'Installed', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.uninstall', { providerId: 'managed' });
     expect(existsSync(agentDir('current', EXE_PATH))).toBe(false);
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
+  });
+
+  test('an install that ends while a reload runs is told as available before it reads installed', async () => {
+    await loadDescriptor({ ...goodInstall(), format: 'binary', url: url('/agent.exe'),
+      sha256: sha256(EXE), archiveBytes: EXE.byteLength, files: [{ path: EXE_PATH, bytes: EXE.byteLength }] });
+    const client = await harness.connect();
+    const order: string[] = [];
+    client.on('providers.installProgress', state => { if (state.state === 'installed') order.push('installed'); });
+    client.on('providers.updated', ({ loaded }) => { if (loaded.some(provider => provider.id === 'managed' && provider.available)) order.push('available'); });
+    let open!: () => void;
+    spyOn(harness.core.providers, 'settle').mockImplementationOnce(() => new Promise<void>((resolve) => { open = resolve; }));
+    const reloaded = client.call('providers.reload', {});
+    await waitFor(() => open !== undefined);
+    await client.call('providers.install', { providerId: 'managed' });
+    // A client that saw installed while the provider still read missing would offer a repair.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    // Until it reported installed, the install still runs: an uninstall then would leave it reporting files that are gone.
+    expect(await thrown(client.call('providers.uninstall', { providerId: 'managed' }))).toThrow('an install of managed is running');
+    open();
+    await reloaded;
+    await waitFor(() => order.includes('installed'));
+    expect(order[0]).toBe('available');
+  });
+
+  test('a gzipped tar installs its listed members, a pax long name included, and nothing else', async () => {
+    await loadDescriptor({ version: '1.0.0', format: 'tgz', url: url('/release.tgz'),
+      sha256: sha256(TARBALL), archiveBytes: TARBALL.byteLength,
+      files: [{ path: EXE_PATH, bytes: EXE.byteLength }, { path: LONG_NOTE_PATH, bytes: NOTE.byteLength }] });
+    const client = await harness.connect();
+    const seen: ProviderInstallState[] = [];
+    client.on('providers.installProgress', state => { seen.push(state); });
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => seen.some(state => state.state === 'installed' || state.state === 'failed'));
+    expect(seen.at(-1)?.state).toBe('installed');
+    expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
+    expect(readFileSync(agentDir('current', LONG_NOTE_PATH), 'utf8')).toBe(new TextDecoder().decode(NOTE));
+    expect(existsSync(agentDir('current', 'package.json'))).toBe(false);
+    expect((await client.call('providers.list', {})).loaded.find(provider => provider.id === 'managed')?.available).toBe(true);
+  });
+
+  test('a tar entry that climbs out of the release directory is refused', async () => {
+    await loadDescriptor({ version: '1.0.0', format: 'tgz', url: url('/escaping.tgz'),
+      sha256: sha256(ESCAPING_TARBALL), archiveBytes: ESCAPING_TARBALL.byteLength,
+      files: [{ path: EXE_PATH, bytes: EXE.byteLength }] });
+    const client = await harness.connect();
+    const seen: ProviderInstallState[] = [];
+    client.on('providers.installProgress', state => { seen.push(state); });
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => seen.some(state => state.state === 'failed'));
+    const failed = seen.find(state => state.state === 'failed');
+    if (failed?.state !== 'failed') throw new Error('no failure was reported');
+    expect(failed.message).toContain('evil.txt');
+    expect(existsSync(join(harness.dataDir, 'agents', 'managed', 'releases', 'evil.txt'))).toBe(false);
+    expect(existsSync(agentDir('current'))).toBe(false);
   });
 
   test('a corrupt completion record stays visible as a failed install', async () => {
@@ -335,6 +436,16 @@ describe('managed installs', () => {
     const provider = (await client.call('providers.list', {})).loaded.find((entry) => entry.id === 'managed');
     expect(provider?.install?.state).toBe('failed');
     if (provider?.install?.state === 'failed') expect(provider.install.message).toContain('.install-complete.json');
+  });
+  test.each(['bin', '..bin'])('a release that current reaches without its completion record is not available (%s)', async (directory) => {
+    // What an update a stop cut off leaves when recovery cannot settle it: the binary, no record.
+    await loadDescriptor(goodInstall(), `${directory}/agent.exe`);
+    mkdirSync(agentDir('current', directory), { recursive: true });
+    writeFileSync(agentDir('current', directory, 'agent.exe'), EXE, { mode: 0o755 });
+    const client = await harness.connect();
+    const provider = (await client.call('providers.list', {})).loaded.find((entry) => entry.id === 'managed');
+    expect(provider?.install?.state).toBe('absent');
+    expect(provider?.available).toBe(false);
   });
   test('a release is downloaded, checked, unpacked and pointed at by {agentsDir}', async () => {
     await loadDescriptor(goodInstall());
@@ -378,11 +489,7 @@ describe('managed installs', () => {
 
   test('an installed release names the version on offer, and an update replaces the old one', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
 
     // Up to date: the version on disk and the one the descriptor offers are one.
@@ -425,12 +532,36 @@ describe('managed installs', () => {
     });
   });
 
+  // Root ignores the read-only directory that makes the old release impossible to remove.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('an update whose previous release cannot be removed yet still runs the new one', async () => {
+    await loadDescriptor(goodInstall());
+    const { client, states } = await installing('managed');
+    await waitFor(() => states.some((state) => state.state === 'installed'));
+    // The layout of an account that may not make links: the release itself sits at `current`, with a part it cannot delete.
+    rmSync(agentDir('current'));
+    renameSync(agentDir('releases', '1.0.0'), agentDir('current'));
+    mkdirSync(agentDir('current', 'locked'));
+    writeFileSync(agentDir('current', 'locked', 'file'), 'kept');
+    chmodSync(agentDir('current', 'locked'), 0o500);
+    try {
+      await loadDescriptor(nextInstall());
+      states.length = 0;
+      await client.call('providers.install', { providerId: 'managed' });
+      await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+      expect(states.at(-1)?.state).toBe('installed');
+      expect(statSync(agentDir('current', 'bin', 'agent.exe')).size).toBe(EXE_V2.byteLength);
+      expect(existsSync(agentDir('releases', '1.1.0', 'bin', 'agent.exe'))).toBe(true);
+    } finally {
+      for (const name of ['current', 'current.previous']) {
+        const locked = agentDir(name, 'locked');
+        if (existsSync(locked)) chmodSync(locked, 0o700);
+      }
+    }
+  });
+
   test('an old release a process still runs out of stays until that process ends', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
 
     const installs = harness.core.providers.installs;
@@ -448,10 +579,7 @@ describe('managed installs', () => {
 
   test('a core that starts removes releases and downloads nothing points at any more', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
     mkdirSync(agentDir('releases', '0.9.0'), { recursive: true });
     writeFileSync(agentDir('releases', '0.9.0', 'left.txt'), 'an older release');
@@ -491,11 +619,7 @@ describe('managed installs', () => {
 
   test('installing the version already on disk is refused as up to date', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
 
     let refusal = '';
@@ -510,11 +634,7 @@ describe('managed installs', () => {
 
   test('a digest that does not match is refused with both hashes and leaves nothing behind', async () => {
     await loadDescriptor({ ...goodInstall(), url: url('/tampered.zip') });
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'failed'));
 
     const failed = states.find((state) => state.state === 'failed');
@@ -531,11 +651,7 @@ describe('managed installs', () => {
 
   test('an archive of the wrong length is refused before it is even hashed', async () => {
     await loadDescriptor({ ...goodInstall(), url: url('/short.zip') });
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'failed'));
 
     const failed = states.find((state) => state.state === 'failed');
@@ -552,11 +668,7 @@ describe('managed installs', () => {
       sha256: sha256(ESCAPING),
       archiveBytes: ESCAPING.byteLength,
     });
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'failed'));
 
     const failed = states.find((state) => state.state === 'failed');
@@ -618,11 +730,7 @@ describe('managed installs', () => {
 
   test('uninstall is refused while a lease is held and removes everything once it is released', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
 
     const installs = harness.core.providers.installs;
@@ -692,11 +800,7 @@ describe('managed installs', () => {
 
   test('a core starting on the same data directory reads the install back off disk', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
 
     const second = new Core({ dataDir: harness.dataDir, token: newToken() });
@@ -715,10 +819,7 @@ describe('managed updates', () => {
   /** 1.0.0 on disk, 1.1.0 on offer from `path`, and the update list read once. */
   async function behind(path: string): Promise<{ client: Awaited<ReturnType<TestCore['connect']>>; states: ProviderInstallState[]; updates: HarnessUpdate[][] }> {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
     await loadDescriptor({ ...nextInstall(), url: url(path) });
     harness.core.updates.only = new Set(['managed']);
@@ -739,8 +840,12 @@ describe('managed updates', () => {
     expect(updates.at(-1)?.[0]?.pending).toBe(false);
   });
 
-  test('a download cancelled under an update reads as failed, not as current', async () => {
+  test('a download cancelled under an update reads as failed, not as current, and keeps the lists of the release still in use', async () => {
     const { client, states, updates } = await behind('/slow-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'current-release-model', name: 'Current', default: true }], probedAt: Date.now() });
+    const dropped: string[][] = [];
+    client.on('providers.catalogsDropped', (event) => dropped.push(event.providerIds));
     await client.call('providers.update', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'downloading'));
     const downloading = states.find((state) => state.state === 'downloading');
@@ -748,14 +853,14 @@ describe('managed updates', () => {
     await client.call('providers.installCancel', { providerId: 'managed', operationId: downloading.operationId });
     await waitFor(() => updates.at(-1)?.[0]?.state === 'failed');
     expect(updates.at(-1)?.[0]).toMatchObject({ current: '1.0.0', message: 'the download was cancelled', pending: true });
+    // 1.0.0 still runs: what it listed still holds.
+    expect(dropped).toEqual([]);
+    expect(readSavedCatalog(harness.core, 'managed', account.id)?.models.map(model => model.id)).toEqual(['current-release-model']);
   });
 
   test('a restart on a build that pins a newer release offers it at once, and forgets a row whose agent is gone', async () => {
     await loadDescriptor(goodInstall());
-    const client = await harness.connect();
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { client, states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed'));
     harness.core.updates.only = new Set(['managed']);
     const [current] = await client.call('providers.updates', { refresh: true });
@@ -785,13 +890,163 @@ describe('managed updates', () => {
     }
   });
 
-  test('a release the install card lands clears its pending update without another check', async () => {
+  test('a release the install card lands clears its pending update without another check, and drops the old release\'s lists', async () => {
     const { client, states, updates } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() });
+    const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
     await client.call('providers.install', { providerId: 'managed' });
     await waitFor(() => states.some((state) => state.state === 'installed'));
+    // The card replaced the release the list was read under: no look takes it back.
+    await dropped;
+    expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
     await waitFor(() => updates.at(-1)?.[0]?.current === '1.1.0');
     const [entry] = await client.call('providers.updates', {});
     expect(entry).toMatchObject({ current: '1.1.0', latest: '1.1.0', pending: false, state: 'idle' });
+  });
+
+  test('a release that landed reads as installed and drops its lists, even when the saved ones cannot be deleted', async () => {
+    const { client, states } = await behind('/release-2.zip');
+    const account = harness.core.journal.listAccounts().find(entry => entry.providerId === 'managed')!;
+    saveCatalog(harness.core, 'managed', account.id, { models: [{ id: 'old-release-model', name: 'Old', default: true }], probedAt: Date.now() - 1 });
+    const db = harness.core.journal.db;
+    const query = db.query.bind(db);
+    db.query = ((sql: string) => {
+      if (sql.startsWith('DELETE FROM settings WHERE key GLOB')) throw new Error('disk I/O error');
+      return query(sql);
+    }) as typeof db.query;
+    try {
+      const dropped = client.next('providers.catalogsDropped', event => event.providerIds.includes('managed'), 5000);
+      await client.call('providers.install', { providerId: 'managed' });
+      await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+      expect(states.map(state => state.state)).not.toContain('failed');
+      await dropped;
+      // The rows left behind answer no look: the old release's list stays gone until a read replaces it.
+      expect(readSavedCatalog(harness.core, 'managed', account.id)).toBeNull();
+    } finally {
+      db.query = query;
+    }
+  });
+});
+
+/** The binaries a publisher has released, by version. */
+const PUBLISHED: Record<string, Uint8Array> = { '1.1.0': EXE_V2, '1.2.0': EXE, '1.3.0': EXE_V2 };
+/** Versions served a chunk at a time, so an update can join their download. */
+const SLOW_PUBLISHED = new Set<string>();
+
+describe('managed releases that follow their publisher', () => {
+  /** What the publisher names as newest; null when it cannot be reached. */
+  let newest: string | null = '1.1.0';
+
+  /** The binary 1.0.0 pinned, and a publisher answering from `PUBLISHED`. */
+  async function following(): Promise<Awaited<ReturnType<TestCore['connect']>>> {
+    await loadDescriptor({
+      format: 'binary',
+      version: '1.0.0',
+      url: url('/agent.exe'),
+      sha256: sha256(EXE),
+      archiveBytes: EXE.byteLength,
+      files: [{ path: EXE_PATH, bytes: EXE.byteLength }],
+      latest: {
+        versionUrl: 'https://publisher.example/latest',
+        manifest: 'https://publisher.example/{version}/manifest.json',
+        platform: 'test-x64',
+        url: 'https://publisher.example/{version}/agent.exe',
+      },
+    });
+    harness.core.providers.resolveLatest = followPublisher;
+    return harness.connect();
+  }
+
+  /** The real manifest reading, over a publisher that is a table here, and the download served by the test server. */
+  async function followPublisher(install: ProviderInstall): Promise<ProviderInstall> {
+    const resolved = await resolveLatestInstall(install, async (asked) => {
+      if (newest === null) throw new Error('publisher.example is unreachable');
+      const bytes = PUBLISHED[newest]!;
+      if (asked === 'https://publisher.example/latest') return newest;
+      if (asked !== `https://publisher.example/${newest}/manifest.json`) throw new Error(`unexpected ${asked}`);
+      return JSON.stringify({ version: newest, platforms: { 'test-x64': { binary: EXE_PATH, checksum: sha256(bytes), size: bytes.byteLength } } });
+    });
+    return { ...resolved, url: url(`/agent-${resolved.version}.exe`) };
+  }
+
+  beforeEach(() => {
+    newest = '1.1.0';
+    SLOW_PUBLISHED.clear();
+  });
+
+  test('the first install fetches the newest release, and an update moves to the next one without running the agent', async () => {
+    const client = await following();
+    const states: ProviderInstallState[] = [];
+    client.on('providers.installProgress', (event) => states.push(event));
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+    expect(states.at(-1)).toMatchObject({ state: 'installed', version: '1.1.0', available: '1.1.0' });
+    expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE_V2);
+
+    harness.core.updates.only = new Set(['managed']);
+    newest = '1.2.0';
+    const [behind] = await client.call('providers.updates', { refresh: true });
+    expect(behind).toMatchObject({ providerId: 'managed', route: 'managed', current: '1.1.0', latest: '1.2.0', pending: true });
+    const updates: HarnessUpdate[][] = [];
+    client.on('providers.updatesChanged', (list) => updates.push(list));
+    await client.call('providers.update', { providerId: 'managed' });
+    await waitFor(() => updates.at(-1)?.[0]?.state === 'idle' && updates.at(-1)?.[0]?.current === '1.2.0');
+    expect(updates.at(-1)?.[0]).toMatchObject({ latest: '1.2.0', pending: false });
+    expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
+    expect(harness.core.procs.liveCount('update:managed')).toBe(0);
+
+    // A restart knows only the pin, 1.0.0, until the publisher is read again:
+    // the release on disk is newer and nothing offers to go back to the pin.
+    const second = new Core({ dataDir: harness.dataDir, token: newToken() });
+    try {
+      second.providers.resolveLatest = async () => { throw new Error('publisher.example is unreachable'); };
+      second.updates.only = new Set(['managed']);
+      expect(second.providers.summary('managed')?.install).toMatchObject({ state: 'installed', version: '1.2.0', available: '1.2.0' });
+      second.updates.start();
+      const [entry] = await second.updates.list(true);
+      expect(entry).toMatchObject({ current: '1.2.0', latest: '1.2.0', pending: false, state: 'idle' });
+      // Nor does an install: the pin is older than what is on disk.
+      expect(() => second.providers.installs.start('managed', second.providers.installBlock('managed')!)).toThrow('up to date on 1.2.0');
+    } finally {
+      await second.close();
+    }
+  });
+
+  test('an update that joins the card\'s download of an older release then fetches the newest', async () => {
+    const client = await following();
+    const states: ProviderInstallState[] = [];
+    client.on('providers.installProgress', (event) => states.push(event));
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => states.some((state) => state.state === 'installed'));
+    harness.core.updates.only = new Set(['managed']);
+    await client.call('providers.updates', { refresh: true });
+
+    // A check reads 1.2.0 and the card starts it; the next check, during that download, reads 1.3.0.
+    newest = '1.2.0';
+    SLOW_PUBLISHED.add('1.2.0');
+    await client.call('providers.updates', { refresh: true });
+    await client.call('providers.install', { providerId: 'managed' });
+    newest = '1.3.0';
+    const [offered] = await client.call('providers.updates', { refresh: true });
+    expect(offered).toMatchObject({ current: '1.1.0', latest: '1.3.0', pending: true });
+    const updates: HarnessUpdate[][] = [];
+    client.on('providers.updatesChanged', (list) => updates.push(list));
+    await client.call('providers.update', { providerId: 'managed' });
+    await waitFor(() => updates.at(-1)?.[0]?.state === 'idle' || updates.at(-1)?.[0]?.state === 'failed');
+    expect(updates.at(-1)?.[0]).toMatchObject({ current: '1.3.0', latest: '1.3.0', pending: false, state: 'idle' });
+    expect(states.filter((state) => state.state === 'installed').map((state) => state.version)).toEqual(['1.1.0', '1.2.0', '1.3.0']);
+  });
+
+  test('a publisher that cannot be reached installs the pinned release', async () => {
+    const client = await following();
+    newest = null;
+    const states: ProviderInstallState[] = [];
+    client.on('providers.installProgress', (event) => states.push(event));
+    await client.call('providers.install', { providerId: 'managed' });
+    await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'));
+    expect(states.at(-1)).toMatchObject({ state: 'installed', version: '1.0.0' });
+    expect(new Uint8Array(await Bun.file(agentDir('current', EXE_PATH)).arrayBuffer())).toEqual(EXE);
   });
 });
 
@@ -799,10 +1054,7 @@ describe('managed installs on a bad connection', () => {
   /** Installs from `path` and waits for the run to settle, installed or failed. */
   async function installFrom(path: string): Promise<ProviderInstallState[]> {
     await loadDescriptor(bigInstall(path));
-    const client = await harness.connect();
-    const states: ProviderInstallState[] = [];
-    client.on('providers.installProgress', (event) => states.push(event));
-    await client.call('providers.install', { providerId: 'managed' });
+    const { states } = await installing('managed');
     await waitFor(() => states.some((state) => state.state === 'installed' || state.state === 'failed'), 10_000);
     return states;
   }

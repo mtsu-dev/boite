@@ -27,15 +27,46 @@ pub(crate) fn hidden() -> bool {
     std::env::var("BOITE_SHELL_HIDDEN").ok().as_deref() == Some("1")
 }
 
-// Webviews sharing a profile must also share environment options. Elevated
-// hosts ignore WebView2's environment variables, so each builder uses the API.
-pub(crate) fn test_browser_args() -> Option<String> {
-    if !hidden() { return None; }
-    let value = std::env::var("BOITE_SHELL_DEBUG_PORT").ok()?;
+/// The arguments of every WebView2 the shell opens, a test shell's debugging
+/// port included. Webviews sharing a profile must also share environment
+/// options, and elevated hosts ignore WebView2's environment variables, so
+/// each builder passes these through the API.
+pub(crate) fn browser_args() -> String {
+    let mut args = String::from(BROWSER_ARGS);
+    if !hidden() { return args; }
+    let Ok(value) = std::env::var("BOITE_SHELL_DEBUG_PORT") else { return args; };
     let port: u16 = value.parse().expect("BOITE_SHELL_DEBUG_PORT must be a port number");
     assert!(port > 0, "BOITE_SHELL_DEBUG_PORT must be greater than zero");
-    Some(format!("--remote-debugging-port={port} --remote-allow-origins=* --mute-audio --use-angle=d3d11"))
+    args.push_str(&format!(" --remote-debugging-port={port} --remote-allow-origins=* --mute-audio --use-angle=d3d11"));
+    // What the browser did with a navigation that never committed: the test
+    // that waited for it keeps this file (`tests/e2e/lib/shell-diagnosis.ts`).
+    if let Some(logs) = crate::shell_log::directory() {
+        args.push_str(&format!(" --log-net-log=\"{}\"", logs.join(TEST_NET_LOG).display()));
+    }
+    args
 }
+
+/// What every WebView2 of the shell starts with. Setting any arguments replaces
+/// Wry's own, so its three disabled features stay in the one list Chromium
+/// reads (a second `--disable-features` would win over the first).
+/// `HideCursorWhileTyping`, on by default since Chromium's July 2026 change,
+/// hid the mouse pointer at every letter typed in the composer whenever
+/// Windows' "Hide pointer while typing" is on, until the mouse moved again.
+/// Background networking, component downloads, sync, domain reliability and
+/// first-run checks are disabled as in the headless browser (`chromium.ts`) so
+/// the embedded runtime does not fetch Edge components or phone home at idle.
+const BROWSER_ARGS: &str = concat!(
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HideCursorWhileTyping,Translate,MediaRouter,OptimizationHints",
+    " --disable-background-networking",
+    " --disable-component-update",
+    " --disable-domain-reliability",
+    " --disable-sync",
+    " --no-first-run",
+    " --no-default-browser-check",
+);
+
+/// The Chromium net log of a test shell's WebView2, in `<dataDir>/logs`.
+const TEST_NET_LOG: &str = "webview-net.json";
 
 /// The WebView2 profile the main window and every browser surface share. `None`
 /// leaves it to Tauri, which puts it under the app's own local data directory.
@@ -89,6 +120,12 @@ impl Reveal {
     pub(crate) fn anyway(&self) -> bool {
         !self.shown.swap(true, Ordering::SeqCst)
     }
+
+    /// A start into the tray: no timer and no painted page reveals the window.
+    /// The tray, a second launch or the dock still show it with `show_main`.
+    pub(crate) fn stay_hidden(&self) {
+        self.shown.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The page says it has painted its first frame. Only the main page asks.
@@ -98,6 +135,15 @@ pub(crate) fn shell_ready(app: AppHandle, webview: Webview) -> Result<(), String
     if app.state::<Reveal>().painted() {
         show_main(&app);
     }
+    Ok(())
+}
+
+/// The main page asks to come forward, as the tray's Show brings it: a
+/// desktop app's `ui.reveal` reaches the page, which then opens what it named.
+#[tauri::command]
+pub(crate) fn show_window(app: AppHandle, webview: Webview) -> Result<(), String> {
+    browser::only_main(&webview)?;
+    show_main(&app);
     Ok(())
 }
 
@@ -115,19 +161,29 @@ fn label_for(channel: Channel, prerelease: &str) -> &'static str {
     } else { channel.product_name() }
 }
 
-/// The size the main window opens at. The height fits the tour's tallest screen
-/// without a scrollbar: 808 px (French consent screen, measured 2026-09-23) plus
-/// the scrim's 32 px margin and the 44 px title bar left above it.
-const MAIN_SIZE: (f64, f64) = (1280.0, 890.0);
+/// The size the main window opens at when no monitor answers, and what a new
+/// window takes of the primary monitor's work area otherwise: 70% of its width
+/// and 80% of its height, kept between `MAIN_FLOOR` and `MAIN_CEILING`. A
+/// 1920 x 1080 screen gets 1344 x 826, a 2560 x 1440 one 1600 x 1000.
+const MAIN_SIZE: (f64, f64) = (1280.0, 800.0);
+const MAIN_SHARE: (f64, f64) = (0.7, 0.8);
+/// The floor fits the tour's 600 px panel under the 44 px title bar with the
+/// scrim's margins, so a first launch shows every screen without scrolling.
+const MAIN_FLOOR: (f64, f64) = (1200.0, 720.0);
+const MAIN_CEILING: (f64, f64) = (1600.0, 1000.0);
 const MAIN_MIN_SIZE: (f64, f64) = (880.0, 560.0);
 
-/// Logical `(x, y, width, height)` of a window of `size` centred in `area`
-/// (`left, top, width, height`), shrunk to 92% of the area on a smaller screen.
+/// Logical `(x, y, width, height)` of the opening window centred in `area`
+/// (`left, top, width, height`). Its size follows `MAIN_SHARE` of the area
+/// within `MAIN_FLOOR` and `MAIN_CEILING`, never past 92% of a small screen.
 /// An area below the minimum size gets the window at its top left, so the
 /// title bar stays on screen.
-fn centred(size: (f64, f64), min: (f64, f64), area: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
-    let width = size.0.min(area.2 * 0.92).max(min.0);
-    let height = size.1.min(area.3 * 0.92).max(min.1);
+fn centred(area: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    let side = |length: f64, share: f64, floor: f64, ceiling: f64, min: f64| {
+        (length * share).clamp(floor, ceiling).min(length * 0.92).max(min)
+    };
+    let width = side(area.2, MAIN_SHARE.0, MAIN_FLOOR.0, MAIN_CEILING.0, MAIN_MIN_SIZE.0);
+    let height = side(area.3, MAIN_SHARE.1, MAIN_FLOOR.1, MAIN_CEILING.1, MAIN_MIN_SIZE.1);
     (area.0 + ((area.2 - width) / 2.0).max(0.0), area.1 + ((area.3 - height) / 2.0).max(0.0), width, height)
 }
 
@@ -155,15 +211,38 @@ pub(crate) fn build_main_window<R: Runtime>(
             .inner_size(MAIN_SIZE.0, MAIN_SIZE.1)
             .min_inner_size(MAIN_MIN_SIZE.0, MAIN_MIN_SIZE.1)
             .resizable(true)
-            .decorations(false)
+            // Linux lets the window manager choose buttons, their order and
+            // title-bar actions. Windows draws its captions in the page.
+            .decorations(!cfg!(windows))
             .visible(false)
             .focused(!hidden())
             .skip_taskbar(hidden())
+            .initialization_script(crate::platform::region::script())
+            // The asset protocol answers from its own thread; wry then hands
+            // the answer to WebView2 on the main thread. Logged for the main
+            // document only, after `requested` (`platform/windows_watch.rs`).
+            .on_web_resource_request(|request, response| {
+                let html = response.headers().get(tauri::http::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok()).is_some_and(|value| value.starts_with("text/html"));
+                if html {
+                    let (path, status) = (request.uri().path().to_string(), response.status().as_u16());
+                    crate::shell_log::info("webview", "shell.webview.navigation", format!("the document for {path} is answered, HTTP {status}"),
+                        serde_json::json!({ "phase": "answered", "path": path, "status": status, "bytes": response.body().len() }));
+                }
+            })
             // The browser surfaces belong to the page that asked for them: a
             // reload of the UI takes every child webview with it.
             .on_page_load(|window, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    crate::watchdog::saw(crate::watchdog::Seen::PageLoadStarted);
+                    crate::shell_log::info("webview", "shell.webview.page-load", "the main page started loading; browser surfaces close with it",
+                        serde_json::json!({ "phase": "started" }));
+                    crate::tray::reset_quit_guard(window.app_handle());
                     browser::close_all(window.app_handle());
+                } else {
+                    crate::watchdog::saw(crate::watchdog::Seen::PageLoadFinished);
+                    crate::shell_log::info("webview", "shell.webview.page-load", "the main page finished loading",
+                        serde_json::json!({ "phase": "finished" }));
                 }
             });
     // A window that can wear a material is built transparent, the one thing
@@ -181,9 +260,18 @@ pub(crate) fn build_main_window<R: Runtime>(
             builder = builder.shadow(false);
         }
     }
+    // macOS keeps its own frame, corners and traffic lights, drawn over the
+    // top of the page: the title bar leaves them room (`TitleBar.svelte`) and
+    // they sit centred in its 44 px, where the Windows caption buttons were.
+    // The multi-webview runtime ignores Wry's traffic_light_position: native
+    // layout below also reapplies the position after AppKit resizes its frame.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+    }
     builder = match work_area(app) {
         Some(area) => {
-            let (x, y, width, height) = centred(MAIN_SIZE, MAIN_MIN_SIZE, area);
+            let (x, y, width, height) = centred(area);
             builder.inner_size(width, height).position(x, y)
         }
         None => builder.center(),
@@ -191,20 +279,60 @@ pub(crate) fn build_main_window<R: Runtime>(
     if let Some(directory) = webview_profile() {
         builder = builder.data_directory(directory);
     }
-    if let Some(args) = test_browser_args() {
-        builder = builder.additional_browser_args(&args);
-    }
+    builder = builder.additional_browser_args(&browser_args());
     let window = builder.build()?;
+    if let Some(page) = app.get_webview(MAIN_LABEL) {
+        crate::platform::tune_main_webview(&page);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let arrange = |window: &tauri::WebviewWindow<R>| {
+            let native = window.clone();
+            let _ = window.run_on_main_thread(move || {
+                if let Ok(pointer) = native.ns_window() {
+                    // Tauri owns this live NSWindow; AppKit access stays on its main thread.
+                    unsafe { crate::platform::macos_window::align_traffic_lights(&*pointer.cast()) };
+                }
+            });
+        };
+        arrange(&window);
+        let native = window.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Focused(true)) {
+                arrange(&native);
+            }
+        });
+    }
     // Acrylic is what a window opens on where DWM draws it, and `lib/glass.ts`
     // applies whatever the setting says as soon as the UI mounts.
     #[cfg(windows)]
     if supported_materials(build).contains(&"acrylic") {
         let applied = window.hwnd().map_err(|error| error.to_string()).and_then(|hwnd| apply_material(hwnd.0, "acrylic", build));
-        if let Err(error) = applied {
-            eprintln!("[shell] the main window opens without its material: {error}");
+        match applied {
+            Ok(()) => crate::shell_log::info("window", "shell.window.material", format!("the main window opens with acrylic on Windows build {build}"),
+                serde_json::json!({ "material": "acrylic", "build": build })),
+            Err(error) => {
+                eprintln!("[shell] the main window opens without its material: {error}");
+                crate::shell_log::warn("window", "shell.window.material", format!("the main window opens without its material: {error}"),
+                    serde_json::json!({ "material": "none", "build": build }));
+            }
         }
+    } else {
+        let transparent = supported_materials(build).contains(&"mica");
+        crate::shell_log::info("window", "shell.window.material",
+            format!("the main window opens {} on Windows build {build}", if transparent { "transparent, without a material until the UI applies the chosen one" } else { "solid" }),
+            serde_json::json!({ "material": if transparent { "none" } else { "solid" }, "transparent": transparent, "shadow": undecorated_shadow(build), "build": build }));
     }
     Ok(window)
+}
+
+/// The main native window, whatever webviews it holds. Tauri's
+/// `get_webview_window` answers `None` for a window with more than one
+/// webview, and every browser surface is a child webview of this window: an
+/// agent's tab opened while the window waited in the tray left the tray, a
+/// second launch and the taskbar unable to show it (2026-10-12).
+pub(crate) fn main_window<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Window<R>> {
+    app.get_window(MAIN_LABEL)
 }
 
 /// The window is created hidden and only reaches the screen here: at start
@@ -217,9 +345,14 @@ pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if hidden() {
         return;
     }
-    if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(window) = main_window(app) {
+        crate::watchdog::saw(crate::watchdog::Seen::Shown);
+        crate::watchdog::set_quiet(false);
+        crate::shell_log::info("window", "shell.window.show", "showing the main window",
+            serde_json::json!({ "wasVisible": window.is_visible().unwrap_or(false), "wasMinimized": window.is_minimized().unwrap_or(false) }));
         let _ = window.unminimize();
         let _ = window.set_skip_taskbar(false);
+        main_memory(app, false);
         let _ = window.show();
         browser::unpark_all(app);
         let _ = window.set_focus();
@@ -227,10 +360,29 @@ pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub(crate) fn hide_main<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+    if let Some(window) = main_window(app) {
+        crate::watchdog::saw(crate::watchdog::Seen::Hidden);
+        crate::watchdog::set_quiet(true);
+        crate::shell_log::info("window", "shell.window.hide", "hiding the main window to the tray", serde_json::json!({}));
         browser::park_all(app);
         let _ = window.hide();
         let _ = window.set_skip_taskbar(true);
+        main_memory(app, true);
+    }
+}
+
+/// Native resize and focus events can restore the window without `show_main`.
+/// A restore that leaves it in the tray still keeps the low target.
+#[cfg(windows)]
+pub(crate) fn sync_main_memory<R: Runtime>(app: &AppHandle<R>, window: &tauri::WebviewWindow<R>, minimized: bool) {
+    main_memory(app, minimized || !window.is_visible().unwrap_or(true));
+}
+
+/// The main page's target is low while minimized or in the tray. Browser
+/// surfaces keep their own target, since a hidden one may still be recording.
+pub(crate) fn main_memory<R: Runtime>(app: &AppHandle<R>, low: bool) {
+    if let Some(page) = app.get_webview(MAIN_LABEL) {
+        crate::platform::memory_level(&page, low);
     }
 }
 
@@ -239,18 +391,53 @@ mod tests {
     use super::{label_for, Channel, Reveal};
 
     #[test]
-    fn the_main_window_opens_centred_and_fits_a_small_screen() {
-        // 1080p at 100%, taskbar at the bottom: the full size, centred.
-        assert_eq!(super::centred((1280.0, 890.0), (880.0, 560.0), (0.0, 0.0, 1920.0, 1032.0)), (320.0, 71.0, 1280.0, 890.0));
+    fn the_main_window_opens_centred_at_a_share_of_the_screen() {
+        // 1080p at 100%, taskbar at the bottom: 70% x 80%, centred.
+        let (x, y, width, height) = super::centred((0.0, 0.0, 1920.0, 1032.0));
+        assert_eq!((x.round(), y.round(), width.round(), height.round()), (288.0, 103.0, 1344.0, 826.0));
+        // 1440p at 100%: the ceiling.
+        assert_eq!(super::centred((0.0, 0.0, 2560.0, 1392.0)), (480.0, 196.0, 1600.0, 1000.0));
+        // 1080p at 125%: the floor, which still leaves the tour unscrolled.
+        assert_eq!(super::centred((0.0, 0.0, 1536.0, 824.0)), (168.0, 52.0, 1200.0, 720.0));
         // 1080p at 150%: 1280 x 688 logical, so 92% of it, still centred.
-        let (x, y, width, height) = super::centred((1280.0, 890.0), (880.0, 560.0), (0.0, 0.0, 1280.0, 688.0));
+        let (x, y, width, height) = super::centred((0.0, 0.0, 1280.0, 688.0));
         assert_eq!((width.round(), height.round()), (1178.0, 633.0));
         assert_eq!(((x * 2.0).round(), (y * 2.0).round()), (102.0, 55.0));
         // A taskbar on the left moves the centre with the work area.
-        assert_eq!(super::centred((1280.0, 890.0), (880.0, 560.0), (60.0, 0.0, 1860.0, 1080.0)).0, 350.0);
+        assert_eq!(super::centred((60.0, 0.0, 1860.0, 1080.0)).0.round(), 339.0);
         // Never below the minimum size, and then pinned to the top left.
-        assert_eq!(super::centred((1280.0, 890.0), (880.0, 560.0), (0.0, 0.0, 800.0, 500.0)), (0.0, 0.0, 880.0, 560.0));
-        assert_eq!(super::centred((1280.0, 890.0), (880.0, 560.0), (60.0, 40.0, 800.0, 500.0)), (60.0, 40.0, 880.0, 560.0));
+        assert_eq!(super::centred((0.0, 0.0, 800.0, 500.0)), (0.0, 0.0, 880.0, 560.0));
+        assert_eq!(super::centred((60.0, 40.0, 800.0, 500.0)), (60.0, 40.0, 880.0, 560.0));
+    }
+
+    #[test]
+    fn typing_never_hides_the_pointer_and_wry_keeps_its_disabled_features() {
+        // Chromium honours one `--disable-features`: a second would drop Wry's.
+        let args: Vec<&str> = super::BROWSER_ARGS.split_whitespace().collect();
+        let lists: Vec<&str> = args.iter().filter_map(|arg| arg.strip_prefix("--disable-features=")).collect();
+        assert_eq!(lists.len(), 1, "{}", super::BROWSER_ARGS);
+        let features: Vec<&str> = lists[0].split(',').collect();
+        for feature in [
+            "HideCursorWhileTyping",
+            "msWebOOUI",
+            "msPdfOOUI",
+            "msSmartScreenProtection",
+            "Translate",
+            "MediaRouter",
+            "OptimizationHints",
+        ] {
+            assert!(features.contains(&feature), "{feature} missing from {}", super::BROWSER_ARGS);
+        }
+        for flag in [
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-domain-reliability",
+            "--disable-sync",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ] {
+            assert!(args.contains(&flag), "{flag} missing from {}", super::BROWSER_ARGS);
+        }
     }
 
     #[test]
@@ -282,5 +469,53 @@ mod tests {
         let reveal = Reveal::default();
         assert!(reveal.anyway());
         assert!(!reveal.painted() && !reveal.due());
+        let reveal = Reveal::default();
+        reveal.stay_hidden();
+        assert!(!reveal.painted() && !reveal.due() && !reveal.anyway(), "a start into the tray revealed the window");
     }
+
+    #[test]
+    fn the_main_window_is_found_once_a_browser_surface_lives_in_it() {
+        use tauri::{LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl, WebviewWindowBuilder};
+        let app = tauri::test::mock_app();
+        let main = WebviewWindowBuilder::new(&app, super::MAIN_LABEL, WebviewUrl::default()).visible(false).build().unwrap();
+        assert!(super::main_window(app.handle()).is_some());
+        main.as_ref().window().add_child(WebviewBuilder::new("browser-agent-1", WebviewUrl::default()),
+            LogicalPosition::new(0.0, 0.0), LogicalSize::new(1.0, 1.0)).unwrap();
+        // Tauri's own lookup loses the window here, which is what kept it
+        // hidden in the tray on 2026-10-12.
+        assert!(app.get_webview_window(super::MAIN_LABEL).is_none());
+        assert_eq!(super::main_window(app.handle()).map(|window| window.label().to_owned()).as_deref(), Some(super::MAIN_LABEL));
+    }
+}
+
+/// The id of the macOS menu's Quit item.
+#[cfg(target_os = "macos")]
+const MENU_QUIT: &str = "boite-menu-quit";
+
+/// The macOS menu bar. Tauri's default one binds Cmd+W to Close Window, which
+/// quits Boite when the window does not close to the tray, and Cmd+Q to an
+/// immediate quit: both keys belong to the page (`close-surface` and the held
+/// quit). This keeps the Edit items WKWebView needs for copy and paste, and the
+/// application menu, with Quit on a click only.
+#[cfg(target_os = "macos")]
+pub(crate) fn install_macos_menu<R: Runtime>(app: &AppHandle<R>, channel: Channel) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Submenu};
+    let name = product_label(app, channel);
+    let quit = MenuItem::with_id(app, MENU_QUIT, format!("Quit {name}"), true, None::<&str>)?;
+    let application = Submenu::with_items(app, &name, true, &[
+        &Item::about(app, None, None)?, &Item::separator(app)?, &Item::services(app, None)?, &Item::separator(app)?,
+        &Item::hide(app, None)?, &Item::hide_others(app, None)?, &Item::show_all(app, None)?, &Item::separator(app)?,
+        &quit,
+    ])?;
+    let edit = Submenu::with_items(app, "Edit", true, &[
+        &Item::undo(app, None)?, &Item::redo(app, None)?, &Item::separator(app)?,
+        &Item::cut(app, None)?, &Item::copy(app, None)?, &Item::paste(app, None)?, &Item::select_all(app, None)?,
+    ])?;
+    let window = Submenu::with_items(app, "Window", true, &[
+        &Item::minimize(app, None)?, &Item::maximize(app, None)?, &Item::separator(app)?, &Item::fullscreen(app, None)?,
+    ])?;
+    app.set_menu(Menu::with_items(app, &[&application, &edit, &window])?)?;
+    app.on_menu_event(|app, event| if event.id().as_ref() == MENU_QUIT { crate::tray::request_quit(app) });
+    Ok(())
 }

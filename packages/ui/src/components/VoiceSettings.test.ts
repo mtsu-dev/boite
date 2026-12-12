@@ -4,12 +4,13 @@ import { RpcErrorCode, SPEECH_CATALOGUE, type SpeechConfig, type SpeechStatus } 
 import { RpcFailure } from '../lib/client';
 import type { Store } from '../lib/store.svelte';
 import VoiceSettings from './VoiceSettings.svelte';
+import { phoneWidth } from '../test/phone-width';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
 
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
-const models = (installed: string[] = []) => SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue' as const, name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: installed.includes(entry.id) }));
+const models = (installed: string[] = []) => SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue' as const, name: entry.name, bytes: entry.bytes, tier: entry.tier, legacy: entry.legacy, backend: entry.backend, streaming: entry.streaming, installed: installed.includes(entry.id) }));
 const status = (patch: Partial<SpeechStatus> = {}): SpeechStatus => ({
   revision: 'r1', engine: 'local', ready: false, localReady: false, groqKeySet: false, openrouterKeySet: false,
   installing: false, downloadedBytes: 0, totalBytes: 198279932, error: null, canInstallRuntime: true,
@@ -69,6 +70,28 @@ test('an engine that is not there yet is one click away, and choices apply witho
   expect(call.mock.calls.at(-1)![1]).not.toHaveProperty('openrouterKey');
 });
 
+test('on a phone the engine is a label and its value, the row opening a sheet whose pick applies at once', async () => {
+  const restore = phoneWidth();
+  try {
+    const call = vi.fn(async (method: string, params?: unknown) => {
+      if (method === 'speech.status') return status();
+      if (method === 'speech.config') return config;
+      if (method === 'speech.configure') return status({ engine: (params as SpeechConfig).engine });
+      throw new Error(method);
+    });
+    show(call);
+    await settle();
+    // No segmented pair: the value sits at the row's end.
+    expect(document.querySelector('[data-testid="voice-local"]')).toBeNull();
+    expect(text('voice-engine-current')).toContain('Local');
+    click('voice-engine-current');
+    await settle();
+    click('voice-api');
+    await settle();
+    expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ engine: 'api' }));
+  } finally { restore(); }
+});
+
 test('a model already here is used at once, one that is not downloads, and a link goes to the core as typed', async () => {
   const call = vi.fn(async (method: string, params?: unknown) => {
     if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
@@ -76,7 +99,7 @@ test('a model already here is used at once, one that is not downloads, and a lin
     if (method === 'speech.configure') return status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
     if (method === 'speech.install') {
       if ((params as { url?: string }).url?.startsWith('http:')) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'speech.url must be an https:// link to a ggml Whisper model' });
-      return status({ ready: true, localReady: true, installing: true, downloading: 'large-v3-turbo-q5_0', totalBytes: 574041195 });
+      return status({ ready: true, localReady: true, installing: true, downloading: 'cohere-transcribe', totalBytes: 2888052036 });
     }
     throw new Error(method);
   });
@@ -84,17 +107,20 @@ test('a model already here is used at once, one that is not downloads, and a lin
   await settle();
   expect(text('voice-status')).toContain('Ready, Whisper Small on this machine');
   expect(document.querySelector('[data-testid="voice-model-small-q5_1"] [role=radio]')?.getAttribute('aria-checked')).toBe('true');
-  expect(text('voice-model-base-q5_1')).toContain('60 MB · Fastest');
+  expect(text('voice-model-base-q5_1')).toContain('60 MB · Small download');
+  expect(document.querySelector('[data-testid="voice-model-small-q5_1"]')?.closest('details')?.open).toBe(true);
+  expect(document.querySelector('[data-testid="voice-model-base-q5_1"]')?.closest('details')).not.toBeNull();
+  expect(document.querySelectorAll('[aria-label="Model"] > .model')).toHaveLength(4);
 
   document.querySelector<HTMLButtonElement>('[data-testid="voice-model-base-q5_1"] [role=radio]')!.click();
   await settle();
   expect(call).toHaveBeenCalledWith('speech.configure', expect.objectContaining({ model: 'base-q5_1', modelPath: '' }));
   expect(document.querySelector('[data-testid="voice-model-base-q5_1"] [role=radio]')?.getAttribute('aria-checked')).toBe('true');
 
-  click('voice-model-download-large-v3-turbo-q5_0');
+  click('voice-model-download-cohere-transcribe');
   await settle();
-  expect(call).toHaveBeenCalledWith('speech.install', { model: 'large-v3-turbo-q5_0' });
-  expect(text('voice-status')).toContain('Downloading Whisper Large v3 Turbo');
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
+  expect(text('voice-status')).toContain('Downloading Cohere Transcribe');
 
   const input = document.querySelector<HTMLInputElement>('[data-testid="voice-model-url"]')!;
   input.value = ' http://models.example/ggml-tiny.bin '; input.dispatchEvent(new Event('input'));
@@ -153,4 +179,134 @@ test('a status poll that succeeds keeps the error of a failed action, and a hidd
     hidden.mockRestore();
     vi.useRealTimers();
   }
+});
+
+test('the main choices run from the most accurate to the smallest, and Whisper Turbo moves under Advanced', async () => {
+  const call = vi.fn(async (method: string) => {
+    if (method === 'speech.status') return status({ ready: true, localReady: true, models: models(['nemotron-streaming']) });
+    if (method === 'speech.config') return { ...config, model: 'nemotron-streaming' };
+    if (method === 'speech.install') return status({ installing: true, downloading: 'cohere-transcribe' });
+    throw new Error(method);
+  });
+  show(call);
+  await settle();
+  const choices = [...document.querySelectorAll('[aria-label="Model"] > .model')].map(row => row.textContent);
+  expect(choices).toEqual([
+    expect.stringContaining('Cohere Transcribe'), expect.stringContaining('Parakeet v3'), expect.stringContaining('Nemotron 3.5 Streaming'), expect.stringContaining('Whistle'),
+  ]);
+  expect(choices[0]).toContain('2888 MB · Most accurate · 14 languages');
+  expect(choices[1]).toContain('671 MB · Fast and accurate · 25 European languages');
+  expect(choices[2]).toContain('682 MB · Live text');
+  expect(choices[2]).not.toContain('Live transcription');
+  for (const legacy of ['base-q5_1', 'small-q5_1', 'large-v3-turbo-q5_0']) expect(document.querySelector(`[data-testid="voice-model-${legacy}"]`)).toBeNull();
+  click('voice-model-download-cohere-transcribe');
+  await settle();
+  expect(call).toHaveBeenCalledWith('speech.install', { model: 'cohere-transcribe' });
+});
+
+test('a path typed while the previous path save is on its way stays in its field and is saved after it, in order', async () => {
+  const sent: SpeechConfig[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  show(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return status({ localReady: true, ready: true });
+    if (method === 'speech.config') return config;
+    if (method === 'speech.configure') {
+      sent.push(params as SpeechConfig);
+      if (sent.length === 1) await held;
+      return status({ localReady: true, ready: true });
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  await settle();
+  const field = (id: string) => document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!;
+  const type = (id: string, value: string) => {
+    field(id).value = value;
+    field(id).dispatchEvent(new Event('input', { bubbles: true }));
+    field(id).dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  type('voice-executable', '/opt/whisper-cli');
+  await settle();
+  type('voice-model-path', '/models/small.bin');
+  await settle();
+  // The second save waits for the first: two answers can never come back in the other order.
+  expect(sent).toHaveLength(1);
+  release();
+  await settle();
+  expect(sent.map(c => [c.executable, c.modelPath])).toEqual([['/opt/whisper-cli', ''], ['/opt/whisper-cli', '/models/small.bin']]);
+  expect(field('voice-model-path').value).toBe('/models/small.bin');
+  expect(field('voice-executable').value).toBe('/opt/whisper-cli');
+});
+
+test('a model picked while a path is typed afterwards: the answer to the pick never erases the path, which is saved next', async () => {
+  const sent: SpeechConfig[] = [];
+  let persisted = { ...config };
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const ready = () => status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
+  show(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return ready();
+    if (method === 'speech.config') return { ...persisted };
+    if (method === 'speech.configure') {
+      sent.push({ ...params as SpeechConfig });
+      if (sent.length === 1) await held;
+      persisted = { ...params as SpeechConfig };
+      return ready();
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  await settle();
+  // Picking an installed model clears the hand-set path; the custom path is typed while that pick saves.
+  document.querySelector<HTMLButtonElement>('[data-testid=voice-model-base-q5_1] [role=radio]')!.click();
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=voice-model-path]')!;
+  field.value = '/models/custom.bin';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(sent).toHaveLength(1);
+  release();
+  await settle();
+  expect(sent.map(c => c.modelPath)).toEqual(['', '/models/custom.bin']);
+  expect(persisted.modelPath).toBe('/models/custom.bin');
+  expect(field.value).toBe('/models/custom.bin');
+});
+
+test('a path typed away and back to its old value while a model pick saves is still an edit the pick\'s answer keeps', async () => {
+  const original = '/models/original.bin';
+  let persisted = { ...config, modelPath: original };
+  const sent: SpeechConfig[] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const ready = () => status({ ready: true, localReady: true, models: models(['small-q5_1', 'base-q5_1']) });
+  show(async (method: string, params?: unknown) => {
+    if (method === 'speech.status') return ready();
+    if (method === 'speech.config') return { ...persisted };
+    if (method === 'speech.configure') {
+      sent.push({ ...params as SpeechConfig });
+      if (sent.length === 1) await held;
+      persisted = { ...params as SpeechConfig };
+      return ready();
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  await settle();
+  document.querySelector<HTMLDetailsElement>('[data-testid=voice-models] details')!.open = true;
+  document.querySelector<HTMLButtonElement>('[data-testid=voice-model-base-q5_1] [role=radio]')!.click();
+  await settle();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=voice-model-path]')!;
+  expect(field.value).toBe(original);
+  // Two edits while the pick saves: to another path, then back to the one it held.
+  for (const value of ['/models/intermediate.bin', original]) {
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  }
+  expect(sent).toHaveLength(1);
+  release();
+  await settle();
+  expect(persisted.modelPath).toBe(original);
+  expect(field.value).toBe(original);
+  expect(sent.slice(1).map(c => c.modelPath)).toEqual([original, original]);
 });

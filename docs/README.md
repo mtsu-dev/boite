@@ -1,48 +1,71 @@
-# Documentation
+# Boite user guide
 
-## Using boite
+Boite is an agentic development environment (ADE): an app built around your
+coding agents rather than a code editor. The agents run on your computers, and
+you follow their work from any of them or from your phone.
 
-- [Desktop updates](updates.md): Boite, Boite Nightly, downloads and restarting.
-- [The tour](onboarding.md): the first launch, and what it sets up.
-- [Language](language.md): English and French, and where the sentences live.
-- [Drafts](drafts.md): conversations with no project, a folder each in Documents/Boite.
-- [Project icons](project-icons.md): the logo or stack mark each project shows, and where it is found.
-- [Accounts](accounts.md): agent logins and isolated accounts.
-- [Agent updates](agent-updates.md): update notices, the automatic update and remote machines.
-- [Agent brain](brain.md): shared instructions, skill discovery and Git synchronization.
-- [Agent hooks](hooks.md): each agent's hooks on every account, and what they blocked.
-- [Model switching](model-switching.md): changing models and providers in one conversation.
-- [Context](context.md): context usage and compaction.
-- [Prompt cache timer](prompt-cache.md): how long a thread's cache stays warm, per provider, and the sources.
-- [Agent coordination](coordination.md): messages between agents, machine links and limits.
-- [Persistent agents](agents.md): identities, groups, teams, missions, memory and background execution.
-- [Agent delegation](delegation.md): model profiles, child conversations, live steering and usage.
-- [Workflows](workflows.md): JSON plans of delegated steps, fan-out, conditions, templates and the graph.
-- [Usage](usage.md): tokens, API cost and limits per day, provider and model.
-- [Analytics](analytics.md): optional telemetry, consent, collected fields and data controls.
-- [Keyboard shortcuts](keybindings.md): defaults and customization.
-- [The right panel](panel.md): browser, design, changes, files, tasks, workflows and trace beside the chat.
-- [Design canvas](design.md): multi-artboard canvas, Figma and Claude Design import, live tweaks, pins and `boite design`.
-- [Experiments](experiments.md): file delivery, browser comments and resident agents.
-- [The thread terminal](terminal.md): the shell under the chat, and sign-ins that need one.
-- [The `boite` CLI](cli.md): what an agent runs to reach its thread and its panel.
-- [Titles](titles.md): automatic and manual conversation titles.
-- [Session import](imports.md): bringing in a Claude Code conversation.
-- [Phone access](phone.md): pairing, permissions and offline behavior.
-- [Voice dictation](voice.md): local Whisper, API transcription and microphone access.
-- [Headless server](server.md): Docker, persistent storage and remote access.
-- [Plugins](plugins.md): recommended plugins, adding one from a git URL, and writing your own.
+These pages explain how to use Boite. Each one is short and starts with what
+the feature is for.
 
-## Building and contributing
+## Start here
 
-- [Contributing](../CONTRIBUTING.md): setup and checks before a pull request.
-- [Development](development.md): local runs, test fixtures and captures.
-- [Architecture](architecture.md): the core, clients, journal and drivers.
-- [Providers](providers.md): descriptors, protocols and supported capabilities.
-- [Process tracing](trace.md): resource use and platform limits.
-- [Platform readiness](portability.md): Linux and macOS checks and remaining desktop gaps.
-- [Performance](performance.md): what a remote client is sent, startup, and the benches that measure both.
-- [CI](ci.md): checks, caching, nightly builds and image publication.
-- [Releasing](releasing.md): installers, channels and versioning.
-- [Release reports](releases/2.0.0-beta.1.md): the first beta's scope and measurements.
-- [Repository rules](../AGENTS.md): boundaries a contributor must preserve.
+- [Install Boite](install.md): downloads for Windows, macOS and Linux, and the two release channels.
+- [First steps](first-steps.md): the first launch, connecting an agent and sending a first message.
+- [Supported agents](supported-agents.md): the agents Boite runs and what each can do.
+- [Accounts](accounts.md): sign in to an agent and use several accounts.
+
+## Conversations
+
+- [Projects and conversations](conversations.md): projects, drafts, worktrees, titles and imports.
+- [Models](models.md): change agent, model, effort and speed inside a conversation.
+- [Permissions](permissions.md): what an agent may do without asking.
+- [Context](context.md): context usage, compaction, queued prompts and loops.
+- [Goals and the board](goals.md): long tasks an agent finishes alone, and the project board.
+- [Usage](usage.md): tokens, cost, subscription limits and alerts.
+- [Voice dictation](voice.md): speak a prompt.
+- [Secrets](secrets.md): give an agent a key without pasting it in chat.
+- [Keyboard shortcuts](shortcuts.md): the defaults and how to change them.
+
+## Beside the chat
+
+- [The right panel](panel.md): changes, files, tasks and pull requests.
+- [Design canvas](design.md): artboards, imports and feedback pins.
+- [Files and previews](files-and-previews.md): attachments, previews, diagrams and formulas.
+- [The terminal](terminal.md): a shell under the chat.
+- [The agent's browser](browser.md): let an agent use a web page, and watch it.
+- [Devices and desktops](devices.md): emulators, phones, windows and a virtual desktop.
+- [Task manager](task-manager.md): what each agent uses on each machine.
+
+## Agents working together
+
+- [Subagents](subagents.md): let an agent delegate part of its work.
+- [Workflows](workflows.md): plans of delegated steps.
+- [The council](council.md): several models review one request.
+- [Mochis](mochis.md): persistent agents with memory and routines.
+- [Mail triggers](mail-trigger.md): wake a mochi on each new mail, and create your own Google client.
+- [Coordination](coordination.md): messages between agents.
+- [The brain](brain.md): instructions and skills shared by every agent.
+- [Plugins](plugins.md): add features to Boite.
+- [MCP servers](mcp.md): connect tools once and make them available to your agents.
+
+## Phones, machines and servers
+
+- [Phone](phone.md): pair a phone and follow your work from it.
+- [Machines](machines.md): connect several computers into one group.
+- [Server](server.md): run Boite without the desktop app.
+- [Contacts](contacts.md): work with another person's Boite.
+
+## Keeping it running
+
+- [Updates](updates.md): app updates and agent updates.
+- [News from Boite](announcements.md): messages from the Boite team, at the bottom of Activity.
+- [Experiments](experiments.md): unfinished features you can turn on in a Nightly build, such as the animated background of a new thread.
+- [Discord rich presence](discord.md): show in Discord what your agents are doing.
+- [Privacy and network](privacy.md): what leaves your machine, and how to block it.
+- [Troubleshooting](troubleshooting.md): logs and problem reports.
+
+## For contributors
+
+The [technical reference](internals/README.md) describes the architecture,
+the providers, the CLI, CI and releases. Start with
+[contributing](../CONTRIBUTING.md).

@@ -1,354 +1,155 @@
-# The phone
+# Use Boite from a phone
 
-The core serves the same UI build the desktop shell bundles, so a phone on the
-same network opens Boite as a web app and drives the same threads. Nothing runs
-on the phone: it is a client of the core, over the same authenticated WebSocket
-the shell uses.
+Your phone opens the Boite of your computers: the agents keep running on the
+machine, and the phone reads, starts and answers conversations. Add the phone
+once and it reaches every machine of your [group](machines.md).
 
-## Settings on a phone
+## Pick an app
 
-At phone widths, Settings opens a vertical list with separate screens for
-App & notifications, Appearance, and Machines. The back button or browser Back
-returns to that list. Theme and accent belong to the current device; the
-notification screen names the connected machine that will send its alerts.
-Machines lets the phone pair, switch, reconnect, or remove saved connections.
-Voice shows the connected core's dictation readiness. Engine installation and
-API credentials stay in desktop Voice settings, including for owner sessions.
-Usage shows the connected core's tokens and API cost per day, provider and
-model; its subscription limits need an owner session ([usage.md](usage.md)).
+| App | How to get it |
+| --- | --- |
+| Web app on iPhone | Open a machine's HTTPS address in Safari, then Share, Add to Home Screen. There is no iOS package. |
+| Web app on Android | Open a machine's HTTPS address in the browser, then install Boite from the phone's Settings, General, Notifications screen, or the browser's install menu. |
+| Android app, preview | Download `boite-mobile_<version>_android.apk` from a nightly release on the phone, allow the browser to install unknown apps, open Boite. It needs an ARM64 phone on Android 7 or later, and no Chrome. |
 
-Provider accounts, keyboard shortcuts, plugins, resource limits, pairing
-administration and server configuration stay in desktop settings. This smaller
-phone menu also applies to owner sessions; it does not change RPC permissions.
+The Android app carries its own screens, so each release brings a new APK. It
+looks for one by itself: when Manage machines shows Update available, tap
+Update. The browser downloads the new APK; open it and confirm the install,
+as for the first one. A nightly build carries the night icon, on the home
+screen and in the app.
 
-Device sessions receive only events corresponding to the state they may read.
-Account login output, process traces, plugin state, quotas and core diagnostics
-remain owner-only. Event permissions are deny-by-default in
-`packages/contracts/src/access.ts`, just like RPC permissions, and `?fake=1`
-with `principal=session` withholds the same events.
+If your phone has the older Android app that opens Boite in Chrome, install
+the one above, add the phone again from it, then uninstall the old one.
 
-[Phone settings](images/phone-settings.png) · [Desktop settings](images/phone-settings-desktop.png)
+## Make your computer reachable
 
-## Listening on the LAN
+The phone talks to the machine directly. On the computer, open Settings,
+System, Phone app and pick one way. Install, notifications and opening
+offline need HTTPS.
 
-The core binds `127.0.0.1` by default, which no other device can reach. `--lan`
-binds `0.0.0.0` instead, and `--host` takes a specific address:
+| Way | Setting | What you get |
+| --- | --- | --- |
+| Tailscale | HTTPS through Tailscale, then Enable HTTPS via Tailscale | An HTTPS address on your tailnet. The phone needs Tailscale connected. |
+| Local network | Reachable on the local network | The phone on the same Wi-Fi reaches the machine over plain HTTP. |
+| Your own domain | Use another HTTPS address | Your reverse proxy's address, see [server](server.md#reach-it-from-other-devices). |
 
-```bash
-bun packages/core/src/main.ts --lan
-```
+- The Tailscale card says what is missing and offers the way out. If Linux
+  refuses the change, run `sudo tailscale set --operator=$USER` once.
+- The local network switch applies from the next start; the desktop app
+  restarts its core itself and running agents finish their current step.
+- On Windows, Boite opens only on private networks: press Allow in Windows
+  Firewall when it blocks Boite, and mark a public network private first.
 
-The `listenOnLan` switch in Settings, Machines and devices is the same decision without a
-command line: the core reads it from the journal at start, before it binds, and
-`0.0.0.0` is what it binds when the switch is on. A `--host` or a `--lan` on the
-command line always wins over it, because the person who typed the flag meant it.
-The address is read once and a running core never rebinds, so a switch flipped
-while the core is up takes effect the next time it starts. That is what the line
-under the switch says, and one `core.log` line at start names the address and the
-setting that chose it.
+## Add the phone
 
-The port stays the same across restarts. With no `--port`, a core asks for the
-port its previous run wrote to `core.json`, so a paired phone and an installed
-page keep their address after a reboot or an engine stop. When another program
-took that port meanwhile, the core picks a new one and says so in its log; the
-phone then needs a new pairing link. A `--port` is only ever that port, and a
-taken one stops the core with an error. When the core listens on every
-interface, a pairing link names this machine's LAN address, never `127.0.0.1`.
+1. On a computer, open Settings, Machines and updates, Add a device.
+2. On the phone, open the Boite app and tap Scan the code, or send it the
+   copied link and tap Paste the link.
+3. The phone lists every machine of the group and opens on that computer.
 
-Two things guard the socket whatever it is bound to. The `Origin` header must be
-absent, one of the shell origins, or the core's own HTTP origin, and the first
-frame must be `hello` carrying a credential within five seconds, or the socket
-closes with `4001`. A phone reaching the core over the LAN passes the first check
-with the core's own origin, and the second with the session key its pairing link
-became.
+- On a slow connection, Boite shows Starting while it loads.
+- The code works once, for ten minutes: treat it like a password.
+- To take a phone out, press Remove from the group on its row there.
+  A fresh link adds it again, including when the phone was offline during removal.
+- On iPhone, add the Home Screen app from inside it, with its Scan button:
+  it does not share Safari's storage, and the Camera app opens Safari.
+- A link to a machine this device never met asks first: that machine sees
+  everything you type.
 
-## Pairing
+## If the phone cannot connect
 
-A pairing link is minted from the desktop app, in Settings under "Phones and
-other devices", drawn beside a QR code the phone's camera opens:
+On Android, allow Nearby devices for the app that opens Boite, the browser or
+the Boite app, in Android's Settings, Apps, Permissions. Troubleshoot, under
+the waiting screen's buttons, walks through the checks; if the machine's own
+address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
-```
-http://192.168.1.20:53421/?grant=<32 random bytes, hex>
-```
+## Use it
 
-Asking is the only way to get one. The core used to print a live grant on its
-ready line at every start, which put a working session key in every log file and
-every terminal scrollback that had seen the core boot.
+- The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
+  The + for a new conversation sits in the thread list's header.
+- Mark all as read, above Activity's list, clears failures and News from
+  Boite and sends the threads their agent finished to Done. Questions and
+  permissions stay until you answer them.
+- The gear at the end of each list's header opens Settings; Back, or the
+  system's back gesture, returns to the list.
+- Slide a row left for Pin and Archive. In a conversation, tap the three dots
+  to pin, rename, find, archive or delete. Tap Panels to open the side panel.
+- Enter writes a new line and the send button sends. With a physical
+  keyboard, Ctrl+Enter or Cmd+Enter sends. Back closes the open sheet first.
+- Pictures shrink to 2000 px on the long edge before they leave the phone.
+- In the [agent's browser](browser.md), press Show, tap to click, drag to
+  scroll and type in the field below the preview.
+- Settings, General, In the conversation, Keep the screen on keeps the phone's
+  screen lit while the conversation you look at, or one of its agents, works.
+  It is off by default and set on each phone. The screen may turn off again
+  when the work ends, when the turn waits on your answer, when something
+  covers the conversation, or when Boite goes to the background or loses its
+  machine; it comes back on when you return to work still running. The web
+  app needs HTTPS and a browser that can keep the screen on (Safari 18.4 for a
+  Home Screen app). If the phone refuses, often under battery saver, the switch says
+  so and Boite asks again at the next start of work.
 
-The grant inside it is not the core token. It is a one-time id the core
-remembers for ten minutes: the page that opens the link says `hello` with it,
-the core exchanges it for a session key of that device's own, and the grant is
-forgotten on the spot. A link opened twice, or after its time, is refused by
-name. The core token itself stays in `<dataDir>/core.json`, where the shell
-reads it, and travels nowhere.
+Open the three-dot menu to move a conversation when it offers Move. Its plan
+appears in the chat. On a phone connected as the owner, Settings includes
+Providers, Plugins, MCP Servers, Instructions and skills, Browser, Voice,
+Memory and processes, Task manager and Diagnostics, with Worktrees under
+General. A paired phone gets the task manager too. The owner can open the terminal, with each shell in its own tab.
+Keyboard shortcut settings, server settings and conversation forks are on desktop.
 
-On a weak link the answer carrying the key can be lost after the core made it.
-The page therefore sends a `nonce` with the grant, 16 random bytes it picks once
-and keeps in memory, and its retry repeats both. The core keeps that exchange's
-answer until the grant's ten minutes run out or the key first says hello on its
-own, and hands the same key to a retry with the same nonce. Anyone else holding
-the link, without the nonce, is still refused. A nonce of another length than
-16 to 256 characters, or one sent with a token, is refused by name before the
-grant is spent, so a client never believes a retry is safe when it is not.
+## What a phone may do
 
-A link carries a role. `device` is the default and the only one the QR code is
-drawn for: a phone, whose key says hello as `session` and reaches the list below.
-`owner` is for another computer of the owner's that drives a core running
-elsewhere, a server say: its key says hello as `owner` and reaches every method,
-minting links and revoking included. The "Full control" switch of the pairing
-card mints one, `boite-core pair --owner` mints one on a machine with no window
-([server.md](server.md)), and the Connection card of the other computer takes it
-pasted. A role anything but those two is refused by name.
+A paired phone is limited to this:
 
-Session keys are stored hashed in the journal, so a core restart keeps every
-pairing and a copy of the journal holds no credential. `sessions.list` shows
-every paired device with the client it said it was, its role and when it was last seen;
-`sessions.revoke`, the Revoke button of the same card, closes its sockets and
-deletes the row, after which its key opens nothing.
+| It can | It cannot |
+| --- | --- |
+| Read, start and answer conversations and the agents' cards | Change settings or sign agents in |
+| Add, rename or archive a project on a machine of the group. Renaming or archiving moves no file | Use the home folder, a folder that contains it, a disk root, Boite's data folder, a login folder such as `~/.codex` or folders like `.git` and `.ssh` as one |
+| Read the plan in a conversation, the task manager in Settings and the Changes and Files panels. Use an emulator in the Device panel, watch a window in the Window panel and answer its capture request | Edit files, type in a watched window or open the terminal |
+| Click and type in the agent's browser, on sites signed in on that machine | Run scripts in it |
+| See the devices in Machines | Add or remove machines and devices |
 
-## What a paired device may call
+When an existing project includes the home folder, the phone's Files and
+Changes panels hide its login folders. A project kept inside a login folder,
+such as `~/.codex` or `~/.config/gh`, shows nothing to the phone. Projects in
+cloud storage and work folders such as `~/.worktrees` remain readable.
 
-`packages/contracts/src/access.ts` holds the whole boundary, as one list the
-router checks before any handler runs; the in-memory client applies the same
-list. Read it as the phone's screen: the sidebar, a
-thread, the composer, the cards an agent raises, and the settings it only
-displays. Nothing on that list writes outside a thread, names a path on the
-machine, starts a process of its own or changes what the core trusts.
+## Notifications
 
-A method absent from the list is the owner's, and a method added tomorrow is
-refused to a device until someone puts it there on purpose. That is the point of
-the shape: the gate is deny by default, so the boundary cannot be widened by
-forgetting. A refusal names the method (`projects.add is for the owner only`).
+1. In an app installed from an HTTPS address (on iPhone, the Home Screen app
+   on iOS 16.4 or later), open Settings, General, Notifications, Enable
+   notifications. In the Android app, skip to step 3.
+2. Tap Send test notification to check the push service accepts it.
+3. Turn off the kinds you do not want: Approvals, Questions, Finished, Errors
+   and Limits. The choice belongs to this device.
 
-The owner is whoever holds the core token, which means the desktop shell and
-anything else that can read `core.json`, or a key paired with the `owner` role. Until this list existed, a paired phone
-could add a project pointing anywhere on the machine, start a thread with a
-working directory of its own, turn on `listenOnLan` and read files through a
-provider dry run: everything the owner could do except pairing another device.
+The app gets the notifications of the machine it was installed from, and
+through it those of every other machine of the group. A finished turn waits
+while you watch that conversation on another device, and reaches the phone at
+most 45 seconds after you stop. Questions and approvals arrive at once.
 
-The link carries `?grant=` alone, with no `core=`, because the page it opens is
-the one the core is serving: an absent `core` parameter means the origin of this
-page. `?core=<url>` is the other form, for a UI served from somewhere else and
-pointed at a core elsewhere, and `?token=` opens a page on a token one already
-holds. The UI strips all three from the address bar on the first load and
-never stores a grant: what it keeps is the session key that came back.
+## When the connection drops
 
-A link never replaces the stored core before its target has answered a hello.
-When `core=` names a core that is neither this page's origin nor one this device
-already holds a key for, the page first asks whether to connect to that host.
-Anyone can send a link that points at a core they run, and that core would see
-every prompt typed afterwards. Cancel opens the stored core as before. A
-`core=` link to a core the device already knows reuses the key it holds for it
-and asks nothing.
+An installed HTTPS app opens even with the machine off and shows Connecting
+until it is back, or opens on another machine of the group that answers.
+Where it can, the phone keeps a saved copy of the lists and recent
+conversations, as [machines](machines.md#when-a-machine-is-off) describes. A prompt typed in a conversation already open waits
+on the phone and leaves when the machine is back, even if you closed the app.
+Another network, a VPN or a blocked port all end on the Waiting for your
+computer screen.
 
-## The app on the phone
+## Limits
 
-The browser uses mobile navigation under 720 px. Conversations lists threads
-across connected machines; Activity puts waiting requests first, followed by
-running and queued turns. A phone has no right-click, so the actions a desktop
-finds there open from a tap: the conversation's title in its header lists
-rename, regenerate title, pin, copy path and archive, and the `...` button of a
-row in the list offers pin, regenerate title and archive. The same title sheet
-holds the Agents and Terminal toggles, so the header row keeps only the title,
-the context ring and the Panel button: at 360 px in French, 192 px of a 193 px
-title stay visible, where 96 px did with the toggles in the row. A draft's header shows its "New thread" label. Settings is the third destination. The header names
-the machine, connection and project, and starts a new conversation.
+- Boite needs Safari 15.4 or Chrome 111 (17 or 114 for the full layout).
+- An installed web app reaches only the group of the machine it came from.
+- Notifications need the machine on, and delivery is not guaranteed.
+- Over plain HTTP on a local network, anyone on that network can read the
+  traffic. Tailscale or HTTPS keeps it private.
 
-Model, effort and action menus open as bottom sheets. The browser's Back, the
-Android Back gesture and a mouse's back button close the top sheet, dialog,
-context popup or right panel first, then return from a conversation to the
-list it was opened from. Each of those owns one history entry
-(`lib/mobile-history.ts`); closing it by a button removes that entry, so Back
-never lands on something already closed. The conversation the app opens on has
-no list behind it, and Back from there leaves the app as before.
+## Going further
 
-Every button on the chat, the list, the panel and Appearance registers a tap
-19 px from its centre on either axis, and `--touch-target` is 44 px. Some controls
-keep a small look and get a larger hit box, such as the project name in the
-header, a panel tab's icon, which closes the tab, and the accent dots. Under a
-finger, the outline rail beside the conversation gives each prompt a 44 px row
-and scrolls, and the text starts past the rail. A switch sits in a label that
-covers its whole row, so the row is its target. The end-to-end sweep in
-`tests/e2e/mobile.test.ts` measures this with touch emulation on.
-`visualViewport` keeps the composer above the keyboard, and the bottom
-navigation hides while the keyboard is open.
-Safe-area insets keep controls clear of the home indicator and screen cutouts:
-the chat header, the full-screen right panel, and the Agents and Settings pages
-all start below the status bar of an installed app on a notched iPhone.
-
-Draft text stays with its conversation. Four recent timelines are retained in
-memory, each limited to 2,000 messages and 4 MB of text/image data, to preserve
-reading positions across switches. The journal remains on the core. Settings
-loads on demand, separately from the chat's initial JavaScript and stylesheet.
-
-On returning from the background or regaining a network connection, the client
-replaces a socket that may have stopped responding and reloads messages and
-pending requests. It never replays outstanding RPC calls. An uncertain prompt
-retry keeps its `clientRequestId`: schema 11 records the accepted turn and
-content fingerprint atomically, so repeating the request returns that turn.
-Reusing the id with different content is refused. This applies to every driver.
-Changing the thread's model, effort or other selection before retrying creates
-a new request ID for that selection.
-
-### Oldest browsers
-
-The UI starts on Safari 15.4 (iOS and iPadOS 15.4) and Chrome 111 or newer. The
-build target lowers syntax only, so what those engines lack is refused where it
-would ship: `packages/ui/vite.config.ts` fails the build on a regex lookbehind or
-a copying array method (`toSorted`, `toReversed`, `toSpliced`) in any chunk, and
-`src/lib/browser-floor.test.ts` checks the sources the same way. A lookbehind is
-a parse error before Safari 16.4, and one in a startup chunk used to leave iOS 15
-with a blank page.
-
-Starting is not the whole layout. That check covers syntax and methods, not CSS
-or DOM features, and three of those arrive later. Every layout below works from
-Safari 17 and Chrome 114:
-
-| Feature | Safari | Chrome | Without it |
-| --- | --- | --- | --- |
-| `color-mix()` | 16.2 | 111 | The shared accent tint has a plain fallback; a few one-off tints are not drawn. |
-| Container queries | 16.0 | 105 | The narrow rules are ignored and the wide layout stays at phone width: the panel's Agents surface and the usage limits (`<= 520px`), the usage table's hidden columns (`<= 560px`, `<= 420px`), the plugin rows (`<= 560px`), the onboarding scenes (`<= 400px`). The changes list keeps the diff under it, which is its phone layout anyway. |
-| Popover API | 17.0 | 114 | `lib/floating.ts` calls `showPopover` only when it exists, so the phone menus and their backdrop are not moved to the top layer. A menu inside the composer is then placed against the composer's glass layer instead of the viewport, and can land off its anchor. |
-
-None of these was tried on a real Safari 15 or 16 device; the table comes from
-the features the built CSS and `lib/floating.ts` use.
-
-A browser under the floor fails to parse the app, so `main.ts` never runs. An
-inline script in `index.html` notices on `load` and writes one sentence in the
-page instead: this browser cannot start Boite, and the versions it needs.
-
-## HTTPS and installation
-
-HTTP on a LAN opens the chat, but service workers and push need a secure origin.
-Use HTTPS for a phone; `localhost` is the development exception. The core does
-not terminate TLS. A reverse proxy serves the UI and `/rpc` on one HTTPS origin.
-For example, with Caddy on the same machine as a core listening on port 7337:
-
-```caddyfile
-boite.example.com {
-    encode zstd gzip
-    reverse_proxy 127.0.0.1:7337
-}
-```
-
-Replace the example hostname with a domain pointing at the proxy. Caddy needs
-access to the ports required for its certificate challenge and public HTTPS.
-Keep the core bound to loopback when the proxy is local. A private VPN still
-needs a certificate the phone trusts for PWA features.
-
-Set the matching origin in General, Phone app, Public HTTPS address. A headless
-core accepts `--public-url https://boite.example.com` or `BOITE_PUBLIC_URL`.
-This saves `settings.publicUrl`, uses it in new pairing links, and permits that
-exact browser origin at the WebSocket gate. An address copied from the browser
-bar with its trailing `/` is stored as the bare origin; an address with a path
-is refused, because pairing links cannot point into a proxy's subpath. Clearing
-the setting returns links to the core's local address. No wildcard origin or
-forwarded header is trusted.
-
-On iPhone, open the pairing link in Safari, choose Share, then Add to Home Screen.
-On Android, use Install Boite in Phone app or the browser's installation menu.
-Open the installed icon and pair there if the browser did not carry the session
-across. Installing a PWA and using Web Push require no Apple Developer account.
-
-`packages/ui/public/sw.js` caches the files for later opens. It is plain
-JavaScript that Vite copies to `dist/sw.js` with one change, the build id in
-its cache name, and `lib/sw.ts` registers
-it after the first paint, never before: the registration must not delay what the
-user sees. It registers only where it helps, which is the core's own http(s)
-origin. The Tauri shell loads the identical build from `tauri://`, where the
-files are already on disk, and `?fake=1` runs on the in-memory client with no
-core behind it; both are skipped. A registration that fails is one
-`console.warn`, and the app runs on.
-
-## What is cached, and what never is
-
-One cache per build, `boite-ui-v3-<build id>`. The build id is a hash of the
-file names under `dist/assets`, written into `dist/sw.js` before it is
-compressed (`packages/ui/vite.config.ts`). A core update therefore serves a
-different `sw.js`, the browser installs it, and activation deletes older
-`boite-ui-` caches, the previous build's hashed files with them. Other
-applications' caches are left alone. Before this, `sw.js` was the same file in
-every build, so no new worker ever installed and every update's chunks stayed
-in the one cache for good. A dev server serves the unstamped `boite-ui-v3`.
-
-| Request | Rule |
-|---|---|
-| a navigation | network first, the precached shell behind it |
-| `/assets/` | cache first, stored on its first whole 200 |
-| `/fonts/`, `/icons/` | cache first |
-| `/rpc` | never cached |
-| anything carrying an `upgrade: websocket` header | never cached |
-| `/sw.js` | never cached |
-| `/manifest.webmanifest` | never cached |
-
-The socket is the only thing that carries live state, so caching the RPC path
-would mean showing a conversation that already moved. The worker and the manifest
-are never cached because those two decide what the next load stores, and a stale
-copy of either is a cache that can no longer be updated.
-
-The core serves the matching headers. `/assets/`, whose names are content
-hashes, is `public, max-age=31536000, immutable`. The shell, `index.html`,
-`/sw.js` and `/manifest.webmanifest` are `no-cache`. `/sw.js` also carries
-`Service-Worker-Allowed: /`, which is what lets a worker served from that path
-take the whole origin as its scope. A header test in
-`packages/core/test/server.test.ts` reads them out of the served build, and an
-end to end test stops the core, reloads the page and watches the shell paint
-anyway.
-
-Installation reads the entry HTML and precaches its hashed entry assets, the
-fonts, icon and manifest. Every successful navigation refreshes the offline
-HTML. Network errors and HTTP 5xx responses fall back to that cached shell.
-Secondary screens are cached when opened; an uncached Settings screen names
-the missing connection instead of silently failing.
-
-## Notifications while closed
-
-General, Phone app enables Web Push for the current pairing. On iPhone this
-requires a Home Screen web app on iOS 16.4 or later. Permission is requested from
-the Enable notifications button. Send test notification reports whether the
-push service accepted a test; delivery still depends on the device and service.
-
-The core generates VAPID keys on first use and keeps them in private journal
-settings. `push.status`, `push.subscribe`, `push.unsubscribe` and `push.test`
-operate only on the authenticated pairing. Subscription URLs and encryption
-keys are not placed in events or logs. The encryption library loads on demand.
-
-Finished turns, errors, permission requests and questions trigger notifications
-through the shared core event bus. Stopped turns do not, and neither do the
-turns under a thread that are not news of their own: a delegated agent's turns
-(its parent's next turn reports the result), a parent's turn that ends while
-its agents still work, a persistent agent's finished work (read in the agents
-inbox; its failures still notify) and a context compaction. Permission
-requests and questions notify whichever thread asks. A desktop toast follows
-the same rule, from `notifiesOnFinish` in the contracts. A click opens the
-conversation, preserving an existing page and its drafts. With no page open,
-the worker opens `/?thread=<id>`: the page's own core opens that thread as it
-boots, in place of the new-thread draft, and does not wait for other
-remembered machines to connect. The worker only opens
-URLs on its own origin. Enable notifications from the machine's own page, not
-while viewing it through another machine's UI.
-
-A connected page retains its local notification path even when push is enabled.
-For its own core, it uses the service worker and the same per-thread notification
-tag as push, so the latest notification replaces the previous one. A saved push
-subscription is not treated as proof that a notification reached the phone.
-
-Disabling removes the server subscription and unsubscribes the browser.
-Revocation deletes the subscription with the pairing. Push services returning
-404 or 410 retire the destination. Other delivery failures leave it subscribed
-and write a generic diagnostic without the provider's credential-bearing body.
-
-## The limits
-
-- What a phone gets with the core asleep is the app shell painting from disk, an
-  empty chat, and "Connecting" in the sidebar footer until the socket comes
-  back on its own. No queued messages, no offline history: the journal is on the
-  core.
-- Pairing is a link somebody carries over, by hand or by the QR code beside it,
-  and it has to be opened within ten minutes. There is no discovery on the
-  network.
-- There is no Android or iOS package. The phone runs the installed web app.
-- Push is a notification channel, not background execution. The core must stay
-  running to run agents and send notifications; delivery is not guaranteed.
-- The core must be reachable. A different network, a VPN, or a firewall that
-  blocks the port all end at the same screen.
+- [Machines](machines.md): groups, several computers and switching.
+- [Server](server.md): a machine without the desktop app, or on Android.
+- [Mochis](mochis.md): the Mochis tab.
+- [Contacts](contacts.md): other owners' Boites, in the Contacts tab or the
+  contacts section under the projects.
+- Technical reference: [phone](internals/phone.md), [Android app](internals/android-native.md).

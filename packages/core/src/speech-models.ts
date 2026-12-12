@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { totalmem } from 'node:os';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, type SpeechCatalogueModel, type SpeechModel } from '@boite/contracts';
+import { SPEECH_CATALOGUE, SPEECH_CUSTOM_ID, speechDefaultModel, type SpeechCatalogueModel, type SpeechModel } from '@boite/contracts';
 import { invalidParams } from './errors.ts';
+import { sherpaModel, sherpaRuntime } from './speech-artifacts.ts';
 
 const CATALOGUE_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/';
 /** large-v3 at f16 is 3.1 GB; nothing whisper.cpp loads on a CPU is bigger. */
@@ -30,7 +32,20 @@ export function catalogueEntry(id: string): SpeechCatalogueModel | undefined {
   return SPEECH_CATALOGUE.find(model => model.id === id);
 }
 
+/** Memory this process may use: a container's limit when it is below the machine's. */
+export function usableMemory(total = totalmem(), limit = process.constrainedMemory?.() ?? 0): number {
+  return limit > 0 && limit < total ? limit : total;
+}
+
+/** What a new configuration uses on this machine; Whistle where sherpa-onnx has no build (Windows ARM64). */
+export function defaultSpeechModel(memory = usableMemory(), sherpa = sherpaRuntime() !== null): string {
+  return sherpa ? speechDefaultModel(memory) : 'whistle';
+}
+
 export function catalogueSpec(model: SpeechCatalogueModel): DownloadSpec {
+  if (model.backend === 'whistle') return { url: 'https://huggingface.co/Cactus-Compute/whistle/resolve/b358ddadd89b7a713b5aa131f23032d3cca1b251/whistle.cact', bytes: model.bytes, sha256: model.sha256 };
+  const sherpa = sherpaModel(model.id);
+  if (sherpa) return sherpa.files[0]!;
   return { url: `${CATALOGUE_BASE}${model.file}`, bytes: model.bytes, sha256: model.sha256 };
 }
 
@@ -99,6 +114,11 @@ export class SpeechModels {
 
   /** The file, its partial download and, for a custom model, its record. */
   remove(id: string): void {
+    const sherpa = sherpaModel(id);
+    if (sherpa) {
+      rmSync(join(this.root, sherpa.dir), { recursive: true, force: true });
+      return;
+    }
     const file = this.file(id);
     rmSync(file, { force: true });
     rmSync(`${file}.part`, { force: true });
@@ -112,12 +132,17 @@ export class SpeechModels {
   }
 
   installed(id: string): boolean {
+    const sherpa = sherpaModel(id);
+    if (sherpa) return sherpa.files.every(file => {
+      try { return statSync(join(this.root, sherpa.dir, file.file)).isFile(); } catch { return false; }
+    });
     try { return statSync(this.file(id)).isFile(); } catch { return false; }
   }
 
   list(): SpeechModel[] {
     const models: SpeechModel[] = SPEECH_CATALOGUE.map(entry => ({
       id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: this.installed(entry.id),
+      ...(entry.backend ? { backend: entry.backend } : {}), ...(entry.streaming ? { streaming: true } : {}), ...(entry.legacy ? { legacy: true } : {}),
     }));
     if (!existsSync(this.customDir)) return models;
     const records = readdirSync(this.customDir)

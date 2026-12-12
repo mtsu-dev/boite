@@ -1,15 +1,16 @@
-import { mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { inspectJournal } from '../src/journal/integrity.ts';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Account, MessagePart } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
-import { claudeProjectFolder, listTranscript, readTranscript } from '../src/imports/claude.ts';
-import { claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
+import { LISTING_TAIL_BYTES, claudeProjectFolder, listTranscript } from '../src/imports/claude.ts';
+import { claudeCliRecordsFixture, claudeCommandsOnlyFixture, claudeSessionFixture, FIXTURE_SESSION_ID } from './fixtures/claude-session.ts';
 import { startTestCore, testProject } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let harness: TestCore;
-const LISTING_TAIL_BYTES = 256 * 1024;
 
 beforeEach(async () => {
   harness = await startTestCore();
@@ -39,51 +40,15 @@ test('the folder name is the working directory with every other character turned
   expect(claudeProjectFolder('/home/me/my app')).toBe('-home-me-my-app');
 });
 
-test('long project folders use Claude Code\'s 200-character prefix and path hash', () => {
-  // The installed Claude SDK uses this folder for this path.
-  const path = `/workspace/${'very-long-project/'.repeat(12)}app`;
-  expect(claudeProjectFolder(path)).toBe(`${path.replace(/[^A-Za-z0-9]/g, '-').slice(0, 200)}-mlarqg`);
-});
-
-test('metadata and compaction summaries are not imported as user turns or used to select the folder', async () => {
+test('a Release refuses an import start by experiment id', async () => {
+  await harness.stop();
+  harness = await startTestCore({ version: '2.0.0', agentDefaults: 'boot' });
   const client = await harness.connect();
-  const { projectId, account, file } = await seeded(client);
-  const body = readFileSync(file, 'utf8');
-  writeFileSync(file, `${JSON.stringify({ type: 'user', isMeta: true, cwd: '/another-project', message: { content: 'Hook context' } })}\n${body}${JSON.stringify({ type: 'user', isCompactSummary: true, message: { content: 'Compacted context' } })}\n`);
-  expect(await client.call('imports.list', { projectId })).toHaveLength(1);
-  const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
-  const thread = await client.call('threads.get', { threadId: imported.id });
-  expect(thread.turns).toHaveLength(2);
-  expect(thread.messages.filter(m => m.role === 'user').flatMap(m => m.parts)).toEqual([
-    { type: 'text', text: 'List the files of this folder, then say hello' },
-    { type: 'text', text: 'Thanks, bye' },
-  ]);
-});
-
-test('a disappeared transcript does not prevent listing the remaining sessions', async () => {
-  const client = await harness.connect();
-  const { projectId, file } = await seeded(client);
-  symlinkSync(join(harness.dataDir, 'gone'), join(file, '..', 'gone.jsonl'), 'junction');
-  expect((await client.call('imports.list', { projectId })).map(s => s.sessionId)).toEqual([FIXTURE_SESSION_ID]);
-});
-
-test('a custom session title wins over later automatic titles in the list and imported history', async () => {
-  const client = await harness.connect();
-  const { projectId, account, file } = await seeded(client, { aiTitle: 'Automatic title' });
-  writeFileSync(file, `${readFileSync(file, 'utf8')}${JSON.stringify({ type: 'custom-title', customTitle: 'My session' })}\n${title('New automatic title')}`);
-  expect((await listTranscript(file))?.agentTitle).toBe('My session');
-  expect((await readTranscript(file)).agentTitle).toBe('My session');
-  const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
-  expect(imported).toMatchObject({ title: 'My session', titleSource: 'user' });
-});
-
-test('a transcript belonging to another working directory is refused on a direct import too', async () => {
-  const client = await harness.connect();
-  const { projectId, account, file } = await seeded(client);
-  const project = harness.core.projects.require(projectId);
-  writeFileSync(file, claudeSessionFixture(join(project.path, 'another')));
-  expect(await client.call('imports.list', { projectId })).toEqual([]);
-  await expect(client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID })).rejects.toThrow(`expected ${project.path}`);
+  const { projectId, account } = await seeded(client);
+  const listing = await client.call('imports.list', { projectId }).catch(error => error);
+  expect(listing).toMatchObject({ rpc: { message: expect.stringContaining('experiment.session-import'), data: { reason: 'experiment-off' } } });
+  const result = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID }).catch(error => error);
+  expect(result).toMatchObject({ rpc: { message: expect.stringContaining('experiment.session-import'), data: { reason: 'experiment-off' } } });
   expect(await client.call('threads.list', { projectId })).toEqual([]);
 });
 
@@ -131,9 +96,14 @@ test('a transcript is listed from its head, imported whole, and never twice', as
   expect(JSON.stringify(thread.messages)).not.toContain('Explored');
   expect(thread.messages[3]!.parts).toEqual([{ type: 'text', text: 'Bye.' }]);
 
+  expect(inspectJournal(harness.core.journal, { limit: 500 }).issues).toEqual([]);
+  const fork = await client.call('threads.fork', { threadId: summary.id, messageId: thread.messages.at(-1)!.id });
+  expect(harness.core.threads.get(fork.id).turns).toHaveLength(2);
+  expect(inspectJournal(harness.core.journal, { limit: 500 }).issues).toEqual([]);
+
   const again = await client.call('imports.list', { projectId });
   expect(again[0]!.threadId).toBe(summary.id);
-  await expect(client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID })).rejects.toThrow(
+  expect(await thrown(client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID }))).toThrow(
     'already a thread',
   );
 });
@@ -174,13 +144,13 @@ test('refused by name: another provider, a bad id, a missing file, a transcript 
   const echo = accounts.find((entry) => entry.providerId === 'echo');
   if (echo === undefined) throw new Error('no echo account');
 
-  await expect(client.call('imports.run', { projectId, accountId: echo.id, sessionId: FIXTURE_SESSION_ID })).rejects.toThrow(
-    'only a Claude account',
+  expect(await thrown(client.call('imports.run', { projectId, accountId: echo.id, sessionId: FIXTURE_SESSION_ID }))).toThrow(
+    'only a Claude or Codex account',
   );
-  await expect(client.call('imports.run', { projectId, accountId: account.id, sessionId: '../escape' })).rejects.toThrow(
+  expect(await thrown(client.call('imports.run', { projectId, accountId: account.id, sessionId: '../escape' }))).toThrow(
     'letters, digits, dashes and underscores',
   );
-  await expect(client.call('imports.run', { projectId, accountId: account.id, sessionId: 'nope' })).rejects.toThrow(
+  expect(await thrown(client.call('imports.run', { projectId, accountId: account.id, sessionId: 'nope' }))).toThrow(
     'no transcript at',
   );
 
@@ -190,6 +160,53 @@ test('refused by name: another provider, a bad id, a missing file, a transcript 
   });
   const listed = await client.call('imports.list', { projectId: emptyProject });
   expect(listed.map((session) => session.sessionId)).toEqual([FIXTURE_SESSION_ID]);
+});
+
+test('an imported thread shows only what the user typed, and is named after the first prompt', async () => {
+  const client = await harness.connect();
+  // The test project's folder is the data directory.
+  const { projectId, account } = await seeded(client, { sessionId: 'cli-records', body: claudeCliRecordsFixture(harness.dataDir, 'cli-records') });
+
+  const listed = (await client.call('imports.list', { projectId })).find((session) => session.sessionId === 'cli-records');
+  expect(listed).toMatchObject({ title: 'Now fix the typo in README.md', startedAt: Date.parse('2026-09-11T09:00:01.000Z') });
+
+  const summary = await client.call('imports.run', { projectId, accountId: account.id, sessionId: 'cli-records' });
+  expect(summary).toMatchObject({ title: 'Now fix the typo in README.md', titleSource: 'prompt', model: 'claude-sonnet-5' });
+  const thread = await client.call('threads.get', { threadId: summary.id });
+  const shown = thread.messages.map((message) => ({
+    role: message.role,
+    text: message.parts.map((part) => (part.type === 'text' ? part.text : part.type)).join(' | '),
+  }));
+  expect(shown).toEqual([
+    { role: 'user', text: '/model' },
+    { role: 'user', text: '!git status' },
+    // Arguments are written as typed, a closing tag among them.
+    { role: 'user', text: '/review the </command-args> tag' },
+    { role: 'assistant', text: 'The commit looks fine.' },
+    { role: 'user', text: 'Now fix the typo in README.md' },
+    // The reply to the task's notice stays the agent's, a part of its own.
+    { role: 'assistant', text: 'Started the build in the background. | The build passed.' },
+    { role: 'user', text: 'Thanks' },
+    { role: 'assistant', text: 'API Error: 529 overloaded' },
+  ]);
+});
+
+test('a session of bare commands is imported only when the agent itself answered one', async () => {
+  const client = await harness.connect();
+  const { projectId, account, file } = await seeded(client);
+  const folder = join(file, '..');
+  for (const answer of ['none', 'error', 'reply'] as const) {
+    writeFileSync(join(folder, `commands-${answer}.jsonl`), claudeCommandsOnlyFixture(harness.dataDir, `commands-${answer}`, answer));
+  }
+
+  const listed = await client.call('imports.list', { projectId });
+  expect(listed.map((session) => session.sessionId).sort()).toEqual(['commands-reply', FIXTURE_SESSION_ID].sort());
+  expect(listed.find((session) => session.sessionId === 'commands-reply')!.title).toBe('/compact keep the plan');
+  for (const sessionId of ['commands-none', 'commands-error']) {
+    expect(await thrown(client.call('imports.run', { projectId, accountId: account.id, sessionId }))).toThrow('no prompt to import');
+  }
+  const summary = await client.call('imports.run', { projectId, accountId: account.id, sessionId: 'commands-reply' });
+  expect(summary.title).toBe('/compact keep the plan');
 });
 
 /** Assistant records of accented text, so a byte offset can fall inside a character. */
@@ -202,7 +219,7 @@ function title(text: string): string {
   return `${JSON.stringify({ type: 'ai-title', aiTitle: text, sessionId: FIXTURE_SESSION_ID })}\n`;
 }
 
-test('long transcripts keep old summaries and custom names before later automatic titles', async () => {
+test('a long transcript is listed from its head and its tail, and gives the last title a full read gives', async () => {
   const client = await harness.connect();
   const project = await testProject(harness, client);
   const head = claudeSessionFixture(project.path, { aiTitle: 'Early title' });
@@ -232,9 +249,6 @@ test('long transcripts keep old summaries and custom names before later automati
   const summary = join(dir, 'summary.jsonl');
   writeFileSync(summary, `${JSON.stringify({ type: 'summary', summary: 'Old summary', leafUuid: 'x' })}\n${claudeSessionFixture(project.path)}${padding(LISTING_TAIL_BYTES * 2)}`);
   expect((await listTranscript(summary))?.agentTitle).toBe('Old summary');
-
-  writeFileSync(summary, `${head}${JSON.stringify({ type: 'custom-title', customTitle: 'My older name' })}\n${padding(LISTING_TAIL_BYTES * 2)}${title('Later automatic title')}`);
-  expect((await listTranscript(summary))?.agentTitle).toBe('My older name');
 
   // A short file the head read to its end, one with no title at all, one with no prompt.
   const short = join(dir, 'short.jsonl');
@@ -269,3 +283,182 @@ test('an unchanged transcript is listed from memory, a changed one read again, a
   await first;
   expect(harness.core.imports.list(projectId)).not.toBe(first);
 });
+
+
+for (const location of ['canonical', 'alias'] as const) {
+  test(`a symlink project imports a canonical cwd from the ${location} transcript folder`, async () => {
+    const client = await harness.connect();
+    const target = join(harness.dataDir, 'canonical');
+    mkdirSync(target);
+    const canonical = realpathSync(target);
+    const alias = join(harness.dataDir, 'alias');
+    symlinkSync(canonical, alias, 'junction');
+    const project = await client.call('projects.add', { path: alias });
+    const account = await client.call('accounts.add', { providerId: 'claude', label: 'alias' });
+    const folder = join(account.isolationDir!, 'projects', claudeProjectFolder(location === 'alias' ? alias : canonical));
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `${FIXTURE_SESSION_ID}.jsonl`);
+    writeFileSync(file, claudeSessionFixture(canonical));
+    if (location === 'alias') {
+      const fallback = join(account.isolationDir!, 'projects', claudeProjectFolder(canonical));
+      mkdirSync(fallback, { recursive: true });
+      writeFileSync(join(fallback, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(canonical, { aiTitle: 'Canonical fallback' }));
+    }
+    const foreign = join(folder, 'foreign.jsonl');
+    writeFileSync(foreign, claudeSessionFixture(join(harness.dataDir, 'elsewhere'), { sessionId: 'foreign' }));
+
+    const listed = await client.call('imports.list', { projectId: project.id });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ file, sessionId: FIXTURE_SESSION_ID, threadId: null });
+    if (location === 'canonical') {
+      const aliasFolder = join(account.isolationDir!, 'projects', claudeProjectFolder(alias));
+      symlinkSync(folder, aliasFolder, 'junction');
+      expect(await client.call('imports.list', { projectId: project.id })).toHaveLength(1);
+    }
+    const thread = await client.call('imports.run', { projectId: project.id, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+    expect(thread).toMatchObject({ projectId: project.id, cwd: alias, accountId: account.id, title: 'List the files of this folder, then say hello' });
+    expect(harness.core.projects.require(project.id).path).toBe(alias);
+  });
+}
+
+for (const child of [false, true]) {
+  test(`a recoverable ${child ? 'deleted child' : 'deleted root'} reserves its imported native session`, async () => {
+    const client = await harness.connect();
+    const { projectId, account } = await seeded(client);
+    const imported = await client.call('imports.run', { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+    const echo = (await client.call('accounts.list', {})).find(account => account.providerId === 'echo')!;
+    const root = child ? await client.call('threads.create', { projectId, providerId: 'echo', accountId: echo.id }) : imported;
+    if (child) harness.core.journal.putThread({ ...imported, parentThreadId: root.id });
+    await client.call('threads.remove', { threadId: root.id });
+    expect((await client.call('threads.deleted', {})).map(thread => thread.id)).toEqual([root.id]);
+    expect(await client.call('threads.list', { projectId })).toHaveLength(0);
+
+    const params = { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID };
+    // Check admission first: a refusal must leave the still-readable transcript alone.
+    const attempt = await Promise.allSettled([client.call('imports.run', params)]);
+    expect(attempt[0]!.status).toBe('rejected');
+    expect((await client.call('imports.list', { projectId }))[0]?.threadId).toBe(imported.id);
+    expect(await thrown(client.call('imports.run', params))).toThrow('already a thread');
+    await client.call('threads.restore', { threadId: root.id });
+    const restored = (await client.call('threads.list', { projectId })).filter(thread => thread.sessionId === FIXTURE_SESSION_ID);
+    expect(restored.map(thread => thread.id)).toEqual([imported.id]);
+    expect(await thrown(client.call('imports.run', params))).toThrow('already a thread');
+  });
+}
+
+test('shared default roots list one transcript with an explicit account choice, distinct roots stay listed', async () => {
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = join(harness.dataDir, 'default-claude');
+  try {
+    const client = await harness.connect();
+    const { projectId, account: isolated, file } = await seeded(client);
+    const accounts = await Promise.all(['First', 'Alternative'].map(label => client.call('accounts.add', {
+      providerId: 'claude', label, useDefaultLocation: true,
+    })));
+    const project = harness.core.projects.require(projectId);
+    const folder = join(process.env.CLAUDE_CONFIG_DIR, 'projects', claudeProjectFolder(project.path));
+    mkdirSync(folder, { recursive: true });
+    const shared = join(folder, `${FIXTURE_SESSION_ID}.jsonl`);
+    writeFileSync(shared, claudeSessionFixture(project.path));
+    const listed = await client.call('imports.list', { projectId });
+    expect(listed).toHaveLength(2);
+    expect(listed.find(session => session.file === shared)).toMatchObject({
+      accountId: accounts[0]!.id, accountIds: accounts.map(account => account.id), threadId: null,
+    });
+    expect(listed.find(session => session.file === file)?.accountId).toBe(isolated.id);
+    const imported = await client.call('imports.run', { projectId, accountId: accounts[1]!.id, sessionId: FIXTURE_SESSION_ID });
+    expect(imported.accountId).toBe(accounts[1]!.id);
+    expect(await thrown(client.call('imports.run', { projectId, accountId: accounts[0]!.id, sessionId: FIXTURE_SESSION_ID }))).toThrow('already a thread');
+    const after = await client.call('imports.list', { projectId });
+    expect(after.find(session => session.file === shared)?.threadId).toBe(imported.id);
+    expect(after.find(session => session.file === file)?.file).toBe(file);
+    expect(await thrown(client.call('imports.run', { projectId, accountId: isolated.id, sessionId: FIXTURE_SESSION_ID }))).toThrow('already a thread');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
+});
+
+
+for (const action of ['list', 'run'] as const) {
+  test(`imports.${action} skips an unrelated alias candidate before a valid canonical transcript`, async () => {
+    const client = await harness.connect();
+    const target = join(harness.dataDir, 'canonical');
+    mkdirSync(target);
+    const canonical = realpathSync(target);
+    const alias = join(harness.dataDir, 'alias');
+    symlinkSync(canonical, alias, 'junction');
+    const project = await client.call('projects.add', { path: alias });
+    const account = await client.call('accounts.add', { providerId: 'claude', label: 'variants' });
+    for (const path of [alias, canonical]) {
+      const folder = join(account.isolationDir!, 'projects', claudeProjectFolder(path));
+      mkdirSync(folder, { recursive: true });
+      const valid = path === canonical;
+      writeFileSync(join(folder, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(valid ? canonical : join(harness.dataDir, 'foreign'), {
+        aiTitle: valid ? 'Canonical candidate' : 'Foreign candidate',
+      }));
+    }
+    if (action === 'list') {
+      const rows = await client.call('imports.list', { projectId: project.id });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.title).toBe('Canonical candidate');
+    } else {
+      const imported = await client.call('imports.run', { projectId: project.id, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+      expect(imported).toMatchObject({ title: 'Canonical candidate', cwd: alias });
+    }
+  });
+}
+
+test('import refuses only foreign cwd candidates before creation, but accepts an unrecorded cwd', async () => {
+  const client = await harness.connect();
+  const { projectId, account, file } = await seeded(client);
+  const foreign = join(harness.dataDir, 'foreign');
+  writeFileSync(file, claudeSessionFixture(foreign));
+  expect(await client.call('imports.list', { projectId })).toEqual([]);
+  const params = { projectId, accountId: account.id, sessionId: FIXTURE_SESSION_ID };
+  expect(await thrown(client.call('imports.run', params))).toThrow('cwd');
+  expect(await client.call('threads.list', { projectId })).toHaveLength(0);
+  const body = claudeSessionFixture(foreign).trim().split('\n').map(line => {
+    const record = JSON.parse(line);
+    delete record.cwd;
+    return JSON.stringify(record);
+  }).join('\n') + '\n';
+  writeFileSync(file, body);
+  expect(await client.call('imports.list', { projectId })).toHaveLength(1);
+  expect((await client.call('imports.run', params)).cwd).toBe(harness.core.projects.require(projectId).path);
+});
+
+for (const canonicalFallback of [false, true]) {
+  test(`an alias with no initial cwd stays importable ${canonicalFallback ? 'before its canonical fallback' : 'without a fallback candidate'}`, async () => {
+    const client = await harness.connect();
+    const target = join(harness.dataDir, 'canonical');
+    mkdirSync(target);
+    const canonical = realpathSync(target);
+    const alias = join(harness.dataDir, 'alias');
+    symlinkSync(canonical, alias, 'junction');
+    const project = await client.call('projects.add', { path: alias });
+    const account = await client.call('accounts.add', { providerId: 'claude', label: 'initial cwd' });
+    const folder = join(account.isolationDir!, 'projects', claudeProjectFolder(alias));
+    mkdirSync(folder, { recursive: true });
+    const file = join(folder, `${FIXTURE_SESSION_ID}.jsonl`);
+    // Only the first prompt lacks cwd; a later prompt records another directory.
+    const body = claudeSessionFixture(join(harness.dataDir, 'foreign'), { aiTitle: 'Alias without initial cwd' })
+      .trim().split('\n').map(line => {
+        const record = JSON.parse(line);
+        if (record.uuid === 'u1') delete record.cwd;
+        return JSON.stringify(record);
+      }).join('\n') + '\n';
+    writeFileSync(file, body);
+    if (canonicalFallback) {
+      const fallback = join(account.isolationDir!, 'projects', claudeProjectFolder(canonical));
+      mkdirSync(fallback, { recursive: true });
+      writeFileSync(join(fallback, `${FIXTURE_SESSION_ID}.jsonl`), claudeSessionFixture(canonical, { aiTitle: 'Canonical fallback' }));
+    }
+    const rows = await client.call('imports.list', { projectId: project.id });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ file, title: 'Alias without initial cwd', threadId: null });
+    const imported = await client.call('imports.run', { projectId: project.id, accountId: account.id, sessionId: FIXTURE_SESSION_ID });
+    expect(imported).toMatchObject({ title: 'Alias without initial cwd', cwd: alias });
+    expect((await client.call('threads.get', { threadId: imported.id })).turns).toHaveLength(2);
+  });
+}

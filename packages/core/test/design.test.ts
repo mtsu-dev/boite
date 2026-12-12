@@ -1,3 +1,4 @@
+import { thrown } from './settle.ts';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import type { CliIo } from '../src/cli.ts';
 import { connect } from '../src/client.ts';
 import { figmaFramesToHtml, normalizeFigmaRestDocument, decodeFigKiwiBuffer } from '../src/design/figma-kiwi.ts';
 import { extractCssVariables, parseFigmaUrl } from '../src/design/importers.ts';
-import { echoThread, startTestCore, waitFor } from './harness.ts';
+import { startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 
 let harness: TestCore;
@@ -261,10 +262,12 @@ async function boite(args: string[], env: Record<string, string> = {}) {
 beforeEach(async () => {
   harness = await startTestCore();
   const client = await harness.connect();
-  ({ threadId } = await echoThread(harness, client));
-  const thread = await client.call('threads.get', { threadId });
-  cwd = thread.cwd;
+  cwd = join(harness.dataDir, 'project');
   mkdirSync(join(cwd, 'src'), { recursive: true });
+  const project = await client.call('projects.add', { path: cwd, name: 'Design' });
+  const account = (await client.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+  const thread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Review' });
+  threadId = thread.id;
 });
 
 afterEach(async () => {
@@ -340,24 +343,36 @@ describe('design store, validation and fs.watch', () => {
 
   test('refuses path traversal and invalid slugs', async () => {
     const client = await harness.connect();
-    await expect(
+    expect(await thrown(
       client.call('design.create', { threadId, title: 'Bad', slug: '../escape' }),
-    ).rejects.toThrow();
+    )).toThrow();
 
     const created = await client.call('design.create', { threadId, title: 'Safe' });
     const badDoc = { ...created, tokensFile: '../../etc/passwd' };
-    await expect(
+    expect(await thrown(
       client.call('design.save', { threadId, slug: 'safe', document: badDoc }),
-    ).rejects.toThrow();
+    )).toThrow();
 
-    await expect(
+    expect(await thrown(
       client.call('design.frame.write', {
         threadId,
         slug: 'safe',
         frame: { id: 'f1', title: 'Escape', file: '../outside.html', x: 0, y: 0, width: 400, height: 300 },
         html: '<p>no</p>',
       }),
-    ).rejects.toThrow();
+    )).toThrow();
+  });
+
+  test('distinct artboards cannot overwrite the same file or save under a different folder', async () => {
+    const client = await harness.connect();
+    const doc = await client.call('design.create', { threadId, title: 'Separate' });
+    const frame = doc.frames[0]!;
+    expect(await thrown(client.call('design.frame.write', {
+      threadId, slug: doc.slug, frame: { ...frame, id: 'copy' }, html: 'accidental overwrite',
+    }))).toThrow(/unique/i);
+    const manifest = join(cwd, '.boite', 'designs', doc.slug, 'design.json');
+    writeFileSync(manifest, JSON.stringify({ ...doc, slug: 'elsewhere' }));
+    expect(await thrown(client.call('design.get', { threadId, slug: doc.slug }))).toThrow(/slug/i);
   });
 
   test('emits design.updated when a frame HTML file is edited directly on disk', async () => {
@@ -368,6 +383,7 @@ describe('design store, validation and fs.watch', () => {
     const created = await client.call('design.create', { threadId, slug: 'live-watch', title: 'Live Watch' });
     // Calling design.get arms the watcher for this slug.
     await client.call('design.get', { threadId, slug: 'live-watch' });
+    seen.length = 0; // Ignore the notification from create itself.
     const frameFile = join(cwd, '.boite', 'designs', 'live-watch', created.frames[0]!.file);
     writeFileSync(frameFile, '<section><h1>Updated from agent write</h1></section>', 'utf8');
 
@@ -399,6 +415,16 @@ describe('design importers and system extractor', () => {
     expect(bundle.frames[frameId]).toContain('flex-direction:column');
     expect(bundle.tokensCss).toContain('--figma-color-');
     expect(bundle.assetUrls['assets/figma-sample.png']).toMatch(/^\/file\//);
+  });
+
+  test('the remote preview policy blocks Figma before URL parsing or network access', async () => {
+    const client = await harness.connect();
+    writeFileSync(harness.core.policy.file, JSON.stringify({ previews: { remoteResources: false } }));
+    harness.core.policy.reload();
+    expect(harness.core.policy.remotePreviewResourcesOff()).toBe(true);
+    expect(await thrown(client.call('design.import', {
+      threadId, source: { kind: 'figma-api', url: 'offline' },
+    }))).toThrow(/previews.remoteResources/);
   });
 
   test('normalizes Figma REST URL and node tree into Flexbox artboards', () => {
@@ -557,7 +583,7 @@ describe('boite design CLI and access boundaries', () => {
     const phoneClient = await connect(harness.url, '', { grant, client: { name: 'pwa', version: 'test' } });
     try {
       expect(await agentClient.call('design.list', { threadId })).toHaveLength(1);
-      await expect(agentClient.call('design.delete', { threadId, slug: 'guarded' })).rejects.toThrow();
+      expect(await thrown(agentClient.call('design.delete', { threadId, slug: 'guarded' }))).toThrow();
 
       expect(await phoneClient.call('design.list', { threadId })).toHaveLength(1);
       const pinned = await phoneClient.call('design.annotate', {
@@ -566,12 +592,12 @@ describe('boite design CLI and access boundaries', () => {
         annotation: { frameId: firstFrameId, x: 10, y: 20, text: 'Looks sharp on phone' },
       });
       expect(pinned.annotations).toHaveLength(1);
-      await expect(
+      expect(await thrown(
         phoneClient.call('design.create', { threadId, title: 'Blocked' }),
-      ).rejects.toThrow();
-      await expect(
+      )).toThrow();
+      expect(await thrown(
         phoneClient.call('design.delete', { threadId, slug: 'guarded' }),
-      ).rejects.toThrow();
+      )).toThrow();
     } finally {
       agentClient.close();
       phoneClient.close();
@@ -655,42 +681,42 @@ describe('boite design CLI and access boundaries', () => {
     const client = await harness.connect();
 
     // Bad explicit slug must not write any files to cwd or .boite/designs
-    await expect(
+    expect(await thrown(
       client.call('design.import', {
         threadId,
         slug: '../escape',
         source: { kind: 'claude-design', fileName: 'probe.html', html: '<style>:root{--a:#fff}</style><main>hi</main>' },
       }),
-    ).rejects.toThrow(/slug/i);
+    )).toThrow(/slug/i);
     expect(existsSync(join(cwd, 'tokens.css'))).toBe(false);
     expect(existsSync(join(cwd, 'frames'))).toBe(false);
 
     // Duplicate explicit slug on import is refused instead of silently overwriting
     await client.call('design.create', { threadId, slug: 'taken', title: 'Taken' });
-    await expect(
+    expect(await thrown(
       client.call('design.import', {
         threadId,
         slug: 'taken',
         source: { kind: 'claude-design', fileName: 'a.html', html: '<main>dup</main>' },
       }),
-    ).rejects.toThrow(/already exists/i);
+    )).toThrow(/already exists/i);
 
     // frame.write rejects reserved design.json, tokens.css and NUL paths
     for (const badFile of ['design.json', 'tokens.css', 'frames/a\0b.html']) {
-      await expect(
+      expect(await thrown(
         client.call('design.frame.write', {
           threadId,
           slug: 'taken',
           frame: { id: 'bad', title: 'Bad', file: badFile, x: 0, y: 0, width: 400, height: 300 },
           html: '<p>no</p>',
         }),
-      ).rejects.toThrow();
+      )).toThrow();
     }
 
     // resolveId for nonexistent pin is refused
-    await expect(
+    expect(await thrown(
       client.call('design.annotate', { threadId, slug: 'taken', resolveId: 'nonexistent', resolved: true }),
-    ).rejects.toThrow(/not found/i);
+    )).toThrow(/not found/i);
 
     // CLI guards: outside-checkout --file rejected, unknown flag rejected, frame add without --file preserves HTML
     const outsideRes = await boite(['design', 'frame', 'add', 'taken', 'leak', '--file', '/etc/passwd']);
@@ -734,8 +760,6 @@ describe('boite design CLI and access boundaries', () => {
     await client.call('design.get', { threadId, slug: 'watch-rearm-2' });
     seen.length = 0;
 
-    // Wait past self-write suppression window, then edit directly on disk
-    await new Promise((r) => setTimeout(r, 400));
     writeFileSync(
       join(cwd, '.boite', 'designs', 'watch-rearm-2', created2.frames[0]!.file),
       '<section><h1>Re-armed watcher</h1></section>',

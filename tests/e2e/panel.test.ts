@@ -9,7 +9,7 @@ let page: BrowserPage;
 const id = (name: string) => `[data-testid="${name}"]`;
 
 async function capture(name: string) {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 
@@ -27,14 +27,14 @@ async function phone(on: boolean) {
 beforeAll(async () => {
   const port = await freePort();
   server = await startDevUi(port);
-  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent&long=1`, windowSize: { width: 1310, height: 820 } });
+  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent&long=1&contactNotice=0`, windowSize: { width: 1310, height: 820 } });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
   await onStore(`await store.open('t-trace');`);
   await page.waitFor(`document.querySelector('${id('panel-toggle')}')`);
   // A cold vite and a cold Chromium on a loaded runner: the budget readability.test.ts gives the same start.
 }, 90_000);
 
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('the browser follows layout changes without measuring its slot on every idle frame', async () => {
   await onStore(`store.panel.closeAll(); store.panel.open('browser');`);
@@ -90,6 +90,31 @@ test('the browser follows layout changes without measuring its slot on every idl
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await phone(false);
   await onStore(`store.panel.closeAll();`);
+  // Sixty idle frames alone take a second, and the file's first test loads the
+  // browser surface cold: 2.3 to 3.1 s on the Windows runner when it passed, past
+  // the 5 s default once (2026-10-11), and up to 4.9 s on a loaded workstation.
+}, 60_000);
+
+test('a browser keeps its live page and form across conversation switches and closes explicitly at both widths', async () => {
+  for (const narrow of [false, true]) {
+    await phone(narrow);
+    await onStore(`await store.open('t-trace'); store.panel.closeAll(); const surface = store.panel.open('browser'); globalThis.__persistentTab = surface.id;`);
+    await page.waitFor(`document.querySelector('iframe[data-browser-id="' + globalThis.__persistentTab + '"]')?.style.display === 'block'`);
+    await page.evaluate(`(() => { const frame = document.querySelector('iframe[data-browser-id="' + globalThis.__persistentTab + '"]'); globalThis.__persistentFrame = frame; frame.contentDocument.body.innerHTML = '<label>Draft <input id="persistent-draft" value="Keep this form"></label>'; frame.contentWindow.__pageState = 'preserved'; })()`);
+    await capture(narrow ? 'browser-persistent-phone-before.png' : 'browser-persistent-desktop-before.png');
+    await onStore(`const other = store.threads.find(t => t.id !== 't-trace' && !t.archived); await store.open(other.id); store.panel.open('browser');`);
+    await page.waitFor(`globalThis.__persistentFrame.style.display === 'none'`);
+    expect(await page.evaluate(`globalThis.__persistentFrame.isConnected && globalThis.__persistentFrame.contentWindow.__pageState === 'preserved'`)).toBe(true);
+    await onStore(`await store.open('t-trace'); store.panel.activate(globalThis.__persistentTab);`);
+    await page.waitFor(`globalThis.__persistentFrame.style.display === 'block'`);
+    expect(await page.evaluate(`document.querySelector('iframe[data-browser-id="' + globalThis.__persistentTab + '"]') === globalThis.__persistentFrame`)).toBe(true);
+    expect(await page.evaluate(`globalThis.__persistentFrame.contentDocument.querySelector('#persistent-draft').value`)).toBe('Keep this form');
+    await capture(narrow ? 'browser-persistent-phone-after.png' : 'browser-persistent-desktop-after.png');
+    await onStore(`store.panel.close(globalThis.__persistentTab);`);
+    await page.waitFor(`!globalThis.__persistentFrame.isConnected`);
+  }
+  await phone(false);
+  await onStore(`store.panel.closeAll();`);
 });
 
 test('the panel opens on its launcher, and the workbench surfaces fit both widths', async () => {
@@ -99,32 +124,48 @@ test('the panel opens on its launcher, and the workbench surfaces fit both width
   await page.waitFor(`document.querySelector('${id('panel-launcher')}')`);
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('panel-launcher')} .card')).map(card => card.dataset.testid)`)).toEqual([
     'launch-agents',
-    'launch-workflow',
-    'launch-browser',
+    'launch-messages',
+    'launch-agent-browser',
+    'launch-device',
     'launch-changes',
     'launch-files',
     'launch-tasks',
     'launch-trace'
   ]);
-  // A page needs the shell's webview, so the browser card is the one refused here.
-  expect(await page.evaluate(`document.querySelector('${id('launch-browser')}').disabled`)).toBe(true);
+  // One browser, the conversation's, on every client; the cards carry no subtitle.
+  expect(await page.evaluate(`document.querySelector('${id('launch-agent-browser')}').disabled`)).toBe(false);
+  expect(await page.evaluate(`document.querySelector('${id('launch-agent-browser')}').textContent.replace(/\\s+/g, ' ').trim()`)).toBe('Browser B');
   expect(await page.evaluate(`document.querySelector('${id('launch-changes')}').disabled`)).toBe(false);
   await capture('panel-launcher.png');
 
   await page.click(id('launch-changes'));
   await page.waitFor(`document.querySelectorAll('${id('changes-row')}').length === 7`);
-  await page.click(`${id('changes-row')}[data-path="src/components/RightPanel.svelte"]`);
-  await page.waitFor(`document.querySelector('${id('diff-view')}')`);
-  expect(await page.evaluate(`document.querySelector('${id('changes-row')}[data-path="src/components/RightPanel.svelte"]').getAttribute('aria-selected')`)).toBe('true');
+  // The changes are one document: a file is picked from the count's file menu,
+  // which opens its section and makes it the file the tab remembers.
+  const pick = async (path: string) => {
+    await page.click(id('changes-pager'));
+    await page.click(`${id('changes-outline-file')}[data-value="${path}"]`);
+    await page.waitFor(`document.querySelector('${id('changes-row')}[data-path="${path}"]')?.getAttribute('aria-current') === 'true' && document.querySelector('${id('diff-view')}[data-path="${path}"]')`);
+  };
+  await pick('src/components/RightPanel.svelte');
+  expect(await page.evaluate(`document.querySelectorAll('${id('changes-row')}[aria-current=true]').length`)).toBe(1);
   await capture('changes-desktop.png');
-  // Both signs must color the complete line, including highlighted tokens.
-  await page.click(`${id('changes-row')}[data-path="src/lib/store.svelte.ts"]`);
-  await page.waitFor(`document.querySelector('${id('diff-view')}')?.dataset.path === 'src/lib/store.svelte.ts' && document.querySelector('.row.add .hljs-keyword')`);
+  // Both signs mark the complete line: an added and a removed line wear
+  // different washes and sign colours, while highlighted tokens keep their
+  // code's own colour on that wash.
+  await pick('src/lib/store.svelte.ts');
+  const storeDiff = `${id('diff-view')}[data-path="src/lib/store.svelte.ts"]`;
+  await page.waitFor(`document.querySelector('${storeDiff} .row.add .hljs-keyword')`);
   expect(await page.evaluate(`(() => {
-    const add = document.querySelector('.row.add .text');
-    const remove = document.querySelector('.row.remove .text');
-    return !!remove && getComputedStyle(add).color !== getComputedStyle(remove).color
-      && getComputedStyle(add.querySelector('span')).color === getComputedStyle(add).color;
+    const add = document.querySelector('${storeDiff} .row.add');
+    const remove = document.querySelector('${storeDiff} .row.remove');
+    const plain = document.querySelector('${storeDiff} .row.context, ${storeDiff} .row:not(.add):not(.remove):not(.gap):not(.empty)');
+    const fill = (row) => getComputedStyle(row).backgroundColor;
+    const keyword = document.querySelector('${storeDiff} .row.add .hljs-keyword');
+    return !!remove && !!plain
+      && fill(add) !== fill(remove) && fill(add) !== fill(plain) && fill(remove) !== fill(plain)
+      && getComputedStyle(add.querySelector('.gutter')).color !== getComputedStyle(remove.querySelector('.gutter')).color
+      && getComputedStyle(keyword).color !== getComputedStyle(keyword.closest('.text')).color;
   })()`)).toBe(true);
   await capture('changes-colors-desktop.png');
   expect(await page.evaluate(`(() => { const panel = document.querySelector('${id('changes-panel')}'); return panel.scrollWidth <= panel.clientWidth; })()`)).toBe(true);
@@ -189,8 +230,9 @@ test('the panel opens on its launcher, and the workbench surfaces fit both width
   expect(await page.evaluate(`(() => { const rows = Array.from(document.querySelectorAll('${id('changes-row')}')); const list = rows[0].parentElement.getBoundingClientRect(); return rows.every(row => row.getBoundingClientRect().right <= list.right + 1); })()`)).toBe(true);
 
   await phone(false);
-  await page.click(id('panel-toggle'));
-  await page.waitFor(`document.querySelector('${id('panel-toggle')}').getAttribute('aria-pressed') === 'false'`);
+  // Open, the header's door is the panel switcher; the panel's own close hides it.
+  await page.click(id('panel-close'));
+  await page.waitFor(`document.querySelector('${id('panel-toggle')}')?.getAttribute('aria-pressed') === 'false'`);
 }, 60_000);
 
 /** The middle of an element, in the page's own pixels, for a real pointer. */
@@ -307,3 +349,51 @@ test('an unsaved edit survives a tab switch and its tab asks before closing, at 
   await phone(false);
   await onStore(`store.panel.closeAll();`);
 }, 60_000);
+
+test('the tab strip keeps its chevrons still at every width down to the narrowest', async () => {
+  await onStore(`store.panel.closeAll(); store.panel.open('agents'); store.panel.open('messages');`);
+  await page.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 2`);
+  // Each width gets a few frames to settle, then must hold: the chevrons used to
+  // come and go on every frame where the tabs overflowed by a few pixels.
+  const flipping = await page.evaluate<number[]>(`(async () => {
+    const { rightPanel } = await import('/src/lib/right-panel.svelte.ts');
+    const before = rightPanel.width;
+    const frame = () => new Promise(requestAnimationFrame);
+    const chevrons = () => document.querySelector('${id('panel-titlebar')}').querySelectorAll('.chev').length;
+    const flipping = [];
+    for (let width = 300; width <= 420; width += 2) {
+      rightPanel.width = width;
+      for (let i = 0; i < 3; i++) await frame();
+      let last = chevrons(), flips = 0;
+      for (let i = 0; i < 8; i++) { await frame(); const now = chevrons(); if (now !== last) flips++; last = now; }
+      if (flips > 0) flipping.push(width);
+    }
+    rightPanel.width = before;
+    return flipping;
+  })()`);
+  expect(flipping).toEqual([]);
+  await onStore(`store.panel.closeAll();`);
+}, 60_000);
+
+test('under reduced motion the gutter number lands on the band in the task that moves them', async () => {
+  // Windows with animation effects off reports reduced motion, where app.css cuts every transition to 0.01ms:
+  // an element that names no transition would still move a frame late, and a slow runner reads it in that frame.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  try {
+    await onStore(`store.panel.closeAll(); store.panel.openFile('src/lib/store.svelte.ts', 20);`);
+    await page.waitFor(`document.querySelector('${id('file-highlight')}')?.dataset.line === '20'`);
+    await page.settleAnimations();
+    const gap = await page.evaluate<number>(`import('/src/lib/store.svelte.ts').then(async ({ store }) => {
+      const landed = () => document.querySelector('${id('file-highlight')}')?.dataset.line === '64';
+      // Read in the microtask after the one that moved them, before any frame.
+      const moved = new Promise(resolve => { const watch = new MutationObserver(() => { if (landed()) { watch.disconnect(); resolve(); } }); watch.observe(document.body, { subtree: true, attributes: true, childList: true }); });
+      store.panel.openFile('src/lib/store.svelte.ts', 64);
+      if (!landed()) await moved;
+      return document.querySelector('${id('file-highlight')}').getBoundingClientRect().top - document.querySelector('${id('file-line')}[data-line="64"]').getBoundingClientRect().top;
+    })`);
+    expect(Math.abs(gap)).toBeLessThan(1.5);
+  } finally {
+    await page.send('Emulation.setEmulatedMedia', { features: [] });
+    await onStore(`store.panel.closeAll();`);
+  }
+});

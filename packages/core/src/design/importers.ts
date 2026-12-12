@@ -260,8 +260,7 @@ function layoutImportedFrames(rawFrames: RawFrame[]): { frames: DesignFrame[]; h
       height: dims.height,
       device: raw.device ?? guessDevice(dims.width),
     });
-    const html = raw.html.length > DESIGN_HTML_MAX_BYTES ? raw.html.slice(0, DESIGN_HTML_MAX_BYTES) : raw.html;
-    htmlById[unique] = html;
+    htmlById[unique] = raw.html;
     cursorX += dims.width + FRAME_GAP;
     rowHeight = Math.max(rowHeight, dims.height);
   }
@@ -517,7 +516,7 @@ export function parseFigmaUrl(rawUrl: string): { fileKey: string; nodeId?: strin
   } catch {
     throw refused(`invalid Figma URL: ${rawUrl}`, { url: rawUrl });
   }
-  if (!/(^|\.)figma\.com$/i.test(parsed.hostname)) {
+  if (parsed.protocol !== 'https:' || !/(^|\.)figma\.com$/i.test(parsed.hostname)) {
     throw refused(`expected a figma.com URL, got ${parsed.hostname}`, { url: rawUrl });
   }
   const match = /^\/(design|file|proto)\/([A-Za-z0-9_-]+)/.exec(parsed.pathname);
@@ -544,7 +543,9 @@ async function importFigmaApi(
   const endpoint = nodeId
     ? `https://api.figma.com/v1/files/${encodeURIComponent(fileKey)}/nodes?ids=${encodeURIComponent(nodeId)}`
     : `https://api.figma.com/v1/files/${encodeURIComponent(fileKey)}`;
-  const res = await fetch(endpoint, { headers: { 'X-Figma-Token': token } });
+  const res = await fetch(endpoint, {
+    headers: { 'X-Figma-Token': token }, signal: AbortSignal.timeout(30_000), redirect: 'error',
+  });
   if (!res.ok) {
     throw refused(`Figma API returned HTTP ${res.status}`, { status: res.status, fileKey });
   }
@@ -554,7 +555,8 @@ async function importFigmaApi(
     nodes?: Record<string, { document?: Record<string, unknown> }>;
   };
   try {
-    payload = (await res.json()) as typeof payload;
+    const { readCapped } = await import('../announcements/service.ts');
+    payload = JSON.parse(await readCapped(res, DESIGN_IMPORT_MAX_BYTES)) as typeof payload;
   } catch (error) {
     throw refused(`Figma API response was not valid JSON: ${(error as Error).message}`, { fileKey });
   }
@@ -590,7 +592,9 @@ async function importFigmaApi(
     html: f.html,
     device: guessDevice(f.width),
   }));
-  return buildDocument(slug, title, 'figma-api', source.url, rawFrames, rendered.tokensCss, vars, {}, []);
+  const origin = new URL(`https://www.figma.com/design/${fileKey}`);
+  if (nodeId) origin.searchParams.set('node-id', nodeId);
+  return buildDocument(slug, title, 'figma-api', origin.href, rawFrames, rendered.tokensCss, vars, {}, []);
 }
 
 async function importFigmaClipboard(

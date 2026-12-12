@@ -1,7 +1,10 @@
-import type { ImageAttachment, NativeAgentUpdate, QuestionAnswer, QuestionOption, ToolStatus, Usage } from '@boite/contracts';
-import type { TurnContext } from '../types.ts';
-import type { CodexItem, CodexQuestion, CodexThreadOpened, CodexTokenUsage, ToolView } from './protocol.ts';
+import type { AgentTask, ImageAttachment, NativeAgentUpdate, QuestionAnswer, QuestionOption, ToolStatus, Usage } from '@boite/contracts';
+import type { MediaAttachment, SessionContext, TurnContext } from '../types.ts';
+import { stringify } from '../tool-text.ts';
+import type { CodexItem, CodexThreadOpened, CodexTokenUsage, ToolView } from './protocol.ts';
 import { AGENT_OWN_MODEL, COMMAND_TOOL_NAME, FILE_CHANGE_TOOL_NAME, SLEEP_TOOL_NAME } from './protocol.ts';
+import { answerText } from '../../attachments.ts';
+export { questionTextOf } from '../../attachments.ts';
 
 // ---------------------------------------------------------------------------
 // Mapping helpers
@@ -11,23 +14,7 @@ export function textOf(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-export function stringify(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value) ?? null;
-  } catch {
-    return String(value);
-  }
-}
 
-/** The header and the question itself, whichever of the two the server filled. */
-export function questionTextOf(entry: CodexQuestion): string {
-  const header = textOf(entry.header).trim();
-  const body = textOf(entry.question).trim();
-  if (header.length > 0 && body.length > 0 && header !== body) return `${header}: ${body}`;
-  return body.length > 0 ? body : header;
-}
 
 /** A string option, or an object with an id and a label, becomes one card row. */
 export function optionsOf(raw: unknown): QuestionOption[] {
@@ -64,7 +51,7 @@ export function answerTextOf(answer: QuestionAnswer, options: QuestionOption[]):
   const picked = answer.optionIds
     .map((id) => options.find((option) => option.id === id)?.label ?? id)
     .join(', ');
-  const text = answer.text ?? '';
+  const text = answerText(answer);
   if (picked.length > 0 && text.length > 0) return `${picked}: ${text}`;
   return picked.length > 0 ? picked : text;
 }
@@ -108,6 +95,7 @@ export function toolViewOf(item: CodexItem, completed = false): ToolView | null 
         input: { command: item.command ?? '', cwd: item.cwd ?? null },
         output: item.aggregatedOutput ?? null,
         status: itemStatus(item.status),
+        exitCode: item.exitCode ?? null,
       };
     case 'fileChange':
       return {
@@ -151,16 +139,62 @@ function collaborationView(item: CodexItem): ToolView {
   return { name: 'Agent', input: { action: item.tool, agents: ids, prompt: item.prompt, model: item.model }, output: stringify(states), status: itemStatus(item.status), nativeAgents };
 }
 
-/**
- * `TokenUsageBreakdown.last`, the numbers of the turn that just ran. Codex
- * carries no price on the wire, so the cost stays null and the UI says so.
- */
-export function mapUsage(last: CodexTokenUsage): Usage {
+/** The four counts of a `TokenUsageBreakdown`, with Codex's own meaning: `input` includes both cache counts. */
+export interface CodexTokenCounts {
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+}
+
+export function countsOf(usage: CodexTokenUsage): CodexTokenCounts {
   return {
-    inputTokens: last.inputTokens ?? 0,
-    outputTokens: last.outputTokens ?? 0,
-    cacheReadTokens: last.cachedInputTokens ?? 0,
-    cacheWriteTokens: last.cacheWriteInputTokens ?? 0,
+    input: usage.inputTokens ?? 0,
+    cached: usage.cachedInputTokens ?? 0,
+    cacheWrite: usage.cacheWriteInputTokens ?? 0,
+    output: usage.outputTokens ?? 0,
+  };
+}
+
+/**
+ * What one `thread/tokenUsage/updated` adds to a turn. `last` is a single
+ * model request, and a turn makes one per tool round, so the turn sums them.
+ * `total` is cumulative for the Codex thread: its growth since the turn's
+ * previous update counts each request once, even when Codex repeats an update.
+ * The first update of a turn, or a `total` that went down, falls back to `last`.
+ */
+export function usageDelta(
+  previousTotal: CodexTokenCounts | null,
+  total: CodexTokenUsage | undefined,
+  last: CodexTokenUsage,
+): CodexTokenCounts {
+  if (previousTotal === null || !total) return countsOf(last);
+  const now = countsOf(total);
+  const delta = {
+    input: now.input - previousTotal.input,
+    cached: now.cached - previousTotal.cached,
+    cacheWrite: now.cacheWrite - previousTotal.cacheWrite,
+    output: now.output - previousTotal.output,
+  };
+  return Object.values(delta).some((n) => n < 0) ? countsOf(last) : delta;
+}
+
+export function addCounts(a: CodexTokenCounts, b: CodexTokenCounts): CodexTokenCounts {
+  return { input: a.input + b.input, cached: a.cached + b.cached, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output };
+}
+
+/**
+ * The turn's summed counts as a Boite `Usage`, whose input holds neither
+ * cache count: Codex's does, so both come out here, once, and the journal
+ * stores buckets that read the same for every provider. Codex carries no
+ * price on the wire, so the cost stays null and the UI says so.
+ */
+export function mapUsage(counts: CodexTokenCounts): Usage {
+  return {
+    inputTokens: Math.max(0, counts.input - counts.cached - counts.cacheWrite),
+    outputTokens: counts.output,
+    cacheReadTokens: counts.cached,
+    cacheWriteTokens: counts.cacheWrite,
     costUsdEquivalent: null,
   };
 }
@@ -176,12 +210,25 @@ export function servedOf(opened: CodexThreadOpened): { model: string | null; pro
 /**
  * The model this turn asks for, or null for the agent's own. `default` is the
  * descriptor's way of saying "whatever Codex is configured on", and Codex has
- * no model by that name, so it never reaches the wire.
+ * no model by that name, so it never reaches the wire. A turn that runs
+ * another model than its selection's, a usage limit resume on the model its
+ * quota check confirmed, asks for that one (`TurnExecution.effectiveModel`).
  */
-export function modelOf(ctx: TurnContext): string | null {
+export function modelOf(ctx: SessionContext | Pick<TurnContext, 'thread' | 'turn'>): string | null {
+  const effective = 'turn' in ctx ? ctx.turn.execution?.effectiveModel : undefined;
+  if (effective !== undefined) return effective;
   const model = ctx.thread.model;
   if (model === null || model === AGENT_OWN_MODEL) return null;
   return model;
+}
+
+/**
+ * One `UserInput` per native sound: `localAudio`, the stored copy's path,
+ * which the app-server reads itself. Codex has no video input and the driver
+ * declares only `audio` (`CODEX_MEDIA`), so no video gets here.
+ */
+export function mediaInputsOf(media: readonly MediaAttachment[] = []): { type: 'localAudio'; path: string }[] {
+  return media.flatMap(entry => entry.kind === 'audio' ? [{ type: 'localAudio' as const, path: entry.path }] : []);
 }
 
 /** One `UserInput` image variant per attachment, a data URL as the app-server takes it. */
@@ -199,15 +246,29 @@ export function imageInputsOf(attachments: ImageAttachment[]): { type: 'image'; 
  * then, so a change reaches the running app-server with the next prompt. The
  * permission mode is, unlike the ACP driver's key: Codex takes the
  * `approvalPolicy` and `sandbox` pair on `thread/start` and `thread/resume` and
- * has no call that changes it on a live thread, so a change there is the one
- * thing that still drops the process.
+ * has no call that changes it on a live thread. The compaction limit has the
+ * same restriction: a change reopens the session before its next turn.
  */
-export function sessionKey(ctx: TurnContext): string {
+export function sessionKey(ctx: SessionContext): string {
   return JSON.stringify({
     cwd: ctx.thread.cwd,
+    generation: ctx.thread.sessionGeneration ?? 0,
     permissionMode: ctx.thread.permissionMode,
+    contextMode: ctx.thread.contextMode ?? null,
+    autoCompactTokens: ctx.autoCompactTokens?.() ?? null,
     accountId: ctx.account.id,
     providerId: ctx.provider.id,
     env: ctx.accountEnv,
+    mcp: ctx.thread.contextMode?.mcp === false ? false : ctx.mcpRevision,
+    protection: ctx.protectedExecution?.fingerprint ?? null,
+  });
+}
+
+/** `turn/plan/updated`: the turn's tasks, keeping the wire's two in-progress spellings. Null for no plan. */
+export function planTasksOf(plan: unknown): AgentTask[] | null {
+  if (!Array.isArray(plan)) return null;
+  return plan.flatMap((entry, index) => {
+    if (!entry || typeof entry.step !== 'string') return [];
+    return [{ id: String(index), text: entry.step, status: entry.status === 'completed' ? 'completed' as const : entry.status === 'inProgress' || entry.status === 'in_progress' ? 'in_progress' as const : 'pending' as const }];
   });
 }

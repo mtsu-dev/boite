@@ -1,181 +1,164 @@
-# Agent brain
+# Brain
 
-Settings > Brain connects an existing folder on the selected core's
-machine. Browse opens the system folder dialog in the desktop app with a local
-core, and Boite's folder list elsewhere; the path can also be typed. Then select
-Connect folder.
-Each core stores its own path, so the
-same repository can live at different locations on different computers.
+The brain is a folder of instructions and skills that every agent in Boite
+shares. Connect it once and Claude Code, Codex and the others all start each
+conversation with the same rules and the same skill catalog. Keep it in Git to
+use the same brain on several computers.
 
-Only owners can inspect or configure a brain and synchronize it. A paired
-device cannot call these methods. An owner using a phone-sized browser has the
-same controls. The connected folder shows Synchronize and a Use with agents
-switch, which saves immediately. Change folder reveals the path editor and
-Disconnect, which removes the setting and leaves the files alone.
-Instructions, Skills and Plugins each have a tab with a count. Select a file
-to expand its description and path; Git details stay under Sync details.
+## Connect a folder
 
-## Detection
+1. Open Settings, Instructions and skills.
+2. Press Browse and pick the folder, or type its path.
+3. Press Connect folder.
+4. Leave Share instructions automatically on to add the instructions and the
+   skill catalog to each turn.
 
-Boite reads these instruction entrypoints at the folder root: `AGENTS.md`,
-`.agents/AGENTS.md`, `CLAUDE.md` and `GEMINI.md`.
+Each machine keeps its own path, so the same repository can live in different
+places on different computers. Change folder edits the path. Disconnect
+removes the setting and leaves your files alone.
 
-The catalog scans `skills`, `.agents/skills`, `.claude/skills`, `.codex/skills`,
-`plugins`, `.claude/plugins` and `.codex/plugins`. A skill is a `SKILL.md` with
-YAML frontmatter containing a nonempty name and description. An agent plugin
-has a `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` manifest with
-a nonempty name. Malformed entries remain visible with their file and reason.
+## What Boite reads
 
-Links inside the folder are followed once; links outside it are reported and
-not read. Git metadata, dependencies and secret directories are skipped.
-Inventory is bounded to 500 entries, 2,000 directories, six nested levels and
-64 KiB per file. Reaching a bound appears as a problem in the inventory.
-
-Plugin detection does not install or enable a plugin. The agent's own plugin
-manager still owns that operation. This catalog is separate from Boite's
-native extensions in Settings > Plugins. It does not inventory other agent
-profiles elsewhere on the machine.
-
-Hooks have a card of their own on this page: each agent's hook sources, whether
-its isolated accounts have them, and the runs that blocked or failed since the
-core started ([hooks.md](hooks.md)).
-
-## Instructions in conversations
-
-When sharing is enabled, the core prepends the contents of the two `AGENTS.md`
-entrypoints and the valid skill names, descriptions and absolute paths to
-normal turns. Claude additionally gets `CLAUDE.md`; Antigravity gets `GEMINI.md`.
-Skill bodies stay on disk for the agent to read when needed. Project instruction
-files still follow each agent's native discovery rules.
-
-The shared driver context carries the prefix, including on warm sessions.
-The user's journalled message remains unchanged. Each normal turn picks up
-edits to the entry files and the catalog, so a refresh or process restart is
-unnecessary. The core keeps its last scan and, before each turn, stats every
-path that scan looked at: the entry files, each catalog folder and each skill
-or plugin file, present or absent. Any difference in time or size means a new
-scan. A path changed within two seconds of a scan is not trusted, so an edit on
-a file system with coarse times is not missed. On a 26-entry brain this took a
-turn from 32 ms of scanning to about 6 ms of stats (2026-09-25).
-Missing folders or unreadable instruction files fail the turn instead of silently
-dropping their content. The combined prefix is limited to 128 KiB.
-
-### Boite guide
-
-Boite injects its environment guide before every normal request, including
-resumed sessions and requests made without a connected brain. The guide covers
-the CLI, panel, attachments, tasks and project todos. It lives in
-`packages/core/src/agent-guide.ts`; no instruction file is created or edited.
-There is no guide switch in Brain settings. Older saved `boiteGuide` values
-remain readable by older clients but cannot turn off automatic injection.
-
-With "Asynchronous questions" off, the guide omits the `boite ask` line. The
-test-only echo driver always omits that line because it parses question text
-as a test directive. Real drivers follow the asynchronous-questions setting.
-The guide exists only in the turn prefix: the brain's Git status and global
-instruction links stay untouched. A harness started outside Boite never reads it.
-
-Native slash commands, compaction and coordination turns in existing sessions
-do not receive this prefix. Disconnecting a brain stops its shared instructions
-and keeps Boite's environment guide. Instructions already in session history
-remain there; start a new thread to remove them from context.
-
-Coordination and delegation add compact instructions only when enabled for
-the thread, independently of the brain. These name authorized contacts and
-profiles, messaging commands, shared-checkout rules and current limits.
-Delegation also teaches dynamic workflows: `after`, `forEach`, `when` and
-`boite workflow extend`, with `boite workflow help` for the full format.
-
-## Global instructions
-
-Global AGENTS.md links the brain's root `AGENTS.md` into the user profiles on
-the core's machine. The switch is off by default and requires Use with agents.
-These links also apply outside Boite, when the harness loads its global rules.
-
-| Harness | Default destination |
+| In the folder | Read as |
 | --- | --- |
-| Claude Code | `~/.claude/CLAUDE.md` |
-| Codex | `~/.codex/AGENTS.md` |
-| OpenCode | `~/.config/opencode/AGENTS.md` |
-| pi | `~/.pi/agent/AGENTS.md` |
-| Grok | `~/.grok/AGENTS.md` |
-| Gemini / Antigravity | `~/.gemini/GEMINI.md` |
-| Muse | `~/.config/muse/AGENTS.md` |
+| `AGENTS.md`, `.agents/AGENTS.md` | Instructions, for every agent |
+| `CLAUDE.md` | Instructions, for Claude Code only |
+| `GEMINI.md` | Instructions, for Antigravity only |
+| `skills`, `.agents/skills`, `.claude/skills`, `.codex/skills` | Skills: each a `SKILL.md` with a name and a description |
+| `plugins`, `.claude/plugins`, `.codex/plugins` | Agent plugins, listed only |
 
-Profile overrides from the core's environment are honored: `CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`, `XDG_CONFIG_HOME`, `PI_CODING_AGENT_DIR`, `GROK_HOME` and
-`GEMINI_HOME`. Separate account profiles still receive Boite's turn prefix;
-this switch manages the global user profiles listed above.
+The page shows Instructions, Skills and Plugins tabs with a count each. Select
+a file to see its description and path. A malformed entry stays listed with
+the reason.
 
-Existing files move to a unique adjacent backup before linking. Disabling
-global instructions, disabling sharing or disconnecting restores those files.
-Boite leaves matching links created elsewhere alone. If a managed link was
-replaced outside Boite, it preserves the replacement and backup and reports
-the destination under Connected harnesses. Directories and higher-priority
-`AGENTS.override.md` files in Codex or pi profiles are never replaced.
+- Edits apply on the next turn, with no restart.
+- Skill bodies stay on disk; the agent reads one when it needs it.
+- A skill marked `disable-model-invocation: true` becomes a `/name` command in
+  the message box's slash menu, even with Share instructions automatically
+  off. An agent's own command of the same name wins.
+- Boite does not install the plugins it lists. Install them through their
+  agent. Boite's own plugins are a separate thing, in Settings, Plugins.
+- Your brain does not reach a [mochi](mochis.md#memory-and-brain): it works
+  from its own brain folder. Threads it starts read yours as any thread does.
 
-Boite repairs missing managed links at core startup and after synchronization.
-Closing Boite leaves the links working. Git can replace `AGENTS.md` atomically
-without breaking them. Windows requires file-symlink permission, normally
-provided by Developer Mode; a refusal stays visible per harness.
+## Use it outside Boite too
 
-The source must be a readable, nonempty file within the brain, at most 64 KiB.
-Harness-specific size limits and discovery settings still apply. A running
-agent may need a new session to reload global rules. Use absolute paths for
-references that must work from different profile locations.
+Global AGENTS.md links the brain's `AGENTS.md` into the user profile of each
+agent listed under Connected harnesses on this machine, as `CLAUDE.md` for
+Claude Code and `GEMINI.md` for Antigravity, so the agents read it in a
+terminal as well. It is off
+by default and needs automatic sharing on. Existing files are backed up first
+and put back when you turn it off.
 
-Native discovery references: [Claude](https://code.claude.com/docs/en/memory),
-[Codex](https://learn.chatgpt.com/docs/agent-configuration/agents-md),
-[OpenCode](https://opencode.ai/docs/rules/),
-[pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/resource-loader.ts),
-[Grok](https://docs.x.ai/build/features/project-rules), and
-[Antigravity](https://antigravity.google/docs/rules-workflows).
+On Windows, these links need Developer Mode. If Windows refuses them, press
+Win+R, open `ms-settings:developers`, turn on Developer Mode, accept the
+confirmation, then come back to Instructions and skills and press Try again.
 
-## Synchronization
+## Sync between computers
 
-Use an existing Git checkout with a configured upstream on each computer.
-Git and authentication must already work on the machine hosting that core.
-A plain folder works for instruction sharing, without synchronization.
+Use a Git checkout with an upstream branch on each computer, with Git and its
+sign-in already working there. A plain folder still shares instructions, but
+does not sync.
 
-Synchronize fetches the configured remote, fast-forwards incoming commits and
-pushes outgoing commits to the upstream branch. It never stages, commits,
-stashes, resets, force-pushes or resolves conflicts. Local file changes,
-diverging histories, detached HEAD and a missing upstream stop the operation.
-Commit changes with Git before synchronizing. A second click cannot run a
-concurrent synchronization, and the folder cannot change during one.
-If the branch, upstream or HEAD changes during fetch, synchronization stops.
-Outgoing pushes name the checked commit rather than a mutable HEAD.
+- Synchronize fetches, fast-forwards incoming commits and pushes yours.
+- It never commits, stashes, resets or force-pushes. Uncommitted changes,
+  diverging histories or a missing upstream stop it: commit with Git first.
+- Pull automatically has two options, both off: At startup, and Periodically,
+  every 1 to 1440 minutes. Automatic pulls never push.
+- Sync details shows what is waiting to send and receive and the last sync.
 
-Boite records the last successful synchronization for this folder. The commit
-counts use local Git knowledge, refreshed by Synchronize. Authentication is
-noninteractive, repository hooks are disabled for these operations, and each
-Git command has a 30-second deadline. Git runs through the process registry
-and is stopped when the core closes.
+Boite does not clone a repository or commit your edits.
 
-Pull automatically has two independent options, both off by default: At startup
-and Periodically. The interval accepts 1 to 1440 minutes. Startup means starting
-the core hosting this folder, not opening a client connected to that core.
-Automatic pulls fetch and fast-forward only; they never push local commits.
-They use the same dirty-folder and divergence checks as Synchronize. A failure
-appears in the inventory and the next interval retries. The interval starts after
-the previous attempt finishes, and a manual synchronization takes priority.
-These settings apply even when Use with agents is off. Disconnect stops pulls;
-closing the core cancels the timer and drains its Git processes.
+## The Boite guide
 
-This version does not clone repositories, commit edits or copy files directly
-between machines.
+Separate from your brain, Boite gives every agent session a short guide to its
+own commands and panel, about 300 tokens. The Boite guide switch, on the
+connected folder's card, turns it off; it needs Share instructions
+automatically on. Short answers, in Settings, General, Agent replies, on by
+default, adds one paragraph to each turn asking for brief, plain answers;
+turning the Boite guide off removes it too.
 
-## Verification
+A mochi gets a longer guide of its own instead, the same for every mochi: who
+it is, how it talks, its memory, its wakes and its settings. With the switch
+off it keeps that guide, less the part on Boite's tools.
 
-`bun test packages/core/test/brain.test.ts` exercises detection, invalid entries,
-links, owner access, instruction delivery and synchronization between two
-temporary checkouts through a local bare remote. No personal brain is read.
+## Boite instructions
 
-`bun test packages/core/test/brain-links.test.ts` creates physical file symlinks
-in temporary profiles and checks source replacement, backups, restoration,
-profile overrides and preservation of user changes.
+Settings, Instructions and skills, Boite instructions shows every block of
+text Boite adds to what agents read, grouped by when it is sent: Every
+message, Conversation start, Mochi prompt, Subagents and Coordination. Each
+block shows the text agents get now.
 
-`bun test tests/e2e/brain.test.ts` exercises the settings flow, errors and
-disconnect through the in-memory client. Desktop and phone captures go to
-`tests/e2e/.artifacts/brain-*.png`. This does not test provider-side plugin
-loading, a live model, hosted Git authentication or a second physical machine.
+- **Edit** opens the block in a text box; **Save** keeps your text. The block
+  then carries an **Edited** mark.
+- Save an empty block to leave it out: agents no longer get it.
+- **Reset** puts one block back to Boite's text. **Reset all**, at the top of
+  the card, puts every block back after you confirm.
+- Blocks marked **Read-only** are written by Boite itself and cannot be
+  edited. Each shows its whole text; a highlighted part, such as the parent
+  thread or a skill's path, is a value Boite fills in for each conversation.
+  A block whose text changes with the case, such as a subagent whose parent
+  runs on another machine, lists each other form under the case that brings
+  it. When coordination is paused, the pause notice stays even if you empty the
+  Coordination guide.
+
+A block that is only sent in some cases, such as Automatic goals or Teams,
+says when under its name. Your text replaces Boite's in those same cases.
+
+Edits apply to conversations you start after saving. Short answers and the
+Subagents and Coordination blocks also reach open conversations on their next
+message. The Conversation start and Mochi prompt blocks reach an open
+conversation when its agent starts a new session. Each block holds up to
+4,000 characters.
+The Boite guide switch still turns the Conversation start blocks and Short
+answers off as a whole.
+
+## Hooks
+
+A hook is a script an agent runs on its own events, such as before a tool
+call or when a turn ends. Boite never runs one itself. It makes sure each of
+your accounts finds your hooks, and shows what they did on the Hooks card of
+this page, with or without a brain folder.
+
+| Agent | Where its hooks live | Runs reported |
+| --- | --- | --- |
+| Claude Code | `hooks` in its `settings.json`, plus plugin hooks | Yes |
+| Codex | `hooks.json`, each hook trusted in `config.toml` | Yes |
+| Grok | `hooks/*.json`, and Claude's `~/.claude/settings.json` | No |
+| pi | Its extensions | No |
+| OpenCode and OpenCode 2 | Its plugins | No |
+
+- Each agent has one row with what Boite found, such as "13 hooks". For
+  Claude Code and Codex it also counts runs, blocked, failed and skipped.
+  Open the row to see each source path.
+- Recent lists the runs that blocked or failed, newest first, with the agent,
+  event, hook and reason.
+- A hook that refuses your prompt or stops the turn also shows in the
+  conversation with its reason.
+- Counts start when Boite starts on this machine.
+- A Codex hook nobody reviewed counts as skipped. Review new hooks in your own
+  Codex profile; the next start copies the trust to your other accounts.
+
+Hooks still run in a mode that skips approvals. They are off in a Neutral
+[subagent](subagents.md#context-modes), in a mochi's own turns on Claude Code
+and Codex, and in Boite's own background checks.
+
+## Limits
+
+- Only the owner sees and changes the brain, from the desktop app or a
+  browser of any size. A paired device cannot.
+- Instructions already in a conversation stay there after you disconnect:
+  start a new conversation to drop them.
+- Instructions and catalog together are limited to 128 KiB. The scan stops
+  at 500 entries and 64 KiB per file, and says so.
+- Links that point outside the folder are reported and not read.
+
+## Going further
+
+- [Mochis](mochis.md): each mochi has a brain folder of its own, where its
+  routines run apart leave a note per run under `runs/`.
+- [Plugins](plugins.md): Boite's own extensions.
+- [Accounts](accounts.md): separate accounts and what they share.
+- [Subagents](subagents.md): context modes that leave the brain out.
+- Technical reference: [brain](internals/brain.md),
+  [hooks](internals/hooks.md).

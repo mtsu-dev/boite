@@ -20,22 +20,22 @@ export type PanelStart = 'launcher' | 'files' | 'changes';
  * screen and nothing else: the palette and the shortcuts still reach what it
  * opened, and whatever is open stays open.
  */
-export const CONTROL_IDS = [
-  'header.project',
+const CONTROL_IDS = [
   'header.branch',
   'header.context',
-  'header.agents',
   'header.terminal',
+  'composer.worktree',
   'sidebar.limits',
   'sidebar.add-project',
   'panel.agents',
-  'panel.workflow',
-  'panel.design',
-  'panel.browser',
+  'panel.messages',
+  'panel.agent-browser',
   'panel.changes',
   'panel.files',
+  'panel.design',
   'panel.tasks',
-  'panel.trace'
+  'panel.trace',
+  'panel.device'
 ] as const;
 export type ControlId = (typeof CONTROL_IDS)[number];
 

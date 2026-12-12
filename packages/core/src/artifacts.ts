@@ -1,47 +1,173 @@
-import { open } from 'node:fs/promises';
+import { open, mkdir, rename, unlink, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { basename } from 'node:path';
-import { ATTACHMENT_MAX_BYTES, type Message, type RpcParams } from '@boite/contracts';
+import { basename, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofPart, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
-import { refused } from './errors.ts';
+import { invalidParams, notFound, refused } from './errors.ts';
 import { newId } from './ids.ts';
+import type { SharedFilePermit } from './contacts/access-policy.ts';
 
-/** Snapshot bytes so a later edit, deletion or core restart cannot change a delivered file. */
-export async function publishArtifact(core: Core, params: RpcParams<'artifacts.publish'>): Promise<Message> {
-  const thread = core.threads.require(params.threadId);
-  if (thread.archived) throw refused('artifacts.publish needs an active thread', { threadId: thread.id });
-  const turn = core.journal.listTurns(thread.id).at(-1);
-  if (!turn) throw refused('artifacts.publish needs a thread with a turn', { threadId: thread.id });
-  const found = existingInside(thread.cwd, params.path, 'file', 'artifacts.publish path');
-  if (found.stats.size > ATTACHMENT_MAX_BYTES) throw refused('artifacts.publish file must be at most 5 MB', { path: params.path });
-  const file = await open(found.absolute, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  let data: Buffer;
+const tooLarge = (path: string) => refused('artifacts.publish file must be at most 512 MB', { path });
+
+/** A capture already encoded by the core, stored with the same lifecycle as a published file. */
+export async function snapshotWindowCapture(core: Core, name: string, bytes: Uint8Array): Promise<{ part: Extract<MessagePart, { type: 'artifact' }>; discard(): Promise<void> }> {
+  if (bytes.length > ARTIFACT_MAX_BYTES) throw tooLarge(name);
+  const id = randomUUID();
+  const directory = join(core.dataDir, 'artifacts');
+  await mkdir(directory, { recursive: true });
+  const path = join(directory, id);
+  const descriptor = await open(path, 'wx');
+  const discard = () => unlink(path).catch(() => {});
   try {
-    const opened = await file.stat();
+    try { await descriptor.writeFile(bytes); } finally { await descriptor.close(); }
+  } catch (error) {
+    await discard();
+    throw error;
+  }
+  return { part: { type: 'artifact', id, mimeType: 'image/png', name, bytes: bytes.length, windowCapture: true }, discard };
+}
+
+/** Copy in bounded chunks; even a source that grows during the copy cannot exceed the cap. */
+async function snapshot(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<{ part: MessagePart; stored: string | null }> {
+  const found = existingInside(cwd, path, 'file', 'artifacts.publish path');
+  if (found.stats.size > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+  const source = await open(found.absolute, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const id = randomUUID();
+  const directory = join(core.dataDir, 'artifacts');
+  const temporary = join(directory, `${id}.partial`);
+  const destination = join(directory, id);
+  let completed = false;
+  try {
+    const opened = await source.stat({ bigint: true });
+    permit?.opened?.(found.real, opened);
     if (!opened.isFile() || opened.dev !== found.stats.dev || opened.ino !== found.stats.ino) {
-      throw refused('artifacts.publish path changed while opening; try again', { path: params.path });
+      throw refused('artifacts.publish path changed while opening; try again', { path });
     }
-    // A bounded read also covers a file growing after the size check.
-    data = Buffer.alloc(ATTACHMENT_MAX_BYTES + 1);
+    await mkdir(directory, { recursive: true });
+    const output = await open(temporary, 'wx');
     let total = 0;
-    while (total < data.length) {
-      const read = await file.read(data, total, data.length - total, null);
-      if (!read.bytesRead) break;
-      total += read.bytesRead;
+    let pdfSignature = false;
+    try {
+      const buffer = Buffer.alloc(1024 * 1024);
+      let tail = '';
+      for (;;) {
+        const { bytesRead } = await source.read(buffer, 0, buffer.length, null);
+        if (!bytesRead) break;
+        if (permit) {
+          const text = buffer.subarray(0, bytesRead).toString('utf8');
+          permit.inspect(tail + text); tail = text.slice(-512);
+        }
+        if (total === 0) pdfSignature = buffer.subarray(0, Math.min(5, bytesRead)).toString() === '%PDF-';
+        total += bytesRead;
+        if (total > ARTIFACT_MAX_BYTES) throw tooLarge(path);
+        let written = 0;
+        while (written < bytesRead) {
+          const result = await output.write(buffer, written, bytesRead - written, null);
+          if (result.bytesWritten === 0) throw new Error('artifacts.publish could not write its snapshot');
+          written += result.bytesWritten;
+        }
+      }
+      await output.sync();
+    } finally { await output.close(); }
+    const name = basename(found.absolute);
+    permit?.check();
+    const mimeType = /\.pdf$/i.test(name)
+      ? pdfSignature ? 'application/pdf' : 'application/octet-stream'
+      : mediaOf(found.relative).mime;
+    if (total <= ATTACHMENT_MAX_BYTES) {
+      const data = (await readFile(temporary)).toString('base64');
+      return { part: { type: 'file', name, mimeType, data, source: found.relative }, stored: null };
     }
-    if (total > ATTACHMENT_MAX_BYTES) throw refused('artifacts.publish file must be at most 5 MB', { path: params.path });
-    data = data.subarray(0, total);
-  } finally { await file.close(); }
-  // The thread may have been archived while its file was being read.
-  if (core.threads.require(thread.id).archived) throw refused('artifacts.publish needs an active thread', { threadId: thread.id });
-  const mimeType = /\.pdf$/i.test(found.relative) ? 'application/pdf' : mediaOf(found.relative).mime;
-  const message: Message = {
-    id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
-    parts: [{ type: 'file', name: basename(found.absolute), mimeType, data: data.toString('base64') }],
-  };
-  core.journal.append({ type: 'artifact.published', threadId: thread.id, version: 1, payload: message }, () => core.journal.putMessage(message));
-  core.bus.emit('message.started', message);
-  core.bus.emit('message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
-  return message;
+    await rename(temporary, destination);
+    completed = true;
+    return { part: { type: 'artifact', id, name, mimeType, bytes: total, source: found.relative }, stored: destination };
+  } finally {
+    await source.close();
+    if (!completed) await unlink(temporary).catch(() => {});
+  }
+}
+
+/** Snapshots survive edits, removal of the source, and core restarts. */
+export async function publishArtifact(core: Core, params: RpcParams<'artifacts.publish'>): Promise<Message> {
+  return publish(core, params.threadId, params.path, []);
+}
+
+export async function publishProof(core: Core, params: RpcParams<'artifacts.prove'>): Promise<Message> {
+  core.sharedAccess.denyTool(params.threadId);
+  const { threadId, messageId } = params;
+  core.threads.require(threadId);
+  const source = core.journal.getMessage(messageId, threadId);
+  if (!source) {
+    throw notFound(`message ${messageId} is not a message of thread ${threadId}`, { messageId });
+  }
+  let proof: MessagePart;
+  try {
+    proof = proofPart(params, source.parts);
+  } catch (error) {
+    if (error instanceof ProofInputError) throw invalidParams(error.message, { field: error.field });
+    throw error;
+  }
+  return publish(core, threadId, params.path, [core.secrets.maskPart(threadId, proof)]);
+}
+
+async function publish(core: Core, threadId: string, path: string | undefined, parts: MessagePart[]): Promise<Message> {
+  const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
+  const thread = core.threads.require(threadId);
+  const permit = path === undefined ? undefined : core.sharedAccess.file(thread.id, path, 'publish');
+  if (thread.archived) throw refused(`${method} needs an active thread`, { threadId });
+  const turn = core.journal.lastTurn(thread.id);
+  if (!turn) throw refused(`${method} needs a thread with a turn`, { threadId });
+  if (path === undefined && !parts.length) throw invalidParams('artifacts.publish.path: expected a file path', { field: 'path' });
+  const file = path === undefined ? undefined : await snapshot(core, thread.cwd, path, permit);
+  let committed = false;
+  try {
+    if (core.threads.require(thread.id).archived) throw refused(`${method} needs an active thread`, { threadId });
+    permit?.check();
+    const message: Message = {
+      id: newId('msg_'), threadId: thread.id, turnId: turn.id, role: 'assistant', state: 'complete', createdAt: Date.now(),
+      parts: file ? [...parts, file.part] : parts,
+    };
+    core.sharedAccess.published(thread.id, message.id, [permit]);
+    core.journal.append({ type: 'artifact.published', threadId: thread.id, version: 1, payload: message }, () => core.journal.putMessage(message));
+    committed = true;
+    if (core.threads.runner.handles.has(thread.id) && core.journal.getTurn(turn.id)?.status === 'running') {
+      core.threads.runner.answerAfter.set(turn.id, message.createdAt);
+    }
+    core.bus.emit('message.started', message);
+    core.bus.emit('message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
+    return message;
+  } finally {
+    if (!committed && file?.stored) await unlink(file.stored).catch(() => {});
+  }
+}
+
+/** Authorization names the message as well as the thread; an id alone is never a file capability. */
+export async function readArtifact(core: Core, params: RpcParams<'artifacts.read'>): Promise<ArtifactContent> {
+  const problem = chatPreviewSizeProblem(params.previewMax);
+  if (problem) throw invalidParams(`artifacts.read.previewMax: expected one of ${problem.expected}`, problem);
+  const thread = core.threads.require(params.threadId);
+  const message = core.journal.getMessage(params.messageId);
+  const part = message?.threadId === params.threadId
+    ? message.parts.find((p) => p.type === 'artifact' && p.id === params.artifactId) : null;
+  if (part?.type !== 'artifact' || !/^[a-f0-9-]{36}$/.test(part.id)) throw refused('artifacts.read needs an artifact from this message and thread');
+  const permit = core.sharedAccess.publication(params.threadId, params.messageId);
+  const found = existingInside(join(core.dataDir, 'artifacts'), part.id, 'file', 'artifacts.read snapshot');
+  if (params.previewMax !== undefined) {
+    const parent = thread.parentThreadId ? core.journal.getThread(thread.parentThreadId) : null;
+    const copy = await core.media.chatPreview(thread.id, message!.id, message!.parts.indexOf(part), params.previewMax,
+      () => CHAT_PREVIEW_IMAGES.test(part.mimeType) ? { data: Bun.file(found.absolute), mimeType: part.mimeType } : null,
+      { ticket: true, permit, noStore: thread.incognito || parent?.incognito });
+    return { name: part.name, mimeType: copy.mimeType, bytes: part.bytes, url: copy.url ?? (copy.data ? `data:${copy.mimeType};base64,${copy.data}` : '') };
+  }
+  if (params.view) {
+    if (!part.view) throw refused('artifacts.read view needs an artifact published with boite view');
+    // A page keeps the address it was loaded from: each frame takes a ticket of its own.
+    const ticket = core.fileTickets.mint(found.absolute, part.mimeType, Date.now(), part.name, undefined, true, permit);
+    return { url: `${VIEW_ROUTE}/${ticket}`, name: part.name, bytes: part.bytes, mimeType: part.mimeType };
+  }
+  const ticket = !permit && typeof params.renew === 'string' && core.fileTickets.renew(params.renew, found.absolute)
+    ? params.renew : core.fileTickets.mint(found.absolute, part.mimeType, Date.now(), part.name, undefined, false, permit);
+  return { url: `${FILE_ROUTE}/${ticket}`, name: part.name, bytes: part.bytes, mimeType: part.mimeType };
 }

@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let port = 0;
@@ -9,14 +9,16 @@ const pages: BrowserPage[] = [];
 
 beforeAll(async () => {
   port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
 }, 90_000);
-afterAll(async () => {
-  await Promise.all(pages.map((page) => page.close()));
-  await server?.close();
+afterEach(async () => {
+  await Promise.all(pages.splice(0).map((page) => page.close()));
 }, 15_000);
+afterAll(async () => {
+  await server?.close();
+}, 30_000);
 
-const STORE = `(await import('/src/lib/workspace.svelte.ts')).workspace.active`;
+const STORE = `globalThis.__boiteTest.workspace.active`;
 
 /** Opens the recent thread with a long context and picks a Claude model, the seeded thread being echo's. */
 async function switchAway(size: { width: number; height: number }, name: string): Promise<BrowserPage> {
@@ -30,7 +32,7 @@ async function switchAway(size: { width: number; height: number }, name: string)
   await page.waitFor(`document.querySelector('[data-testid="composer-picker-menu"] [data-model]')`);
   await page.evaluate(`document.querySelector('[data-testid="composer-picker-menu"] [data-model]').click()`);
   await page.waitFor(`document.querySelector('[data-testid="confirm-dialog"]')`);
-  await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', `${name}.png`));
   return page;
 }
@@ -69,12 +71,59 @@ async function lowerEffort(size: { width: number; height: number }, name: string
   await page.waitFor(`document.querySelector('[data-testid=effort-track]')`);
   await page.evaluate(`document.querySelector('[data-testid=effort-track]').dispatchEvent(new KeyboardEvent('keydown', { key:'Home', bubbles:true }))`);
   await page.waitFor(`document.querySelector('[data-testid="confirm-dialog"]')`);
-  await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', `${name}.png`));
   return page;
 }
 
 const effort = (page: BrowserPage) => page.evaluate<boolean>(`(async () => (${STORE}).openThread.effort === window.__effort)()`);
+
+test('native speed switches keep Codex unblocked and warn only when enabling Claude Fast, on desktop and phone', async () => {
+  const url = `http://127.0.0.1:${port}/?fake=1&open=recent`;
+  const page = await BrowserPage.launch({ url });
+  pages.push(page);
+  for (const [width, height, name] of [[1300, 850, 'desktop'], [390, 844, 'phone']] as const) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: name === 'phone' });
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('[data-testid="composer-picker"]')`);
+    for (const [provider, model, speeds] of [['codex', 'codex-demo', ['fast', 'ultrafast', null]], ['claude', 'claude-opus-5-5', ['fast', null]]] as const) {
+      await page.evaluate(`(async () => { const store = ${STORE}; store.openThread.context = { tokens: 0, window: 1000000, at: Date.now() }; document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); })()`);
+      await page.click('[data-testid="composer-picker"]');
+      await page.click(`[data-provider="${provider}"]`);
+      await page.waitFor(`document.querySelector('[data-model="${model}"]')`);
+      await page.click(`[data-model="${model}"]`);
+      await page.waitFor(`(async () => (${STORE}).openThread.model === ${JSON.stringify(model)})()`);
+      await page.evaluate(`(async () => { (${STORE}).openThread.context = { tokens: 150000, window: 1000000, at: Date.now() }; })()`);
+      // Desktop and phone share one path: the effort chip of the composer's row opens the slider (a sheet on a phone),
+      // whose bolt cycles the native speeds, off last.
+      for (const speed of speeds) {
+        if (!await page.evaluate(`!!document.querySelector('[data-testid="effort-speed"]')`)) {
+          await page.click('[data-testid="composer-effort"]');
+          await page.waitFor(`document.querySelector('[data-testid="effort-speed"]')`);
+        }
+        await page.click('[data-testid="effort-speed"]');
+        if (provider === 'claude' && speed === 'fast') {
+          await page.waitFor(`document.querySelector('[data-testid="confirm-dialog"]')`);
+          expect(await page.text('[data-testid="confirm-dialog"]')).toContain('enabling Claude Fast mode for the first time');
+          await page.click('[data-testid="confirm-ok"]');
+          await page.waitFor(`!document.querySelector('[data-testid="confirm-dialog"]')`);
+        }
+        await page.waitFor(`(async () => (${STORE}).openThread.speed === ${JSON.stringify(speed)})()`);
+        expect(await page.evaluate(`!!document.querySelector('[data-testid="confirm-dialog"]')`)).toBe(false);
+        // The pick has landed: the row's chips take input again (the model chip is disabled while a pick is saved).
+        await page.waitFor(`!document.querySelector('[data-testid="composer-picker"]').matches(':disabled')`);
+        if (speed === 'fast') {
+          await page.settleAnimations();
+          await page.screenshot(join(import.meta.dir, '.artifacts', `speed-cache-${provider}-${name}.png`));
+        }
+      }
+      if (name === 'phone' && await page.evaluate(`!!document.querySelector('[data-testid="composer-effort-menu"]')`)) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.waitFor(`!document.querySelector('[data-testid="composer-effort-menu"]')`);
+      }
+    }
+  }
+}, 120_000);
 
 test('an effort change on a long warm thread asks first, and Cancel keeps the effort', async () => {
   const page = await lowerEffort({ width: 1300, height: 850 }, 'cache-warning-desktop');

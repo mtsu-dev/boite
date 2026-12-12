@@ -71,7 +71,8 @@ export function previewReferencesError(value: unknown, prompt?: string): string 
     catch { return `${field}.url must use http, https or about without credentials`; }
     if (typeof item.selector !== 'string' || (!isPin && !item.selector.trim()) || item.selector.length > 1000) return `${field}.selector must contain 1 to 1000 characters`;
     if (item.shadowPath !== undefined && (!Array.isArray(item.shadowPath) || item.shadowPath.length > 8 || item.shadowPath.some((part: unknown) => typeof part !== 'string' || !part.trim() || part.length > 1000))) return `${field}.shadowPath must contain at most 8 non-empty selectors of at most 1000 characters`;
-    if (typeof item.text !== 'string' || item.text.length > 1000) return `${field}.text must contain at most 1000 characters`;
+    const maxText = isPin ? 2000 : 1000;
+    if (typeof item.text !== 'string' || item.text.length > maxText) return `${field}.text must contain at most ${maxText} characters`;
     if (item.surfaceId !== undefined && (typeof item.surfaceId !== 'string' || item.surfaceId.length > 160 || !/^[\w:/-]+$/.test(item.surfaceId))) return `${field}.surfaceId must contain at most 160 label characters`;
     if (!item.bounds || typeof item.bounds !== 'object' || ['x', 'y', 'width', 'height'].some(key => typeof item.bounds[key] !== 'number' || !Number.isFinite(item.bounds[key]) || Math.abs(item.bounds[key]) > 1e7 || (['width', 'height'].includes(key) && item.bounds[key] < 0))) return `${field}.bounds must contain finite x, y, width and height within 10000000 pixels, with non-negative dimensions`;
     if (Object.keys(item.bounds).some(key => !['x', 'y', 'width', 'height'].includes(key))) return `${field}.bounds contains an unknown field`;

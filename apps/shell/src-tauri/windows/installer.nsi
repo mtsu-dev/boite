@@ -541,6 +541,14 @@ Function .onInit
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     StrCpy $UpdateMode 1
   ${EndIf}
+  ; So does the executable of an install made under an earlier binary name
+  ; (Boite Dev shipped boite-shell.exe). Taken for a fresh install, it would
+  ; offer that install's old uninstaller first, and its links and pins with it.
+  ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${If} $OldMainBinaryName != ""
+  ${AndIf} ${FileExists} "$INSTDIR\$OldMainBinaryName"
+    StrCpy $UpdateMode 1
+  ${EndIf}
 FunctionEnd
 
 
@@ -662,7 +670,10 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ; The hooks close this install's shell by its path; this matches a name.
+  !ifndef BOITE_HOOKS_CLOSE_SHELL
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -768,6 +779,17 @@ Function .onInstSuccess
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
+      ; The updater passes the shell's own arguments, `--autostart` included
+      ; when the login entry started it. `--after-update` tells the new shell
+      ; that the user asked for this restart: its window shows
+      ; (src/autostart.rs). A shell started by an earlier update already
+      ; carries it.
+      ${If} $UpdateMode = 1
+        ${StrLoc} $R1 $R0 "--after-update" ">"
+        ${If} $R1 == ""
+          StrCpy $R0 "$R0 --after-update"
+        ${EndIf}
+      ${EndIf}
       nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
     ${EndIf}
   ${EndIf}
@@ -799,7 +821,9 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !ifndef BOITE_HOOKS_CLOSE_SHELL
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

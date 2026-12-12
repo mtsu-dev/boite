@@ -1,8 +1,9 @@
 /** Accounts, their quotas and the fake sign-in a login runs. */
-import { RpcErrorCode, type Account, type AccountQuota, type RpcEvents } from '@boite/contracts';
+import { QUOTA_ALERT_MAX, QUOTA_ALERT_PERIODS, quotaAlertThresholds, RpcErrorCode, subscriptionProxyOf, threadActive, type Account, type AccountQuota, type QuotaAlerts, type GatewayQuotaEntry, type QuotaWindow, type RpcEvents, type SubscriptionProxyQuotas } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { sessionStatus } from './checks';
 import { DATA_DIR } from './shared';
+import { quotaReadBlocked } from './policy';
 import type { FakeContext, FakeMethods } from './context';
 
 /** What OpenCode's menu looks like once the command is typed: the capture shows the real thing's shape. */
@@ -19,16 +20,79 @@ const FAKE_LOGIN_MENU = [
   ''
 ].join('\r\n');
 
-function quotas(ctx: FakeContext): AccountQuota[] {
-  const accounts = [...ctx.accounts, { id: 'quota:antigravity-cli', providerId: 'antigravity', label: 'Antigravity CLI' }];
-  return accounts.map((account, index) => ({
-    accountId: account.id, providerId: account.providerId, providerName: account.providerId === 'opencode' ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
-    label: account.label, enabled: account.id === 'quota:antigravity-cli' ? ctx.quotaEnabled[account.id] === true : ctx.quotaEnabled[account.id] !== false,
-    // The CLI's own account reports nothing: its limits come from the `quota:antigravity-cli` source.
-    status: account.providerId === 'echo' || account.providerId === 'pi' || account.providerId === 'antigravity-cli' || account.id === 'a-antigravity' ? 'unsupported' : ctx.quotaEnabled[account.id] === false || account.id === 'quota:antigravity-cli' && ctx.quotaEnabled[account.id] !== true ? 'disabled' : 'ready',
-    checkedAt: Date.now(), error: null,
-    windows: ctx.quotaEnabled[account.id] === false || account.id === 'quota:antigravity-cli' && ctx.quotaEnabled[account.id] !== true ? [] : [
-      { id: 'primary', label: '5 hours', usedPercent: [32, 87, 14, 48, 71, 6, 23, 40][index % 8]!, resetsAt: Date.now() + (1 + index % 4) * 3600_000 },
+/** What a Douane with the quotas route reports, as the core maps it. */
+export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
+  const proxy = ctx.settings.subscriptionProxy;
+  if (!proxy?.enabled) return { status: 'off', providers: [], updatedAt: null, checkedAt: null, error: null };
+  if (proxy.kind !== 'douane') return { status: 'unsupported', providers: [], updatedAt: null, checkedAt: null, error: null };
+  const now = Date.now();
+  const window = (id: string, label: string, usedPercent: number, hours: number, outsidePercent?: number): QuotaWindow =>
+    ({ id, label, usedPercent, resetsAt: now + hours * 3600_000, ...(outsidePercent === undefined ? {} : { outsidePercent }) });
+  const entry = (id: string, label: string, plan: string | null, windows: QuotaWindow[], more: Partial<GatewayQuotaEntry> = {}): GatewayQuotaEntry =>
+    ({ id, label, plan, accounts: 1, status: 'ready', error: null, updatedAt: now, windows, credits: [], ...more });
+  return { status: 'ready', nativeMuse: true, updatedAt: now, checkedAt: now, error: null, providers: [
+    { providerId: 'claude', name: 'Claude', display: 'accounts', entries: [
+      entry('claude-1', 'Claude Max x20 · chris@…', 'Max 20x', [window('five-hour', '5 hours', 11, 2), window('seven-day', 'Weekly', 64, 70, 40)]),
+      entry('claude-2', 'Claude Pro · work@…', 'Pro', [window('five-hour', '5 hours', 100, 1), window('seven-day', 'Weekly', 82, 30)], { status: 'cooldown' }),
+    ] },
+    { providerId: 'codex', name: 'Codex', display: 'accounts', entries: [
+      entry('codex-1', 'ChatGPT Plus · chris@…', 'Plus', [window('five-hour', '5 hours', 37, 3)],
+        { credits: [{ id: 'codex-credits', label: 'Credits', unit: 'credits', remaining: 62500, limit: null, used: null }] }),
+    ] },
+    { providerId: 'antigravity', name: 'Antigravity', display: 'average', entries: [
+      entry('antigravity', 'Antigravity · 10 comptes', null, [window('gemini-pro', 'Gemini Pro', 42, 4), window('claude', 'Claude', 18, 4)], { accounts: 10 }),
+    ] },
+    { providerId: 'meta', name: 'Muse Code', display: 'accounts', entries: [
+      entry('meta-1', 'Muse Code subscription', null, []),
+    ] },
+  ] };
+}
+
+/** The entries as limit rows, the core's `GatewayQuotas.rows`. */
+function gatewayRows(state: SubscriptionProxyQuotas): AccountQuota[] {
+  const stale = state.status === 'unavailable';
+  return state.providers.flatMap(provider => provider.entries.map((entry): AccountQuota => ({
+    accountId: `proxy:${provider.providerId}:${entry.id}`, providerId: provider.providerId, providerName: provider.name, label: entry.label, enabled: true,
+    status: stale || entry.status === 'error' ? 'unavailable' : 'ready', windows: entry.windows, checkedAt: entry.updatedAt ?? state.checkedAt,
+    error: stale ? state.error : entry.error,
+    gateway: { kind: 'douane', entryId: entry.id, display: provider.display, plan: entry.plan, accounts: entry.accounts, status: entry.status, credits: entry.credits },
+  })));
+}
+
+/** As the core's `isOpenCode`: OpenCode 1 or 2, whose Go login is read beside any gateway. */
+export function isOpenCodeProvider(providerId: string): boolean {
+  return providerId === 'opencode' || providerId === 'opencode-v2';
+}
+
+export function quotas(ctx: FakeContext): AccountQuota[] {
+  return [...accountQuotas(ctx), ...gatewayRows(gatewayQuotas(ctx))].map(row => ctx.quotaAlerts[row.accountId] ? { ...row, alerts: { ...ctx.quotaAlerts[row.accountId] } } : row);
+}
+
+function accountQuotas(ctx: FakeContext): AccountQuota[] {
+  const accounts = ctx.accounts;
+  // As `QuotaStore`: OpenCode keeps its Go login beside a gateway, so its reading stays its own.
+  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && subscriptionProxyOf(ctx.settings, ctx.providers.find(provider => provider.id === providerId), gatewayQuotas(ctx)) !== null;
+  // As the core: a managed Antigravity account reads its own sign-in, so one
+  // not signed in yet reports why instead of limits.
+  const signedOut = (account: (typeof accounts)[number]) => account.providerId === 'antigravity'
+    && 'status' in account && account.status === 'unauthenticated';
+  const enabled = (id: string) => ctx.quotaEnabled[id] !== false;
+  return accounts.map((account, index) => quotaReadBlocked(ctx, {
+    ...(ctx.quotaExtras && ctx.quotaEnabled[account.id] !== false && ['claude', 'codex'].includes(account.providerId) ? {
+      resetCredits: { availableCount: Math.max(0, (account.providerId === 'claude' ? 1 : 2) - (ctx.quotaResetsUsed[account.id] ?? 0)), nextExpiresAt: Date.now() + 7 * 86400_000 },
+      credits: account.providerId === 'claude'
+        ? { kind: 'budget' as const, enabled: true, remaining: 75, limit: 100, unlimited: false }
+        : { kind: 'balance' as const, enabled: null, remaining: 42, limit: null, unlimited: false },
+    } : {}),
+    accountId: account.id, providerId: account.providerId, providerName: isOpenCodeProvider(account.providerId) ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
+    label: account.label, enabled: enabled(account.id),
+    status: proxied(account.providerId) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
+    checkedAt: signedOut(account) ? null : Date.now(), error: signedOut(account) && ctx.quotaEnabled[account.id] !== false ? 'Sign in to Antigravity in Providers to see its limits.' : null,
+    windows: proxied(account.providerId) || !enabled(account.id) || signedOut(account) ? [] : (ctx.quotaResetsUsed[account.id] ?? 0) > 0 ? [
+      { id: 'primary', label: '5 hours', usedPercent: 0, resetsAt: null },
+      { id: 'secondary', label: 'Weekly', usedPercent: 0, resetsAt: null },
+    ] : [
+      { id: 'primary', label: '5 hours', usedPercent: ctx.quotaLimit && account.providerId === 'claude' ? (ctx.quotaLimit === 'out' ? 100 : 91) : ctx.quotaExtras && ['claude', 'codex'].includes(account.providerId) ? 100 : [32, 87, 14, 48, 71, 6, 23, 40][index % 8]!, resetsAt: Date.now() + (ctx.quotaLimit && account.providerId === 'claude' ? 102 * 60_000 : (1 + index % 4) * 3600_000) },
       { id: 'secondary', label: 'Weekly', usedPercent: [61, 94, 38, 27, 55, 12, 73, 66][index % 8]!, resetsAt: Date.now() + (1 + index % 6) * 86400_000 },
       // Claude also reports a weekly window per model, which the core names `Weekly · <model>`.
       ...(account.providerId === 'claude' ? [{ id: 'model:Opus', label: 'Weekly · Opus', usedPercent: 44, resetsAt: Date.now() + 3 * 86400_000 }] : []),
@@ -89,11 +153,45 @@ async function finishFakeLogin(ctx: FakeContext, account: Account): Promise<void
   });
   account.status = 'ok';
   account.identity = 'you@example.com';
+  // As the core: a sign-in may change the login behind the same row.
+  account.loginRevision = `login-${++loginRevisions}`;
   ctx.emit('accounts.updated', structuredClone(account));
 }
 
+let loginRevisions = 0;
+
 export function accountMethods(ctx: FakeContext) {
   return {
+    'quotas.reset': async (params) => {
+      if (params.confirmed !== true) throw new RpcFailure({ code: RpcErrorCode.InvalidParams,
+        message: 'quotas.reset confirmed must be true after user confirmation', data: { field: 'confirmed', expected: true } });
+      const account = ctx.accounts.find(account => account.id === params.accountId);
+      if (!account) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown account ${params.accountId}`, data: { accountId: params.accountId } });
+      if (!['claude', 'codex'].includes(account.providerId)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: `Banked resets are not supported for ${account.providerId}.` });
+      if (account.status === 'unauthenticated') throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Sign in to this account before using a reset.' });
+      if (ctx.quotaEnabled[account.id] === false) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Enable quota monitoring for this account before using a reset.' });
+      const before = quotas(ctx).find(row => row.accountId === account.id)!;
+      const outcome = !before.resetCredits?.availableCount ? 'noCredit' : before.windows.every(window => window.usedPercent < 100) ? 'nothingToReset' : 'reset';
+      if (outcome === 'reset') ctx.quotaResetsUsed[account.id] = (ctx.quotaResetsUsed[account.id] ?? 0) + 1;
+      const rows = quotas(ctx);
+      ctx.emit('quotas.updated', rows);
+      return { outcome, quota: rows.find(row => row.accountId === account.id)! };
+    },
+    'quotas.alert': async (params) => {
+      if (!QUOTA_ALERT_PERIODS.includes(params.period)) throw new RpcFailure({ code: RpcErrorCode.InvalidParams,
+        message: `quotas.alert period must be one of ${QUOTA_ALERT_PERIODS.join(', ')}`, data: { field: 'period', expected: QUOTA_ALERT_PERIODS } });
+      const thresholds = quotaAlertThresholds(params.thresholds);
+      if (thresholds === null) throw new RpcFailure({ code: RpcErrorCode.InvalidParams,
+        message: `quotas.alert thresholds must be a list of at most ${QUOTA_ALERT_MAX} whole percentages left, from 0 to 99`, data: { field: 'thresholds', expected: `at most ${QUOTA_ALERT_MAX} integers from 0 to 99` } });
+      if (!quotas(ctx).some(row => row.accountId === params.accountId) && !(thresholds.length === 0 && ctx.quotaAlerts[params.accountId])) throw new RpcFailure({ code: RpcErrorCode.InvalidParams,
+        message: `quotas.alert accountId ${params.accountId} is not a row quotas.list returns`, data: { field: 'accountId' } });
+      const alerts: QuotaAlerts = { ...ctx.quotaAlerts[params.accountId] };
+      if (thresholds.length) alerts[params.period] = thresholds;
+      else delete alerts[params.period];
+      if (Object.keys(alerts).length) ctx.quotaAlerts[params.accountId] = alerts;
+      else delete ctx.quotaAlerts[params.accountId];
+      const rows = quotas(ctx); ctx.emit('quotas.updated', rows); return rows;
+    },
     'quotas.configure': async (params) => {
       ctx.quotaEnabled[params.accountId] = params.enabled;
       const rows = quotas(ctx); ctx.emit('quotas.updated', rows); return rows;
@@ -106,9 +204,14 @@ export function accountMethods(ctx: FakeContext) {
       for (const quota of rows) {
         if (params.requestId) ctx.emit('quotas.progress', { requestId: params.requestId, quota });
       }
+      if (ctx.settings.subscriptionProxy?.enabled && ctx.settings.subscriptionProxy.kind === 'douane') ctx.emit('subscriptionProxy.quotasUpdated', gatewayQuotas(ctx));
       return rows;
     },
-    'accounts.list': async (params) => {
+    'subscriptionProxy.quotas': async (params) => {
+      if (params.refresh !== undefined && typeof params.refresh !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'subscriptionProxy.quotas refresh must be a boolean' });
+      return gatewayQuotas(ctx);
+    },
+    'accounts.list': async () => {
       return structuredClone(ctx.accounts);
     },
     'accounts.add': async (params) => {
@@ -124,10 +227,10 @@ export function accountMethods(ctx: FakeContext) {
         identity: null,
         createdAt: ctx.now()
       };
-      // As the core's `check`: a fresh isolated account is signed out until a login runs in it.
       account.status = sessionStatus(provider, account, false);
       account.identity = account.status === 'ok' ? 'you@example.com' : null;
       ctx.accounts.push(account);
+      if (account.isolationDir === null) ctx.removedDefaultProviders.delete(account.providerId);
       ctx.emit('accounts.updated', structuredClone(account));
       return structuredClone(account);
     },
@@ -141,13 +244,20 @@ export function accountMethods(ctx: FakeContext) {
       ctx.emit('accounts.updated', structuredClone(account));
       return structuredClone(account);
     },
+    'accounts.threads': async (params) => {
+      if (!ctx.accounts.some(a => a.id === params.accountId)) throw ctx.notFound('account', params.accountId);
+      return { count: [...ctx.threads.values()].filter((t) => t.accountId === params.accountId && !t.parentThreadId).length };
+    },
     'accounts.remove': async (params) => {
-      if (!ctx.accounts.some((a) => a.id === params.accountId)) throw ctx.notFound('account', params.accountId);
-      const referenced = [...ctx.threads.values()].find((t) => t.accountId === params.accountId);
-      if (referenced) {
-        throw new RpcFailure({ code: RpcErrorCode.Refused, message: `account ${params.accountId} is used by thread ${referenced.id}` });
+      const account = ctx.accounts.find(a => a.id === params.accountId);
+      if (!account) throw ctx.notFound('account', params.accountId);
+      // As the core: only a turn in flight keeps the account, a conversation that names it does not.
+      const busy = [...ctx.threads.values()].some((t) => t.accountId === params.accountId && (threadActive(t.status) || ctx.inFlight.has(t.id)));
+      if (busy) {
+        throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'this account is running a turn; stop it or wait for it before removing the account', data: { accountId: params.accountId } });
       }
       cancelLogin(ctx, params.accountId);
+      if (account.isolationDir === null) ctx.removedDefaultProviders.add(account.providerId);
       ctx.accounts = ctx.accounts.filter((a) => a.id !== params.accountId);
       ctx.emit('accounts.removed', { accountId: params.accountId });
       return { ok: true };
@@ -195,7 +305,7 @@ export function accountMethods(ctx: FakeContext) {
       });
       return { ok: true };
     },
-    'accounts.logins': async (params) => {
+    'accounts.logins': async () => {
       return structuredClone([...ctx.logins.values()]);
     },
     'accounts.loginCancel': async (params) => {
@@ -225,7 +335,10 @@ export function accountMethods(ctx: FakeContext) {
       const id = `login:${account.id}`;
       const cwd = account.isolationDir ?? 'C:\\Users\\you';
       if (!ctx.terminals.has(id)) {
-        ctx.terminals.set(id, { cwd, output: `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`, line: '' });
+        const output = provider.protocol === 'pi'
+          ? `PS ${cwd}> & pi --no-session\r\npi\r\n`
+          : `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`;
+        ctx.terminals.set(id, { cwd, output, line: '', history: [] });
       }
       const shell = ctx.terminals.get(id)!;
       return { id, cwd: shell.cwd, output: shell.output };

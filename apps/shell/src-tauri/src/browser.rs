@@ -8,21 +8,28 @@
 //! A page the user browsed to must not reach a Tauri command. Plugin commands
 //! are already refused for it, because a remote origin only matches a
 //! capability that names it and the shell's capability names none, but an
-//! application command like `core_endpoint` carries the core token and no
-//! capability gates it at all. So every command of this shell asks which
-//! webview invoked it and answers only `main`, the one the Boite UI runs in.
+//! application command like `core_endpoint` carries the core token. The
+//! `allow-shell` permission grants commands to the local `main` webview only.
+//! Commands also check that caller before accessing the core or a browser.
 //!
 //! A surface reaches http, https and about, and nothing else. The command
 //! refuses another scheme by name before the webview is touched, and the
 //! navigation handler refuses it again for a link the page itself followed.
+//! A page's new windows are tabs or popups, as `popups` explains.
 
+#[cfg(windows)]
+mod adopted;
+mod popups;
+mod surfaces;
+
+use popups::{close_popups, follow_surface, new_window};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
-use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use surfaces::{bounds_of, off_screen, surfaces, Placement, AGENT_SIZE};
+use tauri::webview::{PageLoadEvent, WebviewBuilder};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Rect, Runtime, Size, Url,
-    Webview, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Runtime, Url, Webview, WebviewUrl,
 };
 
 /// The webview the Boite UI runs in, and the only caller any command answers.
@@ -162,16 +169,27 @@ enum Event {
         id: String,
         url: String,
     },
+    /// A page of the agent surface `id` opened a window, which is the agent
+    /// surface `popup` now, its `window.opener` still the page that asked.
+    Popup {
+        id: String,
+        popup: String,
+        url: String,
+    },
+    /// The page of an agent's popup called `window.close()`.
+    Closed {
+        id: String,
+    },
 }
 
 /// A slot's place in the window's content area, in logical pixels, which is
 /// what `getBoundingClientRect` gives the UI.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct SurfaceRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// `emit` reaches only the webviews that registered a listener for this event,
@@ -205,47 +223,26 @@ pub fn only_main(webview: &Webview) -> Result<(), String> {
     ))
 }
 
-/// Which surfaces the UI wants on screen, and whether the window is parked.
-/// WebView2 does not notice a hidden or minimized host window by itself: its
-/// page keeps painting and its timers keep running until the host says so. The
-/// shell says so by hiding every webview of a parked window, and has to
-/// remember which surfaces to bring back, because the UI does not send a rect
-/// again when it did not change.
-#[derive(Default)]
-struct Surfaces {
-    shown: HashSet<String>,
-    parked: bool,
+/// An agent surface: the core's agent browser drives it through the UI, and
+/// screenshots and records it while nobody looks at it.
+fn is_agent_label(label: &str) -> bool {
+    label.strip_prefix(LABEL_PREFIX).is_some_and(crate::browser_control::is_agent_surface)
 }
 
-impl Surfaces {
-    /// Records that the UI wants `label` shown or not. `visible` says whether
-    /// it is shown now: never while the window is parked.
-    fn want(&mut self, label: &str, shown: bool) {
-        if shown { self.shown.insert(label.to_owned()); } else { self.shown.remove(label); }
-    }
-
-    /// True when this call parked the window, false when it already was.
-    fn park(&mut self) -> bool {
-        !std::mem::replace(&mut self.parked, true)
-    }
-
-    /// The surfaces to show again, or `None` when the window was not parked.
-    fn unpark(&mut self) -> Option<Vec<String>> {
-        std::mem::replace(&mut self.parked, false).then(|| self.shown.iter().cloned().collect())
-    }
-
-    /// Whether the webview `label` belongs on screen now: the UI's page while
-    /// the window is not parked, a surface while the UI also wants it.
-    fn visible(&self, label: &str) -> bool {
-        !self.parked && (label == MAIN_LABEL || self.shown.contains(label))
-    }
+/// Whether a webview plays no sound: an agent surface and every popup its
+/// pages open. Nobody listens to the pages an agent drives, often out of sight,
+/// and their sound reached the user's headset (2026-10-25). The pages the user
+/// browses keep theirs. A label's kind never changes, so neither does this.
+/// Only WebView2 applies it: an agent drives a surface through WebView2's
+/// devtools channel alone, so off Windows no agent surface plays anything.
+pub(crate) fn muted(label: &str) -> bool {
+    is_agent_label(label) || popups::popup_surface(label).is_some_and(crate::browser_control::is_agent_surface)
 }
 
-static SURFACES: LazyLock<Mutex<Surfaces>> = LazyLock::new(Mutex::default);
-
-fn surfaces() -> std::sync::MutexGuard<'static, Surfaces> {
-    SURFACES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+/// Where an agent surface waits while it is not on screen, in physical pixels
+/// left of the window: far past any client area, and within the 16-bit range
+/// some window coordinates still go through.
+const OFF_SCREEN_X: i32 = -32000;
 
 /// Shows or hides each of `labels` as `Surfaces` says it should be when the
 /// call runs, not when it was asked for. `browser_set_bounds` runs on a worker,
@@ -263,11 +260,27 @@ fn reconcile<R: Runtime>(app: &AppHandle<R>, labels: Vec<String>) {
             let Some(view) = handle.get_webview(&label) else { continue };
             // Read just before the call, and released before it: a webview
             // call that re-enters a window handler must not find it held.
-            let visible = surfaces().visible(&label);
-            let outcome = if visible { view.show() } else { view.hide() };
+            let placement = surfaces().placement(&label);
+            let outcome = match &placement {
+                Placement::Show => {
+                    if surfaces().wake(&label) { crate::platform::memory_level(&view, false); }
+                    view.show()
+                }
+                // A page the user browses stops painting once hidden, and sleeps
+                // too: hidden, WebView2 still runs its timers and animations, and
+                // its memory is trimmed as the tray does for the UI's own page.
+                Placement::Hide => view.hide().map(|_| if surfaces().sleep(&label) {
+                    crate::platform::memory_level(&view, true);
+                    crate::platform::suspend(&view);
+                }),
+                Placement::At(rect) => view.set_bounds(bounds_of(rect)).and_then(|_| view.show()),
+                Placement::OffScreen(width, height) => view.set_bounds(off_screen(*width, *height)).and_then(|_| view.show()),
+            };
             if let Err(error) = outcome {
-                let verb = if visible { "shown" } else { "hidden" };
-                eprintln!("[shell] the webview {label} could not be {verb}: {error}");
+                eprintln!("[shell] the webview {label} could not be placed as {placement:?}: {error}");
+            }
+            if let Some(id) = label.strip_prefix(LABEL_PREFIX).filter(|_| is_agent_label(&label)) {
+                follow_surface(&handle, id, matches!(placement, Placement::Show | Placement::At(_)));
             }
         }
     };
@@ -308,7 +321,17 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
     if let Ok(mut picks) = PICKS.lock() {
         picks.clear();
     }
-    surfaces().shown.clear();
+    {
+        let mut surfaces = surfaces();
+        surfaces.shown.clear();
+        surfaces.rects.clear();
+        surfaces.asleep.clear();
+    }
+    #[cfg(windows)]
+    {
+        crate::platform::browser_screencast::remove_all();
+        crate::platform::browser_events::remove_all();
+    }
     for (label, view) in app.webviews() {
         if !label.starts_with(LABEL_PREFIX) {
             continue;
@@ -318,7 +341,9 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
             eprintln!("[shell] the browser surface {label} could not be closed: {error}");
         }
     }
+    close_popups(app, None);
 }
+
 
 /// A webview label is not free-form: `tauri_runtime::window::is_label_valid`
 /// takes letters, digits, `-`, `/`, `:` and `_` and panics on the rest, so an
@@ -338,7 +363,7 @@ fn label_of(id: &str) -> Result<String, String> {
     Ok(format!("{LABEL_PREFIX}{id}"))
 }
 
-fn view_of(app: &AppHandle, id: &str) -> Result<Webview, String> {
+pub(crate) fn view_of(app: &AppHandle, id: &str) -> Result<Webview, String> {
     let label = label_of(id)?;
     app.get_webview(&label).ok_or_else(|| {
         format!("the browser surface {id:?} is not open in this shell: no webview {label:?}")
@@ -362,6 +387,70 @@ fn checked_url(id: &str, raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Where a surface keeps its cookies and storage. `Default` is the profile the
+/// main webview runs on, the one every surface used before profiles existed,
+/// so the sign-ins made there stay. `Private` is an InPrivate session, which
+/// forgets everything once its last surface closes; on Windows it is the
+/// session of a profile of its own (`webview2_profile`).
+#[derive(Debug, PartialEq)]
+enum Profile {
+    Default,
+    Private,
+    Named(String),
+}
+
+/// The profile a surface asked for, or a refusal naming it. Named profiles
+/// are ids the UI generated: the same rule as `browserProfileIdError` in
+/// `packages/contracts/src/browser.ts`, which also keeps them valid WebView2
+/// profile names and folder names.
+fn profile_of(id: &str, raw: Option<&str>) -> Result<Profile, String> {
+    match raw {
+        None | Some("default") => Ok(Profile::Default),
+        Some("private") => Ok(Profile::Private),
+        Some(name) => {
+            let mut chars = name.chars();
+            let first = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+            if first && name.len() <= 40 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+                Ok(Profile::Named(name.to_owned()))
+            } else {
+                Err(format!(
+                    "the browser surface {id:?} was given the profile {name:?}: a profile is default, private, or an id of at most 40 lowercase letters, digits and `-`"
+                ))
+            }
+        }
+    }
+}
+
+/// The WebView2 profile private surfaces open in. The underscore keeps it
+/// out of the profile ids `profile_of` accepts.
+const PRIVATE_WEBVIEW2_PROFILE: &str = "boite_private";
+
+/// The WebView2 profile a surface opens in, by name; `None` is the default
+/// one, the profile the main webview runs on. A private surface gets one of
+/// its own, so it shares nothing with the default profile: InPrivate on the
+/// default profile is that profile's off-the-record session, and a Gmail tab
+/// of the default profile was found signed out right after a private tab
+/// opened beside it (2026-10-22).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn webview2_profile(profile: &Profile) -> Option<&str> {
+    match profile {
+        Profile::Default => None,
+        Profile::Private => Some(PRIVATE_WEBVIEW2_PROFILE),
+        Profile::Named(name) => Some(name),
+    }
+}
+
+/// macOS keys a data store by 16 bytes. A profile id maps to the same ones on
+/// every run, so its store persists.
+#[cfg(target_os = "macos")]
+fn data_store_of(profile: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("boite-browser-profile:{profile}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes
+}
+
 // ---------------------------------------------------------------------------
 // The commands. Every one of them names the surface and the reason when it
 // fails, and none of them is a silent no-op.
@@ -383,9 +472,11 @@ pub async fn browser_create(
     webview: Webview,
     id: String,
     url: String,
+    profile: Option<String>,
 ) -> Result<(), String> {
     only_main(&webview)?;
     let label = label_of(&id)?;
+    let profile = profile_of(&id, profile.as_deref())?;
     if app.get_webview(&label).is_some() {
         return Err(format!(
             "the browser surface {id:?} is already open in this shell: destroy it before creating it again"
@@ -398,22 +489,90 @@ pub async fn browser_create(
         )
     })?;
 
-    let mut builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(start))
+    let initial = if cfg!(windows) { checked_url(&id, BLANK)? } else { start.clone() };
+    let mut builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(initial))
         // A file dragged onto the page is the page's business, not the folder
         // drop the shell listens for on the main webview.
-        .disable_drag_drop_handler();
+        .disable_drag_drop_handler()
+        // Tauri focuses a new webview by default, and WebView2's `MoveFocus`
+        // then takes the keyboard from the composer and can activate the
+        // window. An agent opens tabs for conversations that are not on screen,
+        // from any connected machine: the page gets the focus on a click.
+        .focused(false);
 
     // The same profile the main webview runs on, deliberately. A second user
     // data folder is a second WebView2 browser process: another hundred
     // megabytes idle, and it cannot bind the `--remote-debugging-port` the
     // first one already holds, which is the port the end to end suite drives.
+    // Profiles other than the default one live inside that same folder and
+    // process: see `platform/webview_profiles.rs`.
     if let Some(directory) = crate::window::webview_profile() {
         builder = builder.data_directory(directory);
     }
-    if let Some(args) = crate::window::test_browser_args() {
-        builder = builder.additional_browser_args(&args);
+    builder = builder.additional_browser_args(&crate::window::browser_args());
+    // On Windows a named profile and the private session each open under a
+    // WebView2 profile name of their own, through the main webview's environment.
+    #[cfg(windows)]
+    if let Some(name) = webview2_profile(&profile) {
+        let environment = crate::platform::webview_profiles::environment(&app, name).await?;
+        builder = builder.with_environment(environment.0);
+    }
+    match &profile {
+        Profile::Default => {}
+        Profile::Private => builder = builder.incognito(true),
+        #[cfg(windows)]
+        Profile::Named(_) => {}
+        #[cfg(target_os = "macos")]
+        Profile::Named(name) => builder = builder.data_store_identifier(data_store_of(name)),
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Profile::Named(name) => {
+            return Err(format!("the browser surface {id:?} cannot open the profile {name:?}: browser profiles need Windows or macOS"));
+        }
     }
 
+    builder = page_events(builder, &app, id.clone(), profile == Profile::Private);
+
+    // An agent surface is never hidden, so it starts where it waits out of
+    // sight: see `Surfaces::placement`.
+    let agent = is_agent_label(&label);
+    let view = if agent {
+        window.add_child(builder, PhysicalPosition::new(OFF_SCREEN_X, 0), LogicalSize::new(AGENT_SIZE.0, AGENT_SIZE.1))
+    } else {
+        window.add_child(
+            builder,
+            LogicalPosition::new(0.0, 0.0),
+            // A tab first opened by a background agent has no measured UI slot.
+            // Give its hidden page a usable viewport until the panel shows it.
+            LogicalSize::new(1024.0, 768.0),
+        )
+    }
+    .map_err(|error| format!("the browser surface {id:?} could not be created: {error}"))?;
+    if !agent {
+        view.hide()
+            .map_err(|error| format!("the browser surface {id:?} could not be parked: {error}"))?;
+    }
+    #[cfg(windows)]
+    {
+        if let Err(error) = crate::platform::browser_page::surface(&view, muted(&label)).await {
+            let _ = view.close();
+            return Err(format!("the browser surface {id:?} could not be prepared: {error}"));
+        }
+        if let Err(error) = crate::platform::browser_diagnostics::attach(view.clone(), id.clone()).await {
+            crate::platform::browser_diagnostics::remove(&id); let _ = view.close(); return Err(error);
+        }
+        if let Err(error) = view.navigate(start) {
+            crate::platform::browser_diagnostics::remove(&id);
+            let _ = view.close();
+            return Err(error.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// What the page of the surface `id` tells the UI: where it goes, what it is
+/// called, when it loads, and the windows it asks for. An agent's popup is
+/// built with the same handlers as the tab whose page opened it.
+fn page_events(mut builder: WebviewBuilder<tauri::Wry>, app: &AppHandle, id: String, private: bool) -> WebviewBuilder<tauri::Wry> {
     let handle = app.clone();
     let surface = id.clone();
     builder = builder.on_navigation(move |url| {
@@ -519,33 +678,9 @@ pub async fn browser_create(
         );
     });
 
-    // A page asking for a window of its own gets none: the request comes back
-    // to the UI, which opens another tab in the same panel.
     let handle = app.clone();
-    let surface = id.clone();
-    builder = builder.on_new_window(move |url, _features| {
-        if checked_url(&surface, url.as_str()).is_err() {
-            return NewWindowResponse::Deny;
-        }
-        announce(
-            &handle,
-            Event::NewWindow {
-                id: surface.clone(),
-                url: url.to_string(),
-            },
-        );
-        NewWindowResponse::Deny
-    });
-
-    let view = window
-        .add_child(
-            builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(1.0, 1.0),
-        )
-        .map_err(|error| format!("the browser surface {id:?} could not be created: {error}"))?;
-    view.hide()
-        .map_err(|error| format!("the browser surface {id:?} could not be parked: {error}"))
+    let surface = id;
+    builder.on_new_window(move |url, features| new_window(&handle, &surface, private, url, features))
 }
 
 #[tauri::command]
@@ -560,6 +695,27 @@ pub async fn browser_navigate(
     view_of(&app, &id)?
         .navigate(target)
         .map_err(|error| format!("the browser surface {id:?} could not open {url:?}: {error}"))
+}
+
+/// Deletes a named profile's cookies, storage and cache. The UI closes the
+/// profile's surfaces first; the default profile and the private session are
+/// refused, the first because it is the main webview's own.
+#[tauri::command]
+pub async fn browser_profile_delete(app: AppHandle, webview: Webview, profile: String) -> Result<(), String> {
+    only_main(&webview)?;
+    let Profile::Named(name) = profile_of("profile-delete", Some(&profile))? else {
+        return Err(format!("the browser profile {profile:?} cannot be deleted: only a profile created in Settings can"));
+    };
+    #[cfg(windows)]
+    return crate::platform::webview_profiles::delete(&app, &name).await;
+    #[cfg(target_os = "macos")]
+    return app.remove_data_store(data_store_of(&name)).await
+        .map_err(|error| format!("the browser profile {name:?} could not be deleted: {error}"));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = app;
+        Err(format!("the browser profile {name:?} cannot be deleted: browser profiles need Windows or macOS"))
+    }
 }
 
 /// Tauri 2.11 gives a webview no history call, so the page's own history is
@@ -593,7 +749,8 @@ pub async fn browser_reload(app: AppHandle, webview: Webview, id: String) -> Res
 /// window's scale factor, so nothing is converted on the way.
 ///
 /// `null` parks the surface. It is hidden rather than moved off screen, so the
-/// page stops painting instead of painting somewhere nobody looks.
+/// page stops painting instead of painting somewhere nobody looks. An agent
+/// surface is the exception, moved off screen instead: see `Surfaces::placement`.
 #[tauri::command]
 pub async fn browser_set_bounds(
     app: AppHandle,
@@ -608,10 +765,7 @@ pub async fn browser_set_bounds(
         reconcile(&app, vec![view.label().to_owned()]);
         return Ok(());
     };
-    view.set_bounds(Rect {
-        position: Position::Logical(LogicalPosition::new(rect.x, rect.y)),
-        size: Size::Logical(LogicalSize::new(rect.width, rect.height)),
-    })
+    view.set_bounds(bounds_of(&rect))
     .map_err(|error| {
         format!(
             "the browser surface {id:?} could not be moved to {} by {} at {}, {}: {error}",
@@ -619,7 +773,11 @@ pub async fn browser_set_bounds(
         )
     })?;
     // Shown unless the window is parked meanwhile, which `reconcile` decides.
-    surfaces().want(view.label(), true);
+    {
+        let mut surfaces = surfaces();
+        surfaces.place(view.label(), rect);
+        surfaces.want(view.label(), true);
+    }
     reconcile(&app, vec![view.label().to_owned()]);
     Ok(())
 }
@@ -709,140 +867,20 @@ pub async fn browser_highlight(app: AppHandle, webview: Webview, id: String, req
 #[tauri::command]
 pub async fn browser_destroy(app: AppHandle, webview: Webview, id: String) -> Result<(), String> {
     only_main(&webview)?;
+    #[cfg(windows)]
+    {
+        crate::platform::browser_diagnostics::remove(&id);
+        crate::platform::browser_screencast::remove(&id);
+        crate::platform::browser_events::remove(&id);
+    }
     cancel_pick(&id);
     if let Ok(mut highlights) = HIGHLIGHTS.lock() { highlights.remove(&id); }
-    surfaces().want(&label_of(&id)?, false);
+    surfaces().forget(&label_of(&id)?);
+    close_popups(&app, Some(&id));
     view_of(&app, &id)?
         .close()
         .map_err(|error| format!("the browser surface {id:?} could not be closed: {error}"))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{checked_url, label_of, read_selection, Surfaces, LABEL_PREFIX, MAIN_LABEL, MAX_SELECTION_CALLBACK_BYTES, PICKS};
-
-    #[test]
-    fn a_parked_window_shows_nothing_and_brings_back_only_the_surfaces_the_ui_wanted() {
-        let mut surfaces = Surfaces::default();
-        assert!(surfaces.visible(MAIN_LABEL));
-        surfaces.want("boite-browser:a", true);
-        surfaces.want("boite-browser:b", true);
-        assert!(surfaces.visible("boite-browser:a") && surfaces.visible("boite-browser:b"));
-        assert!(surfaces.park());
-        // A minimized window sends resize events over and over: one park.
-        assert!(!surfaces.park());
-        assert!(!surfaces.visible(MAIN_LABEL) && !surfaces.visible("boite-browser:a"));
-        // The UI keeps working while the window is in the tray.
-        surfaces.want("boite-browser:c", true);
-        assert!(!surfaces.visible("boite-browser:c"));
-        surfaces.want("boite-browser:b", false);
-        let mut back = surfaces.unpark().unwrap();
-        back.sort();
-        assert_eq!(back, ["boite-browser:a", "boite-browser:c"]);
-        assert!(surfaces.unpark().is_none());
-        assert!(!surfaces.visible("boite-browser:b"));
-        surfaces.want("boite-browser:b", true);
-        assert!(surfaces.visible("boite-browser:b") && surfaces.visible(MAIN_LABEL));
-    }
-
-    /// The two interleavings the review found, replayed in the order the
-    /// threads ran them. Each `visible` is what `reconcile` reads on the main
-    /// thread when the queued call runs, after every change made before it.
-    #[test]
-    fn a_late_show_or_hide_follows_the_state_it_finds_not_the_one_it_was_asked_in() {
-        // (a) unpark lists b, the UI parks b, then the unpark's call runs: b
-        // stays hidden.
-        let mut surfaces = Surfaces::default();
-        surfaces.want("boite-browser:b", true);
-        surfaces.park();
-        let listed = surfaces.unpark().unwrap();
-        surfaces.want("boite-browser:b", false);
-        assert_eq!(listed, ["boite-browser:b"]);
-        assert!(!surfaces.visible("boite-browser:b"), "a surface the UI parked came back over it");
-        // (b) the UI shows b, the window parks, then the show runs: b stays
-        // hidden until the window comes back.
-        let mut surfaces = Surfaces::default();
-        surfaces.want("boite-browser:b", true);
-        surfaces.park();
-        assert!(!surfaces.visible("boite-browser:b"), "a surface painted in a parked window");
-        surfaces.unpark();
-        assert!(surfaces.visible("boite-browser:b"));
-    }
-
-    #[test]
-    fn preview_selection_is_bound_to_one_surface_and_consumed_once() {
-        let id = "preview-test-one";
-        PICKS.lock().unwrap().insert(id.into(), "request-1".into());
-        let mut url = tauri::Url::parse("boite-preview://selection/").unwrap();
-        url.query_pairs_mut().append_pair("request", "request-1").append_pair("data", r#"{"url":"https://example.test","selector":"button","text":"Save","bounds":{"x":1,"y":2,"width":30,"height":40}}"#);
-        assert!(read_selection("different-view", &url).is_none());
-        let selected = read_selection(id, &url).unwrap();
-        assert_eq!(selected.0, "request-1");
-        assert_eq!(selected.1.unwrap().text, "Save");
-        assert!(read_selection(id, &url).is_none());
-    }
-
-    #[test]
-    fn preview_rejects_wrong_requests_and_invalid_content() {
-        let id = "preview-test-invalid";
-        PICKS.lock().unwrap().insert(id.into(), "expected".into());
-        let wrong =
-            tauri::Url::parse("boite-preview://selection/?request=wrong&data=null").unwrap();
-        assert!(read_selection(id, &wrong).is_none());
-        let mut invalid = tauri::Url::parse("boite-preview://selection/").unwrap();
-        invalid.query_pairs_mut().append_pair("request", "expected").append_pair("data", r#"{"url":"file:///private","selector":"button","text":"Save","bounds":{"x":1,"y":2,"width":30,"height":40}}"#);
-        assert!(read_selection(id, &invalid).unwrap().1.is_none());
-        assert!(!PICKS.lock().unwrap().contains_key(id));
-        PICKS.lock().unwrap().insert(id.into(), "expected".into());
-        let cancel =
-            tauri::Url::parse("boite-preview://selection/?request=expected&data=null").unwrap();
-        assert!(read_selection(id, &cancel).unwrap().1.is_none());
-    }
-
-    #[test]
-    fn percent_encoded_selection_fits_and_oversized_callbacks_settle_once() {
-        let id = "preview-test-encoding";
-        let payload = serde_json::json!({
-            "url": format!("https://example.test/{}", "é".repeat(8000)),
-            "selector": format!("#{}", "é".repeat(1999)),
-            "shadowPath": vec!["\u{0001}".repeat(4000); 8],
-            "text": "é".repeat(2000),
-            "bounds": { "x": 0, "y": 0, "width": 10, "height": 10 }
-        });
-        PICKS.lock().unwrap().insert(id.into(), "encoded".into());
-        let mut url = tauri::Url::parse("boite-preview://selection/").unwrap();
-        url.query_pairs_mut().append_pair("request", "encoded").append_pair("data", &payload.to_string());
-        assert!(url.as_str().len() > 65536);
-        assert!(url.as_str().len() < MAX_SELECTION_CALLBACK_BYTES);
-        assert!(read_selection(id, &url).unwrap().1.is_some());
-        PICKS.lock().unwrap().insert(id.into(), "oversized".into());
-        url.set_query(None);
-        url.query_pairs_mut().append_pair("request", "oversized").append_pair("data", &"x".repeat(MAX_SELECTION_CALLBACK_BYTES));
-        assert!(read_selection(id, &url).unwrap().1.is_none());
-        assert!(read_selection(id, &url).is_none());
-    }
-
-    #[test]
-    fn a_surface_id_becomes_a_label() {
-        assert_eq!(
-            label_of("browser:9f1c-2").unwrap(),
-            format!("{LABEL_PREFIX}browser:9f1c-2")
-        );
-    }
-
-    #[test]
-    fn an_id_a_label_cannot_carry_is_refused_by_character() {
-        let error = label_of("browser:a b").unwrap_err();
-        assert!(error.contains("' '"), "{error}");
-        assert!(label_of("").unwrap_err().contains("empty"));
-    }
-
-    #[test]
-    fn only_http_https_and_about_are_loaded() {
-        assert_eq!(checked_url("t1", "").unwrap().as_str(), "about:blank");
-        assert!(checked_url("t1", "https://example.invalid/").is_ok());
-        let error = checked_url("t1", "file:///C:/secret.txt").unwrap_err();
-        assert!(error.contains("\"file\""), "{error}");
-        assert!(error.contains("t1"), "{error}");
-    }
-}
+mod tests;

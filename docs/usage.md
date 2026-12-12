@@ -1,140 +1,145 @@
-# Usage
+# Usage, cost and limits
 
-Settings > Usage shows what the agents spent through Boite: tokens, the API
-equivalent cost and turns, per day, provider, model and thread. Settings >
-Limits is its own tab beside it, holding the subscription windows each provider
-last reported. Everything on the usage page comes from turns the core already
-recorded in its journal. Boite never estimates a token count or prices a turn
-itself.
+Boite records the tokens every turn reports, prices them at public API rates,
+and shows the subscription limits each agent reports for your accounts. Use
+it to see where your quota goes and to get warned before you run out.
 
-## The page
+## The Usage page
 
-- The range is 7, 30 or 90 days, ending today. The measure is tokens, API cost
-  or turns, and every card follows it.
-- The overview gives the total for the range and one row per provider with its
-  share.
-- Per day is a column chart stacked by provider, one column per local calendar
-  day. Hovering or tapping a column opens every provider's value for that day.
-  The chart also takes the keyboard focus: the arrow keys, Home and End move
-  between days and a screen reader reads the same values.
-- Breakdown lists each model with its turns, tokens, input, output, cache and
-  cost. By day is the same table with one row per day that had a turn, which
-  doubles as the chart's table view.
-- Top threads are the ten threads that spent the most by the chosen measure.
-  A thread still in the sidebar opens on click; an archived one is marked.
-## The limits tab
+Open Settings, Usage.
 
-- The windows come from `quotas.list`, the same source as the tray popup, and
-  an account whose provider reports no limit, or whose monitoring is off, is
-  named once under "Not monitored".
-- The tab reads the quotas itself and follows `quotas.updated`, so opening it
-  costs one call and no history. Its own refresh button asks the providers
-  again.
-- Providers refresh independently, with up to two accounts per provider in
-  flight. Each `quotas.progress` event carries the request ID and one account's
-  result; the final response retains the account order. Both events and calls
-  remain owner-only.
-- In the tray and the limits tab, existing bars lose saturation while their
-  account is pending. Each answer updates its bars and restores their colour
-  with a transition. A slow provider does not hold up the others. Cache and
-  failure backoff still apply to refreshes.
+1. Pick the range, 7, 30 or 90 days, and the measure: Tokens, API estimate or
+   Turns. Every card follows them.
+2. The page opens on All machines. Pick one machine, one project or one
+   provider from the menus to narrow it.
+3. Read the overview for the total, each provider's share and the chart by
+   day, Biggest threads for the ten threads that spent the most, Projects for
+   what each project spent, and Breakdown for each model or each day.
+4. Press a thread to open its own page. Its totals and subagents follow the
+   provider and date filters. The chart and turn list show up to the latest
+   2,000 turns in that selection. Open the conversation takes you to it.
+   Press a project to narrow the page to it.
 
-Provider colours come from `--series-1` to `--series-8` in `app.css`, with a
-light and a dark set. The order is fixed (Claude, Codex, OpenCode, Grok,
-Antigravity, pi, then two spare slots), so a provider keeps its colour whatever
-the range shows. A ninth provider and beyond fold into one grey "Other" series.
+- Tokens include cache reads and writes. A turn that reported no usage counts
+  as a turn only.
+- The page counts only what Boite ran. The owner can still select a project
+  tagged Removed and see its conversations in Usage. A paired device includes
+  the same usage in the overall totals and lists the project and its
+  conversations again when the owner adds the folder back. Purging deleted
+  conversations keeps their totals. An incognito conversation keeps nothing.
+- Each provider keeps its own colour on every chart.
+- A machine that is not connected is named above the page and left out of
+  the totals.
+- On a phone, Usage and Limits are separate entries under Agents in Settings.
 
-## `usage.history`
+## The API estimate
 
-The UI sends the day boundaries and the core sums the finished turns between
-them in SQLite:
+The cost is the tokens at each model's public API rates, from models.dev. On a
+subscription it is what the same tokens would cost on the API, not an
+invoice.
 
-```ts
-'usage.history': { params: { edges: Timestamp[] }; result: UsageHistory };
-```
+Boite reads the current rates from models.dev about once a day, so a new
+model gets its price without an update. Offline, it uses the last table it
+fetched, with the shipped table filling in models missing from it. The line
+under Breakdown says whether Boite has fetched rates.
 
-- `edges` are 2 to 367 strictly ascending timestamps in milliseconds. The UI
-  sends the client's local midnights, so a day is the user's day whatever time
-  zone the core runs in, and a daylight saving change gives a 23 or 25 hour day
-  rather than a shifted one. Anything else is refused with `InvalidParams` on
-  the `edges` field.
-- Bucket `i` holds every turn with `edges[i] <= finishedAt < edges[i + 1]`. A
-  turn finishing exactly on an edge belongs to the later day. Running and
-  queued turns have no `finishedAt` and are not counted; errored, stopped and
-  compaction turns are.
-- `rows` has one entry per bucket, provider and model that had a turn. The
-  provider and model are the ones the turn ran on (`turns.execution`), so a
-  thread that switched models mid-conversation splits correctly. A turn recorded
-  before schema 9 has no execution and falls back to its thread's provider and
-  model.
-- `turns` counts every turn, `reported` the turns that carried a usage report,
-  and `priced` the turns whose report had a cost. A turn without usage adds a
-  turn and no tokens. `usage.costUsdEquivalent` is null when no turn of the row
-  was priced, so "no price" and "$0.00" stay different.
-- `threads` is the union of the top ten threads by tokens, by cost and by
-  turns, unordered. The UI ranks them by the chosen measure.
+- The "i" beside a model gives the rates it was priced at.
+- A model with no listed rate uses the cost its agent reported. A model with
+  neither shows No price, and is not counted as free.
+- Grok reports no tokens, so it has no price.
+- Requests past a long-context threshold cost more on the API than the base
+  rate Boite uses, so that usage is underestimated.
 
-The query reads the `turns_by_finished` index on `turns (finished_at)`, created
-on open when the journal lacks it. `EXPLAIN QUERY PLAN` shows
-`SEARCH t USING INDEX turns_by_finished (finished_at>? AND finished_at<?)`.
+## Subscription limits
 
-### What each field means across providers
+Settings, Limits shows the windows each provider last reported for your
+signed-in accounts, such as 5 hours and Weekly, with their reset times.
 
-Codex's app-server reports cached input inside `inputTokens`; Claude, the ACP
-agents and pi report it apart. `usage.history` subtracts `cacheReadTokens` from
-Codex's input, so for every provider `inputTokens` is uncached input and the
-four token fields add up to the total the page shows. `usage.get` still
-returns the raw reports.
+- Tracked accounts sets which accounts Boite asks. An account whose provider
+  reports no limit is not offered there.
+- Refresh quotas asks the providers again. A failed read keeps the last
+  reading, dimmed and labelled Last successful reading.
+- With a banked Claude or Codex reset, Use reset consumes the one closest to
+  expiring, after a confirmation. It cannot be undone.
+- The tray icon and the gauge beside Settings at the foot of the sidebar open the same
+  limits in a small popup. Look for the blue Meta logo to find a Muse Code
+  subscription connected through Douane. Drag a row's handle to reorder
+  accounts. The account the open thread runs on is highlighted and tagged
+  This thread; behind Douane, only when one Douane account serves that provider.
+- The gauge stays grey while every account has room. When the best account
+  runs low, it becomes a ring of what is left. When every account is out, the
+  ring turns red, fills as the first reset comes near and shows the time left
+  beside it. A red dot on the gauge or the ring means an account behind Douane was
+  used outside it; hover the gauge to see which.
+- A paired device reads the same bars, without the refresh button, the
+  switches or the reset.
 
-The cost is the provider's own figure: the Claude SDK's `total_cost_usd`, an
-ACP `usage_update` priced in USD, or pi's reported cost. Codex never reports
-one, and an ACP agent that sends no USD cost has none either. The API cost
-measure names those providers under the chart instead of counting them as free.
-Claude's `total_cost_usd` is a running total: it grows across the turns of a
-warm process, and a process that resumes a session restores it. The driver
-charges each turn the difference, reading the earlier turns of the session from
-the journal, and takes the total as it stands when the CLI started from zero.
-The ACP `usage_update` cost is the session's running total in the same way,
-and each turn is charged what it added. The driver measures from the last
-total the same process reported, in an earlier turn, between turns or while a
-`session/load` replayed the history; a session the process created starts at
-zero. A process that loaded the session and has reported nothing yet starts
-from the session's earlier turns in the journal, because the protocol defines
-the cost as the session's and OpenCode sums it from the session's stored
-messages. When such a first total comes in below that sum, the turn is charged
-the total, and the driver takes that agent to count every process from zero:
-its later cold turns are charged their whole total until the core restarts or
-the provider is reloaded. A `usage_update` with no token counts still records
-its cost.
-On a subscription the figure is what the same tokens would cost on the API, not
-money spent.
+Limits come from Claude, Codex, Muse Code, Grok, OpenCode Go and Antigravity.
+Muse Code shows limits only once a running session has reported them.
 
-## Paired devices
+## Quota alerts
 
-A phone may call `usage.history`: it returns sums over the same finished turns
-a device can already open, and the thread titles it names are the ones
-`threads.list` shows it. The reason sits beside the entry in
-`packages/core/src/access.ts`. `quotas.list` stays owner-only, so on a device
-the Limits tab says the limits are read on the computer that runs Boite. On a
-phone both pages are under Settings > Machines, as Usage and Limits.
+1. In Settings, Limits, press the bell on an account's card.
+2. For 5 hours or Weekly, pick the share left that should notify you: 50%,
+   25% or 10%, or Custom for any whole number from 0 to 99. Six at most per
+   period.
 
-## The fake client
+Each threshold notifies once per window, as a toast on the desktop and a
+notification on a paired phone. While an alert is set, Boite reads that
+account every five minutes, even with no window open.
 
-`?fake=1` draws a believable ledger from `packages/ui/src/lib/fake-usage.ts`:
-six providers with their own models, rhythm and prices (none for Codex, Grok and
-Antigravity), a few turns without usage, and threads that match the fake
-sidebar. Each day's numbers come from a generator seeded with the calendar date,
-so a reload shows the same history. Turns finished in the fake session are
-added on top, and the uninstalled mode (`?fake=1&uninstalled=1`) starts empty.
+## Resume after a usage limit
 
-## Tests
+When a usage limit stops a request, the conversation shows the reset time
+when the provider supplies it. Choose Resume to continue the request, or
+Resume with another model to pick one available on the same account for that
+turn. The model selected for later messages stays as it was.
 
-- `packages/core/test/usage-history.test.ts`: edge boundaries, the provider and
-  model split, turns without usage, the Codex cache subtraction, legacy turns,
-  the top threads union, refused edges and one real echo turn.
-- `packages/ui/src/lib/usage.test.ts`: day edges, axis steps, the fixed colour
-  order, the summaries and the fake ledger.
-- `tests/e2e/usage.test.ts`: the page at 1280x800 and 390x844 in both themes,
-  the tooltip staying inside the chart, keyboard reading, the three ranges, the
-  phone entry, the limits tab on both widths and the device's Limits note.
-  Captures land in `tests/e2e/.artifacts/usage-*.png` and `limits-*.png`.
+Resume threads after a usage limit, in Settings, Limits, is on by default.
+A thread stopped by a subscription limit resumes a minute after the limit
+resets, once per window. Changing its account, model or provider cancels the
+old timer. If Boite confirms quota is available on the new selection, it
+continues the interrupted request right away. Stop, a new message or Do not
+resume in the banner cancels the automatic resume.
+Subagents also wait for the reset and send their result to the conversation
+that started them. Stopping a subagent or pausing its team cancels its resume.
+
+Claude and Codex try again when the model is at capacity. Antigravity also
+tries again when the account that started the conversation is temporarily
+unavailable. The waits are 30 seconds, 2 minutes and 5 minutes. Stop retrying
+ends the wait.
+
+## The prompt cache timer
+
+A clock beside the context meter counts down how long the provider keeps the
+conversation cached, while the thread is idle. A message sent while the
+cache is warm can cost less input, depending on the provider and model.
+
+| Agent | Timer |
+| --- | --- |
+| Claude Code | Five minutes or one hour, as the agent reports |
+| Codex on OpenAI | 30 minutes for GPT-5.6 and later. Older GPT models start at 30 minutes, then read maybe until 24 hours after the last cache use |
+| pi | As Claude on Anthropic, as Codex on OpenAI |
+| OpenCode | Five minutes on Anthropic models, as Codex on OpenAI |
+| Grok, Antigravity, Muse Code | No timer |
+
+The timer is an estimate from what the agent reports or the provider
+documents. It does not check the cache, and changing the model or account
+resets it.
+
+Keep the prompt cache warm is in Settings, System, and is off by default.
+Only the owner sees it.
+While a conversation waits on its agents or workflows, Boite sends a one-word
+turn shortly before the cache lapses, for at most 12 hours by default (1 to
+24). Each ping counts as usage, and a ping that misses the cache ends the
+pings. One wait sends at most 12 pings on a five-minute Claude cache, 20 on a
+one-hour Claude cache and 10 on a 30-minute OpenAI cache.
+
+## Going further
+
+- [Accounts](accounts.md): sign in and add accounts.
+- [Context](context.md): the context meter and compaction.
+- [Models](models.md): changes that affect the cache.
+- [Phone](phone.md): notifications on a paired phone.
+- Technical reference: [usage](internals/usage.md),
+  [prompt cache](internals/prompt-cache.md).

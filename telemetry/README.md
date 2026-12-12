@@ -10,11 +10,23 @@ and `POST /forget` use a random enhanced installation identifier. Rate limits
 cover each source IP and the shared ingestion budget. Cloudflare enforces these
 per location, not as a monthly billing ceiling.
 
+`POST /consent` accepts only a choice (`basic`, `enhanced` or `off`) and a random
+receipt UUID. It records an anonymous `consent_choice` without an installation
+ID or a person profile. An `off` receipt from an older host is acknowledged with
+`accepted: 0` and never recorded. Distinct `receipt_id` counts prevent
+retried requests from inflating the dashboard. Existing preferences are never
+reported automatically; the UI must disclose this count before a selection.
+
 ## Deployment
 
 ```sh
 bunx wrangler deploy --config telemetry/wrangler.toml
 ```
+
+Deploy whenever `telemetry/` or `packages/contracts/src/telemetry.ts` changes:
+the relay re-normalizes every field, so a stale relay turns values a current
+host sends into `other`. `bunx wrangler deployments list --name
+boite-v2-telemetry` shows when it last changed.
 
 Provision `HASH_SECRET`, `POSTHOG_PROJECT_API_KEY` and
 `POSTHOG_PERSONAL_API_KEY` with Wrangler secret storage. The personal key needs
@@ -26,4 +38,4 @@ The relay has separate resources from Boite Legacy. Renaming a PostHog project
 does not change its numeric ID or ingestion key, so existing Legacy releases
 continue sending to the original project.
 
-See [analytics](../docs/analytics.md) for consent, fields and limitations.
+See [analytics](../docs/internals/analytics.md) for consent, fields and limitations.

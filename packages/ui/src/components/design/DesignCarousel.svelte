@@ -10,6 +10,7 @@
     srcdocs,
     annotations,
     pinMode = false,
+    pickMode = false,
     owner = false,
     onpinclick,
     onaddframe,
@@ -23,6 +24,7 @@
     srcdocs: Record<string, string>;
     annotations: readonly DesignAnnotation[];
     pinMode?: boolean;
+    pickMode?: boolean;
     owner?: boolean;
     onpinclick: (frameId: string, x: number, y: number) => void;
     onaddframe?: (preset: 'desktop' | 'tablet' | 'mobile') => void;
@@ -38,7 +40,7 @@
 
   let current = $derived(frames[Math.min(activeIndex, Math.max(0, frames.length - 1))] ?? null);
   let framePins = $derived(current ? annotations.filter((a) => a.frameId === current.id && !a.resolved) : []);
-  let scale = $derived(current ? Math.min(1, Math.max(0.2, (stageW - 24) / Math.max(1, current.width))) : 1);
+  let scale = $derived(current ? Math.min(1, Math.max(0, (stageW - 26) / Math.max(1, current.width))) : 1);
 
   let frameActionItems = $derived([
     { id: 'source', label: strings.design.frameOpenSource },
@@ -58,12 +60,25 @@
     const node = stageEl;
     if (!node || typeof ResizeObserver === 'undefined') return;
     stageW = node.clientWidth || 340;
+    let pending = 0;
     const ro = new ResizeObserver(() => {
-      stageW = node.clientWidth || 340;
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(() => { stageW = node.clientWidth || 340; });
     });
     ro.observe(node);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); cancelAnimationFrame(pending); };
   });
+
+  let swipe: { x: number; y: number } | null = null;
+
+  function endSwipe(e: TouchEvent) {
+    const touch = e.changedTouches[0];
+    const start = swipe;
+    swipe = null;
+    if (!start || !touch) return;
+    const dx = touch.clientX - start.x;
+    if (Math.abs(dx) > Math.max(50, Math.abs(touch.clientY - start.y) * 1.5)) step(dx < 0 ? 1 : -1);
+  }
 
   function step(delta: -1 | 1): void {
     if (frames.length === 0) return;
@@ -104,7 +119,13 @@
     </div>
   {/if}
 
-  <div class="stage-wrap" bind:this={stageEl}>
+  <div class="stage-wrap" role="presentation" bind:this={stageEl}
+    ontouchstart={(e) => {
+      const touch = e.touches[0];
+      swipe = touch && e.touches.length === 1 && !pinMode && !pickMode ? { x: touch.clientX, y: touch.clientY } : null;
+    }}
+    ontouchend={endSwipe}
+  >
     {#if current}
       <div class="frame-meta">
         <span>{current.title}</span>
@@ -130,6 +151,7 @@
         >
           <iframe
             bind:this={iframeEl}
+            class:review={!pickMode}
             title={current.title}
             sandbox="allow-scripts"
             srcdoc={srcdocs[current.id] ?? ''}
@@ -139,10 +161,10 @@
           {#if pinMode}
             <button type="button" class="tap-layer" aria-label={strings.design.toolPin} onclick={onTapStage}></button>
           {/if}
-          {#each framePins as pin, i (pin.id)}
-            <span class="pin-dot" style="left: {pin.x}px; top: {pin.y}px;">{i + 1}</span>
-          {/each}
         </div>
+        {#each framePins as pin (pin.id)}
+          <span class="pin-dot" style="left: {pin.x * scale}px; top: {pin.y * scale}px;">{annotations.findIndex(a => a.id === pin.id) + 1}</span>
+        {/each}
       </div>
     {:else}
       <div class="empty-frames" data-testid="design-no-frames">
@@ -221,6 +243,7 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
+    touch-action: pan-y pinch-zoom;
     padding: 12px;
     display: flex;
     flex-direction: column;
@@ -304,6 +327,10 @@
     display: block;
     border: none;
     background: var(--color-background);
+  }
+
+  iframe.review {
+    pointer-events: none;
   }
 
   .tap-layer {

@@ -9,8 +9,24 @@
  * process, so a test can count the agent processes a probe cache did or did not
  * save.
  *
+ * `ACP_FAKE_MODE_OPTION=1` makes it list its modes the way OpenCode does: no
+ * `modes`, and a `mode` config option whose values are `build` and `plan`.
+ * `ACP_FAKE_LATE_MODEL=<n>` makes it refuse a `gateway/` model n times before
+ * taking it: the model of a provider injected into its configuration, which it
+ * never lists.
+ * `ACP_FAKE_REFUSE_SMART=<n>` makes it refuse the listed `fake-smart` model n
+ * times before taking it, like an agent whose route to that model is down.
+ * `ACP_FAKE_HANG_SMART=1` never answers a switch to `fake-smart`.
  * `ACP_FAKE_NO_MODES=1` makes it answer no `modes` at all, which is the agent
  * the mode mapping has to survive without sending anything.
+ * `ACP_FAKE_REFUSE_MODES=1` lists its modes and refuses every `session/set_mode`.
+ *
+ * `ACP_FAKE_ARGV=1` logs `argv <json>` with the arguments after the script at
+ * `initialize`, so a test sees what reached the program, one entry each.
+ *
+ * `ACP_FAKE_VIBE=1` makes it Mistral Vibe: its effort is the `thinking`
+ * category with `off` and `high`, and its modes are `ask`, `accept-edits` and
+ * `auto-approve`.
  *
  * `ACP_FAKE_NO_IMAGES=1` makes `initialize` answer with no
  * `promptCapabilities.image`, which is the agent a driver must refuse to send
@@ -29,6 +45,24 @@
  * - `ACP_FAKE_LOAD_BROKEN=1`: `session/load` answers the internal error
  *   OpenCode answers for a session it cannot read, missing or not:
  *   -32603 "OpenCode service failure" with `{ service: 'session' }`.
+ * - `[internal]` in a prompt: `session/prompt` fails the way the SDK maps any
+ *   agent failure, -32603 "Internal error" with the reason in `data.details`.
+ * - `[crash]` in a prompt: exit 3 mid-prompt.
+ * - Boite's summary prompt (`threads/summary-compact.ts`): a thought, a preamble and a tool call the
+ *   thread must not show, then a summary naming the earlier prompts it got; no summary at all when
+ *   `<ACP_FAKE_LOG>.no-summary` exists.
+ * - `[pending-work]`: two explicit background tools announced `pending`, `late-child` and `unstarted-child`.
+ * - `[late-start]` after `[background-work]`: once `<ACP_FAKE_LOG>.late-start` exists, the prompt having
+ *   answered, `unstarted-child` reports `in_progress` with its id alone, then `late start sent` is logged.
+ *
+ * `ACP_FAKE_OPENCODE2=1` answers the way OpenCode 2 does: its effort option
+ * lists `default` beside the levels, a model change puts the effort back on
+ * `default`, every change shows in the option's current value, `session/load`
+ * answers the options, and `initialize` advertises `sessionCapabilities.delete`
+ * (each `session/delete` is logged as `delete:<id>`).
+ *
+ * `ACP_FAKE_REPLAY=<file>` answers every prompt with a real agent's recorded
+ * turn (`replay.ts`), sent to the live session.
  *
  * `usage_update.cost` is the session's running total, as the protocol defines
  * it: each `[usage]` adds 0.0042 to it. The total outlives the process, the way
@@ -37,25 +71,31 @@
  * agent that counts each process from zero instead.
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { instructionsOf } from './history.ts';
+import { acpReplay, replayPause } from './replay.ts';
 import { Readable, Writable } from 'node:stream';
-import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
+import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 import type {
   AvailableCommand,
   ContentBlock,
+  PromptResponse,
   SessionConfigOption,
   SessionMode,
   SessionModeState,
   SessionUpdate,
   Usage,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|tool|documents|big-image|huge-tool|permission|question|thought|usage|slow|deaf|refuse|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|background-work|pending-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|cancel-notice|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
 
 type Directive =
   | 'agents'
+  | 'background-work'
+  | 'pending-work'
+  | 'late-start'
   | 'tool'
   | 'documents'
   | 'big-image'
@@ -64,7 +104,19 @@ type Directive =
   | 'question'
   | 'thought'
   | 'usage'
+  | 'compact-usage'
+  | 'compact-quiet'
+  | 'compact-first'
+  | 'usage-held'
+  | 'usage-nosize'
+  | 'late-usage'
+  | 'idle-compact'
+  | 'idle-window'
+  | 'fail-compact'
+  | 'child-usage'
   | 'slow'
+  | 'cancel-notice'
+  | 'internal'
   | 'deaf'
   | 'refuse'
   | 'crash'
@@ -100,10 +152,17 @@ const TINY_PNG =
 const HUGE_IMAGE = 'A'.repeat(2 * 1024 * 1024 + 512 * 1024);
 
 /** What `session/new` reports right away, before any prompt: the between-turns path. */
+/** The prompts each session was sent, for the summary Boite asks for. */
+const said = new Map<string, string[]>();
+
 const FAKE_COMMANDS: AvailableCommand[] = [
   { name: 'fake-report', description: 'Write a status report', input: { hint: '<summary>' } },
   { name: 'fake-ping', description: 'Answer pong' },
 ];
+
+/** Mistral Vibe's spelling of the effort option and of its modes. */
+const vibe = process.env['ACP_FAKE_VIBE'] === '1';
+const replay = process.env['ACP_FAKE_REPLAY'] ? acpReplay(process.env['ACP_FAKE_REPLAY']) : null;
 
 const configOptions: SessionConfigOption[] = [
   {
@@ -120,36 +179,78 @@ const configOptions: SessionConfigOption[] = [
       { value: 'fake-smart', name: 'Smart' },
     ],
   },
-  {
-    type: 'select',
-    id: 'thought_level',
-    category: 'thought_level',
-    name: 'Thinking',
-    currentValue: 'medium',
-    options: [
-      { value: 'low', name: 'Low' },
-      { value: 'medium', name: 'Medium' },
-      { value: 'high', name: 'High' },
-    ],
-  },
+  vibe
+    ? {
+        type: 'select',
+        id: 'thinking',
+        category: 'thinking',
+        name: 'Thinking',
+        currentValue: 'off',
+        options: [
+          { value: 'off', name: 'Off' },
+          { value: 'high', name: 'High' },
+        ],
+      }
+    : {
+        type: 'select',
+        id: 'thought_level',
+        category: 'thought_level',
+        name: 'Thinking',
+        currentValue: 'medium',
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'medium', name: 'Medium' },
+          { value: 'high', name: 'High' },
+        ],
+      },
 ];
 
 /**
  * Ids spelled the three ways real agents spell them: one that matches a Boite
  * mode exactly, one in snake_case, and one that shares no letter with it.
  */
-const MODES: SessionMode[] = [
-  { id: 'default', name: 'Default' },
-  { id: 'accept_edits', name: 'Accept edits' },
-  { id: 'yolo', name: 'YOLO' },
-  { id: 'plan', name: 'Plan' },
-];
+const MODES: SessionMode[] = vibe
+  ? [
+      { id: 'ask', name: 'Ask' },
+      { id: 'accept-edits', name: 'Accept edits' },
+      { id: 'auto-approve', name: 'Auto approve' },
+    ]
+  : [
+      { id: 'default', name: 'Default' },
+      { id: 'accept_edits', name: 'Accept edits' },
+      { id: 'yolo', name: 'YOLO' },
+      { id: 'plan', name: 'Plan' },
+    ];
+
+/** An agent whose modes are the values of a config option, with no `modes` in any answer. */
+const modeOption = process.env['ACP_FAKE_MODE_OPTION'] === '1';
+if (modeOption) {
+  configOptions.push({
+    type: 'select',
+    id: 'mode',
+    category: 'mode',
+    name: 'Mode',
+    currentValue: 'build',
+    options: [
+      { value: 'build', name: 'Build' },
+      { value: 'plan', name: 'Plan' },
+    ],
+  });
+}
+
+/** How many times a `gateway/` model is refused before it is taken, like an agent still loading an injected provider. */
+const lateModelRefusals = Number(process.env['ACP_FAKE_LATE_MODEL'] ?? '0');
+let lateModelCalls = 0;
+/** How many times the listed `fake-smart` is refused before it is taken. */
+const smartRefusals = Number(process.env['ACP_FAKE_REFUSE_SMART'] ?? '0');
+let smartCalls = 0;
+const hangSmart = process.env['ACP_FAKE_HANG_SMART'] === '1';
 
 /** An agent with no modes at all, so the driver's warning path has a subject. */
-const noModes = process.env['ACP_FAKE_NO_MODES'] === '1';
+const noModes = process.env['ACP_FAKE_NO_MODES'] === '1' || modeOption;
 /** An agent that never learned to read an image, so a driver has to refuse first. */
 const noImages = process.env['ACP_FAKE_NO_IMAGES'] === '1';
-let currentModeId = 'default';
+let currentModeId = vibe ? 'accept-edits' : 'default';
 
 function modeState(): SessionModeState | undefined {
   return noModes ? undefined : { currentModeId, availableModes: MODES };
@@ -157,6 +258,14 @@ function modeState(): SessionModeState | undefined {
 
 /** An agent that cannot resume a session, so the client has to carry the history. */
 const noLoad = process.env['ACP_FAKE_NO_LOAD'] === '1';
+const opencode2 = process.env['ACP_FAKE_OPENCODE2'] === '1';
+if (opencode2) {
+  const effort = configOptions.find((entry) => entry.id === 'thought_level');
+  if (effort?.type === 'select') {
+    effort.options = [...(effort.options as { value: string; name: string }[]), { value: 'default', name: 'Default' }];
+    effort.currentValue = 'default';
+  }
+}
 /** The sessions this process handed out, so `session/load` can recognise one. */
 const known = new Set<string>();
 const cancels = new Map<string, () => void>();
@@ -217,20 +326,26 @@ function chunksOf(text: string): string[] {
 }
 
 const app = agent({ name: 'acp-fake' })
-  .onRequest('initialize', async () => {
+  .onRequest('initialize', async ({ params }) => {
+    if (params.clientCapabilities?.session?.compaction != null) log('client advertises compaction summaries');
     log('initialize');
+    if (process.env['ACP_FAKE_ARGV'] === '1') log(`argv ${JSON.stringify(process.argv.slice(2))}`);
     if (process.env['ACP_FAKE_HANG_INIT'] === '1') await new Promise<void>(() => undefined);
     return {
       protocolVersion: PROTOCOL_VERSION,
       agentCapabilities: {
         loadSession: !noLoad,
         ...(noImages ? {} : { promptCapabilities: { image: true } }),
+        ...(opencode2 ? { sessionCapabilities: { delete: {} } } : {}),
+        ...(process.env['ACP_FAKE_HTTP_MCP'] === '1' ? { mcpCapabilities: { http: true } } : {}),
       },
       agentInfo: { name: 'acp-fake', version: '1' },
     };
   })
-  .onRequest('session/new', async ({ client }) => {
-    const sessionId = `acp-fake-${crypto.randomUUID().slice(0, 8)}`;
+  .onRequest('session/new', async ({ client, params }) => {
+    if (process.env['ACP_FAKE_HTTP_MCP'] === '1') log(`mcp:new ${JSON.stringify(params.mcpServers)}`);
+    // A replay keeps the recorded session, so the updates it sends need no rewrite.
+    const sessionId = replay?.sessionId ?? `acp-fake-${crypto.randomUUID().slice(0, 8)}`;
     known.add(sessionId);
     log(`new:${sessionId}`);
     // Before any prompt: the between-turns path a driver must not drop.
@@ -240,8 +355,9 @@ const app = agent({ name: 'acp-fake' })
     });
     return { sessionId, configOptions, modes: modeState() };
   })
-  .onRequest('session/load', ({ params }) => {
-    if (process.env['ACP_FAKE_FORGET'] === '1') {
+  .onRequest('session/load', async ({ params, client }) => {
+    if (process.env['ACP_FAKE_HTTP_MCP'] === '1') log(`mcp:load ${JSON.stringify(params.mcpServers)}`);
+    if (process.env['ACP_FAKE_FORGET'] === '1' || existsSync(`${process.env['ACP_FAKE_LOG']}.forget-load`)) {
       log(`load-refused:${params.sessionId}`);
       // A plain throw, like OpenCode's: the SDK answers it with -32603.
       throw new Error(`Session not found: ${params.sessionId}`);
@@ -256,13 +372,50 @@ const app = agent({ name: 'acp-fake' })
     }
     known.add(params.sessionId);
     log(`loaded:${params.sessionId}`);
+    if (existsSync(`${process.env['ACP_FAKE_LOG']}.hold-load`)) {
+      log('holding session/load');
+      await new Promise<void>(() => undefined);
+    }
+    if (existsSync(`${process.env['ACP_FAKE_LOG']}.replay-compaction`)) {
+      await client.notify('session/update', { sessionId: params.sessionId,
+        update: { sessionUpdate: 'compaction_update', compactionId: 'old', status: 'in_progress' } });
+    }
     // A conforming load may omit configOptions. The probe still supplied them.
-    return { modes: modeState() };
+    return opencode2 ? { modes: modeState(), configOptions } : { modes: modeState() };
+  })
+  .onRequest('session/delete', ({ params }) => {
+    log(`delete:${params.sessionId}`);
+    known.delete(params.sessionId);
+    return {};
   })
   .onRequest('session/set_config_option', ({ params }) => {
     log(`set_config_option ${params.configId} ${String(params.value)}`);
+    if (opencode2 && (params.configId === 'model' || params.configId === 'thought_level')) {
+      for (const option of configOptions) {
+        if (option.type !== 'select') continue;
+        if (option.id === params.configId) option.currentValue = String(params.value);
+        else if (params.configId === 'model' && option.id === 'thought_level') option.currentValue = 'default';
+      }
+      return { configOptions };
+    }
+    // A model of a provider the client injected: not listed, unknown for the first calls, then taken.
+    if (params.configId === 'model' && String(params.value).startsWith('gateway/')) {
+      lateModelCalls += 1;
+      if (lateModelCalls <= lateModelRefusals) {
+        throw RequestError.invalidParams({ modelId: params.value }, `model not found: ${String(params.value)}`);
+      }
+      return { configOptions };
+    }
+    if (params.configId === 'mode') {
+      const option = configOptions.find((entry) => entry.id === 'mode');
+      if (option?.type === 'select') option.currentValue = String(params.value);
+      return { configOptions };
+    }
     // Like OpenCode, the smart model names its own scale once a session is on it.
     if (params.configId === 'model' && params.value === 'fake-smart') {
+      smartCalls += 1;
+      if (hangSmart) return new Promise<never>(() => {});
+      if (smartCalls <= smartRefusals) throw RequestError.internalError({ modelId: params.value }, 'route to fake-smart is down');
       return {
         configOptions: configOptions.map((option) =>
           option.id === 'model'
@@ -281,10 +434,18 @@ const app = agent({ name: 'acp-fake' })
     }
     return { configOptions };
   })
-  .onRequest('session/set_mode', ({ params }) => {
+  .onRequest('session/set_mode', async ({ params, client }) => {
+    // `<log>.compact-on-mode`: a compaction the agent ends while the next turn
+    // is being prepared, before it answers the mode switch.
+    if (existsSync(`${process.env['ACP_FAKE_LOG']}.compact-on-mode`)) {
+      // `<log>.window-on-mode`: a reading on a new window comes first.
+      if (existsSync(`${process.env['ACP_FAKE_LOG']}.window-on-mode`)) await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 70, size: 400 } });
+      await client.notify('session/update', { sessionId: params.sessionId, update: { sessionUpdate: 'compaction_update', compactionId: 'prep-compaction', status: 'completed' } });
+      log('mode-compacted');
+    }
     // A mode nobody listed is refused, so a wrong mapping fails loudly instead
     // of passing as a call that went out.
-    if (!MODES.some((mode) => mode.id === params.modeId)) {
+    if (process.env['ACP_FAKE_REFUSE_MODES'] === '1' || existsSync(`${process.env['ACP_FAKE_LOG']}.refuse-mode`) || !MODES.some((mode) => mode.id === params.modeId)) {
       log(`set_mode:refused ${params.modeId}`);
       throw RequestError.invalidParams({ modeId: params.modeId }, `unknown mode ${params.modeId}`);
     }
@@ -296,24 +457,172 @@ const app = agent({ name: 'acp-fake' })
     cancels.get(params.sessionId)?.();
   })
   .onRequest('session/prompt', async ({ params, client }) => {
+    log('session/prompt');
     const sessionId = params.sessionId;
+    if (!known.has(sessionId)) {
+      log(`prompt-refused:${sessionId}`);
+      throw RequestError.resourceNotFound(sessionId);
+    }
     const text = promptText(params.prompt);
+    const interrupted = /<interrupted-user-messages>\n([\s\S]*?)\n<\/interrupted-user-messages>/.exec(text)?.[1];
+    if (interrupted?.includes('[parallel-tools]')) log('replayed interrupted prompt');
+    if (interrupted?.includes('Previously stopped manual request')) log('manual request catch-up');
+    if (text.includes('It then went on with another agent')) log('account catch-up');
+    // Historical test directives are context, never another request to execute.
+    const instructions = instructionsOf(text);
     for (const block of params.prompt) {
       if (block.type === 'image') log(`image ${block.mimeType} ${block.data.length}`);
     }
     const send = (update: SessionUpdate): Promise<void> => client.notify('session/update', { sessionId, update });
-    if (text.includes('[tasks]')) await send({ sessionUpdate: 'plan', entries: [{ content: 'Inspect source', priority: 'medium', status: 'completed' }, { content: 'Run checks', priority: 'medium', status: 'in_progress' }] });
+    if (replay) {
+      for (const [index, update] of replay.updates.entries()) { await replayPause(index); await send(update as SessionUpdate); }
+      return replay.result as PromptResponse;
+    }
+    if (instructions.includes('[tasks]')) await send({ sessionUpdate: 'plan', entries: [{ content: 'Inspect source', priority: 'medium', status: 'completed' }, { content: 'Run checks', priority: 'medium', status: 'in_progress' }] });
     const say = (chunk: string): Promise<void> =>
       send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } });
+    const reportUsage = async (): Promise<Usage> => {
+      const total = spend(sessionId);
+      await send({ sessionUpdate: 'usage_update', used: 12, size: 200, cost: { amount: total, currency: 'USD' } });
+      return { totalTokens: 12, inputTokens: 8, outputTokens: 4, cachedReadTokens: 2 };
+    };
 
-    // The agent switching on its own, before anything else it says.
-    const switched = modeSwitchIn(text);
-    if (switched !== null) {
-      currentModeId = switched;
-      await send({ sessionUpdate: 'current_mode_update', currentModeId: switched });
+    if (text.startsWith('Boite is compacting this conversation')) {
+      log('summary requested');
+      await send({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'weighing what to keep' } });
+      await say('Let me look first.');
+      await send({ sessionUpdate: 'tool_call', toolCallId: 'summary-peek', title: 'peek', kind: 'read', status: 'completed' });
+      if (!existsSync(`${process.env['ACP_FAKE_LOG']}.no-summary`)) await say(`Summary: ${[...said.get(sessionId) ?? []].join(' / ')}`);
+      await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+      return { stopReason: 'end_turn' };
+    }
+    said.set(sessionId, [...said.get(sessionId) ?? [], plainOf(text)]);
+
+    if (instructions.includes('[parallel-tools]')) {
+      const detached = instructions.includes('[detached-delegation]');
+      const compaction = instructions.includes('[compacting]');
+      const stopped = Promise.withResolvers<void>();
+      cancels.set(sessionId, () => {
+        log('session/cancel');
+        if (!instructions.includes('[ignore-cancel]')) stopped.resolve();
+      });
+      try {
+        if (instructions.includes('[batched-tool-ends]')) {
+          log('waiting for batched tools');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.batch`)) {
+            if (await Promise.race([stopped.promise.then(() => true), Bun.sleep(10).then(() => false)])) return { stopReason: 'cancelled' };
+          }
+          const lines = ['first', 'second'].map(id => JSON.stringify({ jsonrpc: '2.0', method: 'session/update',
+            params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: id, title: id, status: 'completed' } } }));
+          process.stdout.write(`${lines.join('\n')}\n`);
+        } else {
+          for (const id of ['first', 'second']) {
+            await send({ sessionUpdate: 'tool_call', toolCallId: id, title: detached && id === 'second' ? 'delegate_task: Review the parser' : id, status: 'in_progress' });
+          }
+          const gates = ['first', 'second'];
+          if (instructions.includes('[third-tool-permission]')) {
+            gates.splice(instructions.includes('[permission-before-second]') ? 1 : 2, 0, 'permission');
+          }
+          for (const id of gates) {
+            const gate = `${process.env['ACP_FAKE_LOG']}.${id}`;
+            while (!existsSync(gate)) {
+              if (await Promise.race([stopped.promise.then(() => true), Bun.sleep(10).then(() => false)])) return { stopReason: 'cancelled' };
+            }
+            if (id === 'permission') {
+              const answer = await client.request('session/request_permission', {
+                sessionId,
+                toolCall: { toolCallId: 'third', title: 'third' },
+                options: [{ optionId: 'yes', name: 'Allow once', kind: 'allow_once' }],
+              });
+              if (answer.outcome.outcome !== 'selected') return { stopReason: 'end_turn' };
+              log('third tool allowed');
+              continue;
+            }
+            if (id === 'second' && compaction) {
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'in_progress' });
+            }
+            if (id === 'first' && instructions.includes('[foreign-tools]')) {
+              await client.notify('session/update', { sessionId: 'foreign-session',
+                update: { sessionUpdate: 'tool_call', toolCallId: 'foreign-tool', title: 'Unrelated tool', status: 'completed' } });
+              await client.notify('session/update', { sessionId: 'foreign-session',
+                update: { sessionUpdate: 'tool_call_update', toolCallId: 'second', status: 'completed' } });
+            }
+            await send({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed',
+              ...(detached && id === 'second' ? { title: 'Parser review' } : {}),
+            });
+          }
+        }
+        if (instructions.includes('[third-tool]')) {
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.third`)) {
+            if (await Promise.race([stopped.promise.then(() => true), Bun.sleep(10).then(() => false)])) return { stopReason: 'cancelled' };
+          }
+          if (compaction) {
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          }
+          if (!instructions.includes('[permission-before-second]')) {
+            await send({ sessionUpdate: 'tool_call', toolCallId: 'third', title: 'third', status: 'in_progress' });
+          }
+          await send({ sessionUpdate: 'tool_call_update', toolCallId: 'third', status: 'completed' });
+        }
+        if (instructions.includes('[answer-on-gate]')) {
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.answer`)) {
+            if (await Promise.race([stopped.promise.then(() => true), Bun.sleep(10).then(() => false)])) return { stopReason: 'cancelled' };
+          }
+          if (instructions.includes('[image-answer]')) {
+            await send({ sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: TINY_PNG, mimeType: 'image/png' } });
+            await send({ sessionUpdate: 'plan', entries: [{ content: 'Send image', priority: 'medium', status: 'completed' }] });
+          } else if (instructions.includes('[foreign-answer]')) {
+            await client.notify('session/update', { sessionId: 'foreign-session',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'The answer is already streaming' } } });
+          } else await say('The answer is already streaming');
+        }
+        if (detached || instructions.includes('[finish-on-gate]')) {
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.end`)) {
+            if (await Promise.race([stopped.promise.then(() => true), Bun.sleep(10).then(() => false)])) return { stopReason: 'cancelled' };
+          }
+          if (detached) await send({ sessionUpdate: 'tool_call_update', toolCallId: 'second',
+            content: [{ type: 'content', content: { type: 'text', text: '{"mode": "background", "status": "dispatched", "delegation_id": "fixture-child"}' } }],
+          });
+          if (compaction) {
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          }
+          if (instructions.includes('[usage]')) return { stopReason: 'end_turn', usage: await reportUsage() };
+          return { stopReason: 'end_turn' };
+        }
+        await stopped.promise;
+        if (instructions.includes('[confirm-on-gate]')) {
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.end`)) await Bun.sleep(10);
+        }
+        if (instructions.includes('[expire-on-cancel]')) {
+          known.delete(sessionId);
+          throw RequestError.resourceNotFound(sessionId);
+        }
+        if (instructions.includes('[capacity-on-cancel]')) {
+          await say('Agent execution error: Error 0, Message: the Antigravity account that signed this conversation is temporarily unavailable; retry after Retry-After, Status: ');
+          return { stopReason: 'end_turn' };
+        }
+        if (instructions.includes('[error-on-cancel]')) throw RequestError.internalError({ details: 'Prompt aborted' });
+        if (instructions.includes('[usage]')) return { stopReason: 'cancelled', usage: await reportUsage() };
+        return { stopReason: 'cancelled' };
+      } finally { cancels.delete(sessionId); }
     }
 
-    const directives = directivesOf(text);
+    // The agent switching on its own, before anything else it says.
+    const switched = modeSwitchIn(instructions);
+    if (switched !== null) {
+      currentModeId = switched;
+      const option = configOptions.find((entry) => entry.id === 'mode');
+      if (modeOption && option?.type === 'select') {
+        // An agent whose modes are a config option announces the change as its options.
+        option.currentValue = switched;
+        await send({ sessionUpdate: 'config_option_update', configOptions });
+      } else {
+        await send({ sessionUpdate: 'current_mode_update', currentModeId: switched });
+      }
+    }
+
+    const directives = directivesOf(instructions);
+    if (existsSync(`${process.env['ACP_FAKE_LOG']}.hold-prompt`)) directives.push('slow');
     // A real agent reasons before it answers, so the thought chunks go first.
     for (const directive of directives) {
       if (directive !== 'thought') continue;
@@ -327,10 +636,122 @@ const app = agent({ name: 'acp-fake' })
 
     const plain = plainOf(text);
     for (const chunk of chunksOf(plain)) await say(chunk);
+    if (instructions.includes('[capacity-after-text]')) {
+      await say('Agent execution error: Error 0, Message: the Antigravity account that signed this conversation is temporarily unavailable; retry after Retry-After, Status: ');
+      return { stopReason: 'end_turn' };
+    }
 
     let usage: Usage | null = null;
     for (const directive of directives) {
       switch (directive) {
+        case 'background-work': {
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-shell', title: 'Watch the build', kind: 'execute', status: 'in_progress', rawInput: { run_in_background: true } });
+          // An ordinary command the prompt left without a terminal update is no detached work.
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'plain-shell', title: 'Plain command', kind: 'execute', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'async-child', title: 'Review the async parser', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call_update', toolCallId: 'async-child', status: 'in_progress' });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
+        }
+        case 'pending-work':
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'late-child', title: 'Start after the answer', kind: 'other', status: 'pending', rawInput: { background: true } });
+          await send({ sessionUpdate: 'tool_call', toolCallId: 'unstarted-child', title: 'Never started', kind: 'other', status: 'pending', rawInput: { background: true } });
+          break;
+        case 'late-start': {
+          const gate = `${process.env['ACP_FAKE_LOG']}.late-start`;
+          void (async () => {
+            while (!existsSync(gate)) await Bun.sleep(10);
+            await send({ sessionUpdate: 'tool_call_update', toolCallId: 'unstarted-child', status: 'in_progress' });
+            log('late start sent');
+          })();
+          break;
+        }
+        case 'compact-usage': {
+          // The agent measures the old context, compacts, and measures again
+          // only once the gate `<log>.measure` exists, then waits for `<log>.end`.
+          const gate = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('compacted');
+          await gate('measure');
+          await send({ sessionUpdate: 'usage_update', used: 40, size: 200 });
+          log('measured');
+          // A later patch of the same compaction (its summary) ends nothing new.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'fixture-compaction', status: 'completed' });
+          log('repatched');
+          await gate('end');
+          break;
+        }
+        case 'compact-quiet':
+          // A compaction with no reading after it in this turn.
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'in_progress' });
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'quiet-compaction', status: 'completed' });
+          break;
+        case 'compact-first':
+          // A compaction before the turn's first reading, and none after it.
+          await send({ sessionUpdate: 'compaction_update', compactionId: 'first-compaction', status: 'completed' });
+          break;
+        case 'late-usage':
+        case 'idle-compact': {
+          // After the response, once the gate `<log>.later` opens: a compaction
+          // the agent runs between turns (idle-compact), then a reading.
+          const opened = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          const idle = directive === 'idle-compact';
+          void (async () => {
+            await opened('later');
+            if (idle) {
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'in_progress' });
+              await send({ sessionUpdate: 'compaction_update', compactionId: 'idle-compaction', status: 'completed' });
+              log('idle-compacted');
+              await opened('later-measure');
+            }
+            await send({ sessionUpdate: 'usage_update', used: 70, size: 200 });
+            log('late-measured');
+          })();
+          break;
+        }
+        case 'idle-window': {
+          // Between turns, once `<log>.later` opens: a reading on a new window,
+          // then, at `<log>.later-compact`, a compaction.
+          const opened = async (name: string) => { while (!existsSync(`${process.env['ACP_FAKE_LOG']}.${name}`)) await Bun.sleep(10); };
+          void (async () => {
+            await opened('later');
+            await send({ sessionUpdate: 'usage_update', used: 70, size: 400 });
+            log('window-noted');
+            await opened('later-compact');
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'window-compaction', status: 'completed' });
+            log('window-compacted');
+          })();
+          break;
+        }
+        case 'fail-compact':
+          // A reading, then the prompt fails and a compaction ends just after the failure.
+          await send({ sessionUpdate: 'usage_update', used: 150, size: 200 });
+          void (async () => {
+            await Bun.sleep(30);
+            await send({ sessionUpdate: 'compaction_update', compactionId: 'raced-compaction', status: 'completed' });
+            log('raced');
+          })();
+          throw RequestError.internalError({ details: 'the model route failed' });
+        case 'child-usage':
+          // A subagent's session reports its own, smaller context.
+          await client.notify('session/update', { sessionId: 'child-session', update: { sessionUpdate: 'usage_update', used: 5, size: 200 } });
+          log('child-measured');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
+          break;
+        case 'usage-nosize':
+          // A reading that names no window, as OpenCode's when it does not know it.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 0 });
+          break;
+        case 'usage-held': {
+          // One reading, then the turn waits for the gate `<log>.held`.
+          await send({ sessionUpdate: 'usage_update', used: 60, size: 200 });
+          log('measured-held');
+          while (!existsSync(`${process.env['ACP_FAKE_LOG']}.held`)) await Bun.sleep(10);
+          break;
+        }
         case 'agents':
           await send({ sessionUpdate: 'tool_call', toolCallId: 'native-acp', name: 'task', title: 'Review parser boundaries', kind: 'other', status: 'in_progress', rawInput: { subagent_type: 'reviewer', prompt: 'Review parser boundaries' } });
           await send({ sessionUpdate: 'tool_call_update', toolCallId: 'native-acp', status: 'completed', rawOutput: 'Parser checked' });
@@ -416,12 +837,9 @@ const app = agent({ name: 'acp-fake' })
         case 'noise':
           // Already sent above, before the answer.
           break;
-        case 'usage': {
-          const total = spend(sessionId);
-          await send({ sessionUpdate: 'usage_update', used: 12, size: 200, cost: { amount: total, currency: 'USD' } });
-          usage = { totalTokens: 12, inputTokens: 8, outputTokens: 4, cachedReadTokens: 2 };
+        case 'usage':
+          usage = await reportUsage();
           break;
-        }
         case 'huge-tool':
           await send({
             sessionUpdate: 'tool_call',
@@ -446,10 +864,23 @@ const app = agent({ name: 'acp-fake' })
           }
           break;
         case 'slow':
+          log('waiting for cancel');
           await new Promise<void>((resolve) => {
             cancels.set(sessionId, resolve);
           });
           cancels.delete(sessionId);
+          return { stopReason: 'cancelled' };
+        case 'cancel-notice':
+          // Antigravity answers `session/cancel` with a sentence of its own,
+          // in message chunks, before the `cancelled` stop reason.
+          log('waiting for cancel');
+          await new Promise<void>((resolve) => {
+            cancels.set(sessionId, resolve);
+          });
+          cancels.delete(sessionId);
+          await say('\n\n');
+          await say('The request was cancelled ');
+          await say('by the client.');
           return { stopReason: 'cancelled' };
         case 'deaf':
           // An agent that ignores `session/cancel`: the prompt never ends.
@@ -458,6 +889,8 @@ const app = agent({ name: 'acp-fake' })
           break;
         case 'refuse':
           return { stopReason: 'refusal' };
+        case 'internal':
+          throw RequestError.internalError({ details: 'no available subscription for this model' });
         case 'crash':
           process.stderr.write('boom\n');
           setTimeout(() => {

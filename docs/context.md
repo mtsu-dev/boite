@@ -1,132 +1,187 @@
-# The context meter
+# Context, queued messages and side questions
 
-A thread's summary carries `context`, what the agent's last request held and
-how much room the model gives it. The message bar draws a ring beside its send
-controls; the percentage appears in the detail panel. When the agent compacts its conversation mid-turn, the
-timeline gets a divider saying how many tokens went. Both come from the agent
-itself: the core never estimates a context size, and a provider whose protocol
-says nothing shows an unfilled ring. Hovering, focusing or tapping the ring
-opens exact counts and a separate manual compaction button. The panel opens
-above the message bar, using the available height, and scrolls on short screens.
-Behind the
-`prompt-cache` experiment the meter also carries the
-[prompt cache timer](prompt-cache.md).
+The context is what the agent holds of your conversation. Boite shows how full
+it is, compacts it when you ask or when a limit you set is reached, and lets
+you keep writing while the agent works.
 
-## What is measured
+## Read the context meter
 
-`ThreadSummary.context` is `{ tokens, window, at, breakdown? }` or null:
+The ring at the right of the message bar fills as the conversation grows.
+It stays clickable before the first measurement and below 70% used. From 70%,
+it also shows the percentage of context left. Hover it, focus it or tap it to
+see the exact counts:
 
-- `tokens` is what the last API request of the last turn carried: its input
-  tokens, plus what it read from the prompt cache and what it wrote there.
-  That sum is the size of the conversation as the model saw it, which is what
-  the next turn starts from. It is not the turn's total usage: a turn of ten
-  tool calls makes ten requests, and only the last one is the reading.
-- `window` is the model's context window when the agent names it, else null.
-  With a window the ring shows how full it is and the detail panel includes a
-  percentage; without one the ring stays unfilled and the panel shows the count.
-- `at` is when the core wrote it.
-- `breakdown`, when available, contains disjoint input, cached-input and output
-  counts. The UI displays a single segmented bar and exact counts. Providers
-  without this detail show used and available capacity only.
+- Used, and the tokens available before the model's limit, or before
+  auto-compaction when you set a token limit.
+- Input, Cached input and Output, when the agent reports that breakdown.
+- Compactions and Messages sent in this conversation.
 
-The core writes the meter at the end of every turn that reports one, through
-`thread.updated`, and keeps it in the journal (`threads.context`, schema 7),
-so a restart shows the last reading. A driver that hands a number that is not
-finite or below zero writes nothing.
+The numbers come from the agent itself: Boite never estimates them. The ring
+stays empty until the agent sends a first measurement. After a compaction, on
+every agent, the ring drops at once to what the agent reports is left. An agent
+that reports nothing yet leaves the ring empty, its outline broken in four, saying the
+new size is not measured yet, until its next answer measures it. When Claude uses
+a server tool such as its advisor, the meter shows what the main model saw on
+its last pass. On a Claude thread, `/clear` empties it at once, and What the agent sees opens the system
+prompt and tool definitions of the last request, with an estimated size.
 
-## Where each agent's reading comes from
+## Compact the conversation
 
-| Provider | The reading | The window | The divider |
-|---|---|---|---|
-| Claude | `usage` on each `assistant` message of the SDK stream, the last one wins | `modelUsage[<model>].contextWindow` on the result message, the thread's model first, else the one model the turn ran on | the `compact_boundary` system message, with `pre_tokens` and `post_tokens` |
-| echo | 100 plus one token per character of the prompt | 2000 | `[compact]` in the prompt draws one, 1800 to 300 tokens, and lowers the reading to 300 |
-| Codex | `tokenUsage.last.totalTokens` in `thread/tokenUsage/updated` | `tokenUsage.modelContextWindow` when reported | completed `contextCompaction` items |
-| Muse Code | `usedTokens` in `session/contextUsage` | `windowTokens` when reported | completed `compaction` items, with `tokensBefore` and `tokensAfter` |
-| Antigravity CLI | the last `agent_response` step's `usage` in the turn, input plus cache reads plus output, once at the end | not reported | none, compaction is refused |
-| pi | `contextUsage.tokens` of `get_session_stats`, read once after each turn; nothing right after a compaction, where pi reports null until its next answer | `contextUsage.contextWindow` | `compaction_end` of an automatic compaction (`threshold` or `overflow`), with `tokensBefore` and `estimatedTokensAfter`; the manual `compact` response, with the same two |
-| OpenCode, Antigravity, Grok | `used` in the last ACP `usage_update` of the turn, once at the end | `size` when above zero | none |
+Compaction replaces the history with a summary, so the next turn starts
+smaller. A compaction can count as usage.
 
-Codex's count includes the last request's output. When `totalTokens` is absent,
-the driver adds the reported input and output counts. Context notifications
-arriving after a turn completes are retained while its session stays warm.
-Cached input is a subset of input, so the segmented bar subtracts it from the
-uncached input segment. Counts remain the last
-reported reading, not a prediction of the next request. An ACP turn whose
-agent sent no `usage_update` leaves the meter as it was; an unknown reading
-never becomes a guessed percentage.
+1. Open the context meter.
+2. Press Compact context.
 
-## Manual compaction
+The button is off while a turn runs and before the first message. An agent
+with no compaction of its own, such as Antigravity, is asked for a summary
+instead: its next turn starts from that summary and the messages after it. Stop cancels it. A compaction shows in
+the chat with the token counts before and after. When the conversation is still
+too short to summarize, or was just summarized, a line says so and nothing changes.
 
-`threads.compact` creates a scheduled turn with `execution.operation: 'compact'`.
-It keeps the native session and visible history, freezes the selected account,
-and rejects missing sessions, busy threads and stale selection revisions.
-The existing Stop action cancels the maintenance turn. Paired devices may call it.
+### Automatic compaction
 
-| Driver | Native operation |
-|---|---|
-| Claude | `/compact` through the SDK prompt, without prompt-only reasoning suffixes |
-| Codex | `thread/compact/start`, completed by normal turn notifications |
-| pi | `compact` RPC, completed by its response, whose `estimatedTokensAfter` is pi's own estimate of what is left; Stop closes the process because prompt abort does not cancel this RPC |
-| ACP | `/compact` only when the session advertised that command |
-| agy | none: print mode refuses the CLI's interactive-only commands, so the core refuses the call and the control stays disabled |
-| echo | `[compact]`, a deterministic test operation; the divider it draws says `manual`, while `[compact]` inside a prompt draws an `auto` one |
+Settings, System, Automatic compaction sets when Boite compacts for you.
+It starts on, with Before the prompt cache expires only. Turned off, each
+agent keeps its own behaviour.
 
-The control is disabled while a turn runs, before a native session exists, or
-when an ACP agent has not advertised support. Compaction can make a provider
-call and incur usage. The driver does not invent a post-compaction token count.
-The protocol operations follow the [Codex app-server documentation](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction)
-and [pi RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md#compact).
+| Setting | What it does |
+| --- | --- |
+| Token limit | Compacts when the context reaches it, from 1,000 to 10,000,000 tokens. |
+| As soon as the agent has finished | Two seconds after an answer that left nothing running. A message sent right after waits. |
+| While the agent waits on background work | After an answer that left a command or a monitor running. |
+| Before the prompt cache expires | One minute before the provider drops the cached conversation, from its smallest context and on a cache that lives long enough. |
+| Smallest context compacted before the cache expires | Below it, that moment leaves the conversation alone. 100k by default; Any size turns the floor off. |
+| Shortest cache compacted before it expires | A conversation whose prompt cache lives less is left alone by that moment. 1 h by default, so Claude's 5 minute cache and OpenAI's 30 minute one wait for your next message; Any lifetime compacts before every cache. |
 
-## Editing a message and forking
+- With a token limit, As soon as the agent has finished and While the agent
+  waits on background work wait until 85% of it, and at least 64,000 tokens.
+  Before the prompt cache expires does not depend on the limit, only on its
+  own smallest context and shortest cache.
+- Compaction defaults by agent type keeps separate settings for
+  Conversations, Subagents and Mochis. Each uses Common until you pick Customize
+  this type.
+- Claude summary instructions replaces the summary prompt of Claude.
+  `/compact` followed by your own instructions wins over it.
+- Automatic compactions wait while a goal or a loop is active.
+- On a phone connected as the owner, Automatic compaction is a card under
+  Settings, System.
 
-`threads.rewind { threadId, messageId }` removes a user message and everything
-after it, then returns the new thread with the removed prompt, attachments and
-element references for the composer. It refuses a thread with a turn running or
-queued (`reason: 'turn-in-flight'`) and any message that is not a user message
-of that thread (`field: 'messageId'`). The journal keeps a `thread.rewound`
-event naming every removed message and turn. The projection drops those
-messages, so `threads.get` and `messages.list` no longer return them. The turn
-rows stay, so the usage history still counts what they spent. Every subscribed
-client gets `message.truncated` and drops the message and what follows it.
+Background compaction is available in Nightly and Dev builds and is off by
+default. Turn it on for a machine in Settings, Experiments. Customize it for
+each conversation type under Settings, System, Automatic compaction. An
+automatic compaction then runs on a copy of the session when one can start,
+and otherwise compacts the conversation as usual. With a copy,
+no compaction shows in the conversation, which stays free and takes the
+summary once it is ready, behind a small divider. With a token limit, the copy
+also starts once the conversation reaches 85% of it, while you keep working. It works with Claude and Codex; OpenCode 2 uses its
+own. Copies spend the same account and are not counted in usage.
 
-`threads.fork { threadId, messageId, worktree? }` copies the history up to and
-including any finished message into a new thread titled after the source with
-` (fork)`. The source is left as it was. `worktree: true` makes the worktree
-the way `threads.create` does, from the project's HEAD. The source thread's
-branch and uncommitted changes are not copied.
+### Resuming after a long pause
 
-The agent must forget the removed part too. Each driver does it in one of two
-ways, and the rewind result's `session` field says which one applied:
+When you write to a conversation of 60,000 tokens or more after the provider
+dropped its cached copy, the agent would read the whole conversation again
+at the full price. Before sending, Boite asks:
 
-| Driver | Behaviour |
-|---|---|
-| Claude | Exact. Each turn records `checkpoint: { sessionId, entry }`, the uuid of the last transcript entry it wrote. The next turn resumes that session with `resumeSessionAt: entry` and `forkSession: true`, so the CLI keeps the transcript up to the cut under a new session id and the original transcript is never shortened. A rewind closes the warm process first. |
-| Every other driver (Codex, ACP agents, pi, agy, grok, echo and the rest) | Seeded. The thread drops its native session. The next turn starts a fresh one carrying the kept history as bounded excerpts, the same [context transfer](model-switching.md#context-transfer) a change of account uses. |
+- Compact, then send: the conversation is summarized first, and your message
+  goes as soon as the summary is ready. This turn costs a little more, every
+  later one less. If the summary fails, your message waits in the queue above
+  the box: send it from there, or compact again, then send it. Send now goes without waiting
+  for the summary.
+- Send as is: the message goes now, with the whole conversation.
+- Cancel: the message stays in the box.
 
-Claude falls back to the seeded path in four cases: the kept turn left no
-checkpoint (it ran before checkpoints existed, failed early, or was stopped
-before the agent wrote anything), it ran on another account or provider, the
-fork is placed in a worktree (the CLI files transcripts by folder), or the CLI
-refuses the cut before writing anything, in which case the core retries the
-turn once on a fresh seeded session. A fork cut in the middle of a turn is
-also seeded, because the transcript has no entry at that point. No driver
-resumes the whole old session after a rewind: the session id the thread keeps
-is either the checkpoint's own, always resumed with `forkSession`, or none.
+If another device compacts or writes to the conversation while the question
+is open, your answer sends the message as is: there is nothing left to
+summarize first.
 
-## The divider
+Tick Remember my choice on this device to stop the question. Settings,
+General, In the conversation, Resuming a long conversation changes or takes
+back that choice; on a phone the same row sits in the Conversations page.
+Boite does not ask for an agent that cannot compact, for a command, or when
+the message goes to another model or account: the summary would come from the
+old one.
 
-A compaction is a message part, `{ type: 'compaction', trigger, preTokens,
-postTokens }`, written into the assistant message at the point the agent
-compacted, so it sits between the text before and the text after. `trigger`
-is `auto` or `manual`; `preTokens` is null when no prior count is known,
-and `postTokens` is null when the agent did not say what
-was left. An imported Claude Code session does not carry its compactions:
-the transcript reader keeps prompts, answers and tool calls only.
+### When compaction cannot help
 
-## The colours
+Claude Code stops a turn when three compactions in a row refilled the context
+to its limit within three turns ("Autocompact is thrashing"). What every
+request carries is then too big for a summary to shrink, most often an
+instruction file such as `AGENTS.md` or `CLAUDE.md`. The error names each one
+over 40,000 bytes in the thread's folder and its parents. Boite does not
+resume such a turn by itself, since a resume fails the same way. Shrink the
+named files, or raise the token limit, then write to the thread.
 
-The filled portion always uses the chosen accent, from zero to full capacity.
-The smaller ring opens details; it never starts compaction. The popup uses
-accent for uncached input, green for cached input, yellow for output and a
-neutral remainder for free capacity. These are provider token categories,
-not an estimated split between system instructions, files and tools.
+## Queue a message while the agent works
+
+1. Press Enter while a turn runs. The message waits above the box with a
+   dashed outline.
+2. The agent receives it after its next tool when it supports live input.
+   For Antigravity and other ACP agents without live input, Boite waits for
+   the tools in progress to finish, then starts a new turn in the same
+   conversation. When the current turn needs to finish first, the message
+   goes out at its end.
+3. To change it, press Up in the empty box or click it.
+4. To send it now, press Send now or Enter in the empty box. This stops the
+   current turn.
+
+Escape stops the current turn. When Escape first closes a menu or a popover,
+press it again to stop. While you answer an agent's question, Escape stops
+nothing: Skip and the stop button still end the turn. On a phone, Enter writes a new line and the send
+button sends. When the machine is offline, your messages wait on the device
+and go out in order once it is back.
+
+## Goals and loops
+
+- `/goal <objective>` keeps the agent working, turn after turn, until it says
+  the objective is reached and verified. See [Goals](goals.md).
+- `/loop 2 <prompt>` runs the prompt twice, from 1 to 1000 times.
+- `/loop 5m <prompt>` repeats it 5 minutes after each finished turn. Use `s`,
+  `m` or `h`, from one second to 24 hours. A loop needs a count or an
+  interval.
+
+Both work with every agent and keep running when you switch conversations or
+close the app. The bar above the box can pause, resume or remove them. After a
+restart of Boite, press resume to continue. Archiving the conversation pauses
+them.
+
+In a Claude conversation, a job Claude schedules for itself keeps it running
+after the turn until the job is over or removed. Stop or archiving the
+conversation ends it.
+
+## Ask a side question
+
+In a Claude Code or pi conversation, type `/btw <question>` to ask something
+while the agent keeps working, even while it waits for input.
+
+- The answer shows above the box. Escape or the close button dismisses it.
+- It does not enter the conversation or change the context meter.
+- Fork opens a new conversation that starts from that answer.
+- Side questions take text only and need the machine online. Other agents do
+  not offer `/btw`.
+
+## Edit a sent message
+
+Edit a message you sent to replace it and everything after it. Boite also
+restores the files the removed turns changed, unless something else edited
+them since or another agent still works in the folder. File backups cover the
+newest 50 turns of a conversation, and are deleted once it has been archived
+or marked Done for more than seven days.
+
+A Git operation that moved HEAD during the removed turns, such as a pull, a
+merge, a rebase or a checkout, is not undone. The files it changed stay as it
+left them, and Boite restores only the agent's own edits, including commits the
+agent made. A file that both the Git operation and another edit changed is left
+as it is, and a "Files left as they are" notice names it.
+
+Claude Code, Codex and pi can resume their saved sessions when the edit keeps
+a completed turn with its session history. Other edits carry the retained
+conversation into a new session.
+
+## Going further
+
+- [Models](models.md): what carries over when you change model.
+- [Usage](usage.md): tokens, cost and the prompt cache timer.
+- [Goals](goals.md): reviewed goals and the project board.
+- Technical reference: [context](internals/context.md),
+  [prompt cache](internals/prompt-cache.md).

@@ -12,7 +12,7 @@ let threadId: string;
 let accountId: string;
 const selector = (name: string) => `[data-testid="${name}"]`;
 async function capture(name: string) {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 
@@ -50,7 +50,7 @@ beforeAll(async () => {
   await page.waitFor(`document.querySelector('${selector('composer-picker')}')`);
 }, 30_000);
 
-afterAll(async () => { await page?.close(); client?.close(); await core?.stop(); }, 15_000);
+afterAll(async () => { await page?.close(); client?.close(); await core?.stop(); }, 30_000);
 
 test('the picker changes native protocols in one conversation and carries history over real RPC and stdio', async () => {
   await page.click(selector('composer-picker'));
@@ -62,16 +62,35 @@ test('the picker changes native protocols in one conversation and carries histor
   await page.click('[data-model="fake-smart"]');
   await page.waitFor(`document.querySelector('${selector('composer-picker')}')?.textContent.includes('Smart')`);
   expect((await client.call('threads.get', { threadId })).accountId).toBe(accountId);
+  // Picked, not used yet: the change stands dashed under the last message, each agent behind its mark.
+  const line = (name: string) => `Array.from(document.querySelectorAll('${selector(name)} :is(.lead, [data-testid="switch-from"], [data-testid="switch-to"], .said)'), part => part.textContent).join(' | ')`;
+  await page.waitFor(`document.querySelector('${selector('switch-pending')}')`);
+  expect(await page.evaluate(line('switch-pending'))).toBe('Echo | Smart');
+  await capture('model-switch-pending.png');
   await page.type(selector('composer-input'), 'Continue using the release code.');
   await page.click(selector('composer-send'));
   await page.waitFor(`document.querySelectorAll('[data-testid="message"][data-role="assistant"]').length === 2`);
-  await page.waitFor(`Array.from(document.querySelectorAll('[data-testid="message"][data-role="assistant"]')).at(-1)?.textContent.includes('azure-42')`);
+  // The answer echoes the guide and the history, past the 8 KB from which the list cuts a text into
+  // rows (`timeline-rows.ts`): read every row of the last answer's turn, wherever the cut falls.
+  await page.waitFor(`(() => { const rows = Array.from(document.querySelectorAll('article[data-role="assistant"]')); const turn = rows.at(-1)?.dataset.turn; return rows.filter((row) => row.dataset.turn === turn).map((row) => row.textContent).join('').includes('azure-42'); })()`);
+  // The turn that first ran on it keeps the change above its prompt, with what the new session was handed.
+  await page.waitFor(`document.querySelector('${selector('switch-marker-toggle')}') && !document.querySelector('${selector('switch-pending')}')`);
+  expect(await page.evaluate(line('switch-marker'))).toBe('Echo | Smart | context handed over');
+  await page.click(selector('switch-marker-toggle'));
+  await page.waitFor(`document.querySelector('${selector('switch-marker-toggle')}').getAttribute('aria-expanded') === 'true'`);
+  expect(await page.evaluate(`document.querySelector('${selector('switch-handover')} .counts').textContent`)).toMatch(/^2 messages in full · [\d,]+ characters$/);
   const thread = await client.call('threads.get', { threadId });
-  expect(thread.messages.filter((message) => message.role === 'user').at(-1)?.parts).toEqual([{ type: 'text', text: 'Continue using the release code.' }]);
+  // The divider is the turn's own record: the journal holds no message for it, and a reload reads it back.
+  expect(thread.messages).toHaveLength(4);
+  expect(thread.turns.at(-1)?.switched).toMatchObject({ from: { providerId: 'echo' }, to: { providerId: 'switch-acp', model: 'fake-smart' }, handover: { session: 'fresh', full: 2, cut: 0, omitted: 0 } });
+  expect(thread.messages.filter((message) => message.role === 'user').at(-1)?.parts).toEqual([{ type: 'text', text: 'Continue using the release code.', sentFrom: { client: 'pwa', device: 'browser', language: 'en' } }]);
   expect((await client.call('threads.list', {}))).toHaveLength(1);
   await page.evaluate('document.fonts.ready');
   await capture('model-switch-conversation.png');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await page.waitFor(`document.querySelector('${selector('switch-marker')}')?.getBoundingClientRect().width <= 390`);
+  expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+  await capture('model-switch-conversation-phone.png');
   await page.click(selector('composer-picker'));
   await page.waitFor(`document.querySelector('${tile}')`);
   expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);

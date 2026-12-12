@@ -1,0 +1,13 @@
+export const strings = {
+
+  /** The composer's `@` menu: the project's files, the picked one written in as `@path`. */
+  mention: {
+    label: 'Files',
+    empty: 'No file matches',
+    more: '{count} more, keep typing',
+    /** A file or a conversation given to the message as context, from its menu or dragged onto the box. */
+    addToMessage: 'Add to message',
+    dropHint: 'Drop on the message box',
+    dropHintOrProject: 'Drop on the message box or another project'
+  }
+} as const;

@@ -1,23 +1,60 @@
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, IMAGE_MIME_TYPES } from './attachment-limits.ts';
-import type { ProviderDescriptor } from './index.ts';
+import type { MediaInput, ModelInfo, ProviderDescriptor } from './index.ts';
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-function refused(message: string, data?: Record<string, unknown>) { return { message, ...(data ? { data } : {}) }; }
-function decodedBytes(data: string): number {
+type Refusal = { message: string; data?: Record<string, unknown> };
+function refused(message: string, data?: Record<string, unknown>): Refusal { return { message, ...(data ? { data } : {}) }; }
+/** The bytes a base64 string decodes to. */
+export function decodedBytes(data: string): number {
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   return Math.floor(data.length * 3 / 4) - padding;
 }
 
+/** The media input a file of this MIME type is, or null for any other file. */
+export function mediaInputOf(mimeType: string): MediaInput | null {
+  const type = mimeType.trim().toLowerCase();
+  return type.startsWith('audio/') ? 'audio' : type.startsWith('video/') ? 'video' : null;
+}
+
+type AttachmentProvider = Pick<ProviderDescriptor, 'id' | 'name' | 'capabilities'>;
+
+/** The agent or model whose image input is unavailable. */
+export function imageAttachmentBlocker(provider: AttachmentProvider, model?: ModelInfo | null): { name: string; modelId?: string } | null {
+  if (!provider.capabilities.images) return { name: provider.name };
+  if (model?.images === false) return { name: model.name, modelId: model.id };
+  return null;
+}
+
 /** Pure validation shared by the core and its in-memory client. */
-export function attachmentError(attachments: unknown, provider: Pick<ProviderDescriptor, 'id' | 'name' | 'capabilities'>): { message: string; data?: Record<string, unknown> } | null {
+export function attachmentError(attachments: unknown, provider: AttachmentProvider, model?: ModelInfo | null): Refusal | null {
   if (!Array.isArray(attachments)) return refused('attachments must be an array');
   for (const [index, attachment] of attachments.entries()) {
     if (!attachment || typeof attachment !== 'object') return refused(`attachment ${index + 1}: expected an object`);
   }
   if (attachments.length === 0) return null;
-  if (!provider.capabilities.images && attachments.some(a => a?.kind === 'image')) {
-    return refused(`${provider.name} takes no images: send the prompt without them`, { providerId: provider.id });
+  const blocker = imageAttachmentBlocker(provider, model);
+  if (blocker && attachments.some(a => a.kind === 'image')) {
+    return refused(`${blocker.name} takes no images: send the prompt without them`, {
+      providerId: provider.id, ...(blocker.modelId === undefined ? {} : { model: blocker.modelId }),
+    });
   }
+  return shapeError(attachments);
+}
+
+/**
+ * The files of a question's answer. They reach the agent as paths on the
+ * core's machine, whatever its protocol, so no provider capability gates an
+ * image here; the caps are a turn's.
+ */
+export function answerAttachmentError(attachments: unknown): Refusal | null {
+  if (!Array.isArray(attachments)) return refused('attachments must be an array');
+  for (const [index, attachment] of attachments.entries()) {
+    if (!attachment || typeof attachment !== 'object') return refused(`attachment ${index + 1}: expected an object`);
+  }
+  return shapeError(attachments);
+}
+
+function shapeError(attachments: Record<string, unknown>[]): Refusal | null {
   if (attachments.length > ATTACHMENTS_PER_TURN) {
     return refused(`a turn carries at most ${ATTACHMENTS_PER_TURN} attachments, this one has ${attachments.length}`, {
       count: attachments.length,
@@ -27,7 +64,7 @@ export function attachmentError(attachments: unknown, provider: Pick<ProviderDes
   let total = 0;
   for (const [index, attachment] of attachments.entries()) {
     if (attachment.name !== null && (typeof attachment.name !== 'string' || attachment.name.length > 255)) return refused(`attachment ${index + 1}: name must be null or a string of at most 255 characters`);
-    const label = attachment.name ?? `attachment ${index + 1}`;
+    const label = (attachment.name as string | null) ?? `attachment ${index + 1}`;
     if (attachment.kind !== 'image' && attachment.kind !== 'file') {
       return refused(`${label}: expected an image or file attachment`, { index });
     }

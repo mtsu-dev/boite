@@ -17,17 +17,17 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-async function show(principal: 'owner' | 'session' = 'owner', embedded = false): Promise<Store> {
+async function show(principal: 'owner' | 'session' = 'owner'): Promise<Store> {
   store = new Store();
   store.attach(new FakeClient({ delayMs: 0, principal, coreId: `core-${principal}` }));
   await store.connect();
   await store.open('t-trace');
-  component = mount(CoordinationPanel, { target: document.body, props: { store, threadId: 't-trace', embedded } });
+  component = mount(CoordinationPanel, { target: document.body, props: { store, threadId: 't-trace' } });
   await settle();
   return store;
 }
 
-test('an owner configures a thread and sees the hourly budgets', async () => {
+test('an owner turns communication off and on, and sees what was sent without a budget', async () => {
   const active = await show();
   expect(active.coordination?.config.mode).toBe('brief');
   expect(active.coordinationDirectory).toBeNull();
@@ -39,10 +39,12 @@ test('an owner configures a thread and sees the hourly budgets', async () => {
   document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-off"]')!.click();
   await settle();
   expect(active.coordination?.config.mode).toBe('off');
-  document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-brief"]')!.click();
+  document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-on"]')!.click();
   await settle();
   expect(active.coordination?.config.mode).toBe('brief');
-  expect(document.querySelector('[data-testid="coordination-budget"]')?.textContent).toContain('6 sends');
+  const budget = document.querySelector('[data-testid="coordination-budget"]')?.textContent ?? '';
+  expect(budget).toContain('0 sent this hour');
+  expect(budget).not.toContain(' of ');
 
   const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
   resources.value = 'Owns the UI';
@@ -61,26 +63,17 @@ test('a contact shows its status in the words the app speaks, not the raw value'
   panel.open = true;
   panel.dispatchEvent(new Event('toggle'));
   await settle();
-  document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-team"]')!.click();
-  await settle();
   active.coordinationDirectory = {
-    agents: [{ coreId: 'core-x', threadId: 't-x', title: 'Other', machine: 'box', resources: '', status: 'waiting', mode: 'team' }],
+    agents: [{ coreId: 'core-x', threadId: 't-x', title: 'Other', machine: 'box', resources: '', status: 'waiting', mode: 'team', project: 'Site', agent: 'codex gpt-6' }],
     unavailable: []
   };
   await settle();
   expect(document.querySelector('[data-testid="coordination-contact"] .contact-status')?.textContent).toBe('waiting for you');
+  expect(document.querySelector('[data-testid="coordination-contact"] small')?.textContent).toBe('Site · box · codex gpt-6');
 });
 
 test('a paired device reads coordination but cannot change it', async () => {
   await show('session');
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-team"]')?.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="coordination-mode-on"]')?.disabled).toBe(true);
   expect(document.body.textContent).toContain('Only the owner can change coordination');
-});
-
-test('the Agents panel copy is a row of its own, apart from the conversation bar', async () => {
-  const active = await show('owner', true);
-  expect(active.coordination?.config.mode).toBe('brief');
-  expect(document.querySelector('[data-testid="coordination-panel"]')).toBeNull();
-  const settings = document.querySelector<HTMLDetailsElement>('[data-testid="coordination-settings"]')!;
-  expect(settings.classList.contains('embedded')).toBe(true);
 });

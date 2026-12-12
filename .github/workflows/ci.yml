@@ -3,12 +3,34 @@ name: ci
 on:
   push:
     branches: [main]
+  # A pull request, draft or ready, runs Linux, plus native Windows for
+  # protection inputs and focused browser E2E for client inputs. The merge queue runs the full matrix on top of main
+  # (docs/internals/ci.md#pull-request-runs).
   pull_request:
+  merge_group:
   workflow_dispatch:
   workflow_call:
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         description: Required only when sign-updates is enabled.
+        required: false
+      # A published macOS build is signed with this Developer ID and notarized
+      # when all six are set; without them it stays ad-hoc signed.
+      APPLE_CERTIFICATE:
+        description: Base64 of the Developer ID Application .p12.
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        description: 'Developer ID Application: <name> (<team id>).'
+        required: false
+      APPLE_API_ISSUER:
+        description: App Store Connect API issuer ID, for notarization.
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        description: Contents of the AuthKey_<id>.p8 file.
         required: false
     inputs:
       force:
@@ -17,36 +39,52 @@ on:
       skip-server:
         type: boolean
         default: false
-      channel:
-        type: string
-        default: stable
-      version:
-        type: string
-        default: ''
       sign-updates:
         type: boolean
         default: false
+      retention-days:
+        description: Days to keep the desktop packages; a release candidate keeps them until its release.
+        type: number
+        default: 7
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.workflow == 'ci' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+  # A main run finishes: merges land faster than a run takes, so cancelling
+  # left main without a green commit to publish (docs/internals/ci.md#run-modes-and-platforms).
+  # A newer push only replaces the pending one.
+  cancel-in-progress: ${{ github.workflow == 'ci' && github.event_name == 'pull_request' }}
 
 env:
   CARGO_BUILD_JOBS: 8
 
 jobs:
+  # The plan alone gates the other jobs; the repository checks run beside them.
   changes:
+    name: Plan
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # A main push compares with the last main commit whose CI passed (changes.ts).
+      actions: read
     outputs:
       core: ${{ steps.filter.outputs.core }}
       web: ${{ steps.filter.outputs.web }}
       desktop: ${{ steps.filter.outputs.desktop }}
+      shellRust: ${{ steps.filter.outputs.shellRust }}
       server: ${{ steps.filter.outputs.server == 'true' && !inputs.skip-server }}
+      size: ${{ steps.filter.outputs.size }}
+      androidServer: ${{ steps.filter.outputs.androidServer }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      e2ePr: ${{ steps.filter.outputs.e2ePr }}
+      telemetry: ${{ steps.filter.outputs.telemetry }}
+      e2eTypes: ${{ steps.filter.outputs.e2eTypes }}
+      stress: ${{ steps.filter.outputs.stress }}
       portable: ${{ steps.filter.outputs.portable }}
+      coreRunners: ${{ steps.filter.outputs.coreRunners }}
+      nativeWindows: ${{ steps.filter.outputs.nativeWindows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -57,45 +95,418 @@ jobs:
           bun-version-file: package.json
       - id: filter
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          FORCE_CHECKS: ${{ inputs.force || github.ref_type == 'tag' || (github.event_name != 'push' && github.event_name != 'pull_request') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE_CHECKS: ${{ inputs.force || github.ref_type == 'tag' || (github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
         run: bun scripts/ci/changes.ts
+
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - name: Audit frozen dependencies
+        # GHSA-gcqx-w48m-w2h4 (low): deepmerge 4.3.1, the latest release, has no fix.
+        # Only @sveltejs/vite-plugin-svelte uses it, merging build configuration.
+        # Drop the ignore once a patched deepmerge or plugin ships.
+        # GHSA-fc5q-39xc-vjpf (high): ReDoS in picomatch through 4.0.7, the latest
+        # release, with no fix. Only vite, vitest and tinyglobby use it, all dev
+        # tools of @boite/ui matching globs from this repo's own config, never a
+        # pattern a user or a peer sends. Drop the ignore once picomatch ships a fix.
+        run: bun audit --ignore=GHSA-gcqx-w48m-w2h4 --ignore=GHSA-fc5q-39xc-vjpf
       - run: bun scripts/check-docs.ts
-      - run: bun test scripts/ci ./bench ./apps/shell/scripts
-      # Missing sentences are warnings here and in the nightly; release.yml refuses them.
+      - run: bun test scripts/ci scripts/dev scripts/migrate ./bench ./apps/shell/scripts ./apps/android-server ./packages/plugin-sdk
+      # Missing sentences are warnings here and in the nightly; release-candidate.yml refuses them.
       - run: bun scripts/ci/translations.ts
+      - run: bun run check:copy
+      # No U+2014 in any tracked file; pr-title.ts refuses it in the squash title.
+      - run: bun run check:em-dash
       - run: bun run check:architecture
+      # oxlint reads every file in well under a second, so it lints every change here.
+      - run: bun run lint
       - run: bun test scripts/architecture
+      # A few seconds: it runs on every change rather than wait for the plan.
       - name: Validate workflows
-        if: steps.filter.outputs.workflows == 'true'
         run: |
           curl --fail --location --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint"
 
-  core:
+  # The ruleset requires each check name a pull request reports
+  # (docs/internals/ci.md#check-names). Outside every needs chain: a gap fails this job
+  # on main, so the run stays red and the nightly waits, while the tests still
+  # run and a rerun of this job alone clears it. Pull requests skip it:
+  # required-checks.test.ts already fails on a renamed job.
+  ruleset:
+    name: Ruleset check names
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/ci/required-checks.ts --live
+
+  # One job per runner of CORE_ALL in changes.ts, or per shard of a runner with
+  # `shards`, not a matrix: a skipped job then reports its own fixed name
+  # (docs/internals/ci.md#check-names). Each runs when coreRunners lists its
+  # label; the quotes keep `ubuntu-24.04` from matching `ubuntu-24.04-arm`. The
+  # merge queue leaves out the Intel Mac; pull requests run Linux x64, plus
+  # Windows and its native fixtures for protection inputs.
+  core-linux-x64-1:
+    name: Core tests (Linux x64) 1/2
     needs: changes
-    if: needs.changes.outputs.core == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04"')
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 1/2
+    steps: &core-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - &native-helper
+        name: Build userspace native helper
+        id: native_helper
+        if: runner.os == 'Windows' && needs.changes.outputs.nativeWindows == 'true'
+        shell: pwsh
+        run: |
+          Write-Host "Native Windows kernel: $([Environment]::OSVersion.Version)"
+          bun packages/core/bin/install-windows-sandbox.ts "$env:RUNNER_TEMP\protected-tool.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun packages/core/bin/install-windows-sandbox.ts "$env:RUNNER_TEMP\protected-tool-mingw.exe" 'C:\mingw64\bin\gcc.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash "$env:RUNNER_TEMP\protected-tool*.exe" -Algorithm SHA256 | Format-List
+          & "$env:RUNNER_TEMP\protected-tool.exe" --diagnose-null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "BOITE_WINDOWS_SANDBOX_PATH=$env:RUNNER_TEMP\protected-tool.exe" >> $env:GITHUB_ENV
+      # Core data directories, worktrees and Chrome profiles go to the runner's
+      # temp drive (D: on Windows), as in the E2E shards (docs/internals/ci.md#build-cost).
+      # BOITE_TEST_SHARD, set by a sharded job, picks its files (scripts/ci/core-shards.ts).
+      - run: bun run --cwd packages/core test
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+      # The suite above has no DISPLAY and skips the X11 window capture test;
+      # this runs that one file against a real X server (docs/internals/ci.md#run-modes-and-platforms).
+      - name: X11 window capture and virtual desktop under Xvfb
+        if: runner.os == 'Linux' && (env.BOITE_TEST_SHARD == '' || startsWith(env.BOITE_TEST_SHARD, '1/'))
+        run: |
+          bash scripts/ci/ubuntu-apt.sh -qq --no-install-recommends xvfb libx11-6 libxcomposite1 dbus-daemon dbus-bin at-spi2-core openbox
+          xvfb-run -a -s "-screen 0 1280x1024x24" bun test packages/core/test/window-capture-x11.test.ts
+          bun test packages/core/test/desktop.test.ts
+
+  core-linux-x64-2:
+    name: Core tests (Linux x64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  core-linux-arm64:
+    name: Core tests (Linux arm64)
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"ubuntu-24.04-arm"')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps: *core-steps
+
+  core-windows-x64-1:
+    name: Core tests (Windows x64) 1/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"windows-2025"')
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      BOITE_TEST_SHARD: 1/2
+    steps: *core-steps
+
+  core-windows-x64-2:
+    name: Core tests (Windows x64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"windows-2025"')
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  core-macos-arm64-1:
+    name: Core tests (macOS arm64) 1/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"')
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 1/2
+    steps: *core-steps
+
+  core-macos-arm64-2:
+    name: Core tests (macOS arm64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"')
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  # The arm64 Mac's suite took 13 min 23 s to 14 min 57 s of its job's 15 in
+  # the merge queue and ran out of it there (2026-12-02): it runs in two
+  # shards like the Intel Mac's, under the name the ruleset requires.
+  macos-arm64-core:
+    name: Core tests (macOS arm64)
+    needs: [changes, core-macos-arm64-1, core-macos-arm64-2]
+    if: ${{ !cancelled() && needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ needs.core-macos-arm64-1.result }} ${{ needs.core-macos-arm64-2.result }}
+        run: |
+          echo "Core tests (macOS arm64) 1/2 and 2/2: $RESULTS"
+          [ "$RESULTS" = 'success success' ]
+
+  core-macos-x64-1:
+    name: Core tests (macOS x64) 1/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 1/2
+    steps: *core-steps
+
+  core-macos-x64-2:
+    name: Core tests (macOS x64) 2/2
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 2/2
+    steps: *core-steps
+
+  # The Intel Mac's suite took 13 min 55 s of its job's 15 (2026-11-20): it runs
+  # in two shards and reports under the name the ruleset requires, failing
+  # unless both passed (shardJobs in scripts/ci/required-checks.ts).
+  macos-x64-core:
+    name: Core tests (macOS x64)
+    needs: [changes, core-macos-x64-1, core-macos-x64-2]
+    if: ${{ !cancelled() && needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ needs.core-macos-x64-1.result }} ${{ needs.core-macos-x64-2.result }}
+        run: |
+          echo "Core tests (macOS x64) 1/2 and 2/2: $RESULTS"
+          [ "$RESULTS" = 'success success' ]
+
+  # The native protection fixtures run beside the Windows core shards rather
+  # than before them, one job per userspace helper: the SDK build here, with
+  # the diagnostics, and the MinGW build in native-windows-mingw. Each runs
+  # the same matrices, about 6 minutes, where one job ran both in 11.
+  native-windows:
+    name: Native Windows protection
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && needs.changes.outputs.nativeWindows == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"windows-2025"')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      NATIVE_HELPER: protected-tool.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: bun run --cwd packages/core test
+      - *native-helper
+      - name: LPAC parent creation prerequisite (non-acceptance)
+        continue-on-error: true
+        env:
+          BOITE_TEST_LPAC_PARENT_SPIKE: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          bun packages/core/test/windows-lpac-parent-spike.ts "$env:RUNNER_TEMP\lpac-parent-spike"
+          $spikeExit = $LASTEXITCODE
+          Write-Host "LPAC parent prerequisite exit=$spikeExit; not production acceptance"
+          exit $spikeExit
+      - name: Preserve LPAC parent prerequisite evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-lpac-parent-spike
+          path: ${{ runner.temp }}/lpac-parent-spike/
+          retention-days: 3
+          if-no-files-found: error
+      - name: NUL access matrix (non-acceptance)
+        continue-on-error: true
+        env:
+          BOITE_TEST_NULL_ACCESS_MATRIX: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          bun packages/core/test/windows-null-access-matrix.ts "$env:RUNNER_TEMP\null-access-matrix"
+          $matrixExit = $LASTEXITCODE
+          Write-Host "NUL access matrix exit=$matrixExit; not production acceptance"
+          exit $matrixExit
+      - name: Preserve NUL access matrix evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-null-access-matrix
+          path: ${{ runner.temp }}/null-access-matrix/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Real Null per-open broker falsifier (non-acceptance)
+        continue-on-error: true
+        env:
+          BOITE_TEST_NULL_BROKER: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          bun packages/core/test/windows-null-broker-spike.ts "$env:RUNNER_TEMP\null-broker-spike"
+          $brokerExit = $LASTEXITCODE
+          Write-Host "Real Null broker falsifier exit=$brokerExit; not production acceptance"
+          exit $brokerExit
+      - name: Preserve real Null broker evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-null-broker-spike
+          path: ${{ runner.temp }}/null-broker-spike/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Diagnostic DEBUG_PROCESS descendant marker routing (non-acceptance)
+        continue-on-error: true
+        env:
+          BOITE_TEST_DEBUG_MAP: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          # Preserve native status explicitly; stderr is diagnostic output, including on PS 5.
+          $ErrorActionPreference = 'Continue'
+          bun tests/diagnostics/windows-debug-map/run.ts "$env:RUNNER_TEMP\windows-debug-map"
+          $diagnosticExit = $LASTEXITCODE
+          Set-Content -Path "$env:RUNNER_TEMP\windows-debug-map\launcher-exit.txt" -Value $diagnosticExit
+          Write-Host "DEBUG_PROCESS diagnostic exit=$diagnosticExit; not production acceptance"
+          exit $diagnosticExit
+      - name: Preserve DEBUG_PROCESS diagnostic evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-debug-map-diagnostic
+          path: ${{ runner.temp }}/windows-debug-map/
+          retention-days: 3
+          if-no-files-found: error
+      - &native-tools
+        name: Native Windows protected tools
+        env:
+          BOITE_TEST_NATIVE_EXECUTION: '1'
+          BOITE_DIAGNOSE_JOB_EVENTS: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          Write-Host "Native fixture helper: $env:NATIVE_HELPER"
+          $env:BOITE_WINDOWS_SANDBOX_PATH = "$env:RUNNER_TEMP\$env:NATIVE_HELPER"
+          bun test packages/core/test/protected-windows.test.ts --timeout 120000
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Preserve native helper comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: protected-windows-helper-comparison
+          path: ${{ runner.temp }}/protected-tool*.exe
+          retention-days: 3
+      - &native-providers
+        name: Prepare synthetic native providers
+        id: native_providers
+        if: ${{ !cancelled() && steps.native_helper.outcome == 'success' }}
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: bun packages/core/test/fixtures/prepare-native-providers.ts
+      - &native-scopes
+        name: Native Windows provider and shared scopes
+        if: ${{ !cancelled() && steps.native_providers.outcome == 'success' }}
+        env:
+          BOITE_TEST_NATIVE_EXECUTION: '1'
+          BOITE_DIAGNOSE_JOB_EVENTS: '1'
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        shell: pwsh
+        run: |
+          Write-Host "Native provider/shared fixture helper: $env:NATIVE_HELPER"
+          $env:BOITE_WINDOWS_SANDBOX_PATH = "$env:RUNNER_TEMP\$env:NATIVE_HELPER"
+          $failed = $false
+          bun test packages/core/test/protected-drivers.test.ts packages/core/test/protected-adapters.test.ts packages/core/test/shared-access.test.ts -t 'native control|useful edits and child|protected .*(remote jobs|scopes retire)' --timeout 120000
+          if ($LASTEXITCODE -ne 0) { $failed = $true }
+          bun test packages/core/test/protected-muse.test.ts --timeout 120000
+          if ($LASTEXITCODE -ne 0) { $failed = $true }
+          if ($failed) { exit 1 }
 
-  web:
+  # The same matrices with the MinGW build of the helper, which the SDK build
+  # must match (docs/internals/ci.md#pull-request-runs).
+  native-windows-mingw:
+    name: Native Windows protection (MinGW)
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && needs.changes.outputs.nativeWindows == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"windows-2025"')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      NATIVE_HELPER: protected-tool-mingw.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - *native-helper
+      - *native-tools
+      - *native-providers
+      - *native-scopes
+
+  # Two shards written out, like the core jobs; vitest splits the files by
+  # count. The first also runs the type checks.
+  web-1:
+    name: Type checks and UI tests 1/2
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    steps:
+    env:
+      UI_SHARD: 1
+    steps: &web-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -103,226 +514,366 @@ jobs:
       # Caches are saved on main only: a pull request's copy is visible to that
       # pull request alone and would evict the ones every pull request restores.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: vitest-cache
         with:
           path: node_modules/.vitest-cache
-          key: vitest-${{ runner.os }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js') }}-${{ github.sha }}
-          restore-keys: vitest-${{ runner.os }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js') }}-
+          key: vitest-${{ runner.os }}-${{ env.UI_SHARD }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js', 'packages/ui/icon-plugin.ts') }}-${{ github.sha }}
+          restore-keys: vitest-${{ runner.os }}-${{ env.UI_SHARD }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js', 'packages/ui/icon-plugin.ts') }}-
       - run: bun run check
-      - run: bun run --cwd packages/ui test --maxWorkers=8
+        if: env.UI_SHARD == '1'
+      # A cold cache (a change to the Vitest config or its imports) transforms every
+      # module on the main thread: four workers keep the lazy imports inside the
+      # tests' 8 s waits, which eight overran (docs/internals/ci.md#core-and-ui-shards).
+      - run: bun run --cwd packages/ui test --maxWorkers=${{ steps.vitest-cache.outputs.cache-matched-key && '8' || '4' }} --shard=${{ env.UI_SHARD }}/2
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: github.ref == 'refs/heads/main'
         with:
           path: node_modules/.vitest-cache
-          key: vitest-${{ runner.os }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js') }}-${{ github.sha }}
+          key: vitest-${{ runner.os }}-${{ env.UI_SHARD }}-${{ hashFiles('bun.lock', 'packages/ui/vitest.config.ts', 'packages/ui/svelte.config.js', 'packages/ui/icon-plugin.ts') }}-${{ github.sha }}
 
-  desktop:
+  web-2:
+    name: UI tests 2/2
     needs: changes
-    if: needs.changes.outputs.desktop == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 35
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UI_SHARD: 2
+    steps: *web-steps
+
+  telemetry:
+    name: Telemetry relay tests
+    needs: changes
+    if: needs.changes.outputs.telemetry == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+      - run: bun test packages/core/test/telemetry.test.ts
+
+  e2e-types:
+    name: E2E type check
+    needs: changes
+    if: needs.changes.outputs.e2eTypes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun run check:e2e
+
+  # The UI the E2E shards and stress test, built once. Vite emits the same
+  # chunks on Linux and Windows except for a CSS color rounded in its sixth
+  # decimal and the gzip OS byte (docs/internals/ci.md#e2e-preparation).
+  ui:
+    name: Build UI
+    needs: changes
+    if: needs.changes.outputs.stress == 'true' || needs.changes.outputs.e2e == 'true' || needs.changes.outputs.e2ePr == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          workspaces: apps/shell/src-tauri -> target
-          shared-key: desktop-release-v1
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Set nightly artifact version
-        if: inputs.channel == 'nightly' && inputs.version != ''
-        env:
-          NIGHTLY_VERSION: ${{ inputs.version }}
-        run: bun scripts/ci/nightly-build.ts
-      - name: Build installer once
-        env:
-          BUILD_CHANNEL: ${{ inputs.channel || 'stable' }}
-          BOITE_SIGN_UPDATES: ${{ inputs.sign-updates && '1' || '0' }}
-          # Only a published installer reports to the analytics relay; a pull
-          # request's build stays silent (docs/analytics.md).
-          BOITE_RELEASE_TELEMETRY: ${{ inputs.sign-updates && '1' || '' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-        run: |
-          if ($env:BUILD_CHANNEL -eq 'nightly') {
-            bun run build:shell:nightly
-          } elseif ($env:BUILD_CHANNEL -eq 'stable') {
-            bun run build:shell
-          } else {
-            throw "Unsupported build channel: $env:BUILD_CHANNEL"
-          }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          bun run apps/shell/scripts/stage-sidecar.ts
-      - name: Check bundle size budgets
-        run: bun scripts/ci/budgets.ts
-      - name: Windows installer regression tests
-        run: bun test scripts/ci/installer-shortcuts.test.ts scripts/ci/installer-hooks.test.ts scripts/ci/stop-core.test.ts
-      - run: bun run test:shell --release
-      - name: Native shell end-to-end tests
-        if: needs.changes.outputs.e2e == 'true'
-        env:
-          BOITE_E2E_PREBUILT_UI: '1'
-        run: bun test tests/e2e/shell.test.ts
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # The suite's build, a Dev one whatever the tree is stamped
+      # (tests/e2e/lib/suite-build.ts), in tests/e2e/.artifacts/prod-ui: never
+      # packages/ui/dist, which the packagers take. No release job downloads it.
+      - name: Build the production UI for the tests
+        run: bun tests/e2e/lib/prod-ui.ts
+      - name: Build the fake-client E2E bundle
+        run: bun tests/e2e/lib/warm.ts --build-only tests/e2e/.artifacts/fake-ui
       - uses: ./.github/actions/upload-artifact
         with:
-          name: windows-installer
-          path: |
-            apps/shell/src-tauri/target/release/bundle/nsis/*.exe
-            apps/shell/src-tauri/target/release/bundle/nsis/*.sig
+          name: ui-dist
+          path: tests/e2e/.artifacts/prod-ui/
           if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-      - uses: ./.github/actions/upload-artifact
-        if: failure() || cancelled()
-        with:
-          name: desktop-failure-captures
-          path: tests/e2e/.artifacts/
           include-hidden-files: true
+          retention-days: 1
+      - uses: ./.github/actions/upload-artifact
+        with:
+          name: ui-e2e-fake
+          path: tests/e2e/.artifacts/fake-ui/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  stress:
+    name: Stress fixtures
+    needs: [changes, ui]
+    if: needs.changes.outputs.stress == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      BOITE_E2E_PREBUILT_UI: '1'
+      BOITE_STRESS_ARTIFACTS: tests/e2e/.artifacts/stress
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-dist
+          path: tests/e2e/.artifacts/prod-ui
+      # Fixed protocol, unhealthy-core and echo fixtures use temporary data only.
+      # Preserve all three distinct scenarios and their existing deadlines.
+      - run: bun run test:stress
+      - uses: ./.github/actions/upload-artifact
+        if: always()
+        with:
+          name: stress-fixture-evidence
+          path: tests/e2e/.artifacts/stress/
           retention-days: 7
 
-  e2e:
+  # A pull request's sizes, measured on Linux against its base's, which
+  # bundle-size.yml keeps for every main commit, and against the last
+  # published build plus 2 % (docs/internals/ci.md#bundle-growth). Rerun this job alone
+  # after editing the body.
+  size:
+    name: Bundle size
     needs: changes
-    if: needs.changes.outputs.desktop == 'true' && needs.changes.outputs.e2e == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.size == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The base's and the published build's artifacts from main's runs.
+      actions: read
+      # The pull request body, read at run time so a rerun sees an edit.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun run build:ui
+      - run: bun run build:core
+      - name: Measure
+        run: bun scripts/ci/budgets.ts measure .artifacts/bundle-sizes/bundle-sizes.json
+      - name: Compare with the base and the ceiling
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bun scripts/ci/budgets.ts check .artifacts/bundle-sizes/bundle-sizes.json .artifacts/bundle-sizes/bundle-report.json
+      # Read by pr-comment.yml, which validates it and never runs it. One per
+      # attempt: a rerun's report never stands in for the job it replaced.
+      - if: always()
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: bundle-report-${{ github.run_attempt }}
+          path: .artifacts/bundle-sizes/bundle-report.json
+          if-no-files-found: ignore
+
+  # What one recorded agent turn costs a phone, against the main commit the
+  # pull request sits on (docs/internals/ci.md#thread-transfer).
+  transfer:
+    name: Thread transfer
+    needs: changes
+    if: github.event_name == 'pull_request' && (needs.changes.outputs.core == 'true' || needs.changes.outputs.web == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The base's measurement from main's thread-transfer run.
+      actions: read
+      # The pull request body, read at run time so a rerun sees an edit.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Measure
+        run: bun scripts/ci/transfer.ts measure .artifacts/thread-transfer/thread-transfer.json
+      - name: Compare with the base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: bun scripts/ci/transfer.ts check .artifacts/thread-transfer/thread-transfer.json .artifacts/thread-transfer/transfer-report.json
+      # Read by pr-comment.yml, which validates it and never runs it. One per
+      # attempt: a rerun's report never stands in for the job it replaced.
+      - if: always()
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: thread-transfer-report-${{ github.run_attempt }}
+          path: .artifacts/thread-transfer/transfer-report.json
+          if-no-files-found: ignore
+
+  # The callers of reusable workflows always run and pass `enabled`: a skipped
+  # caller reports one check named after itself, a running one each inner
+  # job's name, skipped or not (docs/internals/ci.md#check-names).
+  desktop:
+    name: Desktop
+    needs: changes
+    uses: ./.github/workflows/desktop.yml
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+      APPLE_CERTIFICATE: ${{ inputs.sign-updates && secrets.APPLE_CERTIFICATE || '' }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign-updates && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+      APPLE_SIGNING_IDENTITY: ${{ inputs.sign-updates && secrets.APPLE_SIGNING_IDENTITY || '' }}
+      APPLE_API_ISSUER: ${{ inputs.sign-updates && secrets.APPLE_API_ISSUER || '' }}
+      APPLE_API_KEY_ID: ${{ inputs.sign-updates && secrets.APPLE_API_KEY_ID || '' }}
+      APPLE_API_PRIVATE_KEY: ${{ inputs.sign-updates && secrets.APPLE_API_PRIVATE_KEY || '' }}
+    with:
+      enabled: ${{ needs.changes.outputs.desktop == 'true' }}
+      platforms: ${{ needs.changes.outputs.portable }}
+      # Only apps/shell, two embedded page scripts and shared inputs reach them (changes.ts).
+      rust-tests: ${{ needs.changes.outputs.shellRust == 'true' }}
+      sign-updates: ${{ inputs.sign-updates == true }}
+      retention-days: ${{ inputs.retention-days || 7 }}
+      native-e2e: ${{ needs.changes.outputs.e2e == 'true' }}
+    permissions:
+      contents: read
+
+  # Five shards written out, not a matrix, for the same fixed names as the
+  # core jobs. E2E_SHARD picks the shard's files.
+  e2e-1:
+    name: E2E 1/5
+    needs: [changes, ui]
+    if: needs.changes.outputs.e2e == 'true' || needs.changes.outputs.e2ePr == 'true'
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 25
     env:
       BOITE_E2E_PREBUILT_UI: '1'
       BOITE_E2E_FAKE_UI: tests/e2e/.artifacts/fake-ui
-    steps:
+      E2E_SHARD: 1
+    steps: &e2e-steps
+      # The test step stops a run still going 4 min before the job's limit,
+      # which counts from about the job's start, and leaves a report for the failure
+      # captures (scripts/ci/hang-watch.ts, docs/internals/ci.md#hung-test-runs).
+      - name: Note when the job started
+        run: Add-Content $env:GITHUB_ENV "BOITE_JOB_STARTED_MS=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Set nightly test version
-        if: inputs.channel == 'nightly' && inputs.version != ''
-        env:
-          NIGHTLY_VERSION: ${{ inputs.version }}
-        run: bun scripts/ci/nightly-build.ts
-      - run: bun run build:ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-dist
+          path: tests/e2e/.artifacts/prod-ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-e2e-fake
+          path: tests/e2e/.artifacts/fake-ui
+      # Chrome profiles and core data directories go to the runner's temp
+      # drive (D:). On C:, Chrome stalled page loads for 15 to 60 s while the
+      # UI server had answered: 8 stalls in 5 of 9 shard runs against 0 in 9,
+      # and 706 s of tests against 420 s (PR #513, 2026-10-15).
       - name: Prepare end-to-end tests
-        run: bun tests/e2e/lib/warm.ts $env:BOITE_E2E_FAKE_UI
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: bun tests/e2e/lib/warm.ts --prebuilt $env:BOITE_E2E_FAKE_UI
       # Each runner has its own Vite cache. Files stay sequential within a shard.
       # The native shell file runs against the installer in the desktop job.
+      # Shards are cut on recorded seconds per file (scripts/ci/e2e-shards.ts).
       - name: Browser and core end-to-end tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          BOITE_E2E_PR: ${{ needs.changes.outputs.e2ePr }}
         run: |
-          $files = @(Get-ChildItem tests/e2e -Recurse -Filter *.test.ts | Where-Object { $_.FullName -ne (Join-Path $PWD 'tests/e2e/shell.test.ts') } | ForEach-Object { $_.FullName })
-          if ($files.Count -eq 0) { throw 'No browser or core E2E files found' }
-          bun test @files --shard=${{ matrix.shard }}/3
+          $artifacts = 'tests/e2e/.artifacts'
+          if ($env:BOITE_E2E_PR -eq 'true') {
+            $files = @('tests/e2e/phone-changes.test.ts', 'tests/e2e/mobile-focus.test.ts', 'tests/e2e/phone-stop.test.ts')
+            $env:BOITE_E2E_CAPTURES = $artifacts
+          } else {
+            $files = @(bun scripts/ci/e2e-shards.ts $env:E2E_SHARD 5)
+            if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'No browser or core E2E files for this shard' }
+          }
+          # A quarantined test that fails runs once more (scripts/ci/quarantine.json).
+          # --job-minutes is the job's timeout-minutes (e2e-harness.test.ts).
+          bun scripts/ci/flaky.ts --job-started $env:BOITE_JOB_STARTED_MS --job-minutes 25 @files 2>&1 | Tee-Object -FilePath "$artifacts/results.log"
+          exit $LASTEXITCODE
+      - uses: ./.github/actions/upload-artifact
+        if: always()
+        with:
+          name: e2e-${{ env.E2E_SHARD }}-results
+          path: |
+            tests/e2e/.artifacts/results.log
+            tests/e2e/.artifacts/changes-*.png
+            tests/e2e/.artifacts/keyboard-choices-*.png
+            tests/e2e/.artifacts/phone-stop-*.png
+          include-hidden-files: true
+          retention-days: 7
       - uses: ./.github/actions/upload-artifact
         if: failure() || cancelled()
         with:
-          name: e2e-${{ matrix.shard }}-failure-captures
+          name: e2e-${{ env.E2E_SHARD }}-failure-captures
           path: tests/e2e/.artifacts/
           include-hidden-files: true
           retention-days: 7
 
-  desktop-portable:
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.portable) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: Install Linux shell dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xvfb dbus-x11 xdg-utils
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          workspaces: apps/shell/src-tauri -> target
-          shared-key: desktop-portable-v1
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: bun run stage:core
-      - run: bun run test:shell --release
-      - name: Build and test installed Linux package
-        if: runner.os == 'Linux'
-        run: |
-          bun apps/shell/scripts/tauri.ts build --config src-tauri/tauri.bundle.conf.json --bundles deb
-          sudo dpkg -i apps/shell/src-tauri/target/release/bundle/deb/*.deb
-          dbus-run-session -- xvfb-run -a bun scripts/ci/desktop-smoke.ts /usr/bin/boite-shell
-      - name: Bundle and test Linux AppImage
-        if: runner.os == 'Linux'
-        run: |
-          bun apps/shell/scripts/tauri.ts bundle --config src-tauri/tauri.bundle.conf.json --bundles appimage --verbose
-          mkdir "$RUNNER_TEMP/appimage"
-          appimage=$(realpath apps/shell/src-tauri/target/release/bundle/appimage/*.AppImage)
-          (cd "$RUNNER_TEMP/appimage" && "$appimage" --appimage-extract > /dev/null)
-          if [ "$(uname -m)" = aarch64 ]; then
-            cmp packages/core/dist/boite-core "$RUNNER_TEMP/appimage/squashfs-root/usr/bin/boite-core"
-          fi
-          dbus-run-session -- xvfb-run -a bun scripts/ci/desktop-smoke.ts "$RUNNER_TEMP/appimage/squashfs-root/AppRun"
-      - name: Build and test macOS application bundle
-        if: runner.os == 'macOS'
-        env:
-          APPLE_SIGNING_IDENTITY: '-'
-        run: |
-          bun apps/shell/scripts/tauri.ts build --config src-tauri/tauri.bundle.conf.json --bundles app
-          cp -R apps/shell/src-tauri/target/release/bundle/macos/Boite.app "$RUNNER_TEMP/Boite.app"
-          bun scripts/ci/desktop-smoke.ts "$RUNNER_TEMP/Boite.app/Contents/MacOS/boite-shell"
-          ditto -c -k --keepParent "$RUNNER_TEMP/Boite.app" "$RUNNER_TEMP/Boite-macos.zip"
-      - name: Diagnose Linux packaging failures
-        if: failure() && runner.os == 'Linux'
-        run: |
-          patchelf --version
-          for binary in packages/core/dist/boite-core apps/shell/src-tauri/target/release/bundle/appimage/Boite.AppDir/usr/bin/boite-core; do
-            if [ -f "$binary" ]; then
-              file "$binary"
-              ldd "$binary" || true
-            fi
-          done
-      - uses: ./.github/actions/upload-artifact
-        with:
-          name: desktop-${{ matrix.os }}
-          path: |
-            apps/shell/src-tauri/target/release/bundle/deb/*.deb
-            apps/shell/src-tauri/target/release/bundle/appimage/*.AppImage
-            ${{ runner.temp }}/Boite-macos.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
+  e2e-2:
+    name: E2E 2/5
+    needs: [changes, ui]
+    if: needs.changes.outputs.desktop == 'true' && needs.changes.outputs.e2e == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BOITE_E2E_PREBUILT_UI: '1'
+      BOITE_E2E_FAKE_UI: tests/e2e/.artifacts/fake-ui
+      E2E_SHARD: 2
+    steps: *e2e-steps
+
+  e2e-3:
+    name: E2E 3/5
+    needs: [changes, ui]
+    if: needs.changes.outputs.desktop == 'true' && needs.changes.outputs.e2e == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BOITE_E2E_PREBUILT_UI: '1'
+      BOITE_E2E_FAKE_UI: tests/e2e/.artifacts/fake-ui
+      E2E_SHARD: 3
+    steps: *e2e-steps
+
+  e2e-4:
+    name: E2E 4/5
+    needs: [changes, ui]
+    if: needs.changes.outputs.desktop == 'true' && needs.changes.outputs.e2e == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BOITE_E2E_PREBUILT_UI: '1'
+      BOITE_E2E_FAKE_UI: tests/e2e/.artifacts/fake-ui
+      E2E_SHARD: 4
+    steps: *e2e-steps
+
+  e2e-5:
+    name: E2E 5/5
+    needs: [changes, ui]
+    if: needs.changes.outputs.desktop == 'true' && needs.changes.outputs.e2e == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      BOITE_E2E_PREBUILT_UI: '1'
+      BOITE_E2E_FAKE_UI: tests/e2e/.artifacts/fake-ui
+      E2E_SHARD: 5
+    steps: *e2e-steps
 
   server:
+    name: Server
     needs: changes
-    if: needs.changes.outputs.server == 'true'
     permissions:
       contents: read
-      packages: write
-    uses: ./.github/workflows/server.yml
+    uses: ./.github/workflows/server-verify.yml
+    with:
+      enabled: ${{ needs.changes.outputs.server == 'true' }}
 
-  required:
-    name: CI required
-    if: always()
-    needs: [changes, core, web, desktop, e2e, desktop-portable, server]
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require all applicable checks
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY'
-          import json, os
-          jobs = json.loads(os.environ['RESULTS'])
-          assert jobs['changes']['result'] == 'success', jobs
-          for name in ('core', 'web', 'desktop', 'desktop-portable', 'server'):
-              required = jobs['changes']['outputs']['desktop' if name == 'desktop-portable' else name] == 'true'
-              assert jobs[name]['result'] == ('success' if required else 'skipped'), jobs
-          e2e_required = jobs['changes']['outputs']['desktop'] == 'true' and jobs['changes']['outputs']['e2e'] == 'true'
-          assert jobs['e2e']['result'] == ('success' if e2e_required else 'skipped'), jobs
-          print('All applicable checks passed')
-          PY
+  android-server:
+    name: Android server
+    needs: changes
+    uses: ./.github/workflows/android-server.yml
+    with:
+      enabled: ${{ needs.changes.outputs.androidServer == 'true' }}

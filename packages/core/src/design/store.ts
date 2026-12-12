@@ -14,6 +14,7 @@ import {
   DESIGN_ROOT,
   DESIGN_VERSION,
   FILE_ROUTE,
+  deviceBound,
   designDocumentError,
   safeDesignFramePath,
   safeDesignRelativePath,
@@ -33,15 +34,14 @@ import type {
   RpcParams,
   ThreadId,
 } from '@boite/contracts';
+import type { RpcContext } from '../router.ts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
-import { existingInside, mediaOf, resolveInside, threadCwd, writeLandsInside } from '../workdir.ts';
+import { assertDeviceReadable, assertDeviceFile, existingInside, mediaOf, resolveInside, threadCwd, writeLandsInside } from '../workdir.ts';
 import { extractProjectDesignSystem } from './extract-system.ts';
-import { importDesignSource } from './importers.ts';
 
 const FRAME_GAP = 64;
 const WATCH_DEBOUNCE_MS = 120;
-const SELF_WRITE_SUPPRESS_MS = 350;
 
 const DEFAULT_TOKENS_CSS = `:root {
   --bg: #ffffff;
@@ -138,7 +138,6 @@ interface WatchEntry {
 
 export class DesignStore {
   private readonly watchers = new Map<string, WatchEntry>();
-  private readonly suppressWatchUntil = new Map<string, number>();
 
   constructor(private readonly core: Core) {}
 
@@ -191,16 +190,13 @@ export class DesignStore {
           if (typeof filename !== 'string') return;
           const slug = filename.replace(/\\/g, '/').split('/')[0] ?? '';
           if (!validDesignSlug(slug)) return;
-          const suppressKey = `${rootAbs}::${slug}`;
-          if ((this.suppressWatchUntil.get(suppressKey) ?? 0) > Date.now()) return;
           const prev = entry.timers.get(slug);
           if (prev) clearTimeout(prev);
           const timer = setTimeout(() => {
             entry.timers.delete(slug);
-            if ((this.suppressWatchUntil.get(suppressKey) ?? 0) > Date.now()) return;
             const at = Date.now();
             for (const tid of entry.threads) {
-              this.core.bus.emit('design.updated', { threadId: tid, slug, at });
+              this.core.bus.emit('design.updated', { threadId: tid, slug, at, disk: true });
             }
           }, WATCH_DEBOUNCE_MS);
           timer.unref?.();
@@ -237,27 +233,22 @@ export class DesignStore {
 
   close(): void {
     for (const key of [...this.watchers.keys()]) this.unwatch(key);
-    this.suppressWatchUntil.clear();
-  }
-
-  private suppressSelfWatch(cwd: string, slug: string): void {
-    try {
-      const rootAbs = resolveInside(cwd, DESIGN_ROOT, 'design root').absolute;
-      this.suppressWatchUntil.set(`${rootAbs}::${slug}`, Date.now() + SELF_WRITE_SUPPRESS_MS);
-      const entry = this.watchers.get(rootAbs);
-      const pending = entry?.timers.get(slug);
-      if (pending) {
-        clearTimeout(pending);
-        entry?.timers.delete(slug);
-      }
-    } catch {
-      // Best-effort suppression.
-    }
   }
 
   private emitUpdated(cwd: string, threadId: ThreadId, slug: string): void {
-    this.suppressSelfWatch(cwd, slug);
-    this.core.bus.emit('design.updated', { threadId, slug, at: Date.now() });
+    // Cancel only notifications already queued by this write. A subsequent
+    // edit from an editor or agent must arrive even in the same millisecond.
+    const root = resolveInside(cwd, DESIGN_ROOT, 'design root');
+    const entry = this.watchers.get(root.absolute);
+    const pending = entry?.timers.get(slug);
+    if (pending) {
+      clearTimeout(pending);
+      entry?.timers.delete(slug);
+    }
+    const at = Date.now();
+    const threads = new Set(entry?.threads);
+    threads.add(threadId);
+    for (const id of threads) this.core.bus.emit('design.updated', { threadId: id, slug, at });
   }
 
   private async readDocument(cwd: string, slug: string): Promise<DesignDocument> {
@@ -274,7 +265,9 @@ export class DesignStore {
     }
     const err = designDocumentError(parsed);
     if (err !== null) throw refused(`invalid design.json for ${slug}: ${err}`, { slug });
-    return parsed as DesignDocument;
+    const doc = parsed as DesignDocument;
+    if (doc.slug !== slug) throw refused(`design.json slug must match directory ${slug}`, { slug });
+    return doc;
   }
 
   private async writeDocument(cwd: string, doc: DesignDocument): Promise<DesignDocument> {
@@ -285,7 +278,6 @@ export class DesignStore {
     if (Buffer.byteLength(serialized, 'utf8') > DESIGN_DOC_MAX_BYTES) {
       throw refused(`design.json exceeds ${DESIGN_DOC_MAX_BYTES} bytes`, { slug: doc.slug });
     }
-    this.suppressSelfWatch(cwd, stamped.slug);
     const path = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${stamped.slug}/design.json`);
     await writeFile(path, serialized, 'utf8');
     return stamped;
@@ -318,7 +310,7 @@ export class DesignStore {
     return summaries.sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  async get(threadId: ThreadId, slug: string): Promise<DesignBundle> {
+  async get(threadId: ThreadId, slug: string, paired = false): Promise<DesignBundle> {
     const cwd = threadCwd(this.core, threadId);
     const document = await this.readDocument(cwd, slug);
     this.watchDir(cwd, threadId);
@@ -328,6 +320,7 @@ export class DesignStore {
     if (safeDesignRelativePath(document.tokensFile) && document.tokensFile !== 'design.json') {
       try {
         const tokFile = existingInside(cwd, `${baseRel}/${document.tokensFile}`, 'file', 'design tokens');
+        if (paired) assertDeviceFile(this.core, threadId, cwd, tokFile.relative);
         if (tokFile.stats.size <= DESIGN_HTML_MAX_BYTES) {
           tokensCss = await readFile(tokFile.absolute, 'utf8');
         }
@@ -341,6 +334,7 @@ export class DesignStore {
       if (!safeDesignFramePath(frame.file)) continue;
       try {
         const htmlFile = existingInside(cwd, `${baseRel}/${frame.file}`, 'file', 'design frame');
+        if (paired) assertDeviceFile(this.core, threadId, cwd, htmlFile.relative);
         if (htmlFile.stats.size <= DESIGN_HTML_MAX_BYTES) {
           frames[frame.id] = await readFile(htmlFile.absolute, 'utf8');
         }
@@ -358,6 +352,7 @@ export class DesignStore {
           if (!item.isFile()) continue;
           const rel = `assets/${item.name}`;
           const found = existingInside(cwd, `${baseRel}/${rel}`, 'file', 'design asset');
+          if (paired) assertDeviceFile(this.core, threadId, cwd, found.relative);
           const media = mediaOf(found.relative);
           const ticket = this.core.fileTickets.mint(found.absolute, media.mime);
           assetUrls[rel] = `${FILE_ROUTE}/${ticket}`;
@@ -428,7 +423,6 @@ export class DesignStore {
     const err = designDocumentError(doc);
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug });
 
-    this.suppressSelfWatch(cwd, slug);
     const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/tokens.css`);
     await writeFile(tokPath, tokensCss, 'utf8');
     const framePath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/frames/${frameId}.html`);
@@ -456,7 +450,6 @@ export class DesignStore {
       if (!safeDesignRelativePath(tokRel) || tokRel === 'design.json') {
         throw refused(`invalid tokensFile path: ${String(tokRel)}`, { slug: params.slug });
       }
-      this.suppressSelfWatch(cwd, params.slug);
       const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${tokRel}`);
       await writeFile(tokPath, params.tokensCss, 'utf8');
     }
@@ -507,7 +500,6 @@ export class DesignStore {
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: params.slug });
 
     if (nextHtml !== undefined) {
-      this.suppressSelfWatch(cwd, params.slug);
       const htmlPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${nextFrame.file}`);
       await writeFile(htmlPath, nextHtml, 'utf8');
     }
@@ -607,6 +599,10 @@ export class DesignStore {
       }
     }
 
+    if (params.source?.kind === 'figma-api' && this.core.policy.remotePreviewResourcesOff()) {
+      throw refused('Figma URL imports are disabled by previews.remoteResources', {});
+    }
+    const { importDesignSource } = await import('./importers.ts');
     const imported = await importDesignSource(cwd, params.source as DesignImportSource, explicitSlug, params.title);
 
     let slug = explicitSlug ?? imported.document.slug;
@@ -641,7 +637,6 @@ export class DesignStore {
       }
     }
 
-    this.suppressSelfWatch(cwd, slug);
     const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
     await writeFile(tokPath, imported.tokensCss, 'utf8');
 
@@ -677,7 +672,6 @@ export class DesignStore {
     if (params.slug) {
       const doc = await this.readDocument(cwd, params.slug);
       const tokRel = safeDesignRelativePath(doc.tokensFile) && doc.tokensFile !== 'design.json' ? doc.tokensFile : 'tokens.css';
-      this.suppressSelfWatch(cwd, params.slug);
       const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${tokRel}`);
       await writeFile(tokPath, result.tokensCss, 'utf8');
       this.emitUpdated(cwd, params.threadId, params.slug);
@@ -690,7 +684,6 @@ export class DesignStore {
     const dir = this.designDir(cwd, params.slug);
     if (!existsSync(dir.absolute)) return { deleted: false };
     existingInside(cwd, dir.relative, 'dir', 'design directory');
-    this.suppressSelfWatch(cwd, params.slug);
     await rm(dir.absolute, { recursive: true, force: true });
     this.emitUpdated(cwd, params.threadId, params.slug);
     return { deleted: true };
@@ -698,13 +691,27 @@ export class DesignStore {
 }
 
 export function registerDesignMethods(core: Core): void {
-  core.router.register('design.list', (params) => core.designs.list(params.threadId));
-  core.router.register('design.get', (params) => core.designs.get(params.threadId, params.slug));
+  function checkReader(threadId: ThreadId, ctx: RpcContext, slug?: string): boolean {
+    if (!deviceBound(ctx.connection.identity.principal)) return false;
+    assertDeviceReadable(core, threadId);
+    const path = validDesignSlug(slug) ? `${DESIGN_ROOT}/${slug}/design.json` : DESIGN_ROOT;
+    assertDeviceFile(core, threadId, threadCwd(core, threadId), path);
+    return true;
+  }
+  core.router.register('design.list', (params, ctx) => {
+    checkReader(params.threadId, ctx);
+    return core.designs.list(params.threadId);
+  });
+  core.router.register('design.get', (params, ctx) =>
+    core.designs.get(params.threadId, params.slug, checkReader(params.threadId, ctx, params.slug)));
   core.router.register('design.create', (params) => core.designs.create(params));
   core.router.register('design.save', (params) => core.designs.save(params));
   core.router.register('design.frame.write', (params) => core.designs.writeFrame(params));
   core.router.register('design.frame.remove', (params) => core.designs.removeFrame(params));
-  core.router.register('design.annotate', (params) => core.designs.annotate(params));
+  core.router.register('design.annotate', (params, ctx) => {
+    checkReader(params.threadId, ctx, params.slug);
+    return core.designs.annotate(params);
+  });
   core.router.register('design.import', (params) => core.designs.importDesign(params));
   core.router.register('design.extractSystem', (params) => core.designs.extractSystem(params));
   core.router.register('design.delete', (params) => core.designs.delete(params));

@@ -43,7 +43,7 @@ export function colorTools() {
   function normalizeHex(value: string): string | undefined {
     const hex = value.trim().replace(/^#?([\da-f]{3}|[\da-f]{6})$/i, '#$1').toLowerCase();
     if (/^#[\da-f]{6}$/.test(hex)) return hex;
-    if (/^#[\da-f]{3}$/.test(hex)) return '#' + [...hex.slice(1)].map(c => c + c).join('');
+    if (/^#[\da-f]{3}$/.test(hex)) return '#' + Array.from(hex.slice(1), c => c + c).join('');
     return undefined;
   }
   function rgb(hex: string): number[] { return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); }
@@ -83,10 +83,10 @@ export function colorTools() {
     return hex(channels.map(c => (c + m) * 255));
   }
   function accentHex(hue: number): string {
-    const angle = hue * Math.PI / 180, a = .19 * Math.cos(angle), b = .19 * Math.sin(angle);
-    const l = (.68 + .3963377774 * a + .2158037573 * b) ** 3;
-    const m = (.68 - .1055613458 * a - .0638541728 * b) ** 3;
-    const s = (.68 - .0894841775 * a - 1.291485548 * b) ** 3;
+    const angle = hue * Math.PI / 180, a = .141 * Math.cos(angle), b = .141 * Math.sin(angle);
+    const l = (.755 + .3963377774 * a + .2158037573 * b) ** 3;
+    const m = (.755 - .1055613458 * a - .0638541728 * b) ** 3;
+    const s = (.755 - .0894841775 * a - 1.291485548 * b) ** 3;
     return hex([4.0767416621 * l - 3.3077115913 * m + .2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s, -.0041960863 * l - .7034186147 * m + 1.707614701 * s].map(c => (c <= .0031308 ? 12.92 * c : 1.055 * Math.max(c, 0) ** (1 / 2.4) - .055) * 255));
   }
   function accentHue(color: string): number {
@@ -132,6 +132,8 @@ export function colorTools() {
         if (grounds.every(ground => contrast(candidate, ground) >= 4.5 && contrast(candidate, mixColor(ground, candidate, .14)) >= 4.5)) break;
       }
     }
+    const live = tokens['--color-live'];
+    if (live) tokens['--color-on-live'] = readable(p.background, [live]);
     if (tokens['--color-danger']) {
       const danger = tokens['--color-danger']!;
       const hover = mixColor(danger, p.foreground, .1);

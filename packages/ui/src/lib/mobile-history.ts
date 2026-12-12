@@ -10,11 +10,55 @@
  *
  * `history.back()` lands in a later task, and an entry pushed before it lands
  * would be the one it pops. A push therefore waits for the pops in flight.
+ *
+ * Safari's swipe from the edge, and Chrome's where it draws one, slide a
+ * picture of the screen underneath before the Back lands: what that Back
+ * closes leaves without a slide of its own (`browserAnimatedBack`).
+ *
+ * The Android app answers its Back itself (`answerBack`): it closes the top
+ * overlay in the same task, without the WebView's history navigation in
+ * between, and the entry that overlay owned is popped behind it.
  */
+import { secureId } from './secure-id';
+
 const live = new Set<string>();
+/** The overlays open now, the newest last: what `answerBack` closes. */
+const stack: { id: string; close: () => void }[] = [];
 let pops = 0;
 let queued: (() => void)[] = [];
 let listening = false;
+/** On while the app answers a Back the browser animated, until the next task. */
+let animatedBack = false;
+/** A finger that came down at an edge of the screen, where a swipe back starts: still down, or when it lifted. */
+let edgeHeld = false;
+let edgeLifted = -Infinity;
+const edge = 24;
+
+function touched(event: TouchEvent): void {
+  if (event.type === 'touchstart') {
+    const x = event.touches[0]?.clientX ?? -1;
+    edgeHeld = event.touches.length === 1 && (x <= edge || x >= window.innerWidth - edge);
+    edgeLifted = -Infinity;
+  } else if (edgeHeld && event.touches.length === 0) {
+    edgeHeld = false;
+    edgeLifted = performance.now();
+  }
+}
+
+/**
+ * `hasUAVisualTransition` says whether the browser animated this Back (Safari
+ * 18, Chrome 118). Older ones do not say: a swipe from the edge, still under
+ * the finger or lifted within the second, counts as the browser's.
+ */
+function drawnByBrowser(event: PopStateEvent): boolean {
+  if ('hasUAVisualTransition' in event) return (event as PopStateEvent & { hasUAVisualTransition: boolean }).hasUAVisualTransition;
+  return edgeHeld || performance.now() - edgeLifted < 1000;
+}
+
+/** Whether the Back being answered was already animated by the browser: a screen or a panel it closes leaves at once. */
+export function browserAnimatedBack(): boolean {
+  return animatedBack;
+}
 
 function depthOf(state: unknown): number {
   const depth = (state as { boiteDepth?: unknown } | null)?.boiteDepth;
@@ -29,7 +73,10 @@ function pop(): void {
 function listen(): void {
   if (listening) return;
   listening = true;
-  window.addEventListener('popstate', () => {
+  window.addEventListener('popstate', (event) => {
+    // The app's own `history.back()` is never animated.
+    animatedBack = pops === 0 && drawnByBrowser(event);
+    if (animatedBack) setTimeout(() => { animatedBack = false; });
     if (pops > 0) pops -= 1;
     const id = (history.state as { boiteOverlay?: unknown } | null)?.boiteOverlay;
     if (typeof id === 'string' && !live.has(id)) {
@@ -38,12 +85,13 @@ function listen(): void {
     }
     if (pops === 0) for (const run of queued.splice(0)) run();
   });
+  for (const type of ['touchstart', 'touchend', 'touchcancel'] as const) window.addEventListener(type, touched, { capture: true, passive: true });
 }
 
 export function mobileOverlay(close: () => void): () => void {
   if (!window.matchMedia('(max-width: 720px)').matches) return () => {};
   listen();
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const id = secureId();
   let depth = 0;
   let pushed = false;
   let cancelled = false;
@@ -58,13 +106,28 @@ export function mobileOverlay(close: () => void): () => void {
     pushed = true;
     window.addEventListener('popstate', back);
   };
+  // On the stack at once, even while its entry waits for the pops in flight: a Back meanwhile closes it.
+  stack.push({ id, close });
   if (pops > 0) queued.push(push);
   else push();
   return () => {
     cancelled = true;
     live.delete(id);
+    const at = stack.findIndex(entry => entry.id === id);
+    if (at >= 0) stack.splice(at, 1);
     if (!pushed) return;
     window.removeEventListener('popstate', back);
     if ((history.state as { boiteOverlay?: unknown } | null)?.boiteOverlay === id) pop();
   };
+}
+
+/**
+ * A Back the app received itself: closes the newest open overlay at once, and
+ * says whether there was one. False means Back leaves the app.
+ */
+export function answerBack(): boolean {
+  const top = stack.pop();
+  if (!top) return false;
+  top.close();
+  return true;
 }

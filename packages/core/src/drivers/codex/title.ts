@@ -1,12 +1,15 @@
+import { TOOL_FREE_CONTEXT } from '@boite/contracts';
 import pkg from '../../../package.json';
 import { messageOf, unavailable } from '../../errors.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
-import { titleRequest } from '../../titles.ts';
+import { titleInput } from '../../titles.ts';
 import type { TitleContext } from '../types.ts';
-import { textOf } from './mapping.ts';
+import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
+import { imageInputsOf, textOf } from './mapping.ts';
 import type { CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
-import { AGENT_OWN_MODEL, CLIENT_NAME, STDERR_MAX } from './protocol.ts';
+import { AGENT_OWN_MODEL, CLIENT_NAME, contextArgs, NO_NATIVE_SUBAGENTS, NO_PLUGINS, overUserEnables, STDERR_MAX } from './protocol.ts';
 import { CodexRpc } from './rpc.ts';
+import { mcpServersOff, readConfig } from './config.ts';
 
 /** How long one title call may take before its app-server is dropped. */
 const TITLE_TIMEOUT_MS = 30_000;
@@ -14,7 +17,10 @@ const TITLE_TIMEOUT_MS = 30_000;
 /**
  * One short-lived `codex app-server` on an ephemeral thread: nothing is written
  * to Codex's own history, the sandbox is read-only, nothing is asked, and the
- * effort is low. The agent message of that one turn is the title, as the model
+ * effort is low. No MCP server, plugin or app starts for it: the user's
+ * servers would otherwise launch with every title, branch name and retitle,
+ * and could act on the prompt. A Codex that cannot list them through
+ * `config/read` writes no title. The agent message of that one turn is the title, as the model
  * wrote it; the core applies its one cleaning rule. A turn that fails is
  * thrown with Codex's own sentence.
  */
@@ -26,7 +32,13 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
   }
 
   let lastStderr = '';
-  const child = ctx.spawnChild(executable, profile?.launch?.args ?? [], {
+  // No hooks, plugins, connectors or native subagents: a title is one read-only answer.
+  const flags = ctx.translateNote
+    ? [...contextArgs(TOOL_FREE_CONTEXT), '--config', 'features.shell_tool=false']
+    : ['--config', 'features.hooks=false', ...NO_PLUGINS];
+  const args = overUserEnables(await subscriptionProxyCodexArgs(profile?.launch?.args ?? [], ctx.accountEnv),
+    [...flags, ...NO_NATIVE_SUBAGENTS]);
+  const child = ctx.spawnChild(executable, args, {
     cwd: ctx.thread.cwd,
     env: { ...process.env, ...ctx.accountEnv },
   });
@@ -52,8 +64,8 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
     },
     // Read-only and `never`: the server has nothing to ask a title call.
     request: (method) => Promise.reject(new Error(`a title call answers no ${method}`)),
-    log: (level, message) => {
-      ctx.log(level, message);
+    log: (level, message, context) => {
+      ctx.log(level, message, context);
     },
   });
 
@@ -81,16 +93,23 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
         capabilities: null,
       });
       rpc.notify('initialized', {});
+      // No answer means no way to turn the servers off: the title fails rather
+      // than start them, and the thread keeps the title it has.
+      const config = await readConfig(rpc, ctx.thread.cwd).catch((error: unknown) => {
+        throw new Error(`codex did not answer config/read, so its MCP servers could not be kept off for a title: ${messageOf(error)}`);
+      });
+      const servers = mcpServersOff(config);
       const opened = await rpc.request<CodexThreadOpened>('thread/start', {
         cwd: ctx.thread.cwd,
         approvalPolicy: 'never',
         sandbox: 'read-only',
         ephemeral: true,
         ...(model === null ? {} : { model }),
+        ...(servers === null ? {} : { config: { mcp_servers: servers } }),
       });
       const started = await rpc.request<{ turn: CodexTurnRecord }>('turn/start', {
         threadId: opened.thread.id,
-        input: [{ type: 'text', text: titleRequest(ctx.prompt, ctx.answer), text_elements: [] }],
+        input: [{ type: 'text', text: titleInput(ctx), text_elements: [] }, ...imageInputsOf(ctx.attachments ?? [])],
         ...(model === null ? {} : { model }),
         effort: 'low',
       });

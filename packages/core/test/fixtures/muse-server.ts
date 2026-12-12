@@ -13,23 +13,29 @@
  * `museHome` it reports, where a test puts a `model-catalog/` of its own.
  * `MUSE_FAKE_INIT` delays the answer to `initialize` by that many ms, or never
  * sends it when set to `never`, for the tests of a stalled startup.
+ * `MUSE_FAKE_TURN_ACK=never` streams the turn without acknowledging `turn/start`.
  */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { instructionsOf } from './history.ts';
 
 const DIRECTIVE =
-  /\[(agents|command|approve|edit|edit-out|edit-link|thought|usage|tasks|slow|steer|crash|input|auth|server-request|close-idle)\]/g;
+  /\[(agents|command|approve|edit|edit-out|edit-link|thought|foreign|usage|quota|tasks|slow|steer|crash|input|auth|server-request|close-idle|compact-revised|revise-earlier)\]/g;
 const CHUNKS = 3;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Directive =
   | 'agents'
+  | 'compact-revised'
+  | 'revise-earlier'
   | 'command'
   | 'approve'
   | 'edit'
   | 'edit-out'
   | 'edit-link'
   | 'thought'
+  | 'foreign'
   | 'usage'
+  | 'quota'
   | 'tasks'
   | 'slow'
   | 'steer'
@@ -46,6 +52,8 @@ let sessionId = '';
 let modelId = 'muse-spark-1.3';
 let approvalMode = 'promptUnmatched';
 let itemCounter = 0;
+/** The last completed compaction item, which `revise-earlier` sends again in a later turn. */
+let lastCompaction: Record<string, unknown> | null = null;
 let turnsRun = 0;
 let nextServerId = 1;
 /** Set by `[close-idle]`: the session is unloaded, `turn/start` is refused until `session/resume`. */
@@ -58,6 +66,9 @@ const waitingApproval = new Map<string, (choiceId: string) => void>();
 const waitingInput = new Map<string, (answers: unknown[] | null) => void>();
 /** The `[steer]` turn waiting for a `turn/steer` that names it. */
 const waitingSteer = new Map<string, (text: string) => void>();
+const heldSteerAcks: Record<string, unknown>[] = [];
+const HOLD_ACK = Symbol('hold acknowledgement');
+let outputBatch: string[] | null = null;
 
 function log(line: string): void {
   const file = process.env['MUSE_FAKE_LOG'];
@@ -66,7 +77,22 @@ function log(line: string): void {
 }
 
 function send(payload: Record<string, unknown>): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`);
+  const line = `${JSON.stringify({ jsonrpc: '2.0', ...payload })}\n`;
+  if (outputBatch !== null) outputBatch.push(line);
+  else process.stdout.write(line);
+}
+
+/** A host may write its acknowledgement and the following item in one pipe chunk. */
+function batchSteerOutput(): void {
+  if (outputBatch !== null) return;
+  outputBatch = [];
+  setImmediate(() => {
+    const lines = outputBatch ?? [];
+    outputBatch = null;
+    // The consumer can finish the turn as soon as the pipe receives this batch.
+    log('steer response and output batched');
+    process.stdout.write(lines.join(''));
+  });
 }
 
 function notify(method: string, params: Record<string, unknown>): void {
@@ -78,6 +104,7 @@ function textOf(value: unknown): string {
 }
 
 function directivesOf(text: string): Directive[] {
+  text = instructionsOf(text);
   DIRECTIVE.lastIndex = 0;
   const found: Directive[] = [];
   for (let match = DIRECTIVE.exec(text); match !== null; match = DIRECTIVE.exec(text)) {
@@ -200,6 +227,14 @@ async function runTurn(turnId: string, text: string): Promise<void> {
     });
   }
 
+  if (directives.includes('foreign')) {
+    // Another turn's message (a queued one, a replay) streaming while this one runs.
+    const itemId = nextItemId();
+    const other = 'another-turn';
+    notify('item/started', { item: { itemId, kind: 'agentMessage', turnId: other, revision: 1, status: 'inProgress', text: '' } });
+    notify('item/delta', { itemId, delta: 'not this turn', field: 'text' });
+  }
+
   say(turnId, plainOf(text));
 
   let usage: Record<string, number> | undefined;
@@ -211,6 +246,22 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         notify('item/completed', { item: { ...item, revision: 2, status: 'completed', result: { summary: 'Parser checked' } } });
         break;
       }
+      case 'compact-revised': {
+        // An automatic compaction that names no size, the host's measure, then
+        // the same item sent again as a later revision of its completed state.
+        const itemId = nextItemId();
+        notify('item/started', { item: { itemId, kind: 'compaction', turnId, revision: 1, status: 'inProgress', trigger: 'auto' } });
+        const done = { itemId, kind: 'compaction', turnId, revision: 2, status: 'completed', trigger: 'auto', outcome: 'completed', tokensBefore: 90000 };
+        notify('item/completed', { item: done });
+        notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 });
+        notify('item/updated', { item: { ...done, revision: 3 } });
+        lastCompaction = done;
+        break;
+      }
+      case 'revise-earlier':
+        // The previous turn's compaction item, sent again as a later revision while this turn runs.
+        if (lastCompaction) notify('item/updated', { item: { ...lastCompaction, revision: 4 } });
+        break;
       case 'command': {
         const itemId = nextItemId();
         notify('item/started', { item: toolItem(itemId, turnId, 1, 'inProgress') });
@@ -273,6 +324,14 @@ async function runTurn(turnId: string, text: string): Promise<void> {
           ],
         });
         break;
+      case 'quota': {
+        const observedAtMs = Date.now();
+        const usage = { observedAtMs, tier: 'pro', window: { usedPercent: 100, resetsAtMs: 1900000000000, windowDurationMins: 300 }, weekly: { usedPercent: 18, resetsAtMs: 1900100000000 } };
+        notify('usage/changed', { ...usage, window: { ...usage.window, usedPercent: 80 } });
+        notify('usage/changed', usage);
+        notify('usage/changed', { ...usage, observedAtMs: observedAtMs - 1, window: { ...usage.window, usedPercent: 0 } });
+        break;
+      }
       case 'usage':
         usage = { inputTokens: 8, outputTokens: 4, cacheReadTokens: 2, cacheWriteTokens: 1 };
         notify('session/contextUsage', { usedTokens: 90, windowTokens: 200000 });
@@ -318,6 +377,7 @@ async function runTurn(turnId: string, text: string): Promise<void> {
         });
         return;
       case 'thought':
+      case 'foreign':
       case 'close-idle':
         break;
     }
@@ -339,7 +399,7 @@ const MODELS = [
   { modelId: 'someone-else', displayLabel: 'Not Meta', isDefault: false, providerId: 'other', profileId: null, contextLimit: 1 },
 ];
 
-function handle(method: string, raw: unknown): unknown {
+function handle(method: string, raw: unknown, requestId?: unknown): unknown {
   const params = (raw ?? {}) as Record<string, unknown>;
   const commandId = textOf(params['commandId']);
   switch (method) {
@@ -394,13 +454,18 @@ function handle(method: string, raw: unknown): unknown {
       const text = input.map((part) => textOf(part['text'])).join('');
       log(`turn/start uuid=${UUID_V7.test(commandId)} effort=${effort} display=${textOf(params['displayText']) === text}`);
       if (closed) throw new Error('the session is closed');
+      if (instructionsOf(text).includes('[release-steer-acks]')) {
+        for (const ack of heldSteerAcks.splice(0)) send(ack);
+        log('late steer acknowledgements sent');
+      }
       for (const part of input) {
         if (part['type'] === 'image') log(`image ${textOf(part['mediaType'])} ${textOf(part['base64Data'])}`);
       }
-      // A fresh turn's id is its commandId, and the turn streams after the ack.
+      // A fresh turn's id is its commandId. The host may stream while the ack is pending.
       setTimeout(() => {
         void runTurn(commandId, text);
       }, 0);
+      if (process.env['MUSE_FAKE_TURN_ACK'] === 'never') return HOLD_ACK;
       return { turnId: commandId, disposition: 'started', status: 'running' };
     }
     case 'turn/interrupt': {
@@ -419,9 +484,14 @@ function handle(method: string, raw: unknown): unknown {
       // The real host refuses a turn that is no longer active.
       const waiter = waitingSteer.get(expected);
       if (waiter === undefined) throw new Error(`turn ${expected} is not active`);
-      setTimeout(() => {
+      batchSteerOutput();
+      queueMicrotask(() => {
         waiter(text);
-      }, 0);
+      });
+      if (text === 'Finish before acknowledging') {
+        heldSteerAcks.push({ id: requestId, result: { turnId: expected } });
+        return HOLD_ACK;
+      }
       return { turnId: expected };
     }
     case 'approval/decide': {
@@ -457,23 +527,27 @@ function handle(method: string, raw: unknown): unknown {
       return { accepted: true };
     }
     case 'session/compact': {
+      // Across processes, the log tells whether a turn ran since the last compaction.
+      const file = process.env['MUSE_FAKE_LOG'];
+      const steps = file && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => /^(turn\/start|session\/compact)/.test(line)) : [];
       log('session/compact');
-      if (turnsRun === 0) return { status: 'noop', reason: 'nothing to compact' };
+      if (turnsRun === 0 || steps.at(-1) === 'session/compact') return { status: 'noop', reason: 'nothing to compact' };
       setTimeout(() => {
         const itemId = nextItemId();
         notify('item/started', { item: { itemId, kind: 'compaction', revision: 1, status: 'inProgress', trigger: 'manual' } });
-        notify('item/completed', {
-          item: {
-            itemId,
-            kind: 'compaction',
-            revision: 2,
-            status: 'completed',
-            trigger: 'manual',
-            outcome: 'completed',
-            tokensBefore: 90000,
-            tokensAfter: 32000,
-          },
-        });
+        const done = {
+          itemId,
+          kind: 'compaction',
+          revision: 2,
+          status: 'completed',
+          trigger: 'manual',
+          outcome: 'completed',
+          tokensBefore: 90000,
+          // `MUSE_FAKE_COMPACT=uncounted`: the item names no size after the cut.
+          ...(process.env['MUSE_FAKE_COMPACT'] === 'uncounted' ? {} : { tokensAfter: 32000 }),
+        };
+        notify('item/completed', { item: done });
+        lastCompaction = done;
         // Well after the item, as a busy host may send it: the meter must not wait for it.
         setTimeout(() => notify('session/contextUsage', { usedTokens: 32000, windowTokens: 200000 }), 150);
       }, 0);
@@ -518,7 +592,8 @@ process.stdin.on('data', (chunk: string) => {
     }
     if (typeof method === 'string' && id !== undefined && id !== null) {
       try {
-        send({ id, result: handle(method, message['params']) });
+        const result = handle(method, message['params'], id);
+        if (result !== HOLD_ACK) send({ id, result });
       } catch (error) {
         send({
           id,

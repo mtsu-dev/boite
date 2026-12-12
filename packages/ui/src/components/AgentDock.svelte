@@ -1,51 +1,225 @@
 <script lang="ts">
-  import { UsersRound } from '@lucide/svelte';
-  import { strings } from '../lib/strings';
+  import { untrack } from 'svelte';
+  import { ChevronDown, UsersRound, Workflow } from '@lucide/svelte';
+  import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import StatusMark from './StatusMark.svelte';
+  import Elapsed from './Elapsed.svelte';
+  import ProviderLogo from './ProviderLogo.svelte';
+  import Spinner from './Spinner.svelte';
+  import { effortName } from '../lib/format';
+  import { machineAway } from '../lib/machine-away';
+  import { inStrip } from '../lib/one-status';
+  import { openAgent } from '../lib/open-agent';
+  import { wordFit } from '../lib/word-fit';
 
-  let { store, threadId }: { store: Store; threadId: string } = $props();
-  let active = $derived((store.delegation?.agents ?? []).filter(agent => ['queued', 'running', 'waiting'].includes(agent.thread.status)));
-  let native = $derived((store.delegation?.nativeAgents ?? []).filter(agent => agent.status === 'running'));
+  let { store, threadId, turn = false, open = false, ontoggle }: {
+    store: Store;
+    threadId: string;
+    /** The line also stops the turn, and shows with nothing sent ("Working"): a question holds the field's button. */
+    turn?: boolean;
+    /** Unfolded: one row per run under the line (`ComposerFoot`). */
+    open?: boolean;
+    ontoggle?: () => void;
+  } = $props();
+  /**
+   * The strip's line above the composer while this thread waits on work it
+   * sent (`ComposerFoot`): one framed pill, a spinner, the model mark of each
+   * subagent (their names in its tooltip), "Waiting on 4 subagents", how long
+   * the oldest has run, a shortcut to the Subagents tab and a Stop that names
+   * what it stops. The same on a desktop and a phone. A tap unfolds one row per run,
+   * with its mark, title, model, effort and time. A persistent agent's
+   * memory pass is the core's upkeep, not work it sent.
+   */
+  // The team and the runs are the root conversation's: a subagent's own line counts only the ones it sent, never itself, its siblings or the root's runs.
+  let root = $derived((store.delegation?.rootThreadId ?? threadId) === threadId);
+  let active = $derived((store.delegation?.agents ?? []).filter(agent => inStrip(store, agent) && (root || agent.thread.parentThreadId === threadId)));
+  // A provider's own subagents and a command's agents: they are waited on too.
+  let native = $derived(root ? (store.delegation?.nativeAgents ?? []).filter(agent => agent.status === 'running') : []);
+  let runs = $derived(store.workflowsOf(threadId).filter(run => run.status === 'running' && run.rootThreadId === threadId));
 
-  $effect(() => { void store.loadDelegation(threadId); });
-  $effect(() => { void store.loadWorkflows(threadId); });
+  // Once this conversation is the open one, and again when the machine is back; the full
+  // conversation replacing the row a click drew is no reason to ask.
+  // `threadId` is read through the parent's conversation object: the derived compares the id alone.
+  let id = $derived(threadId);
+  let opened = $derived(store.openThread?.id === id);
+  $effect(() => {
+    const target = id;
+    if (!opened || store.connection !== 'ready') return;
+    untrack(() => {
+      void store.loadDelegation(target, { join: true });
+      void store.loadWorkflows(target, { join: true });
+    });
+  });
 
-  function open(threadId: string): void {
-    store.panel.open('agents');
-    void store.selectDelegatedAgent(threadId);
+  let agents = $derived(active.length + native.length);
+  let count = $derived(agents + runs.length);
+  let working = $derived(count === 0 ? strings.chat.working : !runs.length
+    ? (agents === 1 ? strings.delegation.waitingOne : fill(strings.delegation.waiting, { count: String(agents) }))
+    : !agents ? (runs.length === 1 ? strings.delegation.waitingWorkflowOne : fill(strings.delegation.waitingWorkflows, { count: String(runs.length) }))
+    : fill(strings.delegation.waitingMixed, { count: String(count) }));
+  /** Each run once, the way to its own view when it has one. */
+  // A provider's own subagent runs on the thread's provider; a workflow has no model of its own (`provider: null`, its glyph).
+  let own = $derived(store.threads.find(row => row.id === threadId)?.providerId ?? store.openThread?.providerId ?? null);
+  let items = $derived([
+    ...active.map(agent => {
+      const { thread, lastTurn } = agent;
+      const choice = lastTurn?.execution ?? thread;
+      const model = store.modelOf(choice);
+      const effort = choice.effort ?? model?.effort?.default;
+      return {
+        id: thread.id, name: thread.title, provider: choice.providerId,
+        model: model?.name ?? choice.model,
+        effort: effort ? effortName(model, effort) : null,
+        since: lastTurn?.startedAt ?? lastTurn?.queuedAt ?? thread.createdAt,
+        open: () => openAgent(store, agent)
+      };
+    }),
+    ...native.map(agent => ({ id: agent.id, name: agent.name ?? agent.task ?? agent.id, provider: own, model: agent.model, effort: agent.effort, since: agent.startedAt, open: null })),
+    ...runs.map(run => ({ id: run.id, name: run.name, provider: null, model: null, effort: null, since: run.createdAt, open: () => { store.panel.openWorkflow(run.id); } }))
+  ]);
+  let names = $derived(items.map(item => item.name).join(', '));
+  /** The marks the pill holds before "+N". */
+  const MARKS = 5;
+  let marks = $derived(items.slice(0, MARKS));
+  let since = $derived(items.length ? Math.min(...items.map(item => item.since)) : null);
+
+  // A provider's subagent ends with the turn that runs it; a command's agent follows its own process, which Stop never kills.
+  let inTurn = $derived((turn || native.some(agent => agent.source !== 'process')) && store.openThread?.id === threadId);
+  /** The machine is out of reach: the line is what it last ran, still, and nothing here can stop it. */
+  let away = $derived(machineAway(store));
+  let stoppable = $derived(!away && (active.length + runs.length > 0 || inTurn));
+  /** Stop's words say its reach, its tooltip the rest: the turn alone, the turn and what it waits on, or only the work it sent. */
+  let stopKey = $derived<'stopAgent' | 'stopAll' | 'stopSent' | 'stopSubagents' | 'stopWorkflows'>(inTurn ? (count ? 'stopAll' : 'stopAgent')
+    : active.length && runs.length ? 'stopSent' : active.length ? 'stopSubagents' : 'stopWorkflows');
+
+  let drawn = $derived(count > 0 || (turn && !away));
+  /** Something to unfold: the runs one per row. */
+  let foldable = $derived(!!ontoggle && count > 0);
+
+  /** Stops what the line waits on: the subagents this thread sent, its running workflows, and the turn that runs a provider's own. */
+  let stopping = $state(false);
+  async function stop(): Promise<void> {
+    if (stopping) return;
+    stopping = true;
+    try {
+      await Promise.all([
+        ...(root ? (active.length ? [store.stopDelegatedAgent()] : []) : active.map(agent => store.stopDelegatedAgent(agent.thread.id))),
+        ...runs.map(run => store.controlWorkflow(run, 'stop')),
+        ...(inTurn ? [store.stop()] : [])
+      ]);
+    } finally { stopping = false; }
   }
 </script>
 
-{#if active.length > 0 || native.length > 0}
-  <nav class="dock" aria-label={strings.delegation.activeAgents} data-testid="agent-dock">
-    <span class="label"><UsersRound size={14} strokeWidth={1.75} />{strings.delegation.activeAgents}</span>
-    <div class="agents">
-      {#each active as agent (agent.thread.id)}
-        <button type="button" class="chip agent" data-testid="agent-dock-member" data-agent-id={agent.thread.id} onclick={() => open(agent.thread.id)}>
-          <StatusMark status={agent.thread.status} />
-          <span>{agent.thread.title}</span>
+{#snippet words()}
+  <span class="spin"><Spinner size={12} stale={away} /></span>
+  {#if !open && marks.length}
+    <span class="marks" data-testid="agent-dock-names" title={names}>{#each marks as item (item.id)}<span class="logo" aria-hidden="true">{#if item.provider}<ProviderLogo providerId={item.provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>{/each}{#if items.length > marks.length}<span class="more ui-label" aria-hidden="true">+{items.length - marks.length}</span>{/if}<span class="visually-hidden">{names}</span></span>
+  {/if}
+  <span class="label ui-label" data-testid="agent-dock-label" data-text={working} use:wordFit={working}></span>
+  {#if since !== null && !away}<span class="since" aria-hidden="true">·</span><span class="since"><Elapsed startedAt={since} finishedAt={null} active /></span>{/if}
+{/snippet}
+
+{#snippet runRow(item: (typeof items)[number])}
+  <span class="logo" aria-hidden="true">{#if item.provider}<ProviderLogo providerId={item.provider} size={13} />{:else}<Workflow size={12} strokeWidth={1.75} />{/if}</span>
+  <span class="details">
+    <span class="words" data-text={item.name} use:wordFit={item.name}></span>
+    {#if item.model}<span class="model ui-label" data-testid="agent-dock-model">{item.model}</span>{/if}
+    {#if item.effort}<span class="effort ui-label" data-testid="agent-dock-effort">{item.effort}</span>{/if}
+  </span>
+  <span class="since"><Elapsed startedAt={item.since} finishedAt={null} active={!away} /></span>
+{/snippet}
+
+{#if drawn}
+  <div class="foot-row waiting" data-testid="agent-dock" data-count={agents} data-runs={runs.length} role="status">
+    {#if foldable}
+      <button type="button" class="ghost pill fold" data-testid="composer-foot-fold" aria-expanded={open} title={open ? strings.composer.stripClose : strings.composer.stripOpen} onclick={ontoggle}>
+        {@render words()}
+        <ChevronDown size={14} class={open ? 'chevron turned' : 'chevron'} aria-hidden="true" />
+      </button>
+    {:else}
+      <span class="pill" class:bare={count === 0}>{@render words()}</span>
+    {/if}
+    <div class="actions">
+      {#if count > 0}
+        <button type="button" class="icon-button" data-testid="agent-dock-panel" aria-label={strings.delegation.showTeam} title={strings.delegation.showTeam} onclick={() => store.showTeam()}>
+          <UsersRound size={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
-      {/each}
-      {#each native as agent (agent.id)}
-        <button type="button" class="chip agent" data-testid="native-agent-dock-member" onclick={() => { store.panel.open('agents'); void store.selectDelegatedAgent(null); }} title={strings.delegation.nativeHeading}>
-          <StatusMark status="running" />
-          <span>{agent.name ?? agent.task ?? strings.delegation.nativeHeading}</span>
+      {/if}
+      {#if stoppable}
+        <button type="button" class="small ghost stop" data-testid="agent-dock-stop" title={strings.composer[`${stopKey}Hint`]} disabled={stopping} onclick={() => void stop()}>
+          <span class="stop-mark" aria-hidden="true"></span><span class="ui-label">{strings.composer[stopKey]}</span>
         </button>
-      {/each}
+      {/if}
     </div>
-  </nav>
+  </div>
+  {#if open && items.length}
+    <ul class="runs" data-testid="agent-dock-rows">
+      {#each items as item (item.id)}
+        <li class="foot-row run">
+          {#if item.open}
+            <button type="button" class="ghost open" data-testid="agent-dock-row" title={item.name} onclick={item.open}>{@render runRow(item)}</button>
+          {:else}<span class="open" data-testid="agent-dock-row" title={item.name}>{@render runRow(item)}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
 {/if}
 
 <style>
-  .dock { width: min(calc(100% - 40px), var(--content)); margin: 0 auto 8px; padding: 6px 8px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-e1); }
-  .label { display: flex; align-items: center; gap: 5px; flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; }
-  .agents { display: flex; gap: 5px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .agents::-webkit-scrollbar { display: none; }
-  .agent { flex: none; max-width: 190px; cursor: pointer; }
-  .agent span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The line stands a little taller than the strip's other rows: it holds a framed pill. */
+  div.foot-row.waiting { height: auto; min-height: calc(var(--foot-row) + 8px); padding-left: 0; color: var(--color-muted-foreground); }
+  /* The pill: one framed button on the page's ground, the line's words in the foreground ink, small. */
+  .pill { display: inline-flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; height: var(--control); padding: 0 10px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); color: var(--color-foreground); font: inherit; font-size: var(--text-sm); text-align: left; }
+  button.pill { justify-content: flex-start; transition: background var(--motion-duration) var(--motion-curve), border-color var(--motion-duration) var(--motion-curve); }
+  @media (hover: hover) { button.pill:hover { border-color: var(--color-edge); background: var(--color-surface-2); } }
+  /* A turn alone ("Working"): nothing to open, so no frame. */
+  .pill.bare { padding: 0 2px 0 14px; border-color: transparent; background: none; color: inherit; }
+  .spin { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; }
+  /* Each subagent's model mark, ringed in the pill's ground so the next one reads apart. */
+  .marks { display: inline-flex; align-items: center; flex: none; }
+  .logo { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: var(--radius-full); background: var(--color-surface-3); box-shadow: 0 0 0 1.5px var(--color-surface); color: var(--color-muted-foreground); }
+  .marks .logo + .logo { margin-left: -5px; }
+  .more { margin-left: 4px; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  /* Stop always fits: on a narrow row the label gives way first, cut between
+     words (lib/word-fit.ts). The hidden whole label sizes the box, so a cut
+     never shrinks it and the label comes back whole once there is room; its
+     2 px cover the room word-fit keeps spare for canvas rounding. */
+  .label { display: flex; flex-direction: column; flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 500; }
+  .label::before { content: attr(data-text); height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; }
+  .since { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
+  .actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
+  .stop { flex: none; gap: 5px; }
+  .pill > :global(svg.chevron) { flex: none; color: var(--color-subtle); transition: transform var(--motion-duration) var(--motion-curve); }
+  .pill > :global(svg.turned) { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { button.pill, .pill > :global(svg.chevron) { transition: none; } }
+  /* A media stop, the square in a ring, drawn here: a bare square reads as a checkbox, and an icon would weigh on the first load. */
+  .stop-mark { position: relative; flex: none; width: 14px; height: 14px; border: 1.5px solid currentColor; border-radius: var(--radius-full); }
+  .stop-mark::after { content: ''; position: absolute; inset: 3px; background: currentColor; }
+  /* One row per run under the pill. */
+  .runs { display: flex; flex-direction: column; margin: 0; padding: 0 0 4px; list-style: none; }
+  li.foot-row.run { height: auto; padding-left: 4px; }
+  .open { display: flex; flex: 1 1 auto; gap: 8px; min-width: 0; height: var(--control); padding: 0 8px; align-items: center; justify-content: flex-start; border: none; border-radius: var(--radius-sm); color: var(--color-muted-foreground); font: inherit; }
+  .open .logo { box-shadow: none; }
+  @media (hover: hover) { button.open:hover { background: var(--color-surface-2); color: var(--color-foreground); } }
+  /* Only the first flex line is visible. The mark and time stay alongside it
+     while effort, then model, wrap out of view. */
+  .details { display: flex; flex: 1; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 8px; min-width: 0; height: var(--control); overflow: hidden; }
+  .words { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; line-height: var(--control); }
+  /* Keep the width of the full name in the wrap calculation after word-fit cuts it. */
+  .words::before { display: block; content: attr(data-text); height: 0; padding-inline-end: 2px; overflow: hidden; visibility: hidden; }
+  .model { flex: none; color: var(--color-subtle); }
+  .effort { flex: none; margin-block: 0; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); }
   @media (max-width: 720px) {
-    .dock { width: calc(100% - 20px); }
-    .label { font-size: 0; gap: 0; }
+    .pill:not(.bare) { height: 36px; padding-inline: 6px; gap: 4px; }
+    /* A phone keeps the words whole: Stop takes a line of its own under a pill too long to share one, and the time is on each row once unfolded. */
+    div.foot-row.waiting { flex-wrap: wrap; row-gap: 2px; }
+    .pill:has(.marks) > .spin { display: none; }
+    .pill > .since { display: none; }
+    .pill.bare { padding-left: 12px; }
+    .open { height: 40px; }
+    .stop { position: relative; }
+    .stop:not(:first-child) { padding-inline: 4px; }
+    .stop::after { content: ''; position: absolute; inset: -8px -2px; }
   }
 </style>

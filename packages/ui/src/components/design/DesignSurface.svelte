@@ -15,6 +15,7 @@
   import { Camera } from '../../lib/design/camera.svelte';
   import {
     buildFrameSrcdoc,
+    restoreDesignAssets,
     type DesignBridgeMessage,
     type DesignBridgeMode,
     type SelectedElementInfo
@@ -101,7 +102,7 @@
   let dragMode = $state<'none' | 'pan' | 'frame' | 'resize'>('none');
   let dragStart = { x: 0, y: 0, origX: 0, origY: 0, origW: 0, origH: 0, frameId: '' };
 
-  let threadId = $derived(panel.threadId ?? store.openThread?.id ?? null);
+  let threadId = $derived(store.openThread?.id ?? null);
   let doc = $derived(bundle?.document ?? null);
   let effectiveTool = $derived<DesignTool>(spaceHeld ? 'hand' : tool);
   let shielded = $derived(
@@ -110,12 +111,8 @@
   let openPinCount = $derived(doc ? doc.annotations.filter((a) => !a.resolved).length : 0);
   let invK = $derived(Math.min(4.5, Math.max(0.75, 1 / Math.max(0.15, cam.view.k))));
 
-  let httpOrigin = $derived.by(() => {
-    const info = store.core;
-    if (!info?.endpoint?.port) return '';
-    const host = info.endpoint.host === '0.0.0.0' ? '127.0.0.1' : info.endpoint.host;
-    return `http://${host}:${info.endpoint.port}`;
-  });
+  let httpOrigin = $derived(store.endpointUrl ?? '');
+  let loadId = 0;
 
   let srcdocs = $derived.by(() => {
     if (!bundle) return {} as Record<string, string>;
@@ -129,6 +126,7 @@
         tweaks: srcdocTweaks,
         assetUrls: bundle.assetUrls,
         httpOrigin,
+        localOnly: store.policy?.values.previews?.remoteResources === false,
         accentColor
       });
     }
@@ -201,11 +199,12 @@
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
       const w = measuredWidth || node.clientWidth || vw;
       const isNarrow = vw < 720;
-      const isCompact = w < 660;
+      const isCompact = w < 625;
       narrow = isNarrow;
       compactPanel = isCompact;
       const nextCompact = isNarrow || isCompact;
-      if (nextCompact && wasCompact !== true) inspectorOpen = false;
+      if (wasCompact !== nextCompact) inspectorOpen = !nextCompact;
+      if (isNarrow && !['select', 'pick', 'pin'].includes(untrack(() => tool))) tool = 'select';
       wasCompact = nextCompact;
     };
     update();
@@ -232,12 +231,14 @@
       const nextW = r.width || 800;
       const nextH = r.height || 560;
       const resized = Math.abs(nextW - prevW) > 8 || Math.abs(nextH - prevH) > 8;
+      const prevMeasured = prevW > 0;
       prevW = nextW;
       prevH = nextH;
       cam.w = nextW;
       cam.h = nextH;
       cam.left = r.left;
       cam.top = r.top;
+      if (resized && userMovedCamera && !prevMeasured && surface.frameId) focusFrame(surface.frameId, true);
       if (resized && !userMovedCamera && untrack(() => bundle?.document.frames.length ?? 0) > 0) fitAll(true);
     };
     measure();
@@ -268,10 +269,13 @@
     const client = store.client;
     const tid = threadId;
     if (!client || !tid) { loading = false; return; }
-    loading = true;
+    const request = ++loadId;
+    const stale = () => request !== loadId || client !== store.client || tid !== threadId;
+    loading = !bundle;
     error = null;
     try {
       const list = await client.call('design.list', { threadId: tid });
+      if (stale()) return;
       summaries = list;
       const slug = preferSlug ?? surface.slug ?? list[0]?.slug;
       if (!slug || !list.some((s) => s.slug === slug)) {
@@ -286,6 +290,7 @@
         return await loadListAndOpen(fallback, undefined);
       }
       const next = await client.call('design.get', { threadId: tid, slug });
+      if (stale()) return;
       const switched = bundle?.document.slug !== next.document.slug;
       bundle = next;
       srcdocHtml = { ...next.frames };
@@ -300,6 +305,7 @@
       if (selectedFrameId && !validIds.has(selectedFrameId)) selectedFrameId = next.document.frames[0]?.id ?? null;
       if (carouselIndex >= next.document.frames.length) carouselIndex = Math.max(0, next.document.frames.length - 1);
       if (preferFrameId && validIds.has(preferFrameId)) {
+        userMovedCamera = true;
         focusFrame(preferFrameId, true);
       } else if (switched) {
         selectedFrameId = next.document.frames[0]?.id ?? null;
@@ -308,9 +314,9 @@
       }
       for (const f of next.document.frames) applyLiveTweaksToFrame(f.id);
     } catch (err) {
-      showError(err);
+      if (!stale()) showError(err);
     } finally {
-      loading = false;
+      if (!stale()) loading = false;
     }
   }
 
@@ -327,7 +333,7 @@
     const tid = threadId;
     if (!client || !tid) return;
     return client.on('design.updated', (ev) => {
-      if (ev.threadId !== tid || Date.now() < suppressUpdatedUntil) return;
+      if (ev.threadId !== tid || (!ev.disk && Date.now() < suppressUpdatedUntil)) return;
       const activeSlug = untrack(() => bundle?.document.slug);
       if (!activeSlug || activeSlug === ev.slug) void loadListAndOpen(ev.slug);
       else void client.call('design.list', { threadId: tid }).then((l) => (summaries = l)).catch(() => undefined);
@@ -344,7 +350,7 @@
       if (!sourceIframe || e.source !== sourceIframe.contentWindow) return;
       const activeDoc = untrack(() => bundle?.document);
       const tid = untrack(() => threadId);
-      if (!activeDoc || !tid) return;
+      if (!activeDoc || !tid || !activeDoc.frames.some(frame => frame.id === msg.frameId)) return;
       if (msg.type === 'wheel') {
         const rect = sourceIframe.getBoundingClientRect();
         userMovedCamera = true;
@@ -376,8 +382,8 @@
           text: msg.text ?? '', styles: msg.styles, bounds: msg.bounds
         };
         if (changedTarget) { inspectorOpen = true; inspectorTab = 'edit'; }
-      } else if (msg.type === 'edited' && typeof msg.html === 'string') {
-        void commitFrameHtml(msg.frameId, msg.html, true, false);
+      } else if (msg.type === 'edited' && effectiveTool === 'edit' && store.owner && typeof msg.html === 'string') {
+        if (bundle) void commitFrameHtml(msg.frameId, restoreDesignAssets(msg.html, bundle.assetUrls, httpOrigin), true, false);
       }
     };
     window.addEventListener('message', onMessage);
@@ -597,7 +603,7 @@
     const pins = designPinsToReferences(doc);
     if (!pins.length) return;
     const count = store.attachDesignPins(threadId, doc.slug, pins);
-    if (count > 0) showNotice(fill(strings.design.pinsSent, { count: String(count) }));
+    if (count > 0) showNotice(fill(count === 1 ? strings.design.pinAttached : strings.design.pinsSent, { count: String(count) }));
   }
 
   function onCanvasPointerDown(e: PointerEvent): void {
@@ -665,7 +671,7 @@
     if (!store.owner) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
-    void fileToImportSource(file).then((src) => { if (src) void handleImport(src); });
+    void fileToImportSource(file).then((src) => { if (src) void handleImport(src); }).catch(showError);
   }
 
   function onPaste(e: ClipboardEvent): void {
@@ -770,6 +776,7 @@
         {srcdocs}
         annotations={doc.annotations}
         pinMode={tool === 'pin'}
+        pickMode={tool === 'pick'}
         owner={store.owner}
         onpinclick={(frameId, x, y) => { pendingPin = { frameId, x, y }; }}
         onaddframe={(preset) => void addFramePreset(preset)}
@@ -883,7 +890,7 @@
 </div>
 
 <style>
-  .design-root { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--color-background); overflow: hidden; }
+  .design-root { container-type: inline-size; position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--color-background); overflow: hidden; }
   .main { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
   .canvas-viewport { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; background-color: var(--color-background); background-image: radial-gradient(circle, var(--color-border) 1px, transparent 1px); background-size: var(--dot-step) var(--dot-step); background-position: var(--dot-x) var(--dot-y); }
   .canvas-viewport.hand { cursor: grab; }

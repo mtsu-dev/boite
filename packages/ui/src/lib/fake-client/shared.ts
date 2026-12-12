@@ -1,16 +1,20 @@
+import { secureId } from '../secure-id';
 import {
+  BRANCH_NAME_MAX,
   RpcErrorCode,
   TODO_TEXT_MAX,
+  backgroundWait,
+  pullRequestWatchWaits,
+  queueOrder,
+  requestStarts,
   type AgentCommand,
   type Thread,
   type ThreadSummary,
+  type Turn,
   type Usage,
   type WorktreeStorage,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
-
-/** The device boundary, the core's own sets: `packages/contracts/src/access.ts`. */
-export { DEVICE_METHODS } from '@boite/contracts';
 
 export const T0 = Date.UTC(2026, 8, 5, 9, 0, 0);
 
@@ -53,14 +57,7 @@ export function fakeDraftFolder(root: string, title: string, at: Date, taken: Re
   return path;
 }
 
-/** Mirrors the core's per-project and shared storage for newly created worktrees. */
-export function fakeWorktree(projectPath: string, title: string, branch?: string, storage?: WorktreeStorage, projectId?: string): { branch: string; path: string } {
-  const slug =
-    title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'thread';
+export function fakeWorktreeRoot(projectPath: string, storage?: WorktreeStorage, projectId?: string): string {
   const root = storage?.mode === 'shared' ? storage.directory : projectPath;
   const separator = root.includes('\\') ? '\\' : '/';
   const repo = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? 'repo';
@@ -68,23 +65,54 @@ export function fakeWorktree(projectPath: string, title: string, branch?: string
   const folder = storage?.mode === 'shared'
     ? `${repoSlug}-${(projectId ?? '').replace(/[^a-z0-9_-]/gi, '-')}`
     : `.boite${separator}worktrees`;
+  return [root.replace(/[\\/]+$/, ''), folder].join(separator);
+}
+
+/** Mirrors the core's per-project and shared storage for newly created worktrees. */
+export function fakeWorktree(projectPath: string, _title: string, branch?: string, storage?: WorktreeStorage, projectId?: string): { branch: string; path: string; namingPending: boolean } {
+  if (branch !== undefined && branch.length > BRANCH_NAME_MAX) {
+    throw refusal(`branch must be at most ${BRANCH_NAME_MAX} characters; received ${branch.length}`, {
+      field: 'branch', expected: `at most ${BRANCH_NAME_MAX} characters`, maxLength: BRANCH_NAME_MAX, actualLength: branch.length
+    });
+  }
+  const slug = `wt-${secureId().slice(0, 8)}`;
+  const root = fakeWorktreeRoot(projectPath, storage, projectId);
+  const separator = root.includes('\\') ? '\\' : '/';
   const dir = branch === undefined ? slug : branch.replace(/^boite\//, '').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
   return {
     branch: branch ?? `boite/${slug}`,
-    path: [root.replace(/[\\/]+$/, ''), folder, dir].join(separator)
+    namingPending: branch === undefined,
+    path: [root, dir].join(separator)
   };
 }
 
+/** When the request of the latest turn that started began, as the core's `journal.requestSince` reads it. */
+function currentRequestSince(turns: Turn[]): number | null {
+  const started = turns.filter(turn => turn.startedAt !== null);
+  if (started.length === 0) return null;
+  const latest = started.reduce((last, turn) => queueOrder(turn, last) > 0 ? turn : last);
+  return requestStarts(turns).get(latest.id) ?? null;
+}
+
 export function toSummary(thread: Thread): ThreadSummary {
-  const { memoryEvents: _memoryEvents, messages: _messages, turns: _turns, background: _background, ...rest } = thread;
+  const { memoryEvents: _memoryEvents, messages: _messages, turns: _turns, commands: _commands, background: _background, backgroundHistory: _history, activity: _activity, messagesBefore: _before, messagesFrom: _from, messagesSync: _sync, messagesUnchanged: _unchanged, ...rest } = thread;
   const busy = thread.status === 'running' || thread.status === 'waiting';
   const started = thread.turns.filter(turn => turn.status === 'running' && turn.startedAt !== null).map(turn => turn.startedAt as number);
   const tasks = thread.background ?? [];
+  const lastTurn = thread.turns.findLast(turn => turn.execution?.operation !== 'compact' && turn.execution?.operation !== 'keepalive') ?? null;
+  // As the core's `backgroundWaitOf`: a delegated agent at rest on its own background work, its last turn the truth.
+  const wait = thread.parentThreadId && thread.status !== 'queued'
+    ? backgroundWait({ status: 'idle', lastTurn, live: tasks, history: thread.backgroundHistory ?? [], now: Date.now() }) : null;
   return {
     ...rest,
+    incognitoParent: rest.incognitoParent === true,
     lastUserMessageAt: thread.messages.filter(m => m.role === 'user').at(-1)?.createdAt ?? null,
     runningSince: busy && started.length > 0 ? Math.min(...started) : null,
-    backgroundWork: tasks.length === 0 ? null : { kinds: tasks.map(task => task.kind), since: Math.min(...tasks.map(task => task.startedAt)) }
+    // A watch still waiting on checks carries the request on, like a monitor.
+    requestSince: busy || tasks.length > 0 || (thread.pullRequestWatches ?? []).some(pullRequestWatchWaits) ? currentRequestSince(thread.turns) : null,
+    backgroundWork: tasks.length === 0 ? null : { kinds: tasks.map(task => task.kind), since: Math.min(...tasks.map(task => task.startedAt)) },
+    backgroundWait: wait,
+    ...(wait?.state === 'interrupted' ? { interruptionReadAt: thread.interruptionReadAt ?? null } : {}),
   };
 }
 
@@ -104,6 +132,7 @@ export function addUsage(a: Usage, b: Usage): Usage {
     outputTokens: a.outputTokens + b.outputTokens,
     cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+    ...((a.cacheWriteHourTokens ?? 0) + (b.cacheWriteHourTokens ?? 0) > 0 ? { cacheWriteHourTokens: (a.cacheWriteHourTokens ?? 0) + (b.cacheWriteHourTokens ?? 0) } : {}),
     costUsdEquivalent: (a.costUsdEquivalent ?? 0) + (b.costUsdEquivalent ?? 0)
   };
 }

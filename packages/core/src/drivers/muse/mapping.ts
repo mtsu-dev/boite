@@ -11,7 +11,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { messageOf, unavailable } from '../../errors.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
-import type { TurnContext } from '../types.ts';
+import { museBinary, museRecordedVersion } from './launcher.ts';
+import type { SessionContext } from '../types.ts';
 import type {
   ApprovalChoice,
   MuseAnswer,
@@ -23,6 +24,8 @@ import type {
 } from './protocol.ts';
 import { AGENT_OWN_MODEL, COMMAND_TOOL_NAME, EFFORTS, MODE_POSTURE } from './protocol.ts';
 import { MspError } from './rpc.ts';
+import { answerText } from '../../attachments.ts';
+export { questionTextOf } from '../../attachments.ts';
 
 // ---------------------------------------------------------------------------
 // Mapping helpers
@@ -45,15 +48,10 @@ export function museExecutable(provider: ProviderDescriptor): string {
     throw unavailable(`no ${provider.id} executable on this machine`, { providerId: provider.id });
   }
   if (!executable.toLowerCase().endsWith('.cmd')) return executable;
-  const dir = dirname(executable);
-  let version = '';
-  try {
-    version = readFileSync(join(dir, '.muse-version'), 'utf8').trim();
-  } catch {
-    // no launcher record: the shim is all there is
-  }
-  if (/^[\w.-]+$/.test(version)) {
-    const binary = join(dir, `muse-bin-${version}.exe`);
+  // No launcher record: the shim is all there is.
+  const version = museRecordedVersion(executable);
+  if (version !== null) {
+    const binary = museBinary(executable, version, true);
     if (existsSync(binary)) return binary;
   }
   throw unavailable(
@@ -62,15 +60,46 @@ export function museExecutable(provider: ProviderDescriptor): string {
   );
 }
 
+/**
+ * The first release known to take these `-c` settings. Older hosts refuse
+ * `-c` (1.3.0) or an unknown key, and either refusal stops the host at launch.
+ */
+const HOST_SETTINGS_SINCE = [1, 4, 13];
+
+/**
+ * Settings for the `muse serve` host. An empty reminder roster stops the
+ * skill, goal and verify reminder agents: each one is a second call to the
+ * thread's model at every step, and the blocking ones hold the turn open after
+ * the answer. A two-step turn took 24.6 s with them and 15.5 s without.
+ * Applied only to a Muse executable whose `.muse-version` beside it names a
+ * release that has the setting.
+ */
+const MUSE_HOST_SETTINGS = ['-c', 'run.reminder_roster={}'];
+
+export function museHostArgs(executable: string): string[] {
+  if (!basename(executable).toLowerCase().startsWith('muse')) return [];
+  let version = '';
+  try {
+    version = readFileSync(join(dirname(executable), '.muse-version'), 'utf8').trim();
+  } catch {
+    return [];
+  }
+  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(version)?.slice(1).map(Number);
+  if (parts === undefined) return [];
+  const index = parts.findIndex((part, i) => part !== HOST_SETTINGS_SINCE[i]);
+  const supported = index === -1 || parts[index]! > HOST_SETTINGS_SINCE[index]!;
+  return supported ? [...MUSE_HOST_SETTINGS] : [];
+}
+
 /** The model this turn asks for, or null for the agent's own. */
-export function modelOf(ctx: TurnContext): string | null {
+export function modelOf(ctx: SessionContext): string | null {
   const model = ctx.thread.model;
   if (model === null || model === AGENT_OWN_MODEL) return null;
   return model;
 }
 
 /** The thread's effort when it is one `ReasoningEffort` names, else the host's own. */
-export function effortOf(ctx: TurnContext): string | null {
+export function effortOf(ctx: SessionContext): string | null {
   const effort = ctx.thread.effort;
   if (effort === null) return null;
   return (EFFORTS as readonly string[]).includes(effort) ? effort : null;
@@ -165,12 +194,6 @@ export function choiceFor(choices: ApprovalChoice[], answer: 'allow' | 'deny' | 
   return pick(['denied', 'deniedPolicyAmendment']);
 }
 
-export function questionTextOf(entry: MuseQuestion): string {
-  const header = textOf(entry.header).trim();
-  const body = textOf(entry.question).trim();
-  if (header.length > 0 && body.length > 0 && header !== body) return `${header}: ${body}`;
-  return body.length > 0 ? body : header;
-}
 
 /** Muse options have a label and no id: the label is the id, which is what goes back. */
 export function optionsOf(raw: MuseQuestion['options']): QuestionOption[] {
@@ -190,7 +213,7 @@ export function answerOf(questionId: string, answer: QuestionAnswer, options: Qu
   const labels = answer.optionIds
     .map((id) => options.find((option) => option.id === id)?.label)
     .filter((label): label is string => label !== undefined);
-  const text = answer.text?.trim() ?? '';
+  const text = answerText(answer).trim();
   const out: MuseAnswer = { questionId };
   if (labels.length > 0) {
     if (multiple) out.selectedLabels = labels;
@@ -241,8 +264,11 @@ export function addUsage(left: Usage | null, right: Usage): Usage {
  * the account and the host's sandbox flags. The model, the effort and the
  * approval mode are not in here, they are sent on the running host.
  */
-export function sessionKey(ctx: TurnContext): string {
+export function sessionKey(ctx: SessionContext): string {
   return JSON.stringify({
+    mcp: ctx.thread.contextMode?.mcp === false ? false : ctx.mcpRevision,
+    protection: ctx.protectedExecution?.fingerprint ?? null,
+    protectedTools: ctx.protectedExecution?.toolsAllowed ?? null,
     cwd: ctx.thread.cwd,
     flags: MODE_POSTURE[ctx.thread.permissionMode].flags,
     accountId: ctx.account.id,

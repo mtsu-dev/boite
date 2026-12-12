@@ -5,12 +5,15 @@ import { waitFor } from './harness.ts';
 import {
   calls,
   claudeThread,
+  expectNativeTools,
   harness,
   init,
+  queries,
   scripted,
   success,
   useClaudeHarness,
 } from './fixtures/claude-query.ts';
+import { thrown } from './settle.ts';
 
 useClaudeHarness();
 
@@ -38,13 +41,60 @@ test('coordination arrives once through Claude PostToolUse with agent provenance
   await client.call('turns.stop', { threadId });
 });
 
-test('an async answer reaches a running Claude turn at its next PostToolUse, not at its end', async () => {
+test.each([false, true])('async answers enter the Claude input stream without waiting for a tool hook, cold=%s', async cold => {
+  const client = await harness.connect();
+  const threadId = await claudeThread(client);
+  await client.call('threads.update', { threadId, permissionMode: 'bypassPermissions' });
+  const ready = Promise.withResolvers<void>();
+  scripted(fake => fake.emit(init('native-answer-session')), undefined, cold ? ready.promise : undefined);
+  try {
+    const turn = await client.call('turns.start', { threadId, prompt: 'Migrate the schema' });
+    await waitFor(() => cold ? harness.core.threads.runner.handles.has(threadId) : calls[0]?.prompts.length === 1);
+    const { questionId } = await client.call('questions.ask', { threadId, text: 'Which database?', options: ['SQLite'] });
+    await client.call('questions.answer', { threadId, questionId, optionIds: ['1'] });
+    if (cold) {
+      expect((await client.call('threads.get', { threadId })).pendingAnswers).toEqual(['> Which database?\n\nSQLite']);
+      expect(calls).toHaveLength(0);
+    }
+    ready.resolve();
+    // No PostToolUse invocation or model output: user input must use the live stream.
+    await waitFor(() => calls[0]?.prompts.length === 2);
+    expect(calls[0]!.prompts[1]).toBe('> Which database?\n\nSQLite');
+    const delivered = await client.call('threads.get', { threadId });
+    expect(delivered.pendingAnswers).toEqual([]);
+    expect(delivered.status).toBe('running');
+    expect(delivered.turns).toHaveLength(1);
+    expect(delivered.messages.filter(message => message.role === 'user')).toHaveLength(2);
+    expect(delivered.messages.at(-1)).toMatchObject({ turnId: turn.id, parts: [{ type: 'text', text: '> Which database?\n\nSQLite' }] });
+    expect(queries[0]!.interrupts).toBe(0);
+    const hook = calls[0]!.options.hooks!.PostToolUse![0]!.hooks[0]!;
+    expect(JSON.stringify(await hook({ hook_event_name: 'PostToolUse', session_id: 'native-answer-session', transcript_path: '', cwd: harness.dataDir, tool_use_id: 'read-1', tool_name: 'Read', tool_input: {}, tool_response: 'file content' }, 'read-1', { signal: new AbortController().signal }))).not.toContain('SQLite');
+    await client.call('turns.stop', { threadId });
+  } finally { ready.resolve(); }
+}, 15_000);
+
+test.each(['compact', 'keepalive'] as const)('async answers wait outside Claude %s maintenance', async kind => {
+  const client = await harness.connect();
+  const threadId = await claudeThread(client);
+  scripted(fake => fake.emit(init('maintenance-answer-session')));
+  harness.core.threads.startTurn(threadId, 'Maintenance only', kind === 'compact' ? { kind, automatic: false } : { kind });
+  await waitFor(() => calls[0]?.prompts.length === 1);
+  harness.core.threads.deferred.deliverAnswer(threadId, 'Use SQLite');
+  await harness.core.threads.deferred.flushRunning(threadId);
+  expect(calls[0]!.prompts).toEqual(['Maintenance only']);
+  expect((await client.call('threads.get', { threadId })).pendingAnswers).toEqual(['Use SQLite']);
+  await client.call('turns.stop', { threadId });
+});
+
+test('an async answer falls back to PostToolUse while Claude native input is unavailable', async () => {
   scripted(fake => fake.emit(init('answer-session')));
   const client = await harness.connect();
   const threadId = await claudeThread(client);
   await client.call('turns.start', { threadId, prompt: 'Migrate the schema' });
   await waitFor(() => !!calls[0]?.prompts.length);
+  harness.core.threads.runner.handles.get(threadId)!.steerUser = async () => false;
   harness.core.threads.deferred.deliverAnswer(threadId, '> Which database?\n\nSQLite');
+  expect((await client.call('threads.get', { threadId })).pendingAnswers).toEqual(['> Which database?\n\nSQLite']);
   const hook = calls[0]!.options.hooks!.PostToolUse![0]!.hooks[0]!;
   const input = { hook_event_name: 'PostToolUse' as const, session_id: 'answer-session', transcript_path: '', cwd: harness.dataDir, tool_use_id: 'read-1', tool_name: 'Read', tool_input: {}, tool_response: 'file content' };
   // A subagent's tool call is its own conversation: the answer waits for the main agent.
@@ -55,12 +105,102 @@ test('an async answer reaches a running Claude turn at its next PostToolUse, not
   expect(result).toContain('Which database?');
   expect(result).toContain('SQLite');
   expect(harness.core.threads.deferred.deferredAnswers.has(threadId)).toBe(false);
+  const delivered = await client.call('threads.get', { threadId });
+  expect(delivered.pendingAnswers).toEqual([]);
+  expect(delivered.messages.filter(message => message.role === 'user').map(message => message.parts[0])).toEqual([
+    { type: 'text', text: 'Migrate the schema' }, { type: 'text', text: '> Which database?\n\nSQLite' }
+  ]);
   const again = await hook(input, 'read-2', { signal: new AbortController().signal });
   expect(JSON.stringify(again)).not.toContain('SQLite');
   await client.call('turns.stop', { threadId });
 });
 
 describe('claude driver', () => {
+  test('YOLO keeps configured hooks and accepts a tool request without a permission card', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    await client.call('threads.update', { threadId, permissionMode: 'yolo' });
+    const requested: string[] = [];
+    client.on('permission.requested', request => {
+      requested.push(request.id);
+      void client.call('permissions.answer', { requestId: request.id, decision: 'deny' });
+    });
+    const answers: (PermissionResult | null)[] = [];
+    scripted((fake, options) => {
+      fake.emit(init('sess-yolo'));
+      // What the CLI does when a configured PreToolUse hook answers `ask`.
+      void options.canUseTool!('Bash', { command: 'agent-browser --profile ./browser snapshot' }, {
+        signal: new AbortController().signal, toolUseID: 'toolu_yolo', requestId: 'req_yolo',
+      }).then(answer => {
+        answers.push(answer);
+        fake.emit(success('sess-yolo'));
+        fake.end();
+      });
+    });
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: 'use the browser' });
+    expect((await finished).status).toBe('done');
+    expect(answers).toEqual([{ behavior: 'allow', updatedInput: { command: 'agent-browser --profile ./browser snapshot' } }]);
+    expect(requested).toEqual([]);
+    expect(calls[0]?.options).toMatchObject({ permissionMode: 'bypassPermissions', allowDangerouslySkipPermissions: true });
+    // Subagents are Boite conversations in every mode, YOLO included.
+    expectNativeTools(calls[0]!.options);
+    // YOLO only skips approvals: the user's hooks still run, and still guard the turn.
+    expect(calls[0]?.options.settings).not.toHaveProperty('disableAllHooks');
+    expect((await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts)
+      .filter(part => part.type === 'permission')).toEqual([]);
+  });
+
+  test('Auto refuses a Claude Code safety ask with its reason, while a hook ask and a settings ask rule keep their card', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    await client.call('threads.update', { threadId, permissionMode: 'bypassPermissions' });
+    const requested: string[] = [];
+    client.on('permission.requested', request => {
+      requested.push(String((request.input as { command?: string }).command));
+      void client.call('permissions.answer', { requestId: request.id, decision: 'allow' });
+    });
+    const answers: (PermissionResult | null)[] = [];
+    // What Claude Code 2.1.323 sends in bypass mode, read from a live run on 2026-11-13.
+    const rm = 'D=/tmp/x; for p in a; do rm -rf "$D/$p"; done';
+    const reason = `Dangerous rm operation on possibly-empty variable path: "$D/$p" in \`rm -rf "$D/$p"\` (rewrite it as "\${D:?}/\${p:?}" or use a literal path)`;
+    scripted((fake, options) => {
+      fake.emit(init('sess-auto'));
+      void (async () => {
+        answers.push(await options.canUseTool!('Bash', { command: rm }, {
+          signal: new AbortController().signal, toolUseID: 'toolu_rm', requestId: 'req_rm',
+          suggestions: [], decisionReason: reason, suppressAlwaysAllowRule: true,
+        }));
+        answers.push(await options.canUseTool!('Bash', { command: 'echo hello' }, {
+          signal: new AbortController().signal, toolUseID: 'toolu_hook', requestId: 'req_hook',
+          decisionReason: 'focus test reason',
+        }));
+        // The same safety ask, forced by an ask rule of the user's settings: their rule asks for a card.
+        answers.push(await options.canUseTool!('Bash', { command: rm }, {
+          signal: new AbortController().signal, toolUseID: 'toolu_rule', requestId: 'req_rule',
+          suggestions: [], decisionReason: reason, suppressAlwaysAllowRule: true,
+          matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'rm:*' },
+        }));
+        fake.emit(success('sess-auto'));
+        fake.end();
+      })();
+    });
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: 'clean up' });
+    expect((await finished).status).toBe('done');
+    expect(answers[0]).toMatchObject({ behavior: 'deny' });
+    const refused = answers[0];
+    expect(refused?.behavior === 'deny' ? refused.message : '').toContain('rewrite it as "${D:?}/${p:?}"');
+    expect(answers[1]).toEqual({ behavior: 'allow', updatedInput: { command: 'echo hello' } });
+    expect(answers[2]).toEqual({ behavior: 'allow', updatedInput: { command: rm } });
+    expect(requested).toEqual(['echo hello', rm]);
+    const parts = (await client.call('threads.get', { threadId })).messages.flatMap(message => message.parts);
+    expect(parts.filter(part => part.type === 'permission')).toMatchObject([
+      { toolName: 'Bash', decision: 'allow' },
+      { toolName: 'Bash', decision: 'allow' },
+    ]);
+  });
+
   test('canUseTool routes to the permission gate and answers the CLI', async () => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);
@@ -133,7 +273,7 @@ describe('claude driver', () => {
     expect(answers).toEqual([{ behavior: 'deny', message: expect.any(String) }]);
     expect(await client.call('permissions.list', { threadId })).toEqual([]);
     expect((await client.call('threads.get', { threadId })).status).toBe('running');
-    await expect(client.call('permissions.answer', { requestId: request.id, decision: 'allow' })).rejects.toThrow();
+    expect(await thrown(client.call('permissions.answer', { requestId: request.id, decision: 'allow' }))).toThrow();
 
     resumed();
     expect((await finished).status).toBe('done');
@@ -203,9 +343,10 @@ describe('claude driver', () => {
 });
 
 describe('claude driver: questions and background work', () => {
-  test('AskUserQuestion draws one card per question and hands the answers back in the tool input', async () => {
+  test.each(['default', 'yolo'] as const)('AskUserQuestion still asks for real answers in %s', async permissionMode => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);
+    await client.call('threads.update', { threadId, permissionMode });
     const input = {
       questions: [
         { question: 'Which database?', header: 'DB', multiSelect: false, options: [{ label: 'Postgres', description: 'relational' }, { label: 'SQLite' }] },
@@ -243,6 +384,36 @@ describe('claude driver: questions and background work', () => {
     // Cards, never a permission to use the tool.
     expect(parts.filter((part) => part.type === 'permission')).toEqual([]);
     expect(parts.filter((part) => part.type === 'question').map((part) => part.type === 'question' ? part.answer?.optionIds : null)).toEqual([['2'], ['1', '3']]);
+  });
+
+  test('a screenshot given with an AskUserQuestion answer reaches Claude as a path it can Read', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    const input = { questions: [{ question: 'Which layout?', header: 'Layout', multiSelect: false, options: [{ label: 'Grid' }, { label: 'List' }] }] };
+    const answers: (PermissionResult | null)[] = [];
+    scripted((fake, options) => {
+      const ask = options.canUseTool!;
+      fake.emit(init('sess-askf'));
+      void (async () => {
+        answers.push(await ask('AskUserQuestion', input, { signal: new AbortController().signal, toolUseID: 'toolu_f', requestId: 'req_f' }));
+        fake.emit(success('sess-askf'));
+        fake.end();
+      })();
+    });
+    const asked = client.next('question.asked', (q) => q.threadId === threadId, 10000);
+    const finished = client.next('turn.finished', (turn) => turn.threadId === threadId, 10000);
+    await client.call('turns.start', { threadId, prompt: 'lay it out' });
+    const question = await asked;
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    await client.call('questions.answer', {
+      threadId, questionId: question.id, optionIds: ['1'], text: 'like this',
+      attachments: [{ kind: 'image', mimeType: 'image/png', data: png, name: 'mockup.png' }],
+    });
+    expect((await finished).status).toBe('done');
+    const given = (answers[0] as unknown as { updatedInput: { answers: Record<string, string> } }).updatedInput.answers['Which layout?']!;
+    expect(given.startsWith('Grid, like this\n\nAttached files available on this machine')).toBe(true);
+    expect(given).toContain('"name":"mockup.png"');
+    expect(given).toContain('"mimeType":"image/png"');
   });
 
 });

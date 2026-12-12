@@ -3,6 +3,12 @@ import type { PermissionRequest, QuestionRequest } from '@boite/contracts';
 import { seedAccounts } from './accounts-seed';
 import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import { T0 } from './shared';
+import { heavyThread } from './heavy-thread';
+import { longRunThread } from './long-run-thread';
+import { diagramsThread } from './diagrams-thread';
+import { reasoningThread } from './reasoning-thread';
+import { readabilityThread } from './readability-thread';
+import { markdownThread } from './markdown-thread';
 import { longThread, seedThreads } from './threads-seed';
 import { settlePermission, settleQuestion } from './requests';
 import { seedArchivedThread, seedWorktrees } from './worktrees';
@@ -17,7 +23,8 @@ export function seed(ctx: FakeContext): void {
   seedProjectIcons(ctx);
 
   // What Claude Code left under its projects folder for boite: one session
-  // to import, one that is already the trace thread.
+  // to import, one that is already the trace thread. Codex left one more in
+  // its own home.
   const transcripts = 'C:\\Users\\you\\.claude\\projects\\D--Dev-Collab-boite';
   ctx.importable = [
     {
@@ -43,6 +50,18 @@ export function seed(ctx: FakeContext): void {
       updatedAt: T0 - 3_600_000,
       bytes: 61_440,
       threadId: 't-trace'
+    },
+    {
+      projectId: 'p-boite',
+      providerId: 'codex',
+      accountId: 'a-codex',
+      sessionId: '01a2b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b',
+      file: 'C:\\Users\\you\\.codex\\sessions\\2026\\03\\02\\rollout-2026-03-02T09-14-00-01a2b3c4-5d6e-7f80-9a1b-2c3d4e5f6a7b.jsonl',
+      title: 'Sort the release notes by date',
+      startedAt: T0 - 50 * 3_600_000,
+      updatedAt: T0 - 49 * 3_600_000,
+      bytes: 92_160,
+      threadId: null
     }
   ];
 
@@ -72,6 +91,34 @@ export function seed(ctx: FakeContext): void {
   if (ctx.long) {
     const long = longThread();
     ctx.threads.set(long.id, long);
+  }
+  for (let copy = 1; copy <= ctx.longCopies; copy++) {
+    const long = longThread(`t-long-${copy}`);
+    ctx.threads.set(long.id, long);
+  }
+  if (ctx.heavy) {
+    const heavy = heavyThread();
+    ctx.threads.set(heavy.id, heavy);
+  }
+  if (ctx.longRun > 0) {
+    const run = longRunThread(ctx.longRun);
+    ctx.threads.set(run.id, run);
+  }
+  if (ctx.diagrams) {
+    const diagrams = diagramsThread();
+    ctx.threads.set(diagrams.id, diagrams);
+  }
+  if (ctx.reasoning) {
+    const reasoning = reasoningThread();
+    ctx.threads.set(reasoning.id, reasoning);
+  }
+  if (ctx.markdown) {
+    const written = markdownThread();
+    ctx.threads.set(written.id, written);
+  }
+  if (ctx.readability) {
+    const readable = readabilityThread();
+    ctx.threads.set(readable.id, readable);
   }
 
   const seededRequest: PermissionRequest = {

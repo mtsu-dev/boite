@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Code2, FileUp, Link2, X } from '@lucide/svelte';
   import type { DesignImportSource } from '@boite/contracts';
+  import { fileToImportSource } from '../../lib/design/io';
   import { strings } from '../../lib/strings';
 
   type ImportTab = 'file' | 'figma-url' | 'html';
@@ -24,30 +25,19 @@
   let htmlInput = $state('');
   let pickedFile = $state<File | null>(null);
 
-  function toBase64(bytes: Uint8Array): string {
-    let bin = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    return btoa(bin);
-  }
+  let fileError = $state('');
 
   async function submit(): Promise<void> {
     const cleanTitle = title.trim() || undefined;
     if (tab === 'file') {
       if (!pickedFile) return;
-      const name = pickedFile.name;
-      const lower = name.toLowerCase();
-      if (lower.endsWith('.fig')) {
-        const bytes = new Uint8Array(await pickedFile.arrayBuffer());
-        onimport({ kind: 'figma-file', bytesBase64: toBase64(bytes), fileName: name }, cleanTitle);
-      } else if (lower.endsWith('.zip')) {
-        const bytes = new Uint8Array(await pickedFile.arrayBuffer());
-        onimport({ kind: 'claude-design', zipBase64: toBase64(bytes), fileName: name }, cleanTitle);
-      } else {
-        const html = await pickedFile.text();
-        onimport({ kind: 'claude-design', html, fileName: name }, cleanTitle);
+      fileError = '';
+      try {
+        const source = await fileToImportSource(pickedFile);
+        if (source) onimport(source, cleanTitle);
+        else fileError = strings.design.importFileLabel;
+      } catch (err) {
+        fileError = err instanceof Error ? err.message : String(err);
       }
       return;
     }
@@ -141,8 +131,8 @@
         <input type="text" class="in" bind:value={title} />
       </label>
 
-      {#if error}
-        <p class="err" role="alert">{error}</p>
+      {#if error || (fileError && tab === 'file')}
+        <p class="err" role="alert">{error || fileError}</p>
       {/if}
     </div>
 

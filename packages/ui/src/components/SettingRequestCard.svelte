@@ -1,0 +1,280 @@
+<script lang="ts">
+  import { ArrowRight, Settings2, ShieldAlert } from '@lucide/svelte';
+  import { MediaQuery } from 'svelte/reactivity';
+  import { REQUESTABLE_SETTINGS, currentSetting, experimentOf, experimentOfSetting, featureRuns, isExperimentKey, settingExperimentKey, type QuestionAnswer, type Settings, type SettingAsk } from '@boite/contracts';
+  import { experimentsBuild, readExperiments, setExperiment, subscribeExperiments } from '../lib/experiments';
+  import { experimentsListed } from '../lib/experiments.svelte';
+  import { keepFocus } from '../lib/focus';
+  import { desktopSettings } from '../lib/settings-tabs';
+  import { retiredHint, settingHeading, settingHint, settingLabel, settingPlace, settingPlaceText, settingsReachable, settingValueText } from '../lib/setting-requests';
+  import { fill, strings } from '../lib/strings';
+  import type { Store } from '../lib/store.svelte';
+  import { GroupLinks } from '../lib/group-links.svelte';
+  import { workspace } from '../lib/workspace.svelte';
+  import InfoTip from './InfoTip.svelte';
+  import DecisionActions from './DecisionActions.svelte';
+
+  /**
+   * A settings card an agent put in the conversation (`boite settings
+   * request|open`). A change is made right here: a true-or-false setting
+   * draws its switch, any other value an Apply. The switch or Apply goes
+   * through `settings.set` like the Settings page, or flips this device's
+   * experiment, and the core closes the card once the setting moved, whoever
+   * moved it. A card about another machine of the group writes there,
+   * through that machine's Store, and its core tells this one.
+   */
+  let {
+    store,
+    text,
+    setting,
+    answer,
+    pending,
+    docked = false,
+    respond
+  }: {
+    store: Store;
+    /** The agent's reason. */
+    text: string;
+    setting: SettingAsk;
+    answer: QuestionAnswer | null;
+    /** False on a card that closed without an answer. */
+    pending: boolean;
+    /** Drawn inside the dock above the composer, whose own row names it: no frame, no heading. */
+    docked?: boolean;
+    /** Answers the card with `refuse` or `open`. False gives it back. */
+    respond: (optionId: 'refuse' | 'open') => Promise<unknown>;
+  } = $props();
+
+  const uid = $props.id();
+  const bare = (address: string) => address.replace(/^https:\/\//, '');
+  let busy = $state(false);
+  /** The same test Settings makes to draw the phone's own page (`SettingsShell.svelte`). */
+  const narrow = new MediaQuery('(max-width: 720px)');
+  const phone = $derived(!desktopSettings(narrow.current));
+
+  const change = $derived(setting.kind === 'change' ? setting : null);
+  const machineKey = $derived(change === null ? null : settingExperimentKey(change.key));
+  /** An app experiment is a switch any of the user's devices can flip for itself. */
+  const known = $derived(change === null || machineKey !== null ? null : experimentOf(change.key));
+  /** Null too for an id without a switch in the build that decides: a finished feature, or any experiment on a Release. */
+  const experiment = $derived(known !== null && experimentsListed().includes(known) ? known : null);
+  let experiments = $state(readExperiments());
+  $effect(() => subscribeExperiments((enabled) => { experiments = enabled; }));
+  /** True or false: the card draws the switch itself. */
+  const toggle = $derived(change !== null && typeof change.value === 'boolean');
+  /** The machine of the group a card is about, when this client is connected to it; else the card's own machine. */
+  const remote = $derived(change?.machine === undefined ? null : workspace.machines.find((machine) => GroupLinks.coreOf(machine) === change.machine?.coreId)?.store ?? null);
+  const away = $derived(change?.machine !== undefined && (remote === null || remote.connection !== 'ready'));
+  const holder = $derived(remote ?? store);
+  const machineExperiment = $derived(machineKey === null ? null : experimentOfSetting(machineKey));
+  /** A card about a switch its build lacks can only be refused. */
+  const retired = $derived(machineExperiment !== null
+    ? !featureRuns(machineExperiment, holder.core?.version ?? experimentsBuild())
+    : change !== null && experiment === null && isExperimentKey(change.key));
+  const sensitive = $derived(change !== null && (machineKey === null ? change.sensitive : REQUESTABLE_SETTINGS[machineKey].sensitive));
+  /** What the switch shows now, from this device or the core's settings. */
+  const now = $derived(change === null ? null : experiment !== null ? experiments.includes(experiment) : retired || away ? change.previous : (holder.settings === null ? change.previous : currentSetting(change.key, holder.settings, null)));
+  const canApply = $derived(change !== null && !retired && !away && (experiment !== null || holder.owner));
+  /** This client's Settings has the card: Show and Open land on it rather than on Home. */
+  const reachable = $derived(settingsReachable(settingPlace(setting), { owner: store.owner, phone }));
+  const place = $derived([settingPlaceText(setting, store.providers), change?.machine?.name].filter(Boolean).join(' › '));
+  const heading = $derived(settingHeading(change === null ? setting : { ...change, sensitive }));
+  const label = $derived(change ? settingLabel(change.key) : '');
+  const hint = $derived(change ? settingHint(change.key) : null);
+
+  function value(raw: unknown): string {
+    return change ? settingValueText(change.key, raw, store.providers) : '';
+  }
+
+  /** The core settles the card when the value lands; until then it stays busy. */
+  async function apply(next: unknown): Promise<boolean> {
+    if (!change || busy || !canApply) return false;
+    if (experiment !== null) {
+      // The app reports the flip to the core, which settles the card. The
+      // switch stays free: it shows this device, and a flip that settles
+      // nothing (offline, an old core) must not leave it stuck.
+      setExperiment(experiment, next === true);
+      return true;
+    }
+    busy = true;
+    if (await holder.saveSettings({ [machineKey ?? change.key]: next } as Partial<Settings>)) return true;
+    busy = false;
+    return false;
+  }
+
+  async function flip(input: HTMLInputElement): Promise<void> {
+    const wanted = input.checked;
+    if (!(await apply(wanted))) input.checked = now === true;
+  }
+
+  /** A plugin card's repository, as the Plugins page will read it. */
+  const plugin = $derived(setting.kind === 'open' ? setting.plugin ?? null : null);
+
+  function show(): void {
+    if (plugin) store.showPluginPreview(plugin);
+    else {
+      const where = settingPlace(setting);
+      store.showSettings(where.page, where.section, { flash: true, here: true });
+    }
+  }
+
+  async function answerWith(optionId: 'refuse' | 'open'): Promise<void> {
+    if (busy) return;
+    busy = true;
+    if (optionId === 'open') show();
+    if ((await respond(optionId)) === false) busy = false;
+  }
+
+  /** What the closed card says it came to. */
+  function verdict(given: QuestionAnswer): string {
+    const outcome = given.optionIds[0];
+    if (outcome === 'applied') return strings.settingRequest.applied;
+    if (outcome === 'changed') return fill(strings.settingRequest.changed, { value: value(given.value) });
+    if (outcome === 'open') return plugin ? strings.settingRequest.previewed : strings.settingRequest.opened;
+    return setting.kind === 'open' ? strings.settingRequest.dismissed : strings.settingRequest.refused;
+  }
+
+  function subject(given: QuestionAnswer | null): string {
+    if (plugin) return bare(plugin.url);
+    if (!change) return place;
+    const shown = given?.optionIds[0] === 'applied' ? change.value : given?.optionIds[0] === 'changed' ? given.value : change.previous;
+    return `${label}: ${value(shown)}`;
+  }
+</script>
+
+<!-- An answer this client just sent clears the pending list before the card's answer arrives: it stays busy until then. -->
+{#if answer !== null || (!pending && !busy)}
+  <div class="setting-card resolved" data-testid="setting-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]} title={text}>
+    <span class="glyph"><Settings2 size={15} strokeWidth={1.75} /></span>
+    <span class="verdict ui-label" data-testid="setting-verdict">{answer === null ? strings.settingRequest.closed : verdict(answer)}</span>
+    <span class="given ui-label" data-testid="setting-subject">{subject(answer)}</span>
+  </div>
+{:else}
+  <div class="setting-card" class:docked class:sensitive data-testid="setting-card" data-state="pending" data-kind={setting.kind} role="group" aria-label={heading}>
+    {#if !docked}
+      <div class="head">
+        <span class="glyph">
+          {#if sensitive}<ShieldAlert size={15} strokeWidth={1.75} />{:else}<Settings2 size={15} strokeWidth={1.75} />{/if}
+        </span>
+        <span class="muted ui-label">{heading}</span>
+      </div>
+    {/if}
+    <p class="reason" data-testid="setting-reason">{text}</p>
+
+    {#if change && toggle}
+      <div class="delta toggle" data-testid="setting-toggle">
+        <span class="name ui-label-box"><span class="ui-label" id="{uid}-name">{label}</span>{#if hint}<InfoTip topic={label} text={hint} />{/if}</span>
+        <input type="checkbox" role="switch" aria-labelledby="{uid}-name" data-testid="setting-switch" checked={now === true} disabled={busy || !canApply} onchange={(event) => flip(event.currentTarget)} />
+      </div>
+    {:else if change}
+      <div class="delta" data-testid="setting-delta">
+        <span class="name">{label}</span>
+        <span class="values">
+          <span class="old" data-testid="setting-previous">{value(change.previous)}</span>
+          <ArrowRight size={14} strokeWidth={1.75} aria-label={strings.settingRequest.to} />
+          <span class="new" data-testid="setting-proposed">{value(change.value)}</span>
+        </span>
+      </div>
+    {:else if plugin}
+      <div class="delta" data-testid="setting-plugin">
+        <span class="name mono">{bare(plugin.url)}</span>
+        {#if plugin.ref}<span class="values mono">{fill(strings.settingRequest.pluginRef, { ref: plugin.ref })}</span>{/if}
+      </div>
+    {/if}
+    <p class="place ui-label" data-testid="setting-place">{place}</p>
+    {#if retired}
+      <p class="hint" data-testid="setting-retired-hint">{retiredHint(change?.key ?? '')}</p>
+    {:else if away && change?.machine}
+      <p class="hint" data-testid="setting-machine-away">{fill(strings.settingRequest.machineAway, { machine: change.machine.name })}</p>
+    {:else if change && !canApply}
+      <p class="hint" data-testid="setting-guest-hint">{strings.settingRequest.guestHint}</p>
+    {:else if !reachable && !canApply}
+      <p class="hint" data-testid="setting-elsewhere-hint">{strings.settingRequest.elsewhere}</p>
+    {:else if sensitive}
+      <p class="hint" data-testid="setting-sensitive-hint">{strings.settingRequest.sensitiveHint}</p>
+    {/if}
+
+    <!-- The app's one decision pair (DecisionActions.svelte): outlines first, the solid primary last. -->
+    <DecisionActions>
+      {#if setting.kind === 'open'}
+        <button type="button" class="secondary" data-testid="setting-refuse" disabled={busy} onmousedown={keepFocus} onclick={() => answerWith('refuse')}><span class="ui-label">{strings.settingRequest.dismiss}</span></button>
+        {#if reachable}
+          <button type="button" class="primary" data-testid="setting-open" disabled={busy} onmousedown={keepFocus} onclick={() => answerWith('open')}><span class="ui-label">{plugin ? strings.settingRequest.preview : strings.settingRequest.open}</span></button>
+        {/if}
+      {:else}
+        <button type="button" class="secondary" data-testid="setting-refuse" disabled={busy} onmousedown={keepFocus} onclick={() => answerWith('refuse')}><span class="ui-label">{strings.settingRequest.refuse}</span></button>
+        <!-- A paired device has no owner's page to show it on, and a phone lacks some cards. -->
+        {#if canApply && reachable}
+          <button type="button" class="secondary" data-testid="setting-show" onmousedown={keepFocus} onclick={show}><span class="ui-label">{strings.settingRequest.show}</span></button>
+        {/if}
+        {#if canApply && !toggle}
+          <button type="button" class="primary" data-testid="setting-apply" disabled={busy} onmousedown={keepFocus} onclick={() => apply(change?.value)}><span class="ui-label">{strings.settingRequest.apply}</span></button>
+        {/if}
+      {/if}
+    </DecisionActions>
+  </div>
+{/if}
+
+<style>
+  .setting-card {
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    padding: 8px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .setting-card.docked {
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    padding: 4px 10px 8px;
+  }
+
+  .head { display: flex; align-items: center; gap: 6px; }
+  .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
+  .sensitive .glyph { color: var(--color-danger); }
+
+  .reason { margin: 0; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  .delta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-2);
+    font-size: var(--text-sm);
+  }
+  .name { min-width: 0; overflow-wrap: anywhere; }
+  .mono { font-family: var(--font-mono); }
+  .toggle { flex-wrap: nowrap; }
+  .values { display: inline-flex; align-items: center; gap: 8px; color: var(--color-subtle); min-width: 0; }
+  .old { color: var(--color-muted-foreground); text-decoration: line-through; overflow-wrap: anywhere; }
+  .new { color: var(--color-foreground); font-weight: 600; overflow-wrap: anywhere; }
+  .sensitive .new { color: var(--color-danger); }
+
+  .place { margin: 0; font-size: var(--text-xs); color: var(--color-subtle); }
+  .hint { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+
+
+  /* Closed: one quiet row in the timeline, like an answered question. */
+  .setting-card.resolved {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--activity-gap);
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    min-height: var(--control);
+    padding: var(--activity-padding);
+    color: var(--color-muted-foreground);
+  }
+  .resolved .glyph { width: var(--activity-glyph); justify-content: center; color: var(--color-subtle); }
+  .verdict { flex: none; font-size: var(--text-sm); }
+  .given { min-width: 0; font-size: var(--text-sm); color: var(--color-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>

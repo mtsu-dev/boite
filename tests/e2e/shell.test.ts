@@ -1,10 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { release, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
+import type { Subprocess } from 'bun';
 import { connect } from '../../packages/core/src/client.ts';
 import { BrowserPage, freePort } from './lib/cdp.ts';
+import { clickAddProject } from './lib/views.ts';
+import { describeShell, TAURI_READY, waitForShellPage, withShellState, type ShellUnderTest } from './lib/shell-diagnosis.ts';
 import { freshDataDir, killProcessTree, removeDirectory, startCore } from './lib/core.ts';
+import { shellProvenanceProblem } from '../../apps/shell/scripts/shell-artifact.ts';
+import { shellTarget } from '../../apps/shell/scripts/targets.ts';
 
 const TIMEOUT = 120_000;
 const READY_TIMEOUT_MS = 30_000;
@@ -24,9 +29,6 @@ const SOURCE_ROOTS = [
   join(ROOT, 'packages', 'contracts', 'src'),
 ];
 const SOURCE_EXTENSIONS = ['.ts', '.json'];
-/** What the shell exe carries: `frontendDist` is compiled into the binary. */
-const UI_ROOTS = [join(ROOT, 'packages', 'ui', 'src'), join(ROOT, 'packages', 'ui', 'public'), join(ROOT, 'apps', 'shell', 'src-tauri', 'src')];
-const UI_EXTENSIONS = ['.ts', '.svelte', '.css', '.html', '.json', '.js', '.rs', '.svg', '.png', '.webmanifest'];
 
 const exeMissing = !existsSync(EXE);
 const skipShell = process.env.BOITE_E2E_SKIP_SHELL === '1';
@@ -91,7 +93,7 @@ function staleCoreReason(): string | null {
   // On Windows the sidecar is the runtime and the core is the bundle beside it, which is the file that goes stale.
   const bundle = join(dirname(sidecar), 'core', 'main.js');
   const newest = newestSource(SOURCE_ROOTS, SOURCE_EXTENSIONS);
-  for (const artifact of [built, ...(built === sidecar && process.platform === 'win32' ? [bundle] : []), join(dirname(built), 'jobs-worker.js'), join(dirname(built), 'guard-worker.js')]) {
+  for (const artifact of [built, ...(built === sidecar && process.platform === 'win32' ? [bundle] : []), join(dirname(built), 'jobs-worker.js'), join(dirname(built), 'guard-worker.js'), join(dirname(built), 'artifact-retention-worker.js')]) {
     if (!existsSync(artifact)) return `missing core artifact: ${artifact}. Run bun run stage:core`;
     const builtAtMs = statSync(artifact).mtimeMs;
     if (newest !== null && builtAtMs < newest.mtimeMs) {
@@ -101,31 +103,30 @@ function staleCoreReason(): string | null {
   return null;
 }
 
-/**
- * The other half of the same trap. The shell window opens on
- * `WebviewUrl::default()`, so the UI it shows is the `frontendDist` compiled
- * into the exe, not the one the core serves: a `bun run build:ui` after the
- * last `tauri build` changes nothing on this window. A shell carrying yesterday's
- * UI against today's core fails exactly like a stale core did, on the picker,
- * with nothing saying why (2026-09-09).
- */
-function staleUiReason(): string | null {
-  const builtAtMs = statSync(EXE).mtimeMs;
-  const newest = newestSource(UI_ROOTS, UI_EXTENSIONS);
-  if (newest === null || builtAtMs >= newest.mtimeMs) return null;
-  return staleReport(
-    'UI',
-    EXE,
-    builtAtMs,
-    newest,
-    'bun run --cwd apps/shell tauri build --no-bundle',
-  );
-}
-
 const staleReason = skipShell ? null : exeMissing
   ? `missing shell: ${EXE}. Run bun run --cwd apps/shell tauri build --no-bundle, or explicitly set BOITE_E2E_SKIP_SHELL=1 for a partial run`
-  : (staleCoreReason() ?? staleUiReason());
+  : (shellProvenanceProblem(EXE, ROOT, shellTarget().triple, process.env.BOITE_E2E_SHELL_EXE ? ['stable', 'nightly', 'dev'] : ['stable', 'nightly']) ?? staleCoreReason());
 const shellTest = skipShell || staleReason !== null ? test.skip : test;
+
+// The desktop CI entry point also exercises browser features in isolated test
+// processes, so this file's shell lifecycle hooks cannot affect their sessions.
+shellTest('native browser tools and paired control', async () => {
+  const suite = Bun.spawn({
+    cmd: [process.execPath, 'test', 'tests/e2e/browser-parity.test.ts', 'tests/e2e/browser-remote.test.ts', 'tests/e2e/browser-placement.test.ts'],
+    cwd: ROOT,
+    env: { ...process.env, BOITE_E2E_SHELL_EXE: EXE },
+    stdout: 'inherit',
+    stderr: 'inherit',
+    windowsHide: true,
+  });
+  const timeout = setTimeout(() => killProcessTree(suite.pid), 260_000);
+  try {
+    expect(await suite.exited).toBe(0);
+  } finally {
+    clearTimeout(timeout);
+    if (suite.exitCode === null) killProcessTree(suite.pid);
+  }
+}, 270_000);
 
 // One failure, right away, instead of two turn tests timing out in two minutes.
 if (staleReason !== null) {
@@ -238,6 +239,11 @@ function parentOf(pid: number): number | null {
  * port is only passed when the test drives the page.
  */
 function spawnHiddenShell(ownDataDir: string, debugPort?: number, resident = false): number {
+  return spawnHiddenShellProcess(ownDataDir, debugPort, resident).pid;
+}
+
+/** `spawnHiddenShell` with the process handle, for a test that reports the shell's exit code. */
+function spawnHiddenShellProcess(ownDataDir: string, debugPort?: number, resident = false): Subprocess {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value;
@@ -256,56 +262,114 @@ function spawnHiddenShell(ownDataDir: string, debugPort?: number, resident = fal
   if (debugPort !== undefined) {
     env.BOITE_SHELL_DEBUG_PORT = String(debugPort);
     // English whatever the machine speaks, as `lib/cdp.ts` launches its browser.
-    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${debugPort} --remote-allow-origins=* --mute-audio --use-angle=d3d11 --lang=en-US --accept-lang=en-US`;
+    // Keep the hidden WebView responsive, as BrowserPage.launch does for Chrome.
+    env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = `--remote-debugging-port=${debugPort} --remote-allow-origins=* --mute-audio --use-angle=d3d11 --lang=en-US --accept-lang=en-US --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding`;
   }
-  return Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true }).pid;
+  return Bun.spawn({ cmd: [EXE], env, stdout: 'ignore', stderr: 'ignore', windowsHide: true });
 }
 
-async function waitForHealthyCore(ownDataDir: string): Promise<CoreFile> {
+/**
+ * Waits for the core the shell `shellPid` started or adopted. A core that never
+ * answers fails with the shell's log tail and process tree (`describeShell`),
+ * whose `shell.core.*` records say whether it spawned, adopted or lost a core.
+ */
+async function waitForHealthyCore(ownDataDir: string, shellPid: number): Promise<CoreFile> {
   const corePath = join(ownDataDir, 'core.json');
   const deadline = Date.now() + READY_TIMEOUT_MS;
   for (;;) {
     const file = readCoreFile(corePath);
     if (file !== undefined && (await healthy(file.port))) return file;
     if (Date.now() > deadline) {
-      throw new Error(`no core answered /health from ${corePath} within ${READY_TIMEOUT_MS / 1000} s`);
+      const failure = `no core answered /health from ${corePath} within ${READY_TIMEOUT_MS / 1000} s (core.json: ${file === undefined ? 'absent' : `pid ${file.pid} port ${file.port}`})`;
+      const diagnosis = await describeShell(ownDataDir, shellPid, failure).catch((error: unknown) => `The diagnosis failed: ${String(error)}`);
+      throw new Error(`${failure}\n${diagnosis}`);
     }
     await Bun.sleep(POLL_MS);
   }
 }
 
-/** The webview exposes its page target before the IPC bridge is injected. */
-const TAURI_READY = "typeof window.__TAURI_INTERNALS__?.invoke === 'function'";
+/** The shell behind each page `attachShell` returned, for `shellReady`. */
+const shells = new WeakMap<BrowserPage, ShellUnderTest>();
+
+/**
+ * Attaches to a hidden shell's page. A shell whose page never shows up fails
+ * with its own log and process tree, so the run says where WebView2 stopped.
+ */
+async function attachShell(port: number, ownDataDir: string, pid: number, urlIncludes = ''): Promise<BrowserPage> {
+  const attached = await BrowserPage.attach(port, urlIncludes, failure => describeShell(ownDataDir, pid, failure));
+  shells.set(attached, { port, dataDir: ownDataDir, pid });
+  return attached;
+}
+
+/**
+ * Waits for the page's IPC bridge. A page that stays without it (about:blank
+ * on Windows runners, cause unknown) fails with the target list, the frame
+ * and the shell's page-load records (`waitForShellPage`).
+ */
+async function shellReady(shellPage: BrowserPage | undefined): Promise<void> {
+  if (shellPage === undefined) return;
+  const shell = shells.get(shellPage);
+  await (shell === undefined ? shellPage.waitFor(TAURI_READY) : waitForShellPage(shellPage, shell));
+}
 
 shellTest('a resident core finishes agent work after shell exit, is adopted, and stops explicitly', async () => {
   const ownDataDir = freshDataDir();
   let shellPid = 0; let found: CoreFile | undefined; let ownPage: BrowserPage | undefined;
   let client: Awaited<ReturnType<typeof connect>> | undefined;
+  let shell: Subprocess | undefined;
   try {
-    const port = await freePort(); shellPid = spawnHiddenShell(ownDataDir, port, true);
-    found = await waitForHealthyCore(ownDataDir);
+    const port = await freePort(); shell = spawnHiddenShellProcess(ownDataDir, port, true); shellPid = shell.pid;
+    found = await waitForHealthyCore(ownDataDir, shellPid);
     client = await connect(`http://127.0.0.1:${found.port}`, found.token);
     const account = (await client.call('accounts.list', {})).find(a => a.providerId === 'echo')!;
-    const agent = await client.call('agents.profile.save', { value: { name: 'Background worker', domain: '', instructions: '', avatar: '', status: 'active', tools: ['messages'], accountIntegration: 'provider', selection: { providerId: 'echo', accountId: account.id, model: null, effort: null, permissionMode: 'default' } } });
-    ownPage = await BrowserPage.attach(port); await ownPage.waitFor(TAURI_READY);
-    const started = client.next('turn.started', () => true, 10000);
-    const finished = client.next('turn.finished', () => true, 15000);
-    await client.call('agents.message.send', { scope: { kind: 'agent', id: agent.id }, text: '[sleep:1500] finish after closing the window', recipientIds: [agent.id], requestId: 'resident_message_001' });
+    // A new agent's introduction runs first; the turn under test is the next one on its thread.
+    const introduced = client.next('turn.finished', turn => turn.execution?.operation === 'event', 30000);
+    const agent = await client.call('agents.profile.save', { value: { name: 'Background worker', domain: '', instructions: '', avatar: '', status: 'active', selection: { providerId: 'echo', accountId: account.id, model: null, effort: null, permissionMode: 'default' } } });
+    const { threadId } = await client.call('agents.open', { agentId: agent.id });
+    await introduced;
+    ownPage = await attachShell(port, ownDataDir, shellPid); await shellReady(ownPage);
+    await ownPage.waitFor(`document.querySelector('.app.ready') && document.querySelector('[data-testid=titlebar] .close')`);
+    const started = client.next('turn.started', turn => turn.threadId === threadId, 10000);
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId, 30000);
+    await client.call('turns.start', { threadId, prompt: '[sleep:12000] finish after closing the window' });
     await started;
-    await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('quit_shell')`).catch(() => undefined);
+    await ownPage.waitFor(`document.querySelector('[data-testid=titlebar] .close')`);
+    await ownPage.evaluate(`document.querySelector('[data-testid=titlebar] .close').click()`);
+    await ownPage.waitFor(`document.querySelector('[data-testid=confirm-dialog]')`);
+    expect(pidAlive(shellPid)).toBe(true);
+    await ownPage.click('[data-testid=confirm-cancel]');
+    expect(pidAlive(shellPid)).toBe(true);
+    await ownPage.waitFor(`!document.querySelector('[data-testid=confirm-dialog]')`);
+    // Cancel a keyboard request too, then retry it: QuitHold must rearm.
+    const holdQuit = async () => {
+      await ownPage!.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key:'q', ctrlKey:true, bubbles:true, cancelable:true }))`);
+      await ownPage!.waitFor(`document.querySelector('[data-testid=confirm-dialog]')`);
+      await ownPage!.evaluate(`window.dispatchEvent(new KeyboardEvent('keyup', { key:'q', ctrlKey:true, bubbles:true }))`);
+    };
+    await holdQuit();
+    await ownPage.click('[data-testid=confirm-cancel]');
+    await ownPage.waitFor(`!document.querySelector('[data-testid=confirm-dialog]')`);
+    expect(pidAlive(shellPid)).toBe(true);
+    await holdQuit();
+    await ownPage.waitFor(`document.querySelector('[data-testid=confirm-ok]')`);
+    await ownPage.click('[data-testid=confirm-ok]').catch(() => undefined);
     await waitUntil(() => !pidAlive(shellPid), CORE_GONE_TIMEOUT_MS);
     expect(pidAlive(shellPid)).toBe(false);
     expect(await healthy(found.port)).toBe(true);
     expect((await finished).status).toBe('done');
-    expect((await client.call('agents.snapshot', {})).work[0]?.status).toBe('done');
+    expect((await client.call('agents.snapshot', {})).status.find(status => status.agentId === agent.id)?.state).toBe('idle');
     await ownPage.close(); ownPage = undefined;
-    const secondPort = await freePort(); shellPid = spawnHiddenShell(ownDataDir, secondPort, true);
-    ownPage = await BrowserPage.attach(secondPort); await ownPage.waitFor(TAURI_READY);
+    const secondPort = await freePort(); shell = spawnHiddenShellProcess(ownDataDir, secondPort, true); shellPid = shell.pid;
+    ownPage = await attachShell(secondPort, ownDataDir, shellPid); await shellReady(ownPage);
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('core_endpoint')`);
-    expect((await waitForHealthyCore(ownDataDir)).pid).toBe(found.pid);
+    expect((await waitForHealthyCore(ownDataDir, shellPid)).pid).toBe(found.pid);
     expect(await client.call('core.shutdown', {})).toEqual({ ok: true });
     await waitUntil(() => !pidAlive(found!.pid), RESIDENT_SHUTDOWN_TIMEOUT_MS);
     expect(pidAlive(found.pid)).toBe(false);
+  } catch (error) {
+    // A WebView2 lost near the close (1006, "the browser is closed") said nothing of the shell: its state, exit code and close records follow the failure.
+    if (shellPid === 0) throw error;
+    throw withShellState(error, { dataDir: ownDataDir, pid: shellPid, child: shell }, ownPage, found?.pid);
   } finally {
     client?.close(); await ownPage?.close();
     if (shellPid) killProcessTree(shellPid);
@@ -315,6 +379,9 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
 }, 60000);
 
 shellTest('close exits by default; the persisted setting hides instead; the native quota page connects', async () => {
+  // A saved frame can paint before the core connects. Closing then asks for
+  // confirmation because the shell cannot yet check for active work.
+  const readyToClose = `document.querySelector('[data-testid=status-connection][data-state=ready]') && document.querySelector('[data-testid=titlebar-close]')`;
   const ownDataDir = freshDataDir();
   let ownPid = 0;
   let ownCore: CoreFile | undefined;
@@ -322,9 +389,9 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
   let popup: BrowserPage | undefined;
   try {
     const port = await freePort(); ownPid = spawnHiddenShell(ownDataDir, port);
-    ownCore = await waitForHealthyCore(ownDataDir);
-    ownPage = await BrowserPage.attach(port);
-    await ownPage.waitFor(TAURI_READY);
+    ownCore = await waitForHealthyCore(ownDataDir, ownPid);
+    ownPage = await attachShell(port, ownDataDir, ownPid);
+    await shellReady(ownPage);
     // A first launch opens centred in the work area, not at Windows' cascade spot.
     const main = await ownPage.evaluate<{ dx: number; dy: number }>(`(async () => {
       const invoke = window.__TAURI_INTERNALS__.invoke;
@@ -339,14 +406,14 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     expect(Math.abs(main.dx), JSON.stringify(main)).toBeLessThanOrEqual(16);
     expect(Math.abs(main.dy), JSON.stringify(main)).toBeLessThanOrEqual(16);
     expect(await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior')`)).toBe(false);
-    await ownPage.waitFor(`document.querySelector('[data-testid="titlebar"] .close')`);
-    await ownPage.evaluate(`document.querySelector('[data-testid="titlebar"] .close').click()`);
+    await ownPage.waitFor(readyToClose, READY_TIMEOUT_MS);
+    await ownPage.evaluate(`document.querySelector('[data-testid=titlebar-close]').click()`);
     await waitUntil(() => !pidAlive(ownPid) && !pidAlive(ownCore!.pid), CORE_GONE_TIMEOUT_MS);
     expect(pidAlive(ownPid)).toBe(false); expect(pidAlive(ownCore.pid)).toBe(false);
     await ownPage.close(); ownPage = undefined;
 
     const secondPort = await freePort(); ownPid = spawnHiddenShell(ownDataDir, secondPort);
-    ownCore = await waitForHealthyCore(ownDataDir); ownPage = await BrowserPage.attach(secondPort);
+    ownCore = await waitForHealthyCore(ownDataDir, ownPid); ownPage = await attachShell(secondPort, ownDataDir, ownPid);
     await ownPage.waitFor(`document.querySelector('[data-testid="nav-settings"]')`);
     await ownPage.click('[data-testid="nav-settings"]');
     // Settings open on Home; the window's own switches live under General.
@@ -356,7 +423,14 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     await ownPage.click('[data-testid="close-to-tray"]');
     await ownPage.waitFor(`document.querySelector('[data-testid="close-to-tray"]').checked`);
     await ownPage.screenshot(join(import.meta.dir, '.artifacts', 'shell-close-settings.png'));
-    expect(JSON.parse(readFileSync(join(ownDataDir, 'shell-settings.json'), 'utf8')).close_to_tray).toBe(true);
+    // The checkbox flips before the native command atomically saves the file.
+    const settingsPath = join(ownDataDir, 'shell-settings.json');
+    await waitUntil(() => existsSync(settingsPath), 5000);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8')).close_to_tray).toBe(true);
+    // The login switch reads this user's real entry; a test shell never writes it.
+    await ownPage.waitFor(`document.querySelector('[data-testid="launch-at-login"]') && !document.querySelector('[data-testid="launch-at-login"]').disabled`);
+    expect(await ownPage.evaluate(`document.querySelector('[data-testid="shell-settings"]').parentElement.querySelector('[role="alert"]')?.textContent ?? ''`)).toBe('');
+    expect(await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('launch_at_login', {enabled:true}).then(() => 'written', error => String(error))`)).toContain('BOITE_SHELL_HIDDEN');
     // The tour leaves the title bar above its scrim: the window still drags and closes.
     await ownPage.click('[data-testid="settings-tour"]');
     await ownPage.waitFor(`document.querySelector('[data-testid="onboarding-step"]')`);
@@ -376,7 +450,7 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
       for (const account of await client.call('accounts.list', {})) await client.call('quotas.configure', { accountId: account.id, enabled: false });
     } finally { client.close(); }
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('quota_window', {action:'show'})`);
-    popup = await BrowserPage.attach(secondPort, 'view=quotas');
+    popup = await attachShell(secondPort, ownDataDir, ownPid, 'view=quotas');
     await popup.waitFor(`document.querySelector('[data-testid="quota-popup"]') && !document.querySelector('[role="alert"]')`);
     // Every account is off, so the popup says there is nothing to read and offers the way to a provider.
     await popup.waitFor(`document.querySelector('[data-testid="quota-empty"]') && document.querySelectorAll('[data-testid="quota-provider"]').length === 0`);
@@ -438,7 +512,7 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     while (await quotaTargets() > 0 && Date.now() < releaseBy) await Bun.sleep(POLL_MS);
     expect(await quotaTargets()).toBe(0);
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('quota_window', {action:'show'})`);
-    popup = await BrowserPage.attach(secondPort, 'view=quotas');
+    popup = await attachShell(secondPort, ownDataDir, ownPid, 'view=quotas');
     await popup.waitFor(`document.querySelector('[data-testid="quota-popup"]')`);
     await popup.close(); popup = undefined;
     await quitShell(ownPage);
@@ -446,12 +520,12 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     await ownPage.close(); ownPage = undefined;
 
     const thirdPort = await freePort(); ownPid = spawnHiddenShell(ownDataDir, thirdPort);
-    ownCore = await waitForHealthyCore(ownDataDir); ownPage = await BrowserPage.attach(thirdPort);
-    await ownPage.waitFor(TAURI_READY);
+    ownCore = await waitForHealthyCore(ownDataDir, ownPid); ownPage = await attachShell(thirdPort, ownDataDir, ownPid);
+    await shellReady(ownPage);
     expect(await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior')`)).toBe(true);
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior', {enabled:false})`);
-    await ownPage.waitFor(`document.querySelector('[data-testid="titlebar"] .close')`);
-    await ownPage.evaluate(`document.querySelector('[data-testid="titlebar"] .close').click()`);
+    await ownPage.waitFor(readyToClose, READY_TIMEOUT_MS);
+    await ownPage.evaluate(`document.querySelector('[data-testid=titlebar-close]').click()`);
     await waitUntil(() => !pidAlive(ownPid) && !pidAlive(ownCore!.pid), CORE_GONE_TIMEOUT_MS);
     expect(pidAlive(ownPid)).toBe(false); expect(pidAlive(ownCore.pid)).toBe(false);
   } finally {
@@ -476,7 +550,7 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<void> 
  * nothing (`apps/shell/src-tauri/src/lib.rs`).
  */
 async function quitShell(shellPage: BrowserPage): Promise<void> {
-  await shellPage.waitFor(TAURI_READY);
+  await shellReady(shellPage);
   try {
     await shellPage.evaluate<null>(
       `(() => { window.__TAURI_INTERNALS__.invoke('quit_shell'); return null; })()`,
@@ -495,7 +569,7 @@ beforeAll(async () => {
   const startedAt = performance.now();
   shellPid = spawnHiddenShell(dataDir, debugPort);
   try {
-    coreFile = await waitForHealthyCore(dataDir);
+    coreFile = await waitForHealthyCore(dataDir, shellPid);
   } catch (error) {
     killProcessTree(shellPid);
     throw error;
@@ -503,18 +577,7 @@ beforeAll(async () => {
   startToHealthMs = performance.now() - startedAt;
   console.log(`[shell.test] spawn to /health: ${startToHealthMs.toFixed(0)} ms`);
 
-  try {
-    page = await BrowserPage.attach(debugPort);
-  } catch (error) {
-    const diagnostic = Bun.spawnSync(['powershell', '-NoProfile', '-Command',
-      `$all = Get-CimInstance Win32_Process; $ids = @(${shellPid}); do { $next = @($all | Where-Object { $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids } | Select-Object -ExpandProperty ProcessId); $ids += $next } while ($next.Count); $all | Where-Object { $_.ProcessId -in $ids } | Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Depth 3`,
-    ], { stdout: 'pipe', stderr: 'pipe', windowsHide: true });
-    const details = diagnostic.stdout.toString();
-    mkdirSync(join(import.meta.dir, '.artifacts'), { recursive: true });
-    writeFileSync(join(import.meta.dir, '.artifacts', 'shell-processes.json'), details);
-    console.error(`Shell debugging port ${debugPort} unavailable; process tree: ${details}`);
-    throw error;
-  }
+  page = await attachShell(debugPort, dataDir, shellPid);
 }, TIMEOUT);
 
 afterAll(async () => {
@@ -523,7 +586,7 @@ afterAll(async () => {
   if (coreFile !== undefined) killProcessTree(coreFile.pid);
   if (dataDir !== '') await removeDirectory(dataDir);
   if (projectDir !== '') await removeDirectory(projectDir);
-}, 15_000);
+}, 30_000);
 
 shellTest(
   'the hidden shell starts a core of its own and reaches it',
@@ -550,9 +613,9 @@ shellTest(
     await page?.click(testid('settings-tab-appearance'));
     await page?.waitFor(`document.querySelector('${testid('colors-customize')}')`);
     await page?.click(testid('colors-customize'));
-    await page?.waitFor(`document.querySelector('${testid('accent-300')}')`);
-    await page?.click(testid('accent-300'));
-    expect(await page?.evaluate(`document.documentElement.style.getPropertyValue('--accent-hue')`)).toBe('300');
+    await page?.waitFor(`document.querySelector('${testid('accent-295')}')`);
+    await page?.click(testid('accent-295'));
+    expect(await page?.evaluate(`document.documentElement.style.getPropertyValue('--accent-hue')`)).toBe('295');
     await page?.screenshot(join(import.meta.dir, '.artifacts', 'shell-accent.png'));
     await page?.click(testid('settings-back'));
   },
@@ -560,17 +623,17 @@ shellTest(
 );
 
 shellTest('the native updater reports its local version and refuses installation in hidden tests', async () => {
-  await page?.waitFor(TAURI_READY);
+  await shellReady(page);
   const status = await page?.evaluate<{ supported: boolean; currentVersion: string }>(`window.__TAURI_INTERNALS__.invoke('app_update_status')`);
   expect(status?.supported).toBe(false);
   expect(status?.currentVersion).toMatch(/^\d+\.\d+\.\d+/);
   const refused = await page?.evaluate<string>(`window.__TAURI_INTERNALS__.invoke('app_update_check', {channel:'stable'}).then(() => 'allowed', error => String(error))`);
-  expect(refused).toContain('installed Windows x64');
+  expect(refused).toContain('Updates require an installed Boite');
 }, TIMEOUT);
 
-shellTest('the native file opener launches the original executable and rejects paths outside the thread', async () => {
+shellTest('the native file opener launches a program only once confirmed and refuses shares and relative paths', async () => {
   if (!page) throw new Error('the shell did not expose its page');
-  await page.waitFor(TAURI_READY);
+  await shellReady(page);
   const executable = join(projectDir, 'game fixture.exe');
   const compiler = Bun.spawn(['rustc', '--crate-name', 'file_open', join(import.meta.dir, 'fixtures', 'file-open.rs'), '-o', executable], {
     stdout: 'pipe', stderr: 'pipe', windowsHide: true,
@@ -579,14 +642,28 @@ shellTest('the native file opener launches the original executable and rejects p
   expect(await compiler.exited, output).toBe(0);
   const marker = join(projectDir, 'game fixture.opened');
   expect(existsSync(marker)).toBe(false);
-  await page.evaluate(`window.__TAURI_INTERNALS__.invoke('open_local_file', ${JSON.stringify({ directory: projectDir, path: 'game fixture.exe' })})`);
+  const call = (command: string, args: Record<string, unknown>): Promise<string> => page!.evaluate<string>(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).then(value => String(value ?? 'opened'), error => 'error: ' + String(error))`);
+  const notes = join(dataDir, 'notes.txt');
+  writeFileSync(notes, 'a document');
+  // What the chat's chips ask before a click: the kind of an absolute path on this computer.
+  expect(await call('client_path_info', { path: executable })).toBe('program');
+  expect(await call('client_path_info', { path: notes })).toBe('document');
+  expect(await call('client_path_info', { path: projectDir })).toBe('folder');
+  expect(await call('client_path_info', { path: join(projectDir, 'gone.pdf') })).toBe('missing');
+  // A share, a device path or a relative one is refused before the disk is touched.
+  for (const path of ['\\\\server\\share\\x.txt', '//server/share/x.txt', 'game fixture.exe']) {
+    expect(await call('client_path_info', { path })).toContain('expected an absolute path on this computer');
+  }
+  // A program never starts without the user's yes, which the shell checks again.
+  expect(await call('open_client_path', { path: executable, confirmed: false })).toContain('confirmed');
+  await Bun.sleep(1_000);
+  expect(existsSync(marker)).toBe(false);
+  expect(await call('open_client_path', { path: executable, confirmed: true })).toBe('opened');
   const deadline = Date.now() + 10_000;
   while (!existsSync(marker) && Date.now() < deadline) await Bun.sleep(50);
   expect(readFileSync(marker, 'utf8')).toBe('opened original file');
-  const outside = join(dataDir, 'outside.txt');
-  writeFileSync(outside, 'must never open');
-  const error = await page.evaluate<string>(`window.__TAURI_INTERNALS__.invoke('open_local_file', ${JSON.stringify({ directory: projectDir, path: outside })}).then(() => 'allowed', error => String(error))`);
-  expect(error).toContain('expected a file inside');
+  // A document it accepts would start the system viewer, whose PID this test cannot capture: only the refusals run.
+  expect(await call('open_client_path', { path: join(projectDir, 'gone.pdf'), confirmed: true })).toContain('not found on this computer');
 }, TIMEOUT);
 
 shellTest(
@@ -596,8 +673,7 @@ shellTest(
     // a policy is live is the browser refusing a load, never a string read back
     // out of tauri.conf.json. `.invalid` never resolves, so a missing policy
     // ends in a failed lookup rather than a request that leaves the machine.
-    // The loopback is no longer the origin to try: the panel's file viewer
-    // draws pictures the local core serves, so `img-src` names it.
+    // File tickets may come from remote cores; other remote paths stay blocked.
     const refused = await page?.evaluate<string>(`(() => new Promise((resolve) => {
       const seen = [];
       const onViolation = (event) => seen.push(event.violatedDirective);
@@ -622,6 +698,20 @@ shellTest(
       img.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     }))()`);
     expect(inline).toBe('loaded');
+
+    const fixture = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      fetch: () => new Response(Bun.file(join(ROOT, 'packages/ui/public/icons/icon-192.png')), { headers: { 'content-type': 'image/png' } }),
+    });
+    try {
+      const remote = await page?.evaluate<string>(`(() => new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve('loaded');
+        img.onerror = () => resolve('refused');
+        img.src = 'http://localhost:${fixture.port}/file/${'a'.repeat(64)}';
+      }))()`);
+      expect(remote).toBe('loaded');
+    } finally { fixture.stop(true); }
   },
   TIMEOUT,
 );
@@ -632,7 +722,7 @@ shellTest(
   async () => {
     // The dialog IPC is answered here so this test never puts a native window on screen.
     await page?.waitFor(`document.querySelector('${testid('draft-open-folder')}')`);
-    await page?.click(testid('add-project'));
+    if (page) await clickAddProject(page);
     await page?.waitFor(`document.querySelector('[data-testid=pick-project]') && !document.querySelector('[data-testid=pick-project]').disabled`);
     await page?.evaluate(`document.fonts.ready`);
     await page?.screenshot(join(import.meta.dir, '.artifacts', 'shell-project-picker.png'));
@@ -652,7 +742,7 @@ shellTest(
     await page?.waitFor(`window.__projectDialog !== null`);
     expect(await page?.evaluate(`window.__projectDialog.options.directory`)).toBe(true);
     await page?.waitFor(`${textOf('project-row')}.includes(${JSON.stringify(basename(projectDir))})`);
-    await page?.waitFor(`document.querySelector('${testid('draft-row')}')`);
+    await page?.waitFor(`document.querySelector('${testid('draft-empty')}')`);
 
     await page?.click(testid('composer-picker'));
     await page?.waitFor(`document.querySelector('${testid('composer-picker-menu')}')`);
@@ -718,28 +808,32 @@ shellTest('voice capture loads its packaged worklet under the native content sec
   }
 }, 30_000);
 
-shellTest('the Whip button moves the native window and restores its position', async () => {
+shellTest('a Whip crack moves the native window and restores its position', async () => {
   if (!page) throw new Error('the shell page is missing');
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-  await page.click(testid('nav-settings'));
-  await page.click(testid('settings-tab-experiments'));
-  await page.click(testid('experiment-whip'));
-  await page.click(testid('settings-back'));
+  // The Whip is on by default (Settings > Appearance).
   await page.waitFor(`document.querySelector('[data-testid=whip-button]')`);
   const result = await page.evaluate<{ origin: { x: number; y: number }; final: { x: number; y: number }; moved: boolean }>(`(async () => {
     const position = () => window.__TAURI_INTERNALS__.invoke('plugin:window|outer_position', { label: 'main' });
     const origin = await position();
-    const button = document.querySelector('[data-testid=whip-button]');
-    button.click();
-    await Promise.resolve();
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    document.querySelector('[data-testid=whip-button]').click();
+    // The throw alone leaves the window in place; the crack of a flick moves it.
+    for (let i = 0; i < 30; i++) await frame();
+    const still = await position();
+    if (still.x !== origin.x || still.y !== origin.y) throw new Error('the throw moved the window before any crack');
     let moved = false;
-    const deadline = Date.now() + 5000;
-    do {
+    const deadline = Date.now() + 10000;
+    for (let i = 0; !moved && Date.now() < deadline; i++) {
+      window.dispatchEvent(new PointerEvent('pointermove', {
+        clientX: window.innerWidth / 2 + Math.sin(i / 1.5) * 200, clientY: window.innerHeight / 2
+      }));
+      await frame();
       const sample = await position();
-      moved ||= sample.x !== origin.x || sample.y !== origin.y;
-      await new Promise(resolve => setTimeout(resolve, 15));
-    } while (button.disabled && Date.now() < deadline);
-    if (button.disabled) throw new Error('Whip did not finish within five seconds');
+      moved = sample.x !== origin.x || sample.y !== origin.y;
+    }
+    // Seven 50 ms steps, then the restore.
+    await new Promise(resolve => setTimeout(resolve, 600));
     return { origin, final: await position(), moved };
   })()`);
   expect(result.moved).toBe(true);
@@ -748,10 +842,6 @@ shellTest('the Whip button moves the native window and restores its position', a
   await page.screenshot(join(import.meta.dir, '.artifacts', 'shell-whip.png'));
   await page.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await page.waitFor(`document.querySelector('[data-testid=whip-canvas]') === null`);
-  await page.click(testid('nav-settings'));
-  await page.click(testid('settings-tab-experiments'));
-  await page.click(testid('experiment-whip'));
-  await page.click(testid('settings-back'));
   await page.send('Emulation.setEmulatedMedia', { features: [] });
 }, TIMEOUT);
 
@@ -776,7 +866,8 @@ shellTest('window controls draw maximize and restore without a second status ind
   try {
     expect(await page?.evaluate(`document.querySelectorAll('[data-testid=titlebar] .state').length`)).toBe(0);
     expect(await page?.evaluate(`document.querySelector('[data-testid=titlebar]').contains(document.querySelector('[data-testid=thread-title]'))`)).toBe(true);
-    expect(await page?.evaluate(`document.querySelector('[data-testid=titlebar]').getBoundingClientRect().height`)).toBe(44);
+    // The redesign's bar is 46 px (--titlebar in app.css), up from 44.
+    expect(await page?.evaluate(`document.querySelector('[data-testid=titlebar]').getBoundingClientRect().height`)).toBe(46);
     await page?.evaluate(`document.querySelector('[data-testid=thread-header] .spacer').dispatchEvent(new MouseEvent('mousedown', { bubbles:true, button:0, detail:1 }))`);
     await page?.waitFor(`window.__headerDrags === 1`);
     await page?.evaluate(`document.querySelector('[data-testid=thread-title]').dispatchEvent(new MouseEvent('mousedown', {bubbles:true,button:0,detail:1}))`);
@@ -812,22 +903,69 @@ shellTest('Ctrl+= zooms the whole interface through the webview and Ctrl+0 puts 
   }
 }, TIMEOUT);
 
+// Input.dispatchMouseEvent enters the webview's browser process as a hardware
+// wheel does, ahead of the point where WebView2 would zoom the page on its own:
+// unbound, Ctrl + wheel zooms nothing; bound, it walks the interface zoom.
+shellTest('a Ctrl wheel zooms the interface only once the zoom-wheel chord is bound', async () => {
+  if (!page || !coreFile) throw new Error('shell is not ready');
+  const shell = page;
+  const client = await connect(`http://127.0.0.1:${coreFile.port}`, coreFile.token);
+  const CTRL = 2;
+  const wheel = (modifiers: number, deltaY: number) =>
+    shell.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 300, y: 300, deltaX: 0, deltaY, modifiers });
+  const zoom = async () => String(await shell.evaluate(`localStorage.getItem('boite.zoom') ?? '1'`));
+  const width = Number(await shell.evaluate('window.innerWidth'));
+  // Past the wheel's rest every notch starts a turn and steps once; the first
+  // ones may land before the page has the new chord.
+  const notchUntil = async (modifiers: number, deltaY: number, wanted: string) => {
+    const deadline = Date.now() + 10_000;
+    while ((await zoom()) !== wanted && Date.now() < deadline) {
+      await wheel(modifiers, deltaY);
+      await Bun.sleep(400);
+    }
+    expect(await zoom()).toBe(wanted);
+  };
+  try {
+    expect(await zoom()).toBe('1');
+    await wheel(CTRL, -120);
+    await Bun.sleep(600);
+    expect(await zoom()).toBe('1');
+    expect(Number(await shell.evaluate('window.innerWidth'))).toBe(width);
+
+    await client.call('keybindings.set', { command: 'zoom-wheel', chord: 'mod+wheel' });
+    await notchUntil(CTRL, -120, '1.1');
+    await shell.waitFor(`Math.abs(window.innerWidth - ${width} / 1.1) < 3`);
+    // Without the chord's modifier the wheel only scrolls.
+    await wheel(0, -120);
+    await Bun.sleep(600);
+    expect(await zoom()).toBe('1.1');
+    await notchUntil(CTRL, 120, '1');
+    await shell.waitFor(`window.innerWidth === ${width}`);
+  } finally {
+    await client.call('keybindings.reset', { command: 'zoom-wheel' }).catch(() => undefined);
+    client.close();
+    await shell.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key:'0', ctrlKey:true, bubbles:true, cancelable:true }))`);
+    await shell.waitFor(`window.innerWidth === ${width} && localStorage.getItem('boite.zoom') === '1'`);
+  }
+}, TIMEOUT);
+
 shellTest('the machine picker opens a folder on the selected core and reports a lost connection', async () => {
   const remote = await startCore();
   const remoteClient = await connect(remote.url, remote.token);
   try {
-    const grant = await remoteClient.call('pairing.grant', { role: 'owner' });
     await page?.click(testid('nav-settings'));
     await page?.click(testid('settings-tab-machines'));
-    await page?.click(testid('machine-add-open'));
-    await page?.type(testid('machine-name'), 'Remote test');
-    await page?.type(testid('machine-link'), grant.url);
-    await page?.click(testid('machine-add'));
+    // Add a device starts a group on a machine in no group; the remote machine pastes its link, as a computer does.
+    await page?.click(testid('group-add-device'));
+    await page?.waitFor(`(document.querySelector('[data-testid=add-device]')?.dataset.link ?? '').includes('#join=')`);
+    const invite = await page!.evaluate<string>(`document.querySelector('[data-testid=add-device]').dataset.link`);
+    await page?.click(testid('add-device-close'));
+    await remoteClient.call('group.join', { invite });
     await page?.waitFor(`document.querySelectorAll('[data-testid=machine-card]').length === 2`);
     await page?.click(testid('settings-back'));
     // One machine draws no machine button; the second one brings it back.
     await page?.waitFor(`document.querySelector('[data-testid=status-connection] [data-testid=machine-status]')`);
-    await page?.click(testid('add-project'));
+    if (page) await clickAddProject(page);
     await page?.waitFor(`document.querySelector('[data-testid=project-path]') && !document.querySelector('[data-testid=project-add]').disabled`);
     expect(await page?.evaluate(`!!document.querySelector('[data-testid=pick-project]')`)).toBe(true);
     await page?.waitFor(`document.querySelector('[data-testid=pick-project]') && !document.querySelector('[data-testid=pick-project]').disabled`);
@@ -836,22 +974,26 @@ shellTest('the machine picker opens a folder on the selected core and reports a 
     await page?.waitFor(`!document.querySelector('[data-testid=pick-project]') && !document.querySelector('[data-testid=project-add]').disabled`);
     await page?.type(testid('project-path'), remote.dataDir);
     await page?.click(testid('project-add'));
-    await page?.waitFor(`!document.querySelector('[data-testid=project-picker]') && document.querySelector('[data-testid=draft-row]')`);
+    await page?.waitFor(`!document.querySelector('[data-testid=project-picker]') && document.querySelector('[data-testid=draft-empty]')`);
     expect((await remoteClient.call('projects.list', {})).map(p => p.path)).toContain(remote.dataDir);
     // Deliver the same native event as a folder dragged onto the remote view.
     // Its Windows path must be opened by the local core, not the selected one.
     await page?.evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event:'tauri://drag-drop', payload:{paths:[${JSON.stringify(projectDir)}],position:{x:0,y:0}} })`);
-    await page?.waitFor(`document.querySelector('[data-testid=draft-row]') && document.querySelector('[data-testid=thread-row]')?.textContent.includes('shell turn')`);
+    await page?.waitFor(`document.querySelector('[data-testid=draft-empty]') && document.querySelector('[data-testid=thread-row]')?.textContent.includes('shell turn')`);
     expect((await remoteClient.call('projects.list', {})).map(p => p.path)).not.toContain(projectDir);
     await page?.click(testid('thread-row'));
     await page?.waitFor(`document.querySelector('[data-testid=thread-title]')?.textContent.includes('shell turn')`);
     await remote.stop();
-    await page?.waitFor(`document.querySelector('[data-testid=status-connection]')?.classList.contains('problem')`);
+    // The redesign marks a machine out of reach with the offline ring on the rail's monitor, no red class.
+    await page?.waitFor(`document.querySelector('[data-testid=status-connection] [data-testid=machine-offline]')`);
     expect(await page?.evaluate(`document.querySelector('[data-testid=machine-status]').getAttribute('aria-label')`)).toContain('1 need attention');
     await page?.screenshot(join(import.meta.dir, '.artifacts', 'shell-machine-disconnected.png'));
     await page?.click(testid('nav-settings'));
     await page?.click(testid('settings-tab-machines'));
-    await page?.evaluate(`document.querySelector('[data-machine-id="${remote.url}"] [data-testid=machine-remove]').click()`);
+    // Removal is the last item of the machine's row menu since the redesign.
+    await page?.click(`[data-testid="machine-card"][data-machine-id="${remote.url}"] [data-testid=machine-menu]`);
+    await page?.waitFor(`document.querySelector('[data-testid=machine-remove]')`);
+    await page?.click(testid('machine-remove'));
     await page?.waitFor(`document.querySelector('${testid('confirm-ok')}')`);
     await page?.click(testid('confirm-ok'));
     await page?.click(testid('settings-back'));
@@ -944,7 +1086,7 @@ async function waitForTargets(url: string, wanted: number, timeoutMs: number): P
 
 /** `invoke` from the shell's own page, with the promise it returns awaited. */
 async function invokeShell(command: string, args: Record<string, unknown> = {}): Promise<void> {
-  await page?.waitFor(TAURI_READY);
+  await shellReady(page);
   await page?.evaluate<null>(
     `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).then(() => null)`,
   );
@@ -998,39 +1140,37 @@ shellTest(
 );
 
 shellTest('native preview references attach to the composer and highlight from sent history', async () => {
-  if (!page) throw new Error('shell is not ready');
-  const fixture = Bun.serve({
-    hostname: '127.0.0.1', port: 0,
-    fetch: () => new Response('<!doctype html><html><head><title>Preview fixture</title></head><body><button id="native-preview-target">Save changes</button></body></html>', { headers: { 'content-type': 'text/html' } })
-  });
-  const url = `http://127.0.0.1:${fixture.port}/preview`;
+  if (!page || !coreFile) throw new Error('shell is not ready');
+  // `boite preview` is what opens a page in the app's own webview: the panel's
+  // one Browser card opens the conversation's browser instead.
+  const core = await connect(`http://127.0.0.1:${coreFile.port}`, coreFile.token);
+  const thread = (await core.call('threads.list', {})).find(one => one.title.includes('shell turn'));
+  if (!thread) throw new Error('the shell turn thread is missing');
+  writeFileSync(join(thread.cwd, 'preview-fixture.html'), '<!doctype html><html><head><title>Preview fixture</title></head><body><button id="native-preview-target">Save changes</button></body></html>');
+  let url = '';
   let child: BrowserPage | undefined;
   try {
-    await page.click(testid('nav-settings'));
-    await page.click(testid('settings-tab-experiments'));
-    await page.click(testid('experiment-preview-comments'));
-    await page.click(testid('settings-back'));
     await page.type(testid('composer-input'), 'Make clearer.');
     await page.evaluate(`(() => { const input = document.querySelector('${testid('composer-input')}'); input.setSelectionRange(5, 5); input.dispatchEvent(new Event('select')); })()`);
-    await page.click(testid('panel-toggle'));
-    await page.waitFor(`document.querySelector('${testid('launch-browser')}')`);
-    await page.click(testid('launch-browser'));
-    await page.type(testid('browser-url'), url);
-    await page.evaluate(`document.querySelector('${testid('browser-url')}').closest('form').requestSubmit()`);
-    await waitForTargets(url, 1, 20_000);
-    child = await BrowserPage.attach(debugPort, url);
+    await core.call('artifacts.preview', { threadId: thread.id, path: 'preview-fixture.html' });
+    // The client points the address at the host it reaches the core by: read the page it opened.
+    const deadline = Date.now() + 20_000;
+    while (!url) {
+      try {
+        const targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()) as { type: string; url: string }[];
+        url = targets.find(target => target.type === 'page' && target.url.endsWith('/preview-fixture.html'))?.url ?? '';
+      } catch {
+        // The debugging port can miss a beat; the deadline decides.
+      }
+      if (!url && Date.now() > deadline) throw new Error('the preview page never opened');
+      if (!url) await Bun.sleep(POLL_MS);
+    }
+    child = await attachShell(debugPort, dataDir, shellPid, url);
     await child.waitFor(`document.querySelector('#native-preview-target')`);
     await page.click(testid('preview-annotate'));
     await child.waitFor(`typeof window.__boiteStopPreviewPick === 'function'`);
-    // Even while the data-only picker is armed, a page gets no host commands.
-    const refused = await child.evaluate<string[]>(`(async () => {
-      if (!window.__TAURI_INTERNALS__?.invoke) throw new Error('Tauri invoke bridge unavailable');
-      return Promise.all(['core_endpoint', 'whip_window'].map(async command => {
-        try { await window.__TAURI_INTERNALS__.invoke(command); return 'allowed'; }
-        catch { return 'refused'; }
-      }));
-    })()`);
-    expect(refused).toEqual(['refused', 'refused']);
+    // Even while the data-only picker is armed, a page carries no host bridge.
+    expect(await child.evaluate<string[]>('[typeof window.__TAURI_INTERNALS__, typeof window.ipc, typeof window.chrome?.webview]')).toEqual(['undefined', 'undefined', 'undefined']);
     await child.click('#native-preview-target');
     await page.waitFor(`document.querySelector('${testid('composer')} ${testid('preview-reference')}')`);
     expect(await page.text(`${testid('composer')} ${testid('preview-reference')}`)).toBe('@Save changes');
@@ -1056,7 +1196,7 @@ shellTest('native preview references attach to the composer and highlight from s
     // then highlights its element in the newly created child webview.
     await page.click(`[data-role="user"] ${testid('preview-reference')}`);
     await waitForTargets(url, 1, 20_000);
-    child = await BrowserPage.attach(debugPort, url);
+    child = await attachShell(debugPort, dataDir, shellPid, url);
     await child.waitFor(`document.querySelector('[data-boite-preview-highlight]')`);
     expect(await child.evaluate('location.href')).toBe(url);
     await page.screenshot(join(import.meta.dir, '.artifacts', 'preview-native-sent.png'));
@@ -1065,7 +1205,7 @@ shellTest('native preview references attach to the composer and highlight from s
     // Closing the last tab destroys the child view and closes the panel.
     if (await page.evaluate(`!!document.querySelector('${testid('panel-tab-close')}')`)) await page.click(testid('panel-tab-close'));
     await page.type(testid('composer-input'), '');
-    fixture.stop(true);
+    core.close();
   }
 }, TIMEOUT);
 
@@ -1126,7 +1266,7 @@ shellTest(
     // The list depends on the Windows build: solid always, mica from 22000,
     // acrylic from 22523. Nothing off Windows. A runner on Windows Server 2022
     // (20348) offers solid alone, and a stored mica then stamps nothing.
-    await page?.waitFor(TAURI_READY);
+    await shellReady(page);
     const supported = await page?.evaluate<string[]>(
       `window.__TAURI_INTERNALS__.invoke('window_material_supported')`,
     );
@@ -1210,7 +1350,7 @@ shellTest(
     let corePid = 0;
 
     try {
-      corePid = (await waitForHealthyCore(ownDataDir)).pid;
+      corePid = (await waitForHealthyCore(ownDataDir, shell)).pid;
       expect(corePid).toBeGreaterThan(0);
       expect(pidAlive(corePid)).toBe(true);
 
@@ -1243,13 +1383,13 @@ shellTest(
     let shellPage: BrowserPage | undefined;
 
     try {
-      corePid = (await waitForHealthyCore(ownDataDir)).pid;
+      corePid = (await waitForHealthyCore(ownDataDir, shell)).pid;
       expect(corePid).toBeGreaterThan(0);
       expect(pidAlive(corePid)).toBe(true);
       // Started, not adopted: the core is this shell's own child.
       expect(parentOf(corePid)).toBe(shell);
 
-      shellPage = await BrowserPage.attach(debugPort);
+      shellPage = await attachShell(debugPort, ownDataDir, shell);
       await quitShell(shellPage);
 
       await waitUntil(() => !pidAlive(shell) && !pidAlive(corePid), CORE_GONE_TIMEOUT_MS);
@@ -1280,9 +1420,9 @@ shellTest(
       shellPage!.send('Input.dispatchKeyEvent', { type, key: 'q', code: 'KeyQ', modifiers: 2, windowsVirtualKeyCode: 81 });
 
     try {
-      corePid = (await waitForHealthyCore(ownDataDir)).pid;
-      shellPage = await BrowserPage.attach(debugPort);
-      await shellPage.waitFor(TAURI_READY);
+      corePid = (await waitForHealthyCore(ownDataDir, shell)).pid;
+      shellPage = await attachShell(debugPort, ownDataDir, shell);
+      await shellReady(shellPage);
       await shellPage.waitFor(`document.querySelector('[data-testid="titlebar"]')`);
 
       // One tap: the hint comes and goes, nothing quits. WebView2 drops a Ctrl
@@ -1323,19 +1463,23 @@ shellTest(
   async () => {
     // A core that was already answering when the shell opened is nobody's
     // child and is in no Job Object of the shell's: quitting must not touch it.
-    const adopted = await startCore();
+    // Adoption requires the installed bundle's identity. A source core has
+    // no bundle hash and is intentionally replaced by a split-bundle shell.
+    const command = [join(dirname(EXE), `boite-core${CORE_SUFFIX}`)];
+    if (process.platform === 'win32') command.push(join(dirname(EXE), 'core', 'main.js'));
+    const adopted = await startCore({ command });
     const debugPort = await freePort();
     let shell = 0;
     let shellPage: BrowserPage | undefined;
 
     try {
       shell = spawnHiddenShell(adopted.dataDir, debugPort);
-      shellPage = await BrowserPage.attach(debugPort);
+      shellPage = await attachShell(debugPort, adopted.dataDir, shell);
 
       // Adopted, not replaced: the endpoint the shell hands its own UI is the
       // core this test started, and `core.json` still names that process. The
       // page target is there before the IPC is, so this waits for the bridge.
-      await shellPage.waitFor(TAURI_READY);
+      await shellReady(shellPage);
       const endpoint = await shellPage.evaluate<{ url: string }>(
         `window.__TAURI_INTERNALS__.invoke('core_endpoint')`,
       );

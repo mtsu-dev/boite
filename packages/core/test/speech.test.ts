@@ -3,13 +3,16 @@ import { existsSync, readFileSync, mkdirSync, rmSync, statSync, writeFileSync } 
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { connect } from '../src/client.ts';
-import { DEFAULT_SPEECH, decodeSpeechAudio, SpeechStore } from '../src/speech.ts';
+import { DEFAULT_SPEECH as CURRENT_DEFAULT_SPEECH, decodeSpeechAudio, SpeechStore } from '../src/speech.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
+// These existing scenarios exercise the legacy Whisper runtime and its downloads.
+const DEFAULT_SPEECH = { ...CURRENT_DEFAULT_SPEECH, model: 'small-q5_1' };
 let harness: TestCore;
 const stubFetch = (callback: (url: string | URL | Request, init?: RequestInit) => Promise<Response>) => spyOn(globalThis, 'fetch').mockImplementation(callback as typeof fetch);
 let fetchSpy: ReturnType<typeof spyOn> | undefined;
-beforeEach(async () => { harness = await startTestCore(); });
+beforeEach(async () => { harness = await startTestCore(); harness.core.speech.configure(DEFAULT_SPEECH); });
 afterEach(async () => { fetchSpy?.mockRestore(); fetchSpy = undefined; await harness.stop(); });
 
 export function testWav(): string {
@@ -40,7 +43,7 @@ test('configuration never returns keys or journals them, preserves and removes k
   expect(harness.core.journal.getSetting('speech')).toBeUndefined();
   expect((await client.call('speech.configure', { ...config, groqKey: '' })).ready).toBe(false);
   expect(readFileSync(join(harness.dataDir, 'speech.json'), 'utf8')).not.toContain('fixture-secret');
-  await expect(client.call('speech.configure', { ...config, executable: 'relative.exe' })).rejects.toThrow('absolute path');
+  expect(await thrown(client.call('speech.configure', { ...config, executable: 'relative.exe' }))).toThrow('absolute path');
 });
 
 test('paired phone transcribes on the core but cannot read config, change keys or install a runtime', async () => {
@@ -57,10 +60,10 @@ test('paired phone transcribes on the core but cannot read config, change keys o
   });
   try {
     expect((await phone.call('speech.status', {})).ready).toBe(true);
-    await expect(phone.call('speech.config', {})).rejects.toThrow('owner only');
-    await expect(phone.call('speech.configure', DEFAULT_SPEECH)).rejects.toThrow('owner only');
-    await expect(phone.call('speech.install', {})).rejects.toThrow('owner only');
-    await expect(phone.call('speech.uninstall', {})).rejects.toThrow('owner only');
+    expect(await thrown(phone.call('speech.config', {}))).toThrow('owner only');
+    expect(await thrown(phone.call('speech.configure', DEFAULT_SPEECH))).toThrow('owner only');
+    expect(await thrown(phone.call('speech.install', {}))).toThrow('owner only');
+    expect(await thrown(phone.call('speech.uninstall', {}))).toThrow('owner only');
     expect(await phone.call('speech.warm', {})).toEqual({ ok: true });
     expect(await phone.call('speech.transcribe', { revision: harness.core.speech.status().revision, requestId: 'phone', audio: testWav() })).toEqual({ text: 'Bonjour depuis le téléphone.' });
     expect(existsSync(join(harness.dataDir, 'speech'))).toBe(false);
@@ -81,7 +84,7 @@ test('API fallback uses the other key and OpenRouter JSON format, without leakin
   expect((await harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'a', audio: testWav() })).text).toBe('Repli réussi.');
   expect(calls).toBe(2);
   harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api' });
-  await expect(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() })).rejects.toThrow('HTTP 429');
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() }))).toThrow('HTTP 429');
   expect(calls).toBe(3);
 });
 
@@ -96,7 +99,7 @@ test('cancel is scoped to the connection and request; disconnect aborts in-fligh
   const checked = result.catch(error => error);
   harness.core.speech.cancel('other', 'a'); harness.core.speech.cancel('one', 'old');
   expect(aborted).toBe(false);
-  await expect(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() })).rejects.toThrow('another transcription');
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'b', audio: testWav() }))).toThrow('another transcription');
   harness.core.speech.cancel('one', 'a'); expect((await checked).message).toContain('cancelled');
   started = false; aborted = false;
   const client = await harness.connect();
@@ -107,7 +110,7 @@ test('cancel is scoped to the connection and request; disconnect aborts in-fligh
 test('local mode never falls back to an API when unconfigured', async () => {
   harness.core.speech.configure({ ...DEFAULT_SPEECH, fallback: true, groqKey: 'fixture', openrouterKey: 'fixture' });
   fetchSpy = spyOn(globalThis, 'fetch');
-  await expect(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'a', audio: testWav() })).rejects.toThrow('configure');
+  expect(await thrown(harness.core.speech.transcribe('one', { revision: harness.core.speech.status().revision, requestId: 'a', audio: testWav() }))).toThrow('configure');
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
@@ -115,7 +118,7 @@ test('changing engines invalidates recordings made under the previous privacy ch
   const revision = harness.core.speech.status().revision;
   harness.core.speech.configure({ ...DEFAULT_SPEECH, engine: 'api', groqKey: 'fixture' });
   fetchSpy = spyOn(globalThis, 'fetch');
-  await expect(harness.core.speech.transcribe('one', { revision, requestId: 'old-recording', audio: testWav() })).rejects.toThrow('settings changed');
+  expect(await thrown(harness.core.speech.transcribe('one', { revision, requestId: 'old-recording', audio: testWav() }))).toThrow('settings changed');
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
@@ -125,7 +128,7 @@ test('a failed download rename removes the partial file and preserves the destin
   const bytes = Buffer.from('verified model fixture');
   fetchSpy = stubFetch(async () => new Response(bytes));
   const spec = { url: 'https://fixture.invalid/model', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
-  await expect(harness.core.speech.local['download'](spec, target, new AbortController().signal)).rejects.toThrow();
+  expect(await thrown(harness.core.speech.local['download'](spec, target, new AbortController().signal))).toThrow();
   expect(existsSync(target)).toBe(true);
   expect(existsSync(`${target}.part`)).toBe(false);
 });
@@ -135,7 +138,7 @@ test.each(['{"groqKey":"private-fixture",', '{"engine":"invalid","groqKey":"priv
   writeFileSync(file, raw);
   const loaded = new SpeechStore(harness.core);
   try {
-    expect(loaded.get()).toEqual(DEFAULT_SPEECH);
+    expect(loaded.get()).toEqual(CURRENT_DEFAULT_SPEECH);
     expect(loaded.status().ready).toBe(false);
     expect(loaded.status().error).toContain('speech.json');
     expect(JSON.stringify(loaded.status())).not.toContain('private-fixture');
@@ -314,8 +317,8 @@ describe('the model choice', () => {
 
   test('a link downloads a checked Whisper file, becomes the model in use, and removing it goes back to the default', async () => {
     const speech = harness.core.speech;
-    await expect(Promise.resolve().then(() => speech.install({ url: 'http://models.example/ggml-tiny-fixture.bin' }))).rejects.toThrow('https://');
-    await expect(Promise.resolve().then(() => speech.install({ url: 'https://user:pass@models.example/ggml-tiny-fixture.bin' }))).rejects.toThrow('without a user name');
+    expect(await thrown(Promise.resolve().then(() => speech.install({ url: 'http://models.example/ggml-tiny-fixture.bin' })))).toThrow('https://');
+    expect(await thrown(Promise.resolve().then(() => speech.install({ url: 'https://user:pass@models.example/ggml-tiny-fixture.bin' })))).toThrow('without a user name');
     expect(urls).toHaveLength(0);
     const url = 'https://models.example/ggml-tiny-fixture.bin';
     const started = speech.install({ url });
@@ -331,7 +334,7 @@ describe('the model choice', () => {
     expect(JSON.stringify(status)).not.toContain(url);
     const removed = await speech.uninstall({ model: custom.id });
     expect(removed.models.some(model => model.kind === 'custom')).toBe(false);
-    expect(speech.get().model).toBe('small-q5_1');
+    expect(speech.get().model).toBe(CURRENT_DEFAULT_SPEECH.model);
     expect(existsSync(join(speech.local.models.customDir, `${custom.id}.bin`))).toBe(false);
   });
 
@@ -351,7 +354,7 @@ describe('the model choice', () => {
 
   test('a catalogue model downloads from its pinned file; an unknown one is refused with the choices', async () => {
     const speech = harness.core.speech;
-    expect(() => speech.install({ model: 'ggml-small' })).toThrow('speech.model must be one of base-q5_1, small-q5_1, large-v3-turbo-q5_0');
+    expect(() => speech.install({ model: 'ggml-small' })).toThrow('speech.model must be one of cohere-transcribe, parakeet-v3, nemotron-streaming, whistle, base-q5_1, small-q5_1, large-v3-turbo-q5_0');
     expect(() => speech.install({ model: 'custom-000000000000' })).toThrow('not a model on this core');
     expect(() => speech.install({ model: 'base-q5_1', url: 'https://models.example/ggml-tiny-fixture.bin' })).toThrow('either model or url');
     speech.install({ model: 'base-q5_1' });
@@ -415,8 +418,24 @@ describe('the resident whisper-server', () => {
     expect(final).toMatchObject({ language: 'french', audio_ctx: null });
     expect(final!.pid).toBe(preview!.pid);
     expect(Number(preview!.threads)).toBeGreaterThanOrEqual(1);
-    await expect(request('bad', { language: 'fr-FR' })).rejects.toThrow('speech.language');
+    expect(await thrown(request('bad', { language: 'fr-FR' }))).toThrow('speech.language');
   });
+
+  test('a request for one model never gets the server a request for another model started meanwhile', async () => {
+    const { server } = harness.core.speech.local;
+    const command = [process.execPath, join(import.meta.dir, 'fixtures', 'whisper-server.ts')];
+    const [a, b] = ['a.bin', 'b.bin'].map(name => join(harness.dataDir, name));
+    for (const file of [a, b]) writeFileSync(file!, 'fixture model');
+    await server.ensure(command, model);
+    const [forA, forB] = await Promise.allSettled([server.ensure(command, a!), server.ensure(command, b!)]);
+    // B's start stopped A's server while it loaded: A is refused, never given B's.
+    expect(forA.status === 'rejected' ? String(forA.reason) : forA.value).toContain('unloaded before it loaded');
+    expect(forB.status).toBe('fulfilled');
+    const form = new FormData();
+    form.set('file', new Blob([new Uint8Array(4)]), 'a.wav');
+    await (await fetch(`${(forB as PromiseFulfilledResult<string>).value}/inference`, { method: 'POST', body: form })).body?.cancel();
+    expect(existsSync(`${b}.log`)).toBe(true);
+  }, 15_000);
 
   test('a configured language wins over what a preview heard', async () => {
     harness.core.speech.configure({ ...DEFAULT_SPEECH, language: 'en', executable: process.execPath, modelPath: model });
@@ -443,7 +462,7 @@ describe('the resident whisper-server', () => {
     const broken = join(harness.dataDir, 'broken-model.bin');
     writeFileSync(broken, 'broken fixture');
     speech.configure({ ...DEFAULT_SPEECH, executable: process.execPath, modelPath: broken });
-    await expect(request('three')).rejects.toThrow('could not load broken-model.bin');
+    expect(await thrown(request('three'))).toThrow('could not load broken-model.bin');
     expect(server.running).toBe(false);
   });
 });

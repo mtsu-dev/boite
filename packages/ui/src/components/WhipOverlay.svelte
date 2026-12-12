@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { whip } from '../lib/whip.svelte';
   import { playCrack, closeCrackAudio, primeCrackSound } from '../lib/whip/crack';
+  import { shakeWindow, cancelShake } from '../lib/whip/shake';
   import { WhipRope, WHIP, segmentBezier, type Point } from '../lib/whip/physics';
 
   // The frame loop exists only while a rope is visible.
@@ -28,6 +29,7 @@
     if (!motion.matches) return;
     rope = null;
     whip.held = false;
+    cancelShake();
     cancelAnimationFrame(frame);
     frame = 0;
   }
@@ -39,19 +41,12 @@
       pointerX = e.clientX;
       pointerY = e.clientY;
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !rope) return;
-      whip.held = false;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    window.addEventListener('keydown', onKey, true);
     window.addEventListener("pointermove", onMove, { passive: true });
     return () => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("keydown", onKey, true);
       if (frame) cancelAnimationFrame(frame);
       closeCrackAudio();
+      cancelShake();
       whip.held = false;
       motion.removeEventListener("change", stopForReducedMotion);
     };
@@ -62,7 +57,7 @@
       if (rope) rope.dropping = true;
       return;
     }
-    if (rope) return;
+    if (rope && !rope.dropping) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       whip.held = false;
       return;
@@ -73,7 +68,7 @@
     ink = colors.getPropertyValue('--color-foreground').trim();
     outline = colors.getPropertyValue('--color-background').trim();
     primeCrackSound();
-    rope = new WhipRope(pointerX, pointerY, performance.now());
+    rope = new WhipRope(pointerX, pointerY, performance.now(), { width: window.innerWidth, height: window.innerHeight });
     start();
   });
 
@@ -97,7 +92,11 @@
         carried -= STEP_MS;
         if (current.step(pointerX, pointerY, bounds, now)) cracked = true;
       }
-      if (cracked) playCrack();
+      // The crack is the hit: the noise and the shake land together.
+      if (cracked) {
+        playCrack();
+        void shakeWindow().catch(onerror);
+      }
 
       if (current.gone(bounds)) {
         rope = null;

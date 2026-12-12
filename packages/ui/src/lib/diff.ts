@@ -5,7 +5,7 @@
  */
 
 /** How many unchanged lines stay on each side of a change. */
-export const CONTEXT_LINES = 3;
+const CONTEXT_LINES = 3;
 /**
  * The most lines the two middles may differ by and still be aligned. The
  * search takes about D^2/2 steps and keeps as many integers for the walk back,
@@ -27,7 +27,7 @@ export type DiffRow =
 type Op = { kind: 'same' | 'add' | 'remove'; text: string };
 
 /** A trailing newline ends the last line; it is not an empty line of its own. */
-export function splitLines(text: string): string[] {
+function splitLines(text: string): string[] {
   if (text.length === 0) return [];
   const lines = text.split('\n');
   if (lines[lines.length - 1] === '') lines.pop();
@@ -117,7 +117,7 @@ function middleOps(a: string[], b: string[]): Op[] {
     // The hot loop, with comesDown and get written out: diagonal k is entry i
     // of row d, and in row d - 1, k - 1 is entry i - 1 and k + 1 is entry i.
     for (let k = -d, i = 0; k <= d; k += 2, i += 1) {
-      // Round 0 starts at x = 0; off either edge of row d - 1 there is no entry.
+      // The first round, d = 0, starts at x = 0; off either edge of row d - 1 there is no entry.
       const fromAbove = d === 0 ? 0 : k === d ? -1 : (cells[previous + i] ?? 0);
       const fromLeft = k === -d ? -1 : (cells[previous + i - 1] ?? 0);
       let x = k === -d || (k !== d && fromLeft < fromAbove) ? fromAbove : fromLeft + 1;
@@ -142,7 +142,7 @@ function middleOps(a: string[], b: string[]): Op[] {
     const k = x - y;
     const down = rounds.comesDown(d, k);
     const fromK = down ? k + 1 : k - 1;
-    // Round 0 starts from the empty row, as if one step above the top left.
+    // The first round starts from the empty row, as if one step above the top left.
     const fromX = rounds.get(d - 1, fromK);
     const fromY = fromX - fromK;
     // The run of equal lines this round ended on starts right after its edit.
@@ -255,6 +255,44 @@ export function diffCounts(rows: DiffRow[]): { added: number; removed: number } 
     else if (row.kind === 'remove') removed += 1;
   }
   return { added, removed };
+}
+
+/** The two texts a diff is read from: a tool's diff document or an edit's change. */
+export interface DiffSource {
+  oldText: string;
+  newText: string;
+}
+
+/**
+ * Rows and counts by document, each whitespace mode apart. A tool card's
+ * counts, its opened diff and the turn's files card read one diff, and a card
+ * the window mounts again reads none. The store replaces a document rather
+ * than editing it, so a deferred one filled in later is a new key; the texts
+ * are compared anyway, so an object edited in place is read again.
+ */
+const diffsByDoc = new WeakMap<DiffSource, { oldText: string; newText: string; plain?: DiffRow[]; squeezed?: DiffRow[]; counts?: { added: number; removed: number } }>();
+
+function memoOf(doc: DiffSource): { oldText: string; newText: string; plain?: DiffRow[]; squeezed?: DiffRow[]; counts?: { added: number; removed: number } } {
+  const { oldText, newText } = doc;
+  let memo = diffsByDoc.get(doc);
+  if (memo?.oldText !== oldText || memo.newText !== newText) {
+    memo = { oldText, newText };
+    diffsByDoc.set(doc, memo);
+  }
+  return memo;
+}
+
+/** `diffRows` of a document, computed once per document and whitespace mode. Callers must not change the rows. */
+export function diffRowsOf(doc: DiffSource, ignoreWhitespace = false): DiffRow[] {
+  const memo = memoOf(doc);
+  if (ignoreWhitespace) return memo.squeezed ??= diffRows(memo.oldText, memo.newText, { ignoreWhitespace: true });
+  return memo.plain ??= diffRows(memo.oldText, memo.newText);
+}
+
+/** Lines added and removed by a document, whitespace included: what a tool card and the files card count. */
+export function diffCountsOf(doc: DiffSource): { added: number; removed: number } {
+  const memo = memoOf(doc);
+  return memo.counts ??= diffCounts(memo.plain ??= diffRows(memo.oldText, memo.newText));
 }
 
 /** One line of the side-by-side view: the old side on the left, the new on the right, either empty. */

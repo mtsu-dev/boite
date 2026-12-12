@@ -1,9 +1,10 @@
 /**
  * What the right panel calls each kind of surface: the launcher's cards, the
- * tabs and the new-surface menu all read their names, hints and availability here.
+ * tabs and the new-surface menu all read their names and availability here.
  */
 import { baseName, type Surface, type SurfaceKind } from './right-panel.svelte';
-import { strings } from './strings';
+import { browserProfiles } from './browser-profiles.svelte';
+import { fill, strings } from './strings';
 import { work, type ControlId } from './work-prefs.svelte';
 
 /**
@@ -12,9 +13,12 @@ import { work, type ControlId } from './work-prefs.svelte';
  */
 export const CARDS: { kind: SurfaceKind; key: string }[] = [
   { kind: 'agents', key: 'A' },
-  { kind: 'workflow', key: 'W' },
-  { kind: 'design', key: 'D' },
-  { kind: 'browser', key: 'B' },
+  { kind: 'messages', key: 'M' },
+  // One browser: the conversation's, which the agent drives too. On the app's
+  // own core it is the app's webview, elsewhere frames from the thread's machine.
+  { kind: 'agent-browser', key: 'B' },
+  { kind: 'design', key: 'G' },
+  { kind: 'device', key: 'D' },
   { kind: 'changes', key: 'C' },
   { kind: 'files', key: 'F' },
   { kind: 'tasks', key: 'K' },
@@ -26,7 +30,7 @@ export const CARDS: { kind: SurfaceKind; key: string }[] = [
  * launcher and the new-surface menu read it: the palette, the chords and an
  * agent still open the surface, and an open tab stays.
  */
-export function hiddenKind(kind: SurfaceKind): boolean {
+function hiddenKind(kind: SurfaceKind): boolean {
   return CARDS.some((card) => card.kind === kind) && !work.shows(`panel.${kind}` as ControlId);
 }
 
@@ -37,41 +41,43 @@ export function offeredCards(): { kind: SurfaceKind; key: string }[] {
 
 /** The name of a kind, which a card, a tab and the new-surface menu all read. */
 export function kindName(kind: SurfaceKind): string {
+  if (kind === 'desk') return strings.agents.desk;
   if (kind === 'agents') return strings.delegation.heading;
-  if (kind === 'workflow') return strings.workflow.heading;
-  if (kind === 'design') return strings.rightPanel.design;
-  if (kind === 'browser') return strings.rightPanel.browser;
+  if (kind === 'messages') return strings.agentMessages.heading;
+  if (kind === 'browser' || kind === 'agent-browser') return strings.rightPanel.browser;
   if (kind === 'changes') return strings.rightPanel.changes;
   if (kind === 'files') return strings.rightPanel.files;
+  if (kind === 'design') return strings.rightPanel.design;
+  if (kind === 'device') return strings.rightPanel.device;
+  if (kind === 'window') return strings.rightPanel.window;
   if (kind === 'file') return strings.rightPanel.file;
   if (kind === 'tasks') return strings.rightPanel.tasks;
+  if (kind === 'council') return strings.council.salon;
+  if (kind === 'plugin') return strings.pluginUi.tab;
   return strings.rightPanel.trace;
 }
 
-export function kindHint(kind: SurfaceKind): string {
-  if (kind === 'agents') return strings.delegation.panelHint;
-  if (kind === 'workflow') return strings.workflow.panelHint;
-  if (kind === 'design') return strings.rightPanel.designHint;
-  if (kind === 'browser') return strings.rightPanel.browserHint;
-  if (kind === 'changes') return strings.rightPanel.changesHint;
-  if (kind === 'files') return strings.rightPanel.filesHint;
-  if (kind === 'tasks') return strings.rightPanel.tasksHint;
-  return strings.rightPanel.traceHint;
-}
-
-/** A page needs a webview; everything else reads what only the owner may ask for. */
+/**
+ * A page needs a webview. Paired devices follow subagents and mail, read
+ * changes and files read-only and watch the agent's browser, the Device and
+ * the Window panels (`DEVICE_METHODS`), and follow a debate's salon; tasks and
+ * the trace read what only the owner may ask for.
+ */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
-  if (kind === 'agents' || kind === 'workflow' || kind === 'design') return true;
+  if (kind === 'design' || kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
   return kind === 'browser' ? inShell : owner;
 }
 
-export function unavailable(kind: SurfaceKind): string {
-  return kind === 'browser' ? strings.rightPanel.desktopOnly : strings.rightPanel.ownerOnly;
+/** Why a card cannot open: every card a device offers opens on the owner's app. */
+export function unavailable(): string {
+  return strings.rightPanel.ownerOnly;
 }
 
 export function label(surface: Surface): string {
   // A file tab reads as its name; the whole path is its tooltip.
   if (surface.kind === 'file') return surface.path ? baseName(surface.path) : strings.rightPanel.file;
+  // A plugin tab reads as its script titled it, stored so it still reads so before the script loads.
+  if (surface.kind === 'plugin') return surface.title ?? strings.pluginUi.tab;
   if (surface.kind !== 'browser') return kindName(surface.kind);
   if (surface.title) return surface.title;
   if (surface.url) {
@@ -85,5 +91,8 @@ export function label(surface: Surface): string {
 }
 
 export function tooltip(surface: Surface): string {
+  if (surface.kind === 'browser' && surface.profile !== undefined) {
+    return `${label(surface)} · ${fill(strings.browserProfiles.profile, { name: browserProfiles.name(surface.profile) })}`;
+  }
   return surface.kind === 'file' && surface.path ? surface.path : label(surface);
 }

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_DELEGATION_CONFIG, RpcErrorCode } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
 import { connect } from '../src/client.ts';
+import { Core } from '../src/core.ts';
 import { threadTerminalId } from '../src/terminals.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 
@@ -39,6 +41,8 @@ test('removal stops the family and hides it until undo, preserving history and p
   const childProcess = startProcess(childId);
   const terminalId = threadTerminalId(threadId);
   const terminalProcess = startProcess(terminalId);
+  // A prompt this long would start an automatic goal, on by default, whose helper is one more child: the family here is the parent and its worker.
+  await client.call('settings.set', { autoGoals: false });
   const turns = [await client.call('turns.start', { threadId, prompt: 'long running '.repeat(500) })];
   const { questionId } = await client.call('questions.ask', { threadId, text: 'Pending question', options: ['Yes', 'No'] });
   for (const id of [threadId, childId]) {
@@ -86,27 +90,87 @@ test('removal stops the family and hides it until undo, preserving history and p
   expect(harness.core.journal.listMessages(threadId)).toEqual(history);
 });
 
-test('a paired device cannot delete conversations and agent sessions stay managed by Agents', async () => {
+test('a paired device deletes and restores a conversation, the deleted list stays the owner\'s, and agent sessions stay managed by Agents', async () => {
   const { threadId } = await echoThread(harness, client);
   const { grant } = await client.call('pairing.grant', {});
   const session = harness.core.sessions.exchange(grant, { name: 'phone', version: 'test' });
   const device = await connect(harness.url, session.token);
   try {
+    await device.call('threads.remove', { threadId });
+    expect(harness.core.journal.getThread(threadId)).toBeNull();
     // Match the RPC refusal directly: Bun's rejects matcher crashes on Windows
     // when these Error objects follow the family-removal scenario. A successful
     // response has no rpc error and fails the same assertion.
-    for (const method of ['threads.remove', 'threads.restore', 'threads.deleted'] as const) {
-      await expect(await device.call(method, method === 'threads.deleted' ? {} : { threadId }).catch(error => error)).toMatchObject({
-        rpc: { code: RpcErrorCode.Refused, message: `${method} is for the owner only`, data: { method, principal: 'session' } },
-      });
-    }
+    await expect(await device.call('threads.deleted', {}).catch(error => error)).toMatchObject({
+      rpc: { code: RpcErrorCode.Refused, message: 'threads.deleted is for the owner only', data: { method: 'threads.deleted', principal: 'session' } },
+    });
+    expect((await device.call('threads.restore', { threadId })).id).toBe(threadId);
   }
   finally { device.close(); }
   const thread = harness.core.threads.require(threadId);
   harness.core.journal.putThread({ ...thread, agentSessionId: 'session-owned-by-agent' });
   await expect(await client.call('threads.remove', { threadId }).catch(error => error)).toMatchObject({
-    rpc: { code: RpcErrorCode.Refused, message: expect.stringContaining('persistent agent sessions'),
+    rpc: { code: RpcErrorCode.Refused, message: expect.stringContaining("a mochi's thread goes when the mochi is archived"),
       data: { threadId, field: 'threadId', expected: 'a top-level conversation without agentSessionId' } },
   });
   expect(harness.core.journal.getThread(threadId)).not.toBeNull();
+});
+
+test('startup retains recoverable history with persisted zero days, then purges expired deletions with a saved delay', async () => {
+  const { threadId } = await echoThread(harness, client);
+  const { threadId: recentId } = await echoThread(harness, client, 'recent deletion');
+  for (const id of [threadId, recentId]) {
+    const turn = await client.call('turns.start', { threadId: id, prompt: 'Retain this conversation history' });
+    await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  }
+  await client.call('settings.set', { threadDeletionRetentionDays: 0 });
+  for (const id of [threadId, recentId]) await client.call('threads.remove', { threadId: id });
+  const history = harness.core.journal.listMessages(threadId);
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 40 * 86_400_000, threadId);
+  const dir = mkdtempSync(join(tmpdir(), 'boite-retention-restart-'));
+  harness.core.journal.db.query('VACUUM INTO ?').run(join(dir, 'journal.db'));
+  let restarted = new Core({ dataDir: dir, token: harness.token });
+  try {
+    expect(restarted.settings.get().threadDeletionRetentionDays).toBe(0);
+    expect(restarted.journal.listDeletedThreads().map(t => t.id).sort()).toEqual([threadId, recentId].sort());
+    restarted.threads.restoreDeleted(threadId);
+    expect(restarted.journal.listMessages(threadId)).toEqual(history);
+    expect(restarted.procs.liveCount(threadId)).toBe(0);
+    await restarted.threads.remove(threadId);
+    restarted.settings.set({ threadDeletionRetentionDays: 1 });
+    restarted.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+    await restarted.close();
+    restarted = new Core({ dataDir: dir, token: harness.token });
+    expect(restarted.settings.get().threadDeletionRetentionDays).toBe(1);
+    expect(restarted.journal.listDeletedThreads().map(t => t.id)).toEqual([recentId]);
+    expect(restarted.journal.listMessages(threadId)).toEqual([]);
+    expect(() => restarted.threads.restoreDeleted(threadId)).toThrow('no recoverable deletion');
+    expect(restarted.journal.listMessages(recentId).length).toBeGreaterThan(0);
+  } finally {
+    await restarted.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test('resident retention purges expired deletions and notifies clients without a list request', async () => {
+  // A core whose resident pass runs every 200 ms instead of every minute.
+  await client.close();
+  await harness.stop();
+  harness = await startTestCore({ settings: { focusGuard: false, muteAgents: false }, retentionPassMs: 200 });
+  client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const turn = await client.call('turns.start', { threadId, prompt: 'history' });
+  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  expect(harness.core.journal.listMessages(threadId).length).toBeGreaterThan(0);
+  for (const value of [-1, 0.5, 3651, null, '7']) {
+    const error = await client.call('settings.set', { threadDeletionRetentionDays: value as number }).catch(error => error);
+    expect(error).toMatchObject({ rpc: { code: RpcErrorCode.InvalidParams, data: { field: 'threadDeletionRetentionDays' } } });
+  }
+  await client.call('settings.set', { threadDeletionRetentionDays: 1 });
+  await client.call('threads.remove', { threadId });
+  let notifications = 0;
+  client.on('thread.deletionsUpdated', () => { notifications++; });
+  harness.core.journal.db.query('UPDATE thread_deletions SET deleted_at = ? WHERE root_id = ?').run(Date.now() - 2 * 86_400_000, threadId);
+  await waitFor(() => harness.core.journal.listDeletedThreads().length === 0 && notifications > 0, 5_000);
+  expect(harness.core.journal.listMessages(threadId)).toEqual([]);
 });

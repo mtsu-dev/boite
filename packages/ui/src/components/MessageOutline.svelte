@@ -7,13 +7,16 @@
   import { outlineEntries, outlineUnfold, outlineWave, type OutlineEntry } from '../lib/message-outline';
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
+  import { OutlinePrompts } from '../lib/outline-prompts.svelte';
 
   let { messages, active, jump, hasOlder, loading, loadOlder }: {
     messages: Message[]; active: string | null; jump: (id: string) => void;
     hasOlder: boolean; loading: boolean; loadOlder: () => void;
   } = $props();
-  const prompts = $derived(messages.filter(message => message.role === 'user'));
-  const activeIndex = $derived(prompts.findIndex(message => message.id === active));
+  const promptHistory = new OutlinePrompts(() => messages);
+  const prompts = $derived(promptHistory.current);
+  const promptIndexes = $derived(new Map(prompts.map((message, index) => [message.id, index])));
+  const activeIndex = $derived(active === null ? -1 : promptIndexes.get(active) ?? -1);
   /** How many entries a chevron moves the rail's window by, and how often it repeats under the pointer. */
   const PAGE = 7;
   const REPEAT = 420;
@@ -84,12 +87,21 @@
     const middle = frame.top + (centers[slot] ?? 0);
     return { text, command: promptCommand(text), number, top: Math.min(window.innerHeight - 130, Math.max(12, middle - 21)), left: frame.right + 8 };
   });
+  /** Only a finger's rail scrolls (the coarse pointer rules below); a mouse's fits whole. */
+  const scrolls = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
   $effect(() => {
     const selected = active;
     const node = rail;
-    if (!node || node.matches(':hover') || node.contains(document.activeElement)) return;
-    const marker = Array.from(node.querySelectorAll<HTMLElement>('[data-message-id]')).find(item => item.dataset.messageId === selected);
-    if (marker) node.scrollTop = marker.offsetTop - node.clientHeight / 2;
+    if (!node || !scrolls?.matches) return;
+    // A fast scroll moves the active prompt several times a frame. The rail
+    // follows once per frame, when the layout it reads is being made anyway,
+    // instead of forcing one inside every scroll event.
+    const frame = requestAnimationFrame(() => {
+      if (node.matches(':hover') || node.contains(document.activeElement)) return;
+      const marker = Array.from(node.querySelectorAll<HTMLElement>('[data-message-id]')).find(item => item.dataset.messageId === selected);
+      if (marker) node.scrollTop = marker.offsetTop - node.clientHeight / 2;
+    });
+    return () => cancelAnimationFrame(frame);
   });
   /** Opens the rail around `at` (px from its top at rest), inside the timeline it floats over. */
   function open(at: (pitch: number, top: number) => number) {
@@ -176,7 +188,9 @@
         aria-label={label} title={label} data-testid="outline-earlier"><ChevronUp size={14} /></button>
     {/if}
     <div class="track" class:sliding bind:this={track}>
-      {#each entries as entry, slot (`${entry.start}:${entry.end}`)}
+      <!-- A group is keyed by its side of the rail, not its range: the range moves with every
+           prompt a scroll passes, and a new key rebuilt both group buttons each time. -->
+      {#each entries as entry, slot (entry.end > entry.start ? (entry.start === 1 ? 'earlier' : 'later') : `${entry.start}`)}
         {@const index = entry.start}
         {@const message = prompts[index]!}
         {@const lensed = { offset: offsets[slot] ?? 0, size: unfold ? OPEN : frame.pitch, weight: weights[slot] ?? 0 }}
@@ -205,7 +219,7 @@
   {#if disclosure.shown && group}
     <div class="group-menu" class:closing={disclosure.closing} bind:this={groupMenu} use:disclosure.attach onanimationend={disclosure.end} role="dialog" aria-label={strings.chat.outline} tabindex="-1" onkeydown={groupKeys} style:top={`${groupPosition.top}px`} style:left={`${groupPosition.left}px`} data-testid="outline-group-menu">
       {#each prompts.slice(group.start, group.end + 1) as message, offset (message.id)}
-        <button onclick={() => { jump(message.id); disclosure.hide(); }} data-group-message={message.id}><span class="number">{group.start + offset + 1}</span><span>{messagePreview(message) || strings.chat.imagePart}</span></button>
+        <button onclick={() => { jump(message.id); disclosure.hide(); }} data-group-message={message.id}><span class="number ui-label">{group.start + offset + 1}</span><span class="ui-label">{messagePreview(message) || strings.chat.imagePart}</span></button>
       {/each}
     </div>
   {/if}
@@ -236,18 +250,23 @@
   .track button:hover:not(:disabled) { background: transparent; }
   .track button:focus-visible { outline: none; }
   i { display: block; flex: none; width: calc(10px + 12px * var(--weight, 0)); height: 2px; border-radius: 1px; background: currentColor; opacity: calc(0.45 + 0.55 * var(--weight, 0)); transition: width var(--dur-2) var(--ease-out-quint), opacity var(--dur-2), box-shadow var(--dur-2); }
+  /* A marker's bar is its full 22 px scaled down: the active prompt changes on
+     every few lines of a scroll, and a width easing there laid the page out
+     again on each frame. A transform eases on the compositor. */
+  .marker i { width: 22px; transform-origin: left center; transform: scaleX(calc((10 + 12 * var(--weight, 0)) / 22)); transition: transform var(--dur-2) var(--ease-out-quint), opacity var(--dur-2), box-shadow var(--dur-2); }
   .outline-group i { background: repeating-linear-gradient(to right, currentColor 0 2px, transparent 2px 4px); }
   .hot, .track button:focus-visible { color: var(--color-foreground); }
   .hot i, .track button:focus-visible i { opacity: 1; }
   .marker.active { color: var(--color-accent); }
-  .marker.active i { width: calc(16px + 6px * var(--weight, 0)); opacity: 1; box-shadow: 0 0 8px color-mix(in oklch, var(--color-accent) 55%, transparent); }
-  .group-menu { position: fixed; z-index: 30; width: min(300px, calc(100vw - 70px)); max-height: 264px; overflow-y: auto; padding: 6px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface-2); box-shadow: var(--shadow-e2); animation: pop var(--dur-2); }
+  .marker.active i { transform: scaleX(calc((16 + 6 * var(--weight, 0)) / 22)); opacity: 1; box-shadow: 0 0 8px oklch(from var(--color-accent) l c h / 0.55); }
+  /* The group menu is placed from script: reduced motion's blanket transition would slide it there. */
+  .group-menu { position: fixed; z-index: 30; width: min(300px, calc(100vw - 70px)); max-height: 264px; overflow-y: auto; padding: 6px; border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); background: var(--overlay-surface); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2); transition-property: none; }
   .group-menu.closing { animation-name: pop-out; pointer-events: none; }
   .group-menu button { width: 100%; height: auto; min-height: var(--control); padding: 6px 8px; gap: 10px; justify-content: flex-start; text-align: left; font-size: var(--text-sm); }
   .group-menu button span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .group-menu button:hover, .group-menu button:focus-visible { background: var(--color-hover); color: var(--color-foreground); }
   /* The user bubble of the timeline, laid on the page colour so the tint matches, its short corner toward the bar. */
-  .preview { position: fixed; z-index: 30; display: flex; align-items: baseline; gap: 10px; width: max-content; max-width: min(360px, calc(100vw - 70px)); padding: 10px 14px; border: 1px solid color-mix(in oklch, var(--color-accent) 35%, transparent); border-radius: var(--radius-lg); border-top-left-radius: var(--radius-sm); background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-background); box-shadow: var(--shadow-e2), 0 0 28px -10px color-mix(in oklch, var(--color-accent) 60%, transparent); pointer-events: none; transform-origin: 0 21px; animation: pop var(--dur-2) var(--ease-out-quint); transition: top var(--dur-2) var(--ease-out-quint); }
+  .preview { position: fixed; z-index: 30; display: flex; align-items: baseline; gap: 10px; width: max-content; max-width: min(360px, calc(100vw - 70px)); padding: 10px 14px; border: 1px solid oklch(from var(--color-accent) l c h / 0.35); border-radius: var(--radius-lg); border-top-left-radius: var(--radius-sm); background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-background); box-shadow: var(--shadow-e2), 0 0 28px -10px oklch(from var(--color-accent) l c h / 0.60); pointer-events: none; transform-origin: 0 21px; animation: pop var(--dur-2) var(--ease-out-quint); transition: top var(--dur-2) var(--ease-out-quint); }
   .number { flex: none; color: var(--color-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
   .preview .number { color: var(--color-accent); font-family: var(--font-mono); }
   .command { color: var(--color-accent); font-weight: 600; }

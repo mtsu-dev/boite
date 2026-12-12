@@ -1,8 +1,12 @@
+import { SharedProjects } from './shared-projects.svelte';
+import { DisplayImages } from './display-images';
 import { RpcFailure, type Client } from '../client';
+import { errorText } from '../errors';
 import type { Store } from '../store.svelte';
 import { Accounts } from './accounts.svelte';
 import { Composer } from './composer.svelte';
 import { Drafts } from './drafts.svelte';
+import { ComposerSync } from './composer-sync.svelte';
 import { Connection } from './connection.svelte';
 import { Delegation } from './delegation.svelte';
 import { Imports } from './imports.svelte';
@@ -14,8 +18,14 @@ import { Requests } from './requests.svelte';
 import { CoreSettings } from './settings.svelte';
 import { Terminals } from './terminals.svelte';
 import { Threads } from './threads.svelte';
+import { MessagePositions } from './message-positions.svelte';
 import { Workbench } from './workbench.svelte';
 import { Workflows } from './workflows.svelte';
+import { ServerUpdater } from './server-update.svelte';
+import type { Account, Project, RpcMethodName, RpcParams, RpcResult, ThreadSummary } from '@boite/contracts';
+import { DraftStartup } from './draft-startup.svelte';
+import { SnapshotReads } from './snapshot-reads';
+import { StreamChannels } from './stream-channels';
 
 /**
  * What the parts of one Store share and the Store keeps off its public
@@ -24,9 +34,21 @@ import { Workflows } from './workflows.svelte';
  * the facade, so a spy set on the Store sees every call it saw before the split.
  */
 export class StoreContext {
-  client: Client | null = null;
+  #client: Client | null = null;
+  clientGeneration = 0;
   off: (() => void)[] = [];
+  readonly threadReads = new SnapshotReads<ThreadSummary>(row => row.id);
+  readonly projectReads = new SnapshotReads<Project>(row => row.id);
+  readonly accountReads = new SnapshotReads<Account>(row => row.id);
+  readonly metadataRevision = { providers: 0, settings: 0, scheduler: 0, keybindings: 0, policy: 0 };
 
+  get client(): Client | null { return this.#client; }
+  set client(client: Client | null) {
+    if (client !== this.#client) this.connection.invalidateReads();
+    this.#client = client;
+  }
+
+  readonly shared: SharedProjects;
   readonly connection: Connection;
   readonly pairing: Pairing;
   readonly layout: Layout;
@@ -36,16 +58,23 @@ export class StoreContext {
   readonly accounts: Accounts;
   readonly projects: Projects;
   readonly threads: Threads;
+  readonly positions: MessagePositions;
+  readonly displayImages: DisplayImages;
   readonly imports: Imports;
   readonly composer: Composer;
   readonly drafts: Drafts;
+  readonly sync: ComposerSync;
+  readonly draftStartup: DraftStartup;
   readonly requests: Requests;
   readonly delegation: Delegation;
   readonly workbench: Workbench;
   readonly workflows: Workflows;
+  readonly serverUpdater: ServerUpdater;
+  readonly streams: StreamChannels;
 
   constructor(readonly store: Store) {
     this.connection = new Connection(this);
+    this.shared = new SharedProjects(this);
     this.pairing = new Pairing(this);
     this.layout = new Layout(this);
     this.settings = new CoreSettings(this);
@@ -54,13 +83,19 @@ export class StoreContext {
     this.accounts = new Accounts(this);
     this.projects = new Projects(this);
     this.threads = new Threads(this);
+    this.positions = new MessagePositions(this);
+    this.displayImages = new DisplayImages(this);
     this.imports = new Imports(this);
     this.composer = new Composer(this);
     this.drafts = new Drafts(this);
+    this.sync = new ComposerSync(this);
+    this.draftStartup = new DraftStartup(this);
     this.requests = new Requests(this);
     this.delegation = new Delegation(this);
     this.workbench = new Workbench(this);
     this.workflows = new Workflows(this);
+    this.serverUpdater = new ServerUpdater(this);
+    this.streams = new StreamChannels(this);
   }
 
   /**
@@ -70,14 +105,36 @@ export class StoreContext {
    * do. It belongs in the console, which `fail` writes it to.
    */
   reason(error: unknown): string {
-    if (error instanceof RpcFailure) return error.message;
-    if (error instanceof Error) return error.message;
-    return String(error);
+    return errorText(error, this.store.core?.hostname);
   }
 
   fail(error: unknown): void {
     if (error instanceof RpcFailure) console.error(`rpc ${error.code}: ${error.message}`, error);
     else console.error(error);
-    this.store.error = this.reason(error);
+    this.store.reportError(error);
+  }
+
+  currentNavigation(client: Client, generation: number): boolean {
+    return this.client === client && this.threads.openGeneration === generation;
+  }
+
+  currentClient(client: Client, generation: number): boolean {
+    return this.client === client && this.clientGeneration === generation;
+  }
+
+  /** Apply an RPC answer or report its failure only while this client still owns the Store. */
+  async command<M extends RpcMethodName>(method: M, params: RpcParams<M>, apply?: (value: RpcResult<M>) => void | Promise<void>): Promise<void> {
+    const client = this.client;
+    const generation = this.clientGeneration;
+    if (!client) return;
+    try {
+      const value = await client.call(method, params);
+      if (apply && this.currentClient(client, generation)) {
+        const update = apply(value);
+        if (update) await update;
+      }
+    } catch (error) {
+      if (this.currentClient(client, generation)) this.fail(error);
+    }
   }
 }

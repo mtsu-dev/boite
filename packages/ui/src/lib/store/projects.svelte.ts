@@ -1,8 +1,13 @@
-import type { Project, ProjectId } from '@boite/contracts';
+import { RpcErrorCode, type Project, type ProjectId } from '@boite/contracts';
+import { RpcFailure, wasDropped } from '../client';
 import { strings } from '../strings';
 import { work } from '../work-prefs.svelte';
 import type { Draft } from '../store.svelte';
 import type { StoreContext } from './context';
+import { retainRows } from './snapshot-reads';
+import { created, draftKey, type Box } from './drafts.svelte';
+import { secureId } from '../secure-id';
+import { desktopShell } from '../shell-platform';
 
 /** The projects in the sidebar, the draft a new thread starts as, and where the app lands. */
 export class Projects {
@@ -19,6 +24,9 @@ export class Projects {
    */
   bootListAt = 0;
   #landing = false;
+  #byId = $derived(new Map(this.projects.map(project => [project.id, project])));
+  readonly #gitReads = new Map<ProjectId, { generation: number }>();
+  #gitUnsupportedAt: number | null = null;
 
   constructor(private readonly ctx: StoreContext) {}
 
@@ -45,9 +53,48 @@ export class Projects {
   }
 
   toggleProject(projectId: ProjectId): void {
-    this.collapsedProjects = this.ctx.store.isCollapsed(projectId)
+    this.#fold(this.ctx.store.isCollapsed(projectId)
       ? this.collapsedProjects.filter((id) => id !== projectId)
-      : [...this.collapsedProjects, projectId];
+      : [...this.collapsedProjects, projectId]);
+  }
+
+  /** A project something must show (a draft in it, a thread moved there) opens, and stays open after a restart. */
+  unfold(projectId: ProjectId): void {
+    if (this.isCollapsed(projectId)) this.#fold(this.collapsedProjects.filter((id) => id !== projectId));
+  }
+
+  /**
+   * Folds belong to this device and survive a restart. Per core, like the drafts:
+   * project ids can collide between machines, and the shell's own core may change port.
+   */
+  #foldsKey(): string {
+    const s = this.ctx.store;
+    // Before hello, the identity the startup list was written under: a fold made then is the one hello reads back.
+    const core = s.core ?? s.startupProjectIdentity;
+    return 'boite.foldedProjects.v1:' + JSON.stringify([s.localCore ? 'local' : s.machineId || s.endpointUrl, core?.hostname, core?.dataDir]);
+  }
+
+  #fold(ids: string[]): void {
+    this.collapsedProjects = ids;
+    this.ctx.connection.startup.changed();
+    try {
+      if (ids.length === 0) localStorage.removeItem(this.#foldsKey());
+      else localStorage.setItem(this.#foldsKey(), JSON.stringify(ids));
+    } catch { /* storage unavailable: the folds last until the app closes */ }
+  }
+
+  /** A project removed while this device was away leaves the folds once the machine lists its projects. */
+  pruneFolds(): void {
+    const listed = new Set(this.projects.map((p) => p.id));
+    const kept = this.collapsedProjects.filter((id) => listed.has(id));
+    if (kept.length !== this.collapsedProjects.length) this.#fold(kept);
+  }
+
+  /** The folds this device left on the core that just answered. Unreadable storage keeps the ones on screen. */
+  restoreFolds(): void {
+    let stored: unknown;
+    try { stored = JSON.parse(localStorage.getItem(this.#foldsKey()) ?? '[]'); } catch { return; }
+    this.collapsedProjects = Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
   }
 
   /** Per core, so two machines each land on their own project. */
@@ -84,9 +131,10 @@ export class Projects {
   /** The most recent thread, a draft in the first project, or nothing on a first run. */
   async openWhereLeft(): Promise<void> {
     const s = this.ctx.store;
-    if (!s.visible) return;
-    if (s.openThread || this.draft) return;
-    const live = s.threads.filter((t) => !t.archived && !t.parentThreadId && !this.#inArchivedProject(t.projectId));
+    if (!s.visible || s.page !== 'chat') return;
+    // An agent's own thread belongs to the Agents page: the chat starts from the threads around it.
+    if ((s.openThread && !s.openThread.agentSessionId) || this.draft) return;
+    const live = s.threads.filter((t) => !t.archived && !t.parentThreadId && !t.agentSessionId && !this.#inArchivedProject(t.projectId));
     const recent = [...live].sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (recent) {
       await s.open(recent.id);
@@ -100,16 +148,20 @@ export class Projects {
   // -------------------------------------------------------------------------
 
   /** The native folder picker in the shell; a browser has no such thing and types a path. */
-  async pickProject(): Promise<Project | null> {
+  async pickProject(options: { navigate?: boolean; current?: () => boolean } = {}): Promise<Project | null> {
     const s = this.ctx.store;
-    if (!s.pickerAvailable) return null;
+    const client = this.ctx.client;
+    if (!client || !s.pickerAvailable) return null;
+    const generation = this.ctx.threads.openGeneration;
+    const current = () => this.ctx.currentNavigation(client, generation) && (options.current?.() ?? true);
     try {
       const { open } = await import('@tauri-apps/plugin-dialog');
+      if (!current()) return null;
       const picked = await open({ directory: true, multiple: false });
-      if (typeof picked !== 'string' || picked.length === 0) return null;
-      return await s.addProject(picked);
+      if (!current() || typeof picked !== 'string' || picked.length === 0) return null;
+      return await s.addProject(picked, options);
     } catch (error) {
-      this.ctx.fail(error);
+      if (current()) this.ctx.fail(error);
       return null;
     }
   }
@@ -119,17 +171,20 @@ export class Projects {
     return this.ctx.client.call('projects.browse', path ? { path } : {});
   }
 
-  async addProject(path: string): Promise<Project | null> {
+  async addProject(path: string, options: { navigate?: boolean } = {}): Promise<Project | null> {
     const client = this.ctx.client;
     if (!client) return null;
+    const generation = this.ctx.threads.openGeneration;
+    const clientGeneration = this.ctx.clientGeneration;
     try {
       const project = await client.call('projects.add', { path });
+      if (this.ctx.client !== client || this.ctx.clientGeneration !== clientGeneration) return null;
       if (!this.projects.some((p) => p.id === project.id))
         this.projects = [...this.projects, project];
-      this.ctx.store.startDraft(project.id);
+      if (options.navigate !== false && this.ctx.currentNavigation(client, generation)) this.ctx.store.startDraft(project.id);
       return project;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentNavigation(client, generation)) this.ctx.fail(error);
       return null;
     }
   }
@@ -138,28 +193,64 @@ export class Projects {
   async addProjects(paths: string[]): Promise<void> {
     const s = this.ctx.store;
     // Explorer paths belong to this computer even while a remote core is open.
-    if (window.__TAURI_INTERNALS__ && !s.localCore) await s.useLocalCore();
+    if (desktopShell() && !s.localCore) await s.useLocalCore();
     if (!s.owner || s.connection !== 'ready') return;
+    const client = this.ctx.client;
+    if (!client) return;
+    const clientGeneration = this.ctx.clientGeneration;
+    const navigation = this.ctx.threads.openGeneration;
     let first: Project | null = null;
     for (const path of paths) {
-      const project = await s.addProject(path);
+      if (!this.ctx.currentClient(client, clientGeneration)) return;
+      const project = await s.addProject(path, { navigate: false });
       first ??= project;
     }
-    if (first) s.startDraft(first.id);
+    if (first && this.ctx.currentNavigation(client, navigation)) s.startDraft(first.id);
   }
 
   async refreshProjects(): Promise<void> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     const fresh = this.#landing && Date.now() - this.bootListAt < 5_000;
     if (!client || this.ctx.store.connection !== 'ready' || fresh) return;
+    const read = this.ctx.projectReads.begin();
     try {
-      const fresh = new Map((await client.call('projects.list', {})).map((project) => [project.id, project]));
+      const listed = await client.call('projects.list', {});
       // Another machine took this Store meanwhile: project ids can collide between machines.
-      if (this.ctx.client !== client) return;
-      if (this.projects.every((project) => project.repository === fresh.get(project.id)?.repository)) return;
-      this.projects = this.projects.map((project) => fresh.get(project.id) ?? project);
+      if (!this.ctx.currentClient(client, clientGeneration) || !read.active) return;
+      this.projects = retainRows(this.projects, read.apply(listed, this.projects));
+      this.pruneFolds();
     } catch {
       /* the list the app holds stays */
+    } finally { read.cancel(); }
+  }
+
+  async #refreshDraftProject(id: ProjectId | null): Promise<void> {
+    const { client, clientGeneration } = this.ctx;
+    if (!client || this.ctx.store.connection !== 'ready' || (this.#landing && Date.now() - this.bootListAt < 5_000)) return;
+    const project = id === null ? undefined : this.#byId.get(id);
+    if (!project || this.#gitUnsupportedAt === clientGeneration) return this.refreshProjects();
+    if (this.#gitReads.get(project.id)?.generation === clientGeneration) return;
+    const pending = { generation: clientGeneration };
+    this.#gitReads.set(project.id, pending);
+    const read = this.ctx.projectReads.begin(project.id, false);
+    try {
+      const { repository, missing } = await client.call('projects.git', { projectId: project.id });
+      if (!this.ctx.currentClient(client, clientGeneration) || !read.active || read.changes.has(project.id) || read.protected.has('all')) return;
+      const current = this.#byId.get(project.id);
+      if (!current) return;
+      // Preserve the fields the composer just refreshed when an earlier list lands.
+      this.ctx.projectReads.patch(project.id, { repository, missing });
+      current.repository = repository;
+      current.missing = missing;
+    } catch (error) {
+      if (this.ctx.currentClient(client, clientGeneration) && error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
+        this.#gitUnsupportedAt = clientGeneration;
+        await this.refreshProjects();
+      }
+    } finally {
+      read.cancel();
+      if (this.#gitReads.get(project.id) === pending) this.#gitReads.delete(project.id);
     }
   }
 
@@ -167,55 +258,137 @@ export class Projects {
    * The drafts project, asked of the core on the first send into it. The core
    * makes the folder then, and the thread the send creates goes in it.
    */
-  async ensureDrafts(): Promise<ProjectId | null> {
+  /** `quiet`: a background start that tries again later, so a failure is not the user's to read. */
+  async ensureDrafts(options: { quiet?: boolean } = {}): Promise<ProjectId | null> {
     const known = this.ctx.store.draftsProject;
     if (known) return known.id;
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return null;
     try {
       const project = await client.call('projects.drafts', {});
-      if (this.ctx.client !== client) return null;
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
       if (!this.projects.some((p) => p.id === project.id)) this.projects = [...this.projects, project];
       return project.id;
     } catch (error) {
       // A switched machine closed the old client: its rejection is not this machine's error.
-      if (this.ctx.client === client) this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration) && !options.quiet) this.ctx.fail(error);
       return null;
     }
   }
 
-  async removeProject(projectId: ProjectId): Promise<void> {
-    const client = this.ctx.client;
-    if (!client) return;
-    try {
-      await client.call('projects.remove', { projectId });
-      await this.dropProject(projectId);
-    } catch (error) {
-      this.ctx.fail(error);
-    }
+  removeProject(projectId: ProjectId): Promise<void> {
+    return this.ctx.command('projects.remove', { projectId }, () => this.dropProject(projectId));
   }
 
   /**
    * Puts a project away or brings it back. Put away, the screen leaves it:
    * the thread or draft that was open in it gives way to where the app lands.
+   * A machine that is not connected still shows the projects it last sent:
+   * the choice is kept on this device and sent when the machine is back.
    */
   async archiveProject(projectId: ProjectId, archived: boolean): Promise<boolean> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return false;
-    try {
-      this.upsertProject(await client.call('projects.archive', { projectId, archived }));
-    } catch (error) {
-      this.ctx.fail(error);
-      return false;
+    if (client.state !== 'ready') {
+      const project = this.projects.find((p) => p.id === projectId);
+      if (!project) return false;
+      this.#writePending({ ...this.#readPending(), [projectId]: archived });
+      this.upsertProject(withArchived(project, archived));
+    } else {
+      try {
+        const project = await client.call('projects.archive', { projectId, archived });
+        if (!this.ctx.currentClient(client, clientGeneration)) return false;
+        this.upsertProject(project);
+      } catch (error) {
+        if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+        return false;
+      }
     }
     const s = this.ctx.store;
     if (archived && (s.openThread?.projectId === projectId || this.draft?.projectId === projectId)) {
+      this.ctx.threads.invalidateNavigation();
+      void this.ctx.threads.unsubscribe();
       this.ctx.drafts.park();
       if (s.openThread?.projectId === projectId) s.openThread = null;
       if (this.draft?.projectId === projectId) this.draft = null;
       await s.openWhereLeft();
     }
     return true;
+  }
+
+  /** Per core, like the last project: archive choices made while it was away. */
+  #pendingKey(): string { return 'boite.pendingArchive.v1:' + JSON.stringify([this.ctx.store.endpointUrl, this.ctx.store.core?.dataDir]); }
+  #readPending(): Record<string, boolean> {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(this.#pendingKey()) ?? '{}');
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+      return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'));
+    } catch {
+      return {};
+    }
+  }
+  #writePending(pending: Record<string, boolean>): void {
+    try {
+      if (Object.keys(pending).length === 0) localStorage.removeItem(this.#pendingKey());
+      else localStorage.setItem(this.#pendingKey(), JSON.stringify(pending));
+    } catch { /* storage unavailable: the choice lasts until this client reloads */ }
+  }
+
+  /**
+   * A list the machine sent on reconnect, with the archive choices made while
+   * it was away laid over it, so the sidebar does not show them undone while
+   * they are sent.
+   */
+  withPendingArchives(projects: Project[]): Project[] {
+    const pending = this.#readPending();
+    if (Object.keys(pending).length === 0) return projects;
+    return projects.map((project) => {
+      const archived = pending[project.id];
+      return archived === undefined ? project : withArchived(project, archived);
+    });
+  }
+
+  /**
+   * Sends the archive choices made while the machine was away. A project the
+   * machine no longer lists drops its choice; a call the connection lost keeps
+   * it for the next reconnect.
+   */
+  sendPendingArchives(listed: Project[]): Promise<void> {
+    // Two loads close together would send the same choice twice.
+    this.#sending = this.#sending.then(() => this.#sendPending(listed));
+    return this.#sending;
+  }
+  #sending: Promise<void> = Promise.resolve();
+
+  async #sendPending(listed: Project[]): Promise<void> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    const pending = this.#readPending();
+    if (!client || Object.keys(pending).length === 0) return;
+    const byId = new Map(listed.map((p) => [p.id, p]));
+    for (const [projectId, archived] of Object.entries(pending)) {
+      if (!this.ctx.currentClient(client, generation) || client.state !== 'ready') return;
+      const listedProject = byId.get(projectId);
+      if (listedProject) {
+        try {
+          const project = await client.call('projects.archive', { projectId, archived });
+          if (this.ctx.currentClient(client, generation)) this.upsertProject(project);
+        } catch (error) {
+          // Lost with the connection: the next reconnect sends it again.
+          if (wasDropped(error) || client.state !== 'ready' || !this.ctx.currentClient(client, generation)) return;
+          // Refused: the machine's own state stands.
+          this.ctx.fail(error);
+          this.upsertProject(listedProject);
+        }
+      }
+      const rest = this.#readPending();
+      if (rest[projectId] === archived) {
+        delete rest[projectId];
+        this.#writePending(rest);
+      }
+    }
   }
 
   /**
@@ -236,14 +409,16 @@ export class Projects {
   async loadProjectIcon(project: Project): Promise<void> {
     const icon = project.icon;
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (icon?.kind !== 'image' || !client) return;
     const key = `${project.id}:${icon.version}`;
-    if (this.iconUrls[key] !== undefined || this.#iconLoads.has(key)) return;
-    this.#iconLoads.add(key);
+    const loadKey = `${clientGeneration}:${key}`;
+    if (this.iconUrls[key] !== undefined || this.#iconLoads.has(loadKey)) return;
+    this.#iconLoads.add(loadKey);
     try {
       const answer = await client.call('projects.icon', { projectId: project.id });
       // Another machine took this Store meanwhile: project ids can collide between machines.
-      if (this.ctx.client !== client || !answer.dataUrl.startsWith('data:image/')) return;
+      if (!this.ctx.currentClient(client, clientGeneration) || !answer.dataUrl.startsWith('data:image/')) return;
       // The list may name an older version than the core now holds: the current
       // image answers for it too, or the tile would ask again for a key never filled.
       this.iconUrls = { ...this.iconUrls, [key]: answer.dataUrl, [`${project.id}:${answer.version}`]: answer.dataUrl };
@@ -251,27 +426,72 @@ export class Projects {
       /* the initial stands */
     } finally {
       // Never left in flight: a refused or dropped answer is asked again by the next tile.
-      this.#iconLoads.delete(key);
+      this.#iconLoads.delete(loadKey);
     }
   }
 
   /** Asks the core to read the project's folder for its icon again. */
-  async refreshProjectIcon(projectId: ProjectId): Promise<void> {
+  refreshProjectIcon(projectId: ProjectId): Promise<void> {
+    return this.ctx.command('projects.refreshIcon', { projectId }, this.#applyProject);
+  }
+
+  renameProject(projectId: ProjectId, name: string): Promise<void> {
+    return this.ctx.command('projects.rename', { projectId, name }, this.#applyProject);
+  }
+
+  setProjectWorktreeDefault(projectId: ProjectId, enabled: boolean): Promise<void> {
+    return this.ctx.command('projects.setWorktreeDefault', { projectId, enabled }, this.#applyProject);
+  }
+
+  #applyProject = (project: Project): void => this.upsertProject(project);
+
+  /** Project policy writes under way, by policy, client generation and project. */
+  #policyWrites = $state<string[]>([]);
+
+  projectAutoArchiveMergedPrBusy(projectId: ProjectId): boolean {
+    return this.#policyWrites.includes(JSON.stringify(['merged', this.ctx.clientGeneration, projectId]));
+  }
+
+  projectAutoRemoveWorktreesBusy(projectId: ProjectId): boolean {
+    return this.#policyWrites.includes(JSON.stringify(['worktrees', this.ctx.clientGeneration, projectId]));
+  }
+
+  setProjectAutoArchiveMergedPr(projectId: ProjectId, enabled: boolean): Promise<void> {
+    return this.#setPolicy('merged', projectId, (project) => project.autoArchiveMergedPr !== undefined,
+      (client) => client.call('projects.setAutoArchiveMergedPr', { projectId, enabled }));
+  }
+
+  /** Settled worktrees removed on their own; absent on a core that cannot. */
+  setProjectAutoRemoveWorktrees(projectId: ProjectId, enabled: boolean): Promise<void> {
+    return this.#setPolicy('worktrees', projectId, (project) => project.autoRemoveWorktrees !== undefined,
+      (client) => client.call('projects.setAutoRemoveWorktrees', { projectId, enabled }));
+  }
+
+  async #setPolicy(policy: string, projectId: ProjectId, known: (project: Project) => boolean, write: (client: NonNullable<StoreContext['client']>) => Promise<Project>): Promise<void> {
     const client = this.ctx.client;
-    if (!client) return;
+    const clientGeneration = this.ctx.clientGeneration;
+    const current = this.projects.find(project => project.id === projectId);
+    if (!client || !this.ctx.store.owner || this.ctx.store.connection !== 'ready' || !current || !known(current)) return;
+    const key = JSON.stringify([policy, clientGeneration, projectId]);
+    if (this.#policyWrites.includes(key)) return;
+    this.#policyWrites = [...this.#policyWrites, key];
     try {
-      const project = await client.call('projects.refreshIcon', { projectId });
-      if (this.ctx.client === client) this.upsertProject(project);
+      const project = await write(client);
+      if (this.ctx.currentClient(client, clientGeneration)) this.upsertProject(project);
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+    } finally {
+      this.#policyWrites = this.#policyWrites.filter(pending => pending !== key);
     }
   }
 
   /** A project as the core now answers it, from this client's call or another's `project.updated`. */
   upsertProject(project: Project): void {
+    this.ctx.projectReads.change(project.id, project);
     const index = this.projects.findIndex((p) => p.id === project.id);
     if (index >= 0) this.projects[index] = project;
     else this.projects = [...this.projects, project];
+    this.ctx.connection.startup.heard('projects', project.id);
   }
 
   /** Whether a thread's project is put away, so the landing never picks it. */
@@ -281,13 +501,20 @@ export class Projects {
 
   /** What a project going away costs the UI, whether this client removed it or another did. */
   async dropProject(projectId: ProjectId): Promise<void> {
+    this.ctx.projectReads.change(projectId, null);
     const s = this.ctx.store;
-    this.ctx.drafts.forget(projectId);
+    this.ctx.drafts.forgetProject(projectId);
     for (const thread of s.threads.filter(t => t.projectId === projectId)) delete s.composerStates[thread.id];
     this.projects = this.projects.filter((p) => p.id !== projectId);
+    this.unfold(projectId);
     s.threads = s.threads.filter((t) => t.projectId !== projectId);
-    if (s.openThread?.projectId === projectId) s.openThread = null;
-    if (this.draft?.projectId === projectId) this.draft = null;
+    this.ctx.connection.startup.changed();
+    if (s.openThread?.projectId === projectId || this.draft?.projectId === projectId) {
+      this.ctx.threads.invalidateNavigation();
+      void this.ctx.threads.unsubscribe();
+      if (s.openThread?.projectId === projectId) s.openThread = null;
+      if (this.draft?.projectId === projectId) this.draft = null;
+    }
     await s.openWhereLeft();
   }
 
@@ -295,15 +522,25 @@ export class Projects {
   // The draft
   // -------------------------------------------------------------------------
 
-  /** An empty chat in a project, composer focused. Nothing reaches the core until the first send. */
-  startDraft(projectId?: ProjectId | null): void {
+  /**
+   * A chat in a project, composer focused. Nothing reaches the core until the
+   * first send. `draftId` reopens that saved draft, in its own project;
+   * `fresh` opens an empty one beside the project's other drafts; `box`, one
+   * holding what another machine's draft carried; none resumes the project's
+   * most recently parked draft.
+   */
+  startDraft(projectId?: ProjectId | null, options: { refresh?: boolean; fresh?: boolean; draftId?: string; box?: Box } = {}): void {
     const s = this.ctx.store;
     const { threads, workbench } = this.ctx;
     // Named, a project; null, the drafts; unnamed, the project on screen, in
     // either preset, so work spread over several folders stays in its folder.
     // With nothing on screen, where this device opens: the drafts or the last project.
     const drafts = s.draftsProject?.id ?? null;
-    const target = projectId === null ? drafts
+    const owner = options.draftId === undefined ? undefined : this.ctx.drafts.projectOf(options.draftId);
+    const draftId = owner === undefined ? undefined : options.draftId;
+    // A draft gone since its row was drawn (deleted, sent) opens an empty one, never another parked draft.
+    const fresh = options.fresh === true || (options.draftId !== undefined && owner === undefined);
+    const target = owner !== undefined ? owner : projectId === null ? drafts
       : projectId ?? s.openProject?.id ?? (work.current.startIn === 'drafts' ? drafts : s.lastProject());
     threads.rememberReadingThread();
     void threads.unsubscribe();
@@ -312,13 +549,14 @@ export class Projects {
     s.trace = [];
     workbench.tracedThreadId = null;
     this.ctx.requests.keepRequestsOf(null);
-    this.ctx.drafts.resume(target);
+    this.ctx.drafts.resume(target, { fresh, ...(draftId === undefined ? {} : { draftId }), ...(options.box ? { box: options.box } : {}) });
     this.ctx.drafts.persist();
-    if (target !== null) this.collapsedProjects = this.collapsedProjects.filter(id => id !== target);
+    if (target !== null) this.unfold(target);
     if (target !== null) this.rememberProject(target);
-    void this.refreshProjects();
+    if (options.refresh !== false) void this.#refreshDraftProject(target);
     s.page = 'chat';
     s.sidebarOpen = false;
+    this.ctx.connection.startup.changed();
   }
 
   /**
@@ -331,21 +569,52 @@ export class Projects {
     const target = projectId ?? this.ctx.store.draftsProject?.id ?? null;
     if (!draft || draft.projectId === target) return;
     if (target !== null && !this.projects.some((p) => p.id === target)) return;
-    if (this.ctx.drafts.has(target)) { this.ctx.store.error = strings.errors.draftExists; return; }
     const project = target === null ? null : this.projects.find((p) => p.id === target);
     // The drafts folder is no repository: the worktree switch does not follow the draft there.
     const drafts = target === null || project?.kind === 'drafts';
-    this.ctx.drafts.forget(draft.projectId);
-    this.draft = { projectId: target, worktree: drafts ? false : draft.worktree };
+    // An accepted start owns its privacy and queue until it is cancelled or launched.
+    if (draft.incognito && !drafts && !this.ctx.sync.admitPrivacyChange(draftKey(draft))) return;
+    // Its saved copy, if any, still names the old project: the open draft replaces it.
+    this.ctx.drafts.forget(draftKey(draft));
+    const { incognito, ...kept } = this.#withPrivacy(draft, !!draft.incognito && drafts);
+    // A draft keeps its id; one opened before ids existed gets one and a creation time, so its old project key stays that project's.
+    this.draft = { ...kept, ...(draft.id ? {} : { id: secureId(), createdAt: created() }), ...(incognito && drafts ? { incognito } : {}), projectId: target, worktree: drafts || project?.repository !== true ? false : draft.worktreeExplicit ? draft.worktree : project?.worktreeDefault === true };
     if (target === null) return;
     this.rememberProject(target);
-    this.collapsedProjects = this.collapsedProjects.filter((id) => id !== target);
+    this.unfold(target);
+  }
+
+  /** The draft's incognito switch, offered in the drafts only. */
+  setDraftIncognito(incognito: boolean): void {
+    const draft = this.draft;
+    if (!draft || !!draft.incognito === incognito || (incognito && !this.draftInDrafts)) return;
+    if (!this.ctx.sync.admitPrivacyChange(draftKey(draft))) return;
+    this.draft = this.#withPrivacy(draft, incognito);
+    this.ctx.drafts.persist();
+  }
+
+  /** Privacy belongs to one composer identity on the core, so changing it retires that record. */
+  #withPrivacy(draft: Draft, incognito: boolean): Draft {
+    if (!!draft.incognito === incognito) return draft;
+    const previous = draftKey(draft);
+    this.ctx.drafts.forget(previous);
+    this.ctx.sync.touched('drafts', previous, true);
+    const { incognito: _was, ...rest } = draft;
+    const next = { ...rest, id: secureId(), ...(incognito ? { incognito: true as const } : {}) };
+    this.ctx.sync.touched('drafts', next.id, true);
+    return next;
   }
 
   /** The draft's worktree switch: on, the first send asks the core for a branch and a worktree. */
   setDraftWorktree(worktree: boolean): void {
     const draft = this.draft;
-    if (!draft || draft.worktree === worktree) return;
-    this.draft = { ...draft, worktree };
+    if (!draft) return;
+    this.draft = { ...draft, worktree, worktreeExplicit: true };
   }
+}
+
+function withArchived(project: Project, archived: boolean): Project {
+  if (archived) return { ...project, archived: true };
+  const { archived: _, ...rest } = project;
+  return rest;
 }

@@ -323,7 +323,7 @@
       >
         <Send size={13} strokeWidth={1.8} />
         <span>
-          {openPins.length > 0 ? fill(strings.design.sendPins, { count: String(openPins.length) }) : strings.design.sendPinsEmpty}
+          {openPins.length > 0 ? fill(openPins.length === 1 ? strings.design.sendPin : strings.design.sendPins, { count: String(openPins.length) }) : strings.design.sendPinsEmpty}
         </span>
       </button>
 

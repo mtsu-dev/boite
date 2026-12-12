@@ -1,19 +1,37 @@
 /** The socket's side of the fake: its state, the event handlers, thread subscriptions and the calls it holds. */
-import { DEVICE_EVENTS, RpcErrorCode, type Principal, type RpcEventName, type RpcEvents, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, SUBSCRIBED_EVENTS, StreamGate, agentHearsEvent, eventThreadId, mayHearEvent, projectLiveMessage, projectLivePart, type MessagePart, type Principal, type RpcEventName, type RpcEvents, type StreamChannel, type ThreadId, type Todo, type TransportOptions } from '@boite/contracts';
 import { RpcFailure, droppedFailure, type ClientState, type EventHandler } from '../client';
 
 export class FakeBus {
   state: ClientState = 'idle';
   readonly handlers = new Map<string, Set<(payload: unknown) => void>>();
+  /** The fake core's own listeners, which `observe` adds. */
+  readonly observers = new Map<string, Set<(payload: unknown) => void>>();
   readonly stateHandlers = new Set<(state: ClientState) => void>();
   /** What the core has this socket subscribed to: what `emitToThread` reads. */
   readonly subscribed = new Set<ThreadId>();
   /** `WsClient.#subscribed`'s mirror: the ids the client itself puts back after a reconnect. */
   readonly clientSubscribed = new Set<ThreadId>();
+  /** The stream channels the client last asked for each of them, which a reconnect asks again. */
+  readonly clientChannels = new Map<ThreadId, StreamChannel[] | undefined>();
+  /** What the core narrows this socket's live events to (`ServerConnection.streams`); a new socket starts from every channel. */
+  streams = new StreamGate();
+  /** What the last opened page left on the core: `ServerConnection.livePart` sends finished calls the same way. */
+  transport: TransportOptions = {};
+  focusedThreadId: ThreadId | null = null;
+  protectedThreadIds = new Set<ThreadId>();
+  protectAllThreads = false;
+  protectionReported = false;
   /** The calls the socket is holding, so `drop()` can reject them from underneath. */
   readonly pending = new Set<{ reject: (error: RpcFailure) => void }>();
 
-  constructor(public principal: Principal) {}
+  /**
+   * `agent` is the thread an agent's token names, how to read a thread's
+   * project and which cards of a board that agent reads: what the core's
+   * broadcast narrows an agent socket's events to. `partType` names the part a
+   * delta lands on, which a socket's stream channels sort it by.
+   */
+  constructor(public principal: Principal, private readonly agent: { threadId(): ThreadId | null; projectOf(threadId: ThreadId): string | null; visibleTodos(threadId: ThreadId, todos: Todo[]): Todo[]; partType?(threadId: ThreadId, messageId: string, partIndex: number): MessagePart['type'] | undefined } = { threadId: () => null, projectOf: () => null, visibleTodos: (_, todos) => todos }) {}
 
   onState(handler: (state: ClientState) => void): () => void {
     this.stateHandlers.add(handler);
@@ -33,7 +51,30 @@ export class FakeBus {
     };
   }
 
+  /**
+   * A listener of the fake core itself (`delegation.wait`, the browser's tabs):
+   * it hears every event the core emits, whatever this socket may hear.
+   */
+  observe<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
+    let set = this.observers.get(event);
+    if (!set) {
+      set = new Set();
+      this.observers.set(event, set);
+    }
+    const erased = handler as (payload: unknown) => void;
+    set.add(erased);
+    return () => {
+      set.delete(erased);
+    };
+  }
+
   setState(state: ClientState): void {
+    if (state !== 'ready') {
+      this.focusedThreadId = null;
+      this.protectedThreadIds.clear();
+      this.protectAllThreads = false;
+      this.protectionReported = false;
+    }
     if (this.state === state) return;
     this.state = state;
     for (const handler of this.stateHandlers) handler(state);
@@ -41,11 +82,36 @@ export class FakeBus {
 
   /** What reaches the app's handlers once the core has emitted an event. */
   deliver<E extends RpcEventName>(event: E, payload: RpcEvents[E]): void {
+    for (const handler of [...(this.observers.get(event) ?? [])]) handler(payload);
     // A socket that is down carries nothing. Everything the core emitted
     // during the gap is lost, which is what `reload()` exists to repair.
     if (this.state !== 'ready') return;
-    // The core's `mayReceiveEvent`: a paired device hears only the device events.
-    if (this.principal === 'session' && !DEVICE_EVENTS.has(event)) return;
+    // Provider output and other live diagnostics belong only to the owner.
+    if (event === 'core.log' && this.principal !== 'owner') return;
+    // The core's `mayReceiveEvent`: a paired device hears only the device events, an agent only its own.
+    if (!mayHearEvent(event, this.principal)) return;
+    const agentThreadId = this.agent.threadId();
+    if (this.principal === 'agent' && !agentHearsEvent(event, payload, agentThreadId, this.agent.projectOf)) return;
+    const templateChange = event === 'workflows.changed' && (payload as RpcEvents['workflows.changed']).templatesProjectId !== undefined;
+    if (SUBSCRIBED_EVENTS.has(event) && !templateChange && !this.subscribed.has(eventThreadId(payload) ?? '')) return;
+    // An agent's board leaves out the shared cards its source may not reach, as `todos.list` does.
+    if (event === 'todos.updated' && this.principal === 'agent' && agentThreadId !== null) {
+      const board = payload as RpcEvents['todos.updated'];
+      payload = { ...board, todos: this.agent.visibleTodos(agentThreadId, board.todos) } as RpcEvents[E];
+    }
+    if (event === 'message.part' || event === 'message.delta') {
+      const threadId = eventThreadId(payload) ?? '';
+      const gated = this.streams.filter(event, payload, (messageId, partIndex) => this.agent.partType?.(threadId, messageId, partIndex));
+      if (gated === null) return;
+      payload = gated;
+    }
+    if (event === 'message.started') {
+      payload = projectLiveMessage(payload as RpcEvents['message.started'], this.transport) as RpcEvents[E];
+    } else if (event === 'message.part') {
+      const live = payload as RpcEvents['message.part'];
+      const part = projectLivePart(live.part, this.transport, 'assistant', live.messageId, live.partIndex);
+      if (part !== live.part) payload = { ...live, part } as RpcEvents[E];
+    }
     const set = this.handlers.get(event);
     if (!set) return;
     for (const handler of [...set]) handler(payload);

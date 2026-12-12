@@ -1,191 +1,194 @@
-# Machines and thread views
+# Machines and groups
 
-Boite connects to several cores at once. Each machine owns its projects, files,
-accounts and execution. Opening a thread selects its machine for the chat,
-composer and settings. It does not move the thread or its processes.
+Boite can drive several computers and servers from one window. Each machine
+runs its own agents on its own files; a group links your machines and phones
+so that each one reaches all the others.
 
-## Connecting a machine
+## Make a group
 
-Open Machines from Settings. On the machine to add,
-mint a full-control pairing link in General, or run `boite-core pair --owner`.
-Paste the link into Add machine, optionally name it, then connect. A manual URL
-and token form is available under the pairing form.
+1. On the first computer, open Settings, Machines and updates and press Add a
+   device. A machine in no group starts one named after itself.
+2. Press Copy link.
+3. On the other computer, open the same page and paste the link under Join.
+   That machine joins the group, with the phones added on it. A machine
+   already in a group with other machines must leave it first.
 
-Each successful pairing saves its session key locally. The one-time grant is
-discarded. Existing remembered cores are loaded on startup. The desktop restores its selected connection and connects remembered machines beside it. A fresh local core with no threads yields to a remembered core on the same computer that already holds threads.
+The link works once, for ten minutes, and whoever holds it joins: send it like
+a password. A phone scans the QR code of the same card instead
+([phone](phone.md)). Click the group's name to rename it.
 
-Machine names and icons can be changed in Settings. These preferences are saved on this client and follow the core across address changes. Connections to the same host, data directory and channel appear once.
+A machine without a window joins from a terminal, on the account that runs
+it. `join` reads the invitation on its standard input: paste it, then press
+Ctrl+D.
 
-The shell discovers its local core on startup instead of remembering its temporary
-port as another machine. Older generated `This computer` loopback entries are
-removed during startup. Paired remote connections are retained. The sidebar
-counter and project picker use the workspace's connected machine list.
+```sh
+boite-core group create Home
+boite-core group invite
+boite-core group join
+boite-core group status
+boite-core group leave
+```
 
-The machine list shows connection errors and lets you reopen a host or remove
-it. Remove machine asks first, then closes that host's socket and forgets its
-saved address and key, so connecting it again needs a new pairing link. It does
-not stop agents, remove files or revoke the key on the remote host. Use the remote
-core's paired-device list to revoke it. The primary core stays attached.
+## Trust
 
-If a machine goes offline, its known rows remain visible and its machine badge
-shows the disconnected state. Other hosts remain usable. WebSocket reconnection
-reloads the host's project and thread summaries. An initial connection whose
-handshake does not finish within twelve seconds can be retried from Machines.
-Once the machine has said hello, loading its lists is waited for however long
-it takes on a slow link; the connection is never dropped for it.
+Every machine of a group has full control of the others: it can invite or
+remove a machine and add or remove a device. Group only machines that are
+yours: a friend's computer or a shared server stays out. To work with another
+person's Boite, see [contacts](contacts.md). A phone or a browser joins as a
+device: it reads and drives conversations and configures nothing.
 
-A link can die without closing the socket: a phone's NAT mapping expires, the
-core's host sleeps, a tunnel changes path. The client notices by itself
-(`packages/ui/src/lib/client.ts`). On a remote host, 25 seconds without any
-frame while no call waits for its answer sends a `hello`, which the core
-answers on an open connection with its info and nothing else. If no frame of
-any kind arrives within 15 seconds, the socket is replaced and the calls it
-carried fail with "connection lost; check the conversation before resending".
-While a call waits, silence may be its answer still downloading, one frame of
-up to 16 MB behind which the probe's answer would queue, so only that call's
-own 120 second timeout starts the check, on any host. Returning to the page, an `online` event or
-a page restored from the back/forward cache also send the `hello` first, and
-replace the socket only if it stays silent for 4 seconds, so a tab switch no
-longer drops a healthy connection or reloads the lists. An `offline` event asks
-a remote socket the same way and drops it after 4 silent seconds without
-reconnecting, so the header stops saying Connected while the network is gone.
-A hidden page is not checked.
+What machines say to each other is encrypted end to end. What a phone or a
+browser says to a machine is as private as the network: private on Tailscale
+or HTTPS, readable by anyone on a local network over plain HTTP.
 
-A prompt whose socket went while it was being sent is not reported as an
-error at once. The failure carries `data.transport: 'dropped'`, the store waits
-up to 15 seconds for the connection to come back, then sends `turns.start`
-once more with the same `clientRequestId`. The core answers with the turn it
-already took, or starts it if the first request never arrived, and the
-composer clears as for any sent prompt. Only a refused retry, or a connection
-that does not come back in time, shows the error and keeps the text.
+## How machines reach each other
 
-Retries wait 1, 2, 4, 8, then 10 seconds, each 20 % longer or shorter at random
-so the clients of a restarted core do not all return at once. An attempt gets
-10 seconds to open and say hello, the next one 20, then 30, so a slow, lossy
-link is not cut off every time. While the browser reports itself offline, a
-remote host is not retried at all: the `online` event starts the next attempt.
-A loopback core is retried regardless, since it is on the same machine.
+Tailscale is the expected network: each machine gives the others its tailnet
+address. On one local network, machines also find each other once they listen
+on it. When a device cannot reach a machine itself, it goes through another
+machine of the group that can; Settings, Machines and updates shows Connected
+through and the name of that machine.
 
-## Automatic settings synchronization
+If an update fails, the machine row names the app, server or agent and gives
+the reason. For agents it distinguishes a failed version check from a failed
+installation.
 
-Each card of another machine has a checkbox to keep its settings synchronized
-with the machine currently selected in Settings. Checking it copies settings
-immediately, then copies changes while this client is open, including when
-Settings is closed. The source stays the one chosen when checking the box;
-switching the visible machine does not reverse the direction. Cyclic links are
-refused.
+On Windows, Boite opens the local network only on private networks. The group
+card says when the firewall keeps it closed, with Allow on private networks,
+or when the network is public and must be marked private in Windows settings.
 
-The preference is saved on this client using each core's host, data directory
-and channel. Both machines need full control and a live connection. A reconnect
-or a client reload copies the latest values again. Unchecking stops future
-copies, including a pending copy that has not started writing. The remote core
-persists what it receives and keeps executing independently when the source or
-this client is offline.
+## Switch between machines
 
-The client copies:
+- Opening a conversation switches the chat and the composer to its machine.
+- The machine button at the foot of the sidebar, or the display menu over
+  the thread list, narrows the list from All machines to one machine.
+- The command palette (Ctrl+K) finds conversations, projects and machine
+  names. It lists conversations by state: Running, Finished, Done, then
+  Archived once you type, each most recent first, before projects, mochis and
+  commands. A new conversation's project picker lists every connected machine.
+- Each settings page that belongs to one machine has a machine picker on top
+  once there is more than one machine to pick. It opens on the computer you
+  are on, or the main machine in a browser or on a phone, whatever machine the
+  open conversation runs on. A shortcut from a project's menu or an agent's
+  request opens on that project's machine, and Limits page in the Limits
+  panel or a limit alert opens on the machine it names. Appearance belongs to
+  this device; for Experiments, see
+  [experiments](experiments.md#how-the-switches-work).
+- In a browser or on a phone that reaches several machines, Main machine
+  chooses where Boite opens; Last one used follows you. The desktop app
+  always opens on the machine used last.
 
-- limits, process guards, agent updates and question mode;
-- keybindings where the two differ, including unbound commands and restored
-  defaults. A failed or canceled copy attempts to restore entries already changed;
-- the brain's Use with agents, instructions, guide and automatic pull switches
-  when both machines have a brain folder. The target keeps its own folder.
+Each machine's row in the group card holds its Machine name and Machine icon.
+They are saved on this device. A server can set its own name, see
+[server](server.md).
 
-Network access, public URLs, browser origins and provider sign-ins stay on their
-own machine. The report names providers that still need signing in on the target
-and opens that machine's Providers page. Methods absent on an older core are
-skipped for that part. Automatic brain changes require the source core's
-`brain.configured` event. A failure names its stage; earlier changes stay copied,
-and the next source change or reconnect tries again.
+## Move a conversation
 
-## Remote terminals
+On desktop or phone, open the conversation's menu and choose **Move to
+another machine**. The destination needs **Threads from the other machines**
+enabled and a project for the same Git repository. For a project without Git,
+the folder name must match.
 
-The terminal in a conversation runs on the machine that owns that conversation,
-in its working directory. Reloading the same conversation preserves the keyboard
-focus in the terminal; only opening a different conversation or draft moves it
-to the composer. Refused keystrokes report their error rather than being
-silently discarded. Its output events can arrive while the opening or
-reattachment response is still in flight. The client buffers those events and
-uses the snapshot's output sequence to append only events the snapshot has not
-already included. Older cores without sequence numbers keep the buffered output
-but cannot remove overlap with the snapshot.
+The new conversation starts with recent messages as text and uses the same
+agent and model when available. For Git projects, the new worktree carries the
+current commit, staged and unstaged changes, and untracked files. Git transfers
+can carry up to 8 MiB. Ignored files stay in the original checkout.
 
-## Browser and phone connections
+A move requested during a turn waits for it to finish. Sending a message or
+archiving the conversation in the meantime cancels the request. Send or clear
+any queued messages before moving. If the destination stops answering while
+it confirms the move, the original conversation stays locked and the move
+resumes once that machine reconnects. If the prepared folder disappears or
+the destination's branch, commit or transferred changes differ, the
+conversation stays on the original machine. After a successful move, the
+source stays read-only and **Open thread** opens the destination, even from
+the archive. You can still pin, archive or delete the source. An agent can
+propose a move in chat. You choose the machine.
 
-The desktop shell is an allowed origin on every core. A browser or phone has
-the origin of the core serving its page. On each additional machine, add that
-exact origin to Machines, Allowed browser origins. Origins contain a scheme,
-host and optional port, with no wildcard. A pasted address keeps only its
-origin: the core drops a trailing `/` or a path, since the browser's `Origin`
-header never carries one, and a line given twice is kept once. Save the list on
-that core.
-Removing an origin blocks new connections from it; existing authenticated
-connections must be revoked separately if they should lose access immediately.
+A failed move keeps its destination worktree if its files have changed or
+Boite cannot rule out a local writer while cleaning up untracked files.
 
-The origin permission does not replace authentication. Every socket still needs
-its own valid token or one-time grant. HTTPS pages need secure WebSocket endpoints;
-network reachability and TLS configuration belong to the host deployment.
+## When a machine is off
 
-## Two views
+Its conversations stay listed, greyed, and still open with what was last
+read. A prompt you send there waits on your device and goes out once the
+machine is back; then it runs with the app closed. A machine that is off does
+not hold the others back: the window opens on one that answers. A machine
+out of reach shows a hollow grey ring beside Offline. The machine button at
+the foot of the sidebar shows a monitor with a green dot while every
+machine answers, with the ring while one is offline, and a crossed monitor
+once none answers. Its card
+also counts the machines where you must act, such as a machine that refused
+this device's key, which offers Add again.
 
-Projects is the default. Projects appear by recent user activity, using the
-latest accepted user message among their visible threads, or creation time
-when no message exists. Assistant output and title changes leave that order
-alone. Click Projects again to switch to Custom order, then drag project
-headers to rearrange them. Their menus also offer Move project up and Move
-project down, including on a phone. Switching back to recent activity keeps
-the saved custom arrangement. The view and custom order belong to this device.
+When the app starts while a machine is off, its list and the last 8
+conversations you opened there on this device still show. Boite keeps no copy
+of an incognito conversation, of one holding a Secret Drop card, or of one
+over 512 KB, and none in a browser that cannot encrypt its storage. Each
+opens with the copy this device kept, under a notice that says it is a saved copy: you can
+read it, but nothing sends until the machine answers. In the desktop app this
+also holds for this computer when its Boite does not start. Reconnect, or the
+machine coming back, brings every conversation up to date and keeps the one you
+were reading open. Removing the machine, or
+the machine refusing this device, erases these copies.
 
-Recent flattens the list. Its All projects picker can limit conversations and
-drafts to one project on one machine. The new-conversation button and Ctrl+N
-then create a draft in that project. An archived or removed selection falls
-back to All projects. Inside projects and in Recent, pinned threads come
-first, followed by threads needing attention and then recent user messages.
+## Group roles and switches
 
-All machines can be narrowed to one machine from the filter button beside
-Settings at the bottom of the sidebar. The search icon opens the command
-palette, also available with Ctrl+K, without a permanent search field.
-It matches thread titles, project names and machine names across connected
-hosts. The draft's project picker also includes every connected host.
+| Setting | Where | What it does |
+| --- | --- | --- |
+| Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
+| Mochis | Group card | Hosts new mochis and the Contacts mochi. |
+| Threads from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
+| Mochis from the other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
 
-With several machines connected, cards show the machine icon beside the title.
-The machine name remains in the tooltip and accessible label. A second row
-appears only for the project or an associated PR, shown as a green underlined
-number. Connecting another machine leaves cards without project or PR metadata
-at their single-machine height. No placeholder appears when there is no PR. PR
-metadata comes from the execution machine's `gh pr list`, using the worktree
-branch or the current branch of the working directory. Non-repositories and
-detached checkouts have no PR. The core asks once per repository, not per
-thread: one `git remote -v` kept five minutes, and one `gh pr list` of the 200
-latest pull requests with their head branches, kept one minute with its errors,
-which every thread of that repository reads its branch from. The worktrees of
-one repository count as that repository: the core finds it from the common git
-directory each checkout's `.git` file points to. Only when gh returned a full
-page of 200 and a branch is missing from it does the core ask for that branch
-alone, even if two of those 200 came from one branch. At most two commands run at once. Each has a ten-second deadline and
-runs through the process registry under `pull-request:<threadId>`. Cards in a
-folded project wait for the unfold before they ask.
+The settings copy runs from a window connected to both machines, while it is
+open. It covers conversation options such as short answers and automatic
+compaction, keybindings, Install updates by itself when nothing runs and the
+brain switches. Network settings, public addresses, provider sign-ins,
+automatic agent updates and the two switches above stay on each machine.
 
-A lookup the user did not ask for fails quietly, and once `gh` is missing or
-signed out the core stops starting it. The thread menu's refresh reads the
-repository again, tries `gh` again, and shows a missing `gh`, an
-authentication failure or a malformed response in the error notification. A
-PR link opens in the system browser.
+Agents of machines in a group can find and message each other
+([coordination](coordination.md)).
 
-Older cores that do not implement PR lookup are probed once per connection.
-Their cards omit the PR link. A manual refresh explains that the hosting
-machine needs an update; other RPC errors still appear in a notification.
-Reconnecting clears the capability check so an updated core is detected.
+## Tell the rows apart
 
-## Isolation and tests
+- A phone or a browser shows when it was added and on which machine, then
+  Online now, or the last time it was online.
+- A machine this window cannot reach shows Offline and when the group last saw
+  it. Connecting shows only while an attempt runs. Boite checks less often
+  the longer a machine stays offline. Returning to the app or opening one of
+  the machine's threads prompts a fresh check.
+- A machine's failed update or version check shows once, under its own row.
 
-Each connection has its own Store. IDs remain native to that core and are never
-sent to another one. Notifications, panel state and saved composer text include
-the machine identity. Only the visible host subscribes to an open conversation;
-all hosts continue receiving summaries. Driver protocols remain unchanged.
+## Remove a machine or a device
 
-`tests/e2e/machines.test.ts` covers two real temporary cores, pairing, routing,
-restart, reload, automatic settings copies and a real remote terminal. Its fake fixture deliberately reuses thread and
-project IDs on two hosts and produces desktop and phone captures. Core tests
-cover user-message timestamps, origin validation and PR metadata parsing.
-`tests/e2e/project-views.test.ts` checks project filtering, draft routing,
-recent and custom ordering, drag and menu moves, reloads and phone layouts.
+| Action | Where | Effect |
+| --- | --- | --- |
+| Remove from the group | A machine's or a device's row | Every machine refuses it, as each one hears of it. Phones added on a removed machine stay in the group. |
+| Leave the group | This machine | This machine forgets the group; phones added on it leave too. |
+| Remove machine | A machine in the list | Forgets it on this device only, with the copies of its recent conversations. Agents and files stay. |
+
+A machine that is off learns a removal when it comes back, and until then it
+still trusts the removed machine. Remove a machine you think is compromised
+while the others are on, or have every machine leave and start a new group.
+
+## Limits
+
+- A machine belongs to one group at most, of up to 32 machines and 200
+  devices. Over its life, removed ones included, a group takes at most 64
+  machines and 400 devices; past that, start a new group.
+- Clocks of two machines may differ by one minute at most.
+- Every machine needs a current Boite. An older one cannot add devices.
+- A group gives keys, not reach: a machine that is asleep stays listed and
+  unreachable.
+- A page served from outside the group needs its origin in Settings, System,
+  Allowed browser origins on each machine.
+
+## Going further
+
+- [Phone](phone.md): add a phone to the group.
+- [Server](server.md): a machine without the desktop app.
+- [Updates](updates.md): update every machine from one window.
+- [Contacts](contacts.md): work with another person's Boite.
+- [Coordination](coordination.md): agents talking across machines.
+- Technical reference: [machines](internals/machines.md), [groups](internals/groups.md).

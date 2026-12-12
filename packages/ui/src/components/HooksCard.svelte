@@ -1,9 +1,11 @@
 <script lang="ts">
+  import PrivateText from './PrivateText.svelte';
+  import { errorText } from '../lib/errors';
   import { untrack } from 'svelte';
   import { ChevronRight, CircleAlert, RefreshCw } from '@lucide/svelte';
   import { RpcErrorCode, type HookRun, type HooksStatus, type ProviderHooks } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
-  import { clockTime, count as figure, exactTime } from '../lib/format';
+  import { clockTime, count as figure, exactTime, providerName } from '../lib/format';
   import { formatLocale } from '../lib/i18n.svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
@@ -44,7 +46,7 @@
       if (current !== revision) return;
       // An older core has no `hooks.status`: that is a version to update, not a failure.
       if (cause instanceof RpcFailure && cause.code === RpcErrorCode.MethodNotFound) missing = true;
-      else error = cause instanceof Error ? cause.message : String(cause);
+      else error = errorText(cause);
     } finally {
       if (current === revision) loading = false;
     }
@@ -113,7 +115,7 @@
 
   /** Agent, event, hook. `PreToolUse:Bash` already names its event; a file name does not. */
   function runParts(run: HookRun): string[] {
-    const agent = names.get(run.providerId) ?? store.providerOf(run.providerId)?.name ?? run.providerId;
+    const agent = names.get(run.providerId) ?? providerName(store, run.providerId);
     if (!run.name || run.name === run.event || run.name.startsWith(`${run.event}:`)) return [agent, run.name || run.event];
     return [agent, run.event, run.name];
   }
@@ -136,7 +138,7 @@
 {/snippet}
 
 <section class="card hooks" id="settings-hooks" data-testid="hooks-card" aria-busy={loading}>
-  <h2>{strings.hooks.heading}<InfoTip topic={strings.hooks.heading} text={strings.hooks.description} /></h2>
+  <h2 class="ui-label-box"><span class="ui-label">{strings.hooks.heading}</span><InfoTip topic={strings.hooks.heading} text={strings.hooks.description} /></h2>
   {#if status || error}
     <button type="button" class="ghost small icon refresh" aria-label={strings.hooks.refresh} title={strings.hooks.refresh} disabled={loading} onclick={() => void load()} data-testid="hooks-refresh"><RefreshCw size={14} strokeWidth={1.75} /></button>
   {/if}
@@ -152,14 +154,14 @@
           <details>
             <summary>
               <ProviderLogo providerId={provider.providerId} size={16} />
-              <span class="name">{provider.name}</span>
-              <span class="found">{found(provider)}</span>
+              <span class="name ui-label">{provider.name}</span>
+              <span class="found ui-label">{found(provider)}</span>
               {#if provider.reports}
                 <span class="counters" data-testid="hooks-counters">
                   {#each counters(provider) as counter, index (counter.kind)}{#if index > 0}{' '}<span class="dot" aria-hidden="true">·</span>{' '}{/if}<span class={counter.kind}>{counter.text}</span>{/each}
                 </span>
               {/if}
-              <ChevronRight size={14} class="chevron" />
+              <ChevronRight size={14} class="fold-caret" />
             </summary>
             <div class="detail">
               {#each provider.sources as source (source.path)}
@@ -172,7 +174,7 @@
           {#each problems as problem, index (index)}
             <div class="issue" data-testid="hooks-issue">
               <CircleAlert size={14} strokeWidth={1.75} />
-              <div><p class="issue-title">{problem.title}</p><p>{problem.message}</p></div>
+              <div><p class="issue-title"><PrivateText text={problem.title} /></p><p>{problem.message}</p></div>
             </div>
           {/each}
         </div>
@@ -193,7 +195,7 @@
       </ol>
       {#if status.recent.length > SHOWN}
         <details class="disclosure more">
-          <summary>{fill(strings.hooks.more, { count: figure(status.recent.length - SHOWN) })}</summary>
+          <summary><span class="ui-label">{fill(strings.hooks.more, { count: figure(status.recent.length - SHOWN) })}</span></summary>
           <ol class="runs">
             {#each status.recent.slice(SHOWN) as run, index (`${run.at}:${index}`)}{@render runRow(run)}{/each}
           </ol>
@@ -214,7 +216,7 @@
   .provider + .provider { border-top: 1px solid var(--color-border); }
   summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: var(--row); padding: 6px 8px; margin: 0 -8px; cursor: pointer; list-style: none; border-radius: var(--radius-md); font-size: var(--text-sm); transition: background var(--dur-2) var(--ease-out-quint); }
   summary::-webkit-details-marker { display: none; }
-  summary:hover, summary:focus-visible { background: var(--color-hover); outline: none; }
+  summary:hover, summary:focus-visible { background: var(--color-hover); }
   summary :global(svg) { flex: none; }
   .name { font-weight: 500; }
   .found { flex: 1; min-width: 0; color: var(--color-muted-foreground); }
@@ -222,9 +224,8 @@
   .counters .dot { color: var(--color-subtle); }
   .counters .blocked { color: var(--color-foreground); }
   .counters .failed { color: var(--color-danger); }
-  .counters .skipped { color: var(--color-live); }
-  summary :global(.chevron) { color: var(--color-muted-foreground); transition: transform var(--dur-2) var(--ease-out-quint); }
-  details[open] > summary :global(.chevron) { transform: rotate(90deg); }
+  .counters .skipped { color: var(--color-caution); }
+  summary :global(.fold-caret) { color: var(--color-muted-foreground); }
   /* A phone gives the counters their own line under the name, the chevron staying on the first. */
   @container (max-width: 480px) {
     .counters { order: 1; flex-basis: 100%; padding-left: 26px; }
@@ -252,10 +253,10 @@
   .when { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   .what { flex: 1; min-width: 0; }
   .bit { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-  .verdict { flex: none; margin-left: auto; font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-muted-foreground); }
+  .verdict { flex: none; margin-left: auto; font-size: var(--text-xs); font-weight: 600; color: var(--color-muted-foreground); }
   .verdict.blocked { color: var(--color-foreground); }
   .verdict.failed { color: var(--color-danger); }
-  .verdict.skipped { color: var(--color-live); }
+  .verdict.skipped { color: var(--color-caution); }
   .message { margin-top: 2px; color: var(--color-muted-foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
   .more { margin-top: 4px; }
   .more .runs { margin-top: 4px; }

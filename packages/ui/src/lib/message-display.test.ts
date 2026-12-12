@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { Message } from '@boite/contracts';
-import { claudeKeywords, lastAnswer, promptSegments, sliceSegments, visibleAnswer, visibleUserText } from './message-display';
+import { proofPart, type Message, type Turn } from '@boite/contracts';
+import { claudeKeywords, isSteeringMessage, lastAnswer, lastAnswerTurn, lastLined, promptSegments, sliceSegments, visibleAnswer, visibleUserText } from './message-display';
 
 test('the keywords count only for a Claude model run by Claude Code', () => {
   expect(claudeKeywords('claude-sdk', 'claude-opus-5-5')).toBe(true);
@@ -35,7 +35,8 @@ test('marker examples remain visible before more text and inside code fences', (
     '~~~\n[BOITE_GOAL_BLOCKED]\n',
   ]) expect(visibleAnswer(text)).toBe(text);
 });
-import { paragraphBlocks, answerText, promptText, currentThought } from './message-display';
+import { ParagraphScan, paragraphBlocks, answerText, promptText } from './message-display';
+import { renderMarkdown } from './markdown';
 
 test('paragraphs wait for a boundary, and completion or cancellation flushes the tail', () => {
   expect(paragraphBlocks('First sentence', true)).toEqual([]);
@@ -46,6 +47,63 @@ test('paragraphs wait for a boundary, and completion or cancellation flushes the
 test('blank lines inside fenced code do not expose an incomplete block', () => {
   expect(paragraphBlocks('Intro\n\n```ts\nconst a = 1;\n\npartial', true)).toEqual(['Intro']);
   expect(paragraphBlocks('```ts\nconst a = 1;\n\n```\n\nTail', true)).toEqual(['```ts\nconst a = 1;\n\n```']);
+});
+test('streamed blocks and the final render read fences with one grammar', () => {
+  // `a``` b` is inline code, not a fence: the paragraph after it must not wait for a close.
+  expect(paragraphBlocks('```a``` b\n\nNext\n\n', true)).toEqual(['```a``` b', 'Next']);
+  for (const text of ['~~~~ts\nconst x = 1;\n\n~~~\nconst y = 2;\n~~~~\n\nAfter', '````\n```\n\n```\n````\n\nAfter', '```\na\n\n``` x\nb\n```\n\nAfter']) {
+    const scan = new ParagraphScan();
+    for (let end = 1; end <= text.length; end += 3) scan.blocks(text.slice(0, end), true);
+    const blocks = scan.blocks(text, false);
+    expect(blocks).toHaveLength(2);
+    expect(renderMarkdown(blocks[0]!)).toMatch(/^<pre[^>]*><code>[\s\S]*<\/code><\/pre>$/);
+    expect(blocks.map(block => renderMarkdown(block)).join('')).toBe(renderMarkdown(text));
+  }
+});
+test('an indented fence keeps its indent through the stream, so its code outdents as in the final render', () => {
+  const code = (html: string) => {
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    return [...box.querySelectorAll('pre code')].map(node => node.textContent);
+  };
+  for (const [text, expected] of [
+    ['  ~~~py\n  x = 1\n   y = 2\n  ~~~\n\nAfter', 'x = 1\n y = 2'],
+    ['Intro\n\n   ```py\n   x = 1\n    y = 2\n   ```\n\nAfter', 'x = 1\n y = 2'],
+    [' ````\n x = 1\n\n  y = 2\n ````', 'x = 1\n\n y = 2']
+  ] as const) {
+    const scan = new ParagraphScan();
+    for (let end = 1; end <= text.length; end += 3) scan.blocks(text.slice(0, end), true);
+    const blocks = scan.blocks(text, false);
+    expect(code(renderMarkdown(text))).toEqual([expected]);
+    expect(code(blocks.map(block => renderMarkdown(block)).join(''))).toEqual([expected]);
+  }
+});
+test('a published command and its output render literally even when they contain Markdown', () => {
+  const command = 'cat <<EOF\n```\nEOF';
+  const line = '**test passed**';
+  const proof = proofPart({ threadId: 'thread', messageId: 'message', line, unchecked: 'Windows pending.' }, [
+    { type: 'tool', toolId: 'tool', name: 'Bash', status: 'done', input: { command }, output: line },
+  ]);
+  const box = document.createElement('div');
+  box.innerHTML = paragraphBlocks(proof.text, false).map(block => renderMarkdown(block)).join('');
+  expect(box.querySelector('pre code')?.textContent).toBe(`${command}\n${line}`);
+  expect(box.querySelector('p')?.textContent).toBe('Windows pending.');
+});
+test('an indented heading stays a heading, in a completed block and in the final tail', () => {
+  const heading = /^<h[1-6][^>]*>Heading<\/h[1-6]>$/;
+  expect(paragraphBlocks('  # Heading', false).map(block => renderMarkdown(block))).toEqual([expect.stringMatching(heading)]);
+  const text = 'Intro\n\n   ## Heading\n\nAfter';
+  const scan = new ParagraphScan();
+  for (let end = 1; end <= text.length; end += 3) scan.blocks(text.slice(0, end), true);
+  expect(renderMarkdown(scan.blocks(text, true)[1]!)).toMatch(heading);
+  expect(renderMarkdown(scan.blocks(text, false)[1]!)).toMatch(heading);
+});
+test('a marker indented past a fence stays text in the stream, as the scanner and the full render read it', () => {
+  const text = '    ```\nx = 1\n\ny = 2';
+  expect(renderMarkdown(text)).not.toContain('<pre');
+  for (const live of [false, true]) {
+    expect(paragraphBlocks(text, live).map(block => renderMarkdown(block)).join('')).not.toContain('<pre');
+  }
 });
 test('internal goal markers stay out of prose, even during partial arrival', () => {
   expect(answerText('Done\n\n[BOITE_GOAL_COMPLETE]', false)).toBe('Done\n\n');
@@ -63,13 +121,6 @@ test('display commands leave the execution prompt intact', () => {
   expect(part.text).toBe('private instructions');
   expect(promptText({type:'text',text:'Ordinary prompt'})).toBe('Ordinary prompt');
   expect(promptText({type:'text',text:'Work toward this goal: Check it\nContinue until the objective is achieved. Extra task guidance.'})).toBe('/goal Check it');
-});
-
-test('a new thought replaces previous bold headings even within one protocol part', () => {
-  expect(currentThought('**First thought**\nold\n**Next thought**\nnew')).toEqual({title:'Next thought',text:'**Next thought**\nnew'});
-  expect(currentThought('plain reasoning')).toEqual({title:null,text:'plain reasoning'});
-  expect(currentThought('Check **all files** first')).toEqual({title:null,text:'Check **all files** first'});
-  expect(currentThought('**Heading**\nCheck **all files** first')).toEqual({title:'Heading',text:'**Heading**\nCheck **all files** first'});
 });
 
 test('a prompt is cut at its command and at the words Claude Code acts on', () => {
@@ -110,4 +161,44 @@ test('the last answer is the newest turn that said something, its text parts joi
   ];
   expect(lastAnswer(messages)).toBe('Answer one.\n\nAnd more. [BOITE_GOAL_COMPLETE]');
   expect(lastAnswer(messages.slice(0, 1))).toBe('');
+});
+
+test('the line a timeline ends on is the last done turn drawn with one, past markers, folded wakes and cache pings', () => {
+  const said = (id: string, turnId: string, extra: object = {}, role: Message['role'] = 'assistant') =>
+    ({ id, threadId: 't', turnId, role, state: 'complete', createdAt: 1, parts: [{ type: 'text', text: id, ...extra }] }) as Message;
+  const turn = (id: string, extra: Partial<Turn> = {}) => ({ id, status: 'done', execution: undefined, ...extra }) as Turn;
+  const turns = [turn('a'), turn('wake'), turn('ping', { execution: { operation: 'keepalive' } as Turn['execution'] }), turn('queued', { status: 'queued' })];
+  const timeline = [said('m-a', 'a'), said('m-wake', 'wake', {}, 'system'), said('m-fresh', 'wake', { newConversation: { by: 'user' } }, 'system'), said('m-ping', 'ping'), said('m-queued', 'queued', {}, 'user')];
+  expect(lastLined(timeline.slice(0, 4), new Map([['m-wake', {}]]), turns)).toBe('a');
+  expect(lastAnswerTurn(timeline, new Map([['m-wake', {}]]), turns)).toBe('a');
+  // Unfolded, the wake's own line ends the timeline; a turn that failed with no answer leaves the previous answer's buttons.
+  expect(lastLined(timeline.slice(0, 4), new Map(), turns)).toBe('wake');
+  expect(lastAnswerTurn(timeline, new Map(), turns)).toBe('wake');
+  expect(lastLined(timeline.slice(0, 4), new Map(), [turn('a'), turn('wake', { status: 'error' }), turns[2]!, turns[3]!])).toBeNull();
+  expect(lastAnswerTurn(timeline, new Map(), [turn('a'), turn('wake', { status: 'error' }), turns[2]!, turns[3]!])).toBe('a');
+  // An unanswered running, failed or stopped user prompt leaves no resting line, while lastAnswerTurn stays on the previous answer.
+  for (const status of ['running', 'error', 'stopped'] as const) {
+    const withPrompt = [said('m-a', 'a'), said('m-u', 'u', {}, 'user')];
+    const promptTurns = [turn('a'), turn('u', { status })];
+    expect(lastLined(withPrompt, new Map(), promptTurns)).toBeNull();
+    expect(lastAnswerTurn(withPrompt, new Map(), promptTurns)).toBe('a');
+  }
+  // A running, stopped or failed turn that only streamed thinking or tools still has no answer text, so lastAnswerTurn stays on the previous answer; partial text takes it once settled.
+  const thinkingOnly = { id: 'm-r', threadId: 't', turnId: 'u', role: 'assistant', state: 'complete', createdAt: 2, parts: [{ type: 'thinking', text: 'checking' }] } as Message;
+  for (const status of ['running', 'stopped', 'error'] as const) {
+    const rows = [said('m-a', 'a'), said('m-u', 'u', {}, 'user'), thinkingOnly];
+    const state = [turn('a'), turn('u', { status })];
+    expect(lastLined(rows, new Map(), state)).toBeNull();
+    expect(lastAnswerTurn(rows, new Map(), state)).toBe('a');
+  }
+  expect(lastAnswerTurn([said('m-a', 'a'), said('m-u', 'u', {}, 'user'), said('m-partial', 'u')], new Map(), [turn('a'), turn('u', { status: 'stopped' })])).toBe('u');
+
+  // Steering classification distinguishes opening prompts from steering rows even when a history page starts mid-turn.
+  const opened = { id: 'm-1', role: 'user' as const, createdAt: 100 };
+  const steered = { id: 'm-2', role: 'user' as const, createdAt: 200 };
+  expect(isSteeringMessage(opened, 'm-1', false, false, { startedAt: 100 })).toBe(false);
+  expect(isSteeringMessage(steered, 'm-1', false, true, { startedAt: 100 })).toBe(true);
+  expect(isSteeringMessage(steered, 'm-2', true, true, { startedAt: 100 })).toBe(true);
+  expect(isSteeringMessage(steered, 'm-2', true, false, { startedAt: 100 })).toBe(true);
+  expect(isSteeringMessage(opened, 'm-1', true, false, { startedAt: 100 })).toBe(false);
 });

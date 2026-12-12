@@ -8,13 +8,15 @@ let page: BrowserPage;
 let url: string;
 const id = (name: string) => `[data-testid="${name}"]`;
 async function pointerClick(selector: string) {
+  // The sidebar and the panel slide: aim once they have landed.
+  await page.settleAnimations();
   const point = await page.evaluate<{ x: number; y: number }>(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.left + Math.min(12, r.width / 2), y:r.top + r.height / 2}; })()`);
   await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
   await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
   await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
 }
 async function capture(name: string) {
-  await page.evaluate(`Promise.all([document.fonts.ready, ...document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))])`);
+  await page.settleAnimations();
   await page.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 beforeAll(async () => {
@@ -24,7 +26,7 @@ beforeAll(async () => {
   page = await BrowserPage.launch({ url, windowSize: { width: 1310, height: 820 } });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
 }, 60_000);
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 
 test('sidebar shortcuts preserve the prompt and file edits, and toggle both panels', async () => {
   await page.evaluate(`(async () => {
@@ -41,27 +43,35 @@ test('sidebar shortcuts preserve the prompt and file edits, and toggle both pane
     await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   };
+  // Opening the file panel never folds the list (docs/internals/panel.md): it stays open beside it, and the shortcut folds it.
+  await page.waitFor(`document.querySelector('${id('right-panel')}')`);
+  expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded')`)).toBe('true');
   await chord();
   await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'false'`);
   expect(await page.evaluate(`document.querySelector('${id('composer-input')}').value`)).toBe('Keep this prompt');
   expect(await page.evaluate(`!!document.querySelector('${id('file-dirty')}')`)).toBe(true);
-  expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').title`)).toEndWith('(Ctrl+S)');
-  expect(await page.evaluate(`document.querySelector('${id('panel-toggle')}').title`)).toEndWith('(Ctrl+Alt+B)');
-  await capture('shortcut-left-collapsed.png');
   await chord();
   await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'true'`);
+  expect(await page.evaluate(`document.querySelector('${id('composer-input')}').value`)).toBe('Keep this prompt');
+  expect(await page.evaluate(`!!document.querySelector('${id('file-dirty')}')`)).toBe(true);
+  expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').title`)).toEndWith('(Ctrl+S)');
+  await chord();
+  await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'false'`);
+  expect(await page.evaluate(`document.querySelector('${id('composer-input')}').value`)).toBe('Keep this prompt');
+  expect(await page.evaluate(`!!document.querySelector('${id('file-dirty')}')`)).toBe(true);
+  await capture('shortcut-left-collapsed.png');
   // Saving in the file editor consumes Ctrl+S before it reaches the sidebar.
   await page.evaluate(`document.querySelector('${id('file-text')}').focus()`);
   await chord();
   await page.waitFor(`!document.querySelector('${id('file-dirty')}')`);
-  expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded')`)).toBe('true');
-  // A read-only editor cannot save, so Ctrl+S still reaches the thread sidebar.
+  expect(await page.evaluate(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded')`)).toBe('false');
+  // A paired device reads the file without an editor, so Ctrl+S still reaches the thread sidebar.
   await page.evaluate(`__boiteTest.workspace.active.principal = 'session'`);
-  await page.waitFor(`document.querySelector('${id('file-text')}').readOnly`);
-  await chord();
-  await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'false'`);
+  await page.waitFor(`document.querySelector('${id('file-lines')}') && !document.querySelector('${id('file-text')}')`);
   await chord();
   await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'true'`);
+  await chord();
+  await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'false'`);
   await page.evaluate(`__boiteTest.workspace.active.principal = 'owner'`);
   await page.evaluate(`document.querySelector('${id('composer-input')}').focus()`);
   await chord(true);
@@ -70,6 +80,8 @@ test('sidebar shortcuts preserve the prompt and file edits, and toggle both pane
   await page.waitFor(`document.querySelector('${id('composer-input')}').value === 'Keep this prompt'`);
   await chord(false, true);
   await page.waitFor(`!document.querySelector('${id('right-panel')}')`);
+  // Closed, the panel's door says its key.
+  expect(await page.evaluate(`document.querySelector('${id('panel-toggle')}').title`)).toEndWith('(Ctrl+Alt+B)');
   await capture('shortcut-right-collapsed.png');
   await chord(false, true);
   await page.waitFor(`document.querySelector('${id('file-text')}')?.value === '# Unsaved file'`);
@@ -80,23 +92,29 @@ test('sidebar shortcuts preserve the prompt and file edits, and toggle both pane
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1310, height: 820, deviceScaleFactor: 1, mobile: false });
   await chord(false, true);
   await page.type(id('composer-input'), '');
+  // Closing the panel no longer brings a folded list back: the shortcut does, for the layout test below.
+  await chord();
+  await page.waitFor(`document.querySelector('${id('sidebar-toggle')}').getAttribute('aria-expanded') === 'true'`);
   expect(page.errors()).toEqual([]);
 }, 30_000);
 
-test('header and project layout', async () => {
+test('header layout', async () => {
   await capture(process.env.BOITE_CAPTURE_BEFORE ? 'header-before.png' : 'header-expanded.png');
   if (process.env.BOITE_CAPTURE_BEFORE) return;
   expect(await page.evaluate(`document.querySelectorAll('${id('titlebar')}').length`)).toBe(1);
   expect(await page.evaluate(`document.querySelector('${id('titlebar')}').contains(document.querySelector('${id('thread-title')}'))`)).toBe(true);
+  // The bar names the thread alone, over the main column: the project's name left it with the redesign.
+  expect(await page.evaluate(`document.querySelector('${id('header-project')}')`)).toBeNull();
   expect(await page.evaluate(`(() => {
-    const project = document.querySelector('${id('header-project')}').getBoundingClientRect();
     const title = document.querySelector('${id('thread-title')}').getBoundingClientRect();
     const sidebar = document.querySelector('${id('sidebar')}').getBoundingClientRect();
-    return project.right <= title.left && title.left >= sidebar.right;
+    return title.left >= sidebar.right;
   })()`)).toBe(true);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 880, height: 820, deviceScaleFactor: 1, mobile: false });
   await page.evaluate('window.__boiteTest.workspace.active.setSidebarWidth(440)');
   await page.waitFor(`document.querySelector('${id('sidebar')}').getBoundingClientRect().width === 440`);
+  // The bar's left end eases along with the list's edge (RailFrame.svelte): measure once it rests.
+  await page.settleAnimations();
   expect(await page.evaluate(`document.querySelector('${id('thread-title')}').getBoundingClientRect().left >= document.querySelector('${id('sidebar')}').getBoundingClientRect().right`)).toBe(true);
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await capture('header-wide-sidebar.png');
@@ -117,7 +135,9 @@ test('header and project layout', async () => {
   await page.waitFor(`document.querySelector('${id('machine-status')}')`);
   await pointerClick(id('machine-status'));
   await page.waitFor(`document.querySelector('${id('machine-status-menu')}')`);
-  expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('machine-status-menu')} [data-row]')).slice(0,2).map(el => el.textContent.trim())`)).toEqual(['All machines', 'This PC']);
+  // This PC goes by its own name, marked as the user's.
+  const here = await page.evaluate<string>(`import('/src/lib/workspace.svelte.ts').then(({ workspace }) => workspace.active.core?.hostname ?? 'This PC')`);
+  expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('machine-status-menu')} [data-row]')).slice(0,2).map(el => el.textContent.trim())`)).toEqual(['All machines', here === 'This PC' ? here : `${here} (you)`]);
   expect(await page.evaluate(`document.querySelector('${id('machine-status-menu')} [role=separator]') !== null`)).toBe(true);
   await capture('machine-menu.png');
   await page.click(`${id('machine-status-menu')} [data-value=all]`);
@@ -127,7 +147,11 @@ test('header and project layout', async () => {
   await pointerClick(id('outline-group'));
   await page.waitFor(`document.querySelector('${id('outline-group-menu')}')`);
   await capture('message-groups.png');
-  const target = await page.evaluate<string>(`document.querySelectorAll('[data-group-message]')[12].dataset.groupMessage`);
+  const target = await page.evaluate<string | null>(`(() => {
+    const outside = Array.from(document.querySelectorAll('[data-group-message]')).filter(node => !document.querySelector('[data-mid="' + node.dataset.groupMessage + '"]'));
+    return outside[Math.floor(outside.length / 2)]?.dataset.groupMessage ?? null;
+  })()`);
+  expect(target).not.toBeNull();
   await page.click(`[data-group-message="${target}"]`);
   await page.waitFor(`!document.querySelector('${id('outline-group-menu')}')`);
   try {
@@ -199,7 +223,7 @@ test('header and project layout', async () => {
     const account = store.accountsOf('codex')[0];
     await store.createThread({projectId:store.projects[0].id,providerId:'codex',accountId:account.id,model:'default',permissionMode:'default',title:'Review the next change'});
   })()`);
-  await page.waitFor(`document.querySelector('${id('composer-picker')}').textContent.includes('GPT 5.6 Sol')`);
+  await page.waitFor(`document.querySelector('${id('composer-picker')}').textContent.includes('GPT 6.1 Sol')`);
   expect(await page.evaluate(`document.querySelector('${id('composer-picker')}').getBoundingClientRect().height`)).toBeGreaterThanOrEqual(30);
   await capture('composer-preset.png');
   await page.evaluate(`document.documentElement.dataset.theme = 'light'`);

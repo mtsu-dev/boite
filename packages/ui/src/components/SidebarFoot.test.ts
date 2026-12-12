@@ -1,0 +1,170 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { FakeClient } from '../lib/fake-client';
+import { Store, store as primary } from '../lib/store.svelte';
+import { strings } from '../lib/strings';
+import { inbox } from '../lib/inbox.svelte';
+import { workspace } from '../lib/workspace.svelte';
+import { announcements } from '../lib/announcements.svelte';
+import { agentDirectory } from '../lib/agent-directory.svelte';
+import SidebarFoot from './SidebarFoot.svelte';
+
+let mounted: ReturnType<typeof mount> | undefined;
+let stores: Store[] = [];
+const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
+afterEach(async () => {
+  if (mounted) await unmount(mounted);
+  mounted = undefined;
+  for (const store of stores) { store.client?.close(); store.detach(); }
+  stores = [];
+  workspace.machines = [];
+  workspace.active = primary;
+  inbox.open = false;
+  announcements.follow(null, false);
+  history.replaceState(null, '', '/');
+  document.body.innerHTML = '';
+});
+
+/** A machine over the fake core, its seed's two idle threads a failure and a thread its agent put toward Done, neither read yet. */
+async function machine(id: string): Promise<Store> {
+  const store = new Store();
+  store.machineId = id;
+  store.attach(new FakeClient({ delayMs: 0 }));
+  await store.connect();
+  store.threads = store.threads.map(thread =>
+    thread.id === 't-trace' ? { ...thread, status: 'error', unread: true }
+      : thread.id === 't-descriptors' ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null }
+        : thread);
+  stores.push(store);
+  return store;
+}
+
+const marked = (call: { mock: { calls: unknown[][] } }) => call.mock.calls
+  .filter(([method]) => method === 'threads.markRead')
+  .map(([, params]) => (params as { threadId: string }).threadId);
+
+test("a middle click on the list foot's Activity clears the finished rows on every machine and leaves the rest", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  const calls = stores.map(store => vi.spyOn(store.client!, 'call'));
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
+  const badge = () => document.querySelector('[data-testid=rail-activity-waiting]')?.textContent ?? null;
+  const asks = { questions: local.pendingQuestions.length, permissions: local.pendingPermissions.length };
+  const before = badge();
+  expect(before).not.toBeNull();
+  // Its name card says the gesture.
+  expect(button.parentElement!.querySelector('.rail-name')!.textContent).toContain(strings.app.rail.middleClickFinished);
+
+  const press = new MouseEvent('mousedown', { button: 1, bubbles: true, cancelable: true });
+  button.dispatchEvent(press);
+  await settle();
+  // The press alone stops the browser's scrolling and clears nothing: the release on the button does.
+  expect(press.defaultPrevented).toBe(true);
+  for (const call of calls) expect(marked(call)).toEqual([]);
+  button.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+  await settle();
+  // Activity does not open.
+  expect(inbox.open).toBe(false);
+  // Each machine's own core is told about its finish alone, the same id on both since ids collide between machines.
+  for (const call of calls) expect(marked(call)).toEqual(['t-descriptors']);
+  for (const store of stores) {
+    const unread = (id: string) => store.threads.find(thread => thread.id === id)!.unread;
+    expect([unread('t-descriptors'), unread('t-trace')]).toEqual([false, true]);
+  }
+  // The failure, the questions and the permissions stay, and so does the badge that counts them.
+  expect({ questions: local.pendingQuestions.length, permissions: local.pendingPermissions.length }).toEqual(asks);
+  expect(badge()).toBe(before);
+});
+
+test("the list foot's Activity still opens on a left click and clears nothing", async () => {
+  const local = await machine('local');
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }];
+  workspace.active = local;
+  const call = vi.spyOn(local.client!, 'call');
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
+  button.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true }));
+  button.click();
+  await settle();
+  expect(inbox.open).toBe(true);
+  expect(marked(call)).toEqual([]);
+  expect(local.threads.find(thread => thread.id === 't-descriptors')!.unread).toBe(true);
+});
+
+test("unread news puts a dot on the list foot's Activity, never a number, and only while nothing waits", async () => {
+  history.replaceState(null, '', '/?announcements=seed');
+  const local = await machine('local');
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }];
+  workspace.active = local;
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await vi.waitFor(async () => { await settle(); expect(announcements.unread).toBe(2); });
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=nav-activity]')!;
+  const count = () => document.querySelector('[data-testid=rail-activity-waiting]')?.textContent ?? null;
+  const dot = () => document.querySelector('[data-testid=nav-activity] [data-testid=activity-news-dot]');
+  // No megaphone of its own any more: the news lives in Activity.
+  expect(document.querySelector('[data-testid=nav-announcements]')).toBeNull();
+  // The seed's two threads wait: the count shows them, the news adds nothing to it and keeps its dot back.
+  const waiting = count();
+  expect(waiting).not.toBeNull();
+  expect(dot()).toBeNull();
+  expect(button.getAttribute('aria-label')).toContain(waiting!);
+
+  local.threads = [];
+  await settle();
+  expect(count()).toBeNull();
+  expect(dot()).not.toBeNull();
+  expect(button.getAttribute('aria-label')).toBe(strings.mobile.activity);
+  // A screen reader hears the news through the words the button is described by.
+  expect(document.getElementById(button.getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+
+  await announcements.markRead(announcements.items.filter(item => !item.read));
+  await vi.waitFor(async () => { await settle(); expect(dot()).toBeNull(); });
+  expect(document.getElementById('nav-activity-news')).toBeNull();
+});
+
+test("the list foot counts the conversations and mochis at work on every machine, then their subagents, and hides at rest", async () => {
+  const [local, remote] = [await machine('local'), await machine('home')];
+  workspace.machines = [{ id: 'local', label: 'Local', store: local }, { id: 'home', label: 'Workstation', store: remote }];
+  workspace.active = local;
+  const rest = (store: Store) => store.threads.map(thread => ({ ...thread, status: 'idle' as const, openQuestions: 0, backgroundWork: null, backgroundWait: null, unread: false }));
+  for (const store of stores) store.threads = rest(store);
+  mounted = mount(SidebarFoot, { target: document.body, props: { store: local } });
+  await settle();
+  const chip = () => document.querySelector<HTMLElement>('[data-testid=foot-work]');
+  expect(chip()).toBeNull();
+
+  // One conversation at work on each machine, and a subagent under the local one.
+  for (const store of stores) store.threads = rest(store).map(thread => thread.id === 't-trace' ? { ...thread, status: 'running' as const } : thread);
+  const parent = local.threads.find(thread => thread.id === 't-trace')!;
+  local.threads = [...local.threads, { ...parent, id: 't-helper', title: 'Helper', parentThreadId: parent.id }];
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')?.textContent).toBe('1');
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work, 1 subagent');
+
+  // A mochi mid-turn in its own conversation joins them; waiting on the user, it is not at work.
+  agentDirectory(local).snapshot = { profiles: [{ id: 'agent-1', name: 'Mira', status: 'active' }], sessions: [{ id: 'session-1', agentId: 'agent-1' }],
+    work: [], runs: [], entrusted: [] } as never;
+  const mochi = (status: 'running' | 'waiting') => local.threads.map(thread => thread.id === 't-descriptors' ? { ...thread, agentSessionId: 'session-1', status } : thread);
+  local.threads = mochi('running');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('3');
+  expect(chip()!.getAttribute('aria-label')).toBe('3 threads and mochis at work, 1 subagent');
+  local.threads = mochi('waiting');
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-threads]')?.textContent).toBe('2');
+
+  // The subagent done: no empty subagent number beside the conversations still at work.
+  local.threads = local.threads.map(thread => thread.id === 't-helper' ? { ...thread, status: 'idle' as const } : thread);
+  await settle();
+  expect(chip()?.querySelector('[data-testid=foot-work-subagents]')).toBeNull();
+  expect(chip()!.getAttribute('aria-label')).toBe('2 threads and mochis at work');
+
+  for (const store of stores) store.threads = rest(store);
+  await settle();
+  expect(chip()).toBeNull();
+});

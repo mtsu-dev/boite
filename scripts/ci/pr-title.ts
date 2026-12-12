@@ -10,11 +10,13 @@ export function titleProblem(title: string): string | undefined {
   const type = match[1]!;
   if (!(TYPES as readonly string[]).includes(type)) return `unknown type "${type}", expected one of ${TYPES.join(', ')}`;
   if (match[3]!.endsWith('.')) return 'the summary ends with a period';
+  if (title.includes('\u2014')) return 'the title contains an em dash (U+2014): use a comma, colon or parentheses';
   return undefined;
 }
 
 if (import.meta.main) {
-  const title = process.env.PR_TITLE ?? '';
+  // A merge group passes its head commit's message: the squash title, then any body.
+  const title = (process.env.PR_TITLE ?? '').split('\n')[0]!;
   const problem = titleProblem(title);
   if (problem) {
     console.log(`::error title=Pull request title::${problem}`);

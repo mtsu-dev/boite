@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { MESSAGE_PAGE, MESSAGE_PAGE_MAX } from '@boite/contracts';
-import type { Message } from '@boite/contracts';
+import { MESSAGE_PAGE, MESSAGE_PAGE_MAX, MESSAGE_PAGE_MAX_BYTES, RPC_MAX_FRAME_BYTES, THINKING_PREVIEW_CHARS } from '@boite/contracts';
+import type { Message, MessagePart } from '@boite/contracts';
+import type { CoreClient } from '../src/client.ts';
+import { noisyPng } from './fixtures/noisy-png.ts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
 
 let harness: TestCore;
 
@@ -93,6 +96,67 @@ describe('message paging', () => {
     expect(walked.at(-1)).toBe('msg_0299');
     expect(walked).toEqual([...walked].sort());
   });
+
+  test('serialized UTF-8 bounds large pages and reconnect tails without losing messages over WsClient', async () => {
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    // Each unit uses five UTF-16 code units but ten bytes after JSON escaping.
+    const text = '\u{1f600}\n"\\'.repeat(512 * 1024);
+    seed(threadId, 7);
+    for (const message of harness.core.journal.listMessages(threadId)) {
+      harness.core.journal.putMessage({ ...message, parts: [{ type: 'text', text }] });
+    }
+    const initial = harness.core.threads.get(threadId);
+    expect(Buffer.byteLength(JSON.stringify(initial.messages))).toBeLessThanOrEqual(MESSAGE_PAGE_MAX_BYTES);
+    expect(initial.messages).toHaveLength(2);
+    // An untouched old row is not decoded while opening only the latest page.
+    harness.core.journal.db.query('UPDATE messages SET parts = ? WHERE id = ?').run('{', 'msg_0000');
+    expect(ids(harness.core.threads.get(threadId).messages)).toEqual(ids(initial.messages));
+    harness.core.journal.db.query('UPDATE messages SET parts = ? WHERE id = ?').run(JSON.stringify([{ type: 'text', text }]), 'msg_0000');
+    const fallback = harness.core.threads.get(threadId, 'msg_0000');
+    expect(fallback.messagesFrom).toBeUndefined();
+    expect(ids(fallback.messages)).toEqual(ids(initial.messages));
+    const tail = harness.core.threads.get(threadId, 'msg_0005');
+    expect(tail.messagesFrom).toBe('msg_0005');
+    expect(ids(tail.messages)).toEqual(['msg_0005', 'msg_0006']);
+
+    // Exercise the browser transport without adding DOM globals to the core's compiler.
+    const { WsClient } = await import(new URL('../../ui/src/lib/client.ts', import.meta.url).href);
+    const client: Pick<CoreClient, 'call' | 'close'> & { connect(): Promise<unknown> } =
+      new WsClient({ url: harness.url, token: harness.token, reconnect: false });
+    try {
+      await client.connect();
+      const first = await client.call('threads.get', { threadId, after: 'msg_0000' });
+      expect(first.messagesFrom).toBeUndefined();
+      const walked = ids(first.messages);
+      let cursor = first.messagesBefore;
+      let pages = 1;
+      while (cursor !== null) {
+        const page = await client.call('messages.list', { threadId, before: cursor, limit: MESSAGE_PAGE_MAX });
+        expect(Buffer.byteLength(JSON.stringify(page.messages))).toBeLessThanOrEqual(MESSAGE_PAGE_MAX_BYTES);
+        expect(Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id: 999, result: page }))).toBeLessThan(RPC_MAX_FRAME_BYTES);
+        for (const message of page.messages) {
+          expect(message.parts[0]?.type).toBe('text');
+          expect(message.parts[0]?.type === 'text' && message.parts[0].text === text).toBe(true);
+        }
+        walked.unshift(...ids(page.messages));
+        cursor = page.before;
+        expect(++pages).toBeLessThan(10);
+      }
+      expect(walked).toEqual(Array.from({ length: 7 }, (_, i) => `msg_${String(i).padStart(4, '0')}`));
+      expect(pages).toBe(4);
+      const attached = await echoThread(harness, owner, 'Complete bundle');
+      const data = 'A'.repeat(Math.ceil(5 * 1024 * 1024 / 3) * 4 - 1) + '=';
+      harness.core.journal.putMessage({ id: 'msg_bundle', threadId: attached.threadId, turnId: 'trn_bundle', role: 'user', state: 'complete', createdAt: 1,
+        parts: ['first.bin', 'second.bin'].map(name => ({ type: 'file', name, mimeType: 'application/octet-stream', data })) });
+      const bundle = await client.call('threads.get', { threadId: attached.threadId, after: 'msg_bundle' });
+      expect(bundle.messagesFrom).toBeUndefined();
+      expect(bundle.messages).toHaveLength(1);
+      expect(bundle.messagesBefore).toBeNull();
+      expect(Buffer.byteLength(JSON.stringify(bundle.messages))).toBeGreaterThan(MESSAGE_PAGE_MAX_BYTES);
+      expect(bundle.messages[0]?.parts.filter(part => part.type === 'file').every(part => part.data === data)).toBe(true);
+    } finally { client.close(); }
+  }, 60_000);
 
   test('a limit is honoured and never exceeds the maximum', async () => {
     const client = await harness.connect();
@@ -223,5 +287,194 @@ describe('message paging', () => {
     seed(threadId, 300);
 
     expect(harness.core.journal.listMessages(threadId)).toHaveLength(300);
+  });
+});
+
+/** A failed call's message, or 'none'. */
+async function refusal(call: Promise<unknown>): Promise<string> {
+  try {
+    await call;
+    return 'none';
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
+describe('opening where the reader was', () => {
+  test('around a message far up, the page is centred on it and pages down to the end without a gap', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    seed(threadId, 300);
+
+    const thread = await client.call('threads.get', { threadId, around: 'msg_0100' });
+    const half = Math.floor(MESSAGE_PAGE / 2);
+    expect(thread.messages).toHaveLength(MESSAGE_PAGE);
+    expect(ids(thread.messages).at(0)).toBe(`msg_${String(100 - half).padStart(4, '0')}`);
+    expect(ids(thread.messages)).toContain('msg_0100');
+    expect(thread.messagesBefore).toBe(ids(thread.messages)[0]!);
+    expect(thread.messagesAfter).toBe(ids(thread.messages).at(-1)!);
+
+    const single = await client.call('threads.get', { threadId, around: 'msg_0100', limit: 1 });
+    expect(ids(single.messages)).toEqual(['msg_0100']);
+    expect(single.messagesBefore).toBe('msg_0100');
+    expect(single.messagesAfter).toBe('msg_0100');
+
+    const walked = [...ids(thread.messages)];
+    let cursor = thread.messagesAfter ?? null;
+    while (cursor !== null) {
+      const page = await client.call('messages.list', { threadId, after: cursor });
+      expect(page.before).toBeNull();
+      walked.push(...ids(page.messages));
+      cursor = page.after ?? null;
+    }
+    expect(walked.at(-1)).toBe('msg_0299');
+    expect(new Set(walked).size).toBe(walked.length);
+    expect(walked).toEqual([...walked].sort());
+    expect(walked).toHaveLength(300 - (100 - half));
+  });
+
+  test('every page says where it sits, and any stretch reads by position without walking to it', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    seed(threadId, 300);
+
+    expect((await client.call('threads.get', { threadId })).messageOffset).toBe(180);
+    expect((await client.call('threads.get', { threadId, around: 'msg_0100' })).messageOffset).toBe(100 - Math.floor(MESSAGE_PAGE / 2));
+    const resumed = await client.call('threads.get', { threadId, after: 'msg_0290' });
+    expect(resumed.messagesFrom).toBe('msg_0290');
+    expect(resumed.messageOffset).toBe(290);
+    expect((await client.call('messages.list', { threadId, before: 'msg_0180' })).offset).toBe(60);
+    expect((await client.call('messages.list', { threadId, after: 'msg_0010', limit: 2 })).offset).toBe(11);
+
+    const top = await client.call('messages.list', { threadId, from: 0, limit: 3 });
+    expect(ids(top.messages)).toEqual(['msg_0000', 'msg_0001', 'msg_0002']);
+    expect([top.before, top.after, top.offset]).toEqual([null, 'msg_0002', 0]);
+    const middle = await client.call('messages.list', { threadId, from: 150, limit: 2 });
+    expect(ids(middle.messages)).toEqual(['msg_0150', 'msg_0151']);
+    expect([middle.before, middle.after, middle.offset]).toEqual(['msg_0150', 'msg_0151', 150]);
+    const end = await client.call('messages.list', { threadId, from: 298 });
+    expect([ids(end.messages), end.after]).toEqual([['msg_0298', 'msg_0299'], null]);
+    expect((await client.call('messages.list', { threadId, from: 400 })).messages).toEqual([]);
+    // The offset is a count on the index: the rowid scan the planner picks reads no message row.
+    const plan = harness.core.journal.db.query('EXPLAIN QUERY PLAN SELECT rowid FROM messages WHERE thread_id = ? ORDER BY rowid LIMIT 1 OFFSET ?').all(threadId, 10) as { detail: string }[];
+    expect(plan.map((row) => row.detail).join(' | ')).toContain('messages_by_thread');
+  });
+
+  test('a message the last page holds, or one the thread does not, opens on the last page', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    seed(threadId, 300);
+
+    for (const around of ['msg_0250', 'msg_nope']) {
+      const thread = await client.call('threads.get', { threadId, around });
+      expect(ids(thread.messages).at(-1)).toBe('msg_0299');
+      expect(thread.messagesBefore).toBe('msg_0180');
+      expect(thread.messagesAfter).toBeUndefined();
+    }
+  });
+
+  test('messages.list takes exactly one cursor', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    seed(threadId, 5);
+    const expected = 'messages.list takes exactly one of before, for older messages, after, for newer ones, or from, a position';
+    expect(await refusal(client.call('messages.list', { threadId, before: 'msg_0003', after: 'msg_0001' }))).toBe(expected);
+    expect(await refusal(client.call('messages.list', { threadId, before: 'msg_0003', from: 0 }))).toBe(expected);
+    expect(await refusal(client.call('messages.list', { threadId }))).toBe(expected);
+    expect(await refusal(client.call('messages.list', { threadId, from: -1 }))).toContain('messages.list.from: expected a whole number');
+    expect(await refusal(client.call('messages.list', { threadId, from: 1.5 }))).toContain('messages.list.from: expected a whole number');
+    expect(await refusal(client.call('messages.list', { threadId, after: 'msg_nope' }))).toBe(`message msg_nope is not a message of thread ${threadId}`);
+  });
+
+  test('compactImages leaves a large picture on the core with its size, and messages.attachment reads it back', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const big = 'A'.repeat(12_000);
+    const parts: MessagePart[] = [
+      { type: 'text', text: 'look' },
+      { type: 'image', mimeType: 'image/png', data: big, alt: null },
+      { type: 'image', mimeType: 'image/png', data: noisyPng(16, 16), alt: 'icon' },
+    ];
+    harness.core.journal.putMessage({ id: 'msg_pictures', threadId, turnId: 'trn_seed', role: 'user', parts, state: 'complete', createdAt: 5_000 });
+
+    const light = (await client.call('threads.get', { threadId, compactImages: true })).messages.find((message) => message.id === 'msg_pictures')!;
+    expect(light.parts[1]).toEqual({ type: 'image', mimeType: 'image/png', data: '', alt: null, bytes: 9_000, dataDeferred: true });
+    expect(light.parts[2]).toEqual(parts[2]!);
+    expect((await client.call('messages.attachment', { threadId, messageId: 'msg_pictures', partIndex: 1 })).data).toBe(big);
+    // Without the flag the page is what it always was.
+    expect((await client.call('threads.get', { threadId })).messages.find((message) => message.id === 'msg_pictures')!.parts).toEqual(parts);
+  });
+});
+
+
+describe('deferred reasoning', () => {
+  // A heading first and another at the end: a 200-character preview alone would title the step "Reading the driver".
+  const reasoning = `**Reading the driver**\n\n${'The session reads its options from the descriptor, then the profile. '.repeat(12)}\n\n**Checking the tests**\n\nThere are three of them.`;
+  const finished: MessagePart = { type: 'thinking', text: reasoning, startedAt: 1_000, finishedAt: 9_000 };
+  const short: MessagePart = { type: 'thinking', text: 'A short thought.', startedAt: 1_000, finishedAt: 2_000 };
+
+  test('a light page sends finished reasoning as a preview with its title, and messages.thinking reads it whole', async () => {
+    const client = await harness.connect();
+    expect(client.core.features?.deferredThinking).toBe(true);
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_thought', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, short, { type: 'text', text: 'Done.' }], state: 'complete', createdAt: 5_000 });
+
+    for (const page of [
+      (await client.call('threads.get', { threadId, compactThinking: true })).messages,
+      (await client.call('messages.list', { threadId, from: 0, compactThinking: true })).messages,
+    ]) {
+      const parts = page.find((message) => message.id === 'msg_thought')!.parts;
+      const preview = parts[0] as Extract<MessagePart, { type: 'thinking' }>;
+      expect(preview).toMatchObject({ type: 'thinking', textDeferred: true, title: 'Checking the tests', startedAt: 1_000, finishedAt: 9_000 });
+      expect(preview.text.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+      expect(reasoning.startsWith(preview.text)).toBe(true);
+      // A thought no longer than a preview, and the answer, come as they are.
+      expect(parts.slice(1)).toEqual([short, { type: 'text', text: 'Done.' }]);
+    }
+    expect(await client.call('messages.thinking', { threadId, messageId: 'msg_thought', partIndex: 0 })).toEqual({ text: reasoning });
+    // Without the flag the page is what it always was.
+    expect((await client.call('threads.get', { threadId })).messages.find((message) => message.id === 'msg_thought')!.parts[0]).toEqual(finished);
+  });
+
+  test('the running turn keeps its reasoning whole, and a part that is not reasoning is refused by name', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    harness.core.journal.putMessage({ id: 'msg_live', threadId, turnId: 'trn_seed', role: 'assistant', parts: [finished, { type: 'text', text: 'Writing' }], state: 'streaming', createdAt: 5_000 });
+    const live = (await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_live')!;
+    expect(live.parts[0]).toEqual(finished);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: 1 }))).toThrow(/part 1 of message msg_live is not reasoning/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_missing', partIndex: 0 }))).toThrow(/msg_missing/);
+    expect(await thrown(client.call('messages.thinking', { threadId, messageId: 'msg_live', partIndex: -1 }))).toThrow(/partIndex/);
+    expect(await thrown(client.call('threads.get', { threadId, compactThinking: 'yes' as never }))).toThrow(/compactThinking/);
+  });
+
+  test('a preview never outweighs its step, and a page that drops tools keeps reasoning whole so its part numbers hold', async () => {
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    // One long sentence with no heading: its title is the whole step.
+    const sentence: MessagePart = { type: 'thinking', text: '\u601d'.repeat(700), startedAt: 1_000, finishedAt: 2_000 };
+    // Short enough that a 200-character title would make the preview heavier.
+    const tight: MessagePart = { type: 'thinking', text: `${'\u601d'.repeat(200)} ${'a'.repeat(250)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const tool: MessagePart = { type: 'tool', toolId: 'tool_1', name: 'Read', input: {}, status: 'done', output: 'ok' } as MessagePart;
+    harness.core.journal.putMessage({ id: 'msg_long', threadId, turnId: 'trn_seed', role: 'assistant', parts: [sentence, tight], state: 'complete', createdAt: 5_000 });
+    harness.core.journal.putMessage({ id: 'msg_tools', threadId, turnId: 'trn_seed', role: 'assistant', parts: [tool, finished, short], state: 'complete', createdAt: 6_000 });
+    const page = (await client.call('threads.get', { threadId, compactThinking: true })).messages;
+    const [title, whole] = page.find((message) => message.id === 'msg_long')!.parts as Extract<MessagePart, { type: 'thinking' }>[];
+    expect(title!.textDeferred).toBe(true);
+    expect(title!.title!.length).toBeLessThanOrEqual(THINKING_PREVIEW_CHARS);
+    expect(Buffer.byteLength(title!.text) + Buffer.byteLength(title!.title!)).toBeLessThan(Buffer.byteLength((sentence as { text: string }).text));
+    expect(whole).toEqual(tight);
+    // A step just past the inline length whose long title leaves under a preview's worth of savings comes whole.
+    const close: MessagePart = { type: 'thinking', text: `${'Weigh each option. '.repeat(11)}\n\n${'The fence goes missing when the writer trims the last line '.repeat(4)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_close', threadId, turnId: 'trn_seed', role: 'assistant', parts: [close], state: 'complete', createdAt: 5_500 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_close')!.parts[0]).toEqual(close);
+    // A preview that would be blank could never be opened; JSON escapes count in what a preview saves.
+    const blank: MessagePart = { type: 'thinking', text: `${' '.repeat(201)}${'Then the words come. '.repeat(20)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const quotes: MessagePart = { type: 'thinking', text: `${'"'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    const controls: MessagePart = { type: 'thinking', text: `${'\u0001'.repeat(200)}${'a'.repeat(440)}`, startedAt: 1_000, finishedAt: 2_000 };
+    harness.core.journal.putMessage({ id: 'msg_escaped', threadId, turnId: 'trn_seed', role: 'assistant', parts: [blank, quotes, controls], state: 'complete', createdAt: 5_600 });
+    expect((await client.call('threads.get', { threadId, compactThinking: true })).messages.find((message) => message.id === 'msg_escaped')!.parts).toEqual([blank, quotes, controls]);
+    const dropped = (await client.call('threads.get', { threadId, compactThinking: true, omitTools: true })).messages.find((message) => message.id === 'msg_tools')!;
+    expect(dropped.parts).toEqual([finished, short]);
   });
 });

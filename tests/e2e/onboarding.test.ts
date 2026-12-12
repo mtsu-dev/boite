@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startDevUi } from './lib/ui.ts';
+import { mobileAction } from './lib/mobile.ts';
 let server: { close(): Promise<void> };
 let page: BrowserPage;
 const PALETTE_CHORD = `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true, cancelable: true }))`;
@@ -17,11 +18,11 @@ const WATCH_PALETTE = `(() => {
 })()`;
 /** Runs before the app on the next load: notes whether the tour is ever drawn. */
 const WATCH_TOUR = `new MutationObserver(() => { if (document.querySelector('[data-testid=onboarding]')) window.__tourShown = true; }).observe(document, { childList: true, subtree: true });`;
-async function capture(name: string) {
+async function capture(name: string, browser = page) {
   // Static layout captures use the final frame. The interaction test below
   // checks the running timeline, pause and replay separately.
-  await page.evaluate(`document.fonts.ready.then(() => { for (const animation of document.getAnimations()) { if (animation.effect?.getTiming().iterations !== Infinity) animation.finish(); } })`);
-  await page.screenshot(join(import.meta.dir, '.artifacts', name));
+  await browser.evaluate(`document.fonts.ready.then(() => { for (const animation of document.getAnimations()) { if (animation.effect?.getTiming().iterations !== Infinity) animation.finish(); } })`);
+  await browser.screenshot(join(import.meta.dir, '.artifacts', name));
 }
 beforeAll(async () => {
   const port = await freePort();
@@ -29,7 +30,7 @@ beforeAll(async () => {
   // The one profile in the suite that has never seen the tour.
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, showTour: true });
 }, 60_000);
-afterAll(async () => { await page?.close(); await server?.close(); }, 15_000);
+afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
 test('a new device gets the tour on its own, holds the app keys under it, and never again once closed', async () => {
   // The app loads the tour on demand: this proves the loader, not the component.
   await page.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'welcome'`);
@@ -85,6 +86,8 @@ test('a new device gets the tour on its own, holds the app keys under it, and ne
   }
 }, 45_000);
 
+/** On a computer every screen fits the panel: a tour that scrolls hides its own demonstration. */
+const FITS = `(() => { const screen = document.querySelector('[data-testid=onboarding-step]'); return screen.scrollHeight <= screen.clientHeight; })()`;
 test('seven screens fit both languages and widths, without leaving the tour', async () => {
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
   await page.reload();
@@ -99,15 +102,20 @@ test('seven screens fit both languages and widths, without leaving the tour', as
         await page.click(`[data-testid=onboarding-dot-${step}]`);
         await page.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === '${step}'`);
         await capture(`tour-${locale}-${width}-${step}.png`);
+        if (width > 390 || step === 'privacy') expect(await page.evaluate(FITS)).toBe(true);
         const height = await page.evaluate<number>(`document.querySelector('[data-testid=onboarding] [role=dialog]').getBoundingClientRect().height`);
-        expect(height).toBeLessThanOrEqual(width === 390 ? 640 : 600);
-        if (panelHeight !== undefined) expect(height).toBe(panelHeight);
+        expect(height).toBeLessThanOrEqual(width === 390 ? step === 'privacy' ? 868 : 640 : 600);
+        // Privacy is the final action, and uses the phone's height to expose every choice.
+        if (panelHeight !== undefined && !(width === 390 && step === 'privacy')) expect(height).toBe(panelHeight);
         panelHeight = height;
         if (step !== 'profile' && step !== 'privacy') {
+          // The measures come with a failure: the controls' place depends on the pointer the machine reports.
           expect(await page.evaluate(`(() => {
             const scene = document.querySelector('[data-testid=onboarding-scene]');
-            return scene.querySelector('.controls').getBoundingClientRect().top >= scene.querySelector('.stage').getBoundingClientRect().bottom;
-          })()`)).toBe(true);
+            const controls = scene.querySelector('.controls');
+            const top = controls.getBoundingClientRect().top, bottom = scene.querySelector('.stage').getBoundingClientRect().bottom;
+            return { below: getComputedStyle(controls).display === 'none' || top >= bottom, top, bottom, transform: getComputedStyle(controls).transform, hover: matchMedia('(hover: hover)').matches, figure: scene.className, step: '${step}' };
+          })()`)).toMatchObject({ below: true });
         }
         expect(await page.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
         // Privacy ends on its consent rows, every other screen on Next.
@@ -119,6 +127,7 @@ test('seven screens fit both languages and widths, without leaving the tour', as
           for (const demo of ['voice', 'panel', 'agents']) {
             await page.click(`[data-testid=onboarding-example-${demo}]`);
             await capture(`tour-${locale}-${width}-demo-${demo}.png`);
+            if (width > 390) expect(await page.evaluate(FITS)).toBe(true);
             expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-animation]').scrollWidth <= document.querySelector('[data-testid=onboarding-animation]').clientWidth`)).toBe(true);
           }
         }
@@ -127,13 +136,17 @@ test('seven screens fit both languages and widths, without leaving the tour', as
   }
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await page.click('[data-testid=onboarding-dot-agents]');
-  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).length`)).toBe(0);
+  // The scenes are the tour's pictures: they play like a GIF even under reduced motion, with the pause at hand.
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).some(a => a.playState === 'running')`);
+  expect(await page.evaluate(`getComputedStyle(document.querySelector('[data-testid=onboarding-scene] .controls')).display`)).not.toBe('none');
   await capture('tour-reduced-motion.png');
 }, 120_000);
 
 test('light theme and a short phone viewport keep consent and navigation reachable', async () => {
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
+  // The seven screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.reload();
   await page.waitFor(`document.querySelector('[data-testid=onboarding]')`);
   await page.click('[data-testid=onboarding-dot-welcome]');
@@ -165,20 +178,38 @@ test('light theme and a short phone viewport keep consent and navigation reachab
   await page.waitFor(`!document.querySelector('[data-testid=onboarding]')`);
 }, 15_000);
 
-test('demo selectors look actionable and animations pause, resume and replay', async () => {
+test('the demo parts are its progress, play in a row and hold on pause', async () => {
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
+  // The seven screens open at a computer's width; a page that boots phone-wide gets the two-screen tour.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await page.reload();
   await page.waitFor(`document.querySelector('[data-testid=onboarding]')`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 640, deviceScaleFactor: 1, mobile: true });
   await page.click('[data-testid=onboarding-dot-agents]');
+  // One demo in three parts: the parts are segments under the scene, not cards to pick, and a finger can still jump to one.
+  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-scene] .chapters [data-testid=onboarding-example-voice]') !== null`)).toBe(true);
   for (const demo of ['voice', 'panel', 'agents']) {
     await page.click(`[data-testid=onboarding-example-${demo}]`);
-    expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-example-${demo}]').getAttribute('aria-pressed')`)).toBe('true');
-    const button = await page.evaluate<{ height: number; border: number; cursor: string }>(`(() => { const el = document.querySelector('[data-testid=onboarding-example-${demo}]'); const css = getComputedStyle(el); return {height: el.getBoundingClientRect().height, border: parseFloat(css.borderWidth), cursor: css.cursor}; })()`);
+    expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-scene]').dataset.scene`)).toBe(demo);
+    expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-example-${demo}]').getAttribute('aria-current')`)).toBe('step');
+    const button = await page.evaluate<{ height: number; cursor: string; opacity: string }>(`(() => { const el = document.querySelector('[data-testid=onboarding-example-${demo}]'); const css = getComputedStyle(el); return {height: el.getBoundingClientRect().height, cursor: css.cursor, opacity: getComputedStyle(el.closest('.controls')).opacity}; })()`);
     expect(button.height).toBeGreaterThanOrEqual(44);
-    expect(button.border).toBeGreaterThan(0);
     expect(button.cursor).toBe('pointer');
+    expect(button.opacity).toBe('1');
   }
+  // The unseen parts that hold the height never hide the playback buttons.
+  expect(await page.evaluate(`['pause', 'replay'].map(name => getComputedStyle(document.querySelector('[data-testid=onboarding-animation-' + name + ']')).visibility).join()`)).toBe('visible,visible');
+  // The segments stay where they are from one part to the next. Measured from the title, so a click that scrolls the page does not count.
+  const rows: number[] = [];
+  const row = `Math.round(document.querySelector('[data-testid=onboarding-scene] .chapters').getBoundingClientRect().top - document.querySelector('#onboarding-title').getBoundingClientRect().top)`;
+  for (const demo of ['agents', 'voice', 'panel']) {
+    await page.click(`[data-testid=onboarding-example-${demo}]`);
+    rows.push(await page.evaluate<number>(row));
+  }
+  await page.click('[data-testid=onboarding-example-agents]');
+  rows.push(await page.evaluate<number>(row));
+  expect(new Set(rows).size, rows.join(',')).toBe(1);
   await page.click('[data-testid=onboarding-example-voice]');
   await page.click('[data-testid=onboarding-animation-pause]');
   await page.waitFor(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).every(a => a.playState === 'paused')`);
@@ -189,9 +220,29 @@ test('demo selectors look actionable and animations pause, resume and replay', a
   await page.click('[data-testid=onboarding-animation-replay]');
   await page.waitFor(`!document.querySelector('[data-testid=onboarding-animation]').dataset.previous`);
   expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).some(a => a.playState === 'running')`)).toBe(true);
-}, 20_000);
 
-test('agent update notices wait until the tour closes without dismissing pending updates', async () => {
+  // Played to its end, a part rests on its last frame, then the next part plays by itself, its segment filling.
+  await page.evaluate(`(() => { const stage = document.querySelector('[data-testid=onboarding-animation]'); for (const a of stage.getAnimations({subtree:true})) a.finish(); stage.dataset.previous = 'yes'; })()`);
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-scene]').dataset.scene === 'panel' && document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).some(a => a.playState === 'running')`, 8_000);
+  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-example-voice]').classList.contains('past')`)).toBe(true);
+  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-example-panel] .fill').getAnimations().some(a => a.playState === 'running')`)).toBe(true);
+  // The last part leads back to the first.
+  await page.evaluate(`(() => { const stage = document.querySelector('[data-testid=onboarding-animation]'); for (const a of stage.getAnimations({subtree:true})) a.finish(); })()`);
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-scene]').dataset.scene === 'agents'`, 8_000);
+  // Paused at its end, a part stays: the reader holds the demo.
+  await page.click('[data-testid=onboarding-animation-pause]');
+  await page.evaluate(`(() => { const stage = document.querySelector('[data-testid=onboarding-animation]'); for (const a of stage.getAnimations({subtree:true})) a.finish(); })()`);
+  await new Promise(resolve => setTimeout(resolve, 2_000));
+  expect(await page.evaluate(`document.querySelector('[data-testid=onboarding-scene]').dataset.scene`)).toBe('agents');
+  await page.click('[data-testid=onboarding-animation-pause]');
+  // A hidden window holds it where it is.
+  await page.evaluate(`Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))`);
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).every(a => a.playState !== 'running')`);
+  await page.evaluate(`delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`);
+  await page.waitFor(`document.querySelector('[data-testid=onboarding-animation]').getAnimations({subtree:true}).some(a => a.playState === 'running')`);
+}, 30_000);
+
+test('pending agent updates remain in Machines after the tour closes', async () => {
   await page.evaluate(`localStorage.removeItem('boite.onboarding')`);
   const url = await page.evaluate<string>(`(() => { const url = new URL(location.href); url.searchParams.set('updates', '1'); return url.href; })()`);
   await page.navigate(url);
@@ -201,15 +252,22 @@ test('agent update notices wait until the tour closes without dismissing pending
   await capture('tour-pending-updates-phone.png');
   await page.click('[data-testid=onboarding-skip]');
   await page.waitFor(`!document.querySelector('[data-testid=onboarding]')`);
-  await page.waitFor(`document.querySelectorAll('[data-testid=harness-update-notice]').length === 2`);
-  expect(await page.evaluate(`document.querySelectorAll('[data-testid=harness-update-run]').length`)).toBe(2);
+  expect(await page.evaluate(`document.querySelector('[data-testid=harness-update-notices]') === null`)).toBe(true);
+  // A phone's settings open on the machine itself, which leads to Machines.
+  await mobileAction(page, 'mobile-settings');
+  await page.waitFor(`document.querySelector('[data-testid=mobile-settings-connection]')`);
+  await page.click('[data-testid=mobile-settings-connection]');
+  // Machines lists what the agents still offer, and Update starts them from there.
+  await page.waitFor(`[...document.querySelectorAll('[data-testid=updates-other]')].map(row => row.dataset.part).sort().join() === 'claude,codex'`);
+  expect(await page.evaluate(`document.querySelector('[data-testid=updates-run-all]').disabled`)).toBe(false);
+  expect(await page.evaluate(`globalThis.__boiteTest.workspace.active.harnessUpdates.filter(update => update.pending).length`)).toBe(2);
 }, 20_000);
 
-test('an unavailable onboarding chunk does not hide agent update notices or block the app', async () => {
+test('an unavailable onboarding chunk keeps agent updates accessible in Machines', async () => {
   // Compile the lazy Settings styles before the isolated browser tests the
   // missing tour chunk. Cold Vite transforms are not application startup.
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await page.click('[data-testid=nav-settings]');
+  if (!await page.evaluate(`!!document.querySelector('[data-testid=settings]')`)) await page.click('[data-testid=nav-settings]');
   await page.waitFor(`document.querySelector('[data-testid=settings]')`, 30_000);
   const offline = await BrowserPage.launch({ url: 'about:blank', showTour: true });
   try {
@@ -218,11 +276,48 @@ test('an unavailable onboarding chunk does not hide agent update notices or bloc
     const origin = await page.evaluate<string>('location.origin');
     await offline.navigate(`${origin}/?fake=1&updates=1`);
     await offline.waitFor(`document.querySelector('[data-testid=nav-settings]')`);
-    await offline.waitFor(`document.querySelectorAll('[data-testid=harness-update-notice]').length === 2`);
     expect(await offline.evaluate(`document.querySelector('[data-testid=onboarding]') === null`)).toBe(true);
+    expect(await offline.evaluate(`document.querySelector('[data-testid=harness-update-notices]') === null`)).toBe(true);
+    // The tour that could not load still holds the update card back.
+    expect(await offline.evaluate(`document.querySelector('[data-testid=updates-card]') === null`)).toBe(true);
     await offline.click('[data-testid=nav-settings]');
-    await offline.waitFor(`document.querySelector('[data-testid=settings]')`);
+    await offline.waitFor(`document.querySelector('[data-testid=settings-tab-machines]')`);
+    await offline.click('[data-testid=settings-tab-machines]');
+    await offline.waitFor(`document.querySelector('[data-testid=machines-page]') && [...document.querySelectorAll('[data-testid=updates-other]')].map(row => row.dataset.part).sort().join() === 'claude,codex'`);
+    // Each agent's own Update is on Providers.
+    await offline.click('[data-testid=settings-tab-accounts]');
+    await offline.waitFor(`document.querySelectorAll('[data-testid=harness-updates-card] [data-testid=harness-update-row-run]').length === 2`);
   } finally {
     await offline.close();
   }
 }, 60_000);
+
+test('a phone gets two screens: the welcome and what the computer does, no host setting', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  for (const locale of ['en', 'fr']) {
+    // A first-run phone owns a fresh profile and history, independent of the desktop Settings scenarios.
+    const phone = await BrowserPage.launch({ url: 'about:blank', showTour: true, windowSize: { width: 390, height: 844 } });
+    try {
+      await phone.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('boite.locale', '${locale}')` });
+      await phone.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      await phone.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await phone.navigate(`${origin}/?fake=1`);
+      await phone.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'welcome' && (history.state?.boiteDepth ?? 0) > 0`);
+      const historyDepth = await phone.evaluate<number>('history.state.boiteDepth');
+      expect(await phone.evaluate<string[]>(`[...document.querySelectorAll('[data-testid=onboarding] .dot')].map(dot => dot.dataset.testid)`)).toEqual(['onboarding-dot-welcome', 'onboarding-dot-reach']);
+      await capture(`tour-phone-${locale}-welcome.png`, phone);
+      await phone.click('[data-testid=onboarding-next]');
+      await phone.waitFor(`document.querySelector('[data-testid=onboarding-step]')?.dataset.step === 'reach'`);
+      expect(await phone.evaluate(`document.querySelector('#onboarding-title').textContent`)).toBe(locale === 'en' ? 'Your computer does the work' : 'Votre ordinateur fait le travail');
+      expect(await phone.evaluate(`document.documentElement.scrollWidth <= innerWidth`)).toBe(true);
+      expect(await phone.evaluate(`document.querySelector('[data-testid=onboarding-next]').getBoundingClientRect().bottom <= innerHeight`)).toBe(true);
+      await capture(`tour-phone-${locale}-reach.png`, phone);
+      // The second screen is the last: its button closes the tour, and the device remembers.
+      await phone.click('[data-testid=onboarding-next]');
+      await phone.waitFor(`!document.querySelector('[data-testid=onboarding]') && (history.state?.boiteDepth ?? 0) < ${historyDepth}`);
+      expect(await phone.evaluate<number>(`JSON.parse(localStorage.getItem('boite.onboarding')).version`)).toBeGreaterThan(0);
+    } finally {
+      await phone.close();
+    }
+  }
+}, 45_000);

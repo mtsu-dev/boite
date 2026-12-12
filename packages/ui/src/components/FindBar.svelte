@@ -16,13 +16,16 @@
     viewport,
     request,
     jump,
+    rowOf,
     onclose
   }: {
     messages: Message[];
     viewport: HTMLElement | undefined;
     /** Bumped by each Ctrl+F: a second one while open selects the query again. */
     request: number;
-    jump: (messageId: string) => void;
+    jump: (messageId: string, part: number, offset: number) => void;
+    /** The row of the timeline that draws a part of a message at `offset` of its text, the first part it draws, and where its slice of that text starts. */
+    rowOf: (messageId: string, part: number, offset: number) => { id: string; from: number; text?: { start: number } };
     onclose: () => void;
   } = $props();
 
@@ -52,20 +55,24 @@
       clearFind();
       return;
     }
-    void show(hit.messageId, hit.nth, q);
+    // A long message is cut in rows, a long answer in slices: the match is the nth of its own row, past the ones the rows above hold.
+    const row = rowOf(hit.messageId, hit.part, hit.at);
+    const start = row.text?.start ?? 0;
+    const above = hits.filter(other => other.messageId === hit.messageId && (other.part < row.from || (other.part === row.from && other.at < start))).length;
+    void show(row.id, hit.messageId, hit.part, hit.at, hit.nth - above, q);
   });
 
   $effect(() => () => clearFind());
 
-  async function show(messageId: string, nth: number, q: string) {
+  async function show(rowId: string, messageId: string, part: number, offset: number, nth: number, q: string) {
     const box = viewport;
     if (!box) return;
-    let article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(messageId)}"]`);
+    let article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(rowId)}"]`);
     if (!article) {
-      jump(messageId);
+      jump(messageId, part, offset);
       await tick();
       await new Promise((resolve) => requestAnimationFrame(resolve));
-      article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(messageId)}"]`);
+      article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(rowId)}"]`);
     }
     const mine = article ? findRanges(article, q) : [];
     const target = mine[Math.min(nth, mine.length - 1)] ?? null;
@@ -100,7 +107,7 @@
     bind:value={query}
     {onkeydown}
     placeholder={strings.chat.findPlaceholder}
-    aria-label={strings.keyboard.commands.find}
+    aria-label={strings.palette.find}
     spellcheck="false"
     data-testid="find-input"
   />
@@ -122,10 +129,10 @@
     align-items: center;
     gap: 2px;
     padding: 4px 4px 4px 10px;
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-md);
-    background: var(--color-surface);
-    box-shadow: var(--shadow-e2);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    background: var(--overlay-surface);
+    box-shadow: var(--shadow-overlay);
     animation: pop var(--dur-2) var(--ease-out-quint);
   }
   input {

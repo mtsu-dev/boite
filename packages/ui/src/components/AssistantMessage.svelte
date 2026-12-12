@@ -1,124 +1,346 @@
 <script lang="ts">
-  import { CircleAlert, FishingHook, MessageCircleQuestionMark } from '@lucide/svelte';
-  import { showDockedQuestion } from '../lib/question-dock.svelte';
+  import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import { showDecision } from '../lib/decision-tail.svelte';
+  import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import type { Account, Message } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
+  import type { Snippet } from 'svelte';
   import type { Store } from '../lib/store.svelte';
-  import { formatTokens } from '../lib/tokens';
-  import { promptText, visibleAnswer } from '../lib/message-display';
+  import { count, formatTokens, providerName } from '../lib/format';
   import { isNamedModel } from '../lib/model-order';
-  import type { TurnProgress } from '../lib/turn-progress.svelte';
-  import { planOf } from '../lib/plan';
-  import PermissionCard from './PermissionCard.svelte';
-  import PlanCard from './PlanCard.svelte';
-  import QuestionCard from './QuestionCard.svelte';
+  import { modelLabel } from '../lib/model-label';
+  import { planOf, writtenPlan as isWrittenPlan } from '../lib/plan';
+  import Deferred from './Deferred.svelte';
+  import { lazyTeamCard, parts } from '../lib/deferred-parts';
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { planPart } from '../lib/plan-part';
+  import { openQuestionPage } from '../lib/question-page';
+  import SettingRequestCard from './SettingRequestCardLoader.svelte';
+  import AgentSettingCard from './AgentSettingCardLoader.svelte';
+  import BotRequestCard from './BotRequestCard.svelte';
+  import DecisionCard from './DecisionCard.svelte';
+  import MailAccessCard from './MailAccessCard.svelte';
   import Prose from './Prose.svelte';
   import ChatFile from './ChatFile.svelte';
-  import ThinkingPart from './ThinkingPart.svelte';
+  import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
-  import { partRuns, runKey, type ToolPart } from '../lib/tool-groups';
+  import { activityShown, compactionText, runKey, type ActivityPart, type CompactionPart } from '../lib/tool-groups';
+  import { MessageRuns } from '../lib/memory-timeline';
+  import { chatPrefs } from '../lib/chat-prefs.svelte';
+  import { shownText as shownTextOf, type TextSlice } from '../lib/timeline-rows';
+  import { viewAt } from '../lib/inline-view';
+  import { headingAt } from '../lib/markdown';
+  import KeepaliveMarker from './KeepaliveMarker.svelte';
+  import ErrorCard from './ErrorCard.svelte';
+  import AgentNoticeLine from './AgentNoticeLine.svelte';
+  import { retryTurn } from '../lib/composer-edit';
+  import WindowCard from './WindowCardLoader.svelte';
+  import { keepaliveRun } from '../lib/message-order';
+  import { AgentsView, agentOfThread } from '../lib/agents.svelte';
+  import AgentAvatar from './agents/AgentAvatar.svelte';
+  import ProviderLogo from './ProviderLogo.svelte';
+  import { asksDocked, cardedCall, failedCall, questionDocked } from '../lib/one-status';
+  import { machineAway } from '../lib/machine-away';
+  import { textRevision } from '../lib/text-revisions';
 
   /**
    * An assistant or system message in the timeline: the model that wrote it,
-   * the turn's thinking where this message hosts it, then every part it carries.
+   * then every part it carries, its calls and reasoning folded into activity runs.
    * `signedOut` is the thread's account when it is signed out, so an error can
-   * carry the way back in.
+   * carry the way back in. `from` and `to` name the parts to draw when the
+   * timeline cut a long message in several rows (lib/timeline-rows.ts), and
+   * `slice` the characters of part `from`'s text a row of a long answer draws,
+   * with what the whole answer decided for it (`TextSlice`); `reveal` brings
+   * up the row of this message that draws character `offset` of part `part`
+   * and the element `anchor` in it, for a link to a heading of another slice.
+   * `views` are the pages and files its turn published, for its answer to place.
+   * `changes` is its turn's change count, drawn on the line of the run that
+   * holds part `at`.
    */
   let {
     store,
     threadId,
     message,
-    progress,
-    signedOut
+    from = 0,
+    to,
+    slice,
+    reveal,
+    signedOut,
+    showModel,
+    latestInTurn = true,
+    views,
+    changes
   }: {
     store: Store;
     threadId: string;
     message: Message;
-    progress: TurnProgress;
+    from?: number;
+    to?: number;
+    slice?: TextSlice;
+    reveal?: (part: number, offset: number, anchor: string) => void;
     signedOut: Account | null;
+    showModel: boolean;
+    latestInTurn?: boolean;
+    views?: readonly Message[];
+    changes?: { at: number; line: Snippet<[inline: boolean]> };
   } = $props();
 
+  /** Longer than this, a text before a step is a report of its own and keeps its bubble. */
+  const NARRATION_MAX = 320;
+
   function lastTextIndex(message: Message): number {
-    const last = message.parts.length - 1;
-    return message.parts[last]?.type === 'text' ? last : -1;
+    return message.parts.findLastIndex(part => part.type === 'text');
   }
 
-  const execution = $derived(store.openThread?.turns.find((turn) => turn.id === message.turnId)?.execution);
+  const turn = $derived(store.openThread?.turns.find((turn) => turn.id === message.turnId));
+  const execution = $derived(turn?.execution);
+  /**
+   * The model that answered in the thread's place when its own refused the
+   * message (a `model_fallback` notice of this turn): the signature names it,
+   * not the model the turn asked for.
+   */
+  const answeredBy = $derived.by(() => {
+    if (message.role !== 'assistant') return null;
+    const said = (store.openThread?.messages ?? [message]).filter(entry => entry.turnId === message.turnId).flatMap(entry => entry.parts)
+      .findLast(part => part.type === 'notice' && part.notice.kind === 'model_fallback');
+    return said?.type === 'notice' && said.notice.kind === 'model_fallback' ? said.notice.to : null;
+  });
+  const nameModel = (id: string) => execution ? modelLabel(store, execution.providerId, execution.accountId, id) : id;
+  /** The failed call the error card already says: its line drops its exit code (`cardedCall`). */
+  const carded = $derived(cardedCall(turn, store.openThread?.messages ?? [], message));
+  /** A question at the top of the composer is its one copy: the stream draws no line for it meanwhile (`lib/one-status.ts`). */
+  const asking = $derived(asksDocked(store, threadId));
+  /** The persistent agent whose own thread this is: its answers carry its name. */
+  const agent = $derived(store.openThread?.id === threadId && store.openThread.agentSessionId ? agentOfThread(AgentsView.of(store).snapshot, threadId) : null);
+  const agentName = $derived(agent?.name ?? null);
+  /** Boite's ping of the prompt cache: one line in place of its message (`quietKeepalives`). */
+  const ping = $derived(execution?.operation === 'keepalive' ? turn : undefined);
+  const compacting = $derived(execution?.operation === 'compact' ||
+    store.openThread?.progress?.turnId === message.turnId && store.openThread.progress.phase === 'compacting');
   const caretAt = $derived(message.state === 'streaming' ? lastTextIndex(message) : -1);
-  const thought = $derived(progress.thought(message.turnId));
-  const runs = $derived(partRuns(message.parts));
+  /**
+   * The agent's last step in this message. A short text before it is
+   * narration between calls ("Now the tests"), drawn muted without a bubble:
+   * only what it says after its last step reads as an answer.
+   */
+  const lastStepAt = $derived(message.role === 'assistant' ? message.parts.findLastIndex(part => part.type === 'tool' || part.type === 'thinking') : -1);
+  /** Read on the whole text of the part, never on a slice of it: the last slice of a long report is no narration. */
+  const narrates = (index: number, text: string) => index < lastStepAt && text.length <= NARRATION_MAX;
+  /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
+  const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
+  /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
+  const joins = (slice: TextSlice) => ({ above: slice.start > 0 && !placesPage(slice.pages?.above), below: slice.end !== undefined && !placesPage(slice.pages?.below) });
+  /** A `#heading` link to a heading another slice draws: that slice is brought up and the list goes to the heading. */
+  const toHeading = (index: number, whole: string) => (id: string) => {
+    const at = headingAt(whole, id);
+    if (at >= 0) reveal?.(index, at, id);
+  };
+  /** An answer headed "Plan" is a plan written out rather than handed over: once said, it reads in the plan's outline. */
+  const writtenPlan = (text: string) => message.role === 'assistant' && isWrittenPlan(text);
+  /**
+   * An error that ended the thread's last turn, at rest, can be answered in
+   * place: the same prompt sent again (`retryTurn`, the turn's own Retry).
+   */
+  const retryable = $derived(store.openThread?.id === threadId && !store.openThread.archived && !store.busy && store.openThread.turns.at(-1)?.id === message.turnId
+    && !store.composerStates[threadId]?.sending && (store.composerStates[threadId]?.queued.length ?? 0) === 0);
+  const end = $derived(to ?? message.parts.length);
+  /**
+   * A running turn whose machine is out of reach: what it said is its last known
+   * state, an estimate in it as old as the turn's "Last update" line, which
+   * comes first (`TurnSummary`); its words read in the secondary tier, as history.
+   */
+  const stale = $derived(message.role === 'assistant' && turn?.status === 'running' && store.openThread?.id === threadId && machineAway(store));
+  // A run over the same parts stays the same object, so a new part does not redraw the groups above it.
+  const runList = new MessageRuns();
+  const runs = $derived(ping ? [] : runList.build(message.parts, [], from, end, chatPrefs.groupChanges));
+  const toolRunning = $derived(message.parts.some(part => part.type === 'tool' && part.status === 'running') ||
+    latestInTurn && store.openThread?.messages.some(current => current.turnId === message.turnId && current.role === 'assistant' && current.parts.some(part => part.type === 'tool' && part.status === 'running')));
   const isBackground = (toolId: string) => store.openThread?.background?.some((task) => task.toolId === toolId) ?? false;
+  // A proposed plan is read from its call's input: a page that cut it is completed at once.
+  $effect(() => {
+    for (let at = from; at < end; at += 1) {
+      const part = message.parts[at];
+      if (part?.type === 'tool' && part.inputDeferred && part.name === 'ExitPlanMode') void store.loadToolOutput(threadId, message.id, part.toolId).catch(() => {});
+    }
+  });
 </script>
 
-{#if message.role === 'assistant' && execution}
+<!-- A plan's card is its own chunk: until it lands the plan reads as plain text in its place. -->
+{#snippet plan(text: string)}
+  <Deferred part={planPart}>
+    {#snippet children(PlanCard)}<PlanCard {store} {threadId} plan={text} />{/snippet}
+    {#snippet pending()}<Prose {text} {store} {threadId} />{/snippet}
+  </Deferred>
+{/snippet}
+
+{#if showModel && message.role === 'assistant' && execution}
   {@const model = store.modelsOf(execution.providerId, execution.accountId).find((model) => model.id === execution.model)}
-  <div class="model-attribution" data-testid="message-model">
-    {execution.model && isNamedModel(model ?? { id: execution.model, name: execution.model }) ? model?.name ?? execution.model : store.providerOf(execution.providerId)?.name}
+  {@const engine = answeredBy ? nameModel(answeredBy) : execution.model && isNamedModel(model ?? { id: execution.model, name: execution.model }) ? model?.name ?? execution.model : providerName(store, execution.providerId)}
+  <!-- A persistent agent's answers are signed with its face, grey at rest (lib/avatar-lit.ts), and its name, at rest
+       too, so a bot's words read as its own; the model it ran on is the tooltip. -->
+  <div class="model-attribution" class:bot={agent} data-testid="message-model" title={agentName ? engine : undefined}>{#if agent}<span class="face" data-testid="message-bot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} size={18} /></span>{:else}<span class="face" data-testid="message-provider"><ProviderLogo providerId={execution.providerId} size={14} /></span>{/if}{agentName ?? engine}</div>
+{/if}
+{#if ping}
+  {#if from === 0}<KeepaliveMarker turn={ping} count={keepaliveRun(store.openThread?.turns ?? [], ping.id)} />{/if}
+{/if}
+{#snippet compaction(part: CompactionPart)}
+  <div class="compaction" data-testid="compaction-part" data-trigger={part.trigger}>
+    <span class="rule"></span>
+    <span class="label">{compactionText(part)}</span>
+    <span class="rule"></span>
   </div>
-{/if}
-{#if message.role === 'system'}
-  <div class="system-attribution" data-testid="message-system">{strings.chat.system}</div>
-{/if}
-{#if thought?.host === message.id}<ThinkingPart text={thought.text} live={thought.live} />{/if}
-<div class="parts">
-  {#each runs as run (runKey(run))}
-    {#if run.kind === 'tools'}
-      <div class="part" data-kind="tool">
-        <ToolGroup parts={run.indices.map((at) => message.parts[at]).filter((part): part is ToolPart => part?.type === 'tool')} {isBackground} />
+{/snippet}
+<div class="parts" class:stale data-stale={stale || undefined}>
+  {#each runs as run (run.kind === 'memory' ? run.key : runKey(run))}
+    {#if run.kind === 'memory'}
+      <!-- Never built here (no events go in): a memory stop is machine news for the corner. -->
+    {:else if run.kind === 'activity'}
+      {@const activity = run.indices.map((at) => message.parts[at]).filter((part): part is ActivityPart => part?.type === 'tool' || part?.type === 'thinking' || part?.type === 'permission')}
+      {@const compactions = run.indices.map((at) => message.parts[at]).filter((part): part is CompactionPart => part?.type === 'compaction')}
+      {@const lastAt = run.indices.at(-1) ?? -1}
+      {@const tail = message.parts[lastAt]}
+      {@const thinkingLive = message.state === 'streaming' && lastAt === message.parts.length - 1 && tail?.type === 'thinking' && tail.finishedAt == null}
+      {@const hosted = changes && run.indices.includes(changes.at) ? changes.line : undefined}
+      {#if activityShown(activity, thinkingLive)}
+      <div class="part" data-kind={activity.every((part) => part.type === 'thinking') ? 'thinking' : 'tool'}>
+        <ToolGroup parts={activity} {compactions} {thinkingLive} {isBackground} {store} {threadId} {carded} changes={hosted}
+          loadOutput={toolId => store.loadToolOutput(threadId, message.id, toolId)}
+          loadThinking={part => store.loadThinking(threadId, message.id, message.parts.indexOf(part))}
+          acquireOutput={toolId => store.acquireToolOutput(threadId, message.id, toolId)}
+          permissionRequest={requestId => store.permissionRequests[requestId] ?? null}
+          answerPermission={(requestId, decision) => store.answer(requestId, decision)} />
       </div>
+      {:else}
+        {#each compactions as part, at (at)}<div class="part" data-kind="compaction">{@render compaction(part)}</div>{/each}
+        {#if hosted}<div class="part" data-kind="tool">{@render hosted(false)}</div>{/if}
+      {/if}
     {:else if message.parts[run.index]}
     {@const index = run.index}
     {@const part = message.parts[run.index]!}
-    <div class="part" data-kind={part.type}>
+    {@const sliced = slice && index === from ? slice : undefined}
+    {@const whole = part.type === 'text' ? shownTextOf(message, part) : ''}
+    {@const shownText = sliced ? whole.slice(sliced.start, sliced.end) : whole}
+    {@const open = !sliced || sliced.end === undefined}
+    {@const narrated = part.type === 'text' && message.role === 'assistant' && narrates(index, whole.trim())}
+    {#if (part.type !== 'text' || shownText.trim().length > 0) && !(asking && part.type === 'question' && questionDocked(store, part))}
+    <!-- Narration is a class, not another branch: the paragraphs already drawn stay the same nodes when a step arrives after them. -->
+    <div class="part" class:narration={narrated} data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
       {#if part.type === 'text'}
-        {@const shownText = message.role === 'system' ? promptText(part) : visibleAnswer(part.text)}
-        {#if shownText.length > 0 || index === caretAt}
-          <Prose text={shownText} live={index === caretAt} {store} {threadId} />
+        {#if message.role === 'system'}
+          <div class="system-event" data-testid="message-system" role="note" aria-label={strings.chat.system}>
+            <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
+            <div class="system-copy"><Prose text={shownText} {store} {threadId} /></div>
+          </div>
+        {:else if !sliced && writtenPlan(shownText) && !(index === caretAt && part.complete !== true)}
+          {@render plan(shownText)}
+        {:else}
+        <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={message.role === 'assistant' && !narrated}
+          joined={sliced ? joins(sliced) : undefined} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
+          typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connection === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
+          views={message.role === 'assistant' ? views : undefined} />
         {/if}
+        {#if part.omitted && open}<p class="omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
 
-      {:else if part.type === 'file'}
-        <ChatFile file={part} />
+      {:else if part.type === 'artifact' && part.view}
+        <InlineView {part} {store} {threadId} messageId={message.id} partIndex={index} />
+      {:else if part.type === 'file' || (part.type === 'artifact' && !part.windowCapture)}
+        <ChatFile file={part} {store} {threadId} messageId={message.id} partIndex={index} />
       {:else if part.type === 'tool' && planOf(part.name, part.input) !== null}
-        <PlanCard {store} {threadId} plan={planOf(part.name, part.input) ?? ''} />
-      {:else if part.type === 'permission'}
-        <PermissionCard
-          toolName={part.toolName}
-          decision={part.decision}
-          request={store.permissionRequests[part.requestId] ?? null}
-          answer={(decision) => void store.answer(part.requestId, decision)}
-        />
+        {@render plan(planOf(part.name, part.input) ?? '')}
       {:else if part.type === 'question' && part.async === true && (part.answer ?? null) === null && store.pendingQuestions.some((q) => q.id === part.questionId)}
-        <!-- Waiting in the dock above the composer: here only a line that brings it up. -->
-        <button type="button" class="ghost docked-question" data-testid="question-docked" title={strings.chat.questionOpen} onclick={() => showDockedQuestion(part.questionId)}>
-          <MessageCircleQuestionMark size={15} strokeWidth={1.75} />
-          <span class="docked-text">{part.text}</span>
-          <span class="docked-hint">{strings.chat.questionDocked}</span>
+        <!-- Waiting at the top of the composer: here only a line that brings it up. -->
+        <button type="button" class="ghost docked-question" data-testid="question-docked" title={strings.chat.questionOpen} onclick={() => showDecision(part.questionId)}>
+          {#if part.setting?.kind === 'bot'}<Bot size={15} strokeWidth={1.75} />{:else if part.setting}<Settings2 size={15} strokeWidth={1.75} />{:else if part.agentSetting}<Bot size={15} strokeWidth={1.75} />{:else if part.decision}<Scale size={15} strokeWidth={1.75} />{:else if part.mailAccess}<Mail size={15} strokeWidth={1.75} />{:else if part.team}<Users size={15} strokeWidth={1.75} />{:else}<MessageCircleQuestionMark size={15} strokeWidth={1.75} />{/if}
+          <span class="docked-text ui-label">{strings.chat.questionHeading}</span>
+          <span class="waiting-mark" role="img" aria-label={strings.chat.questionDocked}></span>
         </button>
+      {:else if part.type === 'question' && part.agentSetting}
+        <AgentSettingCard
+          {store}
+          threadId={message.threadId}
+          questionId={part.questionId}
+          text={part.text}
+          setting={part.agentSetting}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
+      {:else if part.type === 'question' && part.decision}
+        <DecisionCard
+          {store}
+          threadId={message.threadId}
+          questionId={part.questionId}
+          text={part.text}
+          decision={part.decision}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
+      {:else if part.type === 'question' && part.mailAccess}
+        <MailAccessCard
+          {store}
+          ask={part.mailAccess}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
+      {:else if part.type === 'question' && part.team && lazyTeamCard && experimentOn('teams')}
+        {@const team = part.team}
+        <Deferred part={lazyTeamCard}>{#snippet children(TeamCard)}<TeamCard
+          {store}
+          questionId={part.questionId}
+          text={part.text}
+          {team}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />{/snippet}</Deferred>
+      {:else if part.type === 'question' && part.setting?.kind === 'bot'}
+        <BotRequestCard
+          {store}
+          threadId={message.threadId}
+          questionId={part.questionId}
+          setting={part.setting}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
+      {:else if part.type === 'question' && part.setting && part.setting.kind !== 'bot'}
+        <SettingRequestCard
+          {store}
+          text={part.text}
+          setting={part.setting}
+          answer={part.answer ?? null}
+          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
+          respond={(optionId) => store.answerQuestion(message.threadId, part.questionId, [optionId])}
+        />
       {:else if part.type === 'question'}
-        <QuestionCard
+        {@const asked = store.pendingQuestions.find((q) => q.id === part.questionId)}
+        {@const reply = replyOf(store, part.questionId)}
+        <Deferred part={parts.QuestionCard}>{#snippet children(QuestionCard)}<QuestionCard
           text={part.text}
           options={part.options}
           allowText={part.allowText}
           multiple={part.multiple}
           async={part.async === true}
           answer={part.answer ?? null}
-          pending={store.pendingQuestions.some((q) => q.id === part.questionId)}
-          submit={(optionIds, text) =>
-            store.answerQuestion(message.threadId, part.questionId, optionIds, text)}
-        />
+          pending={asked !== undefined}
+          bind:picked={() => repliesOf(store).picks[part.questionId] ?? [], (ids) => (repliesOf(store).picks[part.questionId] = ids)}
+          replying={reply.replying}
+          drafted={reply.drafted}
+          submit={() => asked !== undefined && sendAnswer(store, asked)}
+          skip={() => store.skipQuestion(message.threadId, part.questionId)}
+          onwrite={() => writeAnswer(store, part.questionId)}
+          page={part.open?.url}
+          onopen={() => openQuestionPage(store, message.threadId, part.questionId)}
+        />{/snippet}</Deferred>
+      {:else if part.type === 'secret_request'}
+        <Deferred part={parts.SecretCard}>{#snippet children(SecretCard)}<SecretCard {store} threadId={message.threadId} {part} />{/snippet}</Deferred>
+      {:else if part.type === 'council' || part.type === 'debate'}
+        <!-- Drawn wherever the build holds the Council (every build today, lib/council-entry.ts). -->
+        <Deferred part={parts.CouncilCard}>{#snippet children(CouncilCard)}<CouncilCard {store} threadId={message.threadId} {part} />{/snippet}</Deferred>
       {:else if part.type === 'compaction'}
-        <div class="compaction" data-testid="compaction-part" data-trigger={part.trigger}>
-          <span class="rule"></span>
-          <span class="label">
-            {part.preTokens === null ? strings.chat.compactionUnknown : part.postTokens === null
-              ? strings.chat.compactionNoPost.replace('{pre}', formatTokens(part.preTokens))
-              : strings.chat.compaction
-                  .replace('{pre}', formatTokens(part.preTokens))
-                  .replace('{post}', formatTokens(part.postTokens))}
-            {#if part.trigger === 'manual'}({strings.chat.compactionManual}){/if}
-          </span>
-          <span class="rule"></span>
-        </div>
+        {@render compaction(part)}
       {:else if part.type === 'hook'}
         <!-- The user's own hook ended the turn: a line of the timeline, not an error. -->
         {@const label = part.outcome === 'blocked' ? strings.chat.hookBlocked : strings.chat.hookStopped}
@@ -127,30 +349,49 @@
           <span class="text">{part.message.trim() ? fill(strings.chat.hookSays, { label, message: part.message.trim() }) : label}</span>
           <span class="event">{part.event}</span>
         </p>
+      {:else if part.type === 'notice'}
+        <!-- The agent warned and went on: a notice of the timeline, not a failure of the turn. -->
+        <AgentNoticeLine notice={part.notice} detail={part.detail} {nameModel} />
+      {:else if part.type === 'window_capture'}
+        <WindowCard {part} {store} threadId={message.threadId} messageId={message.id} />
+      {:else if part.type === 'window_consent'}
+        <WindowCard {store} threadId={message.threadId} agent={agentName ?? (execution ? providerName(store, execution.providerId) : strings.windows.consent.anAgent)} {part} />
       {:else if part.type === 'error'}
-        <div class="error" data-testid="error-part">
-          <span class="section-label error-head"><CircleAlert size={13} strokeWidth={2} />{strings.chat.error}</span>
-          <p>{part.message}</p>
-          {#if signedOut && store.owner}
-            <button type="button" class="quiet small reconnect" data-testid="error-reconnect" onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}>{strings.connect.reconnect}</button>
-          {/if}
-        </div>
+        {@const account = store.owner ? signedOut : null}
+        {@const prompt = !account && retryable ? store.openThread?.messages.find(entry => entry.turnId === message.turnId && entry.role === 'user') : undefined}
+        <ErrorCard message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
+          retry={prompt ? () => void retryTurn(store, threadId, prompt) : undefined} />
       {/if}
     </div>
+    {/if}
     {/if}
   {/each}
 </div>
 
 <style>
   /* On the same 4 px rest as the parts it names. */
-  .model-attribution { color: var(--color-muted-foreground); font-size: var(--text-xs); margin-bottom: 8px; padding-left: var(--activity-padding); }
-  .system-attribution { width: fit-content; margin-bottom: 6px; padding: 2px 7px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-muted-foreground); background: var(--color-surface-2); font-size: var(--text-xs); font-weight: 600; }
+  .model-attribution { display: flex; align-items: center; gap: 6px; color: var(--instrument-meta); font-size: var(--instrument-meta-size); margin-bottom: calc(var(--chat-block-gap) - var(--chat-part-gap)); padding-left: var(--activity-padding); opacity: 0; transition: opacity var(--dur-2); }
+  /* Read on demand, as a message's time and buttons are. */
+  :global(.message:hover) .model-attribution, :global(.message:focus-within) .model-attribution { opacity: 1; }
+  .model-attribution.bot { gap: 8px; opacity: 1; color: var(--instrument-ink); }
+  .face { display: inline-flex; flex: none; }
+  @media (hover: none) { .model-attribution { opacity: 1; } }
+  /* Narration between calls: the agent thinking aloud, read at the answer's size and quieter only by its colour. */
+  .part.narration { padding: 0 2px; color: var(--color-muted-foreground); }
+  .stale .part[data-kind='text'] { color: var(--color-muted-foreground); }
+  .stale .part[data-kind='text'] :global(.prose) { font-size: var(--text-sm); line-height: 1.5; }
+  .system-event { display: flex; align-items: flex-start; gap: 8px; color: var(--color-muted-foreground); }
+  .system-event > :global(svg) { flex: none; margin-top: 3px; color: var(--color-subtle); }
+  .system-copy { min-width: 0; }
+  .system-copy :global(.prose) { font-size: var(--text-sm); line-height: 1.5; }
 
   /* A 4 px rest on the left so an answer does not kiss the column's edge. */
+  /* Text, a tool run, its result and a decision are blocks of one answer: one
+     gap between any two of them, so no pair reads as closer than another. */
   .parts {
     display: flex;
     flex-direction: column;
-    gap: var(--chat-part-gap);
+    gap: var(--chat-block-gap);
     padding-left: var(--activity-padding);
     max-width: 100%;
   }
@@ -159,64 +400,40 @@
     min-width: 0;
   }
 
-  /* Consecutive cards stack as one block at the flex gap; text on either side
-     of a card, or two text blocks in a row, get the full 12 px instead. */
-  .part[data-kind='text'] + .part,
-  .part[data-kind='thinking'] + .part,
-  .part[data-kind='error'] + .part,
-  .part + .part[data-kind='text'],
-  .part + .part[data-kind='thinking'],
-  .part + .part[data-kind='error'],
-  .part + .part[data-kind='hook'] {
-    margin-top: calc(var(--chat-block-gap) - var(--chat-part-gap));
-  }
-
   /* An answer is read at its own measure; cards keep the whole column. */
   .part[data-kind='text'] {
     max-width: var(--prose);
   }
 
-  .error {
-    padding: 8px 12px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    background: var(--color-surface);
+  /* One that places pages gives each its column and keeps the measure on its text (Prose). */
+  .part[data-kind='text']:has(> :global(.flow)) {
+    max-width: none;
   }
 
-  .error-head {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
 
-  .error-head :global(svg) { color: var(--color-danger); }
-
-  .error .reconnect { margin-top: 8px; }
-
-  .error p {
-    margin-top: 4px;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
+  .omitted { margin-top: 4px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
 
   /* A compaction is a divider between what the agent still holds and what it let go. */
   .compaction {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 6px 0;
-    font-size: var(--text-xs);
+    font-size: var(--text-sm);
     color: var(--color-muted-foreground);
   }
 
   .compaction .rule {
     flex: 1;
+    min-width: 12px;
     height: 1px;
     background: var(--color-border);
   }
 
+  /* On a narrow column the line wraps between its rules rather than push the timeline sideways. */
   .compaction .label {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    text-align: center;
   }
 
   /* A question waiting in the dock: one line like a tool call, the live colour on its mark. */
@@ -224,7 +441,7 @@
   .docked-question:hover:not(:disabled) { background: var(--color-surface-2); color: var(--color-foreground); }
   .docked-question :global(svg) { flex: none; width: var(--activity-glyph); color: var(--color-live); }
   .docked-text { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-foreground); }
-  .docked-hint { flex: 0 10 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--color-subtle); }
+  .waiting-mark { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-live); }
 
   /* One muted line, the words wrapping under their own start, the event name last and quieter. */
   .hook {
@@ -254,7 +471,7 @@
 
   .hook .event {
     flex: none;
-    font-size: var(--text-xs);
-    color: var(--color-subtle);
+    font-size: var(--text-sm);
+    color: var(--color-muted-foreground);
   }
 </style>

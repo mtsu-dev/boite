@@ -9,6 +9,9 @@ export interface ProjectRow {
   created_at: number;
   /** Absent from a row read before schema 21. */
   archived?: number;
+  worktree_default?: number;
+  /** When `projects.remove` took it out of the lists; null while it is listed. */
+  removed_at?: number | null;
 }
 
 /** A row of `project_icons` without its bytes. */
@@ -19,13 +22,23 @@ export interface ProjectIconRow {
 }
 
 export interface ThreadRow {
+  done_at?: number | null;
+  archived_at?: number | null;
+  fork_origin?: string | null;
   parent_thread_id: string | null;
+  parent_is_bot?: number;
+  incognito_parent?: number;
+  context_mode?: string | null;
   last_user_message_at?: number | null;
   id: string;
   project_id: string | null;
   agent_session_id?: string | null;
+  team_id?: string | null;
+  debate_id?: string | null;
   title: string;
   title_source: string;
+  title_state?: string | null;
+  incognito?: number | null;
   provider_id: string;
   account_id: string;
   model: string | null;
@@ -33,9 +46,12 @@ export interface ThreadRow {
   speed: string | null;
   cwd: string;
   branch: string | null;
+  branch_naming_pending?: number;
   permission_mode: string;
   status: string;
   unread: number;
+  interruption_read_at?: number | null;
+  agent_done_at?: number | null;
   archived: number;
   pinned: number;
   session_id: string | null;
@@ -59,6 +75,10 @@ export interface TurnRow {
   error: string | null;
   execution: string | null;
   checkpoint?: string | null;
+  queue_hold?: string | null;
+  agent_totals?: string | null;
+  quiet?: number | null;
+  switched?: string | null;
 }
 
 export interface MessageRow {
@@ -104,18 +124,26 @@ export function parseJson<T>(text: string, location: string): T {
 }
 
 export function toProject(row: ProjectRow): Project {
-  return { id: row.id, name: row.name, path: row.path, createdAt: row.created_at, ...(row.archived ? { archived: true } : {}) };
+  return { id: row.id, name: row.name, path: row.path, createdAt: row.created_at, ...(row.archived ? { archived: true } : {}), ...(row.worktree_default ? { worktreeDefault: true } : {}) };
 }
 
 export function toThread(row: ThreadRow): ThreadSummary {
   return {
+    ...(row.fork_origin ? { forkOrigin: parseJson<ThreadSummary['forkOrigin']>(row.fork_origin, `threads.fork_origin of ${row.id}`) } : {}),
     ...(row.parent_thread_id ? { parentThreadId: row.parent_thread_id } : {}),
+    ...(row.parent_is_bot === 1 ? { parentIsBot: true as const } : {}),
+    ...(row.incognito_parent === undefined ? {} : { incognitoParent: row.incognito_parent === 1 }),
+    ...(row.context_mode ? { contextMode: parseJson<ThreadSummary['contextMode']>(row.context_mode, `threads.context_mode of ${row.id}`) } : {}),
     lastUserMessageAt: row.last_user_message_at ?? null,
     id: row.id,
     projectId: row.project_id,
     ...(row.agent_session_id ? { agentSessionId: row.agent_session_id } : {}),
+    ...(row.team_id ? { teamId: row.team_id } : {}),
+    ...(row.debate_id ? { councilId: row.debate_id } : {}),
+    ...(row.incognito ? { incognito: true as const } : {}),
     title: row.title,
     titleSource: row.title_source as ThreadSummary['titleSource'],
+    ...(row.title_state ? { titleState: parseJson<ThreadSummary['titleState']>(row.title_state, `threads.title_state of ${row.id}`) } : {}),
     providerId: row.provider_id,
     accountId: row.account_id,
     model: row.model,
@@ -123,10 +151,15 @@ export function toThread(row: ThreadRow): ThreadSummary {
     speed: row.speed,
     cwd: row.cwd,
     branch: row.branch,
+    branchNamingPending: row.branch_naming_pending === 1,
     permissionMode: row.permission_mode as ThreadSummary['permissionMode'],
     status: row.status as ThreadSummary['status'],
     unread: row.unread !== 0,
+    ...(row.interruption_read_at != null ? { interruptionReadAt: row.interruption_read_at } : {}),
     archived: row.archived !== 0,
+    ...(row.done_at != null ? { doneAt: row.done_at } : {}),
+    ...(row.agent_done_at != null ? { agentDoneAt: row.agent_done_at } : {}),
+    ...(row.archived !== 0 && row.archived_at != null ? { archivedAt: row.archived_at } : {}),
     pinned: row.pinned !== 0,
     sessionId: row.session_id,
     ...(row.session_resume_at ? { sessionResumeAt: row.session_resume_at } : {}),
@@ -152,6 +185,10 @@ export function toTurn(row: TurnRow): Turn {
     error: row.error,
     ...(row.execution === null ? {} : { execution: parseJson<NonNullable<Turn['execution']>>(row.execution, `turns.execution of ${row.id}`) }),
     ...(row.checkpoint ? { checkpoint: parseJson<NonNullable<Turn['checkpoint']>>(row.checkpoint, `turns.checkpoint of ${row.id}`) } : {}),
+    ...(row.queue_hold ? { queueHold: parseJson<NonNullable<Turn['queueHold']>>(row.queue_hold, `turns.queue_hold of ${row.id}`) } : {}),
+    ...(row.agent_totals ? { agentTotals: parseJson<NonNullable<Turn['agentTotals']>>(row.agent_totals, `turns.agent_totals of ${row.id}`) } : {}),
+    ...(row.quiet ? { quiet: true as const } : {}),
+    ...(row.switched ? { switched: parseJson<NonNullable<Turn['switched']>>(row.switched, `turns.switched of ${row.id}`) } : {}),
   };
 }
 

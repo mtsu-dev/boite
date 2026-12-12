@@ -1,12 +1,13 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Bus } from '../src/bus.ts';
 import type { Core } from '../src/core.ts';
-import { RELAY, relayFor, Telemetry, telemetryEvent } from '../src/telemetry.ts';
+import { linuxVersion, macosVersion, registerTelemetry, RELAY, relayFor, Telemetry, telemetryEvent, windowsVersion } from '../src/telemetry.ts';
 import relay, { buildBatch, type Env } from '../../../telemetry/src/index.ts';
 import { enhancedDetails, publicModel } from '../../contracts/src/telemetry.ts';
+import { thrown } from './settle.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 test('the core test runner disables the production relay', () => {
@@ -23,33 +24,75 @@ test('only a release build defaults to the relay, and the runtime override wins'
 test('every core build inlines the release flag present at build time and only then', async () => {
   const root = join(import.meta.dir, '..');
   const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts as Record<string, string>;
-  for (const command of [scripts.build, scripts['build:linux'], readFileSync(join(root, 'bin', 'compile.ts'), 'utf8')]) {
-    expect(command).toContain('--env=BOITE_RELEASE_*');
-  }
-  // The CLI, as the build scripts run it: Bun.build reads the environment its process started with.
+  expect(scripts['build:linux']).toContain('bun run bin/compile.ts ');
+  expect(scripts.build).toBe('bun run bin/build.ts');
+  expect(readFileSync(join(root, 'bin', 'compile.ts'), 'utf8')).toContain('--env=BOITE_RELEASE_*');
   const bundle = (release: string | undefined) => {
     const { BOITE_RELEASE_TELEMETRY: _, ...env } = process.env;
-    const result = Bun.spawnSync([process.execPath, 'build', join(root, 'src', 'telemetry.ts'), '--target', 'bun', '--env=BOITE_RELEASE_*'], {
-      env: release === undefined ? env : { ...env, BOITE_RELEASE_TELEMETRY: release }, windowsHide: true,
-    });
-    expect(result.exitCode).toBe(0);
-    return result.stdout.toString();
+    const outdir = mkdtempSync(join(tmpdir(), 'boite-telemetry-build-'));
+    try {
+      const result = Bun.spawnSync([process.execPath, join(root, 'bin', 'build.ts'), '--outdir', outdir], {
+        cwd: root, env: release === undefined ? env : { ...env, BOITE_RELEASE_TELEMETRY: release }, windowsHide: true,
+      });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return readdirSync(outdir).filter(name => name.endsWith('.js')).some(name => readFileSync(join(outdir, name), 'utf8').includes('process.env.BOITE_RELEASE_TELEMETRY'));
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
   };
-  expect(bundle(undefined)).toContain('process.env.BOITE_RELEASE_TELEMETRY');
-  expect(bundle('1')).not.toContain('process.env.BOITE_RELEASE_TELEMETRY');
+  expect(bundle(undefined)).toBe(true);
+  expect(bundle('1')).toBe(false);
 });
 
 test('enhanced normalization preserves canonical defaults across host and relay', () => {
   const event = enhancedDetails({});
   expect(event).toMatchObject({ effort: 'default', speed: 'default', permission_mode: 'default' });
   expect(enhancedDetails({ permission_mode: 'private' }).permission_mode).toBe('other');
+  // Codex's long-task level counts as itself, not as an unknown one.
+  expect(enhancedDetails({ effort: 'persistent' }).effort).toBe('persistent');
   expect(enhancedDetails(event as Record<string, unknown>)).toEqual(event);
   expect(publicModel('anthropic/claude-sonnet-4-5-20250929[1m]')).toBe('claude-sonnet-4-5');
 });
 
+test('public models follow families and Boite provider prefixes', () => {
+  // Selections as Boite stores them; a frozen list reported all of these as `other`.
+  for (const [selected, reported] of <[string, string][]>[
+    ['claude/claude-opus-5-5', 'claude-opus-5-5'], ['claude-haiku-5-5', 'claude-haiku-5-5'],
+    ['codex/gpt-6.1-sol', 'gpt-6.1-sol'], ['grok-4.7', 'grok-4.7'],
+    ['opencode/openrouter/deepseek-v4', 'deepseek-v4'], ['opus', 'opus'],
+    ['antigravity/gemini-3.8-flash-high', 'gemini-3.8-flash'], ['antigravity/claude-opus-4-6-thinking', 'claude-opus-4-6'],
+  ]) expect(publicModel(selected)).toBe(reported);
+  for (const hidden of ['ft:gpt-4o:acme:secret', 'gpt-6-acme', 'C:\\models\\gpt-5.gguf', 'claude-opus-5-internal', 'my-proxy/acme-coder'])
+    expect(publicModel(hidden)).toBe('other');
+});
+
+test('the OS version comes from fixed system fields and the relay bounds its shape', () => {
+  // Windows 11 keeps "Windows 10" in the registry's product name; the build decides.
+  expect(windowsVersion('Windows 10 Pro', '10.0.26200')).toBe('Windows 11 Pro 26200');
+  expect(windowsVersion('Windows 10 Home', '10.0.19045')).toBe('Windows 10 Home 19045');
+  expect(windowsVersion('Windows 11 Pro', '10.0.26200')).toBe('Windows 11 Pro 26200');
+  expect(windowsVersion('C:\\Users\\nuno', '10.0.26200')).toBe('Windows 26200');
+  // PRETTY_NAME is free text a distribution writes; ID and VERSION_ID are identifiers.
+  expect(linuxVersion('PRETTY_NAME="Ubuntu 24.04.3 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\n')).toBe('ubuntu 24.04');
+  expect(linuxVersion('NAME="Arch Linux"\nID=arch\nBUILD_ID=rolling\n')).toBe('arch');
+  expect(linuxVersion('ID="my secret distro"\n')).toBe('linux');
+  expect(macosVersion('<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>15.1</string>')).toBe('macOS 15.1');
+  expect(macosVersion('')).toBe('macOS');
+  expect(telemetryEvent('ping', '2.0.0').os_version).toMatch(/^[A-Za-z][\w .+()-]{0,47}$/);
+  const ids = { eventIdentifier: 'daily', pingIdentifier: 'stable' };
+  const sent = (os_version: unknown) => buildBatch('A', [{ ...telemetryEvent('ping', '2.0.0'), os_version } as any], ids, 'FR', new Date().toISOString())[0]!.properties.os_version;
+  expect(sent('Windows 11 Pro 26200')).toBe('Windows 11 Pro 26200');
+  expect(sent('/home/nuno/.secret')).toBe('other');
+  expect(sent('x'.repeat(200))).toBe('other');
+  // A host older than the field sends none: the property stays absent, not `other`.
+  expect(sent(undefined)).toBeUndefined();
+});
+
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
-function fixture(respond: (path: string, body: any) => Promise<Response> = async () => Response.json({ ok: true })) {
+/** A host whose owner already picked Anonymous counters, unless `fresh` asks for one that never chose. */
+function fixture(respond: (path: string, body: any) => Promise<Response> = async () => Response.json({ ok: true }), fresh = false) {
   const dataDir = mkdtempSync(join(tmpdir(), 'boite-telemetry-'));
+  if (!fresh) writeFileSync(join(dataDir, 'telemetry.json'), JSON.stringify({ mode: 'basic', anonymousId: crypto.randomUUID(), installId: null, forget: [], firstRun: false, pingDay: '' }));
   const bus = new Bus();
   const requests: { path: string; body: any }[] = [];
   const host = { dataDir, bus, version: '2.0.0-beta.1', startedAt: Date.now() } as Core;
@@ -64,7 +107,62 @@ function fixture(respond: (path: string, body: any) => Promise<Response> = async
   return { telemetry, requests, dataDir, bus, host, send };
 }
 
-test('fresh hosts use basic counters and an explicit opt-out persists across restarts', async () => {
+test('an update pings again the same day so the new version is counted', async () => {
+  const { telemetry, requests, host, send } = fixture();
+  await telemetry.flush();
+  await telemetry.close();
+  const pings = () => requests.filter(r => r.path === '/track').flatMap(r => r.body.events).filter(event => event.name === 'ping').map(event => event.app_version);
+  expect(pings()).toEqual(['2.0.0-beta.1']);
+  const restart = async () => {
+    const restarted = new Telemetry(host, 'https://relay.example', send);
+    await restarted.flush();
+    await restarted.close();
+  };
+  await restart();
+  expect(pings()).toEqual(['2.0.0-beta.1']);
+  (host as { version: string }).version = '2.0.0';
+  await restart();
+  expect(pings()).toEqual(['2.0.0-beta.1', '2.0.0']);
+});
+
+test('a fresh host sends nothing until its owner picks, then counts from that choice', async () => {
+  const f = fixture(undefined, true);
+  expect(f.telemetry.state()).toEqual({ mode: 'off', configured: true, pendingDeletion: false, undecided: true });
+  f.telemetry.track('project_added');
+  f.bus.emit('thread.created', { providerId: 'claude' } as any);
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  expect(f.requests).toEqual([]);
+  // A restart before any choice still sends nothing and writes no consent.
+  const again = new Telemetry(f.host, 'https://relay.example', f.send);
+  await again.flush();
+  await again.close();
+  expect(f.requests).toEqual([]);
+  expect(readdirSync(f.dataDir)).not.toContain('telemetry.json');
+  // The choice itself starts the counters, first run included.
+  const chosen = new Telemetry(f.host, 'https://relay.example', f.send);
+  try {
+    expect((await chosen.configure('basic', true)).undecided).toBeUndefined();
+    await chosen.flush();
+    expect(f.requests.filter(r => r.path === '/track').flatMap(r => r.body.events).map((event: any) => event.name)).toEqual(['first_run', 'app_launched', 'ping']);
+  } finally { await chosen.close(); }
+});
+
+test('Off picked on a fresh host is saved, so nothing is sent before or after it', async () => {
+  const f = fixture(undefined, true);
+  expect((await f.telemetry.configure('off', true))).toEqual({ mode: 'off', configured: true, pendingDeletion: false });
+  f.telemetry.track('project_added');
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try {
+    expect(restarted.state()).toEqual({ mode: 'off', configured: true, pendingDeletion: false });
+    await restarted.flush();
+  } finally { await restarted.close(); }
+  expect(f.requests).toEqual([]);
+});
+
+test('a chosen basic mode counts and an explicit opt-out persists across restarts', async () => {
   const { telemetry, requests, host, send } = fixture();
   expect(telemetry.state().mode).toBe('basic');
   await telemetry.flush();
@@ -95,7 +193,7 @@ test('invalid consent fails closed with repair guidance and preserves the deleti
   for (const text of ['{"forget":[', JSON.stringify({ mode: 'invalid', forget: [crypto.randomUUID()] }), 'null']) {
     writeFileSync(file, text);
     expect(() => new Telemetry(f.host, 'https://relay.example', f.send)).toThrow('telemetry.json: cannot load consent');
-    expect(() => new Telemetry(f.host, 'https://relay.example', f.send)).toThrow('docs/analytics.md');
+    expect(() => new Telemetry(f.host, 'https://relay.example', f.send)).toThrow('docs/internals/analytics.md');
     expect(readFileSync(file, 'utf8')).toBe(text);
   }
   expect(f.requests).toEqual([]);
@@ -185,12 +283,12 @@ test('consent changes discard events arriving while an aborted upload settles', 
 test('export needs enhanced mode and an inert build never contacts a relay', async () => {
   const f = fixture();
   await f.telemetry.configure('off');
-  await expect(f.telemetry.export()).rejects.toThrow('enhanced');
+  expect(await thrown(f.telemetry.export())).toThrow('enhanced');
   const inert = new Telemetry(f.host, '', f.send);
   await inert.configure('enhanced');
   await inert.flush();
   expect(inert.state().configured).toBe(false);
-  await expect(inert.export()).rejects.toThrow('no relay');
+  expect(await thrown(inert.export())).toThrow('no relay');
   await inert.close();
   expect(f.requests).toEqual([]);
 });
@@ -290,4 +388,386 @@ test('enhanced turn metrics use the frozen execution and keep missing usage abse
   expect(event).toMatchObject({ model: 'claude-sonnet-4-5', effort: 'high', speed: 'fast', permission_mode: 'plan', operation: 'compact', queue_ms: 150, duration_ms: 1000, input_tokens: 1200, output_tokens: 500, cache_read_tokens: 2800 });
   expect(event.cache_write_tokens).toBeUndefined();
   expect(JSON.stringify(event)).not.toContain('private');
+});
+
+test('subagent calls count started child turns with the frozen model and effort, only after opt-in', async () => {
+  const f = fixture();
+  Object.assign(f.host, { journal: { getThread: (id: string) => id === 'child' ? { parentThreadId: 'private-parent', model: 'private/new-selection', effort: 'low' } : { parentThreadId: null } } });
+  const turn = {
+    id: 'private-turn', threadId: 'child', status: 'running', queuedAt: 100, startedAt: 250,
+    execution: { providerId: 'codex', model: 'codex/gpt-6.1-sol', effort: 'high', speed: 'standard', operation: 'delegation' },
+  } as any;
+  await f.telemetry.flush();
+  f.bus.emit('turn.started', turn);
+  await f.telemetry.flush();
+  expect(f.requests.at(-1)!.body.events.some((event: any) => event.name === 'subagent_started')).toBe(false);
+  await f.telemetry.configure('enhanced'); await f.telemetry.flush();
+  f.bus.emit('turn.started', { ...turn, threadId: 'parent' });
+  f.bus.emit('turn.started', { ...turn, execution: { ...turn.execution, operation: 'compact' } });
+  f.bus.emit('turn.started', { ...turn, execution: { ...turn.execution, operation: 'keepalive' } });
+  f.bus.emit('turn.started', turn);
+  // Follow-up and workflow retry turns are calls too, without waiting for completion.
+  f.bus.emit('turn.started', { ...turn, id: 'private-followup', execution: { ...turn.execution, effort: 'xhigh' } });
+  await f.telemetry.flush();
+  const events = f.requests.at(-1)!.body.events;
+  expect(events).toHaveLength(2);
+  expect(events[0]).toMatchObject({ name: 'subagent_started', provider: 'codex', model: 'gpt-6.1-sol', effort: 'high', speed: 'standard' });
+  expect(events[1].effort).toBe('xhigh');
+  expect(events[0].operation).toBeUndefined();
+  expect(JSON.stringify(events)).not.toContain('private');
+});
+
+test('the relay drops basic subagent calls and rebuilds enhanced calls from closed fields', () => {
+  const ids = { eventIdentifier: 'daily', pingIdentifier: 'stable' };
+  const event = { ...telemetryEvent('turn_finished', '2.0.0'), name: 'subagent_started', provider: 'codex', model: 'codex/gpt-6.1-sol', effort: 'high', speed: 'fast', task: 'PRIVATE', parentThreadId: 'PRIVATE', input_tokens: 100, permission_mode: 'plan' };
+  expect(buildBatch('A', [event], ids, 'FR', new Date().toISOString())).toEqual([]);
+  const batch = buildBatch('B', [event], ids, 'FR', new Date().toISOString());
+  expect(batch).toHaveLength(1);
+  expect(batch[0]!.properties).toMatchObject({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'high', speed: 'fast' });
+  expect(batch[0]!.properties.input_tokens).toBeUndefined();
+  expect(batch[0]!.properties.permission_mode).toBeUndefined();
+  expect(JSON.stringify(batch)).not.toContain('PRIVATE');
+  const hostile = buildBatch('B', [{ ...event, model: '/PRIVATE/model', effort: 'PRIVATE', speed: 'PRIVATE' }], ids, 'FR', new Date().toISOString())[0]!.properties;
+  expect(hostile).toMatchObject({ model: 'other', effort: 'other', speed: 'other' });
+  expect(JSON.stringify(hostile)).not.toContain('PRIVATE');
+});
+
+
+test('explicit Basic and Enhanced choices count once, including unchanged basic, and Off sends not even its choice', async () => {
+  const f = fixture();
+  for (const mode of ['basic', 'enhanced'] as const) {
+    await f.telemetry.configure(mode, true);
+    await f.telemetry.flush();
+    const choices = f.requests.filter(r => r.path === '/consent');
+    expect(choices).toHaveLength(mode === 'basic' ? 1 : 2);
+    expect(choices.at(-1)!.body).toEqual({ mode, receipt_id: expect.any(String) });
+    expect(choices.at(-1)!.body.receipt_id).toMatch(/^[0-9a-f-]{36}$/);
+    await f.telemetry.configure(mode, true);
+    await f.telemetry.flush();
+    expect(f.requests.filter(r => r.path === '/consent')).toHaveLength(choices.length);
+  }
+  const installId = f.requests.find(r => r.path === '/track' && r.body.mode === 'B')!.body.install_id;
+  f.requests.length = 0;
+  await f.telemetry.configure('off', true);
+  await f.telemetry.flush();
+  // Only the deletion the user asked for by leaving Enhanced reaches the relay.
+  expect(f.requests).toEqual([{ path: '/forget', body: { install_id: installId } }]);
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toBeUndefined();
+  // Leaving Off is a new explicit choice, even back to the last mode counted.
+  await f.telemetry.configure('enhanced', true);
+  await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body.mode)).toEqual(['enhanced']);
+  await f.telemetry.configure('off', true);
+  await f.telemetry.flush();
+  f.requests.length = 0;
+  f.telemetry.track('project_added');
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  expect(f.requests).toEqual([]);
+});
+
+test('startup, legacy callers, saved off and inert builds never invent a choice', async () => {
+  const f = fixture();
+  await f.telemetry.flush();
+  await f.telemetry.configure('enhanced');
+  await f.telemetry.configure('off');
+  await f.telemetry.close();
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  await restarted.close();
+  expect(f.requests.filter(r => r.path === '/consent')).toEqual([]);
+  f.requests.length = 0;
+  const inert = new Telemetry(f.host, '', f.send);
+  try {
+    for (const mode of ['basic', 'enhanced', 'off'] as const) {
+      await inert.configure(mode, true);
+      expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toBeUndefined();
+    }
+  } finally { await inert.close(); }
+  expect(f.requests).toEqual([]);
+  const enabled = new Telemetry(f.host, 'https://relay.example', f.send);
+  try {
+    await enabled.flush();
+    // A deletion queued by Enhanced -> Off still retries, independently of choices.
+    expect(f.requests.filter(r => r.path !== '/forget')).toEqual([]);
+    f.requests.length = 0;
+    // Reporting starts only after a new explicit selection with an available relay.
+    await enabled.configure('basic', true);
+    await enabled.flush();
+    expect(f.requests.filter(r => r.path === '/consent')).toEqual([{ path: '/consent', body: { mode: 'basic', receipt_id: expect.any(String) } }]);
+  } finally { await enabled.close(); }
+});
+
+test('leaving an Off saved by an older core counts the choice even when it kept that mode\'s receipt', async () => {
+  const f = fixture();
+  await f.telemetry.configure('off');
+  await f.telemetry.close();
+  const file = join(f.dataDir, 'telemetry.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), choice: { mode: 'basic', uuid: crypto.randomUUID(), pending: false } }));
+  f.requests.length = 0;
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try { await restarted.configure('basic', true); await restarted.flush(); } finally { await restarted.close(); }
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body.mode)).toEqual(['basic']);
+});
+
+test('an Off receipt left unsent by an older build is dropped, never sent', async () => {
+  const f = fixture();
+  await f.telemetry.configure('off');
+  await f.telemetry.close();
+  const file = join(f.dataDir, 'telemetry.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), choice: { mode: 'off', uuid: crypto.randomUUID(), pending: true } }));
+  f.requests.length = 0;
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try { await restarted.flush(); } finally { await restarted.close(); }
+  expect(f.requests).toEqual([]);
+  expect(JSON.parse(readFileSync(file, 'utf8')).choice).toBeUndefined();
+});
+
+test('inert mode changes discard superseded pending choices while retaining the deletion ledger', async () => {
+  for (const countChoice of [true, false]) {
+    const f = fixture(async path => Response.json({}, { status: path === '/consent' || path === '/forget' ? 502 : 200 }));
+    await f.telemetry.configure('enhanced', true);
+    await f.telemetry.flush();
+    const oldId = f.requests.find(r => r.path === '/track')!.body.install_id;
+    await f.telemetry.close();
+    f.requests.length = 0;
+    const inert = new Telemetry(f.host, '', f.send);
+    try { await inert.configure('off', countChoice); } finally { await inert.close(); }
+    const saved = JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8'));
+    expect(saved.choice).toBeUndefined();
+    expect(saved.forget).toEqual([oldId]);
+    expect(f.requests).toEqual([]);
+    const enabled = new Telemetry(f.host, 'https://relay.example', f.send);
+    try { await enabled.flush(); } finally { await enabled.close(); }
+    expect(f.requests.filter(r => r.path === '/consent')).toEqual([]);
+    expect(f.requests.some(r => r.path === '/forget' && r.body.install_id === oldId)).toBe(true);
+  }
+});
+
+test('choice retries survive restart with one receipt and acknowledgement survives another restart', async () => {
+  let fail = true;
+  const f = fixture(async path => Response.json({}, { status: path === '/consent' && fail ? 502 : 200 }));
+  await f.telemetry.configure('basic', true);
+  await f.telemetry.flush();
+  await f.telemetry.close();
+  const first = f.requests.find(r => r.path === '/consent')!.body;
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toMatchObject({ mode: 'basic', pending: true });
+  fail = false;
+  const restarted = new Telemetry(f.host, 'https://relay.example', f.send);
+  try { await restarted.flush(); } finally { await restarted.close(); }
+  expect(f.requests.filter(r => r.path === '/consent').every(r => JSON.stringify(r.body) === JSON.stringify(first))).toBe(true);
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice.pending).toBe(false);
+  f.requests.length = 0;
+  const acknowledged = new Telemetry(f.host, 'https://relay.example', f.send);
+  try { await acknowledged.configure('basic', true); await acknowledged.flush(); } finally { await acknowledged.close(); }
+  expect(f.requests.filter(r => r.path === '/consent')).toEqual([]);
+});
+
+test('latest choice replaces unsent receipt and stale responses cannot acknowledge a newer choice', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const settled = new Promise<void>(resolve => { release = resolve; });
+  const f = fixture(async path => {
+    if (path === '/consent' && !releaseOld) { started(); await settled; }
+    return Response.json({ ok: true });
+  });
+  let releaseOld = false;
+  await f.telemetry.configure('enhanced', true);
+  await f.telemetry.configure('basic', true);
+  const upload = f.telemetry.flush();
+  await waiting;
+  // Saving another choice must finish even when the fetch ignores abort.
+  const changed = f.telemetry.configure('enhanced', true);
+  try {
+    const result = await Promise.race([changed.then(() => 'saved'), Bun.sleep(100).then(() => 'blocked')]);
+    expect(result).toBe('saved');
+  } finally { releaseOld = true; release(); await upload; await changed; }
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body.mode)).toEqual(['basic']);
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toMatchObject({ mode: 'enhanced', pending: true });
+  await f.telemetry.flush();
+  const receipts = f.requests.filter(r => r.path === '/consent');
+  expect(receipts.map(r => r.body.mode)).toEqual(['basic', 'enhanced']);
+  expect(receipts[0]!.body.receipt_id).not.toBe(receipts[1]!.body.receipt_id);
+  await f.telemetry.configure('basic', true); await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent')).toHaveLength(3);
+  // Off before upload drops the unsent choice instead of replacing it with a refusal.
+  await f.telemetry.configure('enhanced', true); await f.telemetry.configure('off', true); await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent')).toHaveLength(3);
+  expect(JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8')).choice).toBeUndefined();
+});
+
+test('a failed deletion cannot suppress the anonymous choice or lose its deletion ledger', async () => {
+  const f = fixture(async path => Response.json({}, { status: path === '/forget' ? 502 : 200 }));
+  await f.telemetry.configure('enhanced');
+  await f.telemetry.flush();
+  const oldId = f.requests.find(r => r.path === '/track')!.body.install_id;
+  await f.telemetry.configure('basic', true);
+  await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent').map(r => r.body)).toEqual([{ mode: 'basic', receipt_id: expect.any(String) }]);
+  const saved = JSON.parse(readFileSync(join(f.dataDir, 'telemetry.json'), 'utf8'));
+  expect(saved.forget).toEqual([oldId]);
+  expect(saved.choice.pending).toBe(false);
+  expect(f.telemetry.state().pendingDeletion).toBe(true);
+});
+
+test('configure validates countChoice and the real RPC forwards explicit reporting', async () => {
+  const f = fixture();
+  expect(await thrown(f.telemetry.configure('off', 'yes' as any))).toThrow('countChoice: expected a boolean');
+  const handlers: Record<string, (params: any) => any> = {};
+  Object.assign(f.host, { telemetry: f.telemetry, router: { register: (name: string, handler: any) => { handlers[name] = handler; } } });
+  registerTelemetry(f.host);
+  await handlers['telemetry.configure']!({ mode: 'enhanced', countChoice: true });
+  await f.telemetry.flush();
+  expect(f.requests.filter(r => r.path === '/consent')).toHaveLength(1);
+});
+
+function consentRelayEnv(): Env {
+  return {
+    RL_TRACK: { limit: async () => ({ success: true }) }, RL_RGPD: { limit: async () => ({ success: true }) },
+    RL_GLOBAL: { limit: async () => ({ success: true }) }, RL_NOTIFY: { limit: async () => ({ success: false }) },
+    HASH_SECRET: 'test-only', POSTHOG_PROJECT_API_KEY: 'test-only', POSTHOG_PERSONAL_API_KEY: '', POSTHOG_PROJECT_ID: '',
+    POSTHOG_INGEST_HOST: 'https://posthog.example', POSTHOG_API_HOST: '', ENVIRONMENT: 'test', BATCH_MAX_EVENTS: '200',
+    RESEND_API_KEY: '', ALERT_EMAIL: '', ALERT_FROM: '', UA_PREFIX: 'Boite/', ALLOWED_ORIGINS: 'https://app.example',
+  };
+}
+
+test('relay consent rebuilds anonymous events, preserves receipt UUIDs on retries and drops every extra field', async () => {
+  const uploaded: any[] = [];
+  const request = spyOn(globalThis, 'fetch').mockImplementation((async (_url, init) => {
+    uploaded.push(...JSON.parse(String(init?.body)).batch);
+    return Response.json({ ok: true });
+  }) as typeof fetch);
+  try {
+    for (const mode of ['off', 'basic', 'enhanced']) {
+      const receipt_id = crypto.randomUUID();
+      const before = uploaded.length;
+      for (let retry = 0; retry < 2; retry++) {
+        const req = new Request('https://relay.example/consent', {
+          method: 'POST', headers: { 'User-Agent': 'Boite/test', 'CF-Connecting-IP': '192.0.2.1', Origin: 'https://app.example' },
+          body: JSON.stringify({ mode, receipt_id, anonymous_id: 'PRIVATE', install_id: 'PRIVATE', os: 'PRIVATE', country: 'PRIVATE', app_version: 'PRIVATE', account: 'PRIVATE', events: ['PRIVATE'] }),
+        });
+        Object.assign(req, { cf: { country: 'FR' } });
+        const res = await relay.fetch(req, consentRelayEnv(), { waitUntil: () => {} });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.example');
+      }
+      // Off is acknowledged so older hosts stop retrying, and never recorded.
+      if (mode === 'off') { expect(uploaded).toHaveLength(before); continue; }
+      const events = uploaded.slice(-2);
+      for (const event of events) expect(event).toEqual({
+        event: 'consent_choice', distinct_id: 'anonymous-consent', uuid: receipt_id, timestamp: expect.any(String),
+        properties: { distinct_id: 'anonymous-consent', $process_person_profile: false, $ip: '0.0.0.0', $geoip_disable: true, choice: mode, receipt_id },
+      });
+    }
+    expect(uploaded).toHaveLength(4);
+    expect(JSON.stringify(uploaded)).not.toContain('PRIVATE');
+    expect(JSON.stringify(uploaded)).not.toContain('192.0.2.1');
+  } finally { request.mockRestore(); }
+});
+
+test('relay consent validates inputs and uses existing body, UA, per-IP and global limits', async () => {
+  const env = consentRelayEnv();
+  const request = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+  const globalLimit = spyOn(env.RL_GLOBAL, 'limit');
+  const perIp = spyOn(env.RL_TRACK, 'limit');
+  const receipt_id = crypto.randomUUID();
+  const invoke = (body: unknown, headers: Record<string, string> = {}, method = 'POST') => relay.fetch(new Request('https://relay.example/consent', {
+    method, headers: { 'User-Agent': 'Boite/test', 'CF-Connecting-IP': '192.0.2.1', ...headers },
+    ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+  }), env, { waitUntil: () => {} });
+  try {
+    expect((await invoke(null, {}, 'GET')).status).toBe(405);
+    expect((await invoke({ mode: 'off', receipt_id }, { 'User-Agent': 'other' })).status).toBe(400);
+    for (const body of [null, [], '{', { mode: 'other', receipt_id }, { mode: ['off'], receipt_id }, { mode: 'off', receipt_id: 'bad' }, { mode: 'off' }])
+      expect((await invoke(body)).status).toBe(400);
+    expect((await invoke(' '.repeat(65537))).status).toBe(413);
+    expect(globalLimit).not.toHaveBeenCalled();
+    perIp.mockResolvedValue({ success: false });
+    expect((await invoke({ mode: 'off', receipt_id })).status).toBe(429);
+    expect(perIp).toHaveBeenCalledWith({ key: '192.0.2.1' });
+    perIp.mockResolvedValue({ success: true });
+    globalLimit.mockResolvedValue({ success: false });
+    expect((await invoke({ mode: 'basic', receipt_id })).status).toBe(503);
+    expect(globalLimit).toHaveBeenCalledWith({ key: 'global' });
+    expect(request).not.toHaveBeenCalled();
+  } finally { request.mockRestore(); }
+});
+
+
+test('failed consent and acknowledgement writes preserve both the choice receipt and deletion ledger', async () => {
+  let obstructAck = false;
+  const f = fixture(async path => {
+    if (path === '/consent' && obstructAck) mkdirSync(join(f.dataDir, 'telemetry.json.tmp'));
+    return Response.json({ ok: true });
+  });
+  await f.telemetry.configure('enhanced');
+  await f.telemetry.flush();
+  const oldId = f.requests.find(r => r.path === '/track')!.body.install_id;
+  const file = join(f.dataDir, 'telemetry.json');
+  const before = readFileSync(file, 'utf8');
+  const temporary = `${file}.tmp`;
+  mkdirSync(temporary);
+  try {
+    expect(await thrown(f.telemetry.configure('basic', true))).toThrow();
+    expect(f.telemetry.state().mode).toBe('enhanced');
+    expect(readFileSync(file, 'utf8')).toBe(before);
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
+  await f.telemetry.configure('basic', true);
+  obstructAck = true;
+  try {
+    await f.telemetry.flush();
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    expect(saved.forget).toEqual([oldId]);
+    expect(saved.choice.pending).toBe(true);
+    expect(f.telemetry.state().pendingDeletion).toBe(true);
+  } finally { obstructAck = false; rmSync(temporary, { recursive: true, force: true }); }
+  await f.telemetry.flush();
+  const receipts = f.requests.filter(r => r.path === '/consent');
+  expect(receipts).toHaveLength(2);
+  expect(receipts[0]!.body).toEqual(receipts[1]!.body);
+  expect(f.requests.filter(r => r.path === '/forget').map(r => r.body.install_id)).toEqual([oldId, oldId]);
+  expect(f.telemetry.state().pendingDeletion).toBe(false);
+});
+
+
+test('a responsive mode change defers launch counters until an aborted upload settles', async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const settled = new Promise<void>(resolve => { release = resolve; });
+  let blocked = true;
+  const f = fixture(async path => {
+    if (path === '/forget' && blocked) { started(); await settled; }
+    return Response.json({ ok: true });
+  });
+  await f.telemetry.configure('off', true);
+  const file = join(f.dataDir, 'telemetry.json');
+  // A fresh saved Off state has never emitted usage counters; its pending deletion holds the upload.
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  saved.firstRun = false; saved.pingDay = ''; saved.forget = [crypto.randomUUID()];
+  writeFileSync(file, JSON.stringify(saved));
+  // Close the original without sending its deletion through the gated transport.
+  blocked = false;
+  await f.telemetry.close();
+  writeFileSync(file, JSON.stringify(saved));
+  blocked = true;
+  f.requests.length = 0;
+  const telemetry = new Telemetry(f.host, 'https://relay.example', f.send);
+  cleanups.unshift(async () => { await telemetry.close(); });
+  const upload = telemetry.flush();
+  await waiting;
+  const changed = telemetry.configure('basic', true);
+  try {
+    expect(await Promise.race([changed.then(() => 'saved'), Bun.sleep(100).then(() => 'blocked')])).toBe('saved');
+    const during = JSON.parse(readFileSync(file, 'utf8'));
+    expect(during.firstRun).toBe(false);
+    expect(during.pingDay).toBe('');
+  } finally { blocked = false; release(); await upload; await changed; }
+  try {
+    await telemetry.flush();
+    const events = f.requests.filter(r => r.path === '/track').flatMap(r => r.body.events).map(event => event.name);
+    expect(events.filter(name => name === 'first_run')).toHaveLength(1);
+    expect(events.filter(name => name === 'app_launched')).toHaveLength(1);
+    expect(events.filter(name => name === 'ping')).toHaveLength(1);
+  } finally { await telemetry.close(); }
 });

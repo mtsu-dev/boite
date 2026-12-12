@@ -1,8 +1,11 @@
 import type { SurfaceRect } from './browser-bridge';
 import { currentZoom, subscribeZoom } from './zoom';
 
+const OVERLAYS = [':popover-open', 'dialog[open]', '[role="dialog"]', '[role="menu"]', '[role="listbox"]']
+  .map(selector => `${selector}:not([aria-hidden="true"])`).join(',');
+
 /** Measure when the layout changes. Keep following finite layout animations until they settle. */
-export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect | null) => void): () => void {
+export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect | null, covered: boolean) => void): () => void {
   const doc = node.ownerDocument;
   const win = doc.defaultView!;
   let frame = 0;
@@ -19,10 +22,19 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
     frame = 0;
     if (closed || doc.hidden) return;
     const rect = node.getBoundingClientRect();
-    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${currentZoom()}`;
+    // Native child webviews paint above the document's top layer. Park them
+    // while a menu/dialog overlaps, including its closing animation. A layer
+    // hidden from assistive tech is decoration: the edge scrollbars keep a
+    // full-window popover open, which would park every page for good.
+    const covered = [...doc.querySelectorAll<HTMLElement>(OVERLAYS)].some(overlay => {
+      const box = overlay.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && win.getComputedStyle(overlay).visibility !== 'hidden'
+        && box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top;
+    });
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height},${currentZoom()},${win.devicePixelRatio},${covered}`;
     if (key !== last) {
       last = key;
-      send({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+      send({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }, covered);
     }
     if (typeof win.requestAnimationFrame === 'function' && moving()) schedule();
   }
@@ -35,10 +47,23 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
     if (doc.hidden) {
       if (frame) win.cancelAnimationFrame(frame);
       frame = 0;
-      send(null);
+      send(null, false);
       last = '';
     } else schedule();
   }
+  // A screen of another density or a new text size can leave the layout as it
+  // was: only the pixel ratio changes, and the page is placed by it.
+  let density: MediaQueryList | null = null;
+  function followDensity(): void {
+    density?.removeEventListener('change', densityChanged);
+    density = typeof win.matchMedia === 'function' ? win.matchMedia(`(resolution: ${win.devicePixelRatio}dppx)`) : null;
+    density?.addEventListener('change', densityChanged);
+  }
+  function densityChanged(): void {
+    followDensity();
+    schedule();
+  }
+  followDensity();
   const resize = new ResizeObserver(schedule);
   for (let parent: HTMLElement | null = node; parent; parent = parent.parentElement) resize.observe(parent);
   // Class and style changes cover sidebar folding, panel dragging and overlay placement.
@@ -46,12 +71,13 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
   const mutations = new MutationObserver(records => {
     if (records.some(record => !(record.target instanceof HTMLIFrameElement))) schedule();
   });
-  mutations.observe(doc.documentElement, { attributes: true, subtree: true, attributeFilter: ['class', 'style'] });
+  mutations.observe(doc.documentElement, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'style', 'open'] });
   win.addEventListener('resize', schedule);
   doc.addEventListener('scroll', schedule, true);
   doc.addEventListener('transitionrun', schedule, true);
   doc.addEventListener('animationstart', schedule, true);
   doc.addEventListener('visibilitychange', visibility);
+  doc.addEventListener('toggle', schedule, true);
   const offZoom = subscribeZoom(schedule);
   report();
   return () => {
@@ -60,11 +86,13 @@ export function watchBrowserBounds(node: HTMLElement, send: (rect: SurfaceRect |
     resize.disconnect();
     mutations.disconnect();
     offZoom();
+    density?.removeEventListener('change', densityChanged);
     win.removeEventListener('resize', schedule);
     doc.removeEventListener('scroll', schedule, true);
     doc.removeEventListener('transitionrun', schedule, true);
     doc.removeEventListener('animationstart', schedule, true);
     doc.removeEventListener('visibilitychange', visibility);
-    send(null);
+    doc.removeEventListener('toggle', schedule, true);
+    send(null, false);
   };
 }

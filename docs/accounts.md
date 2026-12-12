@@ -1,326 +1,149 @@
 # Accounts
 
-An account is a provider descriptor plus a directory. The directory is what makes
-one login blind to the others, so several seats on one agent can run side by side
-without either noticing the other. The code is
-`packages/core/src/accounts.ts`; the descriptor fields it reads are described in
-[providers.md](providers.md).
+Boite runs each agent with your own sign-in. You can use the login you already
+have in a terminal, add a second account for the same agent, or send several
+agents through a subscription gateway.
 
-`accounts.logins` restores running login cards after reconnect. `accounts.loginCancel`
-stops the login process and waits for it to exit. Removing an account does the
-same before deleting its isolated directory; default CLI directories stay on
-disk. Removal is refused while any thread still references the account.
+## Sign in to an agent
 
-## The isolation directory
+1. Open Settings, Providers.
+2. On the agent's row, press Sign in.
+3. Press Open the sign-in page and finish in your browser. The row turns
+   ready on its own.
+4. If the page gives you a code, paste it in the field under the row and
+   press Send. Codex works the other way: Boite shows a code and you enter it
+   on the sign-in page.
 
-Every account Boite creates gets `<dataDir>/accounts/<id>/`, and the descriptor's
-`isolation` map decides what that directory means to the agent. The map is
-environment variables, with `{isolationDir}` substituted at spawn:
+OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
+row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
+choose a model and enter its key. Follow the terminal's prompts, then press
+Close the terminal once you are signed in.
 
-- OpenCode moves with the XDG pair, `XDG_DATA_HOME` and `XDG_CONFIG_HOME`, and
-  files its login at `opencode/auth.json` under the data one.
-- Codex moves with `CODEX_HOME`, and files `auth.json` directly under it.
-- pi moves with `PI_CODING_AGENT_DIR`, which is the whole config directory, so
-  one variable is enough and the session file is `auth.json` under it.
-- Claude moves with `CLAUDE_CONFIG_DIR`, and files `.credentials.json`.
-- Grok moves with `GROK_HOME`, and files `auth.json`.
-- Muse Code moves with the three XDG homes, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`
-  and `XDG_STATE_HOME`, and files its login at `muse/auth.json` under the config
-  one, which is `~/.config/muse/auth.json` for the default account.
-- Antigravity moves with `GEMINI_HOME`, files `antigravity-acp/acp_token.json`
-  under it, and has no default account at all: its descriptor says
-  `isolation.alwaysIsolated`, so `accounts.add` gives every account a directory
-  of its own whatever the request asked for.
-- The Antigravity CLI moves with nothing. `agy` keeps its token in the system
-  keyring and its settings under `~/.gemini/antigravity-cli`, and no variable
-  points either elsewhere, so its descriptor declares an empty map and only the
-  default account exists. Its `auth.kind` is `none`: there is no session file to
-  read, and a signed-out agy shows up in the model probe instead.
+- Antigravity signs in with a Google account.
+- On a phone connected as the owner, Settings, Providers works as on a
+  computer. Other paired devices cannot open it.
 
-The same environment goes to every process of that account: a turn, a probe, a
-login. That is why the map lives on the OS profile rather than in a driver, and
-why a new provider needs no code to get isolation.
+## Your command-line login
 
-## What an isolated account shares
+An agent already signed in on this computer shows up on its own as Your
+command-line login. Boite uses that login where it is and moves nothing.
 
-Isolation moves the whole configuration directory, so without more an isolated
-account runs with none of the user's settings, hooks, skills or instructions.
-The descriptor's `shared` block ([providers.md](providers.md#hooks-and-shared-configuration))
-names what it takes from the user's own directory, and the core lays it out
-before every spawn (`packages/core/src/profile-share.ts`):
+Removing it only tells Boite to stop using it: the agent stays signed in on
+your computer, and Boite does not pick it up again by itself. Use my
+command-line login brings it back.
 
-- A directory is linked: a junction on Windows, a symlink elsewhere. The account
-  sees the user's `skills` or `plugins` as they are now, and an edit through the
-  link lands in the user's own directory.
-- A file is copied, so an agent that rewrites its settings writes its own copy.
-  The next spawn replaces a copy that differs from the source; the user's file
-  wins over the agent's edit. A copy listed under `retarget` has the source's
-  paths rewritten to the account's own.
-- Something already there that Boite did not put there is set aside once as
-  `<name>.own-<date>`, never deleted. A file or directory the user removed from
-  their own directory goes from the account too, as long as it is still what
-  Boite put there.
-- A path with a link between it and the account directory is not shared, since
-  whatever went through the link would land outside the account.
-- `.boite-shared.json` in the account directory records the links and the hash
-  of each copy, which is how Boite tells its own work from the account's.
+## Add a second account for the same agent
 
-A path that fails is logged once and shown under the account in Settings >
-Brain > Hooks; the spawn goes on without it. The login files never move: a
-share that would cover one is refused when the descriptor loads. The default
-account needs none of this, since it runs on the user's own directory. A test
-core (`BOITE_HOST_AGENTS=0`) shares nothing.
+1. Open Settings, Providers and find the agent's row.
+2. Press Add another account.
+3. Sign in as above, with the other account.
+4. Press Rename to give it a name you will recognize.
 
-## The default account
+A second account is a Boite account: it keeps its own configuration and
+login files, in Boite's data folder, apart from your terminal login. Pick it
+for a conversation from the account chips in the model picker. Antigravity
+has no command-line login in Boite: each of its accounts is a Boite account.
 
-An account whose `isolationDir` is null runs on the provider's own default
-location, which is the user's real CLI login. It is not a lesser account: it is
-usually the one with the subscription, and reading it is the point.
+pi can also use API keys from the environment or from the account's own
+`models.json`. Then open its terminal once and close it: the account is ready.
 
-Startup, provider reloads and managed installs adopt that account when a CLI
-login exists. If its session files are absent and Boite can run a piped login,
-they leave account creation to guided sign-in, which creates one isolated
-account named after the provider. No signed-out `Default` account is added
-beside it. Terminal logins retain the default account, and a provider whose
-login can live outside session files retains its account with unknown status.
+Settings shows each account's name and its email. Emails stay blurred until
+you hover them, tap them on a phone, or press Reveal email.
+Everywhere else in the app, in the limits, menus and dialogs, an email in an
+account's name is blurred the same way and shows when you point at it. A system
+notification cannot blur, so it leaves the address out.
 
-Reading it correctly needs one thing the descriptor does not say, which is what
-the isolation variable means when nobody sets it. The core carries those
-defaults: the XDG pair resolve under `~/.local/share` and `~/.config`,
-`CODEX_HOME` to `~/.codex`, `CLAUDE_CONFIG_DIR` to `~/.claude`, `GROK_HOME`
-to `~/.grok`, and `PI_CODING_AGENT_DIR` to `.pi/agent` under the home.
-A variable the core does not know falls back to `~/.<id>`. Without that table a
-default account is looked for in the wrong place, finds no session file, and
-reports `unauthenticated` while the user is perfectly logged in. That failure is
-silent by nature, so a new isolation variable means a new entry in that table, in
-the same change.
+## What isolated accounts share
 
-## What the core checks
+A Boite account still runs with your own settings, instructions and skills.
+Before each start, Boite takes them from your usual agent folder:
 
-`accounts.check` reads the files `auth.session` names. A passive check answers
-`ok` when the files exist, `unauthenticated` when they are absent, `unknown`
-when the provider can store its login elsewhere, or `error` when the check fails.
+- A folder, such as `skills` or `plugins`, is linked. The account sees your
+  current files, and an edit through it changes your own folder.
+- A file, such as `settings.json`, is copied. If the agent edits its copy,
+  your file wins again at the next start.
+- Login files are never shared. Each account keeps its own sign-in.
+- Something Boite did not put there is set aside with `.own-<date>` added to
+  its name, never deleted.
 
-The Check connection button requests a fresh login check, without listing
-models or sending a prompt. Codex reads its account through the app-server with
-`refreshToken: true`; Claude asks its CLI for `auth status --json`, including
-Keychain accounts. Both return the signed-in email. Other providers retain their
-session-file check. A failed check displays its reason instead of reporting a
-model count. Passive checks do not launch an agent process.
+| Agent | What it shares from your own folder |
+| --- | --- |
+| Claude Code | `settings.json`, `CLAUDE.md`, `skills`, `plugins`, `agents`, `commands`, `hooks`, `output-styles`, and the MCP servers of `.claude.json` |
+| Codex | `config.toml`, `hooks.json`, `AGENTS.md`, `skills`, `rules`, `prompts`, `plugins` |
+| Grok | `config.toml`, `hooks`, `AGENTS.md`, `AGENT.md`, `skills`, `trusted_folders.toml`, `installed-plugins` |
+| pi | `settings.json`, `AGENTS.md`, `APPEND_SYSTEM.md`, `SYSTEM.md`, `extensions`, `skills`, `prompts`, `themes` |
+| OpenCode | `opencode.json`, `opencode.jsonc`, `AGENTS.md`, `package.json`, its plugin, agent, command and skill folders, and `node_modules`; OpenCode 2 also shares `cli.json` |
+| Antigravity | Your user skills from `~/.gemini`; its MCP servers and settings stay out |
+| Hermes Agent | `skills`, `SOUL.md` |
+| Mistral Vibe | `config.toml`, `AGENTS.md`, `agents`, `prompts`, `skills`, `skills.toml`, `tools`, `plugins`, `hooks.toml`, `trusted_folders.toml` |
 
-Changed account statuses and identities reach every client as `accounts.updated`.
-An unchanged passive check writes no journal row and sends no event.
-`accounts.rename` changes the label of any account, including a default CLI
-account, while keeping its ID, login directory and thread references.
+An API key set inside a shared settings file applies to every account that
+uses the file. A path Boite could not share is shown under the account in
+Settings, Instructions and skills, Scripts your agents run; the agent starts
+without it.
 
-Settings shows the chosen account label and its email separately. Emails stay
-blurred until hovered, focused from the keyboard or tapped on a phone.
-The model picker's account chips and their tooltips show the chosen label only.
+## When an account is signed out or removed
 
-## The login flow
+- A conversation is not tied to one account. If its account is signed out or
+  removed, its next message moves it to another signed-in account of the same
+  agent, which reloads its whole context.
+- With no other account available, the message box shows Sign in again, or
+  Account removed. Press it to sign in or pick another model.
+- Removing a Boite account signs it out of Boite and deletes its files. The
+  confirmation says how many conversations still use it. You cannot remove
+  an account while one of its turns runs or waits in the queue, or while a
+  mochi uses it as its account, an allowed route or a subagent profile.
+- Boite never rotates accounts by itself. [Plugins](plugins.md) can manage
+  pools of accounts.
 
-For an isolated account, the descriptor's `login` block is the argv of the
-provider's own login command, and the core runs it rather than asking the user to
-open a terminal:
+## The subscription proxy
 
-1. `accounts.login` spawns it through `procs.spawnPiped` under the synthetic
-   thread `login:<accountId>`, so it sits in a Job Object and in the trace like
-   any agent process. It runs with the account's environment, the isolation
-   directory as its working directory, and stdin open.
-2. Its output comes back line by line as `account.login`, `state: "running"`. The
-   first `https://` link it prints is carried separately in `url`, so the UI can
-   offer it as something to click rather than as text to find.
-3. A CLI that asks for a code takes it through `accounts.loginInput`, one line
-   into the running process's stdin.
-4. On exit the event carries `done` or `failed` with the exit code, the core
-   rechecks the account, and `accounts.updated` follows.
+As an option, Claude Code, Codex and both OpenCode versions can go through a
+gateway you run, and Grok and Antigravity too when the gateway is Douane.
+Muse Code goes through Douane when Douane pools a Meta subscription with at
+least one account that is not disabled.
+Antigravity then uses the Google accounts Douane pools, with no Google sign-in
+in Boite. Antigravity's models, Gemini among them, run only in Antigravity:
+Google bans an account used anywhere else, so the other agents are never
+offered them through the gateway. Boite supports
+Douane and CLIProxyAPI.
 
-Codex uses the app-server's `account/login/start` with `chatgptDeviceCode`.
-The core carries its verification URL and code directly to the client, keeps
-both visible until `account/login/completed`, then checks the resulting account.
-The user enters the code on the sign-in page, with no code field to send it back
-to Boite. Cancellation closes the process; expired codes show a retryable error.
-Piped login output from other agents has terminal control sequences removed
-before the core extracts links or displays text.
+1. Open Settings, Providers, Subscription proxy.
+2. Under Where the gateway runs, pick Remote gateway or Douane on this
+   machine (the Douane plugin, from Settings, Plugins).
+3. For a remote gateway, choose Douane or CLIProxyAPI and enter the API URL,
+   the Limits dashboard URL and, if needed, the API key (optional).
+4. Turn on Use a subscription proxy and press Save proxy.
 
-The other shape is `login.acp`, for an ACP agent whose sign-in is the protocol's
-own `authenticate` call rather than a command. The core starts the agent itself
-under the same `login:<accountId>` thread, sends `initialize` then `authenticate`
-with the descriptor's method id, refuses a method the agent does not advertise,
-and gives up after five minutes. The sign-in link arrives as a line on the agent's
-stdout that is not JSON, and reaches the page the same way, in `url`. The agent
-holds a loopback listener for the redirect, so a browser on the core's machine
-finishes the flow on its own; from a phone, the redirect URL pasted into
-`accounts.loginInput` is fetched once by the core. What is accepted is narrow on
-purpose: a loopback URL whose port and path are the ones the agent asked for in
-the `redirect_uri` of the link it printed. A paste aimed anywhere else on the
-machine is refused by name, and no redirect is followed. Antigravity is the
-shipped example.
+While it is on:
 
-A login that insists on opening a browser window of its own is one Boite points at
-a launcher that does nothing, through the profile's `BROWSER` variable, so the link
-goes to the page and never to a window over the user's work.
+- Each proxied agent shows one account named after the gateway, and this
+  machine's own sign-ins are not used for it. OpenCode is the exception: it
+  adds the gateway beside its own providers, and this machine's OpenCode Go
+  sign-in still serves `opencode-go/` models.
+- Limits shows the gateway's limits, or opens its dashboard inside Boite.
+  The Use Douane (or Use CLIProxyAPI) switch there turns the gateway on and
+  off, from a phone too.
+- Under an account's limit, a red line such as "40% used outside Douane"
+  means part of that limit was spent without going through Douane: someone
+  used the account directly, from the official app, another device or a
+  leaked token.
+- Other agents keep their own configuration.
 
-## The guided connection
+Turning the proxy off brings your local accounts back unchanged. Use HTTPS
+when the key crosses a network you do not trust.
 
-Nobody should meet "no provider" as a dead end. When the composer has nothing
-to pick, its model chip becomes `Connect an AI` and opens `ConnectFlow.svelte`:
-Claude and Codex first, each naming the plan it uses, the other agents below.
-Choosing one walks the same steps as its row on the Providers page
-(`lib/provider-setup.ts`), one at a time: the download when Boite can fetch the
-agent, its own installer page otherwise, then the sign-in with the page to open
-and the field for a code. An agent whose login is a menu (see below) gets the
-same terminal as on the Providers page, inside the dialog. A download asked for
-here goes on to the sign-in by itself. Once the account answers, `Use <provider>` moves the composer to it
-through `store.useProvider`, the same remembered choice a pick in the model
-picker writes, and the text being typed stays where it was.
+Move my connections to Douane, under the proxy settings, sends the sign-ins
+and OpenCode API keys you tick to Douane, so nobody signs in again. Claude,
+Codex and Grok tokens rotate: once Douane holds one, this machine's copy stops
+working, so turning the gateway off later means signing in again here. API
+keys are copied as they are.
 
-Each step replaces the button that led to it, so the dialog moves the keyboard
-to the new step's first control whenever focus has fallen out of it: a
-keyboard user goes from `Install` to `Cancel`, to the sign-in link, then to
-`Use <provider>` without reaching for the mouse. On a phone the dialog is a
-sheet at the bottom of the screen, and its last button stays above the home
-indicator.
+## Going further
 
-An account that answered `unauthenticated` gets a `Sign in again` chip beside
-the model chip, and an error in its thread carries the same button. Both open
-the dialog on that account, so the login lands on it instead of creating a
-second one; a default-location account, which Boite never logs in, is told to
-sign in from the agent's own window and check again, unless its login runs in a
-terminal, which is then the user's own CLI answering. A paired phone gets
-neither button and reads `No AI connected` on the chip: `accounts.*` and
-`providers.install` are the owner's.
-
-## Signing in from a terminal
-
-Some login commands are a menu drawn in the terminal: `opencode auth login`
-asks which provider to add, with arrow keys, a search field and a key to paste.
-Piped output turns that into escape codes and gives the user nothing to answer
-with. A descriptor that sets `login.terminal: true` gets a real shell instead,
-the same one as the thread terminal ([terminal.md](terminal.md)):
-
-1. `accounts.loginTerminal` starts the shell in a pseudo-terminal under
-   `login:<accountId>`, with the account's environment and the isolation
-   directory (or the home directory for the default account) as its working
-   directory. Calling it again attaches to the running one.
-2. Once the prompt goes quiet, the core types the login command into it, as the
-   user would have: `& 'C:\path\opencode.exe' auth login` in PowerShell.
-3. The Providers page draws the shell under the provider's row. The user
-   answers the CLI there and closes the terminal once signed in, or types `exit`.
-4. When the shell exits, the core rechecks the account and `accounts.updated`
-   follows. `accounts.loginCancel` closes the shell too.
-
-The default account may sign in this way, unlike a piped login: the command runs
-in plain view, in the user's own CLI, which is what they would have typed in a
-terminal of their own. A sign-in from a row goes to the default account first
-when it is not signed in, then to an isolated account nobody is signed into,
-then to a new one. OpenCode and Grok use it; the phone has no Providers page
-and no terminal.
-
-## What the core refuses, and why
-
-- The provider has no `login` block. Nothing to run, so the answer is a refusal
-  naming the provider rather than a spinner. pi is the shipped example: its login
-  is a slash command inside its own interface, with no command-line equivalent.
-- A login is already running for that account. One at a time, or two processes
-  race on one credentials file.
-- The account uses the provider's own default location and the login is piped.
-  That login is the user's own CLI, outside Boite, and running it unseen would
-  write into the real configuration directory the user is logged into. The
-  refusal says so. A terminal login is the exception above.
-- `accounts.loginTerminal` for a provider without `login.terminal`, or while a
-  piped login runs for that account. Refused by name, with the field.
-- The login command is empty, or its executable does not resolve. Refused at the
-  spawn, naming what was tried.
-- An account of its own, for a provider whose profile has no isolation variable
-  and no login block. Such an account would run on the user's own login anyway,
-  so `accounts.add` refuses it, names the profile's `isolation` field and says to
-  use the default account. The Antigravity CLI is the shipped example.
-
-Every one of those is a loud refusal carrying the reason, never a silent
-no-operation. The Accounts page shows the reason in its error banner.
-
-## Removing an account
-
-`accounts.remove` deletes the account and emits `accounts.removed`, which also
-drops every probe cached for it, since a probe's answer belongs to one login. The
-descriptor's `close.processes` names what to close first, which matters for an
-agent that keeps a background process on its configuration directory. An account
-that runs under `node` names nothing there, because the process in the job is
-`node` and killing every `node` on the machine is not a thing Boite will ever do.
-The shared links are removed before the directory, so deleting the account
-never walks into the user's own `skills` or `plugins`.
-
-## Quotas and account pools
-
-Providers shows one row per provider and its next step. A row's chevron opens
-its accounts: sign in again for an isolated one, Check connection, Rename, Remove, quotas, `Add another account`, which names the account
-after the provider and starts its sign-in, `Use my command-line login` when
-no account uses the default location, and the provider's default model and
-effort once it is connected. Default-location accounts keep their
-external login.
-Claude subscription quotas come from its OAuth usage endpoint using the account's
-credentials file. Keychain-only Claude credentials are not supported. Codex quotas
-come from `account/rateLimits/read`, without starting a conversation.
-
-The tray Usage window and Settings, Limits list only the providers with a
-signed-in account whose limits are monitored. Each tray row shows the lowest
-remaining limit across those accounts and the next reported reset; opening it
-shows each window's own bar and reset time, by account when there are several.
-Monitoring switches live under Tracked accounts on Settings, Limits: one per
-signed-in account with limits to read, the Antigravity CLI source included.
-Settings, Providers shows no usage, and the tray has no switch. With nothing
-signed in, both offer to connect a provider. The last reading stays on screen
-while the next one loads, from this browser's storage after a restart.
-
-The tray popup opens after 100 ms of continuous hover. Leaving the icon cancels
-that opening; a click does not bypass the delay. On Windows it stays inside the
-monitor's work area, above a bottom taskbar. Auto-hidden taskbars reserve their
-full height even while sliding offscreen. The popup keeps its position when the
-taskbar retracts and allows moving from the icon into the popup and back before
-closing. Hovering the icon of an open popup leaves it as it is. While it is open
-the shell reads the pointer every 150 ms and closes it after two readings in a
-row outside the icon, the popup and the gap between them. It does not wait for
-the tray's leave event, which Windows often never sends: the popup then stayed
-up and the next hover could not open it again. For the same reason a move over
-the icon starts a hover as an entry does: without that leave event the tray
-reports no entry again, only moves. The popup is an
-opaque window: Windows 11 rounds its corners and draws its border, Windows 10
-keeps it square.
-
-Grok reads the selected account's `GROK_HOME/auth.json` and requests its credit
-percentage from the Grok CLI billing endpoint. Expired xAI logins renew silently
-when they contain a refresh token, issuer and client ID. Boite saves renewed
-tokens in the same file, preserves other logins and shares concurrent renewals.
-A billing response of 401 triggers one renewal and retry; 403 keeps the access
-error. A rejected refresh token requires `grok login --device-auth`.
-The [billing format](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/src/extensions/billing.rs)
-also carries legacy credit amounts. Boite accepts those amounts when no percentage
-is reported. An omitted proto3 percentage with a dated credits period means zero
-usage; a missing report or malformed percentage stays unavailable. The compact
-quota view shows each account's failure reason beneath its provider, including
-login and network failures.
-OpenCode Go reads the `opencode-go` API login in the account's
-`XDG_DATA_HOME/opencode/auth.json`; a default account can also use
-`OPENCODE_API_KEY`. It requests rolling, weekly and monthly limits from the Go
-usage API. It never substitutes another provider's login or local token totals.
-
-Antigravity uses a separate, opt-in `Antigravity CLI` source. Install `agy` 1.1.11
-or later and sign in once, then turn on `agy command-line login` under Tracked
-accounts in Settings, Limits. Boite reads `agy -p /usage --output-format json` in a temporary directory,
-with a version check, output limit and timeout. It does not send a model prompt.
-The report belongs to the CLI login on the core's computer, not an isolated ACP
-account. Its reserved quota id is `quota:antigravity-cli`; disabling monitoring
-persists like any account preference. No CLI process starts while it is disabled.
-
-The data formats follow the source notes in
-[CodexBar](https://github.com/steipete/CodexBar/tree/main/docs).
-
-Monitoring is configurable per account. Successful reads are cached for one minute,
-manual refreshes are at least ten seconds apart, and failures retry after five
-minutes. A failed refresh preserves the last reading and marks it stale. An
-unknown percentage is unavailable, not zero. Other providers report that quotas
-are unsupported rather than inventing a balance.
-
-[Plugins](plugins.md) such as the recommended kebacc-switcher manage external CLI account pools.
-There is no automatic rotation or relay.
+- [Supported agents](supported-agents.md): every agent and how to connect it.
+- [Usage](usage.md): limits and quotas per account.
+- [Models](models.md): picking an agent, model and account.
+- [Plugins](plugins.md): the Douane plugin and account pools.
+- Technical reference: [accounts](internals/accounts.md),
+  [providers](internals/providers.md#subscription-proxy).

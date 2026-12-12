@@ -1,6 +1,8 @@
-import { PROTOCOL_VERSION, RPC_PATH } from '@boite/contracts';
+import { PROTOCOL_VERSION, RPC_PATH, RpcErrorCode } from '@boite/contracts';
+import { TextSocket, UpgradeError } from './ws-client.ts';
 import type {
   CoreInfo,
+  HelloAccepted,
   Principal,
   RpcError,
   RpcEventName,
@@ -11,7 +13,7 @@ import type {
 } from '@boite/contracts';
 
 export interface ConnectOptions {
-  client?: { name: string; version: string };
+  client?: { name: string; version: string; device?: string };
   timeoutMs?: number;
   /** Response deadline for ordinary RPC calls; the handshake uses timeoutMs. */
   requestTimeoutMs?: number;
@@ -19,8 +21,18 @@ export interface ConnectOptions {
   grant?: string;
   /** Sent with the grant, so a retry after a lost answer gets the same session back. */
   nonce?: string;
+  /** Say hello with a group ticket instead of the token; `session` then carries what came back. */
+  ticket?: string;
+  /** Through another member's relay route: this client's key for that member, or its device signature for it. */
+  relay?: string | object;
+  /** A device of the group: its signature for this core, or with `grant` its key being admitted (`hello` `device`). */
+  device?: object;
   /** Extra upgrade headers. The bench names a `Host` here to be served as a remote client. */
   headers?: Record<string, string>;
+  /** The newer events this client takes in place of their older form (`hello` `accepts`). */
+  accepts?: HelloAccepted[];
+  /** Every frame the core sends, as received, before it is parsed. The transfer bench counts them. */
+  onFrame?: (raw: string) => void;
 }
 
 export interface CoreClient {
@@ -30,6 +42,8 @@ export interface CoreClient {
   readonly session: { id: string; token: string } | null;
   /** The one thread an agent token opens, null for the owner and a paired device. */
   readonly threadId: ThreadId | null;
+  /** The device id a grant just admitted. */
+  readonly device: string | null;
   call<M extends RpcMethodName>(method: M, params: RpcMethods[M]['params']): Promise<RpcMethods[M]['result']>;
   on<E extends RpcEventName>(event: E, handler: (payload: RpcEvents[E]) => void): () => void;
   onAny(handler: (event: RpcEventName, payload: unknown) => void): () => void;
@@ -54,6 +68,10 @@ class RpcCallError extends Error {
   }
 }
 
+export function isMethodNotFound(error: unknown): boolean {
+  return error instanceof RpcCallError && error.rpc.code === RpcErrorCode.MethodNotFound;
+}
+
 function socketUrl(url: string): string {
   // A loop rather than /\/+$/, which backtracks quadratically on a long run of slashes.
   let base = url.replace(/^http/, 'ws');
@@ -61,12 +79,24 @@ function socketUrl(url: string): string {
   return base.endsWith(RPC_PATH) ? base : base + RPC_PATH;
 }
 
+export class SocketClosedError extends Error {
+  readonly reason: string;
+  constructor(readonly code: number, reason: string, prefix = 'the socket closed') {
+    const bounded = reason.slice(0, 80);
+    super(`${prefix} (${code}${bounded ? `: ${JSON.stringify(bounded)}` : ''})`);
+    this.reason = bounded;
+  }
+}
+
 export async function connect(url: string, token: string, options: ConnectOptions = {}): Promise<CoreClient> {
   const timeoutMs = options.timeoutMs ?? 5000;
   const deadline = Date.now() + timeoutMs;
-  const socket = options.headers === undefined
-    ? new WebSocket(socketUrl(url))
-    : new WebSocket(socketUrl(url), { headers: options.headers } as unknown as string[]);
+  // Not Bun's own WebSocket, which closes sound streams from this core's server with 1002 or 1011 (`ws-client.ts`).
+  const socket = await TextSocket.connect(socketUrl(url), timeoutMs, { deflate: true, ...(options.headers === undefined ? {} : { headers: options.headers }) })
+    .catch((error: unknown) => {
+      if (error instanceof UpgradeError && error.timedOut) throw new Error('timed out opening the socket', { cause: error });
+      throw new Error(`the socket failed to open: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    });
   const pending = new Map<number, Pending>();
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   let nextId = 1;
@@ -84,14 +114,15 @@ export async function connect(url: string, token: string, options: ConnectOption
         resolve(value) { clearTimeout(timer); resolve(value); },
         reject(error) { clearTimeout(timer); reject(error); },
       };
+      if (!socket.open) { waiter.reject(new Error('the client is closed')); return; }
       pending.set(id, waiter);
       try { socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params })); }
       catch (error) { pending.delete(id); waiter.reject(error as Error); }
     });
   };
 
-  socket.addEventListener('message', (event: MessageEvent) => {
-    const raw = typeof event.data === 'string' ? event.data : '';
+  socket.onMessage((raw) => {
+    options.onFrame?.(raw);
     let frame: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: RpcError };
     try {
       frame = JSON.parse(raw) as typeof frame;
@@ -120,37 +151,26 @@ export async function connect(url: string, token: string, options: ConnectOption
   const watchers = new Set<{ cancel(): void; fail(error: Error): void }>();
   let ownerClosed = false;
 
-  socket.addEventListener('close', () => {
+  socket.onClose((event) => {
     closed = true;
-    for (const waiter of pending.values()) waiter.reject(new Error('the socket closed'));
+    const error = new SocketClosedError(event.code, event.reason);
+    for (const waiter of pending.values()) waiter.reject(error);
     pending.clear();
     for (const watcher of [...watchers]) {
       if (ownerClosed) watcher.cancel();
-      else watcher.fail(new Error('the socket closed'));
+      else watcher.fail(error);
     }
   });
 
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out opening the socket')), timeoutMs);
-    socket.addEventListener('open', () => {
-      clearTimeout(timer);
-      resolve();
-    });
-    socket.addEventListener('error', () => {
-      clearTimeout(timer);
-      reject(new Error('the socket failed to open'));
-    });
-    socket.addEventListener('close', () => {
-      clearTimeout(timer);
-      reject(new Error('the socket closed before opening'));
-    }, { once: true });
-  }).catch(error => { socket.close(); throw error; });
-
   const hello = (await send('hello', {
-    ...(options.grant === undefined ? { token } : { grant: options.grant, ...(options.nonce === undefined ? {} : { nonce: options.nonce }) }),
+    ...(options.ticket !== undefined ? { ticket: options.ticket }
+      : options.grant === undefined ? (options.device === undefined ? { token } : {}) : { grant: options.grant, ...(options.nonce === undefined ? {} : { nonce: options.nonce }) }),
+    ...(options.device === undefined ? {} : { device: options.device }),
+    ...(options.relay === undefined ? {} : { relay: options.relay }),
     protocolVersion: PROTOCOL_VERSION,
     client: options.client ?? { name: 'test', version: '2.0.0-beta.1' },
-  }, Math.max(1, deadline - Date.now())).catch(error => { socket.close(); throw error; })) as { core: CoreInfo; principal: Principal; session?: { id: string; token: string }; threadId?: ThreadId };
+    ...(options.accepts === undefined ? {} : { accepts: options.accepts }),
+  }, Math.max(1, deadline - Date.now())).catch(error => { socket.close(); throw error; })) as { core: CoreInfo; principal: Principal; session?: { id: string; token: string }; threadId?: ThreadId; device?: string };
   if (hello.core.protocolVersion !== PROTOCOL_VERSION) {
     socket.close();
     throw new Error(`core protocol version must be ${PROTOCOL_VERSION}`);
@@ -173,9 +193,13 @@ export async function connect(url: string, token: string, options: ConnectOption
     principal: hello.principal,
     session: hello.session ?? null,
     threadId: hello.threadId ?? null,
+    device: hello.device ?? null,
     async call<M extends RpcMethodName>(method: M, params: RpcMethods[M]['params']): Promise<RpcMethods[M]['result']> {
       if (closed) throw new Error('the client is closed');
-      return (await send(method, params)) as RpcMethods[M]['result'];
+      const wait = method === 'delegation.wait' && options.requestTimeoutMs === undefined
+        ? Math.min(3_600_000, Math.max(0, (params as RpcMethods['delegation.wait']['params']).timeoutMs ?? 600_000)) + 5000
+        : undefined;
+      return (await send(method, params, wait)) as RpcMethods[M]['result'];
     },
     on<E extends RpcEventName>(event: E, handler: (payload: RpcEvents[E]) => void): () => void {
       return on(event, (payload) => handler(payload as RpcEvents[E]));

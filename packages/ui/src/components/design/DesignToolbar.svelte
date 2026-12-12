@@ -182,7 +182,7 @@
 
     <div class="tb-group right">
       {#if openPinCount > 0}
-        <button type="button" class="tb-btn accent" onclick={onsendpins} title={fill(strings.design.sendPins, { count: String(openPinCount) })}>
+        <button type="button" class="tb-btn accent" onclick={onsendpins} title={fill(openPinCount === 1 ? strings.design.sendPin : strings.design.sendPins, { count: String(openPinCount) })}>
           <Send size={13} strokeWidth={1.8} />
           <span>{openPinCount}</span>
         </button>
@@ -310,7 +310,7 @@
     background: var(--color-control-primary-hover);
   }
 
-  @media (max-width: 720px) {
+  @container (max-width: 715px) {
     .hide-narrow {
       display: none;
     }

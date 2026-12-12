@@ -1,8 +1,8 @@
-import { readdirSync, realpathSync, rmSync, statfsSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import type { ProviderId, ProviderInstall, ProviderInstallState } from '@boite/contracts';
 import { newId } from '../ids.ts';
-import { agentsDirPath, providerAgentDir } from '../paths.ts';
+import { agentsDirPath, currentOs, providerAgentDir } from '../paths.ts';
 import { messageOf, refused } from '../errors.ts';
 import { forgetWhich } from './which.ts';
 import {
@@ -14,17 +14,22 @@ import {
   RETRY_DELAYS_MS,
   resumableBytes,
 } from './install-download.ts';
-import { pointCurrent, readReleaseRecord, removeCurrent, writeReleaseRecord, type ReleaseRecord } from './install-release.ts';
-import { checkSizes, extractRelease, markExecutable } from './install-unpack.ts';
+import { pointCurrent, readReleaseRecord, recoverCurrent, RELEASE_RECORD, removeCurrent, writeReleaseRecord, type ReleaseRecord } from './install-release.ts';
+import { checkSizes, extractRelease, markExecutable, reachesThroughLink } from './install-unpack.ts';
+import { upToDate } from './install-latest.ts';
 
 /** Room left on the volume after the archive and the unpacked files, so nothing fills the disk. */
-export const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
+const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 
 /** What the manager writes back to the rest of the core. */
 export interface InstallSink {
   emit(state: ProviderInstallState & { providerId: ProviderId }): void;
-  /** Once the files land or are removed, so every client re-lists the summaries. */
-  updated(): void;
+  /**
+   * Once the files land or are removed, so every client re-lists the summaries.
+   * The release in use changed: what the agent listed under the last one goes too.
+   * A promise settles once the list went out, when it had to wait for a reload.
+   */
+  updated(providerId: ProviderId): void | Promise<void>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
 }
 
@@ -81,8 +86,14 @@ export class InstallManager {
   #failed = new Map<ProviderId, ProviderInstallState>();
   /** How many live processes are running out of this provider's managed files. */
   #leases = new Map<ProviderId, number>();
+  /** Whoever waits for the last of those processes to end. */
+  #unleased = new Map<ProviderId, (() => void)[]>();
   #waiters = new Map<ProviderId, ((outcome: InstallOutcome) => void)[]>();
+  /** The record `current` held when last read, with the file's identity then: every provider list reads it. */
+  #records = new Map<ProviderId, { stamp: string; record: ReleaseRecord }>();
   #settledListeners: ((outcome: InstallOutcome) => void)[] = [];
+  /** Per provider, whether `current` was settled after a repointing a stopped core left half done (false: it failed, said once). */
+  #settled = new Map<ProviderId, boolean>();
   /** Test seams: how long a silent download waits, and the pauses between attempts. */
   idleTimeoutMs = IDLE_TIMEOUT_MS;
   retryDelaysMs: readonly number[] = RETRY_DELAYS_MS;
@@ -96,7 +107,18 @@ export class InstallManager {
   // -- paths ----------------------------------------------------------------
 
   currentDir(providerId: ProviderId): string {
-    return agentsDirPath(this.dataDir, providerId);
+    const link = agentsDirPath(this.dataDir, providerId);
+    // A repointing cut off by a stop settles before anything reads `current`; until it does, each read tries again.
+    if (this.#settled.get(providerId) !== true) {
+      try {
+        recoverCurrent(link);
+        this.#settled.set(providerId, true);
+      } catch (error) {
+        if (!this.#settled.has(providerId)) this.#log('warn', `${link}: an update that did not finish could not be settled (${messageOf(error)})`);
+        this.#settled.set(providerId, false);
+      }
+    }
+    return link;
   }
 
   releaseDir(providerId: ProviderId, version: string): string {
@@ -135,11 +157,13 @@ export class InstallManager {
     if (record !== null) {
       // What is on disk, and what the descriptor offers today: an older record
       // is an update waiting, not an absent provider whose files are missing.
+      // A release that follows its publisher only moves forward: the pin it
+      // falls back to before the publisher is read is no update.
       return {
         state: 'installed',
         version: record.version,
         installedAt: record.installedAt,
-        available: install.version,
+        available: upToDate(record.version, install) ? record.version : install.version,
       };
     }
     return { state: 'absent', version: install.version, archiveBytes: install.archiveBytes };
@@ -151,8 +175,27 @@ export class InstallManager {
     catch { return null; }
   }
 
+  /**
+   * One stat instead of a read and a parse while the record file is the same
+   * one: `current` repointed at another release reaches another file, and a
+   * rewrite changes its time or size.
+   */
   #readRecord(providerId: ProviderId): ReleaseRecord | null {
-    return readReleaseRecord(this.currentDir(providerId));
+    const currentDir = this.currentDir(providerId);
+    let stamp: string;
+    try {
+      const stat = statSync(join(currentDir, RELEASE_RECORD), { bigint: true });
+      stamp = `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.size}`;
+    } catch {
+      this.#records.delete(providerId);
+      return readReleaseRecord(currentDir);
+    }
+    const kept = this.#records.get(providerId);
+    if (kept !== undefined && kept.stamp === stamp) return kept.record;
+    this.#records.delete(providerId);
+    const record = readReleaseRecord(currentDir);
+    if (record !== null) this.#records.set(providerId, { stamp, record });
+    return record;
   }
 
   // -- leases ---------------------------------------------------------------
@@ -168,11 +211,32 @@ export class InstallManager {
       this.#leases.delete(providerId);
       // The last process may have run out of a release an update replaced.
       queueMicrotask(() => this.prune(providerId));
+      const waiting = this.#unleased.get(providerId) ?? [];
+      this.#unleased.delete(providerId);
+      for (const resolve of waiting) resolve();
     } else this.#leases.set(providerId, count - 1);
   }
 
   leaseCount(providerId: ProviderId): number {
     return this.#leases.get(providerId) ?? 0;
+  }
+
+  /** True once no process this provider launched is left, false when some still run after `timeoutMs`. */
+  whenUnleased(providerId: ProviderId, timeoutMs: number): Promise<boolean> {
+    if (this.leaseCount(providerId) === 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        const left = (this.#unleased.get(providerId) ?? []).filter((waiter) => waiter !== done);
+        if (left.length === 0) this.#unleased.delete(providerId);
+        else this.#unleased.set(providerId, left);
+        resolve(false);
+      }, timeoutMs);
+      this.#unleased.set(providerId, [...(this.#unleased.get(providerId) ?? []), done]);
+    });
   }
 
   /**
@@ -185,19 +249,41 @@ export class InstallManager {
   prune(providerId: ProviderId, keepDownload?: string | null): void {
     if (this.#running.has(providerId) || this.leaseCount(providerId) > 0) return;
     const root = providerAgentDir(this.dataDir, providerId);
+    // A junction at `agents/<id>` makes `releases/<version>` resolve outside
+    // the data directory. Removing those names would delete the target's files.
+    if (reachesThroughLink(this.dataDir, root)) {
+      this.#log('warn', `${root} is reached through a symlink; prune does not follow it`);
+      return;
+    }
     let current: string;
     try { current = realpathSync(this.currentDir(providerId)); }
     catch { return; }
-    const same = (a: string, b: string): boolean => (process.platform === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase());
+    const same = (a: string, b: string): boolean => (currentOs() === 'linux' ? a === b : a.toLowerCase() === b.toLowerCase());
     const remove = (path: string): void => {
       try { rmSync(path, { recursive: true, force: true }); }
       catch (error) { this.#log('warn', `${path} could not be removed yet (${messageOf(error)}); the next prune tries again`); }
     };
-    for (const name of this.#list(join(root, 'releases'))) {
-      const dir = join(root, 'releases', name);
-      let target = dir;
-      try { target = realpathSync(dir); } catch { /* compared as it is */ }
-      if (!same(target, current)) remove(dir);
+    const releases = join(root, 'releases');
+    let releasesInfo: ReturnType<typeof lstatSync> | null = null;
+    try { releasesInfo = lstatSync(releases); } catch { /* nothing to prune */ }
+    // `readdir` of a symlink lists the target. Removing `releases/<name>`
+    // would then delete that target's children. Drop the link itself.
+    if (releasesInfo?.isSymbolicLink()) {
+      this.#log('warn', `${releases} is a symlink; prune removes the link and does not follow it`);
+      remove(releases);
+    } else if (releasesInfo !== null) {
+      for (const name of this.#list(releases)) {
+        const dir = join(releases, name);
+        let info: ReturnType<typeof lstatSync> | null = null;
+        try { info = lstatSync(dir); } catch { continue; }
+        if (info.isSymbolicLink()) {
+          remove(dir);
+          continue;
+        }
+        let target = dir;
+        try { target = realpathSync(dir); } catch { /* compared as it is */ }
+        if (!same(target, current)) remove(dir);
+      }
     }
     if (keepDownload === undefined) return;
     for (const name of this.#list(join(root, 'downloads'))) {
@@ -258,10 +344,10 @@ export class InstallManager {
     this.releaseDir(providerId, install.version);
     this.partFile(providerId, install.version);
     const record = this.#readRecord(providerId);
-    if (record !== null && record.version === install.version) {
-      throw refused(`${providerId} is up to date on ${install.version}`, {
+    if (record !== null && upToDate(record.version, install)) {
+      throw refused(`${providerId} is up to date on ${record.version}`, {
         providerId,
-        version: install.version,
+        version: record.version,
       });
     }
     this.#failed.delete(providerId);
@@ -331,6 +417,7 @@ export class InstallManager {
     removeCurrent(this.currentDir(providerId));
     rmSync(dir, { recursive: true, force: true });
     forgetWhich();
+    this.#records.delete(providerId);
     this.#failed.delete(providerId);
     await Promise.resolve();
     const state: ProviderInstallState = {
@@ -339,7 +426,7 @@ export class InstallManager {
       archiveBytes: install.archiveBytes,
     };
     this.#emit(providerId, state);
-    this.#sink?.updated();
+    void this.#sink?.updated(providerId);
     return state;
   }
 
@@ -354,6 +441,8 @@ export class InstallManager {
   async #run(providerId: ProviderId, install: ProviderInstall, running: Running): Promise<void> {
     const part = this.partFile(providerId, install.version);
     const releaseDir = this.releaseDir(providerId, install.version);
+    // Once `current` points at the release, a later failure must not delete what it runs.
+    let activated = false;
     try {
       await downloadArchive({
         providerId,
@@ -367,12 +456,17 @@ export class InstallManager {
         log: (level, message) => this.#log(level, message),
       });
       this.#move(running, providerId, { state: 'extracting', version: install.version, operationId: running.operationId });
+      // A junction at `releases` or the provider directory would make this
+      // delete the target's files, and the extract check would only refuse after.
+      if (reachesThroughLink(this.dataDir, releaseDir)) throw refused('the release directory is a symlink');
       rmSync(releaseDir, { recursive: true, force: true });
-      await extractRelease(install, running.controller.signal, part, releaseDir);
+      await extractRelease(install, running.controller.signal, part, releaseDir, this.dataDir);
       checkSizes(install, releaseDir);
       markExecutable(install, releaseDir);
       writeReleaseRecord(releaseDir, install);
+      this.#records.delete(providerId);
       pointCurrent(providerId, this.currentDir(providerId), releaseDir, (level, message) => this.#log(level, message));
+      activated = true;
       forgetWhich();
       dropPart(part);
 
@@ -383,12 +477,14 @@ export class InstallManager {
         installedAt: record?.installedAt ?? Date.now(),
         available: install.version,
       };
+      // The provider list goes out first: a client that saw `installed` while it
+      // still held the provider as missing would offer a repair for one frame.
+      // Until then the install still runs: an uninstall or another install waits for its report.
+      const listed = this.#sink?.updated(providerId);
+      if (listed !== undefined) await listed;
       this.#running.delete(providerId);
       // The release this one replaced goes now, or when its last process ends.
       this.prune(providerId, null);
-      // The provider list goes out first: a client that saw `installed` while it
-      // still held the provider as missing would offer a repair for one frame.
-      this.#sink?.updated();
       this.#emit(providerId, state);
       this.#settle({ providerId, outcome: 'installed', state });
     } catch (error) {
@@ -396,7 +492,7 @@ export class InstallManager {
       // it got so far: the next install resumes there. A cancel, a wrong size or
       // a wrong digest starts over.
       if (!(error instanceof Dropped) && !(error instanceof Cancelled && error.keep)) dropPart(part);
-      rmSync(releaseDir, { recursive: true, force: true });
+      if (!activated && !reachesThroughLink(this.dataDir, releaseDir)) rmSync(releaseDir, { recursive: true, force: true });
       this.#running.delete(providerId);
       if (error instanceof Cancelled || (error as { name?: string } | null)?.name === 'InstallCancelled') {
         // Back to what is on disk: absent for a first install, the release that

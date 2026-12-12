@@ -4,7 +4,7 @@ import { DATA_DIR } from './shared.ts';
 /** The managed provider of the seed: a release Boite downloads, 468 MB of it. */
 export const MANAGED_ID = 'antigravity';
 
-export const MANAGED_VERSION = 'agy_acp_server_1.1.1';
+export const MANAGED_VERSION = 'agy_acp_server_1.4.1';
 
 export const MANAGED_ARCHIVE_BYTES = 468_238_392;
 
@@ -90,6 +90,19 @@ const PROBED_CATALOGUE: [string, string][] = [
 ];
 
 /** The scale the Muse probe falls back to when its model catalog lists none. */
+/**
+ * A pi model other than the one pi's session is on: its scale is known, its
+ * level is not, so it carries no default, as the core's probe reports it.
+ */
+export const PI_EFFORT: NonNullable<ModelInfo['effort']> = {
+  levels: [
+    { id: 'off', label: 'Off' },
+    { id: 'low', label: 'Low' },
+    { id: 'medium', label: 'Medium' },
+    { id: 'high', label: 'High' }
+  ]
+};
+
 export const MUSE_EFFORT: NonNullable<ModelInfo['effort']> = {
   levels: [
     { id: 'low', label: 'Low' },
@@ -108,9 +121,10 @@ export const PROBED_MODELS: ModelInfo[] = [
   ...PROBED_CATALOGUE.map(([id, name]): ModelInfo => ({ id, name, default: false, effort: PROBED_EFFORT }))
 ];
 
-export const PROBE_PROVIDERS: Pick<ProviderSummary, 'id' | 'name' | 'protocol' | 'login'>[] = [
+export const PROBE_PROVIDERS: Pick<ProviderSummary, 'id' | 'name' | 'protocol' | 'login' | 'acpSteering'>[] = [
   { id: 'codex', name: 'Codex', protocol: 'codex-appserver', login: { kind: 'device' } },
-  { id: 'pi', name: 'pi', protocol: 'pi', login: false },
-  { id: 'grok', name: 'Grok', protocol: 'acp', login: { kind: 'command' } },
-  { id: 'muse', name: 'Muse Code', protocol: 'muse', login: { kind: 'command' } }
+  { id: 'pi', name: 'pi', protocol: 'pi', login: { kind: 'terminal' } },
+  { id: 'grok', name: 'Grok', protocol: 'acp', login: { kind: 'command' }, acpSteering: true },
+  { id: 'muse', name: 'Muse Code', protocol: 'muse', login: { kind: 'command' } },
+  { id: 'vibe', name: 'Mistral Vibe', protocol: 'acp', login: { kind: 'terminal' } }
 ];

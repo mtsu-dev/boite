@@ -1,27 +1,25 @@
-import type { ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
+import type { ProviderId, ThreadId, ThreadRetry, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { getDriver, releaseThread } from '../drivers/index.ts';
+import { assertDriverRunnable, getDriver, releaseThread } from '../drivers/index.ts';
 import type { TurnHandle, TurnResult } from '../drivers/types.ts';
-import { messageOf } from '../errors.ts';
-import { promptCacheOf } from '../prompt-cache.ts';
+import { messageOf, refused, RpcFailure } from '../errors.ts';
+import { logMessageOf } from '../log-errors.ts';
+import { reportSettlementError, settleTurn } from './turn-settlement.ts';
 import type { ThreadStore } from '../threads.ts';
-import { saveThread, setThreadStatus } from './records.ts';
-import type { CarriedInput } from './turn-context.ts';
+import { withLoad } from './records.ts';
+import { markRunning } from './lifecycle.ts';
+import { STOP_DEADLINE, TurnAttempts, type TurnAttemptState } from './turn-attempts.ts';
+import { stderrTail } from '../drivers/stderr-tail.ts';
+import { turnSwitch } from './switch-notice.ts';
+import { writeTurnError } from './turn-error.ts';
+import { folderBack, folderPresent, markFolderGone, restoreThreadCwd, ThreadCwdGone } from './cwd.ts';
+import { abortable } from '../abortable.ts';
+import { remoteWorkflow } from '../delegation/remote-wire.ts';
+import { stageComposerResult } from '../delegation/composer-results.ts';
+import type { QueuedInputOutcome } from './handoff.ts';
+import { NO_SUMMARY, type SummaryOutcome } from './summary-compact.ts';
 
-/**
- * How long a stopped turn may take to settle. Past `ms` the core ends the
- * thread's processes, which is what makes the ACP, pi and Codex sessions see
- * their agent gone; past `ms + forceMs` it settles the turn itself. Mutable so
- * a test can shorten it.
- */
-export const STOP_DEADLINE = { ms: 10_000, forceMs: 2_000 };
-export const STOP_DEADLINE_ERROR = 'The agent did not stop in time; its processes were ended.';
-
-interface StopDeadline {
-  handle: TurnHandle;
-  forced: { promise: Promise<TurnResult>; resolve: (result: TurnResult) => void };
-  timer: ReturnType<typeof setTimeout> | null;
-}
+export { STOP_DEADLINE } from './turn-attempts.ts';
 
 /**
  * One turn from the scheduler to its end: the driver started and awaited,
@@ -29,127 +27,301 @@ interface StopDeadline {
  * ignores ended by the deadline, and what the finished turn leaves behind.
  */
 export class TurnRunner {
-  readonly handles = new Map<ThreadId, TurnHandle>();
-  /** Per running turn: what settles it when its driver never answers a stop. */
-  private readonly stopDeadlines = new Map<ThreadId, StopDeadline>();
-  /** Threads whose running turn the user stopped: a lost session is not retried for them. */
-  private readonly stopRequested = new Set<ThreadId>();
-  readonly steering = new Set<ThreadId>();
+  readonly #attempts: TurnAttempts;
+  readonly handles: TurnAttempts['handles'];
+  readonly catalogs: TurnAttempts['catalogs'];
+  readonly steering: Pick<TurnAttempts['steering'], 'has' | 'size'>;
+  /**
+   * Standalone messages inserted during a running answer, with their timestamps.
+   * The turn's emitter starts its next segment after the latest one.
+   */
+  readonly answerAfter = new Map<TurnId, number>();
 
-  constructor(private readonly core: Core, private readonly threads: ThreadStore) {}
+  readonly #core: Core;
+
+  constructor(core: Core, private readonly threads: ThreadStore) {
+    this.#core = core;
+    this.#attempts = new TurnAttempts(core, threads);
+    this.handles = this.#attempts.handles;
+    this.catalogs = this.#attempts.catalogs;
+    this.steering = this.#attempts.steering;
+  }
+
+  beginSteering(threadId: ThreadId, handle: TurnHandle) {
+    return this.#attempts.beginSteering(threadId, handle);
+  }
+
+  /** Mail is a timeline boundary even when the provider has not accepted it yet. */
+  noteMail(threadId: ThreadId, at: number, turnId?: TurnId): void {
+    const turn = this.#core.journal.runningTurn(threadId);
+    if (turn && (turnId === undefined || turn.id === turnId)) this.answerAfter.set(turn.id, Math.max(at, this.answerAfter.get(turn.id) ?? 0));
+  }
+
+  /** Asks a running turn to pause at its next tool boundary for an agent update. False when the thread runs no turn. */
+  requestPause(threadId: ThreadId, providerId: ProviderId): boolean {
+    return this.#attempts.requestPause(threadId, providerId);
+  }
+
+  /** Withdraws a pause not yet taken. */
+  cancelPause(threadId: ThreadId): void {
+    this.#attempts.cancelPause(threadId);
+  }
+
+  /** The capacity retry the thread's turn waits for, or null. */
+  retryOf(threadId: ThreadId): ThreadRetry | null {
+    return this.#attempts.retryOf(threadId);
+  }
+
+  /** Gives up a capacity retry: the turn fails with the refusal. False when none waits. */
+  cancelRetry(threadId: ThreadId): boolean {
+    return this.#attempts.cancelRetry(threadId);
+  }
+
+  /** True while the thread's turn waits for its agent's update. */
+  isPaused(threadId: ThreadId): boolean {
+    return this.#attempts.isPaused(threadId);
+  }
+
+  /** What a saved selection means for the turn that is running: its mode, its effort and its speed. */
+  selectionChanged(before: ThreadSummary, next: ThreadSummary): void {
+    this.#attempts.selectionChanged(before, next);
+  }
+
+  /**
+   * A wake whose letters cannot cross stops and puts them back in the inbox: a refusal is that
+   * ordinary stop, a fault also reaches the scheduler's error log.
+   */
+  private prepareWake(turnId: TurnId, threadId: ThreadId): boolean {
+    try { return this.#core.coordination.prepareWake(threadId, turnId); } catch (error) {
+      if (error instanceof RpcFailure) return false;
+      this.threads.markQueuedStopped(turnId);
+      throw error;
+    }
+  }
 
   async runTurn(turnId: TurnId, threadId: ThreadId): Promise<void> {
-    const queued = this.core.journal.getTurn(turnId);
-    const selected = this.core.journal.getThread(threadId);
+    const queued = this.#core.journal.getTurn(turnId);
+    const selected = this.#core.journal.getThread(threadId);
     if (queued === null || selected === null) return;
-    if (!this.core.delegation.prepareTurn(queued)) {
+    // A Stop committed while it waited holds even when its cleanup failed before the scheduler let the turn go; first, as preparing updates letters.
+    if (this.#core.journal.stopRequested(turnId) || !this.#core.delegation.prepareTurn(queued)) {
       this.threads.markQueuedStopped(turnId);
       return;
     }
-    if (queued.execution?.operation === 'coordination' && !this.core.coordination.prepareWake(threadId, turnId)) {
+    if (queued.execution?.operation === 'coordination' && !this.prepareWake(turnId, threadId)) {
       this.threads.markQueuedStopped(turnId);
       return;
     }
-    let thread = { ...selected, ...queued.execution };
+    // A usage limit resume stays queued through its preparation, up to its launch guard (`#quotaLaunch`).
+    const quota = this.threads.limitResumes.claim(queued);
+    const state: TurnAttemptState = {
+      threadId, turnId,
+      stop: new AbortController(), finishing: false,
+      thread: { ...selected, ...queued.execution, permissionMode: selected.permissionMode },
+      running: quota ? { ...queued } : { ...queued, status: 'running', startedAt: Date.now() },
+    };
+    // What changed since the transcript last stated a selection: the turn's divider (`threads/switch-notice.ts`).
+    const switched = turnSwitch(this.#core, state.running);
+    if (switched) state.running.switched = switched;
+    const permissions = this.#attempts.open(state);
 
-    let running: Turn = { ...queued, status: 'running', startedAt: Date.now() };
     let result: TurnResult;
-    try {
-      // Commit the running state before a driver can spawn or stream output.
-      this.core.bus.afterCommit(() => this.core.journal.db.transaction(() => {
-        this.core.journal.append({ type: 'turn.started', threadId, version: 1, payload: running }, () => {
-          this.core.journal.putTurn(running);
+    // When the agent answered, before the settlement: a usage limit's reset is compared with it (`LimitResumes`),
+    // not with the end of the settlement, which a file checkpoint can hold past a reset still ahead then.
+    let answeredAt: number | undefined;
+    let started = false;
+    /** A quota resume stopped before its launch: still queued, never settled as a run. */
+    let unlaunched = false;
+    // Commit the running state before a driver can spawn or stream output.
+    const begin = (): void => {
+      // In place: a quota resume's context, prepared while it was queued, holds this object.
+      state.running.status = 'running';
+      state.running.startedAt = Date.now();
+      this.threads.progress.begin(threadId, turnId);
+      this.#core.bus.afterCommit(() => this.#core.journal.db.transaction(() => {
+        this.#core.journal.append({ type: 'turn.started', threadId, version: 1, payload: state.running }, () => {
+          this.#core.journal.putTurn(state.running);
         });
-        this.core.bus.emit('turn.started', running);
-        setThreadStatus(this.core, threadId, 'running');
+        this.#core.bus.emit('turn.started', state.running);
+        markRunning(this.#core, threadId);
       })());
-      this.core.workforce.resident.assertThreadRoute(threadId, thread);
-      const provider = this.core.providers.require(thread.providerId);
-      const account = this.core.accounts.require(thread.accountId);
-      const driver = getDriver(provider.protocol);
-      this.stopRequested.delete(threadId);
-      // Keep consumed input so a retry on a fresh session sends it too.
-      const carried: CarriedInput = {};
-      const handle = driver.startTurn(this.threads.contexts.makeContext(thread, provider, account, running, carried));
-      this.handles.set(threadId, handle);
-      const forced = Promise.withResolvers<TurnResult>();
-      this.stopDeadlines.set(threadId, { handle, forced, timer: null });
-      // A `done` that settles after a forced stop is ignored.
-      result = await Promise.race([handle.done, forced.promise]);
-      const fresh = result.sessionLost === true ? this.dropLostSession(thread, result) : null;
-      if (fresh !== null && result.status === 'error' && this.stopRequested.has(threadId)) {
-        // The user stopped a turn whose resume the agent refused: the prompt
-        // never reached a model, and the stop stands.
-        result = { ...result, status: 'stopped', error: undefined };
-      } else if (fresh !== null && result.status === 'error') {
-        // Same turn, fresh session: the prompt now carries the journal's history.
-        thread = fresh;
-        running = { ...running, ...(running.execution ? { execution: { ...running.execution, sessionId: null, sessionGeneration: fresh.sessionGeneration ?? 0 } } : {}) };
-        const retry = driver.startTurn(this.threads.contexts.makeContext(thread, provider, account, running, carried));
-        this.handles.set(threadId, retry);
-        this.stopDeadlines.set(threadId, { handle: retry, forced, timer: null });
-        result = await Promise.race([retry.done, forced.promise]);
+      started = true;
+    };
+    try {
+      if (quota) state.quota = this.#quotaLaunch(state, queued, quota, begin);
+      else begin();
+      // A delegated agent with a worktree of its own: made from its parent's HEAD before the agent starts in it.
+      const entering = this.#core.delegation.worktrees.enter(threadId, () => {
+        if (state.stop.signal.aborted) throw refused('worktree preparation was stopped');
+      });
+      if (entering) { if (state.quota) state.quota.waited = true; await entering; }
+      // Turns Boite starts by itself (a subagent's result, a resume) skip `turns.start`, which does this too.
+      else {
+        const restoring = restoreThreadCwd(this.#core, state.thread);
+        if (restoring) { if (state.quota) state.quota.waited = true; await restoring; }
       }
-      if (running.execution?.operation === 'coordination' && result.status === 'done') this.core.coordination.submitted(threadId, turnId);
+      // The folder is there: a wait for its recovery recorded by an earlier turn ends.
+      folderBack(this.#core, threadId);
+      // Any conversation in a checkout under its project's .boite, perhaps made by an older core, gets the marker.
+      const project = state.thread.projectId === null ? null : this.#core.journal.getProject(state.thread.projectId);
+      if (project !== null) this.#core.worktrees.markReused(project, state.thread.cwd);
+      this.#core.workforce.resident.assertThreadRoute(threadId, state.thread);
+      const provider = this.#core.providers.require(state.thread.providerId);
+      const account = this.#core.accounts.require(state.thread.accountId);
+      assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
+      const driver = getDriver(provider.protocol);
+      result = await this.#attempts.run(queued, state, { provider, account, driver }, permissions);
+      answeredAt = Date.now();
+      if (state.running.execution?.operation === 'coordination' && result.status === 'done') this.#core.coordination.submitted(threadId, turnId);
     } catch (error) {
-      result = { status: 'error', sessionId: thread.sessionId, usage: null, error: messageOf(error) };
+      unlaunched = quota !== null && !started && state.stop.signal.aborted;
+      result = state.stop.signal.aborted
+        ? { status: 'stopped', sessionId: state.thread.sessionId, usage: null }
+        : { status: 'error', sessionId: state.thread.sessionId, usage: null, error: messageOf(error), diagnosticError: logMessageOf(error) };
     } finally {
-      this.handles.delete(threadId);
-      const deadline = this.stopDeadlines.get(threadId);
-      if (deadline?.timer) clearTimeout(deadline.timer);
-      this.stopDeadlines.delete(threadId);
-      this.stopRequested.delete(threadId);
+      state.finishing = true;
+      try { this.#attempts.finishAttempts(threadId); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'attempt cleanup', error); }
+      this.answerAfter.delete(turnId);
+    }
+    // A compaction by summary: an answer without one compacted nothing (`threads/summary-compact.ts`).
+    const collected = this.threads.summaryCompaction.take(turnId);
+    if (collected !== null && result.status === 'done' && !collected.summary) {
+      result = { ...result, status: 'error', error: NO_SUMMARY };
+    }
+    const summary: SummaryOutcome | undefined = collected?.summary ? collected : undefined;
+
+    // Stopped before its launch, a quota resume is still queued: carried by a
+    // handoff or shutdown unless a durable Stop overrides it, else stopped
+    // once as a queued turn. Its preparation's checkpoint closes either way.
+    if (unlaunched) {
+      const carried = (state.stopReason === 'restart' || this.#core.stopping || this.#core.draining) && !this.#core.journal.stopRequested(turnId);
+      if (!this.#core.journal.isClosed()) {
+        try { await this.#finishCheckpoint(state); }
+        catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
+        if (!carried) this.threads.markQueuedStopped(turnId);
+      }
+      this.#attempts.close(threadId);
+      return;
     }
 
-    if (this.core.journal.isClosed()) return;
-    this.core.delegation.submitted(threadId, turnId, result.status === 'done');
-    // Writes what the turn streamed to its rows before anything reads them as finished.
-    this.core.journal.releaseTurn(turnId);
-    this.core.bus.flush();
-    this.threads.cards.clearPermissionsOf(threadId);
-    this.threads.cards.clearQuestionsOf(threadId);
+    const { thread, running } = state;
+    const queuedInput = result.queuedInputCancelled && result.sessionId !== null
+      ? { queuedInputSession: result.sessionId }
+      : result.queuedInputInterrupted ? { queuedInputInterrupted: true as const } : undefined;
+    const outcome = result.status === 'done' && result.queuedInputCompleted
+      ? { queuedInputInterrupted: true as const, queuedInputCompleted: true as const } : queuedInput;
+    const accounting = { usage: result.usage, sessionId: result.sessionId ?? undefined, cwd: thread.cwd };
+    const handoffOutcome: QueuedInputOutcome | undefined = outcome && { ...outcome, ...accounting };
+    // The handoff can expire while a filesystem check or checkpoint is still pending.
+    if (running.execution && handoffOutcome) this.threads.handoff.recordQueuedInputOutcome(turnId, handoffOutcome);
+    if (result.status === 'stopped') this.threads.handoff.recordStoppedResult(running, accounting);
 
+    // Read after the failure, so a turn that starts well never waits on the disk.
+    if (result.status === 'error' && !result.refusal && !(await folderPresent(state.thread.cwd))) {
+      const gone = new ThreadCwdGone(threadId, state.thread.cwd);
+      result = { ...result, error: gone.message, diagnosticError: `${gone.message}; the agent said: ${result.diagnosticError ?? result.error ?? 'nothing'}`, cwdGone: true };
+      // The thread waits for someone to choose where it goes on: each later turn would fail the same way.
+      try { await markFolderGone(this.#core, threadId, turnId); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'missing folder', error); }
+    }
+    if (!this.#core.journal.isClosed()) {
+      // A failure no driver wrote (route check, worktree, checkpoint, preparation) still says why, else the turn only reads "failed". A gone folder has its own notice.
+      if ((started || quota) && result.status === 'error' && !result.cwdGone && !this.#saidWhy(threadId, turnId)) {
+        try { writeTurnError(this.#core, running, result.error ?? 'unknown error'); }
+        catch (error) { reportSettlementError(this.#core, threadId, turnId, 'error message', error); }
+      }
+      try { await this.#finishCheckpoint(state); }
+      catch (error) { reportSettlementError(this.#core, threadId, turnId, 'checkpoint', error); }
+    }
     const finished: Turn = {
       ...running,
       status: result.status === 'done' ? 'done' : result.status,
       finishedAt: Date.now(),
       usage: result.usage,
       error: result.error ?? null,
+      ...(running.execution && queuedInput ? { execution: { ...running.execution, ...queuedInput } } : {}),
       ...(result.checkpoint ? { checkpoint: result.checkpoint } : {}),
+      ...(result.agentTotals ? { agentTotals: result.agentTotals } : {}),
     };
-    const completion = this.core.bus.afterCommit(() => this.core.journal.db.transaction(() => {
-      this.core.journal.append({ type: 'turn.finished', threadId, version: 1, payload: finished }, () => {
-        this.core.journal.putTurn(finished);
-      });
-      this.core.bus.emit('turn.finished', finished);
-      if (result.status === 'error') {
-        this.core.log('error', `turn ${turnId} failed: ${result.error ?? 'unknown error'}`);
-      }
-      const current = this.core.journal.getThread(threadId);
-      if (current === null) return null;
-      const sameSession = (current.sessionGeneration ?? 0) === (thread.sessionGeneration ?? 0);
-      if (current.archived || !sameSession) releaseThread(threadId);
-      // A lost session already moved the generation on, so do not bump it again.
-      const sessionId = sameSession ? result.sessionId ?? current.sessionId : current.sessionId;
-      const next: ThreadSummary = {
-        ...current,
-        sessionId,
-        // Keep a cut only while the thread still names the session it cuts.
-        sessionResumeAt: current.sessionResumeAt && sessionId === current.sessionId && sessionId === thread.sessionId ? current.sessionResumeAt : null,
-        status: result.status === 'error' ? 'error' : 'idle',
-        unread: current.unread || !this.core.subscribers.hasSubscribers(threadId),
-        promptCache: sameSession ? promptCacheOf(result, thread, finished.finishedAt ?? Date.now(), current.promptCache ?? null) ?? current.promptCache ?? null : current.promptCache ?? null,
-      };
-      saveThread(this.core, next, 'thread.finished');
-      return { next, sameSession };
-    })());
-    if (completion === null) return;
-    const { next, sameSession } = completion;
+    const keepalive = queued.execution?.operation === 'keepalive';
+    const mayResumeLimit = !keepalive && !queued.execution?.backgroundRecovery;
+    const remoteParent = this.#core.delegation.remote.parentOf(threadId);
+    const child = !!thread.parentThreadId || (remoteParent !== undefined && !remoteWorkflow(remoteParent));
+    const planChild = child && result.status === 'error' && !result.queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit'
+      ? await this.threads.limitResumes.prepareChild(thread, finished, { ...result.refusal, reportedAt: answeredAt }, state.stop.signal) : undefined;
+    // A quota resume refused before its agent, or before a later attempt: its parent's result commits with the failure, for the results recovery to send.
+    const stageResult = child && quota && (!started || state.quota?.refused) && result.status === 'error' ? () => stageComposerResult(this.#core, finished) : undefined;
+    const settlement = { queued, running, thread, result, started, finished, stageResume: planChild, stageResult, backgroundLossSent: state.backgroundLossSent, summary };
+    const completion = await settleTurn(this.#core, settlement).finally(() => {
+      if (handoffOutcome) this.threads.handoff.releaseQueuedInputOutcome(turnId);
+      this.#attempts.close(threadId);
+    });
+    // No in-memory events or after-finish effects run before the transaction
+    // commits. Even a failure in the thread write cannot publish completion twice.
+    if (completion === null) {
+      // An abandoned result still owns its old progress, but a newer turn does not.
+      if (!this.#core.journal.isClosed()) this.threads.progress.end(threadId, turnId);
+      return;
+    }
+    result = settlement.result;
+    const { next, sameSession, threadOwned } = completion;
+    this.threads.progress.end(threadId, turnId);
+    if (threadOwned) {
+      try {
+        this.threads.cards.clearPermissionsOf(threadId);
+        this.threads.cards.clearQuestionsOf(threadId);
+      } catch (error) { reportSettlementError(this.#core, threadId, turnId, 'card cleanup', error); }
+    }
+    const queuedInputInterrupted = result.queuedInputInterrupted === true;
+    const limit = result.status === 'error' && !queuedInputInterrupted && mayResumeLimit && result.refusal?.kind === 'usage-limit' ? { ...result.refusal, reportedAt: answeredAt } : null;
+    this.#core.bus.emit('turn.finished', finished);
+    if (result.status === 'error') {
+      this.#core.log('error', `turn ${turnId} failed: ${result.diagnosticError ?? result.error ?? 'unknown error'}`, { source: thread.providerId, event: 'turn.failed', threadId, turnId });
+      // The agent's own last words are usually the cause; provider output is otherwise never persisted.
+      // Only this turn's: a quick retry must not blame the previous turn's lines on it.
+      // After settlement: a diagnostic failure must not skip the moves, wakes and flushes below.
+      try {
+        const tail = stderrTail(threadId, undefined, undefined, running.startedAt ?? 0);
+        if (tail !== null) this.#core.logs.warn(`The agent's last ${tail.length} characters on stderr before turn ${turnId} failed are in data.stderrTail and stay on this machine`, { source: thread.providerId, event: 'turn.failed.stderr', threadId, turnId, data: { stderrTail: tail } });
+      } catch { /* the turn's own record above already says it failed */ }
+    }
+    if (!next) return;
+    if (!threadOwned) {
+      // This completion still belongs to its parent, even if the child thread
+      // now names a newer execution. Do not run work against that execution.
+      await this.threads.spawns.sendResult(threadId);
+      return;
+    }
+    if (next.archived) releaseThread(threadId);
+    // Expose the interrupted turn before any asynchronous work can let the user
+    // change the selection or stop it. Reading the reset can finish later.
+    if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
+    this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
+    await this.threads.machineMoves.applyWaiting(threadId);
+    if (this.threads.machineMoves.blocked(threadId)) return;
     // A move the agent asked for during the turn happens now that no process
     // works in the old folder, before any wake or held answer starts the next.
     await this.threads.moves.applyWaiting(threadId);
-    if (result.status !== 'done') this.core.coordination.pause(threadId);
-    if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoTitle(threadId, turnId);
+    // Done the agent asked for during the turn, now that its answer is written. A move asked in the same turn went first.
+    this.threads.agentDone.applyWaiting(threadId);
+    // A thread an agent started answers it before a failure pauses its coordination.
+    await this.threads.spawns.sendResult(threadId);
+    // A Stop pauses coordination until the user's next message. Failures and queued follow-ups leave it available.
+    // A keepalive was only waiting.
+    if (result.status === 'stopped' && !keepalive && !result.queuedInputCancelled && !queuedInputInterrupted) this.#core.coordination.pause(threadId);
+    // Any other stop before the answer resumes by itself, twice in a row at most (`threads/auto-continue.ts`).
+    this.threads.autoContinue.turnFinished(next, finished, result);
+    if (result.status === 'done' && sameSession && !queued.execution?.operation) this.threads.titles.autoRefine(threadId);
+    // Compaction plans from the conversation's own turns; a keepalive is not one.
+    if (sameSession && !keepalive) this.threads.autoCompact.turnFinished(next, finished);
+    if (sameSession) this.threads.cacheKeepalive.turnFinished(next, finished);
+    if (sameSession) this.threads.accountSessions.turnFinished(next, finished);
+    // The settlement moved the thread to a fresh session: the old one's process and plans go.
+    if (summary) this.threads.summaryCompaction.applied(threadId, summary);
+    // A mochi's new conversation asked during the turn (`agents/new-session.ts`): last of what reads the
+    // session this turn ended on, before a wake or held answer starts the next turn on a fresh one.
+    this.#core.workforce.newSessions.applyWaiting(threadId, turnId);
     const woke = this.threads.deferred.pendingWakes.get(threadId);
     if (woke !== undefined) {
       this.threads.deferred.pendingWakes.delete(threadId);
@@ -164,60 +336,95 @@ export class TurnRunner {
   }
 
   /**
-   * The agent no longer has the native session this turn resumed: a Claude
-   * transcript past `cleanupPeriodDays`, a deleted Codex rollout, a copied data
-   * directory. Keeping the id would fail every prompt of the thread for good,
-   * so it goes, and the generation moves on as an account switch does: the
-   * next start is fresh and carries the journal's history. Returns the turn's
-   * thread snapshot for that fresh start, or null when the thread moved on
-   * meanwhile (archived, switched account, or a resident agent's session).
+   * The launch guard of a quota resume (`TurnAttempts.run`), the turn still
+   * queued through its preparation. `authorize`, once the preparation is
+   * done (history images included), keeps the room of an admission proof
+   * taken in the same tick that still stands, asks a remote parent again if
+   * the preparation waited, and otherwise reads and asks again; it keeps the
+   * proof it accepted. `start`, synchronous, in the step that then builds the
+   * context and starts the driver, refuses a proof changed since, or carries
+   * a turn a handoff or shutdown took over, and otherwise commits it running.
+   *
+   * Every later attempt of the same running turn (a capacity retry, a lost
+   * session) goes by the proof accepted last: one that still stands, with no
+   * newer reading against it, goes on with no read or question; any other
+   * confirms room again, never on a reset, and asks a remote parent again,
+   * then is checked once more right before the driver. A refusal there ends
+   * the turn, its result owed as for a refusal before its first launch.
    */
-  private dropLostSession(thread: ThreadSummary, result: TurnResult): ThreadSummary | null {
-    if (thread.agentSessionId || thread.sessionId === null) return null;
-    const current = this.core.journal.getThread(thread.id);
-    if (current === null || current.archived) return null;
-    if ((current.sessionGeneration ?? 0) !== (thread.sessionGeneration ?? 0) || current.sessionId !== thread.sessionId) return null;
-    const generation = (current.sessionGeneration ?? 0) + 1;
-    this.core.log('info', `thread ${thread.id}: the agent has no session ${thread.sessionId} any more (${result.error ?? 'no reason given'}); starting a fresh one with the thread's history`);
-    saveThread(this.core, { ...current, sessionId: null, sessionResumeAt: null, sessionGeneration: generation, context: null, promptCache: null }, 'thread.updated');
-    return { ...thread, sessionId: null, sessionResumeAt: null, sessionGeneration: generation, context: null, promptCache: null };
+  #quotaLaunch(state: TurnAttemptState, queued: Turn, claim: { proof?: string }, begin: () => void): NonNullable<TurnAttemptState['quota']> {
+    const limits = this.threads.limitResumes;
+    const { threadId, turnId } = state;
+    let accepted: string | undefined;
+    const refuse = (reason: string) => {
+      if (!launch.queued) launch.refused = true;
+      return refused(reason, { threadId, turnId });
+    };
+    const launch: NonNullable<TurnAttemptState['quota']> = {
+      waited: false, queued: true, refused: false,
+      authorize: async () => {
+        if (!launch.queued && accepted !== undefined && limits.launchRefusal(state.thread, queued, accepted) === null) return;
+        const outcome = await limits.authorize(state.thread, queued, launch.queued ? claim : {}, launch.queued ? launch.waited : true, state.stop.signal, !launch.queued);
+        if ('refusal' in outcome) throw refuse(outcome.refusal);
+        accepted = outcome.proof;
+      },
+      start: () => {
+        state.stop.signal.throwIfAborted();
+        if (!launch.queued) {
+          const refusal = limits.launchRefusal(state.thread, queued, accepted!);
+          if (refusal !== null) throw refuse(refusal);
+          return;
+        }
+        // A handoff or shutdown begun during the guard's reads has the turn as queued: it goes on with the next core.
+        if (this.#core.stopping || this.#core.draining || this.threads.handoff.active) {
+          state.stopReason = 'restart';
+          state.stop.abort(new Error('the restart handoff took the turn over before it started'));
+          state.stop.signal.throwIfAborted();
+        }
+        // Settled meanwhile by someone else (a Stop, a discard): it is no longer this run's to start.
+        if (this.#core.journal.getTurn(turnId)?.status !== 'queued') {
+          state.stop.abort(new Error('the queued turn was settled before it started'));
+          state.stop.signal.throwIfAborted();
+        }
+        const refusal = accepted === undefined ? 'the resume was not authorized' : limits.launchRefusal(state.thread, queued, accepted);
+        if (refusal !== null) throw refused(refusal, { threadId, turnId });
+        begin();
+        launch.queued = false;
+      },
+    };
+    return launch;
   }
 
-  stopRunning(threadId: ThreadId): boolean {
-    const handle = this.handles.get(threadId);
-    if (handle === undefined) return false;
-    // An open card is what the driver is parked on. Aborting without answering
-    // it leaves that await pending for good: the turn never finishes, the
-    // thread stays `waiting`, and Stop does nothing the user can see.
-    this.threads.cards.clearPermissionsOf(threadId);
-    this.threads.cards.clearQuestionsOf(threadId);
-    this.stopRequested.add(threadId);
-    handle.stop();
-    this.armStopDeadline(threadId, handle);
-    return true;
+  stopRunning(threadId: ThreadId, reason?: 'restart'): boolean {
+    return this.#attempts.stopRunning(threadId, reason);
   }
 
-  /**
-   * A driver whose agent ignores its cancel would leave the thread running for
-   * good, its scheduler slot taken and a project removal waiting on it. Kill
-   * first: settling the turn alone would leave the driver's session busy, and
-   * the next turn would queue behind the wedged one.
-   */
-  private armStopDeadline(threadId: ThreadId, handle: TurnHandle): void {
-    const deadline = this.stopDeadlines.get(threadId);
-    if (deadline === undefined || deadline.handle !== handle || deadline.timer !== null) return;
-    deadline.timer = setTimeout(() => {
-      if (this.handles.get(threadId) !== handle) return;
-      this.core.log('warn', `thread ${threadId} did not stop within ${STOP_DEADLINE.ms} ms: ending its processes`);
-      this.core.procs.killTree(threadId);
-      releaseThread(threadId);
-      deadline.timer = setTimeout(() => {
-        if (this.handles.get(threadId) !== handle) return;
-        const thread = this.core.journal.getThread(threadId);
-        deadline.forced.resolve({ status: 'stopped', sessionId: thread?.sessionId ?? null, usage: null, error: STOP_DEADLINE_ERROR });
-      }, STOP_DEADLINE.forceMs);
-      deadline.timer.unref?.();
-    }, STOP_DEADLINE.ms);
-    deadline.timer.unref?.();
+  async #finishCheckpoint(state: TurnAttemptState): Promise<void> {
+    const { stop, threadId, turnId } = state;
+    const capture = new AbortController();
+    const checkpoint = this.threads.codeCheckpoints.end(turnId, capture.signal);
+    if (!checkpoint) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onStop = () => {
+      timer = setTimeout(() => capture.abort(new Error('file checkpoint did not finish within the Stop deadline')), STOP_DEADLINE.forceMs);
+    };
+    if (stop.signal.aborted) onStop();
+    else stop.signal.addEventListener('abort', onStop, { once: true });
+    try { await abortable(checkpoint, capture.signal); }
+    catch (error) {
+      if (!capture.signal.aborted) throw error;
+      this.#core.logs.warn(messageOf(error), { source: 'turns', event: 'turn.checkpoint.stop-timeout', threadId, turnId });
+    } finally {
+      clearTimeout(timer);
+      stop.signal.removeEventListener('abort', onStop);
+    }
+  }
+
+  /** Whether the turn's transcript already holds an error part, as a driver writes one. */
+  #saidWhy(threadId: ThreadId, turnId: TurnId): boolean {
+    for (const message of this.#core.journal.walkTurnMessages(threadId, turnId, { blobs: false })) {
+      if (message.parts.some(part => part.type === 'error')) return true;
+    }
+    return false;
   }
 }

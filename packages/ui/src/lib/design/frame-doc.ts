@@ -165,8 +165,14 @@ window.addEventListener('message',function(e){
   var m=e.data;if(!m||m.channel!=='boite-design-host'||m.nonce!==NONCE||m.frameId!==FID)return;
   if(m.type==='mode'){mode=m.mode||'idle';if(mode==='idle'&&box)box.style.display='none';}
   else if(m.type==='tweaks'&&m.vars){
-    var root=document.documentElement.style;
-    Object.keys(m.vars).forEach(function(k){root.setProperty(k,m.vars[k]);});
+    var live=document.querySelector('style[data-boite-live]');
+    if(!live){
+      live=document.createElement('style');live.setAttribute('data-boite-live','1');
+      live.setAttribute('data-boite-tokens','1');document.head.appendChild(live);
+      live.sheet.insertRule(':root {}',0);
+    }
+    var rule=live.sheet.cssRules[0].style;
+    Object.keys(m.vars).forEach(function(k){rule.setProperty(k,m.vars[k]);});
   }else if(m.type==='highlight'&&m.selector){
     try{var el=document.querySelector(m.selector);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});showRect(el);setTimeout(function(){if(mode==='idle'&&box)box.style.display='none';},1600);}}catch(err){}
   }else if(m.type==='patch-style'&&sel&&m.prop){
@@ -208,6 +214,19 @@ function rewriteAssetUrlsInHtml(html: string, assetUrls: Record<string, string>,
   }
   const replaceRef = (ref: string): string => map.get(ref.trim()) ?? ref;
 
+  return replaceAssetRefs(html, replaceRef);
+}
+
+/** Restore project-relative asset paths before saving an edited preview. */
+export function restoreDesignAssets(html: string, assets: Record<string, string>, origin: string): string {
+  const paths = new Map<string, string>();
+  for (const [file, url] of Object.entries(assets)) {
+    if (url.startsWith('/file/')) paths.set(resolveAssetUrl(url, origin), `../${file}`);
+  }
+  return paths.size ? replaceAssetRefs(html, ref => paths.get(ref.trim()) ?? ref) : html;
+}
+
+function replaceAssetRefs(html: string, replaceRef: (ref: string) => string): string {
   let out = html.replace(
     /(\b(?:src|href|poster)\s*=\s*)(["'])([^"']+)\2/gi,
     (full, prefix: string, quote: string, ref: string) => {
@@ -256,6 +275,7 @@ export function buildFrameSrcdoc(options: {
   tweaks: readonly DesignTweak[];
   assetUrls: Record<string, string>;
   httpOrigin?: string;
+  localOnly?: boolean;
   accentColor?: string;
 }): string {
   const { frameId, nonce, tokensCss, tweaks, assetUrls, httpOrigin = '', accentColor } = options;
@@ -297,5 +317,11 @@ export function buildFrameSrcdoc(options: {
     html = `${html}\n${script}`;
   }
 
+  if (options.localOnly) {
+    const files = httpOrigin ? new URL('/file/', httpOrigin).href : '';
+    const csp = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: ${files}; font-src data: ${files}; media-src data: blob: ${files}`;
+    const meta = `<meta data-boite-bridge="1" http-equiv="Content-Security-Policy" content="${csp}">`;
+    html = html.replace(/^(\s*<!doctype\b[^>]*>)?/i, match => match + meta);
+  }
   return html;
 }

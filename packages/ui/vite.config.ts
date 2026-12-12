@@ -1,15 +1,26 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { stampWorkerCache } from './src/lib/worker-stamp';
-import { tooNewForFloor } from './src/lib/browser-floor';
-import { localePreloadScript } from './src/lib/locale-preload';
-import { colorsBootScript } from './src/lib/theme-colors';
+import { stampWorkerCache } from './src/lib/worker-stamp.ts';
+import { tooNewForFloor } from './src/lib/browser-floor.ts';
+import { localePreloadScript } from './src/lib/locale-preload.ts';
+import { themePrepaint } from './theme-prepaint.ts';
+import { lucideGlyph } from './icon-plugin.ts';
+import { completeCatalogues } from './catalogue-plugin.ts';
+import { prepaintMinify } from './prepaint.ts';
+import { oneByteScripts } from './one-byte-scripts.ts';
+import { releaseVersion } from './release-version.ts';
+import { featureDefines } from '../contracts/src/experiments.ts';
 
 const COMPRESSIBLE = /\.(?:html|js|css|svg|json|webmanifest)$/;
+const CONVERSATION_VIEWS = ['Sidebar', 'ChatView', 'AgentsLayout'];
+
+function isView(id: string, view: string): boolean {
+  return id.replaceAll('\\', '/').endsWith(`/${view}.svelte`);
+}
 
 /**
  * Names the service worker's cache after the hashed files this build emitted
@@ -23,6 +34,25 @@ function stampWorker(outDir: string): void {
   const names = readdirSync(assets).sort();
   const buildId = createHash('sha256').update(names.join('\n')).digest('hex').slice(0, 16);
   writeFileSync(worker, stampWorkerCache(readFileSync(worker, 'utf8'), buildId));
+}
+
+/**
+ * The Android app's build (`--mode mobile`) loads its files from the APK, which
+ * Tauri already compresses: no service worker, no web manifest and no `.br` or
+ * `.gz` copies that would only grow the package.
+ */
+function dropWorker(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'boite-drop-worker',
+    apply: 'build',
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      for (const name of ['sw.js', 'manifest.webmanifest']) rmSync(join(outDir, name), { force: true });
+    },
+  };
 }
 
 /**
@@ -71,7 +101,7 @@ function browserFloor(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       const hits = Object.values(bundle).flatMap((file) => file.type === 'chunk' ? tooNewForFloor(file.code).map((hit) => `${file.fileName}: ${hit}`) : []);
-      if (hits.length) this.error(`the build uses what Safari 15.4 cannot run (docs/phone.md):\n${hits.join('\n')}`);
+      if (hits.length) this.error(`the build uses what Safari 15.4 cannot run (docs/internals/phone.md):\n${hits.join('\n')}`);
     },
   };
 }
@@ -79,37 +109,52 @@ function browserFloor(): Plugin {
 /**
  * The fake client and its seeded fixtures are for the dev server and the tests.
  * Its three imports sit behind `import.meta.env.DEV`, but Rolldown splits the
- * chunk before it folds those branches away, so a release build still wrote it,
- * unreferenced, beside the app. This drops that orphan before compression, and
- * fails the build if a shipped chunk still reaches it. The e2e's fake bundle
+ * graph before it folds those branches away: the fake client's helpers (the
+ * `boite view` kit among them) landed in shared startup chunks. A release
+ * build therefore resolves those imports to an empty module before the graph
+ * is built, drops the empty chunk it may leave, and fails if a shipped chunk
+ * still holds a fake-client module. The e2e's fake bundle
  * (`tests/e2e/lib/warm.ts`) defines DEV as true and keeps it.
  */
+const NO_FAKE_CLIENT = '\0boite-no-fake-client';
+
 function dropFakeClient(): Plugin {
   let dev = false;
   return {
     name: 'boite-drop-fake-client',
     apply: 'build',
+    enforce: 'pre',
     configResolved(config) {
       // A build under NODE_ENV=test (bun test runs one in tests/e2e/ui.test.ts) is a dev build too.
       dev = config.define?.['import.meta.env.DEV'] === 'true' || config.env.DEV === true;
     },
+    resolveId(source) {
+      return !dev && /(?:^|\/)fake-client$/.test(source) ? NO_FAKE_CLIENT : null;
+    },
+    load(id) {
+      return id === NO_FAKE_CLIENT ? 'export {};' : null;
+    },
     generateBundle(_options, bundle) {
       if (dev) return;
-      const fake = Object.values(bundle).filter((file) => file.type === 'chunk' && /[\\/]src[\\/]lib[\\/]fake-client\.ts$/.test(file.facadeModuleId ?? ''));
-      for (const chunk of fake) {
-        const users = Object.values(bundle).filter((file) => file !== chunk && (file.type === 'chunk' ? file.code : String(file.source)).includes(chunk.fileName.replace(/^assets\//, '')));
-        if (users.length) this.error(`${users.map((file) => file.fileName).join(', ')} reaches the dev-only fake client (${chunk.fileName}); guard the import with import.meta.env.DEV`);
-        delete bundle[chunk.fileName];
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'chunk') continue;
+        if (file.facadeModuleId === NO_FAKE_CLIENT) {
+          delete bundle[file.fileName];
+          continue;
+        }
+        const fake = Object.keys(file.modules).find((id) => /[\\/]src[\\/]lib[\\/]fake-client(?:\.ts$|[\\/])/.test(id));
+        if (fake) this.error(`${file.fileName} carries the dev-only fake client (${fake}); import it as a dynamic import('./fake-client') behind import.meta.env.DEV`);
       }
     },
   };
 }
 
 /**
- * Each language but English is a chunk of its own (`src/lib/i18n.svelte.ts`).
- * index.html gets a small inline script that preloads the one the device
- * speaks (`src/lib/locale-preload.ts`), so the boot finds it already on its way.
- * A build where the French catalogue is no chunk of its own fails here.
+ * Each language, English included, is a chunk of its own
+ * (`src/lib/i18n.svelte.ts`). index.html gets a small inline script that
+ * preloads the one the device speaks (`src/lib/locale-preload.ts`), so the
+ * boot finds it already on its way. A build where a catalogue is no chunk of
+ * its own fails here.
  */
 function localePreload(): Plugin {
   return {
@@ -121,19 +166,99 @@ function localePreload(): Plugin {
         const chunks: Record<string, string> = {};
         for (const file of Object.values(context.bundle ?? {})) {
           const code = file.type === 'chunk' ? /[\\/]src[\\/]lib[\\/]strings\.([a-z]{2})\.ts$/.exec(file.facadeModuleId ?? '')?.[1] : undefined;
-          if (code && code !== 'en') chunks[code] = `./${file.fileName}`;
+          if (code) chunks[code] = `./${file.fileName}`;
         }
-        if (!chunks['fr']) throw new Error('src/lib/strings.fr.ts is not a chunk of its own: i18n.svelte.ts must import it dynamically');
+        for (const code of ['en', 'fr']) {
+          if (!chunks[code]) throw new Error(`src/lib/strings.${code}.ts is not a chunk of its own: i18n.svelte.ts must import it dynamically`);
+        }
         return [{ tag: 'script', children: localePreloadScript(chunks), injectTo: 'head' }];
       },
     },
   };
 }
 
-export default defineConfig({
-  plugins: [svelte(), { name: 'boite-colors-prepaint', transformIndexHtml: () => [{ tag: 'script', children: colorsBootScript(), injectTo: 'head' }] }, browserFloor(), dropFakeClient(), localePreload(), precompress()],
+/**
+ * Keep the conversation views available offline and fetch the desktop views
+ * beside the entry. A phone on its way to pairing skips their downloads.
+ */
+function conversationAssets(mobile: boolean): Plugin {
+  return {
+    name: 'boite-conversation-assets',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, context) {
+        const bundle = context.bundle ?? {};
+        const visit = (files: Set<string>, name: string) => {
+          const file = bundle[name];
+          if (file?.type !== 'chunk' || files.has(name)) return;
+          files.add(name);
+          for (const css of file.viteMetadata?.importedCss ?? []) files.add(css);
+          for (const imported of file.imports) visit(files, imported);
+        };
+        const pathsFor = (views: readonly string[]) => {
+          const files = new Set<string>();
+          for (const view of views) {
+            const chunks = Object.values(bundle).filter(file => file.type === 'chunk' && Object.keys(file.modules).some(id => isView(id, view)));
+            if (chunks.length === 0) throw new Error(`${view}.svelte is missing its offline entry`);
+            for (const chunk of chunks) visit(files, chunk.fileName);
+          }
+          return [...files].map(name => `./${name}`);
+        };
+        if (mobile) return [];
+        const navigation = pathsFor(['MobileNavigation']);
+        const conversations = pathsFor(CONVERSATION_VIEWS);
+        const desktop = [...new Set([...conversations, ...pathsFor(['ActivityList'])])];
+        const offline = { tag: 'meta', attrs: { name: 'boite-offline-conversations', content: [...new Set([...navigation, ...conversations])].join(' ') }, injectTo: 'head' as const };
+        // The app awaits these chunks on desktop. Start the graph before the
+        // entry runs so its imports do not cost another trip for each layer.
+        const preload = `(function(){if(new URLSearchParams(location.search).get('view')==='quotas'||` +
+          `(window.__TAURI_INTERNALS__===undefined&&matchMedia('(max-width: 720px)').matches))return;` +
+          `var linked=new Set(Array.from(document.querySelectorAll('link[rel="modulepreload"],link[rel="preload"],link[rel="stylesheet"]'),function(link){return link.href}));` +
+          `${JSON.stringify(desktop)}.forEach(function(path){` +
+          `if(linked.has(new URL(path,document.baseURI).href))return;var link=document.createElement('link');` +
+          `link.href=path;link.crossOrigin='anonymous';if(/\\.css$/.test(path)){link.rel='preload';link.as='style'}` +
+          `else{link.rel='modulepreload'}document.head.appendChild(link)})})()`;
+        return [offline, { tag: 'script', children: preload, injectTo: 'head' }];
+      },
+    },
+  };
+}
+
+/** The kind, the feature flags and, for a build of another version than the stamped one, the app's own build. */
+function buildDefines(other: string | undefined): Record<string, string> {
+  return other ? { ...featureDefines(other), __BOITE_SUITE_BUILD__: JSON.stringify(other) } : featureDefines(releaseVersion());
+}
+
+export default defineConfig(({ mode }) => ({
+  plugins: [lucideGlyph(), completeCatalogues(), svelte(), themePrepaint(), browserFloor(), dropFakeClient(), localePreload(), conversationAssets(mode === 'mobile'), prepaintMinify(), oneByteScripts(), ...(mode === 'mobile' ? [dropWorker()] : [precompress()])],
+  // Workers are bundles of their own and keep the same one-byte text.
+  worker: { plugins: () => [oneByteScripts()] },
   base: './',
+  // The build's kind and one flag per tagged feature, from the stamped version: a
+  // Release bundle holds no nightly or dev feature (docs/internals/experiments.md#out-of-the-build).
+  // BOITE_BUILD_VERSION builds another kind without restamping the tree, as the app's own build
+  // (`lib/experiments.ts`): `scripts/ci/feature-cut.ts` builds each kind, and the end-to-end harness
+  // a Dev one (`tests/preload.ts`, `tests/e2e/lib/suite-build.ts`). The version the app reports stays the stamped one.
+  define: { __BOITE_VERSION__: JSON.stringify(releaseVersion()), ...buildDefines(process.env.BOITE_BUILD_VERSION) },
   // AudioWorklet modules must be same-origin files, never data URLs under the shell CSP.
-  build: { outDir: 'dist', emptyOutDir: true, target: 'es2022', assetsInlineLimit: (file) => file.endsWith('speech-worklet.js') ? false : undefined },
+  build: {
+    outDir: 'dist', emptyOutDir: true, target: 'es2022', assetsInlineLimit: (file) => file.endsWith('speech-worklet.js') ? false : undefined,
+    // The core speaks HTTP/1.1, so a browser fetches six files at a time: the
+    // modules the boot shares with a lazy chunk (Svelte, the store, Lucide
+    // icons) are one chunk rather than dozens of small ones. A module only the
+    // boot uses stays in the entry, and one no boot module imports stays lazy.
+    rolldownOptions: {
+      // Keep lazy references visible to the boot group. The redundant-load
+      // pass removes those references and puts shared modules in the entry.
+      experimental: { chunkOptimization: { avoidRedundantChunkLoads: false } },
+      output: { codeSplitting: { groups: [
+        { name: 'boot', tags: ['$initial'], minShareCount: 2 },
+        // Fetch the connected views and their shared modules without dozens of
+        // round trips on the core's HTTP/1.1 connection.
+        { name: 'conversations', test: id => CONVERSATION_VIEWS.some(view => isView(id, view)) },
+      ] } }
+    }
+  },
   server: { port: 5173, strictPort: true }
-});
+}));

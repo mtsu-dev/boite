@@ -1,6 +1,8 @@
-import type { AgentCommand, MessageId, ToolDocument, Usage } from '@boite/contracts';
+import type { ImageAttachment, AgentCommand, MessageId, ToolDocument, Usage } from '@boite/contracts';
 import { newId } from '../ids.ts';
+import { answerText } from '../attachments.ts';
 import type { Driver, TitleContext, TurnContext, TurnHandle, TurnResult } from './types.ts';
+import { EchoProcess } from './echo-process.ts';
 
 const CHUNK_SIZE = 16;
 const CHUNK_DELAY_MS = 5;
@@ -14,6 +16,12 @@ const TOOL_STREAM_DELAY_MS = 120;
 const TOOL_STREAM_INPUT = '{"command":"echo streamed","description":"a streamed input"}';
 const TOOL_STREAM_PIECES = 4;
 const ERROR_MESSAGE = 'echo error requested';
+const NOTICE_MESSAGE = 'echo notice requested';
+/** The sentences the real agents fail with, so the fake's refusals read like theirs. */
+const CAPACITY_MESSAGE = 'Selected model is at capacity. Please try a different model.';
+const USAGE_LIMIT_MESSAGE = 'You\'ve hit your usage limit.';
+/** Per thread, how many turns `[capacity:n]` already failed. */
+const capacityFailures = new Map<string, number>();
 
 /** What `[question]`, or the bare word `question`, asks: two options and a free field. */
 const QUESTION_TEXT = 'Which shape should the echo take?';
@@ -55,8 +63,15 @@ const ECHO_COMMANDS: AgentCommand[] = [
 type Segment =
   | { kind: 'text'; text: string }
   | { kind: 'sleep'; ms: number }
-  | { kind: 'tool' }
+  /** `[tool:400]` keeps the call running for 400 ms, the way a long command does. */
+  | { kind: 'tool'; ms: number }
   | { kind: 'tool-stream' }
+  /**
+   * `[command:6000]` runs a command for 6 s that prints a line every 50 ms,
+   * its card redrawn with the output's last 4,000 characters once a second:
+   * what a driver streaming a command's output sends.
+   */
+  | { kind: 'command'; ms: number }
   | { kind: 'diff' }
   | { kind: 'doc' }
   | { kind: 'image' }
@@ -64,9 +79,20 @@ type Segment =
   | { kind: 'permission'; count: number }
   | { kind: 'question' }
   | { kind: 'think' }
-  | { kind: 'compact' }
+  /** `[compact-unmeasured]` compacts and names no size after, like an agent that measures only at its next request. */
+  | { kind: 'compact'; measured: boolean }
   | { kind: 'spawn'; command: string }
-  | { kind: 'error' };
+  /** `[process]`: the turn's text from here on comes through a child, as a real agent's does (`echo-process.ts`). */
+  | { kind: 'process' }
+  /** `[flood:N]`: N characters from that child as fast as its pipe goes. */
+  | { kind: 'flood'; chars: number }
+  | { kind: 'error' }
+  /** `[notice]`: an error part the turn goes on after, the way pi's error notifications are. */
+  | { kind: 'notice' }
+  /** `[capacity:2]`: the first two turns of the thread that reach it fail as a model at capacity. */
+  | { kind: 'capacity'; times: number }
+  /** `[usage-limit:60000]`: the turn fails on a spent usage window that resets this many ms from now. */
+  | { kind: 'usage-limit'; inMs: number };
 
 /** What the fake's context meter says: a fixed window, and a token per character of the prompt on top of a floor. */
 const CONTEXT_WINDOW = 2_000;
@@ -77,25 +103,49 @@ const CONTEXT_FLOOR = 100;
 /** What `[compact]` claims it held before compacting and keeps after. */
 const COMPACT_PRE_TOKENS = 1_800;
 const COMPACT_POST_TOKENS = 300;
+/**
+ * Line `n` of `[command]`'s output: a build log line whose hash changes on
+ * every line, so it deflates like real output rather than like a repeated
+ * character.
+ */
+function commandLine(n: number): string {
+  let hash = (Math.imul(n + 1, 2654435761) >>> 0).toString(16).padStart(8, '0');
+  hash += (Math.imul(n + 7, 40503) >>> 0).toString(16).padStart(8, '0');
+  return `   Compiling crate-${n % 97} v0.${n % 13}.${n % 7} (/work/target/debug/build/crate-${n % 97}-${hash}) in ${(n * 37) % 1000} ms\n`;
+}
+
+/** `[command]`: a printed line every 50 ms, a redraw of the last 4,000 characters every second. */
+const COMMAND_LINE_MS = 50;
+const COMMAND_BEAT_MS = 1_000;
+const COMMAND_TAIL_CHARS = 4_000;
+/** What a finished `[tool]` adds to the context the next request carries: its call and its result. */
+const TOOL_CONTEXT_TOKENS = 25;
 
 /**
  * A directive in brackets, plus the bare word `question`: the fake agent asks
  * one whenever a prompt mentions it, which is what the end to end run types.
  */
 const DIRECTIVE =
-  /\[(?:sleep:\d+|tool-stream|tool|diff|doc|image|permission(?::\d+)?|question|think|compact|spawn:[^\]]*|error)\]|\bquestion\b/g;
+  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|\bquestion\b/g;
 
-export function parsePrompt(prompt: string): Segment[] {
+function parsePrompt(prompt: string): Segment[] {
   const segments: Segment[] = [];
+  // Historical directives are data: a stopped sleep or tool must not run again.
+  const history = [...prompt.matchAll(/<(conversation-history|interrupted-user-messages|recent-history)>\n[\s\S]*?\n<\/\1>/g)];
   let last = 0;
   DIRECTIVE.lastIndex = 0;
   for (let match = DIRECTIVE.exec(prompt); match !== null; match = DIRECTIVE.exec(prompt)) {
+    const at = match.index;
+    if (history.some(block => at >= block.index && at < block.index + block[0].length)) continue;
     if (match.index > last) segments.push({ kind: 'text', text: prompt.slice(last, match.index) });
     const body = match[0].startsWith('[') ? match[0].slice(1, -1) : match[0];
     if (body.startsWith('sleep:')) segments.push({ kind: 'sleep', ms: Number(body.slice('sleep:'.length)) });
     else if (body.startsWith('spawn:')) segments.push({ kind: 'spawn', command: body.slice('spawn:'.length) });
+    else if (body === 'process') segments.push({ kind: 'process' });
+    else if (body.startsWith('flood:')) segments.push({ kind: 'flood', chars: Number(body.slice('flood:'.length)) });
     else if (body === 'tool-stream') segments.push({ kind: 'tool-stream' });
-    else if (body === 'tool') segments.push({ kind: 'tool' });
+    else if (body.startsWith('command:')) segments.push({ kind: 'command', ms: Number(body.slice('command:'.length)) });
+    else if (body === 'tool' || body.startsWith('tool:')) segments.push({ kind: 'tool', ms: body === 'tool' ? TOOL_DELAY_MS : Number(body.slice('tool:'.length)) });
     else if (body === 'diff') segments.push({ kind: 'diff' });
     else if (body === 'doc') segments.push({ kind: 'doc' });
     else if (body === 'image') segments.push({ kind: 'image' });
@@ -105,7 +155,10 @@ export function parsePrompt(prompt: string): Segment[] {
     }
     else if (body === 'question') segments.push({ kind: 'question' });
     else if (body === 'think') segments.push({ kind: 'think' });
-    else if (body === 'compact') segments.push({ kind: 'compact' });
+    else if (body === 'compact' || body === 'compact-unmeasured') segments.push({ kind: 'compact', measured: body === 'compact' });
+    else if (body === 'notice') segments.push({ kind: 'notice' });
+    else if (body.startsWith('capacity:')) segments.push({ kind: 'capacity', times: Number(body.slice('capacity:'.length)) });
+    else if (body.startsWith('usage-limit:')) segments.push({ kind: 'usage-limit', inMs: Number(body.slice('usage-limit:'.length)) });
     else segments.push({ kind: 'error' });
     last = match.index + match[0].length;
   }
@@ -114,7 +167,7 @@ export function parsePrompt(prompt: string): Segment[] {
 }
 
 /** What the fake model claims to reason about: the prompt with its directives cut. */
-export function thinkingFor(prompt: string): string {
+function thinkingFor(prompt: string): string {
   DIRECTIVE.lastIndex = 0;
   return `thinking about: ${prompt.replace(DIRECTIVE, '').trim()}`;
 }
@@ -125,7 +178,11 @@ function countWords(text: string): number {
 
 interface RunState {
   stopped: boolean;
+  ended: boolean;
+  input: { text: string; attachments: ImageAttachment[] }[];
   waiters: Set<() => void>;
+  /** The child `[process]` started, which the turn's text goes through. */
+  agent: EchoProcess | null;
 }
 
 function sleep(ms: number, state: RunState): Promise<void> {
@@ -178,30 +235,56 @@ export function echoTitle(prompt: string): string | null {
 
 /** Deterministic driver for tests and benches. It never reaches the network. */
 export const echoDriver: Driver = {
+  sideQuestion: async ctx => `Side answer: ${ctx.question}`,
   protocol: 'echo',
+  // A step boundary follows each `[tool]`, where the core may swap in a copy compacted in the background.
+  capabilities: { stepSwap: true },
   startTurn(ctx: TurnContext): TurnHandle {
-    const state: RunState = { stopped: false, waiters: new Set() };
-    const done = run(ctx, state);
+    const state: RunState = { stopped: false, ended: false, input: [], waiters: new Set(), agent: null };
+    const done = run(ctx, state).finally(() => state.agent?.end(state.stopped));
     return {
       done,
+      async setPermissionMode(mode) {
+        if (state.stopped || state.ended) return false;
+        ctx.thread.permissionMode = mode;
+        return true;
+      },
+      async applySettings(change) {
+        if (state.stopped || state.ended) return {};
+        if ('effort' in change) ctx.thread.effort = change.effort ?? null;
+        if ('speed' in change) ctx.thread.speed = change.speed ?? null;
+        return change;
+      },
+      async steer(text, attachments = []) {
+        if (state.stopped || state.ended) return false;
+        state.input.push({ text, attachments });
+        return true;
+      },
       stop(): void {
         state.stopped = true;
+        state.agent?.cancel();
         for (const wake of [...state.waiters]) wake();
       },
     };
   },
   title(ctx: TitleContext): Promise<string | null> {
-    return Promise.resolve(echoTitle(ctx.prompt));
+    const title = echoTitle(ctx.prompt);
+    if (title === null || !ctx.nameBranch) return Promise.resolve(title);
+    const slug = title.slice(TITLE_PREFIX.length).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '') || 'update';
+    return Promise.resolve(JSON.stringify({ title, needsRefinement: false, branch: slug }));
   },
 };
 
 async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
-  const sessionId = ctx.sessionId ?? `echo-${ctx.thread.id}`;
+  // Resuming at an entry forks, as Claude does: the copy is named after the cut.
+  let sessionId = ctx.sessionId !== null && ctx.resumeAt ? `${ctx.sessionId}~${ctx.resumeAt}` : ctx.sessionId ?? `echo-${ctx.thread.id}`;
   const messageId: MessageId = ctx.emit.startMessage('assistant');
   let nextIndex = 0;
   let textIndex: number | null = null;
   let streamed = '';
   let contextTokens = CONTEXT_FLOOR + ctx.prompt.length;
+  /** False after `[compact-unmeasured]` until a tool's request measures again. */
+  let measured = true;
 
   const usage = (): Usage => ({
     inputTokens: countWords(ctx.prompt),
@@ -211,18 +294,25 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
     costUsdEquivalent: null,
   });
 
-  const writeText = async (text: string): Promise<void> => {
-    if (text.length === 0) return;
+  const delta = (chunk: string): void => {
     if (textIndex === null) {
       textIndex = nextIndex;
       nextIndex += 1;
       ctx.emit.part(messageId, textIndex, { type: 'text', text: '' });
     }
+    streamed += chunk;
+    ctx.emit.delta(messageId, textIndex, chunk);
+  };
+
+  const writeText = async (text: string): Promise<void> => {
+    if (text.length === 0) return;
+    if (state.agent !== null) {
+      await state.agent.stream({ text }, delta);
+      return;
+    }
     for (let at = 0; at < text.length; at += CHUNK_SIZE) {
       if (state.stopped) return;
-      const chunk = text.slice(at, at + CHUNK_SIZE);
-      streamed += chunk;
-      ctx.emit.delta(messageId, textIndex, chunk);
+      delta(text.slice(at, at + CHUNK_SIZE));
       await sleep(CHUNK_DELAY_MS, state);
     }
   };
@@ -265,6 +355,7 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
       documents,
     });
     await sleep(TOOL_DELAY_MS, state);
+    if (state.stopped) return;
     ctx.emit.part(messageId, index, {
       type: 'tool',
       toolId,
@@ -306,9 +397,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           // threads.compact sends `[compact]` too: that one is the user's.
           trigger: ctx.turn.execution?.operation === 'compact' ? 'manual' : 'auto',
           preTokens: COMPACT_PRE_TOKENS,
-          postTokens: COMPACT_POST_TOKENS,
+          postTokens: segment.measured ? COMPACT_POST_TOKENS : null,
         });
         contextTokens = COMPACT_POST_TOKENS;
+        measured = segment.measured;
         break;
       case 'tool': {
         const index = takeIndex();
@@ -321,7 +413,8 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           output: null,
           status: 'running',
         });
-        await sleep(TOOL_DELAY_MS, state);
+        await sleep(segment.ms, state);
+        if (state.stopped) break;
         ctx.emit.part(messageId, index, {
           type: 'tool',
           toolId,
@@ -330,6 +423,44 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           output: 'ok',
           status: 'done',
         });
+        contextTokens += TOOL_CONTEXT_TOKENS;
+        measured = true;
+        // The step's tool result is in; the next model request would go out now.
+        if (ctx.step) {
+          ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
+          const decision = await Promise.race([ctx.step({ checkpoint: { sessionId, entry: toolId }, tokens: contextTokens, window: CONTEXT_WINDOW }), untilStopped(state)]);
+          // The compacted session goes on from here: the summary, then the tail as its first message.
+          if (decision) {
+            sessionId = decision.swap.sessionId;
+            // A copy that named no size leaves the meter pending until a later request measures it.
+            contextTokens = decision.swap.postTokens ?? COMPACT_POST_TOKENS;
+            measured = decision.swap.postTokens !== null;
+          }
+        }
+        break;
+      }
+      case 'command': {
+        const index = takeIndex();
+        const toolId = newId('tool_');
+        const input = { command: 'echo build' };
+        const draw = (output: string | null, status: 'running' | 'done'): void =>
+          ctx.emit.part(messageId, index, { type: 'tool', toolId, name: 'Bash', input, output, status });
+        draw(null, 'running');
+        let output = '';
+        let line = 0;
+        const end = Date.now() + segment.ms;
+        let beat = Date.now() + COMMAND_BEAT_MS;
+        while (!state.stopped && Date.now() < end) {
+          await sleep(COMMAND_LINE_MS, state);
+          if (state.stopped) break;
+          output += commandLine(line++);
+          if (Date.now() < beat) continue;
+          beat += COMMAND_BEAT_MS;
+          draw(output.slice(-COMMAND_TAIL_CHARS), 'running');
+        }
+        if (state.stopped) break;
+        draw(output, 'done');
+        contextTokens += TOOL_CONTEXT_TOKENS;
         break;
       }
       case 'tool-stream': {
@@ -347,13 +478,14 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           status: 'running',
         });
         for (const piece of splitInto(TOOL_STREAM_INPUT, TOOL_STREAM_PIECES)) {
-          if (state.stopped) break;
           await sleep(TOOL_STREAM_DELAY_MS, state);
+          if (state.stopped) break;
           ctx.emit.delta(messageId, index, piece);
         }
         // The whole json is on screen for one cadence before the parsed input
         // takes its place, the way a block stop precedes the assistant frame.
         await sleep(TOOL_STREAM_DELAY_MS, state);
+        if (state.stopped) break;
         const parsed: unknown = JSON.parse(TOOL_STREAM_INPUT);
         ctx.emit.part(messageId, index, {
           type: 'tool',
@@ -365,6 +497,7 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           status: 'running',
         });
         await sleep(TOOL_DELAY_MS, state);
+        if (state.stopped) break;
         ctx.emit.part(messageId, index, {
           type: 'tool',
           toolId,
@@ -395,6 +528,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         ]);
         break;
       case 'permission': {
+        if (ctx.thread.permissionMode === 'yolo') {
+          await writeText('allowed');
+          break;
+        }
         // Every card is raised before any is awaited, so `[permission:2]` is
         // two open at once: what an agent asking for two parallel tool calls
         // does, and what the thread status has to survive.
@@ -453,7 +590,7 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         });
         // The answer echoed back, which is what a test and a capture read.
         if (answer === null) await writeText('question cancelled');
-        else await writeText(`answered ${[...answer.optionIds, answer.text ?? ''].filter((p) => p.length > 0).join(' ')}`);
+        else await writeText(`answered ${[...answer.optionIds, answerText(answer)].filter((p) => p.length > 0).join(' ')}`);
         break;
       }
       case 'spawn': {
@@ -470,18 +607,50 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         await writeText(output);
         break;
       }
+      case 'process':
+        state.agent ??= new EchoProcess(ctx, ctx.thread.cwd);
+        break;
+      case 'flood':
+        state.agent ??= new EchoProcess(ctx, ctx.thread.cwd);
+        await state.agent.stream({ flood: segment.chars }, delta);
+        break;
+      case 'notice':
+        ctx.emit.part(messageId, takeIndex(), { type: 'error', message: NOTICE_MESSAGE });
+        break;
       case 'error': {
         const index = takeIndex();
         ctx.emit.part(messageId, index, { type: 'error', message: ERROR_MESSAGE });
         ctx.emit.complete(messageId, 'error');
+        state.ended = true;
         return { status: 'error', sessionId, usage: usage(), error: ERROR_MESSAGE };
       }
+      case 'capacity': {
+        const failed = capacityFailures.get(ctx.thread.id) ?? 0;
+        if (failed >= segment.times) break;
+        capacityFailures.set(ctx.thread.id, failed + 1);
+        ctx.emit.part(messageId, takeIndex(), { type: 'error', message: CAPACITY_MESSAGE });
+        ctx.emit.complete(messageId, 'error');
+        state.ended = true;
+        return { status: 'error', sessionId, usage: usage(), error: CAPACITY_MESSAGE, refusal: { kind: 'capacity' } };
+      }
+      case 'usage-limit': {
+        ctx.emit.part(messageId, takeIndex(), { type: 'error', message: USAGE_LIMIT_MESSAGE });
+        ctx.emit.complete(messageId, 'error');
+        state.ended = true;
+        return { status: 'error', sessionId, usage: usage(), error: USAGE_LIMIT_MESSAGE, refusal: { kind: 'usage-limit', resetsAt: Date.now() + segment.inMs } };
+      }
+    }
+    while (!state.stopped && state.input.length) {
+      const input = state.input.shift()!;
+      for (const image of input.attachments) await writeText(`[image ${image.mimeType}, ${Buffer.from(image.data, 'base64').length} bytes] `);
+      await writeText(input.text);
     }
     const notice = state.stopped ? null : ctx.coordination?.();
     if (notice) await writeText(notice);
   }
 
+  state.ended = true;
   ctx.emit.complete(messageId, 'complete');
-  ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
+  if (measured) ctx.context({ tokens: contextTokens, window: CONTEXT_WINDOW });
   return { status: state.stopped ? 'stopped' : 'done', sessionId, usage: usage(), promptCache: PROMPT_CACHE };
 }

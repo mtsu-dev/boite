@@ -1,12 +1,110 @@
-import { describe, expect, it, test } from 'vitest';
-import type { MessagePart } from '@boite/contracts';
-import { countsOf, relativeTo, turnDiffs, turnFiles, turnFileTree, turnLineCounts, type TurnDiff } from './turn-files';
+import { describe, expect, it, test, vi } from 'vitest';
+import type { Message, MessagePart, Turn } from '@boite/contracts';
+import { countsOf, relativeTo, showsTurnFiles, turnDiffs, turnFiles, turnFileTree, turnLineCounts, TurnFileCache, type TurnDiff } from './turn-files';
 
 function tool(name: string, input: unknown, extra: Partial<Extract<MessagePart, { type: 'tool' }>> = {}): MessagePart {
   return { type: 'tool', toolId: `${name}-${Math.random()}`, name, input, output: null, status: 'done', ...extra };
 }
 
 const CWD = 'C:\\Users\\you\\Documents\\Boite\\2026-09-23 Letter';
+
+test('active file summaries ignore unfinished calls, reuse diffs across text deltas and refresh deferred changes', () => {
+  const edit = tool('Edit', { file_path: 'a.ts', old_string: 'old', new_string: 'new' }) as Extract<MessagePart, { type: 'tool' }>;
+  const text = { type: 'text' as const, text: 'Checking' };
+  const messages = [{ id: 'answer', role: 'assistant', turnId: 'turn', parts: [edit, text,
+    tool('Write', { file_path: 'pending.ts', content: 'x' }, { status: 'running' })] }] as Message[];
+  const turn = { id: 'turn', status: 'running' } as Turn;
+  expect(showsTurnFiles(turn, false)).toBe(false);
+  expect(showsTurnFiles(turn, true)).toBe(true);
+  expect(showsTurnFiles({ status: 'queued' }, true)).toBe(false);
+  const cache = new TurnFileCache();
+  const read = () => cache.read('turn', messages, '/repo', true);
+  const first = read();
+  expect(first.files.map(file => file.path)).toEqual(['a.ts']);
+  expect(first.diffs).toEqual([{ kind: 'diff', path: 'a.ts', oldText: 'old', newText: 'new' }]);
+  text.text += ' the layout';
+  expect(read()).toBe(first);
+  edit.documents = [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }];
+  edit.documentsDeferred = true;
+  expect(read().deferred).toEqual([{ messageId: 'answer', toolId: edit.toolId }]);
+  expect(read().files[0]?.change).toBe('changed');
+  expect(read().diffs).toEqual([]);
+  edit.documents = [{ kind: 'diff', path: 'a.ts', oldText: 'old', newText: 'whole' }];
+  delete edit.documentsDeferred;
+  expect(read().deferred).toEqual([]);
+  expect(read().diffs[0]?.newText).toBe('whole');
+});
+
+test('a finished turn refreshes hydrated and restored fields while text deltas keep its identity', () => {
+  const edit = tool('Edit', { file_path: 'a.ts' }, { documentsDeferred: true,
+    documents: [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }] }) as Extract<MessagePart, { type: 'tool' }>;
+  const answer = { id: 'answer', role: 'assistant', turnId: 'turn', parts: [edit, tool('Write', { file_path: 'b.ts', content: 'b' })] } as Message;
+  const cache = new TurnFileCache();
+  const first = cache.read('turn', [answer], '/repo', false);
+  expect(first.deferred).toEqual([{ messageId: 'answer', toolId: edit.toolId }]);
+  expect(cache.read('turn', [answer], '/repo', false)).toBe(first);
+  // `loadToolOutput` fills the deferred call in place.
+  edit.documents = [{ kind: 'diff', path: 'a.ts', oldText: 'old', newText: 'new' }];
+  delete edit.documentsDeferred;
+  const loaded = cache.read('turn', [answer], '/repo', false);
+  expect(loaded).not.toBe(first);
+  expect(loaded.diffs.map(diff => diff.path)).toEqual(['a.ts', 'b.ts']);
+  expect(cache.read('turn', [answer], '/repo', false)).toBe(loaded);
+  edit.documents = [{ kind: 'diff', path: 'a.ts', oldText: '', newText: '' }];
+  edit.documentsDeferred = true;
+  const restored = cache.read('turn', [answer], '/repo', false);
+  expect(restored).not.toBe(loaded);
+  expect(restored.deferred).toEqual([{ messageId: 'answer', toolId: edit.toolId }]);
+  expect(restored.diffs.map(diff => diff.path)).toEqual(['b.ts']);
+  answer.parts[1] = tool('Write', { file_path: 'c.ts', content: 'c' });
+  expect(cache.read('turn', [answer], '/repo', false).files.map(file => file.path)).toEqual(['a.ts', 'c.ts']);
+});
+
+test('a cached inferred diff releases full input after it becomes deferred again', () => {
+  const edit = tool('Write', { file_path: 'large.ts', content: 'full input body' }) as Extract<MessagePart, { type: 'tool' }>;
+  const answer = { id: 'answer', role: 'assistant', turnId: 'turn', parts: [edit] } as Message;
+  const cache = new TurnFileCache();
+  const full = cache.read('turn', [answer], '/repo', false);
+  expect(full.diffs[0]?.newText).toBe('full input body');
+  edit.input = { file_path: 'large.ts' }; edit.inputDeferred = true;
+  const compact = cache.read('turn', [answer], '/repo', false);
+  expect(compact.diffs).toEqual([]);
+  expect(compact.files.map(file => file.path)).toEqual(['large.ts']);
+  expect(compact.deferred).toEqual([{ messageId: 'answer', toolId: edit.toolId }]);
+});
+
+test('a turn end that scrolls back finds its entry; the least recently read turn goes first', () => {
+  const answers = Array.from({ length: TurnFileCache.SIZE + 1 }, (_, at) =>
+    ({ id: `m${at}`, role: 'assistant', turnId: `t${at}`, parts: [tool('Write', { file_path: `${at}.ts`, content: '' })] }) as Message);
+  const cache = new TurnFileCache();
+  const read = (at: number) => cache.read(`t${at}`, [answers[at]!], '/repo', false);
+  const kept = answers.slice(0, TurnFileCache.SIZE).map((_, at) => read(at));
+  expect(read(0)).toBe(kept[0]);
+  read(TurnFileCache.SIZE);
+  expect(read(0)).toBe(kept[0]);
+  expect(read(1)).not.toBe(kept[1]);
+});
+
+test('collected turn entries do not evict a visible turn from the cache', () => {
+  const answers = Array.from({ length: TurnFileCache.SIZE + 1 }, (_, at) =>
+    ({ id: `m${at}`, role: 'assistant', turnId: `t${at}`, parts: [tool('Write', { file_path: `${at}.ts`, content: '' })] }) as Message);
+  const cache = new TurnFileCache();
+  const read = (at: number) => cache.read(`t${at}`, [answers[at]!], '/repo', false);
+  const kept = answers.slice(0, TurnFileCache.SIZE).map((_, at) => read(at));
+  // Model collection at the WeakRef boundary without depending on GC timing.
+  const collected = new Set(kept.slice(1));
+  const deref = WeakRef.prototype.deref;
+  const refs = vi.spyOn(WeakRef.prototype, 'deref').mockImplementation(function (this: WeakRef<{ data: unknown }>) {
+    const entry = deref.call(this);
+    return entry && collected.has(entry.data) ? undefined : entry;
+  });
+  try {
+    read(TurnFileCache.SIZE);
+    expect(read(0)).toBe(kept[0]);
+  } finally {
+    refs.mockRestore();
+  }
+});
 
 describe('turnFiles', () => {
   it('reads Claude diff documents, a new file and an edit', () => {
@@ -51,6 +149,7 @@ describe('turnFiles', () => {
     expect(turnFiles([
       tool('Write', { file_path: 'x.md', content: '' }, { status: 'error' }),
       tool('Write', { file_path: 'y.md', content: '' }, { status: 'denied' }),
+      tool('Write', { file_path: 'pending.md', content: 'not finished' }, { status: 'running' }),
       tool('Read', { file_path: 'z.md' }),
       tool('Bash', { command: 'touch w.md' }),
       tool('ApplyPatch', { grantRoot: '/repo' })

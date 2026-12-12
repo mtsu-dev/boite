@@ -1,151 +1,175 @@
-# Desktop updates
+# Updates
 
-The sidebar footer has an update icon beside the other controls. Its popup
-names the release and how long ago it was published, links to its changelog on
-GitHub, and offers installation with a restart confirmation. Release channel
-options show the installed version and let you switch channels.
+Boite checks for new versions of itself and of your agents, and installs them
+without losing the work under way. This page covers both, and what happens to
+an agent that is running when an update starts.
 
-A dot marks an update ready to install. Hide reminder clears that dot for the
-version and channel, including after restarting the app. The icon stays
-available for installation; a different release lights the dot again.
-The settings navigation keeps the same icon at its foot.
+## How the app updates
 
-## Boite and Boite Nightly
+The desktop app checks for a new release 8 seconds after it starts, then
+every six hours, and again when you bring the window back after more than 15
+minutes. When something can update, an update button appears at the foot of
+the sidebar, beside Settings.
 
-Choose Boite for regular releases, including the current beta, or Boite Nightly
-for the daily build from `main`. A nightly publishes only when that commit has
-not already shipped and its CI checks pass. Nightlies may contain unfinished
-changes.
+1. Press the update button. Its card lists each machine with the version it
+   runs and the new one.
+2. Press Update the app for this app alone, or Update all to update the app,
+   your other machines and their agents at once.
+3. Once the download is verified, press Restart.
+4. Confirm in the Install the Boite update? dialog. Boite restarts on the new
+   version.
 
-Changing the channel immediately checks for its newest signed release and
-downloads it. Returning from nightly to Boite permits a lower version. Both
-channels use the same install location, bundle identifier and `boite2` data
-directory. Projects, accounts and journal files stay in place. The Windows
-installer retains the name Boite. A nightly build calls itself boite (de nuit)
-in the window title and tray tooltip, and uses the violet and magenta icon. The
-title bar inside the window never shows the app's name: its room goes to the
-project, the thread or settings.
+On a wide window the card opens by itself once per release. Remind me later
+puts that release off, even after a restart; a newer release shows it again.
+On a phone the card opens only when you press the button, as a sheet.
 
-Keep a backup before trying nightlies: retaining files does not make a future
-journal schema readable by an older release. Boite refuses a journal schema it
-cannot read: the core names the file and both schema versions on stderr, leaves
-the file untouched and exits with code 1. Cores built before this check open a
-newer journal anyway, so restore the backup before going back to one. The
-separate `build:shell:dev` build still uses `com.boite.two.dev` and `boite2-dev`, and does not receive these updates. Older manually built
-nightlies using that development identifier remain separate; their data is not
-silently moved.
+Settings, Machines and updates has the same controls: the installed version,
+the release found with its changelog, the channel, Check for updates and
+Update. Each machine's row there reads Up to date, Update available,
+Updating or Update failed.
 
-## Download and restart
+### Install updates by itself
 
-The first automatic check starts eight seconds after the desktop UI mounts,
-then repeats every six hours. The popup's Check for updates button checks at
-once; it stays in the popup during a check, disabled, and only makes way for
-the download progress and the install action. Checks and downloads run one at
-a time. A ready update is kept until installation or
-a channel change, without downloading the same version every six hours.
+Turn on Install updates by itself when nothing runs, in Settings, Machines
+and updates, to skip the click. It is off by default. A release found by the
+six-hour check then installs only while the window is hidden in the tray and
+no conversation, queued message or process runs. Boite comes back in the
+tray. Otherwise it tries again at the next check. This setting only updates
+Boite. An organization's policy can require manual installs or pause app
+updates entirely, including an app update already downloaded.
 
-No request has a total deadline, because an installer on a slow link may take
-minutes. Each one gets 15 seconds to connect and fails after 30 seconds without
-receiving a byte, so a link that stops sending gives the updater back instead of
-holding it until the app restarts. The release listing is requested gzipped.
+### Switch between Release and Nightly
 
-Downloads show bytes received and a percentage when a total is known. The shell
-checks the updater signature before offering installation, writes the verified
-payload to disk and releases the download buffer. Progress events are limited
-to ten per second. Installation checks the payload against its retained digest
-before handing those bytes to Tauri's installer.
+Release is the channel for everyone. Nightly builds are unstable: they are
+meant for developers and for people who want to contribute or test new
+features.
 
-Installing requires a click and an in-app confirmation. Boite then waits for
-the local core to become idle. Running and queued turns finish normally;
-permission cards remain answerable, and the app stays usable. Cancel restores
-the downloaded update without downloading it again. New work extends the
-wait. There is no deadline that interrupts an agent.
+1. Back up your Boite data. On Windows it is in `%LOCALAPPDATA%\boite2`, on
+   macOS in `~/Library/Application Support/boite2`; on Linux,
+   [install](install.md#install-on-linux) gives the folder.
+2. In Settings, Machines and updates, press Release or Nightly. Nightly first
+   asks Switch to Nightly?: press Switch to Nightly to go on, or Stay on
+   Release to change nothing. Release asks nothing.
+3. Boite checks that channel at once and downloads its newest release.
+4. Press Restart, then confirm. Boite comes back on the other channel.
 
-The shell polls the owner-authenticated `POST /shutdown-if-idle` with the
-expected core PID. The core refuses admission while a turn, queued execution,
-RPC, signed peer request or tracked process is active, or while a provider reports background work.
-This includes terminals and warm provider sessions: close a terminal or let
-the session expire before expecting installation. A paused task that has not
-started remains stored for a later explicit resume.
+Boite asks again each time you go from Release to Nightly. The Android app
+follows the same rule.
 
-Peer bodies awaiting authentication do not block admission. They are limited
-to 262144 bytes and five seconds; a peer authenticated after admission is refused.
+### Moved to Release automatically
 
-Admission and the refusal of new executions happen in the same event-loop
-turn. Once admitted, cancellation ends and the core drains and exits. The
-shell allows up to 12 seconds for that exit and never force-kills it for an
-update. No installer runs if admission or exit cannot be confirmed. The shell
-holds reconnects until installation takes over, so the window cannot relaunch
-the old executable. An installation failure releases that hold. Remote cores
-are not touched by the desktop updater.
+An app that follows Nightly without having confirmed Switch to Nightly? moves
+to Release by itself the first time it starts, then downloads the Release and
+restarts into it without asking; work in progress gets a short wait first. The
+Android app offers the Release on its Update button instead. The update button
+at the foot of the sidebar shows Boite is out in Release!, and on a wide window
+its card opens once with that message. Got it, closing the card or starting an
+update from it puts the message away. To stay on Nightly, choose it again in
+Settings, Machines and updates and confirm.
 
-The Windows installer requires the same idle admission for an update or a
-manual reinstall. Its hooks (`windows/hooks.nsh` and
-`windows/stop-core.ps1`) first close a running shell, with the installer's own
-"Boite is running" question: an open window would start the core again within
-seconds, from the file about to be replaced. They then find the
-`boite-core.exe` processes running that install's exact file, plus a core
-hosted by `bun.exe` when its PID matches `core.json` and its parsed arguments
-name that install's `core/main.js` and data directory. Other Bun processes
-are left alone. Accepting the interactive Kill prompt also authorizes stopping
-that resident core, including an older core without idle admission. Silent
-and passive installations still require idle admission. In those modes a busy,
-unreachable or older core without idle admission aborts installation before
-files are replaced. An admitted core that has not exited after 15 seconds also
-aborts installation. Explicit uninstall still requests ordinary shutdown and
-ends any core of that install left after 15 seconds. Boite Dev's core runs
-another file and is left alone. The stop script opens no window.
-`scripts/ci/installer-hooks.test.ts` builds the
-hooks into the generated installer script and runs them over a shell that
-restarts its core; it needs a Windows `build:shell` first and is skipped
-without one.
-`scripts/ci/stop-core.test.ts` also runs the stop script directly, without a
-packaged shell, and checks that busy and legacy cores remain running.
+A nightly you download and install on a computer where Boite never ran stays
+on Nightly: installing it counts as your confirmation, on Windows, macOS and
+Linux.
 
-The first silent upgrade from a core without idle admission needs an explicit
-stop after its work finishes, followed by a manual installer. An older in-app
-updater retains its previous interrupting behavior until it is replaced.
-This change postpones replacement of the whole application; it does not load
-a new core or UI alongside agents executing on the old version.
+When the Release found cannot read your data yet, the card says so and Boite
+stays on the version it runs: the move finishes with the next Release that can
+read it.
 
-Both in-app updates and downloaded Windows installers replace an existing
-installation in place. They keep its Start menu and desktop shortcuts intact
-when the executable path is unchanged, preserving the shortcuts used by pinned
-entries. Switching between stable and nightly uses that same path. Removing
-Boite through Windows' installed apps still removes its shortcuts and pins.
-The custom NSIS template and its upstream version are documented in
-`apps/shell/src-tauri/windows/VENDOR.md`.
+The same message is the first one in [News from Boite](announcements.md), at
+the bottom of Activity. Dismissing it there puts it away too.
 
-When the new shell starts, it reads the version the running core reports on
-`/health`. For Windows split bundles it also compares the entry file's SHA-256
-with the hash captured by the core at startup. A previous bundle is replaced
-even when a reinstall keeps the same version number. A legacy core without a
-hash is also replaced when this install has a split bundle. Compiled sidecars
-and source runs continue to compare versions.
+Going back from Nightly to Release is allowed even when the version number is
+lower. Both channels keep the same conversations, accounts and settings. When
+the other channel's newest build cannot read your data yet, or does not say
+whether it can, the card says so and installs nothing: Boite stays where it is
+and offers the first build of that channel that can read it.
 
-Offline checks, missing releases, signature failures and installation failures
-appear in the card with a retry action. They do not display a system dialog or
-restart the application. A panic inside a check or a download ends the same
-way: an async Tauri command that panics never answers the window, so each one
-runs its work under `catch_unwind` and reports the panic as an error. Nightlies
-up to 2026-09-26 predate that guard and panic on every check while building
-the release client, so their card stays on "Checking for updates": replace
-them once with a manual install. A restart discards a previously downloaded cache and
-checks again. Only the channel preference persists in `update-channel.json`.
+### Limits
 
-## Scope
+- Only installed builds update: the Windows x64 installer, the macOS app,
+  the Linux `.deb` or AppImage, and the Android app, whose Update hands the
+  new APK to Android's installer with no Restart step
+  ([phone](phone.md#pick-an-app)). A browser cannot install an update.
+- A `.deb` update asks for the administrator password. An AppImage needs its
+  file to stay writable. A macOS copy running from the mounted DMG cannot
+  update.
+- Another Windows PC of your group can be updated from here, but only while
+  Boite is open there, even hidden in the tray. Otherwise its row reads Boite
+  is not open on, followed by the machine's name.
+- A failed check or download shows in the card with a retry and a Download
+  it manually link to the release on GitHub. When GitHub limits requests from
+  your network and no downloaded update can be offered instead, the card shows
+  how long it waits.
+- An update already downloaded stays ready to install after a restart, even
+  when the next check fails.
 
-Automatic desktop updates currently support packaged Windows x64 builds.
-Debug builds, Boite Dev, hidden test shells and browser clients cannot install
-an update. The updater belongs to the local desktop, even while the UI displays
-a remote machine. [Agent updates](agent-updates.md) are separate, as are
-[server image updates](server.md).
+## How agents are updated
 
-The first version containing this updater must be installed manually. It only
-offers published releases containing a signed installer and `latest.json`.
-Drafts and unsigned historical builds are excluded. The native shell reads the
-repository's release list, so nightly prereleases and regular beta releases do
-not depend on GitHub's `latest` alias. It checks at most ten pages of 100 releases
-and reports when no matching signed release can be found.
+Each machine checks its own agents every six hours. Open Settings, Providers
+for that machine and find the Agent updates card:
 
-[Releasing](releasing.md) describes signature generation and the CI artifacts.
+- Each agent shows its installed and available version, with Update and Skip.
+- Skip stops offering that version. A later one is offered again, and Offer
+  it again brings back the skipped one.
+- Automatic updates makes that machine update its agents by itself. It is off
+  by default.
+- An agent installed with npm that no longer starts after its update is
+  reinstalled at the version it had before, and the broken version is
+  skipped. If that reinstall fails too, the agent shows the error. An agent
+  updated by its own tool, like Grok, gets no rollback: a failed update shows
+  its error.
+- An agent program you copied into a folder yourself, such as OpenCode 2's,
+  is updated by Boite from the agent's published package. Only that file
+  changes. If the new version does not start, the one you had comes back and
+  the new version is skipped. If Boite cannot write that folder, the error says
+  so and what to do instead.
+- After a failed update, Update or Try again first checks the agent's version
+  again. An agent that already has the newest version leaves the list.
+- An agent whose newest version Boite cannot read shows Checks by itself and
+  Run its updater.
+
+The sidebar's update card and Update all include agent updates too.
+
+## What happens to running agents
+
+### During an app update
+
+Agents finish their current tool call, 30 seconds at most, then Boite
+updates and restarts. After the restart:
+
+- A cut turn continues as Resumed after a restart. The agent is asked to
+  check the results of interrupted commands before going on. Images of the
+  original request are not sent again.
+- Queued messages stay queued and run on the new version.
+- Subagents and workflow steps continue the same way.
+- A conversation you stopped stays stopped. If an interruption is too old for
+  automatic recovery, the conversation can show a reason and a Resume button.
+
+### During an agent update
+
+An agent update never cuts a tool call. Each running turn goes on until no
+tool runs and no card waits for you, then pauses: the conversation shows, for
+example, Paused while Codex updates. Once the update is done, the same turn
+continues and shows Resumed after the Codex update, with the new version, or
+Resumed: the Codex update failed.
+Messages you send meanwhile wait in the queue and start on the new version.
+
+- If other turns of the agent have not reached a pause 15 minutes after the
+  first one, the paused turns go on and the update runs as soon as nothing of
+  that agent runs.
+- Stop during a pause ends the turn; the update goes on.
+- An automatic update also waits, two hours at most, for background work an
+  agent left running, such as a test loop or a dev server. An update you start
+  by hand does not wait. Work it ended resumes on the new version.
+
+## Going further
+
+- [Install](install.md): downloads and channels.
+- [News from Boite](announcements.md): release announcements and other messages from the team.
+- [Machines](machines.md) and [server](server.md): updating other machines
+  and a headless server.
+- [Subagents](subagents.md) and [workflows](workflows.md): delegated work
+  across restarts.
+- Technical reference: [desktop updates](internals/updates.md),
+  [agent updates](internals/agent-updates.md),
+  [restart handoff](internals/restart-handoff.md).

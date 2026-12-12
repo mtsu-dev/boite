@@ -1,9 +1,24 @@
-import type { PermissionRequest, QuestionRequest, RequestId, ThreadId } from '@boite/contracts';
+import { RpcErrorCode, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
 import { mergeRequests, requestsOf, type RequestScope } from '../requests';
+import { needsUser } from '../thread-state';
 import type { StoreContext } from './context';
+import { RpcFailure, type Client } from '../client';
+import { SnapshotReads } from './snapshot-reads';
 
 /** The permission and question cards: what is pending, and what was asked on the open thread. */
+/** The Secret Drop keys this machine holds, as the Store shows them. */
+export type HeldSecrets = Pick<Requests, 'heldSecrets' | 'secretLifetimes' | 'revokeSecret'>;
+
 export class Requests {
+  #permissions = new SnapshotReads<PermissionRequest>(row => row.threadId);
+  #questions = new SnapshotReads<QuestionRequest>(row => row.threadId);
+  #secrets = new SnapshotReads<SecretRequest>(row => row.threadId);
+  #secretExpiry: ReturnType<typeof setTimeout> | undefined;
+  pendingSecrets = $state<SecretRequest[]>([]);
+  /** The keys conversations hold on this machine (`secrets.held`): a card's receipt and Settings draw them. Never a value. */
+  heldSecrets = $state<SecretHeld[]>([]);
+  /** The core keeps a key for the lifetime a card picks; an older one spends it on its first use, so its cards offer no choice. */
+  secretLifetimes = $state(false);
   pendingPermissions = $state<PermissionRequest[]>([]);
   /**
    * Kept after the answer so a resolved card still shows what was asked. Only
@@ -14,20 +29,45 @@ export class Requests {
   pendingQuestions = $state<QuestionRequest[]>([]);
   /** Kept after the answer so a folded card still shows what was asked. Same bound. */
   questionRequests = $state<Record<RequestId, QuestionRequest>>({});
+  #permissionThreads = $derived(new Set(this.pendingPermissions.map(request => request.threadId)));
+  #questionThreads = $derived(new Set(this.pendingQuestions.map(request => request.threadId)));
+
+  hasRequest(kind: 'question' | 'permission', threadId: ThreadId): boolean {
+    return (kind === 'question' ? this.#questionThreads : this.#permissionThreads).has(threadId);
+  }
 
   constructor(private readonly ctx: StoreContext) {}
 
   /**
    * The two records exist for the cards of the thread on the screen, so they
-   * hold that thread and nothing else. Called when a thread opens, when the
-   * chat goes to a draft, and when a thread is archived or removed: before
-   * this, a page left open all day kept every request it had ever been told
-   * about.
+   * hold that thread and its direct children, whose requests its sidebar links to,
+   * and nothing else. Called when a thread opens, when the chat goes to a
+   * draft, and when a thread is archived or removed: before this, a page left
+   * open all day kept every request it had ever been told about.
    */
   keepRequestsOf(threadId: ThreadId | null): void {
-    const mine = (id: ThreadId): boolean => id === threadId;
+    const children = new Set(threadId === null ? [] : this.ctx.threads.threads.filter(row => row.parentThreadId === threadId).map(row => row.id));
+    const mine = (id: ThreadId): boolean => id === threadId || children.has(id);
     this.permissionRequests = requestsOf(this.permissionRequests, mine);
     this.questionRequests = requestsOf(this.questionRequests, mine);
+  }
+
+  /**
+   * The requests of the open thread's direct children that wait on the user,
+   * read from the core: the parent's sidebar and dock link to them, and a child's
+   * `question.asked` or `permission.requested` may have gone out before this
+   * page listened. `only` reads that one child, the one that just turned to
+   * the user. A refused or failed read leaves the requests as they were.
+   */
+  readChildren(client: Client, parentId: ThreadId, only?: ThreadId): void {
+    for (const child of this.ctx.threads.threads) {
+      if (child.parentThreadId !== parentId || child.archived || !needsUser(child) || (only !== undefined && child.id !== only)) continue;
+      const permissions = this.permissionRead(client, child.id), questions = this.questionRead(client, child.id);
+      void permissions.promise.then(permissions.apply, () => undefined);
+      void questions.promise.then(questions.apply, () => undefined);
+      const secrets = this.secretRead(client, child.id);
+      void secrets.promise.then(secrets.apply, () => undefined);
+    }
   }
 
   /** The same, for a thread that is gone while another one stays open. */
@@ -35,49 +75,233 @@ export class Requests {
     const others = (id: ThreadId): boolean => id !== threadId;
     this.permissionRequests = requestsOf(this.permissionRequests, others);
     this.questionRequests = requestsOf(this.questionRequests, others);
+    this.dropSecretsOf(threadId);
   }
 
   /** A list or an event of requests over the cards held: `mergeRequests` says what `scope` drops. */
   mergePermissions(requests: PermissionRequest[], scope: RequestScope): void {
+    if (scope === 'one') for (const row of requests) this.#permissions.change(row.id, row);
     ({ pending: this.pendingPermissions, records: this.permissionRequests } = mergeRequests(this.pendingPermissions, this.permissionRequests, requests, scope));
   }
 
   mergeQuestions(requests: QuestionRequest[], scope: RequestScope): void {
+    if (scope === 'one') for (const row of requests) this.#questions.change(row.id, row);
     ({ pending: this.pendingQuestions, records: this.questionRequests } = mergeRequests(this.pendingQuestions, this.questionRequests, requests, scope));
   }
 
-  async answerQuestion(
+  permissionRead(client: Client, scope: ThreadId | 'all', fetch?: () => Promise<PermissionRequest[]>) {
+    const read = this.#permissions.begin(scope), generation = this.ctx.clientGeneration;
+    return {
+      promise: (fetch ? fetch() : client.call('permissions.list', scope === 'all' ? {} : { threadId: scope })).catch(error => { read.cancel(); throw error; }),
+      apply: (rows: PermissionRequest[]) => {
+        if (this.ctx.currentClient(client, generation) && read.active) this.mergePermissions(read.apply(rows, this.pendingPermissions), 'all');
+        else read.cancel();
+      },
+      cancel: () => read.cancel()
+    };
+  }
+
+  questionRead(client: Client, scope: ThreadId | 'all', fetch?: () => Promise<QuestionRequest[]>) {
+    const read = this.#questions.begin(scope), generation = this.ctx.clientGeneration;
+    return {
+      promise: (fetch ? fetch() : client.call('questions.list', scope === 'all' ? {} : { threadId: scope })).catch(error => { read.cancel(); throw error; }),
+      apply: (rows: QuestionRequest[]) => {
+        if (this.ctx.currentClient(client, generation) && read.active) this.mergeQuestions(read.apply(rows, this.pendingQuestions), 'all');
+        else read.cancel();
+      },
+      cancel: () => read.cancel()
+    };
+  }
+
+  /** An older core can only restore metadata for cards in the page it returned. */
+  secretParts(thread: Thread | null): SecretRequest[] {
+    if (!thread) return [];
+    return thread.messages.flatMap(message => message.parts.flatMap(part => part.type === 'secret_request' && part.status === 'pending' ? [{
+      id: part.requestId, threadId: thread.id, turnId: message.turnId, name: part.name,
+      reason: part.reason, placeholder: part.placeholder,
+      status: part.status, ref: part.ref, createdAt: message.createdAt,
+      expiresAt: part.expiresAt ?? Number.POSITIVE_INFINITY
+    }] : []));
+  }
+
+  secretRead(client: Client, scope: ThreadId | 'all', fallback?: () => Promise<SecretRequest[]>) {
+    const read = this.#secrets.begin(scope), generation = this.ctx.clientGeneration;
+    return {
+      promise: client.call('secrets.pending', scope === 'all' ? {} : { threadId: scope }).catch(async error => {
+        if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
+          return fallback ? fallback() : this.pendingSecrets.filter(row => scope === 'all' || row.threadId === scope);
+        }
+        read.cancel(); throw error;
+      }).catch(error => { read.cancel(); throw error; }),
+      apply: (rows: SecretRequest[]) => {
+        if (this.ctx.currentClient(client, generation) && read.active) this.#setSecrets(read.apply(rows, this.pendingSecrets));
+        else read.cancel();
+      },
+      cancel: () => read.cancel()
+    };
+  }
+
+  mergeSecret(request: SecretRequest): void {
+    this.#secrets.change(request.id, request);
+    this.#setSecrets([...this.pendingSecrets.filter(row => row.id !== request.id), request]);
+  }
+
+  resolveSecret(id: RequestId): void {
+    this.#secrets.change(id, null);
+    this.#setSecrets(this.pendingSecrets.filter(row => row.id !== id));
+  }
+
+  dropSecretsOf(threadId: ThreadId): void {
+    // Protect the whole scope, including cards an older global snapshot has not delivered yet.
+    this.#setSecrets(this.#secrets.begin(threadId).apply([], this.pendingSecrets));
+  }
+
+  resetSecrets(): void {
+    this.#secrets.clear();
+    clearTimeout(this.#secretExpiry);
+    this.pendingSecrets = [];
+    this.heldSecrets = [];
+    this.secretLifetimes = false;
+  }
+
+  /** Null from a core older than lifetimes, which holds nothing past one use. */
+  readHeldSecrets(client: Client): Promise<SecretHeld[] | null> {
+    return client.call('secrets.held', {}).then(result => result.held, (error: unknown) => {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return null;
+      throw error;
+    });
+  }
+
+  /** `secret.held` carries one conversation's whole list. */
+  mergeHeldSecrets(threadId: ThreadId, held: SecretHeld[]): void {
+    this.heldSecrets = [...this.heldSecrets.filter(row => row.threadId !== threadId), ...held];
+    this.secretLifetimes = true;
+  }
+
+  /** Erase a key a conversation holds. The row leaves at once; the core's `secret.held` confirms it. */
+  async revokeSecret(threadId: ThreadId, ref: string): Promise<boolean> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return false;
+    try {
+      await client.call('secrets.revoke', { threadId, ref });
+      if (!this.ctx.currentClient(client, generation)) return false;
+      this.heldSecrets = this.heldSecrets.filter(row => row.ref !== ref);
+      return true;
+    } catch (error) {
+      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      return false;
+    }
+  }
+
+  #setSecrets(rows: SecretRequest[]): void {
+    clearTimeout(this.#secretExpiry);
+    this.pendingSecrets = rows.filter(row => row.status === 'pending' && row.expiresAt > Date.now());
+    if (this.pendingSecrets.length) {
+      const next = Math.min(...this.pendingSecrets.map(row => row.expiresAt));
+      if (Number.isFinite(next)) this.#secretExpiry = setTimeout(() => this.#setSecrets(this.pendingSecrets), Math.max(0, next - Date.now()));
+    }
+  }
+
+  cancelReads(): void { this.#permissions.clear(); this.#questions.clear(); this.#secrets.clear(); }
+  resolvePermission(id: RequestId): void { this.#permissions.change(id, null); this.pendingPermissions = this.pendingPermissions.filter(row => row.id !== id); }
+  resolveQuestion(id: RequestId): void { this.#questions.change(id, null); this.pendingQuestions = this.pendingQuestions.filter(row => row.id !== id); }
+
+  /**
+   * The answers out to the core, by request: a second tap while one is in
+   * flight gets the first one's outcome instead of sending again. Keys carry
+   * the kind, so a permission and a question never share one.
+   */
+  readonly #answering = new Map<string, Promise<boolean>>();
+
+  #once(key: string, send: () => Promise<boolean>): Promise<boolean> {
+    const inFlight = this.#answering.get(key);
+    if (inFlight) return inFlight;
+    const sent = send().finally(() => this.#answering.delete(key));
+    this.#answering.set(key, sent);
+    return sent;
+  }
+
+  answerQuestion(
     threadId: ThreadId,
     questionId: string,
     optionIds: string[],
-    text?: string
+    text?: string,
+    attachments: Attachment[] = []
+  ): Promise<boolean> {
+    return this.#once(`question:${questionId}`, () => this.#answerQuestion(threadId, questionId, optionIds, text, attachments));
+  }
+
+  async #answerQuestion(
+    threadId: ThreadId,
+    questionId: string,
+    optionIds: string[],
+    text?: string,
+    attachments: Attachment[] = []
   ): Promise<boolean> {
     const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
     if (!client) return false;
     try {
       await client.call('questions.answer', {
         threadId,
         questionId,
         optionIds,
-        ...(text === undefined || text.length === 0 ? {} : { text })
+        ...(text === undefined || text.length === 0 ? {} : { text }),
+        ...(attachments.length === 0 ? {} : { attachments })
       });
-      this.pendingQuestions = this.pendingQuestions.filter((q) => q.id !== questionId);
+      if (!this.ctx.currentClient(client, generation)) return false;
+      this.resolveQuestion(questionId);
       return true;
     } catch (error) {
       // False gives the card back: a drop on a bad link must not leave it greyed out.
+      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      return false;
+    }
+  }
+
+  skipQuestion(threadId: ThreadId, questionId: RequestId): Promise<boolean> {
+    return this.#once(`question:${questionId}`, () => this.#skipQuestion(threadId, questionId));
+  }
+
+  async #skipQuestion(threadId: ThreadId, questionId: RequestId): Promise<boolean> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return false;
+    try {
+      await client.call('questions.skip', { threadId, questionId });
+      if (!this.ctx.currentClient(client, generation)) return false;
+      this.resolveQuestion(questionId);
+      return true;
+    } catch (error) {
+      if (!this.ctx.currentClient(client, generation)) return false;
       this.ctx.fail(error);
       return false;
     }
   }
 
-  async answer(requestId: string, decision: 'allow' | 'deny'): Promise<void> {
+  /**
+   * True once the core took the decision. False gives the card its buttons
+   * back, and the error is shown; a second call while the first is out sends
+   * nothing and answers what the first one does.
+   */
+  answer(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
+    return this.#once(`permission:${requestId}`, () => this.#answerPermission(requestId, decision));
+  }
+
+  async #answerPermission(requestId: string, decision: 'allow' | 'deny'): Promise<boolean> {
     const client = this.ctx.client;
-    if (!client) return;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return false;
     try {
       await client.call('permissions.answer', { requestId, decision });
-      this.pendingPermissions = this.pendingPermissions.filter((p) => p.id !== requestId);
+      // Another connection holds the card now: false hands its buttons back.
+      if (!this.ctx.currentClient(client, generation)) return false;
+      this.resolvePermission(requestId);
+      return true;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      return false;
     }
   }
 }

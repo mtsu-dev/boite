@@ -1,9 +1,10 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'bun:test';
 import { removeDir } from '../src/fs-retry.ts';
+import { thrown } from './settle.ts';
 
 const holders: ReturnType<typeof Bun.spawn>[] = [];
 
@@ -34,7 +35,7 @@ test('a directory a leaving process still holds is removed once it lets go', asy
   await hold(dir, 600);
   if (process.platform === 'win32') {
     // What the three readers relied on: Bun's rm tries once, whatever maxRetries says.
-    await expect(rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })).rejects.toThrow(/EBUSY/);
+    expect(await thrown(rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))).toThrow(/EBUSY/);
   }
   const logged: string[] = [];
   expect(await removeDir(dir, (message) => logged.push(message))).toBe(true);
@@ -57,4 +58,17 @@ test('a directory still held after the last attempt is logged and left, and noth
   await holder.exited;
   expect(await removeDir(dir)).toBe(true);
   expect(existsSync(dir)).toBe(false);
+});
+
+test.skipIf(process.platform === 'win32')('a folder left without permissions inside the scratch is opened up and removed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-fs-retry-'));
+  const locked = join(dir, 'src', 'locked');
+  mkdirSync(join(locked, 'inner'), { recursive: true });
+  writeFileSync(join(locked, 'inner', 'file'), 'left');
+  chmodSync(join(locked, 'inner'), 0o500);
+  chmodSync(locked, 0o000);
+  const logged: string[] = [];
+  expect(await removeDir(dir, (message) => logged.push(message))).toBe(true);
+  expect(existsSync(dir)).toBe(false);
+  expect(logged).toEqual([]);
 });

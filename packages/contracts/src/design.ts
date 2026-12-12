@@ -194,7 +194,7 @@ export interface DesignRpcMethods {
 
 export interface DesignRpcEvents {
   /** Subscribed threads only: files or metadata of a design changed on disk or via RPC. */
-  'design.updated': { threadId: ThreadId; slug: string; at: Timestamp };
+  'design.updated': { threadId: ThreadId; slug: string; at: Timestamp; disk?: boolean };
 }
 
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -253,6 +253,7 @@ export function designDocumentError(doc: unknown): string | null {
     return `design.frames must be an array of at most ${DESIGN_FRAMES_MAX} frames`;
   }
   const frameIds = new Set<string>();
+  const frameFiles = new Set<string>();
   for (const [i, frame] of d.frames.entries()) {
     if (!frame || typeof frame !== 'object') return `design.frames[${i}] must be an object`;
     if (!validDesignId(frame.id) || frameIds.has(frame.id)) return `design.frames[${i}].id must be a unique id`;
@@ -260,9 +261,12 @@ export function designDocumentError(doc: unknown): string | null {
     if (typeof frame.title !== 'string' || frame.title.trim().length === 0 || frame.title.length > 120) {
       return `design.frames[${i}].title must be 1 to 120 characters`;
     }
-    if (!safeDesignFramePath(frame.file) || frame.file === d.tokensFile) {
+    if (!safeDesignFramePath(frame.file) || frame.file.toLowerCase() === d.tokensFile.toLowerCase()) {
       return `design.frames[${i}].file must be a safe path under frames/`;
     }
+    const fileKey = frame.file.toLowerCase();
+    if (frameFiles.has(fileKey)) return `design.frames[${i}].file must be unique`;
+    frameFiles.add(fileKey);
     if (frame.url !== undefined && (typeof frame.url !== 'string' || !/^https?:\/\//.test(frame.url))) {
       return `design.frames[${i}].url must start with http:// or https://`;
     }

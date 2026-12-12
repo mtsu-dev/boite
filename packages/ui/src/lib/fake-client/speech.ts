@@ -1,17 +1,24 @@
+import { secureId } from '../secure-id';
 /** Voice input: its configuration, the local models, their downloads and a transcription. */
-import { RpcErrorCode, SPEECH_CATALOGUE, SPEECH_DEFAULT_MODEL, isSpeechModelId, speechUrlProblem, type SpeechModel, type SpeechStatus } from '@boite/contracts';
+import { RpcErrorCode, SPEECH_CATALOGUE, isSpeechModelId, speechDefaultModel, speechUrlProblem, type SpeechModel, type SpeechStatus } from '@boite/contracts';
+
 import { RpcFailure } from '../client';
+import { policyRefusal } from './policy';
 import type { FakeContext, FakeMethods } from './context';
 
-/** The catalogue as the fake core first holds it: Whisper Small downloaded, like a finished setup. */
+/** The fake core runs on a 16 GiB machine, so it starts on the model such a core picks. */
+export const FAKE_SPEECH_MODEL = speechDefaultModel(16 * 1024 ** 3);
+
+/** The catalogue as the fake core first holds it, with the default model installed. */
 export function fakeSpeechModels(): SpeechModel[] {
-  return SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: entry.id === SPEECH_DEFAULT_MODEL }));
+  return SPEECH_CATALOGUE.map(entry => ({ id: entry.id, kind: 'catalogue', name: entry.name, bytes: entry.bytes, tier: entry.tier, installed: entry.id === FAKE_SPEECH_MODEL, ...(entry.backend ? { backend: entry.backend } : {}), ...(entry.streaming ? { streaming: true } : {}), ...(entry.legacy ? { legacy: true } : {}) }));
 }
 
 /** What a fake link weighs once its server answers: a large-v3-turbo at q8_0. */
 const CUSTOM_BYTES = 874188075;
 /** One simulated download per fake core, advanced by a timer. */
 const downloads = new WeakMap<FakeContext, ReturnType<typeof setInterval>>();
+const streams = new WeakMap<FakeContext, { id: string; sequence: number }>();
 
 const invalid = (message: string) => new RpcFailure({ code: RpcErrorCode.InvalidParams, message });
 const refused = (message: string) => new RpcFailure({ code: RpcErrorCode.Refused, message });
@@ -24,6 +31,7 @@ function customId(url: string): string {
 }
 
 function snapshot(ctx: FakeContext): SpeechStatus {
+  settle(ctx);
   return { ...ctx.speechStatus, models: ctx.speechStatus.models.map(model => ({ ...model })) };
 }
 
@@ -32,11 +40,13 @@ function settle(ctx: FakeContext): void {
   const status = ctx.speechStatus;
   status.localReady = ctx.speech.modelPath !== '' || status.models.some(model => model.id === ctx.speech.model && model.installed);
   status.engine = ctx.speech.engine;
+  status.streaming = ctx.speech.engine === 'local' && !ctx.speech.modelPath && ctx.speech.model === 'nemotron-streaming';
+  status.previewIntervalMs = ctx.speech.engine === 'api' ? 2500 : ctx.speech.model === 'whistle' ? 1000 : ctx.speech.model === 'cohere-transcribe' ? 3000 : 1500;
   status.ready = ctx.speech.engine === 'local' ? status.localReady : ctx.speech.apiProvider === 'groq' ? status.groqKeySet : status.openrouterKeySet;
 }
 
 function activate(ctx: FakeContext, id: string): void {
-  if (ctx.speech.model !== id || ctx.speech.modelPath) ctx.speechStatus.revision = crypto.randomUUID();
+  if (ctx.speech.model !== id || ctx.speech.modelPath) ctx.speechStatus.revision = secureId();
   ctx.speech = { ...ctx.speech, model: id, modelPath: '' };
   settle(ctx);
 }
@@ -58,13 +68,18 @@ export function speechMethods(ctx: FakeContext) {
     'speech.status': async () => snapshot(ctx),
     'speech.configure': async (params) => {
       const p = params;
+      // As the core: the admin policy's dictation refuses every engine, or the cloud ones.
+      const dictation = ctx.policy.present ? ctx.policy.values.dictation : undefined;
+      if (dictation === 'off') throw policyRefusal(ctx, 'dictation');
+      if (dictation === 'local' && p.engine === 'api') throw policyRefusal(ctx, 'dictation', 'cloud engines; only local is allowed');
       const model = p.model ?? ctx.speech.model;
-      if (!isSpeechModelId(model)) throw invalid('speech.model must be one of base-q5_1, small-q5_1, large-v3-turbo-q5_0 or custom-<12 hex>');
+      if (!isSpeechModelId(model)) throw invalid(`speech.model must be one of ${SPEECH_CATALOGUE.map(model => model.id).join(', ')} or custom-<12 hex>`);
       if (model !== ctx.speech.model && !ctx.speechStatus.models.some(entry => entry.id === model)) throw invalid(`speech.model: ${model} is not a model on this core; add it from a link first`);
       ctx.speech = { engine: p.engine, language: p.language, apiProvider: p.apiProvider, fallback: p.fallback, executable: p.executable, modelPath: p.modelPath, model };
       if (p.groqKey !== undefined) ctx.speechStatus.groqKeySet = !!p.groqKey;
       if (p.openrouterKey !== undefined) ctx.speechStatus.openrouterKeySet = !!p.openrouterKey;
-      ctx.speechStatus.revision = crypto.randomUUID();
+      ctx.speechStatus.revision = secureId();
+      streams.delete(ctx); ctx.speechRequests.clear();
       settle(ctx);
       return snapshot(ctx);
     },
@@ -124,7 +139,7 @@ export function speechMethods(ctx: FakeContext) {
           .filter(model => model.kind === 'catalogue' || model.id !== params.model)
           .map(model => (model.id === params.model ? { ...model, installed: false } : model));
         if (ctx.speech.model === params.model) {
-          const next = status.models.find(model => model.installed)?.id ?? (params.model.startsWith('custom-') ? SPEECH_DEFAULT_MODEL : params.model);
+          const next = status.models.find(model => model.installed)?.id ?? (params.model.startsWith('custom-') ? FAKE_SPEECH_MODEL : params.model);
           if (next !== params.model) activate(ctx, next);
         }
       }
@@ -135,11 +150,38 @@ export function speechMethods(ctx: FakeContext) {
     'speech.warm': async () => ({ ok: true }),
     'speech.cancel': async (params) => {
       ctx.speechRequests.delete(params.requestId);
+      if (streams.get(ctx)?.id === params.requestId) streams.delete(ctx);
       return { ok: true };
+    },
+    'speech.streamStart': async (params) => {
+      settle(ctx);
+      if (params.revision !== ctx.speechStatus.revision) throw refused('Voice settings changed during recording');
+      if (!ctx.speechStatus.ready || !ctx.speechStatus.streaming) throw refused('Select and install Nemotron Streaming first');
+      if (ctx.speechRequests.size) throw refused('Another transcription is running');
+      streams.set(ctx, { id: params.requestId, sequence: 0 });
+      ctx.speechRequests.set(params.requestId, Symbol(params.requestId));
+      return { ok: true };
+    },
+    'speech.streamChunk': async (params) => {
+      const stream = streams.get(ctx);
+      if (params.revision !== ctx.speechStatus.revision || stream?.id !== params.requestId) throw refused('No active stream with this requestId');
+      if (params.sequence !== stream.sequence) throw invalid(`speech.sequence must be ${stream.sequence}`);
+      stream.sequence++;
+      return { text: 'Please add a test for this change.' };
+    },
+    'speech.streamFinish': async (params) => {
+      const stream = streams.get(ctx);
+      if (params.revision !== ctx.speechStatus.revision || stream?.id !== params.requestId) throw refused('No active stream with this requestId');
+      if (params.sequence !== stream.sequence) throw invalid(`speech.sequence must be ${stream.sequence}`);
+      streams.delete(ctx); ctx.speechRequests.delete(params.requestId);
+      return { text: 'Please add a test for this change.' };
     },
     'speech.transcribe': async (params) => {
       const p = params;
+      const dictation = ctx.policy.present ? ctx.policy.values.dictation : undefined;
+      if (dictation === 'off') throw policyRefusal(ctx, 'dictation');
       if (!ctx.speechStatus.ready) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Configure Voice first' });
+      if (dictation === 'local' && ctx.speech.engine === 'api') throw policyRefusal(ctx, 'dictation', `the ${ctx.speech.apiProvider} cloud engine; only local is allowed`);
       if (p.revision !== ctx.speechStatus.revision) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Voice settings changed during recording; record again with the selected engine' });
       if (ctx.speechRequests.size) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Another transcription is running; try again shortly' });
       const request = Symbol(p.requestId);

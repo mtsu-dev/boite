@@ -1,7 +1,10 @@
+import { UNNAMED_PROCESS } from '../../process-identity.ts';
+
 /**
  * What the core reads from one process handle: name, parent, command line, exit
- * code, CPU time, memory and I/O. Plain reads over whatever Win32 surface is
- * passed in, so the job lifecycle in jobs.ts keeps only its own state.
+ * code, CPU time, memory and I/O, and whether those name a console host. Plain
+ * reads over whatever Win32 surface is passed in, so the job lifecycle in
+ * jobs.ts keeps only its own state.
  */
 
 /** The handle reads jobs.ts's native surface offers. */
@@ -15,6 +18,14 @@ export interface ProcessReads {
   ioCounters(proc: number, out: Uint8Array): boolean;
   memoryInfo(proc: number, out: Uint8Array): boolean;
 }
+
+interface ProcessAccess extends ProcessReads {
+  openProcess(access: number, pid: number): number;
+  close(handle: number): void;
+}
+
+/** Enough for GetProcessTimes, including processes that refuse the full query right. */
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
 /** GetExitCodeProcess's answer for a process still running. */
 const STILL_ACTIVE = 259;
@@ -84,7 +95,40 @@ export function commandLineOf(api: ProcessReads, handle: number): string | null 
 
   const text = new Uint8Array(length);
   if (!api.readMemory(handle, address, text)) return null;
+  // Its length can read before its text is written: zeros are a line not there yet.
+  if (text.every(byte => byte === 0)) return null;
   return Buffer.from(text.buffer, 0, length).toString('utf16le');
+}
+
+/**
+ * Gives `done` the command line once it reads, `first` being the read already
+ * made. A job reports a new process before Windows has written its parameters:
+ * on windows-2025 a ping's name and parent read while its command line was
+ * still empty. The line is read again every `retryMs`, `tries` times at most,
+ * then `done` gets null. Null when `done` ran already; otherwise `flush`
+ * settles at once with what reads now, for a process that exits first, and
+ * `cancel` drops it.
+ */
+export function whenCommandLineReads(api: ProcessReads, handle: number, first: string | null, done: (line: string | null) => void, tries = 20, retryMs = 5): { flush(): void; cancel(): void } | null {
+  if (first !== null || !api.hasNt) { done(first); return null; }
+  let settled = false;
+  let attempt = 0;
+  const settle = (line: string | null) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    done(line);
+  };
+  const poll = () => {
+    const line = commandLineOf(api, handle);
+    if (line !== null || ++attempt >= tries) settle(line);
+    else timer = setTimeout(poll, retryMs);
+  };
+  let timer = setTimeout(poll, retryMs);
+  return {
+    flush: () => settle(commandLineOf(api, handle)),
+    cancel: () => { settled = true; clearTimeout(timer); },
+  };
 }
 
 function readPointer(api: ProcessReads, handle: number, address: bigint): bigint | null {
@@ -100,6 +144,14 @@ export function exitCodeOf(api: ProcessReads, handle: number): number | null {
   return value === STILL_ACTIVE ? null : value | 0;
 }
 
+/** Raw held-handle status for diagnostics: 259 is distinct from an API failure. */
+export function exitStatusOf(api: Pick<ProcessReads, 'exitCode'> & {lastError(): number}, handle: number): {read: boolean; code: number | null; error: number} {
+  const code = new Uint32Array(1);
+  const read = api.exitCode(handle, code);
+  const error = read ? 0 : api.lastError();
+  return {read, code: read ? code[0] ?? 0 : null, error};
+}
+
 export function cpuMsOf(api: ProcessReads, handle: number): number | null {
   const times = new Uint8Array(32);
   if (!api.processTimes(handle, times)) return null;
@@ -108,13 +160,39 @@ export function cpuMsOf(api: ProcessReads, handle: number): number | null {
   return Math.round(Number(total) / 10_000);
 }
 
+export function peakMemoryOf(api: ProcessReads, entry: {handle: number; peakMemoryBytes: number}): number | null {
+  const memory = workingSetOf(api, entry.handle);
+  const peak = Math.max(memory?.peak ?? 0, entry.peakMemoryBytes);
+  return peak > 0 ? peak : null;
+}
+
+/** Open the current PID owner for this read and always release its handle. */
+export function createdAtOfPid(readApi: () => ProcessAccess | null, pid: number, runningOnly: boolean): number | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const api = readApi();
+  if (api === null) return null;
+  const handle = api.openProcess(PROCESS_QUERY_LIMITED_INFORMATION, pid);
+  if (handle === 0) return null;
+  try {
+    if (runningOnly && exitCodeOf(api, handle) !== null) return null;
+    return createdAtOf(api, handle);
+  } finally {
+    api.close(handle);
+  }
+}
+
 /** When the process was created, in ms since the Unix epoch. */
-export function createdAtOf(api: ProcessReads, handle: number): number | null {
+function createdAtOf(api: ProcessReads, handle: number): number | null {
+  return creationIdentityOf(api, handle)?.startedAt ?? null;
+}
+
+/** Capture both the trace timestamp and the exact identity from the same held handle. */
+export function creationIdentityOf(api: ProcessReads, handle: number): { startedAt: number; incarnation: string } | null {
   const times = new Uint8Array(32);
   if (!api.processTimes(handle, times)) return null;
   const created = new DataView(times.buffer).getBigUint64(OFF_CREATION_TIME, true);
   if (created <= FILETIME_UNIX_EPOCH) return null;
-  return Number((created - FILETIME_UNIX_EPOCH) / 10_000n);
+  return { startedAt: Number((created - FILETIME_UNIX_EPOCH) / 10_000n), incarnation: created.toString() };
 }
 
 /** Bytes the process read and wrote, files, pipes and devices alike. */
@@ -136,4 +214,46 @@ export function workingSetOf(api: ProcessReads, handle: number): { workingSet: n
     workingSet: Number(view.getBigUint64(OFF_WORKING_SET, true)),
     peak: Number(view.getBigUint64(OFF_PEAK_WORKING_SET, true)),
   };
+}
+
+/**
+ * Windows puts a console host in the job as soon as a child's output is piped.
+ * It is the OS attaching a console, not something the thread asked for, so it
+ * stays out of the trace and out of the load.
+ */
+const CONSOLE_HOSTS = new Set(['conhost.exe', 'openconsole.exe']);
+
+/**
+ * Whether a process is a console host, by its image name or, when that read
+ * fails, by a command line that starts the system's own `conhost.exe`: a host
+ * caught as it starts can refuse QueryFullProcessImageNameW and still show
+ * `\??\C:\Windows\system32\conhost.exe 0x4` (Windows CI, 2026-10-18), and it
+ * then entered the trace as `unknown`. Only that full path counts: an unquoted
+ * `C:\Tools\conhost.exe helpers\worker.exe` is a real process.
+ */
+export function consoleHost(exe: string | null, commandLine: string | null): boolean {
+  if (exe !== null) return CONSOLE_HOSTS.has(baseName(exe));
+  if (commandLine === null) return false;
+  // The program is the quoted path whole, else the text up to the first blank, which is what Windows itself runs.
+  const program = /^\s*(?:"([^"]*)"|(\S+))/.exec(commandLine);
+  const path = (program?.[1] ?? program?.[2] ?? '').toLowerCase().replace(/^\\\?\?\\|^\\\\\?\\/, '');
+  return path === `${(process.env.SystemRoot ?? 'C:\\Windows').toLowerCase()}\\system32\\conhost.exe`;
+}
+
+/**
+ * The name a started process enters the trace under once its command line
+ * settled, or null for a console host. One caught as it starts can refuse
+ * both its image name and its command line: a child of `bun -e` that ran
+ * 38 ms in 7.5 MB entered prepared-drivers.test.ts's trace as `unknown`, with
+ * no command line (Windows CI, 2026-10-19). After the wait, the name is read
+ * once more.
+ */
+export function startedAs(api: ProcessReads, handle: number, exe: string | null, commandLine: string | null): string | null {
+  const name = exe ?? imageNameOf(api, handle);
+  return consoleHost(name, commandLine) ? null : name ?? UNNAMED_PROCESS;
+}
+
+function baseName(path: string): string {
+  const cut = Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/'));
+  return (cut === -1 ? path : path.slice(cut + 1)).toLowerCase();
 }

@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GRANT_QUERY_PARAM, PAIR_QUERY_PARAM } from '../../../packages/contracts/src/index.ts';
 import { connect } from '../../../packages/core/src/client.ts';
-import { E2E_DIR_PREFIX, killProcessTree, removeDirectory } from './cleanup.ts';
+import { E2E_DIR_PREFIX, killProcessTreeAsync, removeDirectory } from './cleanup.ts';
+import { suiteUiDir } from './suite-build.ts';
 
-export { E2E_DIR_PREFIX, killProcessTree, killProcessTreeAsync, removeDirectory, sweepStaleDirectories } from './cleanup.ts';
+export { killProcessTree, removeDirectory } from './cleanup.ts';
 
 const MAIN = join(import.meta.dir, '..', '..', '..', 'packages', 'core', 'src', 'main.ts');
 /** The default: the end to end suite proves the sources, a bench may point elsewhere. */
@@ -52,8 +53,9 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       String(port),
       ...(options.args ?? []),
     ],
-    // An inherited UI override would serve an installed app instead of this checkout.
-    env: { ...process.env, BOITE_UI_DIR: '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', ...(options.env ?? {}) },
+    // An inherited UI override would serve an installed app instead of this checkout. The sources serve
+    // the suite's production UI once built (`prod-ui.ts`); a bundle or a compiled core serves its own.
+    env: { ...process.env, BOITE_UI_DIR: options.command === undefined ? suiteUiDir() : '', BOITE_DATA_DIR: dataDir, BOITE_DRAFTS_DIR: join(dataDir, 'Documents', 'Boite'), BOITE_ECHO: '1', BOITE_HOST_AGENTS: '0', BOITE_TELEMETRY_URL: '', BOITE_MODEL_PRICES_URL: '', BOITE_TAILNET: '0', ...options.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -76,7 +78,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
   let timedOut = false;
   const guard = setTimeout(() => {
     timedOut = true;
-    killProcessTree(proc.pid);
+    void killProcessTreeAsync(proc.pid);
   }, READY_TIMEOUT_MS);
 
   let match: RegExpMatchArray | null = null;
@@ -84,7 +86,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     const chunk = await reader.read();
     if (chunk.done) {
       clearTimeout(guard);
-      killProcessTree(proc.pid);
+      await killProcessTreeAsync(proc.pid);
       await removeDirectory(dataDir);
       const why = timedOut ? 'never printed its ready line' : 'exited before it was ready';
       throw new Error(`the core ${why}. Output:\n${text}`);
@@ -116,7 +118,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
     exited: proc.exited,
     output: () => text,
     async stop(stopOptions: { keepDataDir?: boolean } = {}): Promise<void> {
-      killProcessTree(proc.pid);
+      // Asynchronous: a synchronous taskkill held every server of the test process.
+      await killProcessTreeAsync(proc.pid);
       await proc.exited;
       if (stopOptions.keepDataDir !== true) await removeDirectory(dataDir);
     },

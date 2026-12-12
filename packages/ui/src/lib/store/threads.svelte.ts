@@ -1,62 +1,144 @@
-import type {
-  Message,
-  MessageId,
-  PermissionMode,
-  ProjectId,
-  ProviderId,
-  Thread,
-  ThreadId,
-  ThreadRewind,
-  ThreadSummary
-} from '@boite/contracts';
-import { fitsReadingCache } from '../reading-cache';
+import { createWithPreparation, mergeCreationSnapshot } from './thread-creation';
+import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
+import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadRewind, ThreadSummary } from '@boite/contracts';
+import { ReadingCache } from '../reading-cache';
+import { DeviceSnapshots, readingPage } from './device-snapshots';
+import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
+import { DeferredParts } from './deferred-parts';
+import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
+import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
+import { publishSearchJump, lightPage, NewerPages, type ReadingPosition } from './reading-pages.svelte';
+import { LiveWeights } from './live-weights.svelte';
+export type { ReadingPosition } from './reading-pages.svelte';
 import { forgetArchivedThread } from '../archive-history';
 import { rightPanel } from '../right-panel.svelte';
-import { lastIndexById, mergeResumed, patchRow, resumeRequest, threadsByProject } from '../thread-rows';
+import { workingChildren, type WorkingChildren, lastIndexById, patchFields, patchRow, reconcileThread, summaryOf, threadsByProject } from '../thread-rows';
 import type { StoreContext } from './context';
-import { RpcErrorCode } from '@boite/contracts';
-import { RpcFailure } from '../client';
+import { RpcErrorCode, threadActive } from '@boite/contracts';
+import { RpcFailure, wasDropped } from '../client';
+import { wasClosed } from '../rpc-error';
 import { strings } from '../strings';
+import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-files.svelte';
+import { onBotsPage } from '../experiments.svelte';
+import { ThreadTimelineRows } from '../timeline-rows.svelte';
+import { archiveWhile, keepArchived, pinWhile } from './optimistic';
 
 /** What a rewind hands back to the composer: the removed message's content, and how the agent forgets it. */
 export type RewoundMessage = Omit<ThreadRewind, 'thread'>;
 
-/** The row part of a thread, without what only an open thread carries. */
-function summaryOf(thread: Thread): ThreadSummary {
-  const { memoryEvents: _memoryEvents, messages: _messages, turns: _turns, commands: _commands, background: _background, activity: _activity, messagesBefore: _before, messagesFrom: _from, ...summary } = thread;
-  return summary;
-}
-
 /** The thread list, the open thread and its subscription, and what one thread's lifecycle asks of the core. */
 export class Threads {
   threads = $state<ThreadSummary[]>([]);
-  /**
-   * The open thread holds the window that is loaded, not the whole history:
-   * `threads.get` gives the last page and `loadOlder` prepends what is above it.
-   */
+  #rowIndex = new RowIndex();
+  /** `threads.get` loads the last page. `loadOlder` prepends earlier messages. */
   openThread = $state<Thread | null>(null);
   /** True while a page of older messages is in flight, so the timeline can say so. */
   loadingOlder = $state(false);
+  loadingThreadId = $state<ThreadId | null>(null);
+  /** How much of the loading thread's page arrived, against the core's own total; null until a slice says it. */
+  loadingBytes = $state<{ threadId: ThreadId; received: number; total: number } | null>(null);
+  /** The pages below a window opened around a reading position. */
+  readonly newer: NewerPages;
+  readonly preloads: ThreadPreloads;
   /** The threads a `threads.retitle` is out for: their menu item waits. */
   retitling = $state<ThreadId[]>([]);
-  readonly readingPositions = new Map<string, { top: number; pinned: boolean; heights: Map<string, number>; anchor?: { id: string; offset: number } }>();
-  readingThreads = new Map<string, Thread>();
+  /** Hide the rewound message and what follows while the core restores files. */
+  rewinding = $state<Record<ThreadId, MessageId>>({});
+  readonly readingPositions = new Map<string, ReadingPosition>();
+  readonly timelineRows = new ThreadTimelineRows(thread => this.ctx.positions.placement(thread.id, thread.messages));
+  readonly readingThreads = new ReadingCache(
+    threadId => this.snapshots.drop(threadId), () => this.ctx.store.visible, () => this.openThread?.id
+  );
+  readonly readingWeights = new LiveWeights(() => this.openThread?.messages, () => lightPage(this.ctx));
   subscribedThreadId: ThreadId | null = null;
-  /** The number of the newest `open()`, so an older one writes nothing. */
+  /** The newest open or navigation, including a quiet revalidation of the current thread. */
   openGeneration = 0;
+  /** The user's destination: a background revalidation must not cancel a pending bot selection. */
+  navigationGeneration = 0;
   /** What that newest run is opening, so an older one knows what to give back. */
   #openTarget: ThreadId | null = null;
+  #preview: PreviewOrigin | null = null;
+  #olderGeneration = 0;
+  /** Threads shown as their bare row until their first page arrives; a page that came back empty takes its thread out, and it reopens empty. */
+  readonly #unloaded = new Set<ThreadId>();
+  /** The folded parts of this visit's messages, fetched when opened. */
+  readonly parts: DeferredParts;
+  /** The device's copies of recent threads, for an open after a reload; a visit the reading cache forgets goes there too. */
+  readonly snapshots: DeviceSnapshots;
 
-  constructor(private readonly ctx: StoreContext) {}
+  constructor(private readonly ctx: StoreContext) { this.newer = new NewerPages(ctx); this.preloads = new ThreadPreloads(ctx, this, this.#unloaded); this.parts = new DeferredParts(ctx, this); this.snapshots = new DeviceSnapshots(ctx, this, this.#unloaded); }
+  releaseCaches(machineId: string): void {
+    this.readingThreads.clear();
+    rightPanel.releaseMachine(machineId || null);
+  }
+  get openTarget(): ThreadId | null { return this.#openTarget; }
+
+  /** One read for the client in hand: null once it changed meanwhile, or from an older core, which keeps its own checks. */
+  async #read<M extends 'threads.capabilities' | 'drafts.images' | 'threads.previewAccountSwitch' | 'threads.stats'>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
+    const client = this.ctx.client, generation = this.ctx.clientGeneration;
+    if (!client) return null;
+    try {
+      const value = await client.call(method, params);
+      return this.ctx.currentClient(client, generation) ? value : null;
+    } catch (error) {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return null;
+      throw error;
+    }
+  }
+
+  /** What a thread, or a draft's first prompt on this choice, may carry. */
+  capabilities(threadId: ThreadId) { return this.#read('threads.capabilities', { threadId }); }
+  draftImages(params: RpcParams<'drafts.images'>) { return this.#read('drafts.images', params); }
+  previewAccountSwitch(threadId: ThreadId, accountId: string) { return this.#read('threads.previewAccountSwitch', { threadId, accountId }); }
+  /** The whole thread's compactions and prompts for the context popup; null from a core that predates `threads.stats`. */
+  stats(threadId: ThreadId) { return this.#read('threads.stats', { threadId }); }
+
+  async recoverTurn(threadId: ThreadId, turnId: string, action: 'resume' | 'discard'): Promise<void> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return;
+    try {
+      const turn = await client.call('turns.recover', { threadId, turnId, action });
+      if (this.ctx.currentClient(client, generation)) this.upsertTurn(threadId, turn);
+    } catch (error) {
+      if (this.ctx.currentClient(client, generation) && this.openThread?.id === threadId) this.ctx.fail(error);
+    }
+  }
+
+  /** The conversation to restore when returning to Chat from Agents. */
+  lastChatThreadId: ThreadId | null = null;
+
+  /** Agent and team threads open on Agents. Other threads open in Chat. */
+  pageOf(thread: Pick<ThreadSummary, 'agentSessionId' | 'teamId'>): 'chat' | 'agents' {
+    return onBotsPage(thread) ? 'agents' : 'chat';
+  }
+
+  invalidateNavigation(navigate = true): number {
+    if (navigate) this.navigationGeneration++;
+    this.#openTarget = null;
+    this.#preview = null;
+    this.preloads.cancelRepair();
+    this.#olderGeneration++;
+    this.loadingOlder = false;
+    this.newer.reset();
+    this.loadingThreadId = null;
+    this.loadingBytes = null;
+    this.ctx.store.messageSearchJump = null;
+    return ++this.openGeneration;
+  }
 
   rememberReadingThread(): void {
     const thread = this.openThread;
-    if (!thread) return;
-    // Four recent timelines, with at most 4 MB of text/image data each.
-    // The active timeline remains unrestricted; old visits must not retain every image forever.
-    this.readingThreads.delete(thread.id);
-    if (fitsReadingCache(thread.messages)) this.readingThreads.set(thread.id, thread);
-    while (this.readingThreads.size > 4) this.readingThreads.delete(this.readingThreads.keys().next().value!);
+    // A bare row whose page never came holds nothing (navigation clears `loadingThreadId` before this runs): reopened, it loads.
+    if (!thread || (thread.messages.length === 0 && this.#unloaded.has(thread.id))) return;
+    const id = thread.id;
+    const copy = (held: Thread) => this.timelineRows.get(held)?.rows.hasRows ? held : $state.snapshot(held) as Thread;
+    const settle = () => this.openThread?.id !== id && this.preloads.waitingThreadId !== id;
+    const compacted = this.readingWeights.compacted;
+    if (compacted) {
+      this.readingThreads.remember(id, { ...thread, messages: compacted.messages }, compacted.bytes, copy, settle);
+    } else if (!this.readingThreads.defer(thread, this.readingWeights.bytes, held => readingPage(this.ctx, held), copy, settle)) return;
+    this.snapshots.schedule(id);
   }
 
   #unreadCount = $derived(this.threads.filter((t) => t.unread).length);
@@ -66,7 +148,7 @@ export class Threads {
 
   get busy(): boolean {
     const status = this.openThread?.status;
-    return status === 'running' || status === 'queued' || status === 'waiting';
+    return status !== undefined && threadActive(status);
   }
 
   /** One pass over the rows per change of a project, flag or the list itself; a load tick is none of those. */
@@ -75,11 +157,22 @@ export class Threads {
     return this.#byProject.get(projectId) ?? [];
   }
 
-  async compact(): Promise<void> {
+  #workingChildren = $derived(workingChildren(this.threads));
+  /** The thread's delegated agents still at work or asking the user; null when none is. */
+  subagents(threadId: ThreadId): WorkingChildren | null { return mergeWorkingChildren(this.#workingChildren.get(threadId) ?? null, this.rowOf(threadId)?.remoteSubagents ?? null); }
+
+  /** The owning core projects local and remote children even when another conversation is open. */
+  subagentQuestions(threadId: ThreadId): NonNullable<ThreadSummary['subagentQuestions']> { return this.rowOf(threadId)?.subagentQuestions ?? []; }
+  /** A move waits on the children at work; one that only asks, its turn over, does not hold it. */
+  moveBlocked(threadId: ThreadId): boolean { return (this.#workingChildren.get(threadId)?.count ?? 0) > 0; }
+
+  /** Compacts the open thread; the compaction turn's id once the core started it, null when it refused (the store shows why). */
+  async compact(): Promise<string | null> {
     const thread = this.openThread;
-    if (!thread || !this.ctx.client) return;
-    try { await this.ctx.client.call('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 }); }
-    catch (error) { this.ctx.fail(error); }
+    if (!thread) return null;
+    let started: string | null = null;
+    await this.ctx.command('threads.compact', { threadId: thread.id, expectedSelectionVersion: thread.selectionVersion ?? 0 }, turn => { started = turn.id; });
+    return started;
   }
 
   /**
@@ -87,18 +180,29 @@ export class Threads {
    * core and on screen, and what it held comes back for the composer to fill
    * itself with. The thread must be idle: the caller stops a running turn
    * first, and a refusal is shown like any other and answers null. `threadId`
-   * defaults to the open thread.
+   * defaults to the open thread. `images` says the prompt replacing it carries
+   * some, which the core refuses before cutting when the model left cannot read them.
    */
-  async rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id): Promise<RewoundMessage | null> {
+  async rewind(messageId: MessageId, threadId: ThreadId | undefined = this.openThread?.id, images = false): Promise<RewoundMessage | null> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client || !threadId) return null;
+    this.rewinding[threadId] = messageId;
     try {
-      const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId });
+      const { thread, ...rewound } = await client.call('threads.rewind', { threadId, messageId, ...(images ? { images } : {}) });
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.applyRewound(thread);
+      const filesError = rewoundFilesError(rewound.files);
+      if (filesError) this.ctx.store.error = filesError;
+      const filesNotice = rewoundFilesNotice(rewound.files);
+      if (filesNotice) rewindNotice.show(filesNotice); else rewindNotice.dismiss();
       return rewound;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
       return null;
+    } finally {
+      // Refused, the hidden messages come back; taken, the thread no longer holds them.
+      if (this.rewinding[threadId] === messageId) delete this.rewinding[threadId];
     }
   }
 
@@ -110,25 +214,58 @@ export class Threads {
    */
   async fork(messageId: MessageId, options: { worktree?: boolean } = {}, threadId: ThreadId | undefined = this.openThread?.id): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client || !threadId) return null;
+    const generation = this.openGeneration;
     try {
       const summary = await client.call('threads.fork', { threadId, messageId, worktree: options.worktree === true });
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.upsertThread(summary);
-      await this.ctx.store.open(summary.id);
+      if (this.ctx.currentNavigation(client, generation)) await this.ctx.store.open(summary.id);
       return summary;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentNavigation(client, generation)) this.ctx.fail(error);
+      return null;
+    }
+  }
+
+  async forkSideQuestion(threadId: ThreadId, requestId: string): Promise<ThreadSummary | null> {
+    const client = this.ctx.client;
+    if (!client) return null;
+    try {
+      const summary = await client.call('threads.btw.fork', { threadId, requestId });
+      if (this.ctx.client !== client) return summary;
+      this.upsertThread(summary);
+      if (this.openThread?.id === threadId) await this.ctx.store.open(summary.id);
+      return summary;
+    } catch (error) {
+      if (this.ctx.client === client) this.ctx.fail(error);
+      return null;
+    }
+  }
+
+  async mergeBack(threadId: ThreadId, summary: string, requestId: string) {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return null;
+    try {
+      const receipt = await client.call('threads.mergeBack', { threadId, summary, requestId });
+      return this.ctx.currentClient(client, generation) ? receipt : null;
+    } catch (error) {
+      if (this.ctx.currentClient(client, generation) && this.openThread?.id === threadId) this.ctx.fail(error);
       return null;
     }
   }
 
   /** The thread as `threads.rewind` left it, over every copy this client holds. */
   applyRewound(thread: Thread): void {
-    this.upsertThread(summaryOf(thread));
+    this.upsertThread(summaryOf(thread)); this.ctx.positions.note(thread.id, thread.messages, thread.messageOffset);
     // A cached visit holds the removed messages: the next open reads the thread again.
-    this.readingThreads.delete(thread.id);
+    this.readingThreads.forget(thread.id);
     for (const held of this.threadSnapshots(thread.id)) {
       delete held.messagesFrom;
+      delete held.messagesSync;
+      delete held.messagesAfter;
       Object.assign(held, structuredClone(thread));
     }
   }
@@ -141,12 +278,12 @@ export class Threads {
    * of it and has nothing to do.
    */
   truncate(threadId: ThreadId, messageId: MessageId): void {
-    this.readingThreads.delete(threadId);
+    this.readingThreads.forget(threadId);
     let stale = false;
     for (const thread of this.threadSnapshots(threadId)) {
       const index = lastIndexById(thread.messages, messageId);
       if (index < 0) {
-        if (thread.messagesBefore !== null) stale = true;
+        if (thread.messagesBefore !== null || this.ctx.positions.hasGap(thread)) stale = true;
         continue;
       }
       const gone = new Set(thread.messages.slice(index).map((message) => message.turnId));
@@ -157,130 +294,274 @@ export class Threads {
     if (stale) void this.reload(threadId);
   }
 
-  /** The last page of a thread again, over the copies held, when what they hold cannot be patched. */
-  async reload(threadId: ThreadId): Promise<void> {
-    const client = this.ctx.client;
-    if (!client) return;
-    try {
-      const fresh = await client.call('threads.get', { threadId });
-      for (const held of this.threadSnapshots(threadId)) {
-        held.messages = fresh.messages;
-        held.turns = fresh.turns;
-        held.messagesBefore = fresh.messagesBefore;
-      }
-    } catch (error) {
-      this.ctx.fail(error);
-    }
-  }
+  reload(threadId: ThreadId): Promise<void> { return reloadThreadPage(this.ctx, threadId); }
 
-  /**
-   * Two clicks inside one round trip are one thread: the newest run owns the
-   * screen and the subscription, and an older one writes nothing, not even
-   * `subscribedThreadId`. The order is subscribe then unsubscribe, so a
-   * refused subscribe leaves the thread on screen with the socket it had
-   * rather than with none at all.
-   */
-  async open(threadId: ThreadId, navigate = true): Promise<void> {
+  /** The newest visit subscribes before leaving. A `listed` open shares its row with the list read. */
+  async open(threadId: ThreadId, navigate = true, options: { requests?: boolean; liveCreation?: boolean; listed?: boolean; restored?: boolean; match?: { messageId: MessageId; query: string } } = {}): Promise<void> {
     const s = this.ctx.store;
-    const { delegation, workbench } = this.ctx;
-    const client = this.ctx.client;
-    if (!client) return;
-    const generation = ++this.openGeneration;
-    this.#openTarget = threadId;
-    const newest = (): boolean => this.openGeneration === generation;
-    if (this.openThread?.id !== threadId && s.delegationSelectedAgentId && s.delegationSelectedAgentId !== threadId) {
-      await s.selectDelegatedAgent(null);
-      if (!newest()) return;
+    // A connection back without reading this conversation again (`caughtUp`) shows a copy that may predate the gap: it is read.
+    const current = s.connection !== 'ready' || s.caughtUp;
+    if (options.match && current && this.openThread?.id === threadId && this.openThread.messages.some(message => message.id === options.match!.messageId)) {
+      if (navigate) s.page = this.pageOf(this.openThread);
+      publishSearchJump(s, this.openThread, options.match); return;
     }
+    const { delegation, client } = this.ctx;
+    if (!client && !s.startupListPainted) return;
+    const preview = this.#preview && this.#preview.generation === this.openGeneration && this.openThread?.id === this.#preview.threadId ? this.#preview : null;
+    const generation = this.invalidateNavigation(navigate);
+    this.#openTarget = threadId;
+    if (!client || s.connection !== 'ready') { this.loadingThreadId = null; this.#openOffline(threadId, navigate); return; }
+    // An answer that lands after the link dropped predates the gap: it does not catch the next connection up.
+    const readEpoch = this.ctx.connection.readEpoch;
+    const newest = (): boolean => this.ctx.currentNavigation(client, generation);
+    const retire = () => retireThreadOpen(this.ctx, client, threadId, newest);
+    const previousThread = preview ? preview.previous : this.openThread;
+    const previousAllowed = preview?.previousAllowed ?? this.ctx.connection.startup.pageStillAllowed(previousThread?.id);
+    // A search hit needs the page around its message; other opens can take over a press's page or held copy.
+    const memory = options.match ? undefined : this.preloads.held(threadId);
+    const preloaded = options.match ? null : this.preloads.claim(threadId, client, memory);
+    const ready = preloaded?.thread;
+    let snapshot = !memory && !ready ? preloaded?.snapshot?.page : undefined;
+    if (snapshot && !this.snapshots.accept(snapshot)) snapshot = undefined;
+    let held = memory ?? snapshot;
+    const deselect = this.openThread?.id !== threadId && s.delegationSelectedAgentId && s.delegationSelectedAgentId !== threadId;
+    // Paint a recent visit in this task. Its revalidation and subscription can
+    // take a whole network round trip without holding the reader's text back.
+    const row = this.rowOf(threadId);
+    if (ready && preloaded) {
+      const { opened: _opened, ...preview } = ready;
+      const base = preloaded.base;
+      if (base) resumedPage(base, preview, preloaded.proofFirst);
+      const metadata = preloaded.summaryRead.preview([summaryOf(preview)], this.threads).find(item => item.id === threadId);
+      if (metadata) Object.assign(preview, metadata);
+      this.#unloaded.delete(threadId);
+      this.#show(preview, navigate);
+    } else if (held) held = this.#showHeld(held, navigate, row);
+    else if (row) this.#showSummary(row, navigate);
+    const local = !options.match && !ready && !held ? (preloaded?.snapshot?.read ?? (this.snapshots.mayHold(threadId) ? this.snapshots.read(threadId) : undefined)) : undefined;
+    this.loadingThreadId = ready || held || local ? null : threadId;
+    this.loadingBytes = this.loadingThreadId ? preloaded?.progress ?? null : null;
+    const deselected = deselect ? s.selectDelegatedAgent(null) : Promise.resolve();
+    let loaded = false;
+    const summaryRead = preloaded?.summaryRead ?? this.ctx.threadReads.begin(threadId, !options.listed);
+    let requests: ReturnType<typeof openThreadRequests> | undefined;
     try {
       const previous = this.subscribedThreadId;
-      // Everything this open needs leaves in one burst, in the order the core
-      // must run it: on a 150 ms link, five calls awaited one after the other
-      // were three quarters of a second before the last card was right, and the
-      // messages waited behind a subscribe and an unsubscribe they do not need.
-      const subscribed = client.call('threads.subscribe', { threadId });
-      // A thread already in hand, open or among the recent ones, asks only for
-      // what it cannot vouch for: a reconnect on a long conversation used to
-      // download its last 120 messages again for the two that were new.
-      const held = this.openThread?.id === threadId ? this.openThread : this.readingThreads.get(threadId);
-      const fetched = client.call('threads.get', resumeRequest(threadId, held));
-      const permissionsAsked = client.call('permissions.list', { threadId });
-      const questionsAsked = client.call('questions.list', { threadId });
-      // A run that a newer click overtakes returns early and never awaits these.
-      for (const asked of [fetched, permissionsAsked, questionsAsked]) asked.catch(() => undefined);
-      await subscribed;
+      // Send reads together so the timeline and request cards share one round trip.
+      const bundled = s.core?.features?.threadSnapshots === true;
+      // A claimed press left the previous thread, the unread mark and the requests to this open.
+      const ask = preloaded ?? askPage(this.ctx, this, client, threadId, held,
+        { ...(previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId ? { previous } : {}), ...(options.requests === false ? { requests: false } : {}), markRead: true }, newest, undefined, options.match?.messageId);
+      const { subscribed, fetched } = ask;
+      paintWhileFetching(local, fetched, newest, page => {
+        if (!this.snapshots.accept(page)) return false;
+        snapshot = page;
+        this.#unloaded.delete(threadId);
+        held = this.#showHeld(page, navigate, this.rowOf(threadId));
+        this.loadingThreadId = null; this.loadingBytes = null; return true;
+      }, () => {
+        if (loaded) return;
+        this.loadingThreadId = threadId;
+        this.loadingBytes = preloaded?.progress ?? null;
+      });
+      requests = openThreadRequests(this.ctx, client, threadId, fetched, preloaded, bundled, options.requests !== false);
+      await (subscribed ?? fetched);
       if (!newest()) {
         // A newer click took over while this one was in flight. Its own thread
         // is the one the socket keeps, so this subscription goes back.
-        if (this.#openTarget !== threadId) {
-          await client.call('threads.unsubscribe', { threadId }).catch(() => undefined);
-        }
+        await retire();
         return;
       }
+      const { opened: _opened, ...thread } = await fetched;
+      if (!newest()) { await retire(); return; }
+      // What events said of the thread while it was read, newer than this answer.
+      const heard = { ...summaryRead.changes.get(threadId), ...summaryRead.patches.get(threadId) };
+      const listed = summaryRead.apply([summaryOf(thread)], this.threads).find(row => row.id === threadId);
+      // A newer read owns the row (a reconnect's list): the held row may predate the gap, as a turn
+      // that ended offline still running, so this answer stands with only what was heard since.
+      const metadata = summaryRead.deferred ? heard : listed;
+      if (metadata) Object.assign(thread, metadata);
+      this.upsertThread(summaryOf(thread));
       this.subscribedThreadId = threadId;
       // A thread already left that the core will not let go of costs a few
       // events, not the open of this one.
-      const unsubscribed: Promise<unknown> = previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId
+      const unsubscribed: Promise<unknown> = (!bundled || preloaded) && previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId && previous !== this.preloads.waitingThreadId
         ? client.call('threads.unsubscribe', { threadId: previous }).catch(() => undefined)
         : Promise.resolve();
-      const thread = await fetched;
+      this.ctx.composer.settle(threadId);
+      // The proof only vouches for the base actually sent with the request.
+      const base = preloaded ? preloaded.base : snapshot ? undefined : held;
+      const repair = this.preloads.revalidate(client, thread, base, snapshot !== undefined || this.ctx.connection.startup.hasProvisionalPage(threadId), ask.around, ask.proofFirst, newest, previousThread?.id !== threadId);
+      if (repair) {
+        if (!await repair) { if (!newest()) await retire(); return; }
+        // Events heard while the history was repaired (a turn stopped elsewhere) reached the row, newer than this answer.
+        const heard = this.rowOf(threadId);
+        if (heard) patchFields(thread, heard);
+      }
+      if (options.liveCreation && this.openThread?.id === threadId) mergeCreationSnapshot(thread, this.openThread);
+      this.#unloaded.delete(threadId);
+      if (options.match) publishSearchJump(s, thread, options.match);
+      const shown = this.openThread?.id === threadId && (ready || held) ? this.openThread : held;
+      if (shown && thread.messagesAfter === undefined) delete shown.messagesAfter;
+      this.#show(shown ? reconcileThread(shown, thread) : thread, navigate, true);
+      this.ctx.connection.startup.confirmedPage(threadId);
+      this.preloads.done(preloaded);
+      loaded = true;
+      this.ctx.connection.opened(readEpoch);
+      this.loadingThreadId = null; this.loadingBytes = null;
+      this.ctx.connection.startup.note(threadId, false);
+      this.snapshots.schedule(threadId);
+      await requests.apply(newest, unsubscribed);
       if (!newest()) return;
-      this.rememberReadingThread();
-      const cached = this.readingThreads.get(threadId);
-      const freshIds = new Set(thread.messages.map(m => m.id));
-      if (thread.messagesFrom !== undefined && held) mergeResumed(held, thread);
-      else if (cached && cached.messages.some(m => freshIds.has(m.id))) {
-        const merged = new Map(cached.messages.map(m => [m.id, m]));
-        for (const message of thread.messages) merged.set(message.id, message);
-        thread.messages = [...merged.values()].sort((a, b) => a.createdAt - b.createdAt);
-        thread.messagesBefore = cached.messagesBefore;
-      } else {
-        this.readingThreads.delete(threadId);
-        this.readingPositions.delete(threadId);
-      }
-      this.ctx.drafts.park();
-      s.draft = null;
-      // The last page, pinned to the bottom; what is above it arrives on scroll.
-      this.loadingOlder = false;
-      if (this.openThread?.id !== threadId) {
-        delegation.delegationEpoch++;
-        delegation.delegationConfigureEpoch++;
-        s.delegation = null;
-        s.delegationLoading = false;
-        s.delegationSaving = false;
-        s.delegationError = null;
-      }
-      this.leaveArchived(threadId);
-      this.openThread = thread;
-      // The thread that was open takes its permission and question cards with it.
-      this.ctx.requests.keepRequestsOf(threadId);
-      if (navigate) {
-        s.page = 'chat';
-        s.sidebarOpen = false;
-        if (thread.projectId) this.ctx.projects.rememberProject(thread.projectId);
-      }
-      // The trace is read by its surface alone, so it is fetched only while
-      // that surface is on screen, and never in the way of the messages.
-      // A new thread empties it and the surface's own effect reads the new
-      // one; the same thread again is a reconnect, which that effect never sees.
-      if (workbench.tracedThreadId !== threadId) s.trace = [];
-      else if (s.traceWatched) void s.refreshTrace();
-      workbench.tracedThreadId = threadId;
-      // The thread may already be waiting on a request this page never saw,
-      // and may have had one settled where this client could not hear it.
-      const permissions = await permissionsAsked;
-      const questions = await questionsAsked;
-      await unsubscribed;
-      if (!newest()) return;
-      this.ctx.requests.mergePermissions(permissions, threadId);
-      this.ctx.requests.mergeQuestions(questions, threadId);
-      if (thread.unread) {
-        await client.call('threads.markRead', { threadId });
-        thread.unread = false;
-        this.threads = this.threads.map((t) => (t.id === threadId ? { ...t, unread: false } : t));
-      }
+      if (options.requests !== false) this.ctx.requests.readChildren(client, threadId);
+      await markThreadOpened(client, thread, newest, () => {
+        this.threads = this.threads.map(t => t.id === threadId ? { ...t, unread: false } : t);
+        this.ctx.connection.startup.changed();
+      });
     } catch (error) {
-      if (newest()) this.ctx.fail(error);
+      if (newest()) {
+        this.#openTarget = null;
+        if (!loaded && threadGone(error)) {
+          if (previousThread && previousAllowed() && previousThread.id !== threadId && summaryRead.changes.get(previousThread.id) !== null) {
+            this.#show(previousThread, preview ? false : navigate);
+            if (preview) s.page = preview.page;
+          } else {
+            this.openThread = null;
+            if (previousThread && !options.restored) s.startDraft(previousThread.projectId, { refresh: false });
+            else if (preview) { s.draft = preview.draft; s.page = preview.page; }
+          }
+          // Rollback can remember the rejected target: discard it afterwards.
+          this.readingThreads.forget(threadId);
+          this.readingPositions.delete(threadId);
+        }
+        // A thread a copy here showed before hello (`restored`), gone on the machine, leaves quietly. The machine went while the thread opened: it shows offline, and the reconnect opens it again.
+        if (!(options.restored && !loaded && threadGone(error)) && !((wasDropped(error) || wasClosed(error)) && s.connection !== 'ready')) this.ctx.fail(error);
+      }
+      await retire();
+    } finally {
+      this.preloads.done(preloaded);
+      summaryRead.cancel();
+      requests?.cancel();
+      if (newest()) { this.loadingThreadId = null; this.loadingBytes = null; }
+      await deselected;
+    }
+  }
+  /** A plain visit becomes a new proxy on screen that does not write through to it: later changes go to what this answers. */
+  previewAgentThread(threadId: ThreadId): (() => void) | undefined {
+    const held = this.preloads.held(threadId);
+    const previous = this.openThread;
+    if (!held?.agentSessionId || previous?.id === threadId) return undefined;
+    const previousAllowed = this.ctx.connection.startup.pageStillAllowed(previous?.id);
+    const s = this.ctx.store;
+    const page = s.page;
+    const draft = s.draft;
+    const generation = this.invalidateNavigation();
+    this.#preview = { threadId, generation, previous, page, draft, previousAllowed };
+    const shown = this.#showHeld(held, true, this.rowOf(threadId));
+    this.preloads.replaceHeld(threadId, held, shown);
+    return () => {
+      if (this.openGeneration !== generation || this.openThread?.id !== threadId) return;
+      if (this.#preview?.generation === generation) this.#preview = null;
+      this.rememberReadingThread();
+      if (previous && previousAllowed()) this.#show(previous, false);
+      else { this.openThread = null; s.draft = draft; }
+      s.page = page;
+    };
+  }
+
+  #showHeld(held: Thread, navigate: boolean, row?: ThreadSummary): Thread {
+    this.#show(row && this.ctx.connection.startup.canOverlaySummary(held.id) ? patchFields(held, row) : held, navigate);
+    if (this.ctx.store.offlineCopy) this.ctx.connection.startup.note(held.id, true); // Painted from the copy: read-only until the machine's page.
+    const shown = this.openThread;
+    if (!shown || Object.is(shown, held) || shown.id !== held.id) return held; // Object.is: a proxy of `held` is another object, without `===`'s dev warning.
+    this.readingThreads.replace(held.id, held, shown);
+    return shown;
+  }
+  /** Select the history synchronously; network work never owns navigation. */
+  #show(thread: Thread, navigate: boolean, refreshTrace = false): void {
+    const s = this.ctx.store;
+    if (this.openThread?.id !== thread.id) this.#leaveFor(thread.id);
+    this.openThread = thread;
+    this.readingThreads.visited(thread.id);
+    this.timelineRows.prepare(this.openThread);
+    if (navigate) {
+      s.page = this.pageOf(thread);
+      s.sidebarOpen = false;
+      if (thread.projectId) this.ctx.projects.rememberProject(thread.projectId);
+      if (s.page === 'chat') this.lastChatThreadId = thread.id;
+    }
+    showThreadTrace(this.ctx, thread.id, refreshTrace);
+    this.ctx.connection.startup.changed();
+  }
+
+  #showSummary(row: ThreadSummary, navigate: boolean): void {
+    this.ctx.connection.startup.provisionalSummary(row.id);
+    this.#unloaded.add(row.id);
+    this.#show({ ...row, messages: [], turns: [], commands: [], messagesBefore: null }, navigate);
+  }
+  restoreStartup(threadId: ThreadId, page?: Thread): boolean {
+    const row = this.rowOf(threadId) ?? (page && this.ctx.store.startupHistory.find(row => row.id === threadId));
+    if (!row || row.incognito || row.incognitoParent || this.pageOf(row) !== 'chat') return false;
+    if (page) {
+      this.#unloaded.delete(threadId);
+      this.#showHeld(page, false, row);
+    } else this.#showSummary(row, false);
+    return true;
+  }
+  clearStartup(): void {
+    if (this.openThread) this.#unloaded.delete(this.openThread.id);
+    this.openThread = null;
+    this.readingThreads.clear();
+  }
+
+  /** What the thread on screen leaves behind when `next` replaces it, online or not. */
+  #leaveFor(next: ThreadId): void {
+    const s = this.ctx.store;
+    const { delegation } = this.ctx;
+    this.parts.leave();
+    this.rememberReadingThread();
+    this.ctx.drafts.park();
+    s.draft = null;
+    this.loadingOlder = false;
+    delegation.delegationEpoch++;
+    delegation.delegationConfigureEpoch++;
+    s.delegation = null;
+    s.delegationLoading = false;
+    s.delegationSaving = false;
+    s.delegationError = null;
+    this.leaveArchived(next);
+    this.ctx.requests.keepRequestsOf(next);
+  }
+
+  /**
+   * A machine that dropped keeps its rows, and one of them still opens: the
+   * timeline this client last read, this device's page of it or the bare row,
+   * so a prompt can wait in the composer's queue until the machine is back.
+   * Nothing is asked of the core; the reconnect reopens it and fetches the rest.
+   */
+  #openOffline(threadId: ThreadId, navigate: boolean): void {
+    const s = this.ctx.store;
+    const row = this.rowOf(threadId) ?? s.startupHistory.find(t => t.id === threadId);
+    const readKept = () => this.snapshots.readOffline(threadId, () => this.openThread?.id === threadId && this.#unloaded.delete(threadId), page => this.#showHeld(page, false, this.rowOf(threadId) ?? row));
+    if (this.openThread?.id !== threadId) {
+      const held = this.readingThreads.get(threadId);
+      if (!row && !held) return;
+      this.#leaveFor(threadId);
+      // A bare row has no messages in hand and says so: nothing above it to page in.
+      if (!held && row) { this.#unloaded.add(threadId); this.ctx.connection.startup.provisionalSummary(row.id); }
+      this.openThread = held ? { ...held, ...(this.ctx.connection.startup.canOverlaySummary(threadId) ? row : undefined) } : { ...row!, messages: [], turns: [], commands: [], messagesBefore: null };
+      if (!held) readKept();
+    } else if (row && !this.openThread.messages.length && !this.readingThreads.get(threadId)) {
+      // A bare row still being read (the launch copy's): this open took over its navigation, so this read replaces it; one claim applies.
+      this.#unloaded.add(threadId);
+      readKept();
+    }
+    showThreadTrace(this.ctx, threadId, false);
+    if (navigate) {
+      s.page = this.openThread ? this.pageOf(this.openThread) : 'chat';
+      s.sidebarOpen = false;
+      if (s.page === 'chat' && this.openThread) this.lastChatThreadId = this.openThread.id;
+      if (this.openThread?.projectId) this.ctx.projects.rememberProject(this.openThread.projectId);
     }
   }
 
@@ -302,10 +583,13 @@ export class Threads {
     const cursor = open.messagesBefore;
     if (cursor === null || this.loadingOlder) return 0;
     this.loadingOlder = true;
+    const generation = ++this.#olderGeneration;
+    const navigation = this.openGeneration;
+    const current = () => generation === this.#olderGeneration && this.ctx.currentNavigation(client, navigation);
     try {
-      const page = await client.call('messages.list', { threadId: open.id, before: cursor });
+      const page = this.ctx.positions.noted(open.id, await client.call('messages.list', { threadId: open.id, before: cursor, maxBytes: READING_PAGE_BYTES, ...lightPage(this.ctx) }));
       const still = this.openThread;
-      if (!still || still.id !== open.id || still.messagesBefore !== cursor) return 0;
+      if (!current() || !still || still.id !== open.id || still.messagesBefore !== cursor) return 0;
       const known = new Set(still.messages.map((m) => m.id));
       const older = page.messages.filter((m) => !known.has(m.id));
       still.messages.unshift(...older);
@@ -315,12 +599,18 @@ export class Threads {
       still.messagesBefore = page.before;
       return older.length;
     } catch (error) {
-      this.ctx.fail(error);
+      if (current()) this.ctx.fail(error);
       return 0;
     } finally {
-      this.loadingOlder = false;
+      if (current()) this.loadingOlder = false;
     }
   }
+
+  /** Hydrate only a card the reader opened (`store/deferred-parts.ts`). */
+  loadToolOutput(threadId: ThreadId, messageId: MessageId, toolId: string): Promise<void> { return this.parts.toolOutput(threadId, messageId, toolId); }
+  acquireToolOutput(threadId: ThreadId, messageId: MessageId, toolId: string, load = true) { return this.parts.acquireToolOutput(threadId, messageId, toolId, load); }
+  loadMessageAttachment(threadId: ThreadId, messageId: string, partIndex: number): Promise<string | null> { return this.parts.attachment(threadId, messageId, partIndex); }
+  loadThinking(threadId: ThreadId, messageId: MessageId, partIndex: number): Promise<void> { return this.parts.thinking(threadId, messageId, partIndex); }
 
   async createThread(input: {
     projectId: ProjectId;
@@ -332,36 +622,31 @@ export class Threads {
     effort?: string | null;
     speed?: string | null;
     worktree?: { branch?: string };
-  }): Promise<ThreadSummary | null> {
+    incognito?: boolean;
+    preparationId?: string;
+    subscribe?: boolean;
+  }, options: { navigate?: boolean } = {}): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return null;
+    const generation = this.openGeneration;
     try {
-      const summary = await client.call('threads.create', input);
+      const summary = await createWithPreparation(client, input, () => this.ctx.currentClient(client, clientGeneration));
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.upsertThread(summary);
-      await this.ctx.store.open(summary.id);
+      if (options.navigate !== false && this.ctx.currentNavigation(client, generation)) await this.ctx.store.open(summary.id);
       return summary;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentNavigation(client, generation)) this.ctx.fail(error);
       return null;
     }
   }
 
   async update(
     threadId: ThreadId,
-    patch: { title?: string; accountId?: string; model?: string | null; effort?: string | null; speed?: string | null; permissionMode?: PermissionMode; expectedSelectionVersion?: number }
+    patch: Omit<RpcParams<'threads.update'>, 'threadId'>
   ): Promise<boolean> {
-    const client = this.ctx.client;
-    if (!client) return false;
-    try {
-      const summary = await client.call('threads.update', { threadId, ...patch });
-      this.upsertThread(summary);
-      const open = this.openThread;
-      if (open && open.id === threadId) Object.assign(open, summary);
-      return true;
-    } catch (error) {
-      this.ctx.fail(error);
-      return false;
-    }
+    return (await this.updateRow(threadId, client => client.call('threads.update', { threadId, ...patch }))) !== null;
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
@@ -379,30 +664,52 @@ export class Threads {
   /** The agent's own title for the thread, asked again. The menu item is out while it runs. */
   async retitle(threadId: ThreadId): Promise<void> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client || this.retitling.includes(threadId)) return;
     this.retitling = [...this.retitling, threadId];
     try {
       const summary = await client.call('threads.retitle', { threadId });
-      this.upsertThread(summary);
-      const open = this.openThread;
-      if (open && open.id === threadId) Object.assign(open, summary);
+      if (this.ctx.currentClient(client, clientGeneration)) this.#applyThreadRow(threadId, summary);
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
     } finally {
-      this.retitling = this.retitling.filter((id) => id !== threadId);
+      if (this.ctx.currentClient(client, clientGeneration)) this.retitling = this.retitling.filter((id) => id !== threadId);
     }
   }
 
   async pin(threadId: ThreadId, pinned: boolean): Promise<void> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return;
     try {
-      const summary = await client.call('threads.pin', { threadId, pinned });
+      const shown = [this.threads.find((t) => t.id === threadId), this.openThread?.id === threadId ? this.openThread : null];
+      const summary = await pinWhile(shown, pinned, () => client.call('threads.pin', { threadId, pinned }));
+      if (!this.ctx.currentClient(client, clientGeneration)) return;
       this.upsertThread(summary);
       const open = this.openThread;
       if (open && open.id === threadId) open.pinned = summary.pinned;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+    }
+  }
+
+  /**
+   * The owner accepts the contact mail that holds this thread
+   * (`Thread.contactHold`), so its turns run again. Resolves whether the core
+   * took it; a refusal is reported like any failed action.
+   */
+  async trustContactHistory(threadId: ThreadId): Promise<boolean> {
+    const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
+    if (!client) return false;
+    try {
+      await client.call('threads.trustContactHistory', { threadId });
+      // The core announces the cleared hold before it answers; clearing it here
+      // again would erase a hold a letter set in between.
+      return this.ctx.currentClient(client, clientGeneration);
+    } catch (error) {
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
+      return false;
     }
   }
 
@@ -413,148 +720,168 @@ export class Threads {
    * from either.
    */
   async move(threadId: ThreadId, projectId: ProjectId, stopBackground?: boolean): Promise<ThreadSummary | null> {
-    return this.moveCall(threadId, (client) => client.call('threads.move', { threadId, projectId, ...(stopBackground === undefined ? {} : { stopBackground }) }));
+    return this.updateRow(threadId, client => client.call('threads.move', { threadId, projectId, ...(stopBackground === undefined ? {} : { stopBackground }) }));
   }
 
   /** The move waiting for the turn to end goes; the thread stays where it is. */
   async cancelMove(threadId: ThreadId): Promise<ThreadSummary | null> {
-    return this.moveCall(threadId, (client) => client.call('threads.moveCancel', { threadId }));
+    return this.updateRow(threadId, client => client.call('threads.moveCancel', { threadId }));
   }
 
-  private async moveCall(threadId: ThreadId, call: (client: NonNullable<typeof this.ctx.client>) => Promise<ThreadSummary>): Promise<ThreadSummary | null> {
+  moveToMachine(threadId: ThreadId, coreId: string, projectId: ProjectId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveToMachine', { threadId, coreId, projectId }));
+  }
+
+  cancelMachineMove(threadId: ThreadId): Promise<ThreadSummary | null> {
+    return this.updateRow(threadId, client => client.call('threads.moveMachineCancel', { threadId }));
+  }
+
+  private async updateRow(threadId: ThreadId, call: (client: NonNullable<typeof this.ctx.client>) => Promise<ThreadSummary>): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return null;
     try {
       const summary = await call(client);
-      this.upsertThread(summary);
-      const open = this.openThread;
-      if (open && open.id === threadId) Object.assign(open, summary);
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
+      this.#applyThreadRow(threadId, summary);
       return summary;
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
       return null;
     }
   }
 
-  async archive(threadId: ThreadId): Promise<void> {
+  #applyThreadRow(threadId: ThreadId, summary: ThreadSummary): void {
+    this.upsertThread(summary);
+    const open = this.openThread;
+    if (open && open.id === threadId) patchFields(open, summary);
+  }
+
+  async archive(threadId: ThreadId, onlyIfIdle = false): Promise<void> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return;
+    const navigationGeneration = this.openGeneration;
     try {
-      await client.call('threads.archive', { threadId, archived: true });
+      const archived = await archiveWhile(() => this.threads, threadId, client.call('threads.archive', { threadId, archived: true, ...(onlyIfIdle ? { onlyIfIdle: true } : {}) }));
+      if (!this.ctx.currentClient(client, clientGeneration)) return;
+      this.ctx.threadReads.change(threadId, null);
       this.threads = this.threads.filter((t) => t.id !== threadId);
       this.ctx.requests.dropRequestsOf(threadId);
-      const wasOpen = this.openThread?.id === threadId;
-      if (wasOpen) this.openThread = null;
-      this.forgetThread(threadId);
-      if (wasOpen) {
-        await this.unsubscribe();
-        await this.ctx.store.openWhereLeft();
-      }
+      if (this.openThread?.id === threadId && this.openGeneration === navigationGeneration) this.ctx.store.startDraft(this.openThread.projectId, { refresh: false });
+      this.forgetThread(threadId, archived);
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
     }
   }
 
   async removeThread(threadId: ThreadId): Promise<boolean> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return false;
     try {
       await client.call('threads.remove', { threadId });
+      if (!this.ctx.currentClient(client, clientGeneration)) return false;
       await this.removed(threadId);
       return true;
     } catch (error) {
+      if (!this.ctx.currentClient(client, clientGeneration)) return false;
       if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
         this.ctx.store.error = strings.sidebar.deleteUnavailable;
-      } else this.ctx.fail(error);
+      } else if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
       return false;
     }
   }
 
   async restoreDeletedThread(threadId: ThreadId): Promise<ThreadSummary | null> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     if (!client) return null;
     try {
       const summary = await client.call('threads.restore', { threadId });
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
       this.upsertThread(summary);
       return summary;
-    } catch (error) { this.ctx.fail(error); return null; }
+    } catch (error) { if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error); return null; }
   }
 
   /** Applied to this machine only, for both RPC answers and removal events. */
   async removed(threadId: ThreadId): Promise<void> {
+    this.ctx.threadReads.change(threadId, null);
     const s = this.ctx.store;
+    const openingOther = this.loadingThreadId !== null && this.loadingThreadId !== threadId;
     this.threads = this.threads.filter(t => t.id !== threadId);
+    this.ctx.connection.startup.changed();
     forgetArchivedThread(s, threadId);
     this.ctx.requests.dropRequestsOf(threadId);
-    this.forgetThread(threadId);
     if (this.#openTarget === threadId) { this.openGeneration++; this.#openTarget = null; }
     if (s.delegationThread?.id === threadId) s.delegationThread = null;
-    if (this.openThread?.id !== threadId) return;
-    this.openThread = null;
-    await this.unsubscribe();
-    await s.openWhereLeft();
+    if (this.openThread?.id === threadId && !openingOther) s.startDraft(this.openThread.projectId, { refresh: false });
+    this.forgetThread(threadId);
   }
 
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
 
-  async unsubscribe(): Promise<void> {
-    const s = this.ctx.store;
-    const delegation = this.ctx.delegation;
-    const client = this.ctx.client;
-    const previous = this.subscribedThreadId;
-    const delegated = delegation.delegationSubscribedThreadId;
-    delegation.delegationSelectionEpoch++;
-    this.subscribedThreadId = null;
-    delegation.delegationSubscribedThreadId = null;
-    s.delegationSelectedAgentId = null;
-    s.delegationThread = null;
-    if (!client || (!previous && !delegated)) return;
-    const ids = [...new Set([previous, delegated].filter((id): id is string => id !== null))];
-    await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
+  unsubscribe(): Promise<void> {
+    return unsubscribeThreads(this.ctx);
   }
+
+  /** The row of `threadId` the list holds, through the id index. */
+  rowOf(threadId: ThreadId): ThreadSummary | undefined { return this.#rowIndex.of(this.threads, threadId); }
 
   upsertThread(summary: ThreadSummary): void {
-    const row = this.threads.find((t) => t.id === summary.id);
-    if (row) patchRow(row, summary);
-    else this.threads.push(summary);
+    this.ctx.threadReads.change(summary.id, summary);
+    const row = this.rowOf(summary.id);
+    if (row) patchRow(row, keepArchived(row, summary));
+    else this.#rowIndex.push(this.threads, summary);
+    this.ctx.connection.startup.heard('threads', summary.id);
   }
 
-  /** What the UI keeps per thread, dropped once the thread is archived or gone: a restored thread starts fresh. */
-  forgetThread(threadId: ThreadId): void {
-    const s = this.ctx.store;
-    const composer = this.ctx.composer;
-    delete s.composerStates[threadId];
-    composer.previewUndo.delete(s.threadKey(threadId));
-    composer.pendingSends.delete(threadId);
-    this.readingThreads.delete(threadId);
+  /** Drops reading state. An archived conversation keeps its draft for restoration. */
+  forgetThread(threadId: ThreadId, archive?: ThreadSummary): void {
+    const { store: s, composer } = this.ctx;
+    const preservePanel = archive?.archiveReason?.type === 'pr-merged';
+    if (archive && !archive.incognito) {
+      const input = s.composerStates[threadId];
+      if (input && (input.queued.length || preservePanel)) input.paused = true;
+    } else delete s.composerStates[threadId];
+    if (!preservePanel) {
+      composer.previewUndo.delete(s.threadKey(threadId));
+      composer.pendingSends.delete(threadId);
+      delete composer.staged[threadId];
+      rightPanel.forget(s.threadKey(threadId));
+    }
+    this.readingThreads.forget(threadId);
     this.readingPositions.delete(threadId);
     if (s.terminalShown(threadId)) s.hideTerminal(threadId);
-    rightPanel.forget(s.threadKey(threadId));
   }
 
   /** The open thread, archived from another client, stayed on screen with its panel; leaving it lets that go. */
   leaveArchived(next: ThreadId | null): void {
     const left = this.openThread;
-    if (left?.archived && left.id !== next) this.forgetThread(left.id);
+    if (left?.archived && left.id !== next) this.forgetThread(left.id, left);
   }
 
-  threadSnapshots(threadId: ThreadId): Set<Thread> {
-    return new Set([this.openThread, this.ctx.store.delegationThread].filter((thread): thread is Thread => thread?.id === threadId));
+  threadSnapshots(threadId: ThreadId): Thread[] {
+    return threadCopies(threadId, this.openThread, this.ctx.store.delegationThread, this.preloads.pages());
   }
 
-  messages(threadId: ThreadId, messageId: string): Set<Message> {
-    const messages = new Set<Message>();
+  messages(threadId: ThreadId, messageId: string): Message[] {
+    return messageCopies(this.threadSnapshots(threadId), messageId);
+  }
+
+  invalidateSync(threadId: ThreadId): void {
     for (const thread of this.threadSnapshots(threadId)) {
-      const message = thread.messages[lastIndexById(thread.messages, messageId)];
-      if (message) messages.add(message);
+      this.snapshots.changed(thread);
+      delete thread.messagesSync;
     }
-    return messages;
   }
 
   upsertTurn(threadId: ThreadId, turn: Thread['turns'][number]): void {
     for (const thread of this.threadSnapshots(threadId)) {
+      this.snapshots.changed(thread);
       const index = lastIndexById(thread.turns, turn.id);
       if (index >= 0) thread.turns[index] = turn;
       else thread.turns.push(turn);

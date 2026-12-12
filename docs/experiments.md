@@ -1,100 +1,80 @@
 # Experiments
 
-Enable these separately in Settings > Experiments. Switches are off by default
-and belong to this client device. They do not change another machine's settings.
-A phone has its own Experiments row under Settings, This phone.
+Experiments are features that are not finished yet. They can change or
+disappear, so each one has a switch in Settings, Experiments.
 
-## Whip
+Seven experiments exist today: the [new thread background](#new-thread-background),
+[Contacts](contacts.md), [Teams](mochis.md#teams),
+[automatic goals](goals.md#automatic-goals), session import,
+[background compaction](context.md) and the
+[live device stream](devices.md#live-device-stream). With session import on,
+Import a session, in the command palette and a project's menu, opens a Claude
+Code or Codex session started outside Boite as a thread.
 
-A small Whip icon sits beside the other controls in the sidebar footer and
-phone navigation. Throw it to pick up the animated rope from Boite Legacy:
-it follows the pointer, cracks on a fast flick, and falls off screen on a click.
-On a phone, drag the rope with a finger and release to drop it. Escape also drops it.
-The physics and canvas load only when the experiment is enabled; the animation
-loop and audio context close when it is turned off.
+## Where they exist
 
-Throwing also shakes the native Boite window and returns it to its original
-position. Maximized and fullscreen windows, browsers, phones and window managers
-that ignore positioning shake the interface instead. Hits do not overlap.
-Reduced motion disables the rope and shake, including when enabled during a throw.
+Experiments exist in Nightly builds only. A Release has no Experiments page
+and runs none of them, whatever was switched on before.
 
-## Chat files and previews
+A few are still being built and exist only in Boite Dev, the build made from
+the source code. There, each switch says whether it is in Nightly too or in
+Dev only.
 
-An agent can run `boite attach "reports/review.pdf"` to deliver a file in its
-conversation. The core snapshots up to 5 MB from the thread's working directory
-and saves the bytes with an assistant message. Relative and absolute paths must
-stay inside that directory, including resolved symlinks. A missing file,
-directory, oversized file or archived thread is refused. The thread must have
-at least one turn. Every provider can use this CLI command.
+- To try them, switch the machine to Nightly: in Settings, Machines and
+  updates, change the Release channel to Nightly
+  ([updates](updates.md#switch-between-release-and-nightly)). Nightly may
+  contain unfinished changes.
+- Going back to Release turns every experiment off. Your switches are kept:
+  they are as you left them the next time the machine runs a Nightly.
+- The machine your window is connected to decides. A phone or a browser
+  paired with a machine on a Release has no Experiments page either.
+- When an experiment is finished, it leaves this page and is on for everyone,
+  in a Release too. A finished feature you may want off gets its own switch
+  on the Settings page it belongs to.
 
-Published files remain downloadable after the source is edited or deleted,
-after a core restart, and with this experiment switched off. Paired phones can
-download the published snapshot. They cannot publish or browse arbitrary host
-files through the file APIs.
+## How the switches work
 
-With the experiment enabled, answers support Markdown file links, bare web
-URLs, local absolute paths, `file:///` links, and file paths inside inline code.
-Wrap the link destination in angle brackets for paths with spaces, such as
-`<reports/review one.pdf>`. Source references
-can carry `:line` or `#Lline`. Files resolve against the message's thread and
-owning machine. Links outside its working directory are refused. Published
-PDFs, images, audio and video have inline previews. Other files remain downloadable.
-Remote images are links, so reading an answer does not fetch a tracking image.
-Executable URL schemes and arbitrary HTML are not rendered.
+- Contacts, automatic goals, background compaction and the live device
+  stream run on a machine, not in a window: their switch belongs to the
+  machine picked at the top of the page, like the settings in System, and
+  every window connected to it sees the same state.
+- The other switches belong to the device you flip them on. They start off
+  and do not change another computer or phone.
+- For the switches of the device, a phone or a browser starts with those of
+  the desktop app on its computer, and follows it when they change. Settings
+  on a phone has its own Experiments row. Flipping one of them there keeps the
+  phone's own set; Same as the computer, at the top, follows the desktop app
+  again. A machine's switch flipped on a phone changes that machine for every
+  window, as it does from the computer.
 
-## Resident agents
+## New thread background
 
-The Agents page ([agents](agents.md)) and every button that leads there: the
-sidebar icon, the phone tab, the command palette row and the link from an agent's
-own thread. Turning
-the switch off closes the page if it is open. It hides the page only: agents
-already made keep their routines and missions on the core, which knows nothing
-of a client's experiments.
+An animated scene plays behind the empty new thread screen, drawn in thin
+dark lines around the heading and the message box: a wire tunnel, a tunnel of
+characters, contour lines or a belt of wire crates. It follows your theme and
+accent colour, and stays dim around the heading so the words remain easy to
+read.
 
-## Preview comments
+1. In Settings, Experiments, turn on New thread background.
+2. In Settings, Appearance, pick it under New thread background: Off,
+   Random or one of the four scenes. Random draws a scene each time the
+   screen opens, and may draw the same one again.
 
-Open a Browser tab in the integrated panel and choose Reference an element.
-Clicking an element inserts an `@element` mention at the cursor in the
-existing composer. Write around it and send normally. Draft text,
-attachments and queued messages stay intact. On a phone-sized window, selection
-returns to the composer. There is no separate comment form.
+The pick belongs to the device. A device that asks for reduced motion gets a
+still picture. On a device whose browser cannot draw it, the screen stays as
+it was.
 
-References stay inline with the text, in the accent color, in drafts and sent
-messages. Editing a mention removes its element association. Click
-one to reopen its thread's browser and highlight the element. A closed tab is
-reopened at the captured URL; a surviving tab that changed pages is refused.
-Missing elements and inaccessible pages report errors. Open shadow roots are
-supported, including sibling elements within them. The highlight follows scroll
-and resize for three seconds. Existing references remain clickable with the
-experiment switched off.
+## Finished experiments
 
-Each message carries up to eight typed references. The core validates the URL,
-mention positions, selector, shadow-root path, selected text and viewport bounds, then supplies
-them as labeled untrusted context to every agent. The visible message keeps
-only the user's prose and inline mentions. References survive queued sends,
-failed sends, idempotent retries and prompt recall. Stashing a referenced draft
-or sending it with `/goal` or `/loop` is refused explicitly, preserving the draft.
+| Feature | Where it is now |
+| --- | --- |
+| Mochis, the Grain theme, the prompt cache timer, pinned model quotas, actions shown in recordings | On, with no switch |
+| Whip | On, with a switch in Settings, Appearance ([first steps](first-steps.md#the-whip)) |
+| Council | On ([council](council.md)) |
+| Keep the prompt cache warm | Off by default, in Settings, System ([usage](usage.md)) |
+| Discord rich presence | Off by default, in every build, in Settings, General ([Discord rich presence](discord.md)) |
 
-Escape cancels selection. Switching off the experiment or leaving the surface
-cancels the picker. Desktop child webviews support selection across origins.
-The iframe test bridge only inspects accessible same-origin documents and
-reports inaccessible pages explicitly. Selected page content is untrusted data;
-it never grants the page access to host commands. This version does not attach
-a screenshot to the reference.
+## Going further
 
-## Verification
-
-`artifacts.test.ts` covers publication, path boundaries and byte preservation in
-the core. The end-to-end tests `artifacts.test.ts` and
-`preview-comments.test.ts` cover desktop and phone-sized interfaces. Preview
-unit tests cover owning-machine boundaries and selection validation.
-No live provider login is required.
-
-`whip.test.ts` covers the toggle, persistence, desktop and phone layout, whole
-interface movement, rope drawing and release, cancellation and reduced motion. `shell.test.ts` verifies
-native window movement and restoration, and refusal from a browser child webview.
-
-The opt-in `codex.live.test.ts` attachment case asks a real Codex process to
-discover file publication through `boite --help`. It checks the inherited CLI,
-delivery during the active turn, and unchanged bytes after deleting the source.
-It requires `BOITE_E2E_CODEX=1` and uses the default Codex login.
+- [Updates](updates.md): Release and Nightly.
+- Technical reference: [experiments](internals/experiments.md).

@@ -1,19 +1,40 @@
 //! Signed desktop updates. These commands never update a connected remote core.
-use std::{path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::HashMap, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::{Duration, Instant}};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
-use tauri_plugin_updater::{Update, UpdaterExt};
-use sha2::{Digest, Sha256};
+use tauri_plugin_updater::UpdaterExt;
+use crate::update_throttle::{Admit, Throttle};
 
-const RELEASES: &str = "https://api.github.com/repos/beboite/boite/releases";
-const DOWNLOADS: &str = "https://github.com/beboite/boite/releases/download/";
+mod cache;
+mod consent;
+mod pending;
+mod release;
+use pending::Pending;
+use release::{find_release, release_asset_url, FeedEntry, Lookup};
+#[cfg(test)]
+use release::{candidate, read_feed, tagged_release, Asset, Release};
+#[cfg(test)]
+mod feed_test;
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// Where a release's files may live. The repository moved from `beboite` to
+/// `mtsu-dev` on 2026-10-26; manifests published before the move name the old owner.
+const DOWNLOADS: [&str; 2] = ["https://github.com/mtsu-dev/boite/releases/download/", "https://github.com/beboite/boite/releases/download/"];
+
+/// Whether `url` is a file of the release tagged `tag`, under either owner.
+fn in_release(url: &str, tag: &str) -> bool {
+    DOWNLOADS.iter().any(|base| url.strip_prefix(base).and_then(|rest| rest.strip_prefix(tag))
+        .is_some_and(|file| file.starts_with('/') && file.len() > 1))
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Track { Stable, Nightly }
 impl Track {
     fn of(version: &str) -> Self {
         if version.contains("-nightly.") { Self::Nightly } else { Self::Stable }
+    }
+    fn name(self) -> &'static str {
+        match self { Self::Stable => "stable", Self::Nightly => "nightly" }
     }
 }
 
@@ -31,29 +52,46 @@ pub struct Snapshot {
     total: Option<u64>,
     error: Option<String>,
     supported: bool,
+    /// The automatic move from Nightly to Release, kept once seen (`consent`).
+    moved_to_release: Option<consent::Moved>,
 }
 
-struct Pending { update: Update, path: Option<PathBuf>, digest: Option<[u8; 32]> }
-impl Drop for Pending {
-    fn drop(&mut self) { if let Some(path) = &self.path { let _ = std::fs::remove_file(path); } }
-}
 pub struct AppUpdater {
     snapshot: Mutex<Snapshot>,
     pending: Mutex<Option<Pending>>,
     busy: AtomicBool,
+    directory: PathBuf,
     preference: PathBuf,
     cache: PathBuf,
+    quiet_restart: PathBuf,
     install: Arc<Mutex<crate::update_stop::InstallState>>,
+    /// When the release API may be asked again (`update_throttle`).
+    throttle: Mutex<Throttle<Track>>,
+    feeds: Mutex<HashMap<Track, FeedEntry>>,
 }
 struct Operation<'a>(&'a AtomicBool);
 impl Drop for Operation<'_> { fn drop(&mut self) { self.0.store(false, Ordering::Release); } }
 
 impl AppUpdater {
+    #[cfg(windows)]
+    pub(crate) fn install_control(&self) -> Arc<Mutex<crate::update_stop::InstallState>> {
+        self.install.clone()
+    }
+
+    fn finish_install(&self, app: &AppHandle) {
+        if let Some(core) = app.try_state::<crate::local_core::CoreState>() { core.release_hold(); }
+        let restart = self.install.lock().unwrap().finish();
+        #[cfg(windows)]
+        if restart { crate::platform::watch::restart_webview(app); }
+        #[cfg(not(windows))]
+        let _ = restart;
+    }
+
     pub fn new(version: String, directory: PathBuf, supported: bool) -> Self {
         let current_channel = Track::of(&version);
         let preference = directory.join("update-channel.json");
         let mut error = None;
-        let channel = match std::fs::read(&preference) {
+        let in_force = match std::fs::read(&preference) {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(track) => track,
                 Err(e) => { error = Some(format!("{}: expected stable or nightly: {e}", preference.display())); current_channel }
@@ -61,44 +99,113 @@ impl AppUpdater {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => current_channel,
             Err(e) => { error = Some(format!("{}: {e}", preference.display())); current_channel }
         };
-        let cache = directory.join("pending-update.bin");
-        // A process-local Update handle owns the verified payload. A crashed
-        // previous process cannot leave an installable, unverified cache behind.
-        let _ = std::fs::remove_file(&cache);
+        let (channel, moved_to_release) = consent::start(supported, &directory, &preference, in_force, &version, &mut error);
+        let _ = std::fs::remove_file(directory.join("pending-update.bin"));
+        let cache = directory.join("verified-update.bin");
+        if supported {
+            cache::remove_installed(&cache, &version);
+            #[cfg(windows)]
+            crate::platform::windows_installer::discard(&cache.with_extension("exe"));
+        }
+        let quiet_restart = directory.join(crate::autostart::QUIET_RESTART_FILE);
         Self { snapshot: Mutex::new(Snapshot {
             phase: if error.is_some() { "error" } else { "idle" }.into(), current_version: version,
             current_channel, channel, version: None, notes: None, published_at: None,
-            received: 0, total: None, error, supported,
-        }), pending: Mutex::new(None), busy: AtomicBool::new(false), preference, cache,
-            install: Arc::new(Mutex::new(crate::update_stop::InstallState::Idle)) }
+            received: 0, total: None, error, supported, moved_to_release,
+        }), pending: Mutex::new(None), busy: AtomicBool::new(false), directory, preference, cache,
+            quiet_restart, install: Arc::new(Mutex::new(crate::update_stop::InstallState::Idle)), throttle: Mutex::new(Throttle::default()),
+            feeds: Mutex::new(HashMap::new()) }
     }
     fn begin(&self) -> Result<Operation<'_>, String> {
-        if !self.snapshot.lock().unwrap().supported { return Err("Updates require an installed Windows x64 build of Boite".into()); }
+        if !self.snapshot.lock().unwrap().supported { return Err(UNSUPPORTED.into()); }
         self.busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "An app update operation is already running".to_string())?;
         Ok(Operation(&self.busy))
     }
     fn change(&self, app: &AppHandle, f: impl FnOnce(&mut Snapshot)) -> Snapshot {
-        let snapshot = { let mut state = self.snapshot.lock().unwrap(); f(&mut state); state.clone() };
+        let (snapshot, before) = {
+            let mut state = self.snapshot.lock().unwrap();
+            let before = state.phase.clone();
+            f(&mut state);
+            (state.clone(), before)
+        };
+        // Progress events repeat a phase ten times a second; only a new phase is a line.
+        if snapshot.phase != before && snapshot.phase != "error" { log_phase(&snapshot, &before); }
         let _ = app.emit_to(crate::browser::MAIN_LABEL, "app-update", &snapshot);
         snapshot
     }
     fn fail(&self, app: &AppHandle, error: String) -> Snapshot {
+        let phase = self.snapshot.lock().unwrap().phase.clone();
+        crate::shell_log::error("updater", "shell.update.failed",
+            format!("the app update failed while {phase}: {error}"), serde_json::json!({ "phase": phase }));
         self.pending.lock().unwrap().take();
         self.change(app, |s| { s.phase = "error".into(); s.error = Some(error); })
     }
+    /// The update downloaded and verified before this check (`restore_cached`).
+    async fn restore(&self, app: &AppHandle, channel: Track) -> Option<Pending> {
+        let (update, bytes) = restore_cached(bounded(app.updater_builder(), READ_TIMEOUT), &self.cache, channel).await?;
+        Pending::prepare(update, Some(bytes), &self.cache).await.ok()
+    }
+    /// A failed check that found the earlier download (`restore`): ready, as before the check.
+    fn restored(&self, app: &AppHandle, pending: Pending, reason: &str) -> Snapshot {
+        let version = pending.update.version.clone();
+        crate::shell_log::warn("updater", "shell.update.restored",
+            format!("the update check failed ({reason}); app update {version}, downloaded and verified before, stays ready"),
+            serde_json::json!({ "version": version }));
+        let (length, notes) = (pending.length(), pending.update.body.clone());
+        *self.pending.lock().unwrap() = Some(pending);
+        self.change(app, |s| { s.phase = "ready".into(); s.version = Some(version);
+            s.received = length.unwrap_or(0); s.total = length; s.notes = notes; })
+    }
+    /// GitHub's rate limit: a warning, once per refusal, and a status that
+    /// says when the next automatic check goes, instead of an error per retry.
+    fn limited(&self, app: &AppHandle, wait: Duration) -> Snapshot {
+        let minutes = wait.as_secs().div_ceil(60);
+        crate::shell_log::warn("updater", "shell.update.limited",
+            format!("GitHub refused the release lookup for its rate limit; the next automatic check waits {minutes} min"),
+            serde_json::json!({ "waitSeconds": wait.as_secs() }));
+        self.pending.lock().unwrap().take();
+        self.change(app, |s| { s.phase = "error".into();
+            s.error = Some(format!("GitHub is limiting release lookups from this network: the next automatic check waits {minutes} min")); })
+    }
 }
 
-#[derive(Deserialize)]
-struct Asset { name: String, browser_download_url: String }
-#[derive(Deserialize)]
-struct Release { tag_name: String, draft: bool, assets: Vec<Asset>, published_at: Option<String>, body: Option<String> }
+/// One line per updater step: checking, available, current, downloading,
+/// ready, waiting, installing.
+fn log_phase(snapshot: &Snapshot, before: &str) {
+    let version = snapshot.version.as_deref().unwrap_or("");
+    let channel = snapshot.channel.name();
+    let message = match snapshot.phase.as_str() {
+        "checking" => format!("checking the {channel} channel for an app update from {}", snapshot.current_version),
+        "available" => format!("app update {version} is available on the {channel} channel"),
+        "current" => format!("{} is the newest {channel} release", snapshot.current_version),
+        "blocked" => format!("{version} on the {channel} channel cannot read this app's data yet"),
+        "downloading" => format!("downloading app update {version}"),
+        "ready" if before == "downloading" || before == "checking" => format!("app update {version} verified, {} bytes", snapshot.received),
+        "ready" => format!("app update {version} is ready again; the install did not start"),
+        "waiting" => format!("waiting for the core to hand over its turns before installing {version}"),
+        "installing" => format!("installing app update {version}"),
+        other => format!("the app updater moved to {other}"),
+    };
+    crate::shell_log::info("updater", "shell.update.phase", message, serde_json::json!({
+        "phase": snapshot.phase, "from": before, "channel": channel, "version": version,
+        "currentVersion": snapshot.current_version, "bytes": snapshot.received,
+    }));
+}
 
-fn candidate(releases: &[Release], track: Track) -> Option<&Release> {
-    releases.iter().filter(|r| !r.draft && Track::of(&r.tag_name) == track
-        && r.assets.iter().any(|a| a.name == "latest.json"))
-        .filter_map(|r| semver::Version::parse(r.tag_name.trim_start_matches('v')).ok().map(|v| (v, r)))
-        .max_by(|a, b| a.0.cmp(&b.0)).map(|(_, r)| r)
+const UNSUPPORTED: &str = "Updates require an installed Boite: the Windows x64 installer, a macOS application or a Linux .deb or AppImage";
+
+/// Whether this executable came from a package the updater can replace, the
+/// same packages `latest.json` names: the NSIS installer on Windows x64, the
+/// application bundle on macOS, a .deb or an AppImage on Linux x64 and ARM64.
+/// The bundler stamps the Linux package type into the binary; a bare build
+/// reports none and is left alone.
+pub fn replaceable_package() -> bool {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    if cfg!(windows) { return cfg!(target_arch = "x86_64"); }
+    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) { return false; }
+    if cfg!(target_os = "macos") { return true; }
+    cfg!(target_os = "linux") && matches!(bundle_type(), Some(BundleType::Deb | BundleType::AppImage))
 }
 
 /// How long a connection may take to open, and how long an open one may stay
@@ -126,30 +233,26 @@ fn release_client(read: Duration) -> Result<reqwest::Client, String> {
         .connect_timeout(CONNECT_TIMEOUT).read_timeout(read).build().map_err(|e| e.to_string())
 }
 
-async fn find_release(track: Track) -> Result<Release, String> {
-    // The listing arrives gzipped, a quarter of its size, and pages of release
-    // notes grow with every nightly: a total deadline would fail every check
-    // on a slow link once they are large enough.
-    let client = release_client(READ_TIMEOUT)?;
-    for page in 1..=10 {
-        let releases: Vec<Release> = client.get(format!("{RELEASES}?per_page=100&page={page}"))
-            .send().await.map_err(|e| format!("Release lookup failed: {e}"))?
-            .error_for_status().map_err(|e| format!("Release lookup failed: {e}"))?
-            .json().await.map_err(|e| format!("Invalid release list: {e}"))?;
-        if let Some(selected) = candidate(&releases, track) {
-            let tag = selected.tag_name.clone();
-            return Ok(releases.into_iter().find(|r| r.tag_name == tag).unwrap());
-        }
-        if releases.len() < 100 { break; }
-    }
-    Err(format!("No signed {track:?} desktop release is published yet"))
+/// The journal schema of the core this build ships (build.rs reads it from
+/// packages/core/src/journal/schema.ts). The data on disk is at this version.
+fn journal_schema() -> u64 {
+    env!("BOITE_JOURNAL_SCHEMA").parse().expect("build.rs writes a number")
 }
 
-fn release_asset_url(release: &Release) -> Result<&str, String> {
-    let asset = release.assets.iter().find(|a| a.name == "latest.json").ok_or("Release is missing latest.json")?;
-    let expected = format!("{DOWNLOADS}{}/latest.json", release.tag_name);
-    if asset.browser_download_url != expected { return Err(format!("latest.json URL must equal {expected}")); }
-    Ok(&asset.browser_download_url)
+/// The one release published before `journal_schema` whose schema is known:
+/// v0.1.0 writes 50. Nightlies before the field wrote 49 or 50, and nothing
+/// in their manifest tells which.
+const BEFORE_FIELD: (&str, u64) = ("0.1.0", 50);
+
+/// The schema of a release older than this build's data, read from its
+/// latest.json; 0 when the manifest does not say. A core refuses a journal
+/// newer than it knows and exits, so such a release is never offered: going
+/// back from Nightly to Release waits for a release that reads what Nightly
+/// wrote, and a nightly that does not say waits for the next one.
+fn reads_less_than(manifest: &serde_json::Value, ours: u64) -> Option<u64> {
+    let known = || (manifest.get("version").and_then(serde_json::Value::as_str) == Some(BEFORE_FIELD.0)).then_some(BEFORE_FIELD.1);
+    let theirs = manifest.get("journal_schema").and_then(serde_json::Value::as_u64).or_else(known).unwrap_or(0);
+    (theirs < ours).then_some(theirs)
 }
 
 fn offer_version(current: &semver::Version, next: &semver::Version, track: Track) -> bool {
@@ -162,13 +265,13 @@ fn offer_version(current: &semver::Version, next: &semver::Version, track: Track
 /// way to check again. Nightlies up to 2026-09-26 did that on every check,
 /// when building the release client panicked. The work of each command runs
 /// through this, so a panic ends as an error the card can retry.
-async fn unwinding<T>(work: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+async fn unwinding<T, E: From<String>>(work: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
     use futures_util::FutureExt;
     std::panic::AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|panic| {
         let reason = panic.downcast_ref::<&str>().copied()
             .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("no reason given");
-        Err(format!("The updater stopped unexpectedly: {reason}"))
+        Err(format!("The updater stopped unexpectedly: {reason}").into())
     })
 }
 
@@ -178,62 +281,203 @@ pub fn app_update_status(webview: Webview, state: State<'_, AppUpdater>) -> Resu
     Ok(state.snapshot.lock().unwrap().clone())
 }
 
+/// A policy is a few hundred bytes; past the core's limit a file is not one.
+const MAX_POLICY_BYTES: u64 = 256 * 1024;
+
+/// The machine's admin policy file (docs/internals/enterprise.md), as the core finds it:
+/// the platform's location, else `BOITE_POLICY_FILE` when that one is absent.
+fn policy_file() -> PathBuf {
+    let machines = if cfg!(windows) {
+        let at = |root: PathBuf| root.join("Boite").join("policy.json");
+        let named = at(PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into())));
+        // `ProgramData` is the user's environment too: the default location, when it holds a file, wins over it.
+        let default = at(PathBuf::from("C:\\ProgramData"));
+        if named == default { vec![named] } else { vec![default, named] }
+    } else if cfg!(target_os = "macos") {
+        vec![PathBuf::from("/Library/Application Support/Boite/policy.json")]
+    } else {
+        vec![PathBuf::from("/etc/boite/policy.json")]
+    };
+    first_present(&machines).unwrap_or_else(|| match std::env::var_os("BOITE_POLICY_FILE") {
+        Some(named) if !named.is_empty() => PathBuf::from(named),
+        _ => machines[0].clone(),
+    })
+}
+
+/// The first location holding a file. One that cannot be checked counts as
+/// there, so reading it fails closed instead of falling back.
+fn first_present(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths.iter().find(|path| !matches!(path.try_exists(), Ok(false))).cloned()
+}
+
+/// The policy's text: none when the file is absent, and an empty text, which
+/// fails closed, when it cannot be read or is larger than the core accepts.
+fn read_policy(file: &std::path::Path) -> Option<String> {
+    use std::io::Read as _;
+    let opened = match std::fs::File::open(file) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(String::new()),
+    };
+    let mut text = String::new();
+    match opened.take(MAX_POLICY_BYTES + 1).read_to_string(&mut text) {
+        Ok(read) if read as u64 <= MAX_POLICY_BYTES => Some(text),
+        _ => Some(String::new()),
+    }
+}
+
+/// The refusal the policy's `updates.app` gives the updater. Invalid policy
+/// fails closed. Check allows manual installs and disables quiet installs.
+fn app_updates_refusal(text: Option<&str>, file: &str, automatic_install: bool) -> Option<String> {
+    let text = text?;
+    let refusal = || Some(format!("Desktop app updates: blocked by your organization's policy, key updates.app in {file}"));
+    let Ok(policy) = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')) else { return refusal() };
+    let Some(policy) = policy.as_object() else { return refusal() };
+    let Some(updates) = policy.get("updates")?.as_object() else { return refusal() };
+    match updates.get("app").map(|value| value.as_str()) {
+        None | Some(Some("auto")) => None,
+        Some(Some("check")) if !automatic_install => None,
+        _ => refusal(),
+    }
+}
+
+fn app_updates_blocked(automatic_install: bool) -> Result<(), String> {
+    let file = policy_file();
+    let text = read_policy(&file);
+    match app_updates_refusal(text.as_deref(), &file.display().to_string(), automatic_install) { Some(message) => Err(message), None => Ok(()) }
+}
+
 #[tauri::command]
-pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>, channel: Track) -> Result<Snapshot, String> {
+pub async fn app_update_check(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>, channel: Track, force: Option<bool>,
+    consent: Option<bool>) -> Result<Snapshot, String> {
     crate::browser::only_main(&webview)?;
-    let _operation = state.begin()?;
-    state.pending.lock().unwrap().take();
+    app_updates_blocked(false)?;
+    let _operation = match state.begin() {
+        Ok(operation) => operation,
+        Err(e) => {
+            // A check of this channel already on its way answers this one too, through its event.
+            let now = state.snapshot.lock().unwrap().clone();
+            if now.phase == "checking" && now.channel == channel { return Ok(now); }
+            return Err(e);
+        }
+    };
+    // Validate and save under the same operation guard as a Release check that can revoke consent.
+    if let Some(refusal) = consent::refusal(&state.directory, channel, consent == Some(true)) { return Err(refusal); }
+    let current = state.snapshot.lock().unwrap().clone();
+    let holds = current.channel == channel && matches!(current.phase.as_str(), "current" | "available" | "blocked");
+    if state.throttle.lock().unwrap().admit(channel, holds, force.unwrap_or(false), Instant::now()) != Admit::Run { return Ok(current); }
+    consent::save_channel(&state.directory, &state.preference, channel, &current.current_version, crate::shell_log::unix_ms())?;
+    let previous = state.pending.lock().unwrap().take();
     state.change(&app, |s| { s.phase = "checking".into(); s.channel = channel; s.error = None;
         s.version = None; s.notes = None; s.published_at = None; s.received = 0; s.total = None; });
-    let result = unwinding(async {
-        let temporary = state.preference.with_extension("tmp");
-        std::fs::write(&temporary, serde_json::to_vec(&channel).unwrap()).map_err(|e| format!("Cannot save update channel: {e}"))?;
-        std::fs::rename(temporary, &state.preference).map_err(|e| format!("Cannot save update channel: {e}"))?;
-        let release = find_release(channel).await?;
+    let result: Result<Snapshot, Lookup> = unwinding(async {
+        let Some(release) = find_release(channel, &current.current_version, &state.feeds).await? else {
+            return Ok(state.change(&app, |s| { s.phase = "current".into(); }));
+        };
         let endpoint = release_asset_url(&release)?.parse().map_err(|e| format!("Invalid manifest URL: {e}"))?;
         let update = bounded(app.updater_builder(), READ_TIMEOUT).endpoints(vec![endpoint]).map_err(|e| e.to_string())?
             .version_comparator(move |current, release| offer_version(&current, &release.version, channel))
             .build().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
         if let Some(update) = update {
             if update.version != release.tag_name.trim_start_matches('v') { return Err("Update manifest version disagrees with release tag".into()); }
-            if !update.download_url.as_str().starts_with(&format!("{DOWNLOADS}{}/", release.tag_name)) {
+            if !in_release(update.download_url.as_str(), &release.tag_name) {
                 return Err("Update payload URL must belong to the selected Boite release".into());
             }
             let version = update.version.clone();
-            *state.pending.lock().unwrap() = Some(Pending { update, path: None, digest: None });
-            Ok(state.change(&app, |s| { s.phase = "available".into(); s.version = Some(version);
+            if reads_less_than(&update.raw_json, journal_schema()).is_some() {
+                return Ok(state.change(&app, |s| { s.phase = "blocked".into(); s.version = Some(version);
+                    s.notes = release.body; s.published_at = release.published_at; }));
+            }
+            let pending = match previous.filter(|pending| pending.update.version == update.version
+                && pending.update.signature == update.signature && pending.length().is_some()) {
+                Some(mut pending) => { pending.update = update; pending }
+                None => {
+                    let bytes = cache::load(&state.cache, &update).await?;
+                    // A package cached by a build that kept no manifest beside it.
+                    if bytes.is_some() { cache::remember(&state.cache, &update).await?; }
+                    Pending::prepare(update, bytes, &state.cache).await?
+                }
+            };
+            let length = pending.length();
+            *state.pending.lock().unwrap() = Some(pending);
+            Ok(state.change(&app, |s| { s.phase = if length.is_some() { "ready" } else { "available" }.into();
+                s.version = Some(version); s.received = length.unwrap_or(0); s.total = length;
                 s.notes = release.body; s.published_at = release.published_at; }))
         } else { Ok(state.change(&app, |s| s.phase = "current".into())) }
     }).await;
-    Ok(result.unwrap_or_else(|e| state.fail(&app, e)))
+    let now = Instant::now();
+    let lookup = match result {
+        Ok(snapshot) => { state.throttle.lock().unwrap().answered(channel, now); return Ok(snapshot); }
+        Err(lookup) => lookup,
+    };
+    // The check failed, but a package downloaded and verified before is still
+    // newer than this app: it stays installable, as it was before the restart.
+    let restored = state.restore(&app, channel).await;
+    Ok(match lookup {
+        Lookup::Limited(named) => {
+            let wait = state.throttle.lock().unwrap().refused(named, now);
+            match restored { Some(pending) => state.restored(&app, pending, "GitHub's rate limit"), None => state.limited(&app, wait) }
+        }
+        Lookup::Failed(e) => {
+            state.throttle.lock().unwrap().failed();
+            match restored { Some(pending) => state.restored(&app, pending, &e), None => state.fail(&app, e) }
+        }
+    })
+}
+
+/// The package `cache` holds and the manifest kept beside it, when that
+/// package is still an update of this app on `channel`. Nothing is fetched:
+/// `restore_update` requires the signature to name the manifest's version,
+/// and the bytes are verified against that signature again.
+async fn restore_cached(builder: tauri_plugin_updater::UpdaterBuilder, cache: &std::path::Path, channel: Track) -> Option<(tauri_plugin_updater::Update, Vec<u8>)> {
+    let manifest = cache::manifest(cache)?;
+    // `build` requires an endpoint; restoring never requests it.
+    let endpoint = format!("{}latest.json", DOWNLOADS[0]).parse().ok()?;
+    let update = builder.endpoints(vec![endpoint]).ok()?
+        .version_comparator(move |current, release| offer_version(&current, &release.version, channel))
+        .build().ok()?.restore_update(manifest).ok()??;
+    if !in_release(update.download_url.as_str(), &format!("v{}", update.version)) { return None; }
+    if reads_less_than(&update.raw_json, journal_schema()).is_some() { return None; }
+    let bytes = cache::load(cache, &update).await.ok()??;
+    Some((update, bytes))
+}
+
+/// The owner saw the notice of the move to Release, or acted on the card that
+/// showed it. The marker stays, read, for a later list of messages.
+#[tauri::command]
+pub fn app_update_moved_seen(webview: Webview, state: State<'_, AppUpdater>) -> Result<Snapshot, String> {
+    crate::browser::only_main(&webview)?;
+    let mut snapshot = state.snapshot.lock().unwrap();
+    snapshot.moved_to_release = consent::mark_seen(&state.directory)?;
+    Ok(snapshot.clone())
 }
 
 #[tauri::command]
 pub async fn app_update_download(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>) -> Result<Snapshot, String> {
     crate::browser::only_main(&webview)?;
+    app_updates_blocked(false)?;
     let _operation = state.begin()?;
     if state.snapshot.lock().unwrap().phase != "available" { return Err("Check for an available update before downloading".into()); }
     let update = state.pending.lock().unwrap().as_ref().ok_or("No update to download")?.update.clone();
     state.change(&app, |s| { s.phase = "downloading".into(); s.received = 0; s.total = None; });
-    let mut received = 0;
     let mut emitted = Instant::now();
     let result = unwinding(async {
-        update.download(|length, total| {
-            received += length as u64;
+        cache::download(&state.cache, &update, |received, total| {
             // At most ten UI events per second, regardless of network chunk size.
             if emitted.elapsed() >= Duration::from_millis(100) {
                 state.change(&app, |s| { s.received = received; s.total = total; });
                 emitted = Instant::now();
             }
-        }, || {}).await.map_err(|e| e.to_string())
+        }).await
     }).await;
     match result {
         Ok(bytes) => {
-            if let Err(e) = std::fs::write(&state.cache, &bytes) { return Ok(state.fail(&app, format!("Cannot cache update: {e}"))); }
             let size = bytes.len() as u64;
-            let digest: [u8; 32] = Sha256::digest(&bytes).into();
-            drop(bytes);
-            if let Some(pending) = state.pending.lock().unwrap().as_mut() { pending.path = Some(state.cache.clone()); pending.digest = Some(digest); }
+            let pending = match Pending::prepare(update, Some(bytes), &state.cache).await {
+                Ok(pending) => pending,
+                Err(error) => return Ok(state.fail(&app, error)),
+            };
+            *state.pending.lock().unwrap() = Some(pending);
             Ok(state.change(&app, |s| { s.phase = "ready".into(); s.received = size; s.total = Some(size); }))
         }
         Err(e) => Ok(state.fail(&app, e)),
@@ -246,64 +490,106 @@ pub async fn app_update_cancel_install(webview: Webview, state: State<'_, AppUpd
     let control = state.install.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut install = control.lock().map_err(|_| "update admission state is poisoned")?;
-        if *install != crate::update_stop::InstallState::Waiting { return Ok(false); }
-        *install = crate::update_stop::InstallState::Cancelled;
-        Ok(true)
+        Ok(install.cancel())
     }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn app_update_install(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>) -> Result<(), String> {
     crate::browser::only_main(&webview)?;
+    install(app, state, false).await.map(|_| ())
+}
+
+/// The automatic install (`autoInstallUpdates`): only while the window is in
+/// the tray and the core grants an idle stop, never the handoff that ends
+/// running turns. False when it is not the moment: the release stays ready.
+#[tauri::command]
+pub async fn app_update_install_quietly(webview: Webview, app: AppHandle, state: State<'_, AppUpdater>) -> Result<bool, String> {
+    crate::browser::only_main(&webview)?;
+    install(app, state, true).await
+}
+
+async fn install(app: AppHandle, state: State<'_, AppUpdater>, quiet: bool) -> Result<bool, String> {
+    app_updates_blocked(quiet)?;
     let _operation = state.begin()?;
     if state.snapshot.lock().unwrap().phase != "ready" { return Err("Download and verify an update before installing".into()); }
+    // A window on screen may be in use, even with nothing running: its restart would take it away.
+    if quiet && crate::window::main_window(&app).is_some_and(|window| window.is_visible().unwrap_or(true)) { return Ok(false); }
     let pending = state.pending.lock().unwrap().take().ok_or("No downloaded update")?;
-    let bytes = match std::fs::read(pending.path.as_ref().ok_or("Missing update payload")?) {
-        Ok(bytes) => bytes,
-        Err(e) => { let error = format!("Cannot read downloaded update: {e}"); state.fail(&app, error.clone()); return Err(error); }
-    };
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    if pending.digest != Some(digest) {
-        let error = "Downloaded update changed after signature verification".to_string();
-        state.fail(&app, error.clone()); return Err(error);
+    let bytes = pending.length().ok_or("Missing verified update payload")?;
+    if !state.install.lock().unwrap().start() {
+        *state.pending.lock().unwrap() = Some(pending);
+        return Ok(false);
     }
-    *state.install.lock().unwrap() = crate::update_stop::InstallState::Waiting;
-    state.change(&app, |s| s.phase = "waiting".into());
+    // Nobody waits on an automatic install: it says nothing until the core has agreed to stop.
+    if !quiet { state.change(&app, |s| { s.phase = "waiting".into(); s.error = None; }); }
     let core = app.clone();
     let control = state.install.clone();
+    let locks_data = !cfg!(windows) || pending.update.raw_json.get("windows_data_lock").and_then(serde_json::Value::as_bool) == Some(true);
     let stopped = tauri::async_runtime::spawn_blocking(move || match core.try_state::<crate::local_core::CoreState>() {
-        Some(engine) => engine.wait_for_install(&control, || {
-            core.state::<AppUpdater>().change(&core, |s| s.phase = "installing".into());
+        // Checked again right before the core is asked: a window restored from the tray meanwhile calls it off.
+        Some(engine) => engine.wait_for_install(&control, quiet, locks_data, || {
+            app_updates_blocked(quiet)?;
+            Ok(!quiet || !crate::window::main_window(&core).is_some_and(|window| window.is_visible().unwrap_or(true)))
+        }, || {
+            core.state::<AppUpdater>().change(&core, |s| { s.phase = "installing".into(); s.error = None; });
         }),
         None => Err("the shell has no local core state; nothing was installed".into()),
     }).await;
     match stopped {
         Ok(Ok(true)) => {},
         Ok(Ok(false)) => {
-            *state.install.lock().unwrap() = crate::update_stop::InstallState::Idle;
             *state.pending.lock().unwrap() = Some(pending);
             state.change(&app, |s| { s.phase = "ready".into(); s.error = None; });
-            return Ok(());
+            state.finish_install(&app);
+            return Ok(false);
         },
         outcome => {
-            *state.install.lock().unwrap() = crate::update_stop::InstallState::Idle;
             let error = match outcome { Ok(Err(e)) => e, Err(e) => e.to_string(), _ => unreachable!() };
-            state.fail(&app, error.clone());
+            *state.pending.lock().unwrap() = Some(pending);
+            state.change(&app, |s| { s.phase = "ready".into(); s.error = Some(error.clone()); });
+            state.finish_install(&app);
             return Err(error);
         }
     }
-    // The in-memory digest ties these exact bytes to the verified download.
-    // On Windows Tauri exits once the installer launches. If it cannot
-    // launch, the hold is released and the window's next reconnect starts the
-    // engine again.
-    let result = tauri::async_runtime::spawn_blocking(move || pending.update.install(bytes)).await;
+    if quiet { let _ = std::fs::write(&state.quiet_restart, ""); }
+    // If launch fails, the next reconnect restarts the core.
+    let version = pending.update.version.clone();
+    crate::shell_log::info("updater", "shell.update.install", format!("starting the installer for app update {version}; the shell exits or restarts next"),
+        serde_json::json!({ "version": version, "bytes": bytes }));
+    crate::shell_log::flush(Duration::from_millis(500));
+    let installer_app = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let installed = crate::update_stop::launch_if_allowed(
+            || app_updates_blocked(quiet),
+            || pending.install(&installer_app),
+        );
+        (pending, installed)
+    }).await;
     match result {
-        Ok(Ok(())) => { app.restart(); }
+        Ok((_pending, Ok(()))) => {
+            // On Windows the launch path exits once the installer starts.
+            std::env::set_var(crate::RESTARTED_AFTER_UPDATE, "1");
+            crate::shell_log::info("updater", "shell.update.restart", format!("app update {version} installed; restarting the shell"), serde_json::json!({ "version": version }));
+            crate::shell_log::flush(Duration::from_millis(500));
+            app.restart();
+        }
         outcome => {
-            if let Some(core) = app.try_state::<crate::local_core::CoreState>() { core.release_hold(); }
-            *state.install.lock().unwrap() = crate::update_stop::InstallState::Idle;
-            let error = match outcome { Ok(Err(e)) => e.to_string(), Err(e) => e.to_string(), _ => unreachable!() };
-            state.fail(&app, error.clone());
+            let _ = std::fs::remove_file(&state.quiet_restart);
+            let error = match outcome {
+                Ok((pending, Err(error))) => {
+                    *state.pending.lock().unwrap() = Some(pending);
+                    state.change(&app, |s| { s.phase = "ready".into(); s.error = Some(error.clone()); });
+                    error
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    state.fail(&app, error.clone());
+                    error
+                }
+                Ok((_, Ok(()))) => unreachable!(),
+            };
+            state.finish_install(&app);
             Err(error)
         }
     }
@@ -312,9 +598,38 @@ pub async fn app_update_install(webview: Webview, app: AppHandle, state: State<'
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn admin_policy_turns_app_updates_off_and_fails_closed() {
+        assert_eq!(app_updates_refusal(None, "p.json", true), None);
+        assert_eq!(app_updates_refusal(Some("{}"), "p.json", true), None);
+        assert_eq!(app_updates_refusal(Some(r#"{"updates":{"app":"check"}}"#), "p.json", false), None);
+        assert!(app_updates_refusal(Some(r#"{"updates":{"app":"check"}}"#), "p.json", true).is_some());
+        assert!(app_updates_refusal(Some(r#"{"updates":{"app":"off"}}"#), "p.json", false).unwrap().contains("updates.app in p.json"));
+        assert!(app_updates_refusal(Some(r#"{"updates":{"app":"never"}}"#), "p.json", false).is_some());
+        assert!(app_updates_refusal(Some("{not json"), "p.json", false).is_some());
+    }
+    #[test]
+    fn policy_read_is_bounded_and_the_first_present_location_wins() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("boite-updater-policy-{}-{nanos}", std::process::id()));
+        // Created here or the test fails: the cleanup below removes only what this run made.
+        std::fs::create_dir(&dir).unwrap();
+        let small = dir.join("small.json");
+        std::fs::write(&small, r#"{"updates":{"app":"check"}}"#).unwrap();
+        assert_eq!(read_policy(&small).as_deref(), Some(r#"{"updates":{"app":"check"}}"#));
+        assert_eq!(read_policy(&dir.join("missing.json")), None);
+        // Past the core's limit a file that parses still fails closed.
+        let large = dir.join("large.json");
+        std::fs::write(&large, format!("{{\"pad\":\"{}\"}}", "x".repeat(MAX_POLICY_BYTES as usize))).unwrap();
+        assert_eq!(read_policy(&large).as_deref(), Some(""));
+        assert!(app_updates_refusal(read_policy(&large).as_deref(), "p.json", false).is_some());
+        assert_eq!(first_present(&[dir.join("missing.json"), small.clone()]), Some(small));
+        assert_eq!(first_present(&[dir.join("missing.json")]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     fn release(tag: &str, draft: bool, signed: bool) -> Release {
         Release { tag_name: tag.into(), draft, published_at: None, body: None,
-            assets: if signed { vec![Asset { name: "latest.json".into(), browser_download_url: format!("{DOWNLOADS}{tag}/latest.json") }] } else { vec![] } }
+            assets: if signed { vec![Asset { name: "latest.json".into(), browser_download_url: format!("{}{tag}/latest.json", DOWNLOADS[0]) }] } else { vec![] } }
     }
     #[test]
     fn stable_includes_beta_but_never_nightly_drafts_or_unsigned_builds() {
@@ -327,8 +642,22 @@ mod tests {
     fn release_manifest_must_be_attached_to_the_selected_release() {
         let mut r = release("v2.0.0", false, true);
         assert!(release_asset_url(&r).is_ok());
-        r.assets[0].browser_download_url = "https://example.com/latest.json".into();
-        assert!(release_asset_url(&r).is_err());
+        // Releases listed before the move from beboite still name the old owner.
+        r.assets[0].browser_download_url = "https://github.com/beboite/boite/releases/download/v2.0.0/latest.json".into();
+        assert!(release_asset_url(&r).is_ok());
+        for url in ["https://example.com/latest.json", "https://github.com/other/boite/releases/download/v2.0.0/latest.json",
+            "https://github.com/mtsu-dev/boite/releases/download/v2.0.1/latest.json", "https://github.com/mtsu-dev/boite/releases/download/v2.0.0/Boite.exe"] {
+            r.assets[0].browser_download_url = url.into();
+            assert!(release_asset_url(&r).is_err(), "{url}");
+        }
+    }
+    #[test]
+    fn a_payload_must_belong_to_the_selected_release_under_either_owner() {
+        assert!(in_release("https://github.com/mtsu-dev/boite/releases/download/v2.0.0/Boite_2.0.0_x64-setup.exe", "v2.0.0"));
+        assert!(in_release("https://github.com/beboite/boite/releases/download/v2.0.0/Boite_2.0.0_x64-setup.exe", "v2.0.0"));
+        assert!(!in_release("https://github.com/mtsu-dev/boite/releases/download/v2.0.0.1/Boite.exe", "v2.0.0"));
+        assert!(!in_release("https://github.com/mtsu-dev/boite/releases/download/v2.0.0/", "v2.0.0"));
+        assert!(!in_release("https://github.com/someone/boite/releases/download/v2.0.0/Boite.exe", "v2.0.0"));
     }
     #[test]
     fn operation_guard_refuses_overlap_and_releases_on_drop() {
@@ -351,6 +680,22 @@ mod tests {
     }
 
     #[test]
+    fn a_release_that_cannot_read_this_data_is_not_offered() {
+        let ours = journal_schema();
+        assert!(ours >= BEFORE_FIELD.1);
+        assert_eq!(reads_less_than(&serde_json::json!({ "journal_schema": ours }), ours), None);
+        assert_eq!(reads_less_than(&serde_json::json!({ "journal_schema": ours + 1 }), ours), None);
+        assert_eq!(reads_less_than(&serde_json::json!({ "journal_schema": 49 }), 50), Some(49));
+        // v0.1.0's manifest predates the field: it reads schema 50, not 51.
+        assert_eq!(reads_less_than(&serde_json::json!({ "version": "0.1.0" }), 50), None);
+        assert_eq!(reads_less_than(&serde_json::json!({ "version": "0.1.0" }), 51), Some(50));
+        // The nightly published on 2026-11-11 says nothing and writes schema 49:
+        // a manifest that does not say is never trusted with schema-50 data.
+        assert_eq!(reads_less_than(&serde_json::json!({ "version": "2.0.0-nightly.20261111.1" }), 50), Some(0));
+        assert_eq!(reads_less_than(&serde_json::json!({ "version": "2.0.0", "journal_schema": "50" }), 50), Some(0));
+    }
+
+    #[test]
     fn only_an_explicit_channel_switch_allows_a_downgrade() {
         let nightly = "2.0.0-nightly.20260922.1".parse().unwrap();
         let stable = "2.0.0-beta.1".parse().unwrap();
@@ -364,22 +709,31 @@ mod tests {
     // Exercise the actual Tauri manifest/download/signature path against a tiny
     // local HTTP server. No installer is ever executed and no window is opened.
     #[derive(Clone, Copy, PartialEq)]
-    enum Payload { Signed, Tampered, Stalled }
+    enum Payload { Signed, Tampered, Stalled, Resumed }
 
     /// The download's outcome and how long the download alone took.
     fn download_fixture(payload: Payload) -> (Result<Vec<u8>, String>, Duration) {
+        download_fixture_version(payload, false)
+    }
+
+    /// `require_signed_version` is off for the fixtures signed before that comment existed.
+    fn download_fixture_version(payload: Payload, require_signed_version: bool) -> (Result<Vec<u8>, String>, Duration) {
         use std::{io::{Read, Write}, net::TcpListener};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let signature = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRVlR0czA1Z2Fzc2FIOTVpL09KOVFGQm9pRVJKL0g3cUx6MEdkcTg0U2FiSFR6QU14VFFLUzJEUmdCako0MDBZVmxUeVU2N3FnZWZWTzU1dHZZRjRTQVI3TW03N2YybEFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMDM0OTc5CWZpbGU6c2lnbmVkLXBheWxvYWQudHh0CkNWZXZIeUthZXRjLzE1L0RjV0ZqdlBhRUtCR0p4alV6OTNBZFAvUlREekVlWXpnYkVWT0dUWCtSRVpNZm04S0NnemptYU5ab2Nla0w1Mnh3Yzh4aEFRPT0K";
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        let manifest = serde_json::json!({ "version": "2.0.0", "platforms": { "windows-x86_64": {
+        // The schema field as scripts/ci/updater-manifest.ts writes it: the plugin
+        // must accept the extra key and hand it over in `raw_json`.
+        let manifest = serde_json::json!({ "version": "2.0.0", "journal_schema": journal_schema(), "platforms": { "windows-x86_64": {
             "url": format!("{base}/payload"), "signature": signature,
         } } }).to_string();
         let server = std::thread::spawn(move || {
             let body: &[u8] = if payload == Payload::Tampered { b"changed payload" } else { b"boite updater fixture\n" };
-            for (index, body) in [manifest.as_bytes(), body].into_iter().enumerate() {
+            let responses = if payload == Payload::Resumed { 3 } else { 2 };
+            for index in 0..responses {
+                let body = if index == 0 { manifest.as_bytes() } else { body };
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let (mut stream, _) = loop {
                     match listener.accept() {
@@ -390,8 +744,23 @@ mod tests {
                 };
                 stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                let mut request = [0; 4096]; stream.read(&mut request).unwrap();
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n", body.len()).unwrap();
+                let mut request = [0; 4096];
+                let received = stream.read(&mut request).unwrap();
+                let half = body.len() / 2;
+                if index == 2 {
+                    let headers = String::from_utf8_lossy(&request[..received]).to_lowercase();
+                    assert!(headers.contains(&format!("range: bytes={half}-")));
+                    assert!(headers.contains("if-range: \"fixture\""));
+                    write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {half}-{}/{}\r\nETag: \"fixture\"\r\nConnection: close\r\n\r\n",
+                        body.len() - half, body.len() - 1, body.len()).unwrap();
+                    stream.write_all(&body[half..]).unwrap();
+                    continue;
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nETag: \"fixture\"\r\nContent-Type: application/json\r\n\r\n", body.len()).unwrap();
+                if index == 1 && payload == Payload::Resumed {
+                    stream.write_all(&body[..half]).unwrap();
+                    continue;
+                }
                 if index == 1 && payload == Payload::Stalled {
                     // Half the installer, then silence on a connection that stays open.
                     stream.write_all(&body[..body.len() / 2]).unwrap();
@@ -404,7 +773,9 @@ mod tests {
         });
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().plugins.0.insert("updater".into(), serde_json::json!({
-            "pubkey": config["plugins"]["updater"]["pubkey"], "dangerousInsecureTransportProtocol": true,
+            "pubkey": config["plugins"]["updater"]["pubkey"],
+            "dangerousInsecureTransportProtocol": true,
+            "requireSignedVersion": require_signed_version,
         }));
         let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(context).unwrap();
         let result = tauri::async_runtime::block_on(async {
@@ -412,12 +783,29 @@ mod tests {
                 .endpoints(vec![format!("{base}/latest.json").parse().unwrap()]).unwrap()
                 .build().unwrap().check().await.map_err(|e| e.to_string())?.unwrap();
             assert_eq!(update.version, "2.0.0");
+            assert_eq!(reads_less_than(&update.raw_json, journal_schema()), None);
+            assert_eq!(reads_less_than(&update.raw_json, journal_schema() + 1), Some(journal_schema()));
             let started = Instant::now();
-            let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string());
+            let bytes = if payload == Payload::Resumed {
+                let path = std::env::temp_dir().join(format!("boite-updater-resume-{}.bin", std::process::id()));
+                assert!(cache::download(&path, &update, |_, _| {}).await.is_err());
+                let bytes = cache::download(&path, &update, |_, _| {}).await;
+                assert_eq!(cache::load(&path, &update).await?, Some(b"boite updater fixture\n".to_vec()));
+                let mut other = update;
+                other.version = "2.0.1".into();
+                assert!(cache::load(&path, &other).await?.is_none());
+                std::fs::remove_file(&path).unwrap();
+                bytes
+            } else { update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string()) };
             Ok::<_, String>((bytes, started.elapsed()))
         }).unwrap();
         server.join().unwrap();
         result
+    }
+
+    #[test]
+    fn a_cut_package_resumes_and_only_a_matching_manifest_can_reopen_it() {
+        assert_eq!(download_fixture(Payload::Resumed).0.unwrap(), b"boite updater fixture\n");
     }
 
     #[test]
@@ -436,5 +824,10 @@ mod tests {
         // The server keeps the connection open for 4 s: an error well before
         // then is the read timeout, not the server letting go.
         assert!(took < Duration::from_secs(3), "the stalled download held on for {took:?}: {error}");
+    }
+    #[test]
+    fn native_updater_refuses_a_signature_whose_trusted_comment_has_no_version() {
+        let error = download_fixture_version(Payload::Signed, true).0.unwrap_err();
+        assert!(error.to_lowercase().contains("version"), "{error}");
     }
 }

@@ -2,9 +2,10 @@ import type { SDKUserMessage, SpawnOptions as SdkSpawnOptions } from '@anthropic
 import { unavailable } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
-import { titleRequest } from '../../titles.ts';
+import { titleInput } from '../../titles.ts';
 import type { TitleContext } from '../types.ts';
-import { childEnv, STDERR_MAX } from './query.ts';
+import { childEnv, ONE_SHOT_TITLE, STDERR_MAX } from './query.ts';
+import { fitImages } from './images.ts';
 import type { ClaudeDeps } from './query.ts';
 
 /** What writes a thread's title when the core names no model: the CLI's alias for its smallest current model. */
@@ -33,14 +34,21 @@ export async function titleQuery(deps: ClaudeDeps, ctx: TitleContext): Promise<s
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
       const text = chunk.trim();
-      if (text.length > 0) ctx.log('warn', `claude cli (title): ${text.slice(0, STDERR_MAX)}`);
+      if (text.length > 0) ctx.log('warn', `claude cli (title): ${text.slice(0, STDERR_MAX)}`, { kind: 'provider-output', event: 'provider.output' });
     });
     return child;
   };
   const prompt = async function* (): AsyncGenerator<SDKUserMessage> {
+    const images = await fitImages(ctx.attachments ?? []);
     yield {
       type: 'user',
-      message: { role: 'user', content: titleRequest(ctx.prompt, ctx.answer) },
+      message: { role: 'user', content: [
+        { type: 'text', text: titleInput(ctx) },
+        ...images.map((attachment) => ({
+          type: 'image' as const,
+          source: { type: 'base64' as const, media_type: attachment.mimeType, data: attachment.data },
+        })),
+      ] },
       parent_tool_use_id: null,
     } as SDKUserMessage;
   };
@@ -54,8 +62,14 @@ export async function titleQuery(deps: ClaudeDeps, ctx: TitleContext): Promise<s
         maxTurns: 1,
         tools: [],
         allowedTools: [],
+        // No MCP server either, whatever source it would come from.
+        mcpServers: {},
+        strictMcpConfig: true,
         settingSources: [],
         persistSession: false,
+        // A session with a name is one the CLI does not name itself: without
+        // it the title call costs a second request, to title the title call.
+        title: ONE_SHOT_TITLE,
         includePartialMessages: false,
         pathToClaudeCodeExecutable: executable,
         abortController,

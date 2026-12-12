@@ -1,37 +1,42 @@
-import type { Message } from '@boite/contracts';
-import { visibleAnswer, visibleUserText } from './message-display';
+import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
+import { promptText, visibleAnswer } from './message-display';
 import { planOf } from './plan';
 
-/** One occurrence of the query: in which message, and which one there, counting from 0. */
+/**
+ * One occurrence of the query: in which message, which one there counting from
+ * 0, in which of its parts and where in that part's shown text, so a long
+ * message the timeline cut in several rows, or a long answer cut in slices, is
+ * opened on the row that draws it.
+ */
 export interface FindHit {
   messageId: string;
   nth: number;
+  part: number;
+  at: number;
 }
 
-function occurrences(text: string, needle: string): number {
-  if (!needle) return 0;
+function occurrences(text: string, needle: string): number[] {
+  if (!needle) return [];
   const hay = text.toLowerCase();
-  let count = 0;
-  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) count += 1;
-  return count;
+  const found: number[] = [];
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
+  return found;
 }
 
 /**
- * What a message shows as text, in the order the page draws it: the prompt, or
- * the answer without its hidden markers, and a plan card's plan. Other tool
- * cards are folded to one line and left out.
+ * What each part of a message shows as text, in the order the page draws it:
+ * the prompt, or the answer without its hidden markers, and a plan card's
+ * plan. Other tool cards are folded to one line and left out.
  */
-function readable(message: Message): string {
-  return message.parts
-    .flatMap((part) => {
-      if (part.type === 'text') return [message.role === 'user' ? visibleUserText(part.text) : visibleAnswer(part.text)];
-      if (part.type === 'tool') {
-        const plan = planOf(part.name, part.input);
-        return plan === null ? [] : [plan];
-      }
-      return [];
-    })
-    .join('\n');
+function readable(message: Message): { part: number; text: string }[] {
+  return message.parts.flatMap((part, index) => {
+    if (part.type === 'text') return [{ part: index, text: message.role === 'user' ? promptText(part) : visibleAnswer(part.text) }];
+    if (part.type === 'tool') {
+      const plan = planOf(part.name, part.input);
+      return plan === null ? [] : [{ part: index, text: plan }];
+    }
+    return [];
+  });
 }
 
 /**
@@ -42,9 +47,12 @@ function readable(message: Message): string {
 export function findHits(messages: readonly Message[], query: string): FindHit[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return messages.flatMap((message) =>
-    Array.from({ length: occurrences(readable(message), needle) }, (_, nth) => ({ messageId: message.id, nth }))
-  );
+  // A query is one line, so no occurrence spans two parts: counted part by part, they are the message's.
+  return messages.flatMap((message) => {
+    let nth = 0;
+    return readable(message).flatMap(({ part, text }) =>
+      occurrences(text, needle).map((at) => ({ messageId: message.id, nth: nth++, part, at })));
+  });
 }
 
 /** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
@@ -67,6 +75,47 @@ export function findRanges(root: Node, query: string): Range[] {
 
 const ALL = 'boite-find';
 const CURRENT = 'boite-find-current';
+const MESSAGE_SEARCH = 'boite-message-search';
+
+export function messageSearchPosition(message: Message, terms: MessageSearchTerm[]): { part: number; offset: number } | undefined {
+  for (const { part, text } of readable(message)) {
+    const first = messageMatchRanges(text, terms)[0];
+    if (first) return { part, offset: first.start };
+  }
+}
+
+export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): void {
+  if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return;
+  const ranges: Range[] = [];
+  for (const part of root.querySelectorAll(selector)) {
+    const nodes: { node: Node; start: number; end: number }[] = [];
+    let text = '';
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const value = node.nodeValue ?? '';
+      if (!value) continue;
+      nodes.push({ node, start: text.length, end: text.length + value.length });
+      text += value;
+    }
+    let cursor = 0;
+    for (const { start, end } of messageMatchRanges(text, terms)) {
+      while (nodes[cursor]!.end <= start) cursor++;
+      const first = nodes[cursor]!;
+      while (nodes[cursor]!.end < end) cursor++;
+      const last = nodes[cursor]!;
+      const range = document.createRange();
+      range.setStart(first.node, start - first.start);
+      range.setEnd(last.node, end - last.start);
+      ranges.push(range);
+    }
+  }
+  if (ranges.length) CSS.highlights.set(MESSAGE_SEARCH, new Highlight(...ranges));
+  else CSS.highlights.delete(MESSAGE_SEARCH);
+}
+
+export function clearMessageSearch(): void {
+  if (typeof CSS !== 'undefined' && 'highlights' in CSS) CSS.highlights.delete(MESSAGE_SEARCH);
+}
 
 /** Paints the matches with the CSS highlight API, which leaves the DOM alone. A browser without it paints nothing. */
 export function paintFind(all: Range[], current: Range | null): void {

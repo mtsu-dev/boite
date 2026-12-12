@@ -232,10 +232,20 @@ export function seedDesigns(): Map<string, FakeDesignRecord> {
 }
 
 export function designMethods(ctx: FakeContext) {
+  function forThread(threadId: string) {
+    const { cwd } = ctx.thread(threadId);
+    let designs = ctx.designs.get(cwd);
+    if (!designs) {
+      designs = seedDesigns();
+      ctx.designs.set(cwd, designs);
+    }
+    return designs;
+  }
+
   return {
     'design.list': async (params) => {
-      ctx.thread(params.threadId);
-      const list: DesignSummary[] = [...ctx.designs.values()].map(({ document }) => ({
+      const designs = forThread(params.threadId);
+      const list: DesignSummary[] = [...designs.values()].map(({ document }) => ({
         slug: document.slug,
         title: document.title,
         ...(document.description ? { description: document.description } : {}),
@@ -247,8 +257,8 @@ export function designMethods(ctx: FakeContext) {
       return structuredClone(list.sort((a, b) => b.updatedAt - a.updatedAt));
     },
     'design.get': async (params) => {
-      ctx.thread(params.threadId);
-      const found = ctx.designs.get(params.slug);
+      const designs = forThread(params.threadId);
+      const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
       const bundle: DesignBundle = {
         document: found.document,
@@ -260,15 +270,15 @@ export function designMethods(ctx: FakeContext) {
     },
     'design.create': async (rawParams) => {
       const params = plain(rawParams);
-      ctx.thread(params.threadId);
+      const designs = forThread(params.threadId);
       const title = typeof params.title === 'string' ? params.title.trim() : '';
       if (!title || title.length > 160) throw refusal('design.create title must be 1 to 160 characters');
       let slug = params.slug?.trim() || slugifyDesignTitle(title);
       if (!validDesignSlug(slug)) throw refusal(`invalid design slug: ${slug}`);
       if (!params.slug) {
         let n = 2;
-        while (ctx.designs.has(slug)) slug = `${slugifyDesignTitle(title).slice(0, 40)}-${n++}`;
-      } else if (ctx.designs.has(slug)) {
+        while (designs.has(slug)) slug = `${slugifyDesignTitle(title).slice(0, 40)}-${n++}`;
+      } else if (designs.has(slug)) {
         throw refusal(`design "${slug}" already exists`);
       }
       const tokensCss = params.tokensCss ?? DEMO_TOKENS;
@@ -294,7 +304,7 @@ export function designMethods(ctx: FakeContext) {
       };
       const err = designDocumentError(doc);
       if (err !== null) throw refusal(`invalid design document: ${err}`);
-      ctx.designs.set(slug, {
+      designs.set(slug, {
         document: doc,
         tokensCss,
         frames: { home: DEMO_DESKTOP_HTML.replace('Design directly inside your repository', title) },
@@ -305,12 +315,12 @@ export function designMethods(ctx: FakeContext) {
     },
     'design.save': async (rawParams) => {
       const params = plain(rawParams);
-      ctx.thread(params.threadId);
+      const designs = forThread(params.threadId);
       if (!validDesignSlug(params.slug)) throw refusal(`invalid design slug: ${params.slug}`);
       if (params.document.slug !== params.slug) {
         throw refusal(`design.save slug mismatch: ${params.slug} vs ${params.document.slug}`);
       }
-      const found = ctx.designs.get(params.slug);
+      const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
       const now = ctx.now();
       const nextDoc: DesignDocument = { ...params.document, updatedAt: now };
@@ -328,8 +338,8 @@ export function designMethods(ctx: FakeContext) {
     },
     'design.frame.write': async (rawParams) => {
       const params = plain(rawParams);
-      ctx.thread(params.threadId);
-      const found = ctx.designs.get(params.slug);
+      const designs = forThread(params.threadId);
+      const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
       if (!validDesignId(params.frame.id)) throw refusal(`invalid frame id: ${params.frame.id}`);
       if (!safeDesignFramePath(params.frame.file) || params.frame.file === found.document.tokensFile) {
@@ -365,8 +375,8 @@ export function designMethods(ctx: FakeContext) {
       return structuredClone(found.document);
     },
     'design.frame.remove': async (params) => {
-      ctx.thread(params.threadId);
-      const found = ctx.designs.get(params.slug);
+      const designs = forThread(params.threadId);
+      const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
       if (!found.document.frames.some((f) => f.id === params.frameId)) {
         throw refusal(`frame "${params.frameId}" not found in "${params.slug}"`);
@@ -385,8 +395,8 @@ export function designMethods(ctx: FakeContext) {
     },
     'design.annotate': async (rawParams) => {
       const params = plain(rawParams);
-      ctx.thread(params.threadId);
-      const found = ctx.designs.get(params.slug);
+      const designs = forThread(params.threadId);
+      const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
       const now = ctx.now();
       let annotations = [...found.document.annotations];
@@ -435,19 +445,22 @@ export function designMethods(ctx: FakeContext) {
     },
     'design.import': async (rawParams) => {
       const params = plain(rawParams);
-      ctx.thread(params.threadId);
+      const designs = forThread(params.threadId);
       const now = ctx.now();
+      if (params.source.kind === 'figma-api' && ctx.policy.values.previews?.remoteResources === false) {
+        throw refusal('Figma URL imports are disabled by previews.remoteResources');
+      }
       const title = params.title?.trim() || `Imported (${params.source.kind})`;
       const explicitSlug = params.slug?.trim();
       if (explicitSlug !== undefined) {
         if (!validDesignSlug(explicitSlug)) throw refusal(`invalid design slug: ${explicitSlug}`);
-        if (ctx.designs.has(explicitSlug)) throw refusal(`design "${explicitSlug}" already exists`);
+        if (designs.has(explicitSlug)) throw refusal(`design "${explicitSlug}" already exists`);
       }
       let slug = explicitSlug || slugifyDesignTitle(title);
       if (!validDesignSlug(slug)) throw refusal(`invalid design slug: ${slug}`);
       if (!explicitSlug) {
         let n = 2;
-        while (ctx.designs.has(slug)) slug = `${slugifyDesignTitle(title).slice(0, 40)}-${n++}`;
+        while (designs.has(slug)) slug = `${slugifyDesignTitle(title).slice(0, 40)}-${n++}`;
       }
       const html = 'html' in params.source && params.source.html ? params.source.html : DEMO_DESKTOP_HTML;
       if (utf8Bytes(html) > DESIGN_HTML_MAX_BYTES) {
@@ -467,14 +480,14 @@ export function designMethods(ctx: FakeContext) {
       };
       const err = designDocumentError(doc);
       if (err !== null) throw refusal(`invalid design document: ${err}`);
-      ctx.designs.set(slug, { document: doc, tokensCss: DEMO_TOKENS, frames: { 'imported-1': html }, assetUrls: {} });
+      designs.set(slug, { document: doc, tokensCss: DEMO_TOKENS, frames: { 'imported-1': html }, assetUrls: {} });
       ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug, at: now });
       return { document: structuredClone(doc), framesImported: 1, tokensExtracted: 9, assetsImported: 0, warnings: [] };
     },
     'design.extractSystem': async (params) => {
-      ctx.thread(params.threadId);
+      const designs = forThread(params.threadId);
       if (params.slug) {
-        const found = ctx.designs.get(params.slug);
+        const found = designs.get(params.slug);
         if (!found) throw ctx.notFound('design', params.slug);
         found.tokensCss = DEMO_TOKENS;
         ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug: params.slug, at: ctx.now() });
@@ -487,8 +500,8 @@ export function designMethods(ctx: FakeContext) {
       };
     },
     'design.delete': async (params) => {
-      ctx.thread(params.threadId);
-      const deleted = ctx.designs.delete(params.slug);
+      const designs = forThread(params.threadId);
+      const deleted = designs.delete(params.slug);
       if (deleted) ctx.emitToThread(params.threadId, 'design.updated', { threadId: params.threadId, slug: params.slug, at: ctx.now() });
       return { deleted };
     },

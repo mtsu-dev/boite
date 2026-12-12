@@ -2,12 +2,26 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect } from 'bun:test';
 import type { Options, Query, SDKMessage, SDKUserMessage, SlashCommand } from '@anthropic-ai/claude-agent-sdk';
+import { LIGHT_TOOLS } from '@boite/contracts';
 import type { CoreClient } from '../../src/client.ts';
 import { createClaudeDriver } from '../../src/drivers/claude.ts';
-import type { QueryFn } from '../../src/drivers/claude/query.ts';
+import type { ClaudeDeps, QueryFn } from '../../src/drivers/claude/query.ts';
 import { setDriver } from '../../src/drivers/index.ts';
 import { scriptedClaude, startTestCore } from '../harness.ts';
 import type { TestCore } from '../harness.ts';
+
+/** Claude Code's own tools a Boite conversation never offers the model, pinned so the list only changes on purpose. */
+export const DISALLOWED_TOOLS = ['Agent', 'Task', 'Workflow', 'ReportFindings', 'SendMessage', 'DesignSync', 'EnterWorktree', 'PushNotification'];
+
+/** Tools Boite renders, schedules or answers itself, and the way out of a native worktree a resumed session may be in. */
+export const BOITE_TOOLS = [...LIGHT_TOOLS, 'MultiEdit', 'NotebookEdit', 'WebFetch', 'WebSearch', 'TodoWrite', 'AskUserQuestion',
+  'EnterPlanMode', 'ExitPlanMode', 'ToolSearch', 'Skill', 'ScheduleWakeup', 'Monitor', 'TaskStop', 'CronCreate', 'CronDelete', 'CronList', 'ExitWorktree'];
+
+/** The query's tool switches: exactly the pinned list off, and nothing Boite relies on. */
+export function expectNativeTools(options: Options): void {
+  expect(options.disallowedTools).toEqual(DISALLOWED_TOOLS);
+  expect(BOITE_TOOLS.filter(tool => options.disallowedTools?.includes(tool))).toEqual([]);
+}
 
 export let harness: TestCore;
 let restore: (() => void) | null = null;
@@ -51,6 +65,12 @@ export async function claudeThread(client: CoreClient): Promise<string> {
   return thread.id;
 }
 
+/** A new client on a fresh Claude thread, the opening of most scripted Claude tests. */
+export async function openClaudeThread(): Promise<{ client: CoreClient; threadId: string }> {
+  const client = await harness.connect();
+  return { client, threadId: await claudeThread(client) };
+}
+
 /**
  * The SDK's `Query` as far as the driver uses it: an async iterable, interrupt
  * and close, and the three setters that change a live session's model, effort
@@ -67,10 +87,51 @@ export class FakeQuery {
    * ends; true is an older fake that ends with no result at all.
    */
   silentInterrupt = false;
+  /**
+   * The real SDK rejects the stream of a CLI that exited on an error result
+   * with that result's text; null ends the stream cleanly.
+   */
+  exitError: string | null = null;
   /** Every live setter the driver reached for, in order, as `<name> <value>`. */
   readonly setters: string[] = [];
   /** The name of the one setter this CLI refuses, the way an older one would. */
   refuse: string | null = null;
+  /**
+   * A running CLI that accepts `fastMode: true` and keeps answering at standard
+   * speed, as CLI 2.1.291 does on an account without extra usage.
+   */
+  fastStaysOff = false;
+  /** Native compaction policy, independently of the session flag overlay. */
+  nativeCompactionWindow = 1_000_000;
+  nativeCompactionEnabled = true;
+  compactionReserve = 33_000;
+  modelWindow = 1_000_000;
+  private compactionWindow: number | null = null;
+  private compactionEnabled: boolean | null = null;
+  readonly compactionSettings: { autoCompactWindow?: number | null; autoCompactEnabled?: boolean | null }[] = [];
+  readonly contextUsageCalls: { detail?: 'summary' | 'full' }[] = [];
+
+  launchCompaction(settings: Options['settings']): void {
+    if (typeof settings !== 'object') return;
+    if (typeof settings.autoCompactWindow === 'number') this.compactionWindow = settings.autoCompactWindow;
+    if (typeof settings.autoCompactEnabled === 'boolean') this.compactionEnabled = settings.autoCompactEnabled;
+  }
+
+  get compactionThreshold(): number | undefined {
+    return (this.compactionEnabled ?? this.nativeCompactionEnabled)
+      ? Math.min(this.modelWindow, this.compactionWindow ?? this.nativeCompactionWindow) - this.compactionReserve
+      : undefined;
+  }
+
+  getContextUsage(options: { detail?: 'summary' | 'full' } = {}): Promise<Awaited<ReturnType<Query['getContextUsage']>>> {
+    this.contextUsageCalls.push(options);
+    return Promise.resolve({
+      model: 'claude-opus-5',
+      rawMaxTokens: Math.min(this.modelWindow, this.compactionWindow ?? this.nativeCompactionWindow),
+      autoCompactThreshold: this.compactionThreshold,
+      isAutoCompactEnabled: this.compactionEnabled ?? this.nativeCompactionEnabled,
+    } as Awaited<ReturnType<Query['getContextUsage']>>);
+  }
   /** What `supportedCommands()` answers, scripted before the query is used. */
   commandsAnswer: SlashCommand[] = [];
   modelsAnswer: Awaited<ReturnType<Query["supportedModels"]>> = [];
@@ -110,7 +171,21 @@ export class FakeQuery {
     return this.setter('setPermissionMode', mode);
   }
 
-  applyFlagSettings(settings: { effortLevel?: string | null }): Promise<void> {
+  applyFlagSettings(settings: { effortLevel?: string | null; disableAllHooks?: boolean | null; fastMode?: boolean; autoCompactWindow?: number | null; autoCompactEnabled?: boolean | null }): Promise<void> {
+    if ('autoCompactWindow' in settings || 'autoCompactEnabled' in settings) {
+      if (this.refuse === 'autoCompactWindow') return Promise.reject(new Error('autoCompactWindow is not available on this CLI'));
+      this.compactionSettings.push({ ...settings });
+      // CLI 2.1.310 updates its settings layer here but leaves the window in
+      // appState unchanged. A fake live update must not hide that regression.
+      return Promise.resolve();
+    }
+    if ('fastMode' in settings) {
+      const set = this.setter('fastMode', String(settings.fastMode));
+      // The real CLI re-emits `init` after a flag change; its fast mode state is the only truth.
+      if (this.refuse !== 'fastMode') this.emit(sdk({ type: 'system', subtype: 'init', model: 'claude-opus-5', tools: [], fast_mode_state: settings.fastMode && !this.fastStaysOff ? 'on' : 'off' }));
+      return set;
+    }
+    if ('disableAllHooks' in settings) return this.setter('disableAllHooks', settings.disableAllHooks === null ? 'the default' : String(settings.disableAllHooks));
     return this.setter('effortLevel', settings.effortLevel ?? 'the default');
   }
 
@@ -127,7 +202,10 @@ export class FakeQuery {
         yield next;
         continue;
       }
-      if (this.ended) return;
+      if (this.ended) {
+        if (this.exitError !== null) throw new Error(`Claude Code returned an error result: ${this.exitError}`);
+        return;
+      }
       await new Promise<void>((resolve) => {
         this.notify = resolve;
       });
@@ -142,8 +220,8 @@ export class FakeQuery {
 }
 
 export const queries: FakeQuery[] = [];
-/** What the driver handed the SDK, query by query: the options and every prompt it pushed. */
-export const calls: { options: Options; prompts: string[] }[] = [];
+/** What the driver handed the SDK, query by query: the options, every prompt it pushed and that prompt's uuid. */
+export const calls: { options: Options; prompts: string[]; ids: (string | undefined)[] }[] = [];
 
 /**
  * `script` runs when the driver opens a query, `reply` on every user message it
@@ -152,33 +230,37 @@ export const calls: { options: Options; prompts: string[] }[] = [];
 export function scripted(
   script: (fake: FakeQuery, options: Options) => void,
   reply?: (fake: FakeQuery, prompt: string, index: number) => void,
+  sdkReady?: Promise<void>,
+  deps: Omit<ClaudeDeps, 'loadQuery'> = {},
 ): void {
   queries.length = 0;
   calls.length = 0;
   const query: QueryFn = ({ prompt, options }) => {
     const fake = new FakeQuery();
-    const call = { options, prompts: [] as string[] };
+    const call = { options, prompts: [] as string[], ids: [] as (string | undefined)[] };
     queries.push(fake);
     calls.push(call);
-    void readPrompts(prompt, call.prompts, fake, reply);
+    void readPrompts(prompt, call, fake, reply);
     script(fake, options);
+    fake.launchCompaction(options.settings);
     return fake as unknown as Query;
   };
-  restore = setDriver('claude-sdk', createClaudeDriver({ loadQuery: () => Promise.resolve(query) }));
+  restore = setDriver('claude-sdk', createClaudeDriver({ ...deps, loadQuery: async () => { await sdkReady; return query; } }));
 }
 
 /** The CLI exits when its input closes, so the fake ends with the prompt stream. */
 async function readPrompts(
   stream: AsyncIterable<SDKUserMessage>,
-  into: string[],
+  into: { prompts: string[]; ids: (string | undefined)[] },
   fake: FakeQuery,
   reply?: (fake: FakeQuery, prompt: string, index: number) => void,
 ): Promise<void> {
   for await (const message of stream) {
     const content = message.message.content;
     const text = typeof content === 'string' ? content : JSON.stringify(content);
-    reply?.(fake, text, into.length);
-    into.push(text);
+    reply?.(fake, text, into.prompts.length);
+    into.prompts.push(text);
+    into.ids.push(message.uuid);
   }
   fake.end();
 }
@@ -205,8 +287,8 @@ export function sdk(message: unknown): SDKMessage {
   return message as SDKMessage;
 }
 
-export function init(sessionId: string): SDKMessage {
-  return sdk({ type: 'system', subtype: 'init', session_id: sessionId, model: 'claude-opus-5', tools: [] });
+export function init(sessionId: string, version = '2.1.316'): SDKMessage {
+  return sdk({ type: 'system', subtype: 'init', session_id: sessionId, model: 'claude-opus-5', tools: [], claude_code_version: version });
 }
 
 export function streamEvent(sessionId: string, event: unknown): SDKMessage {

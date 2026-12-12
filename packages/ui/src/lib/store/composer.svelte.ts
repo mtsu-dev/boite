@@ -1,27 +1,75 @@
-import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, type PreviewReference } from '@boite/contracts';
-import { untrack } from 'svelte';
-import type { Attachment, Message, MessageId, ThreadSummary, TurnInFlightData } from '@boite/contracts';
-import { drainQueue, sentPrompt } from '../composer-queue';
+import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
+import type { Attachment, ExperimentId, Message, MessageId, MessagePart, SentFrom, ThreadId, ThreadSummary, Turn, TurnInFlightData } from '@boite/contracts';
+import { SENDING_PREFIX, sentPrompt } from '../composer-queue';
+import { checkpoint } from '../composer-history';
 import { restorePreviewMentions } from '../preview-mentions';
-import { activityCommand } from '../activity-command';
-import { RpcFailure, readyAgain, wasDropped } from '../client';
+import { composerActivity, isComposerActivity } from '@boite/contracts';
+import { RpcFailure, readyAgain, wasUnanswered, type Client } from '../client';
 import { titleFrom } from '../format';
+import { patchFields } from '../thread-rows';
 import { DRAFT_STASH_KEY } from '../prefs';
 import { editPreviewMentions, insertPreviewMention } from '../preview-mentions';
 import { showPreviewReference } from '../preview-navigation';
-import { strings } from '../strings';
+import { fill, strings } from '../strings';
 import { unresolvedAssetId } from '../draft-attachments';
-import type { Choice } from '../store.svelte';
+import { secureId } from '../secure-id';
+import { readExperiments } from '../experiments';
+import type { Choice, Draft } from '../store.svelte';
 import type { StoreContext } from './context';
+import { draftKey } from './drafts.svelte';
 
-/** A prompt waiting behind a running turn, with what it was written with. */
-type QueuedPrompt = { text: string; attachments: Attachment[]; previewReferences?: PreviewReference[] };
+/**
+ * A prompt written while its machine could not be reached: the outbox. It goes
+ * out under one request id however often it is sent, so the core takes it once,
+ * even when a reload lost the answer to an earlier attempt. It keeps the model,
+ * effort and speed it was written with, and the reason the core refused it,
+ * which holds it and the prompts behind it until the user sends it again,
+ * edits it or removes it. `sent` marks one that went out at least once: only
+ * such a prompt may already have been taken by the core.
+ */
+export type OutboxRequest = {
+  id: string; choice: Choice | null; queuedAt: number; failed?: string; sent?: true;
+  /** A draft's start as first asked of the core, so a retry under the same id asks for the same conversation. */
+  start?: { projectId: string; worktree: boolean; incognito: boolean };
+};
+
+/**
+ * A prompt waiting behind a running turn or for its machine, with what it was
+ * written with. `id` is stable for as long as it waits, which is how the core
+ * and every device tell it apart; `choice` is the chips' selection when it was queued.
+ */
+/**
+ * `experiments`: what this app had on when the prompt was queued, which the core runs it with.
+ * `sentFrom`: the app the core saw queue it, kept so the turn names it; null for one it could not tell.
+ */
+export type QueuedPrompt = { id?: string; text: string; attachments: Attachment[]; previewReferences?: PreviewReference[]; afterBoundary?: string; afterCompaction?: string; choice?: Choice; experiments?: ExperimentId[]; sentFrom?: SentFrom | null; request?: OutboxRequest };
+
+/** What became of one outbox prompt: taken, still to send, or refused with the core's reason. */
+export type Delivery = 'sent' | 'wait' | { failed: string };
+
+type SubmissionInput = { choice: Choice; attachments: Attachment[]; previewReferences: PreviewReference[] };
+
+type PendingSend = { id: string; prompt: string; attachments: Attachment[]; previewReferences: PreviewReference[]; selectionVersion: number };
+
+function emptyPrompt(prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): boolean {
+  return prompt.trim().length === 0 && attachments.length === 0 && previewReferences.length === 0;
+}
 
 /** The refusal `turns.start` answers while the thread already runs a turn, or null for any other error. */
 function turnInFlight(error: unknown): TurnInFlightData | null {
   if (!(error instanceof RpcFailure) || error.code !== RpcErrorCode.Refused) return null;
   const data = error.data as Partial<TurnInFlightData> | null | undefined;
   return data?.reason === 'turn-in-flight' && data.thread ? data as TurnInFlightData : null;
+}
+
+/**
+ * A queue drain still shows the batch it is sending. When that send comes back
+ * as one entry at the head of the queue, the batch leaves first, so no saved
+ * snapshot holds both and a reload cannot send the prompts twice.
+ */
+function takeOutgoing(state: { queued: QueuedPrompt[]; outgoing?: number }): void {
+  if (state.outgoing) state.queued.splice(0, state.outgoing);
+  state.outgoing = 0;
 }
 
 /** The unsent prompt of each thread, and the send path that turns one into a turn. */
@@ -39,31 +87,84 @@ export class Composer {
     mentionInsertion?: number;
     queued: QueuedPrompt[];
     sending: boolean;
+    /** How many entries at the head of `queued` are going out now: they cannot be removed. */
+    outgoing?: number;
     paused: boolean;
     /** The sent message this text replaces: sending rewinds the thread to before it first. */
     editing?: MessageId | null;
   }>>({});
 
+  inputBoundaries = $state<Record<string, { turnId: string; boundary: string }>>({});
+  /** Only this client's accepted input asks the timeline to reveal a prompt. */
+  promptFocus = $state<{ threadId: string; turnId: string; after: string | null } | null>(null);
+  private steerRequests = new Map<string, { content: string; id: string; generation: number }>();
+
   previewUndo = new Map<string, { text: string; references: PreviewReference[] }[]>();
   composerInsertions = new Map<string, (start: number, end: number, text: string) => void>();
-  pendingSends = new Map<string, { id: string; prompt: string; attachments: Attachment[]; previewReferences: PreviewReference[]; selectionVersion: number }>();
+  pendingSends = new Map<string, PendingSend>();
+  /**
+   * The prompt each thread (or the draft, under its own key) has on its way to
+   * the core. The timeline draws it at once with both receipts off, so a slow
+   * link, a reconnect or a thread still being created never holds the box.
+   */
+  staged = $state<Record<string, Message>>({});
+  /** The local row a landed message took the place of: the timeline keeps its height and does not replay its rise. */
+  readonly landings = new Map<string, string>();
 
   constructor(private readonly ctx: StoreContext) {}
 
-  /** Queued input follows its machine and thread even when their composer is off screen. */
-  watchQueues(): () => void {
-    return $effect.root(() => {
-      $effect(() => {
-        const s = this.ctx.store;
-        if (s.connection !== 'ready') return;
-        for (const [threadId, state] of Object.entries(this.composerStates)) {
-          if (!state.queued.length || state.sending || state.paused) continue;
-          const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
-          if (!thread || thread.archived || ['queued', 'running', 'waiting'].includes(thread.status)) continue;
-          untrack(() => void drainQueue(s, threadId, state));
-        }
-      });
-    });
+  private blocked(threadId: string): boolean {
+    const s = this.ctx.store;
+    return s.pendingPermissions.some(request => request.threadId === threadId) ||
+      s.pendingQuestions.some(request => request.threadId === threadId && !request.async);
+  }
+
+  /** Interrupt the current turn for queued input, retaining pending approvals and questions. */
+  async sendQueuedNow(threadId: string): Promise<void> {
+    const s = this.ctx.store;
+    const state = this.composerStates[threadId];
+    const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
+    if (!state || !thread || state.sending || !state.queued.length || this.blocked(threadId) || thread.status === 'waiting' || thread.status === 'queued') return;
+    const head = state.queued[0]!.request;
+    if (head?.failed !== undefined || (head && thread.status === 'running')) return;
+    if (!this.ctx.sync.admitQueue()) return;
+    state.paused = false;
+    await this.ctx.sync.sendNow(threadId);
+  }
+
+  /** True is provider acceptance, false is safely held input, null is a failed or uncertain send. */
+  async steer(prompt: string, threadId: string, turnId: string, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<boolean | null> {
+    const s = this.ctx.store;
+    const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
+    if (!client || s.connection !== 'ready' || this.blocked(threadId)) return false;
+    if (attachments.some(unresolvedAssetId)) { s.error = strings.errors.draftAttachment; return null; }
+    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId))?.selectionVersion ?? 0;
+    const content = JSON.stringify([turnId, prompt, attachments, previewReferences, selectionVersion]);
+    let request = this.steerRequests.get(threadId);
+    try {
+      if (!request || request.generation !== clientGeneration || request.content !== content) {
+        request = { content, id: secureId(), generation: clientGeneration };
+        this.steerRequests.set(threadId, request);
+      }
+      await this.ctx.connection.reloading?.essential;
+      if (!this.ctx.currentClient(client, clientGeneration) || s.connection !== 'ready') return null;
+      const after = s.openThread?.id === threadId ? s.openThread.messages.findLast(message => message.role === 'user')?.id ?? null : null;
+      const result = await client.call('turns.steer', { threadId, turnId, prompt, attachments, previewReferences,
+        clientRequestId: request.id, expectedSelectionVersion: selectionVersion });
+      if (!result.accepted && !this.ctx.currentClient(client, clientGeneration)) return null;
+      if (this.ctx.currentClient(client, clientGeneration) && result.accepted) {
+        this.steerRequests.delete(threadId);
+        this.promptFocus = { threadId, turnId, after };
+      }
+      return result.accepted;
+    } catch (error) {
+      if (!this.ctx.currentClient(client, clientGeneration)) return null;
+      // An older core keeps the original end-of-turn queue. An uncertain submission stays paused.
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return false;
+      this.ctx.fail(error);
+      return null;
+    }
   }
 
   registerComposerInsertion(key: string, insert: (start: number, end: number, text: string) => void): () => void {
@@ -76,7 +177,7 @@ export class Composer {
     const draft = this.composerStates[key]!;
     const historyKey = this.ctx.store.threadKey(key);
     const previous = this.previewUndo.get(historyKey);
-    if (!previous && !draft.previewReferences?.length) { draft.text = value; this.ctx.drafts.persist(); return; }
+    if (!previous && !draft.previewReferences?.length) { draft.text = value; this.ctx.drafts.persist(key); return; }
     const history = previous ?? [];
     const restored = undo ? history.findLast(entry => entry.text === value) : undefined;
     history.push({ text: draft.text, references: draft.previewReferences ?? [] });
@@ -84,19 +185,21 @@ export class Composer {
     this.previewUndo.set(historyKey, history);
     draft.previewReferences = restored?.references ?? editPreviewMentions(draft.text, value, draft.previewReferences ?? [], edit);
     draft.text = value;
-    this.ctx.drafts.persist();
+    this.ctx.drafts.persist(key);
   }
 
   /**
    * A sent message back in its thread's box to be edited: its words, pictures,
    * files and page references, marked as the message the next send replaces.
-   * Nothing leaves the thread until that send; the box's own draft gives way.
+   * Nothing leaves the thread until that send; the box's own draft gives way,
+   * one undo step back.
    */
   startEdit(threadId: string, message: Message): void {
     const prompt = sentPrompt(message);
     const restored = restorePreviewMentions(prompt.text, prompt.previewReferences);
     this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     const state = this.composerStates[threadId]!;
+    checkpoint(state);
     state.text = restored.text;
     state.previewReferences = restored.references;
     state.attachments = prompt.attachments;
@@ -151,18 +254,18 @@ export class Composer {
     this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
     const draft = this.composerStates[threadId]!;
     const existing = draft.previewReferences ?? [];
-    const incomingIds = new Set(pins.map(pin => pin.id));
+    const incomingIds = new Set(pins.map(pin => pin.design?.pinId));
     const kept = existing.filter(ref => {
       if (!isDesignPinReference(ref)) return true;
       if (mode === 'replace' && ref.design?.slug === slug) return false;
-      return !incomingIds.has(ref.id);
+      return ref.design?.slug !== slug || !incomingIds.has(ref.design.pinId);
     });
     const existingPinCount = kept.filter(isDesignPinReference).length;
     const room = Math.max(0, DESIGN_PIN_REFERENCES_PER_TURN - existingPinCount);
     const nextPins = pins.slice(0, room);
     if (!nextPins.length) return 0;
     draft.previewReferences = [...kept, ...nextPins];
-    this.ctx.drafts.persist();
+    this.ctx.drafts.persist(threadId);
     return nextPins.length;
   }
 
@@ -171,12 +274,39 @@ export class Composer {
     const draft = this.composerStates[threadId];
     if (!draft?.previewReferences?.length) return;
     draft.previewReferences = draft.previewReferences.filter(ref => ref.id !== id);
-    this.ctx.drafts.persist();
+    this.ctx.drafts.persist(threadId);
   }
 
   async revealPreviewReference(threadId: string, reference: PreviewReference): Promise<void> {
+    const client = this.ctx.client, generation = this.ctx.clientGeneration;
     try { await showPreviewReference(this.ctx.store, threadId, reference); }
-    catch (error) { this.ctx.fail(error); }
+    catch (error) { if (client && this.ctx.currentClient(client, generation)) this.ctx.fail(error); }
+  }
+
+  /**
+   * A mention given from outside the box (`lib/composer-mention.svelte.ts`):
+   * `token` at the caret, the end of a selection when there is one, which it
+   * keeps (the box is not focused, so a selection there is not on screen to
+   * replace), or at the end when the box never had a caret. A space before it
+   * when a word ends there and one after it, as the `@` menu's pick writes it;
+   * a space or tab already there serves, a line break does not. One undo step;
+   * the box puts its caret after that space.
+   */
+  insertComposerMention(key: string, token: string): void {
+    this.composerStates[key] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const draft = this.composerStates[key]!;
+    const text = draft.text;
+    const at = Math.min(text.length, draft.selection?.end ?? text.length);
+    const lead = at > 0 && !/\s/.test(text[at - 1]!) ? ' ' : '';
+    const tail = at < text.length && /[ \t]/.test(text[at]!) ? '' : ' ';
+    const piece = lead + token + tail;
+    checkpoint(draft);
+    this.editComposerText(key, text.slice(0, at) + piece + text.slice(at), false, { start: at, end: at });
+    // Past the space that ends the mention, the text's own when it had one: a caret on the
+    // mention's last letter would reopen the `@` menu and glue the next word to the path.
+    const caret = at + piece.length + (tail === '' ? 1 : 0);
+    draft.selection = { start: caret, end: caret };
+    draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
   }
 
   /** Add reviewed context to this machine's unsent draft without queuing a turn. */
@@ -189,31 +319,175 @@ export class Composer {
     draft.text = draft.text ? `${draft.text}\n\n${text}` : text;
   }
 
+  /**
+   * Puts a prompt in the timeline before the core has it. `key` is the thread,
+   * or the draft's key. A `/goal` or `/loop` writes no message, so it has no row: null.
+   */
+  stage(key: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): Message | null {
+    if (isComposerActivity(prompt)) return null;
+    const id = `${SENDING_PREFIX}${secureId()}`;
+    this.staged[key] = {
+      id, threadId: key, turnId: id, role: 'user', state: 'complete', createdAt: Date.now(),
+      parts: [
+        { type: 'text', text: prompt, ...(previewReferences.length ? { displayText: prompt, previewReferences: $state.snapshot(previewReferences) } : {}) },
+        ...attachments.map((attachment): MessagePart => attachment.kind === 'file'
+          ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name }
+          : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name })
+      ]
+    };
+    return this.staged[key]!;
+  }
+
+  /**
+   * The prompt that left `key`'s box and that the core has not answered yet,
+   * as the journal keeps it until it does: the page can die while a long
+   * prompt and its pictures go up, and by then the box is empty. A thread's
+   * is its outbox entry under the request id `turns.start` carries, so a core
+   * that already took it answers with that turn. A draft's has no request:
+   * its conversation may not exist, and it waits for the user. Neither has an
+   * edit whose rewind is under way, which waits as the edit it was (`editing`).
+   */
+  inFlight(key: string): (QueuedPrompt & { editing?: MessageId }) | null {
+    const local = this.staged[key];
+    if (!local || !local.turnId.startsWith(SENDING_PREFIX)) return null;
+    const prompt = sentPrompt(local);
+    const entry = { id: local.id.slice(SENDING_PREFIX.length), text: prompt.text, attachments: prompt.attachments, ...(prompt.previewReferences.length ? { previewReferences: prompt.previewReferences } : {}) };
+    if (key === DRAFT_STASH_KEY) return entry;
+    const editing = this.ctx.threads.rewinding[key];
+    if (editing) return { ...entry, editing };
+    const pending = this.pendingSends.get(key);
+    const id = pending && pending.prompt === prompt.text ? pending.id : entry.id;
+    return { ...entry, id, request: { id, choice: null, queuedAt: local.createdAt, sent: true } };
+  }
+
+  /** The send failed or was held: its local row leaves, wherever the thread's creation moved it. */
+  unstage(message: Message): void {
+    for (const [key, held] of Object.entries(this.staged)) if (held.id === message.id) delete this.staged[key];
+  }
+
+  /** The draft became this thread: its local row follows as the thread takes the screen. */
+  private adopt(threadId: ThreadId): void {
+    const local = this.staged[DRAFT_STASH_KEY];
+    if (!local) return;
+    delete this.staged[DRAFT_STASH_KEY];
+    local.threadId = threadId;
+    this.staged[threadId] = local;
+  }
+
+  /**
+   * `turns.start` answered. The local row waits for the message only on the
+   * open thread that does not hold it yet, under the turn it now belongs to.
+   */
+  private accepted(threadId: ThreadId, turn: Turn): void {
+    const local = this.staged[threadId];
+    if (!local) return;
+    const open = this.ctx.store.openThread;
+    if (open?.id !== threadId || open.messages.some(message => message.turnId === turn.id)) delete this.staged[threadId];
+    else local.turnId = turn.id;
+  }
+
+  /** `message.started`: the core's own copy of a prompt on its way takes the local row's place. */
+  landed(message: Message): void {
+    const local = this.staged[message.threadId];
+    if (!local || message.role !== 'user') return;
+    const mine = sentPrompt(local), theirs = sentPrompt(message);
+    if (message.turnId !== local.turnId && (mine.text !== theirs.text || mine.attachments.length !== theirs.attachments.length)) return;
+    this.landings.set(message.id, local.id);
+    while (this.landings.size > 32) this.landings.delete(this.landings.keys().next().value!);
+    delete this.staged[message.threadId];
+  }
+
+  /** A thread read again from the core holds every prompt it accepted: only one still unanswered stays local. */
+  settle(threadId: ThreadId): void {
+    const local = this.staged[threadId];
+    if (local && !local.turnId.startsWith(SENDING_PREFIX)) delete this.staged[threadId];
+  }
+
   async submit(prompt: string, choice: Choice, attachments: Attachment[] = [], previewReferences: PreviewReference[] = []): Promise<boolean> {
+    return (await this.submitOwned(prompt, choice, attachments, previewReferences)) !== null;
+  }
+
+  private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
+    const draft = this.ctx.store.draft;
+    const unpin = this.ctx.draftStartup.uploads.pin(attachments);
+    try { return await this.submitCurrent(prompt, choice, attachments, previewReferences); }
+    finally { unpin(); this.ctx.draftStartup.finish(draft); }
+  }
+
+  private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
     const s = this.ctx.store;
-    if (attachments.some(unresolvedAssetId)) { s.error = strings.errors.draftAttachment; return false; }
-    if ((prompt.trim().length === 0 && attachments.length === 0 && previewReferences.length === 0) || s.connection !== 'ready') return false;
-    try {
-      if (activityCommand(prompt) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
-      if (activityCommand(prompt) && attachments.length) throw new Error(strings.activity.noAttachments);
-    } catch (error) { this.ctx.fail(error); return false; }
-    if (s.draft && !s.openThread) {
+    const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
+    const navigation = s.navigationGeneration;
+    const owner = () => this.ctx.client === client && this.ctx.clientGeneration === clientGeneration;
+    const current = () => owner() && s.navigationGeneration === navigation;
+    const input = this.submissionInput(client, prompt, choice, attachments, previewReferences);
+    if (!input || !client) return null;
+    choice = input.choice;
+    attachments = input.attachments;
+    previewReferences = input.previewReferences;
+    const reservation = s.draft && !s.openThread ? this.ctx.draftStartup.take(s.draft, choice) : null;
+    if (reservation) choice = reservation.choice;
+    if (s.draft && !s.openThread && !reservation) {
       const draft = s.draft;
       const selection = s.draftChoice;
       const prepared = await s.prepareDraftChoice(choice);
-      if (!prepared || s.draft !== draft || s.draftChoice !== selection || s.openThread) return false;
+      if (!prepared || !this.currentDraftSelection(draft, selection, current)) return null;
       choice = prepared;
     }
     s.remember(choice);
     if (s.openThread) {
-      return s.send(prompt, s.openThread.id, attachments, previewReferences);
+      return await s.send(prompt, s.openThread.id, attachments, previewReferences) ? { navigation } : null;
     }
     const draft = s.draft;
-    if (!draft) return false;
-    const projectId = draft.projectId ?? (await this.ctx.projects.ensureDrafts());
-    if (projectId === null || s.draft !== draft) return false;
+    if (!draft) return null;
+    const projectId = reservation?.projectId ?? draft.projectId ?? (await this.ctx.projects.ensureDrafts());
+    if (projectId === null || !current() || s.draft !== draft) return null;
     const composer = this.composerStates[DRAFT_STASH_KEY];
-    const created = await s.createThread({
+    const overlap = s.core?.features?.draftPreparation === true;
+    const created = await this.createDraftThread(projectId, prompt, choice, draft, {
+      ...(reservation ? { preparationId: reservation.preparationId } : {}),
+      ...(overlap ? { subscribe: true } : {})
+    });
+    if (!created || !owner()) {
+      if (reservation) void client.call('drafts.release', { preparationId: reservation.preparationId }).catch(() => undefined);
+      return null;
+    }
+    const originalDraft = this.adoptCreated(created, draft, composer, current);
+    const followupNavigation = originalDraft ? await this.openCreated(created.id, owner, overlap) : null;
+    if (!owner()) return null;
+    try { return await s.send(prompt, created.id, attachments, previewReferences) ? { navigation: followupNavigation } : null; }
+    finally {
+      if (overlap && !originalDraft && owner() && this.ctx.threads.subscribedThreadId !== created.id && s.delegationSelectedAgentId !== created.id) {
+        void client.call('threads.unsubscribe', { threadId: created.id }).catch(() => undefined);
+      }
+    }
+  }
+
+  /** Validate and copy user input before asynchronous preparation can change its source. */
+  private submissionInput(client: Client | null, prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): SubmissionInput | null {
+    const s = this.ctx.store;
+    if (attachments.some(unresolvedAssetId)) { s.error = strings.errors.draftAttachment; return null; }
+    if (!client || emptyPrompt(prompt, attachments, previewReferences) || s.connection !== 'ready') return null;
+    attachments = attachments.map(item => ({ ...item }));
+    previewReferences = $state.snapshot(previewReferences);
+    choice = { ...choice };
+    try {
+      if (composerActivity(prompt, issue => new Error(strings.activity[issue])) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+    } catch (error) { this.ctx.fail(error); return null; }
+    return { choice, attachments, previewReferences };
+  }
+
+  /** Prepared selection belongs to the same draft and navigation that requested it. */
+  private currentDraftSelection(draft: Draft, selection: Choice | null, current: () => boolean): boolean {
+    const s = this.ctx.store;
+    return current() && s.draft === draft && s.draftChoice === selection && !s.openThread;
+  }
+
+  private createDraftThread(projectId: string, prompt: string, choice: Choice, draft: Draft, preparation: Pick<RpcParams<'threads.create'>, 'preparationId' | 'subscribe'>): Promise<ThreadSummary | null> {
+    const s = this.ctx.store;
+    return s.createThread({
+      ...preparation,
       projectId,
       providerId: choice.providerId,
       accountId: choice.accountId,
@@ -222,15 +496,32 @@ export class Composer {
       effort: choice.effort,
       speed: choice.speed ?? null,
       ...(choice.model ? { model: choice.model } : {}),
-      ...(draft.worktree ? { worktree: {} } : {})
-    });
-    if (!created) return false;
-    this.ctx.drafts.forget(draft.projectId);
+      ...(draft.worktree ? { worktree: {} } : {}),
+      ...(draft.incognito && s.draftInDrafts ? { incognito: true } : {})
+    }, { navigate: false });
+  }
+
+  /** Creation keeps its input even when navigation has moved to another draft. */
+  private adoptCreated(created: ThreadSummary, draft: Draft, composer: Composer['composerStates'][string] | undefined, current: () => boolean): boolean {
+    const s = this.ctx.store;
+    const originalDraft = current() && s.draft === draft && !s.openThread;
+    // Only this draft is forgotten: the project's other drafts stay.
+    if (!s.draft || draftKey(s.draft) !== draftKey(draft) || originalDraft) this.ctx.drafts.forget(draftKey(draft));
     if (composer) {
       this.composerStates[created.id] = composer;
-      delete this.composerStates[DRAFT_STASH_KEY];
+      if (this.composerStates[DRAFT_STASH_KEY] === composer && (!s.draft || originalDraft)) delete this.composerStates[DRAFT_STASH_KEY];
     }
-    return s.send(prompt, created.id, attachments, previewReferences);
+    this.adopt(created.id);
+    return originalDraft;
+  }
+
+  private async openCreated(threadId: string, owner: () => boolean, overlap: boolean): Promise<number | null> {
+    const s = this.ctx.store;
+    const opening = s.open(threadId, true, overlap ? { liveCreation: true } : {});
+    const openingGeneration = s.navigationGeneration;
+    if (!overlap) await opening;
+    else void opening;
+    return owner() && s.navigationGeneration === openingGeneration && this.ctx.threads.openThread?.id === threadId ? openingGeneration : null;
   }
 
   /**
@@ -248,14 +539,87 @@ export class Composer {
   ): Promise<boolean> {
     const s = this.ctx.store;
     const projectId = s.openThread?.projectId ?? s.draft?.projectId;
-    const threadId = s.openThread?.id;
-    if (!(await s.submit(prompt, choice, attachments, previewReferences))) return false;
-    if (projectId !== undefined && (threadId === undefined || s.openThread?.id === threadId)) {
+    const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
+    const sent = await this.submitOwned(prompt, choice, attachments, previewReferences);
+    if (!sent) return false;
+    if (projectId !== undefined && client === this.ctx.client && clientGeneration === this.ctx.clientGeneration && sent.navigation === s.navigationGeneration) {
       // Null names the drafts, which the send has made by now.
-      s.startDraft(projectId);
+      s.startDraft(projectId, { fresh: true });
       s.draftChoice = { ...choice };
     }
     return true;
+  }
+
+  /**
+   * Puts a prompt at the end of its thread's queue. With `outbox` it is one the
+   * machine could not take: it gets its request id, or keeps the one an
+   * interrupted send already used, and the choice it was written with, and the
+   * device's journal writes it at once rather than after the typing pause.
+   */
+  queuePrompt(threadId: string, entry: QueuedPrompt, outbox?: { choice: Choice | null; id?: string; head?: boolean }): boolean {
+    // A saved copy is read-only for every caller, not only the box: a prompt written against it never waits to go out.
+    if (this.ctx.store.offlineCopy || this.ctx.store.fromCopy(threadId)) { this.ctx.store.error = strings.composer.copyNotQueued; return false; }
+    if (!this.ctx.sync.admitQueue()) return false;
+    this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const state = this.composerStates[threadId]!;
+    const request = outbox ? { id: outbox.id ?? secureId(), choice: outbox.choice ? { ...outbox.choice } : null, queuedAt: Date.now(), ...(outbox.id ? { sent: true as const } : {}) } : undefined;
+    const queued: QueuedPrompt = { ...entry, id: entry.id ?? request?.id ?? secureId(), experiments: entry.experiments ?? readExperiments(), ...(request ? { request } : {}) };
+    if (outbox?.head) { takeOutgoing(state); state.queued.unshift(queued); } else state.queued.push(queued);
+    if (outbox) { this.ctx.drafts.persist(threadId); void this.ctx.drafts.flush(); }
+    const draft = threadId === DRAFT_STASH_KEY ? this.ctx.store.draft : null;
+    if (threadId !== DRAFT_STASH_KEY) this.ctx.sync.queued('inputs', threadId);
+    else if (draft) this.ctx.sync.queued('drafts', draftKey(draft));
+    return true;
+  }
+
+  #queueChanged(threadId: string): void {
+    if (threadId === 'draft' && this.ctx.store.draft) this.ctx.sync.queued('drafts', draftKey(this.ctx.store.draft));
+    else this.ctx.sync.queued('inputs', threadId);
+  }
+
+  #admitQueueEdit(threadId: string): boolean {
+    return threadId !== 'draft' || !this.ctx.store.draft || this.ctx.sync.admitDraftMutation(draftKey(this.ctx.store.draft));
+  }
+
+  /** A refused outbox prompt goes again, under the same request id: its content has not changed. */
+  retryQueued(threadId: string, at: number): void {
+    const state = this.composerStates[threadId];
+    const entry = state?.queued[at];
+    if (!state || !entry?.request || state.sending) return;
+    const { failed: _failed, ...request } = entry.request;
+    entry.request = request;
+    state.paused = false;
+    this.#queueChanged(threadId);
+  }
+
+  /**
+   * Takes a pending prompt out of the queue to put it back in the box. An outbox
+   * prompt lends its request id to the send that follows, if its words are
+   * unchanged: the core may already have taken it, and answers that id with the
+   * turn it started rather than starting a second one.
+   */
+  restoreQueued(threadId: string, at: number): QueuedPrompt | undefined {
+    const state = this.composerStates[threadId];
+    // A draft's start asked once is retried, not taken back (`Drafts.unqueue`).
+    if (!state || !this.#admitQueueEdit(threadId) || state.sending || state.queued[at]?.request?.start) return undefined;
+    const [entry] = state.queued.splice(at, 1);
+    if (entry?.request) {
+      const s = this.ctx.store;
+      const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
+      this.pendingSends.set(threadId, { id: entry.request.id, prompt: entry.text, attachments: [...entry.attachments],
+        previewReferences: $state.snapshot(entry.previewReferences ?? []), selectionVersion: thread?.selectionVersion ?? 0 });
+    }
+    if (entry) this.#queueChanged(threadId);
+    return entry;
+  }
+
+  /** Takes a pending prompt out of the queue, unless it is the one going out right now. */
+  removeQueued(threadId: string, at: number): void {
+    const state = this.composerStates[threadId];
+    if (!state || !this.#admitQueueEdit(threadId) || at < (state.outgoing ?? 0) || state.queued[at]?.request?.start) return;
+    state.queued.splice(at, 1);
+    this.#queueChanged(threadId);
   }
 
   async send(
@@ -264,102 +628,211 @@ export class Composer {
     attachments: Attachment[] = [],
     previewReferences: PreviewReference[] = []
   ): Promise<boolean> {
+    return (await this.start(prompt, threadId, attachments, previewReferences)) === 'sent';
+  }
+
+  private async start(prompt: string, threadId: string | undefined, attachments: Attachment[], previewReferences: PreviewReference[], request?: OutboxRequest): Promise<Delivery> {
+    const unpin = this.ctx.draftStartup.uploads.pin(attachments);
+    try { return await this.startCurrent(prompt, threadId, attachments, previewReferences, request); }
+    finally { unpin(); }
+  }
+
+  private async startCurrent(prompt: string, threadId: string | undefined, attachments: Attachment[], previewReferences: PreviewReference[], request?: OutboxRequest): Promise<Delivery> {
     const s = this.ctx.store;
     const connection = this.ctx.connection;
-    if (attachments.some(unresolvedAssetId)) { s.error = strings.errors.draftAttachment; return false; }
+    if (attachments.some(unresolvedAssetId)) {
+      if (!request) s.error = strings.errors.draftAttachment;
+      return { failed: strings.errors.draftAttachment };
+    }
     const client = this.ctx.client;
-    if (!client || !threadId || s.connection !== 'ready') return false;
-    if (prompt.trim().length === 0 && attachments.length === 0 && previewReferences.length === 0) return false;
+    const clientGeneration = this.ctx.clientGeneration;
+    if (!client || !threadId || s.connection !== 'ready') return 'wait';
+    // An empty outbox entry has nothing to deliver; an empty prompt typed now is not sent.
+    if (emptyPrompt(prompt, attachments, previewReferences)) return request ? 'sent' : 'wait';
+    // Held outside the try: a send whose machine does not come back joins the outbox with them.
+    let sent: PendingSend | undefined;
+    let target: Choice | null = null;
+    const unsettled = (): Delivery => this.deliveryCurrent(client, clientGeneration) ? { failed: strings.composer.outboxSettings } : 'wait';
     try {
       // Reconnect snapshots must land before a new stream starts mutating the thread.
-      await connection.reloading?.promise;
-      if (this.ctx.client !== client || s.connection !== 'ready') return false;
-      const activity = activityCommand(prompt);
-      if (activity) {
-        if (previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
-        if (attachments.length) throw new Error(strings.activity.noAttachments);
-        const accepted = await client.call('threads.activity.set', { threadId, ...activity }).catch((error: unknown) => {
-          if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
-            throw new Error(strings.errors.activityUnsupported.replace('{machine}', s.core?.hostname ?? strings.app.name));
-          }
-          throw error;
-        });
-        if (this.ctx.client === client && s.openThread?.id === threadId) s.openThread.activity = accepted;
-        return true;
-      }
-      const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(thread => thread.id === threadId);
-      if (thread) {
-        const current: Choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model,
-          effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
-        const target = s.composerChoice(current);
-        if (target.model !== current.model) {
-          const revision = thread.selectionVersion ?? 0;
-          const prepared = await s.prepareDraftChoice(target);
-          if (!prepared || client !== this.ctx.client) return false;
-          if (!(await s.update(threadId, { model: prepared.model, effort: prepared.effort, speed: prepared.speed ?? null,
-            expectedSelectionVersion: revision }))) return false;
-        }
+      await connection.reloading?.essential;
+      if (!this.deliveryCurrent(client, clientGeneration)) return 'wait';
+      const activity = composerActivity(prompt, issue => new Error(strings.activity[issue]));
+      if (activity) return await this.sendActivity(client, clientGeneration, threadId, activity, attachments, previewReferences);
+      const selection = this.deliverySelection(threadId, request);
+      target = selection?.target ?? null;
+      if (selection?.needsUpdate) {
+        const outcome = await this.alignSelection(threadId, selection.target, selection.revision, client, clientGeneration, unsettled);
+        if (!this.ctx.currentClient(client, clientGeneration)) return 'wait';
+        if (outcome) return outcome;
       }
       // The key is left out when there is nothing to carry: a turn with no
       // image sends the params it always sent.
-      let pending = this.pendingSends.get(threadId);
-      const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.threads.find((thread) => thread.id === threadId))?.selectionVersion ?? 0;
-      if (!pending || pending.selectionVersion !== selectionVersion || pending.prompt !== prompt || JSON.stringify(pending.previewReferences) !== JSON.stringify(previewReferences) || pending.attachments.length !== attachments.length || pending.attachments.some((a, i) => a.kind !== attachments[i]?.kind || a.data !== attachments[i]?.data || a.mimeType !== attachments[i]?.mimeType || a.name !== attachments[i]?.name)) {
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        pending = { id: Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(''), prompt, attachments: [...attachments], previewReferences: JSON.parse(JSON.stringify(previewReferences)) as PreviewReference[], selectionVersion };
-        this.pendingSends.set(threadId, pending);
+      sent = this.rememberPending(threadId, prompt, attachments, previewReferences, request);
+      const selectionVersion = sent.selectionVersion;
+      const ask = sent;
+      const start = async () => {
+        const payload = this.ctx.draftStartup.uploads.payload(attachments);
+        const params = { threadId, prompt, clientRequestId: ask.id, expectedSelectionVersion: selectionVersion,
+          ...(attachments.length > 0 ? payload : {}), ...(previewReferences.length > 0 ? { previewReferences } : {}) };
+        try { return await client.call('turns.start', params); }
+        catch (error) {
+          if (!(error instanceof RpcFailure) || (error.data as { reason?: string } | undefined)?.reason !== 'attachment-upload-expired' ||
+            !payload.attachmentIds || !this.ctx.currentClient(client, clientGeneration)) throw error;
+          this.ctx.draftStartup.uploads.forget(attachments);
+          // The original bytes and request id survive the refused lease.
+          return client.call('turns.start', { ...params, attachments, attachmentIds: undefined });
+        }
+      };
+      // A socket lost under the call, or an answer that never came, loses the answer, maybe not the turn:
+      // the same request id asks once more, and the core answers with the turn it took.
+      const accepted = await this.retryUnanswered(start, client, clientGeneration, threadId, ask, request);
+      if (this.ctx.currentClient(client, clientGeneration)) {
+        this.ctx.draftStartup.uploads.forget(attachments);
+        if (!request) { this.pendingSends.delete(threadId); this.accepted(threadId, accepted); }
+        this.promptFocus = { threadId, turnId: accepted.id, after: null };
       }
-      const sent = pending;
-      const start = () => client.call('turns.start', { threadId, prompt, clientRequestId: sent.id, expectedSelectionVersion: selectionVersion,
-        ...(attachments.length > 0 ? { attachments } : {}), ...(previewReferences.length > 0 ? { previewReferences } : {}) });
-      // A socket lost under the call loses its answer, maybe not the turn: the same request id asks once more, and the core answers with the turn it took.
-      await start().catch(async (error: unknown) => {
-        if (!wasDropped(error) || !(await readyAgain(client))) throw error;
-        await connection.reloading?.promise;
-        if (this.ctx.client !== client || this.pendingSends.get(threadId) !== sent) throw error;
-        return start();
-      });
-      if (this.ctx.client === client) this.pendingSends.delete(threadId);
-      return true;
+      return 'sent';
     } catch (error) {
-      // A detached client's answer must not restore input or thread rows into its replacement.
-      if (this.ctx.client !== client) return false;
-      const early = turnInFlight(error);
-      if (early) {
-        this.holdBehind(early, { text: prompt, attachments, ...(previewReferences.length ? { previewReferences } : {}) });
-        return true;
-      }
-      this.ctx.fail(error);
-      return false;
+      return this.failDelivery(error, client, clientGeneration, threadId, prompt, attachments, previewReferences, request, sent, target);
     }
+  }
+
+  private deliveryCurrent(client: Client, clientGeneration: number): boolean {
+    return this.ctx.currentClient(client, clientGeneration) && this.ctx.store.connection === 'ready';
+  }
+
+  private async sendActivity(client: Client, clientGeneration: number, threadId: string, activity: NonNullable<ReturnType<typeof composerActivity>>, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<Delivery> {
+    const s = this.ctx.store;
+    if (previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+    const accepted = await client.call('threads.activity.set', { threadId, ...activity, ...(attachments.length ? { attachments } : {}) }).catch((error: unknown) => {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
+        throw new Error(fill(strings.errors.activityUnsupported, { machine: s.core?.hostname ?? strings.app.name }));
+      }
+      throw error;
+    });
+    if (this.ctx.currentClient(client, clientGeneration) && s.openThread?.id === threadId) s.openThread.activity = accepted;
+    return 'sent';
+  }
+
+  /** Outbox input restores only model settings, never its original agent or account. */
+  private deliverySelection(threadId: string, request?: OutboxRequest): { target: Choice; revision: number; needsUpdate: boolean } | null {
+    const s = this.ctx.store;
+    const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(thread => thread.id === threadId);
+    if (!thread) return null;
+    const current: Choice = { providerId: thread.providerId, accountId: thread.accountId, model: thread.model,
+      effort: thread.effort, permissionMode: thread.permissionMode, speed: thread.speed ?? null };
+    // A mochi runs on its settings' route, alias included: its chips save there, a send never moves it.
+    if (thread.agentSessionId) return { target: current, revision: thread.selectionVersion ?? 0, needsUpdate: false };
+    const written = request?.choice && request.choice.providerId === current.providerId && request.choice.accountId === current.accountId ? request.choice : null;
+    const target = written ? { ...current, model: written.model, effort: written.effort, speed: written.speed ?? null } : s.composerChoice(current);
+    const resolved = s.resolvedChoice(current);
+    const effective = written ? s.resolvedChoice(target) : target;
+    const needsUpdate = effective.model !== resolved.model || !!(written && (effective.effort !== resolved.effort || effective.speed !== resolved.speed));
+    return { target, revision: thread.selectionVersion ?? 0, needsUpdate };
+  }
+
+  private async alignSelection(threadId: string, target: Choice, revision: number, client: Client, clientGeneration: number, unsettled: () => Delivery): Promise<Delivery | undefined> {
+    const s = this.ctx.store;
+    const prepared = await s.prepareDraftChoice(target);
+    if (!prepared || !this.ctx.currentClient(client, clientGeneration)) return unsettled();
+    if (!(await s.update(threadId, { model: prepared.model, effort: prepared.effort, speed: prepared.speed ?? null,
+      expectedSelectionVersion: revision }))) return unsettled();
+    if (!this.ctx.currentClient(client, clientGeneration)) return 'wait';
+  }
+
+  /** Unchanged input reuses its request id after an uncertain answer. */
+  private rememberPending(threadId: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[], request?: OutboxRequest): PendingSend {
+    const s = this.ctx.store;
+    const selectionVersion = (s.openThread?.id === threadId ? s.openThread : s.threads.find((thread) => thread.id === threadId))?.selectionVersion ?? 0;
+    if (request) {
+      return { id: request.id, prompt, attachments: [...attachments], previewReferences: $state.snapshot(previewReferences), selectionVersion };
+    }
+    let pending = this.pendingSends.get(threadId);
+    if (!pending || pending.selectionVersion !== selectionVersion || pending.prompt !== prompt || JSON.stringify(pending.previewReferences) !== JSON.stringify(previewReferences) || pending.attachments.length !== attachments.length || pending.attachments.some((a, i) => a.kind !== attachments[i]?.kind || a.data !== attachments[i]?.data || a.mimeType !== attachments[i]?.mimeType || a.name !== attachments[i]?.name)) {
+      // The id the journal already keeps for this prompt (`inFlight`), so a restart asks under the one it went out with.
+      const local = this.staged[threadId];
+      const staged = !pending && local?.turnId.startsWith(SENDING_PREFIX) && sentPrompt(local).text === prompt ? local.id.slice(SENDING_PREFIX.length) : null;
+      pending = { id: staged ?? secureId(), prompt, attachments: [...attachments], previewReferences: JSON.parse(JSON.stringify(previewReferences)) as PreviewReference[], selectionVersion };
+      this.pendingSends.set(threadId, pending);
+      this.ctx.drafts.persist(threadId);
+    }
+    return pending;
+  }
+
+  private retryUnanswered(start: () => Promise<Turn>, client: Client, clientGeneration: number, threadId: string, ask: PendingSend, request?: OutboxRequest): Promise<Turn> {
+    const connection = this.ctx.connection;
+    return start().catch(async (error: unknown) => {
+      if (!wasUnanswered(error) || !this.ctx.currentClient(client, clientGeneration) || !(await readyAgain(client)) || !this.ctx.currentClient(client, clientGeneration)) throw error;
+      await connection.reloading?.essential;
+      if (!this.ctx.currentClient(client, clientGeneration) || (!request && this.pendingSends.get(threadId) !== ask)) throw error;
+      return start();
+    });
+  }
+
+  /** Failed delivery either waits, holds early input, or records a durable outbox request. */
+  private failDelivery(error: unknown, client: Client, clientGeneration: number, threadId: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[], request: OutboxRequest | undefined, sent: PendingSend | undefined, target: Choice | null): Delivery {
+    const s = this.ctx.store;
+    // A detached client's answer must not restore input or thread rows into its replacement.
+    if (!this.ctx.currentClient(client, clientGeneration)) return 'wait';
+    const early = turnInFlight(error);
+    if (early) {
+      this.markInFlight(early);
+      if (request) return 'wait';
+      const held = this.composerStates[early.thread.id]!;
+      takeOutgoing(held);
+      // An id and experiments from the start, as `queuePrompt` gives: a put already on its way cannot then merge it away.
+      if (!this.ctx.sync.admitQueue()) return { failed: s.error! };
+      held.queued.unshift({ id: secureId(), text: prompt, attachments, experiments: readExperiments(), ...(previewReferences.length ? { previewReferences } : {}) });
+      this.#queueChanged(early.thread.id);
+      // The queue shows it from here on.
+      delete this.staged[early.thread.id];
+      return 'sent';
+    }
+    // An outbox prompt waits for the machine; only the core's own refusal stops it.
+    if (request) return wasUnanswered(error) || s.connection !== 'ready' ? 'wait' : { failed: this.ctx.reason(error) };
+    // The machine did not come back in time, or still does not answer: the
+    // prompt joins the outbox under the request id it already went out with,
+    // so a turn the core took is answered, not started twice. Handing the
+    // text back to the box is what made the user send it again.
+    if (sent && wasUnanswered(error) && this.pendingSends.get(threadId) === sent) {
+      this.pendingSends.delete(threadId);
+      if (!this.queuePrompt(threadId, { text: prompt, attachments, ...(previewReferences.length ? { previewReferences } : {}) }, { choice: target, id: sent.id, head: true })) return { failed: s.error! };
+      delete this.staged[threadId];
+      return 'sent';
+    }
+    this.ctx.fail(error);
+    return { failed: this.ctx.reason(error) };
   }
 
   /**
    * The core was already running a turn this client had not seen yet: answers
    * held for an asynchronous question going out on their own, or the agent
    * resuming by itself, opened as the previous turn ended. The prompt is not
-   * wrong, only early. It goes back at the head of the thread's queue, and the
-   * row the core sent keeps the composer waiting until that turn is over.
+   * wrong, only early. It goes back at the head of the thread's queue (an
+   * outbox prompt never left it), and the row the core sent keeps the composer
+   * waiting until that turn is over.
    */
-  private holdBehind({ thread }: TurnInFlightData, entry: QueuedPrompt): void {
+  private markInFlight({ thread }: TurnInFlightData): void {
     const s = this.ctx.store;
     // The core refused because a turn is in flight, even when its row has not
     // moved off idle yet: waiting is what the composer must do.
-    const row: ThreadSummary = ['queued', 'running', 'waiting'].includes(thread.status) ? thread : { ...thread, status: 'running' };
+    const row: ThreadSummary = threadActive(thread.status) ? thread : { ...thread, status: 'running' };
     this.ctx.threads.upsertThread(row);
-    if (s.openThread?.id === row.id) Object.assign(s.openThread, row);
+    if (s.openThread?.id === row.id) patchFields(s.openThread, row);
     this.composerStates[row.id] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
-    this.composerStates[row.id]!.queued.unshift(entry);
   }
 
   async stop(): Promise<void> {
     const client = this.ctx.client;
+    const clientGeneration = this.ctx.clientGeneration;
     const open = this.ctx.store.openThread;
     if (!client || !open) return;
+    const turn = open.turns.findLast(turn => turn.status === 'running') ?? open.turns.find(turn => turn.status === 'queued');
     try {
-      await client.call('turns.stop', { threadId: open.id });
+      await client.call('turns.stop', { threadId: open.id, expectedTurnId: turn?.id });
     } catch (error) {
-      this.ctx.fail(error);
+      if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);
     }
   }
 }

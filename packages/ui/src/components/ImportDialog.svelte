@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { ImportableSession } from '@boite/contracts';
+  import type { AccountId, ImportableSession } from '@boite/contracts';
+  import { contextMenu } from '../lib/context-menu.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { ago } from '../lib/format';
@@ -18,6 +19,7 @@
   $effect(() => {
     const current = store.imports;
     if (!current) {
+      if (contextMenu.anchor && list?.contains(contextMenu.anchor)) contextMenu.close();
       overlay.hide();
       return;
     }
@@ -31,8 +33,30 @@
 
   let projectName = $derived(store.projects.find((p) => p.id === held?.projectId)?.name ?? '');
 
-  function accountLabel(session: ImportableSession): string {
-    return store.accounts.find((account) => account.id === session.accountId)?.label ?? session.accountId;
+  function accountIds(session: ImportableSession): AccountId[] {
+    return session.accountIds?.length ? session.accountIds : [session.accountId];
+  }
+
+  /** Sessions of more than one agent in the list: each row then names its own. */
+  let mixed = $derived(new Set(held?.sessions.map((session) => session.providerId)).size > 1);
+
+  function agentLabel(session: ImportableSession): string {
+    return store.providers.find((provider) => provider.id === session.providerId)?.name ?? session.providerId;
+  }
+
+  function accountLabel(accountId: AccountId): string {
+    return store.accounts.find(account => account.id === accountId)?.label ?? accountId;
+  }
+
+  function pick(session: ImportableSession, event: MouseEvent): void {
+    const accounts = accountIds(session);
+    if (accounts.length === 1) {
+      void store.importSession(accounts[0]!, session.sessionId);
+      return;
+    }
+    contextMenu.open(event, accounts.map(id => ({ id, label: accountLabel(id) })), id => {
+      void store.importSession(id, session.sessionId);
+    });
   }
 
   function hintOf(session: ImportableSession): string {
@@ -42,7 +66,8 @@
   }
 
   function onkeydown(event: KeyboardEvent) {
-    if (!store.imports) return;
+    // A menu over the dialog may have taken the key and closed already; either way it is not the dialog's.
+    if (!store.imports || contextMenu.current || event.defaultPrevented) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -89,10 +114,11 @@
       <div class="list" bind:this={list}>
         {#if dialog.loading}
           <p class="muted empty" data-testid="import-loading">{strings.imports.loading}</p>
-        {:else if dialog.sessions.length === 0 && !dialog.error}
+        {:else if dialog.sessions.length === 0}
           <p class="muted empty" data-testid="import-empty">{strings.imports.empty}</p>
         {:else}
-          {#each dialog.sessions as session (session.accountId + session.sessionId)}
+          {#each dialog.sessions as session (session.file)}
+            {@const accounts = accountIds(session)}
             <button
               type="button"
               class="row"
@@ -101,20 +127,23 @@
               title={session.file}
               data-testid="import-row"
               data-session={session.sessionId}
-              onclick={() => void store.importSession(session.accountId, session.sessionId)}
+              data-file={session.file}
+              aria-haspopup={accounts.length > 1 ? 'menu' : undefined}
+              aria-label={accounts.length > 1 ? fill(strings.imports.chooseAccount, { title: session.title }) : undefined}
+              aria-expanded={accounts.length > 1 ? contextMenu.current !== null && (contextMenu.anchor as HTMLElement | null)?.dataset.file === session.file : undefined}
+              onclick={(event) => pick(session, event)}
             >
-              <span class="title">{session.title}</span>
-              <span class="account">{accountLabel(session)}</span>
-              <span class="hint">{hintOf(session)}</span>
+              <span class="title ui-label">{session.title}</span>
+              {#if mixed}<span class="agent ui-label" data-testid="import-agent">{agentLabel(session)}</span>{/if}
+              <span class="account ui-label">{accounts.length > 1 ? fill(strings.imports.accounts, { count: String(accounts.length) }) : accountLabel(accounts[0]!)}</span>
+              <span class="hint ui-label">{hintOf(session)}</span>
             </button>
           {/each}
         {/if}
       </div>
-      {#if dialog.error}<p class="error" role="alert" data-testid="import-error">{dialog.error}</p>{/if}
       <div class="actions">
-        {#if dialog.error}<button type="button" class="ghost" data-testid="import-retry" disabled={dialog.running !== null} onclick={() => void store.openImports(dialog.projectId)}>{strings.imports.retry}</button>{/if}
         <button type="button" class="ghost" data-testid="import-close" disabled={dialog.running !== null} onclick={() => store.closeImports()}>
-          {strings.imports.close}
+          <span class="ui-label">{strings.common.close}</span>
         </button>
       </div>
     </div>
@@ -131,7 +160,6 @@
     justify-content: center;
     padding-top: min(14vh, 120px);
     background: var(--color-scrim);
-    backdrop-filter: blur(4px);
     animation: fade var(--dur-2) var(--ease-out-quint);
   }
 
@@ -145,10 +173,10 @@
     max-height: min(70vh, 520px);
     display: flex;
     flex-direction: column;
-    background: var(--color-surface);
-    border: 1px solid var(--color-edge);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-e3);
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-overlay);
     overflow: hidden;
     animation: pop var(--dur-2) var(--ease-out-quint);
   }
@@ -192,7 +220,6 @@
   .row:hover:not(:disabled),
   .row:focus-visible {
     background: var(--color-active);
-    outline: none;
   }
 
   .row:active:not(:disabled) {
@@ -212,6 +239,7 @@
     font-weight: 400;
   }
 
+  .agent,
   .account,
   .hint {
     flex: none;
@@ -230,13 +258,5 @@
     justify-content: flex-end;
     padding: 8px 12px 10px;
     border-top: 1px solid var(--color-border);
-  }
-
-  .error { margin: 6px 18px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
-
-  @media (max-width: 720px) {
-    .row { min-height: var(--control-touch); height: auto; flex-wrap: wrap; padding: 10px; gap: 4px 10px; }
-    .title { flex-basis: 100%; }
-    .hint { margin-left: auto; }
   }
 </style>

@@ -1,4 +1,4 @@
-import type { AgentScope } from '@boite/contracts';
+import { AGENT_NOTIFY, AGENT_WATCH_MINUTES, type AgentProfile } from '@boite/contracts';
 import { invalidParams } from '../errors.ts';
 
 export function object(value: unknown, field: string): asserts value is Record<string, unknown> {
@@ -26,8 +26,17 @@ export function ids(value: unknown, field: string, max = 100): string[] {
   if (new Set(found).size !== found.length) throw invalidParams(`${field}: duplicate entries are not allowed`);
   return found;
 }
-export function scope(value: unknown): AgentScope {
-  object(value, 'scope');
-  return { kind: oneOf(value['kind'], 'scope.kind', ['agent', 'group', 'team', 'mission', 'project']), id: text(value['id'], 'scope.id', 160) };
+
+/** A field quoted from another thread, as a JSON string: its text can open no paragraph or heading of its own. */
+export const quoted = (text: string): string => JSON.stringify(text);
+
+/**
+ * When a mochi writes to the user (`notify`, `watchMinutes`), as a profile
+ * save stores them: a field the save omits keeps what `previous` held, and a
+ * default (`when-needed`, null) leaves the field out of the record.
+ */
+export function writingFields(v: Record<string, unknown>, previous: AgentProfile | null): Pick<AgentProfile, 'notify' | 'watchMinutes'> {
+  const notify = v.notify === undefined ? previous?.notify : oneOf(v.notify, 'notify', AGENT_NOTIFY);
+  const watch = v.watchMinutes === undefined ? previous?.watchMinutes : v.watchMinutes === null ? null : integer(v.watchMinutes, 'watchMinutes', AGENT_WATCH_MINUTES.min, AGENT_WATCH_MINUTES.max);
+  return { ...(notify === undefined || notify === AGENT_NOTIFY[0] ? {} : { notify }), ...(watch == null ? {} : { watchMinutes: watch }) };
 }
-export function sameScope(a: AgentScope, b: AgentScope): boolean { return a.kind === b.kind && a.id === b.id; }

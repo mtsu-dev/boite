@@ -1,20 +1,19 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
+import { test } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import type { Account, ProviderSummary } from '@boite/contracts';
 import AccountsPage from './AccountsPage.svelte';
-import { Store } from '../lib/store.svelte';
-import { FakeClient } from '../lib/fake-client';
+import { confirm } from '../lib/confirm.svelte';
 import { nextAccountLabel, setupStep } from '../lib/provider-setup';
 
 let mounted: ReturnType<typeof mount> | undefined;
-afterEach(() => { if (mounted) unmount(mounted); document.body.innerHTML = ''; });
+afterEach(async () => { confirm.answer(false); if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
 
 const row = (id: string) => document.querySelector(`[data-testid="provider-settings"][data-provider-id="${id}"]`);
 
-test('every missing provider has exactly one next step in its row', async () => {
-  const client = new FakeClient();
+test('every missing provider has exactly one next step in its row', async ({ createStore }) => {
+  const { store, client } = createStore({});
   await client.connect();
-  const store = new Store();
   const { loaded } = await client.call('providers.list', {});
   store.providers = loaded.map(provider => ({ ...provider, available: false, executable: null }));
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
@@ -27,8 +26,7 @@ test('every missing provider has exactly one next step in its row', async () => 
   expect(row('claude')?.getAttribute('data-step')).toBe('manual');
   expect(row('claude')?.querySelector('a')?.getAttribute('href')).toContain('code.claude.com');
   expect(row('claude')?.querySelector('[data-testid="providers-refresh"]')).not.toBeNull();
-  expect(document.querySelector('button:disabled')).toBeNull();
-  client.close();
+  expect(document.querySelector('[data-testid=provider-settings] button:disabled')).toBeNull();
 });
 
 const provider = (patch: Partial<ProviderSummary>): ProviderSummary => ({
@@ -60,37 +58,55 @@ test('an added account is named after its provider, numbered from the second', (
   expect(nextAccountLabel(provider({}), [account({ label: 'Claude' })])).toBe('Claude 2');
 });
 
+test('the account default saves the effort encoded by the picked old model ID', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  const model = {
+    id: 'gemini-4-neon', name: 'Gemini 4 Neon', aliases: [{ id: 'gemini-4-neon-xhigh', effort: 'xhigh' }],
+    effort: { default: 'low', levels: [{ id: 'low', label: 'Low' }, { id: 'xhigh', label: 'Extra high' }] },
+  };
+  store.providers = [provider({ id: 'antigravity', protocol: 'acp', models: [model] })];
+  store.accounts = [account({ id: 'a-antigravity', providerId: 'antigravity' })];
+  vi.spyOn(store, 'probeModels').mockResolvedValue(undefined);
+  vi.spyOn(store, 'catalogHas').mockReturnValue(true);
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  row('antigravity')!.querySelector<HTMLButtonElement>('[data-testid=provider-details-toggle]')!.click();
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=model-default] [data-testid=composer-picker]')!.click();
+  const search = () => document.querySelector<HTMLInputElement>('[data-testid=picker-search]');
+  await vi.waitFor(() => expect(search()).not.toBeNull());
+  search()!.value = 'gemini-4-neon-xhigh';
+  search()!.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-model="gemini-4-neon"]')!.click();
+  await vi.waitFor(() => expect(store.modelDefaults['antigravity']).toEqual({ model: model.id, effort: 'xhigh' }));
+});
 
-test('checking a signed-out account reports its connection without probing models', async () => {
-  const client = new FakeClient({ delayMs: 0 });
-  const store = new Store();
-  store.attach(client);
-  await store.connect();
+
+test('checking a signed-out account reports its connection without probing models', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
   const signedOut = await store.addAccount({ providerId: 'codex', label: 'Signed out' });
   const calls = vi.spyOn(client, 'call');
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  (row('codex')?.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  (row('codex')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
   flushSync();
   const target = document.querySelector(`[data-testid="account-row"][data-account-id="${signedOut!.id}"]`)!;
   (target.querySelector('[data-testid="account-verify"]') as HTMLButtonElement).click();
   await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toContain('not signed in'));
   expect(calls.mock.calls.some(([method]) => method === 'providers.probe')).toBe(false);
   expect(calls.mock.calls.some(([method, params]) => method === 'accounts.check' && 'refresh' in params && params.refresh === true)).toBe(true);
-  store.detach(); client.close();
+
 });
 
-test('accounts keep their chosen name and reveal the email on demand', async () => {
-  const store = new Store();
-  const client = new FakeClient({ delayMs: 0 });
-  store.attach(client);
-  await store.connect();
+test('accounts keep their chosen name and reveal the email on demand', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
   store.providers = [provider({})];
   store.accounts = [account({ identity: 'work@example.com' })];
   const rename = vi.spyOn(store, 'renameAccount').mockResolvedValue(true);
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  (row('claude')?.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  (row('claude')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
   flushSync();
   expect(document.querySelector('h3')?.textContent).toBe('Default');
   const email = document.querySelector('[data-testid="account-email"]') as HTMLButtonElement;
@@ -102,5 +118,197 @@ test('accounts keep their chosen name and reveal the email on demand', async () 
   input.value = 'Work'; input.dispatchEvent(new Event('input', { bubbles: true }));
   input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(rename).toHaveBeenCalledWith('a1', 'Work'));
-  store.detach(); client.close();
+
+});
+
+test('a proxied provider shows only the gateway account, without actions, and its local accounts come back', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  await store.reload();
+  const douane = { enabled: true, kind: 'douane' as const, baseUrl: 'http://gateway.test:8787', dashboardUrl: 'http://gateway.test:8787/admin/#quotas' };
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: douane });
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(row('claude')?.textContent).toContain('Ready · via Douane');
+  // Grok is served by Douane alone: behind CLIProxyAPI it keeps its own accounts.
+  expect(row('grok')?.textContent).toContain('Ready · via Douane');
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, kind: 'cliproxyapi' } });
+  flushSync();
+  expect(row('claude')?.textContent).toContain('Ready · via CLIProxyAPI');
+  expect(row('grok')?.textContent).not.toContain('via CLIProxyAPI');
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: douane });
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  flushSync();
+  const gateway = row('claude')!.querySelector('[data-testid="account-gateway"]')!;
+  expect(gateway.querySelector('h3')!.textContent).toBe('Douane');
+  expect(gateway.textContent).toContain('http://gateway.test:8787');
+  expect(gateway.querySelector('button')).toBeNull();
+  for (const testId of ['account-row', 'account-rename', 'account-verify', 'account-remove', 'account-add', 'account-use-cli'])
+    expect(row('claude')!.querySelector(`[data-testid="${testId}"]`), testId).toBeNull();
+
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, enabled: false } });
+  flushSync();
+  expect(row('claude')!.querySelector('[data-testid="account-gateway"]')).toBeNull();
+  expect([...row('claude')!.querySelectorAll('[data-testid="account-row"]')].map(entry => entry.getAttribute('data-account-id'))).toEqual(['a-claude-main', 'a-claude-side']);
+  expect(row('claude')!.querySelector('[data-testid="account-add"]')).not.toBeNull();
+});
+const toggle = (id: string) => document.querySelector<HTMLInputElement>(`[data-testid="provider-enabled"][data-provider-id="${id}"]`)!;
+
+test('Muse recognizes the native Meta pool and restores Sign in when Douane is disabled', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  await store.reload();
+  const muse = store.accounts.find(account => account.providerId === 'muse')!;
+  store.accounts = store.accounts.map(account => account.id === muse.id ? { ...account, status: 'unauthenticated' } : account);
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(row('muse')?.textContent).toContain('Not signed in');
+  const douane = { enabled: true, kind: 'douane' as const, baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' };
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: douane });
+  flushSync();
+  expect(row('muse')?.textContent).toContain('Ready · via Douane');
+  expect(store.accountsOf('muse')).toEqual([expect.objectContaining({ id: muse.id, label: 'Douane', status: 'ok' })]);
+  expect(store.accounts.find(account => account.id === muse.id)?.status).toBe('unauthenticated');
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, enabled: false } });
+  flushSync();
+  expect(row('muse')?.textContent).toContain('Not signed in');
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, kind: 'cliproxyapi' } });
+  flushSync();
+  expect(store.gatewayOf('muse')).toBeNull();
+  expect(row('muse')?.textContent).toContain('Not signed in');
+});
+const group = (id: string) => row(id)?.parentElement?.getAttribute('data-testid');
+
+test('the switch turns a provider off through providers.setEnabled and its row moves to Turned off', async ({ ready }) => {
+  const { store, client } = await ready();
+  const call = vi.spyOn(client, 'call');
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(group('claude')).toBe('providers-connected');
+  expect(toggle('claude').checked).toBe(true);
+  expect(toggle('claude').getAttribute('role')).toBe('switch');
+
+  toggle('claude').click();
+  await vi.waitFor(() => expect(group('claude')).toBe('providers-off'));
+  expect(call).toHaveBeenCalledWith('providers.setEnabled', { providerId: 'claude', enabled: false });
+  expect(row('claude')?.getAttribute('data-enabled')).toBe('false');
+  expect(row('claude')?.querySelector('[data-testid="provider-state"]')?.textContent).toContain('Turned off');
+  // Off, the row offers no way in: only the switch that brings it back.
+  expect(row('claude')?.querySelector('[data-testid="provider-sign-in"], [data-testid="install-start"], [data-testid="provider-setup"]')).toBeNull();
+
+  toggle('claude').click();
+  await vi.waitFor(() => expect(group('claude')).toBe('providers-connected'));
+  expect(call).toHaveBeenLastCalledWith('providers.setEnabled', { providerId: 'claude', enabled: true });
+});
+
+test('OpenCode shows its replacement and leads with it unless only the obsolete version is signed in', async ({ ready }) => {
+  const { store } = await ready();
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  expect(group('opencode')).toBe('providers-connected');
+  expect(row('opencode-v2')).toBeNull();
+  row('opencode')!.querySelector<HTMLButtonElement>('[data-testid="provider-details-toggle"]')!.click();
+  flushSync();
+  const members = () => Array.from(row('opencode')!.querySelectorAll<HTMLElement>('[data-testid="provider-member"]'));
+  expect(members().map((member) => member.dataset.providerId)).toEqual(['opencode-v2', 'opencode']);
+  expect(toggle('opencode-v2').checked).toBe(true);
+  expect(members()[0]?.querySelector('[data-testid="provider-experimental"], [data-testid="provider-obsolete"]')).toBeNull();
+  expect(members()[1]?.querySelector('[data-testid="provider-obsolete"]')?.textContent).toBe('Obsolete');
+  members()[1]?.querySelector<HTMLButtonElement>('[data-testid="provider-replacement"]')!.click();
+  await vi.waitFor(() => expect(row('opencode')?.querySelector('[data-testid="provider-replacement-text"]')?.textContent).toContain('Replaced by OpenCode 2'));
+
+  store.accounts = store.accounts.filter((entry) => entry.providerId !== 'opencode-v2');
+  flushSync();
+  expect(members().map((member) => member.dataset.providerId)).toEqual(['opencode', 'opencode-v2']);
+
+  // Neither signed in: the row offers the current version's sign-in, not the obsolete one's.
+  store.accounts = store.accounts.filter((entry) => entry.providerId !== 'opencode');
+  flushSync();
+  expect(members().map((member) => member.dataset.providerId)).toEqual(['opencode-v2', 'opencode']);
+});
+
+
+test('a local ACP command is added from its form, a refused field is marked, and the provider leaves from its details', async ({ ready }) => {
+  const { store, client } = await ready();
+  const call = vi.spyOn(client, 'call');
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  const field = <T extends HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`)!;
+  const type = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); flushSync(); };
+
+  field('local-acp-open').click();
+  flushSync();
+  expect(field<HTMLButtonElement>('local-acp-save').disabled).toBe(true);
+  type(field('local-acp-name'), 'Echo');
+  type(field('local-acp-command'), 'my-agent');
+  field('local-acp-add-arg').click();
+  flushSync();
+  type(field('local-acp-arg'), '--profile');
+  field('local-acp-add-arg').click();
+  flushSync();
+  type(document.querySelectorAll<HTMLInputElement>('[data-testid="local-acp-arg"]')[1]!, 'two words');
+  field('local-acp-add-env').click();
+  flushSync();
+  type(field('local-acp-env-key'), 'AGENT_MODE');
+  type(field('local-acp-env-value'), 'acp');
+
+  // A name another provider uses: the core names the field and the form keeps what was typed.
+  field('local-acp-save').click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="local-acp-error"]')).not.toBeNull());
+  expect(field('local-acp-name').getAttribute('aria-invalid')).toBe('true');
+  expect(field('local-acp-command').getAttribute('aria-invalid')).toBe('false');
+  expect(field<HTMLInputElement>('local-acp-command').value).toBe('my-agent');
+
+  // A value typed without its name reaches the core, which marks that row, rather than vanishing from the request.
+  type(field('local-acp-name'), 'My Agent');
+  field('local-acp-add-env').click();
+  flushSync();
+  const unnamed = () => document.querySelectorAll<HTMLInputElement>('[data-testid="local-acp-env-key"]')[1]!;
+  type(document.querySelectorAll<HTMLInputElement>('[data-testid="local-acp-env-value"]')[1]!, 'orphan');
+  field('local-acp-save').click();
+  await vi.waitFor(() => expect(unnamed().getAttribute('aria-invalid')).toBe('true'));
+  // The marked input points at the refusal, so a screen reader reads why when the row is focused again.
+  expect(unnamed().getAttribute('aria-describedby')).toBe(field('local-acp-error').id);
+  expect(field('local-acp-env-key').getAttribute('aria-invalid')).toBe('false');
+  expect(field('local-acp-env-key').hasAttribute('aria-describedby')).toBe(false);
+  expect(row('my-agent')).toBeNull();
+
+  type(unnamed(), 'EXTRA');
+  field('local-acp-save').click();
+  await vi.waitFor(() => expect(row('my-agent')).not.toBeNull());
+  expect(call).toHaveBeenCalledWith('providers.addLocal', {
+    name: 'My Agent', command: 'my-agent', args: ['--profile', 'two words'], env: { AGENT_MODE: 'acp', EXTRA: 'orphan' }
+  });
+  await vi.waitFor(() => expect(field('local-acp-added').textContent).toBe('My Agent added'));
+  expect(document.querySelector('[data-testid="local-acp-name"]')).toBeNull();
+
+  row('my-agent')!.querySelector<HTMLButtonElement>('[data-testid="provider-details-toggle"]')!.click();
+  flushSync();
+  row('my-agent')!.querySelector<HTMLButtonElement>('[data-testid="local-acp-remove"]')!.click();
+  await vi.waitFor(() => expect(confirm.current?.title).toBe('Remove My Agent?'));
+  confirm.answer(true);
+  await vi.waitFor(() => expect(row('my-agent')).toBeNull());
+  expect(call).toHaveBeenCalledWith('providers.removeLocal', { providerId: 'my-agent' });
+  // A provider that ships with Boite has nothing to remove.
+  expect(row('claude')?.querySelector('[data-testid="local-acp-remove"]')).toBeNull();
+});
+
+test('every account card lays out the same: name and state first with its sign-in, then Rename, Check connection, Remove last', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  store.providers = [provider({})];
+  store.accounts = [account({}), account({ id: 'a2', label: 'Second seat', isolationDir: 'C:/seat', status: 'unauthenticated' })];
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  (row('claude')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
+  flushSync();
+  const cards = [...row('claude')!.querySelectorAll('[data-testid="account-row"]')];
+  expect(cards.length).toBeGreaterThan(1);
+  for (const card of cards) {
+    // One action row, in one order, whatever the account's state: a sign-in rides the state line instead.
+    const actions = [...card.querySelectorAll('.account-act > button')].map((button) => button.getAttribute('data-testid'));
+    expect(actions).toEqual(['account-rename', 'account-verify', 'account-remove']);
+    expect(card.querySelector('.account-line h3')).not.toBeNull();
+    const login = card.querySelector('[data-testid="account-login"]');
+    if (login) expect(login.closest('.account-line')).not.toBeNull();
+  }
+  expect(cards[1]!.querySelector('.account-line [data-testid="account-login"]')?.textContent).toContain('Sign in');
 });

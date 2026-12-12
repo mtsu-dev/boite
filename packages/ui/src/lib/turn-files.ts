@@ -1,6 +1,6 @@
-import type { MessagePart, ToolDocument } from '@boite/contracts';
+import type { Message, MessagePart, ToolDocument, Turn } from '@boite/contracts';
 import { describeTool, fileName } from './tool-summary';
-import { diffCounts, diffRows } from './diff';
+import { diffCountsOf } from './diff';
 
 /**
  * The files one answer made or changed, for the card at its end. Read from
@@ -20,6 +20,132 @@ export interface TurnFile {
   /** The folder it sits in, relative to the thread's directory when inside it. */
   folder: string;
   change: 'created' | 'changed' | 'deleted';
+}
+
+type ToolPart = Extract<MessagePart, { type: 'tool' }>;
+type FileSource = { messageId: string; part: ToolPart };
+export interface TurnFilesData {
+  files: TurnFile[];
+  diffs: TurnDiff[];
+  cwd: string;
+  deferred: { messageId: string; toolId: string }[];
+  /** Every call whose diff a visible preview must pin, including hydrated calls. */
+  sources: { messageId: string; toolId: string }[];
+}
+
+/** Whether a turn's end shows a files card: never for a queued turn, for a running one only when changes are grouped. */
+export function showsTurnFiles(turn: Pick<Turn, 'status'>, includeRunning: boolean): boolean {
+  return turn.status !== 'queued' && (includeRunning || turn.status !== 'running');
+}
+
+/** Each turn's assistant messages, in order. Reads each message's role and turn, never its parts. */
+export function answersByTurn(messages: readonly Message[]): Map<string, Message[]> {
+  const result = new Map<string, Message[]>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const own = result.get(message.turnId);
+    if (own) own.push(message);
+    else result.set(message.turnId, [message]);
+  }
+  return result;
+}
+
+/** What a finished call's files and diffs are read from. */
+function snapshotOf({ messageId, part }: FileSource): unknown[] {
+  return [messageId, part.toolId, part.name, part.input, part.inputText, part.inputDeferred, part.documents, part.documentsDeferred];
+}
+
+function sameRow(row: readonly unknown[], before: readonly unknown[] | undefined): boolean {
+  return before !== undefined && row.every((value, field) => value === before[field]);
+}
+
+interface TurnFileEntry {
+  cwd: string;
+  /** The turn's answers and every part of them, in order, by identity. */
+  messages: readonly Message[];
+  parts: MessagePart[];
+  sources: FileSource[];
+  snapshots: unknown[][];
+  data: TurnFilesData;
+}
+
+/**
+ * Each turn's files and diffs, kept stable across text deltas so line counts
+ * and trees do not rebuild. Least recently read first out, so a turn end that
+ * scrolls out of the window and back finds its entry.
+ */
+export class TurnFileCache {
+  static readonly SIZE = 24;
+  // Invisible rows must not make this cache an owner of full diffs or inputs.
+  // Visible data keeps its entry alive, preserving identity across text deltas.
+  #entries = new Map<string, WeakRef<TurnFileEntry>>();
+  #readers = new WeakMap<TurnFilesData, TurnFileEntry>();
+
+  /**
+   * The files of one turn, from its assistant messages in order. A running
+   * turn compares every finished call field by field, since its calls are
+   * still written. Finished calls also change in place when disclosures
+   * hydrate or restore them, so both directions compare their source fields.
+   */
+  read(id: string, messages: readonly Message[], cwd: string, running: boolean): TurnFilesData {
+    const before = this.#entries.get(id)?.deref();
+    if (before?.cwd === cwd && (running ? this.#sameCalls(before, messages) : this.#sameParts(before, messages))) {
+      this.#entries.delete(id);
+      this.#entries.set(id, new WeakRef(before));
+      return before.data;
+    }
+    const parts: MessagePart[] = [];
+    const sources: FileSource[] = [];
+    for (const message of messages) {
+      for (const part of message.parts) {
+        parts.push(part);
+        if (part.type === 'tool' && part.status === 'done') sources.push({ messageId: message.id, part });
+      }
+    }
+    const tools = sources.map(source => source.part);
+    const deferredAt = sources.flatMap(({ part }, at) => part.inputDeferred || part.documentsDeferred ? [at] : []);
+    const deferred = deferredAt.map(at => sources[at]!).filter(({ part }) => touched(part).length > 0)
+      .map(({ messageId, part }) => ({ messageId, toolId: part.toolId }));
+    const data = { files: turnFiles(tools, cwd), diffs: turnDiffs(tools), cwd, deferred,
+      sources: sources.filter(({ part }) => touched(part).length > 0).map(({ messageId, part }) => ({ messageId, toolId: part.toolId })) };
+    this.#entries.delete(id);
+    const entry = { cwd, messages: [...messages], parts, sources, snapshots: sources.map(snapshotOf), data };
+    this.#readers.set(data, entry);
+    this.#entries.set(id, new WeakRef(entry));
+    if (this.#entries.size > TurnFileCache.SIZE) {
+      for (const [key, ref] of this.#entries) {
+        if (ref.deref() === undefined) this.#entries.delete(key);
+      }
+    }
+    for (const oldest of this.#entries.keys()) {
+      if (this.#entries.size <= TurnFileCache.SIZE) break;
+      this.#entries.delete(oldest);
+    }
+    return data;
+  }
+
+  #sameCalls(before: TurnFileEntry, messages: readonly Message[]): boolean {
+    let at = 0;
+    for (const message of messages) {
+      for (const part of message.parts) {
+        if (part.type !== 'tool' || part.status !== 'done') continue;
+        if (!sameRow(snapshotOf({ messageId: message.id, part }), before.snapshots[at])) return false;
+        at += 1;
+      }
+    }
+    return at === before.snapshots.length;
+  }
+
+  #sameParts(before: TurnFileEntry, messages: readonly Message[]): boolean {
+    if (messages.length !== before.messages.length) return false;
+    let at = 0;
+    for (const [index, message] of messages.entries()) {
+      if (message !== before.messages[index]) return false;
+      const parts = message.parts;
+      for (let part = 0; part < parts.length; part += 1) if (parts[part] !== before.parts[at++]) return false;
+    }
+    return at === before.parts.length && before.sources.every((source, index) => sameRow(snapshotOf(source), before.snapshots[index]));
+  }
 }
 
 export type TurnFileNode =
@@ -95,7 +221,7 @@ function record(value: unknown): Record<string, unknown> | null {
 /** Every `(path, change)` one tool call reports, in the order it reports them. */
 function touched(part: Extract<MessagePart, { type: 'tool' }>): { path: string; change: TurnFile['change'] }[] {
   const diffs = (part.documents ?? []).flatMap((document) =>
-    document.kind === 'diff' ? [{ path: document.path, change: document.oldText === '' ? ('created' as const) : ('changed' as const) }] : []
+    document.kind === 'diff' ? [{ path: document.path, change: !part.documentsDeferred && document.oldText === '' ? ('created' as const) : ('changed' as const) }] : []
   );
   if (diffs.length > 0) return diffs;
   const fields = record(part.input);
@@ -114,6 +240,21 @@ function touched(part: Extract<MessagePart, { type: 'tool' }>): { path: string; 
     return [{ path: described.subject, change: described.family === 'write' ? 'created' : 'changed' }];
   }
   return [];
+}
+
+/**
+ * The tool line a turn's change count sits on: its last call that changed a
+ * file, as the message and the part's place in it. Null when no drawn call
+ * did, and the count stands at the turn's end instead.
+ */
+export function changeHost(messages: readonly Message[]): { messageId: string; index: number } | null {
+  for (let at = messages.length - 1; at >= 0; at -= 1) {
+    const message = messages[at]!;
+    if (message.role !== 'assistant') continue;
+    const index = message.parts.findLastIndex(part => part.type === 'tool' && part.status === 'done' && touched(part).length > 0);
+    if (index >= 0) return { messageId: message.id, index };
+  }
+  return null;
 }
 
 /** One file's identity in an answer: relative to the thread's directory when inside it, else its absolute form. */
@@ -154,11 +295,13 @@ export type TurnDiff = Extract<ToolDocument, { kind: 'diff' }>;
  * ran: an edit made twice to one file shows both, which is what happened.
  */
 export function turnDiffs(parts: readonly MessagePart[]): TurnDiff[] {
-  return parts.flatMap((part) =>
-    part.type === 'tool' && part.status === 'done'
-      ? (part.documents ?? []).filter((document): document is TurnDiff => document.kind === 'diff')
-      : []
-  );
+  return parts.flatMap(part => {
+    if (part.type !== 'tool' || part.status !== 'done' || part.documentsDeferred) return [];
+    const attached = (part.documents ?? []).filter((document): document is TurnDiff => document.kind === 'diff');
+    if (attached.length || part.inputDeferred || typeof part.inputText === 'string') return attached;
+    const change = describeTool(part.name, part.input).change;
+    return change ? [change] : [];
+  });
 }
 
 export interface LineCounts {
@@ -176,7 +319,7 @@ export function turnLineCounts(diffs: readonly TurnDiff[], cwd: string): { total
   const byPath = new Map<string, LineCounts>();
   const total = { added: 0, removed: 0 };
   for (const doc of diffs) {
-    const { added, removed } = diffCounts(diffRows(doc.oldText, doc.newText));
+    const { added, removed } = diffCountsOf(doc);
     const key = fileKey(cwd, doc.path);
     const seen = byPath.get(key) ?? { added: 0, removed: 0 };
     byPath.set(key, { added: seen.added + added, removed: seen.removed + removed });

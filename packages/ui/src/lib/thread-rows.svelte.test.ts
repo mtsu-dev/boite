@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 import { flushSync } from 'svelte';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
-import { unlistedPanels } from './thread-rows';
+import { patchProgress, threadsByProject, unlistedPanels } from './thread-rows';
+import { moveBlocked } from './thread-move.svelte';
 
 async function ready(): Promise<{ store: Store; client: FakeClient }> {
   const client = new FakeClient({ delayMs: 0 });
@@ -11,6 +12,23 @@ async function ready(): Promise<{ store: Store; client: FakeClient }> {
   await store.connect();
   return { store, client };
 }
+
+test('project work delegated by a mochi is listed while conversation helpers stay under their parent', async () => {
+  const { store, client } = await ready();
+  try {
+    const sample = store.threads[0]!;
+    const bot = { ...sample, id: 'bot', agentSessionId: 'bot-session', projectId: null };
+    const child = { ...sample, id: 'bot-work', parentThreadId: bot.id, archived: false, status: 'running' as const };
+    const ordinary = { ...sample, id: 'ordinary', parentThreadId: null, archived: false };
+    const helper = { ...child, id: 'helper', parentThreadId: ordinary.id };
+    const privateChild = { ...child, id: 'personal', projectId: null };
+    const hidden = [{ ...child, id: 'archived', archived: true }, { ...child, id: 'incognito', incognito: true as const }];
+    const grouped = threadsByProject([bot, child, ordinary, helper, privateChild, ...hidden]);
+    expect(grouped.get(sample.projectId!)?.map(thread => thread.id)).toEqual([child.id, ordinary.id]);
+    expect(grouped.has(null as never)).toBe(false);
+    expect(threadsByProject([{ ...child, parentIsBot: true }]).get(sample.projectId!)?.map(thread => thread.id)).toEqual([child.id]);
+  } finally { store.detach(); client.close(); }
+});
 
 test('a load tick patches its row and leaves the project lists alone', async () => {
   const { store, client } = await ready();
@@ -65,6 +83,49 @@ test('the project lists hold the live top-level threads of each project', async 
   }
 });
 
+test('mounted parent rows share move eligibility work and track child lifecycle within their machine', async () => {
+  const { store, client } = await ready();
+  const { store: other, client: otherClient } = await ready();
+  let stop = () => {};
+  try {
+    let visits = 0;
+    const sample = store.threads[0]!;
+    const parents = Array.from({ length: 200 }, (_, index) => ({
+      ...sample, id: `parent-${index}`, get parentThreadId() { visits++; return null; },
+    }));
+    store.threads = parents;
+    const blocked = new Map<string, boolean>();
+    stop = $effect.root(() => {
+      for (const parent of store.threads) $effect(() => { blocked.set(parent.id, moveBlocked(store, parent.id)); });
+    });
+    flushSync();
+    expect([...blocked.values()].every(value => value === false)).toBe(true);
+    expect(visits).toBeLessThanOrEqual(parents.length * 2);
+    const child = { ...sample, id: 'child', parentThreadId: parents[0]!.id, archived: false, status: 'running' as const };
+    store.threads.push(child);
+    flushSync();
+    expect(blocked.get(child.parentThreadId)).toBe(true);
+    expect(moveBlocked(other, child.parentThreadId)).toBe(false);
+    for (const status of ['idle', 'queued', 'waiting', 'error'] as const) {
+      store.threads.at(-1)!.status = status;
+      flushSync();
+      expect(blocked.get(child.parentThreadId)).toBe(status === 'queued' || status === 'waiting');
+    }
+    store.threads.at(-1)!.status = 'running';
+    store.threads.at(-1)!.archived = true;
+    flushSync();
+    expect(blocked.get(child.parentThreadId)).toBe(false);
+    store.threads.at(-1)!.archived = false;
+    flushSync();
+    expect(blocked.get(child.parentThreadId)).toBe(true);
+    store.threads.pop();
+    flushSync();
+    expect(blocked.get(child.parentThreadId)).toBe(false);
+  } finally {
+    stop(); store.detach(); client.close(); other.detach(); otherClient.close();
+  }
+});
+
 test('a list prunes only its own machine layouts, never the thread on screen', () => {
   const key = (machine: string, id: string) => JSON.stringify([machine, id]);
   const stale = unlistedPanels('http://a.test', new Set([key('http://a.test', 't-live')]), key('http://a.test', 't-open'));
@@ -77,4 +138,44 @@ test('a list prunes only its own machine layouts, never the thread on screen', (
   const bare = unlistedPanels('', new Set(['t-live']), null);
   expect(bare('t-gone')).toBe(true);
   expect(bare(key('http://a.test', 't-gone'))).toBe(false);
+});
+
+test('a load tick that changes nothing leaves the open thread and its fields untouched', async () => {
+  const { store, client } = await ready();
+  try {
+    const id = store.threadsOf('p-boite')[0]!.id;
+    await store.open(id);
+    const open = store.openThread!;
+    let loads = 0;
+    let contexts = 0;
+    const stop = $effect.root(() => {
+      $effect(() => { void open.load; loads++; });
+      $effect(() => { void open.context; contexts++; });
+    });
+    flushSync();
+    client.sampleLoad(id, 3);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    const load = open.load;
+    expect(load?.processes).toBe(3);
+    client.sampleLoad(id, 3);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(open.load).toBe(load);
+    expect([loads, contexts]).toEqual([2, 1]);
+    stop();
+  } finally {
+    store.detach();
+    client.close();
+  }
+});
+
+test('a busy row takes the first progress of its turn, then only newer progress of that turn', () => {
+  const row = { status: 'running', progress: null } as never as Parameters<typeof patchProgress>[0];
+  const first = { turnId: 't1', phase: 'starting', detail: null, at: 10, since: 10 } as never as Parameters<typeof patchProgress>[1];
+  expect(patchProgress(row, first)).toBe(true);
+  expect(row.progress).toEqual(first);
+  expect(patchProgress(row, { ...first, turnId: 't0', at: 20 } as never)).toBe(false);
+  expect(patchProgress(row, { ...first, at: 5 } as never)).toBe(false);
+  expect(patchProgress({ status: 'idle', progress: null } as never, first)).toBe(false);
 });

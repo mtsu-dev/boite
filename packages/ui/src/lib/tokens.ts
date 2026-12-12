@@ -1,17 +1,17 @@
-import type { ContextUse } from '@boite/contracts';
+import { contextTokens, type AutoCompact, type ContextUse } from '@boite/contracts';
 
-/** `512`, `84k`, `1.2M`: what a token count reads as in a chip. */
-export function formatTokens(count: number): string {
-  if (count < 1_000) return String(Math.round(count));
-  if (count < 1_000_000) return `${Math.round(count / 1_000)}k`;
-  const millions = count / 1_000_000;
-  return `${millions < 10 ? millions.toFixed(1) : Math.round(millions)}M`;
+/** Available capacity ends at the compaction threshold or the smaller model window. */
+export function contextLimit(context: ContextUse, autoCompact?: AutoCompact | null): number | null {
+  const window = context.window !== null && context.window > 0 ? context.window : null;
+  const threshold = autoCompact?.tokens ?? null;
+  return threshold === null ? window : window === null ? threshold : Math.min(window, threshold);
 }
 
-/** The meter's percentage, whole, capped at 100. Null when the agent named no window. */
-export function contextPercent(context: ContextUse): number | null {
-  if (context.window === null || context.window <= 0) return null;
-  return Math.min(100, Math.round((context.tokens / context.window) * 100));
+/** The meter's percentage, whole, capped at 100. Null without a known limit, or while a compaction waits to be measured. */
+export function contextPercent(context: ContextUse, autoCompact?: AutoCompact | null): number | null {
+  const tokens = contextTokens(context);
+  const limit = contextLimit(context, autoCompact);
+  return limit === null || tokens === null ? null : Math.min(100, Math.round((tokens / limit) * 100));
 }
 
 /** Which colour the meter wears: `high` past three quarters, `full` past nine tenths. */

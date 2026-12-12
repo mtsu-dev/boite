@@ -1,297 +1,391 @@
 <script lang="ts">
+  import { desktopShell } from '../lib/shell-platform';
+  import { lockedBy } from '../lib/policy';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { ConnectionGroup } from '../lib/connection-group.svelte';
+  import { GroupLinks } from '../lib/group-links.svelte';
+  import SettingsPageHeader from './SettingsPageHeader.svelte';
   import InfoTip from './InfoTip.svelte';
-  import { Plus, ArrowUpRight, RefreshCw, Trash2, X } from '@lucide/svelte';
-  import { workspace, machineIcons, type Machine } from '../lib/workspace.svelte';
+  import PolicyLock from './PolicyLock.svelte';
+  import { ArrowUpRight, Check, Ellipsis, Trash2, ScanLine } from '@lucide/svelte';
+  import Menu from './Menu.svelte';
+  import { separator, type MenuItem } from '../lib/menu';
+  import { listedName, machineHealth, machineName, workspace, machineIcons, type Machine } from '../lib/workspace.svelte';
   import { store as primary } from '../lib/store.svelte';
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
+  import { relativeTime } from '../lib/format';
   import MachineIcon from './MachineIcon.svelte';
-  import RemoteCoordination from './RemoteCoordination.svelte';
-  import PairingCard from './PairingCard.svelte';
-  import PhoneSettings from './PhoneSettings.svelte';
-  let { mobile = false }: { mobile?: boolean } = $props();
-  let label = $state(''),
-    link = $state(''),
-    url = $state(''),
-    token = $state('');
-  let busy = $state(false);
-  /** The add form stays folded behind its button, unless there is nothing else to show. */
-  let adding = $state(false);
-  let open = $derived(adding || workspace.machines.length === 0);
-  /** The one card whose icon choices are unfolded. */
-  let customizing = $state<string | null>(null);
-  let linkInput = $state<HTMLInputElement | null>(null);
-  let source = $derived(workspace.machines.find(machine => machine.store === workspace.active) ?? null);
-  const sync = workspace.settingsSync;
-  const canSync = (machine: Machine): boolean => source !== null && source !== machine
-    && source.store.owner && machine.store.owner && sync.canEnable(source, machine);
-
-  /** Sign-ins happen on the machine that keeps them: its own Providers page. */
-  async function openProviders(machine: Machine) {
-    await workspace.select(machine.store);
-    machine.store.showSettings('accounts');
+  import GroupCard from './GroupCard.svelte';
+  import MainMachine from './MainMachine.svelte';
+  import UpdatesCard from './UpdatesCard.svelte';
+  import ChannelChoice from './ChannelChoice.svelte';
+  import { appUpdater, showAppUpdateUi } from '../lib/app-update.svelte';
+  import { machineUpdateFailures, machineUpdateState, type MachineUpdates, type MachineUpdateState } from '../lib/machine-updates';
+  import PairMachine from './PairMachine.svelte';
+  import MachineReconnect from './MachineReconnect.svelte';
+  import WindowAllowlistCard from './WindowAllowlistCard.svelte';
+  import WindowExclusionsCard from './WindowExclusionsCard.svelte';
+  import type { Store } from '../lib/store.svelte';
+  import type { ServerUpdateStatus } from '@boite/contracts';
+  /** `store`: the machine whose windows the page's last cards change, this window's own. */
+  let { mobile = false, showTitle = true, onopenthread, store: here }: { mobile?: boolean; showTitle?: boolean; onopenthread?: () => void; store?: Store } = $props();
+  /**
+   * The switches a machine of a group holds for itself: whether the agents of
+   * the other machines may start threads there (`groupThreads`), and whether
+   * their bots may look after the projects their owner entrusted to them
+   * there (`groupBots`). Drawn for a
+   * member this client owns and reaches, once the group has another machine.
+   */
+  function groupThreadsShown(machine: Machine, owner: Store, coreId: string | undefined): boolean {
+    const store = machine.store;
+    return coreId !== undefined && (owner.group?.cores.length ?? 0) > 1 && owner.group?.cores.some(core => core.coreId === coreId) === true
+      && store.owner && store.connection === 'ready' && store.settings !== null;
   }
-  /** Forgetting a machine drops its saved address and key: getting it back takes a new pairing link made there. */
-  async function removeMachine(machine: { id: string; label: string }) {
+  /** The thread a failure on that machine was about: opening it shows the cause in its chat, and clears the line. */
+  function openFailedThread(machine: Machine) {
+    const owner = machine.store;
+    const threadId = owner.errorThreadId;
+    if (!threadId) return;
+    owner.error = null;
+    onopenthread?.();
+    void workspace.select(owner, threadId);
+  }
+  const migration = new ConnectionGroup(workspace);
+  onDestroy(() => migration.stop());
+  const groupStore = $derived((migration.source && workspace.machines.includes(migration.source) ? migration.source.store : null) ?? workspace.machines.find(machine => machine.store.group)?.store ?? workspace.active);
+  const groupStores = $derived.by(() => {
+    const groups = new Map<string, Store>();
+    for (const store of [groupStore, ...workspace.machines.map(machine => machine.store)]) {
+      if (!store.group) continue;
+      const previous = groups.get(store.group.id);
+      // The card draws the device link of the store it is given: one that just minted a link (Tailscale on Advanced) shows it.
+      if (!previous || !previous.owner && store.owner || store.owner && store.deviceInvite !== null && previous.deviceInvite === null) groups.set(store.group.id, store);
+    }
+    return groups.size ? [...groups.values()] : [groupStore];
+  });
+  function machinesOf(owner: Store): Machine[] {
+    return workspace.machines.filter(machine => {
+      const groupId = machine.store.group?.id ?? machine.groupId;
+      return groupId ? groupId === owner.group?.id : owner === groupStores[0];
+    });
+  }
+  $effect(() => {
+    for (const machine of workspace.machines) {
+      void machine.store.connection;
+      void machine.store.groupKnown;
+    }
+    untrack(() => void migration.merge());
+  });
+  let memberRepair = $state(false);
+  let customizing = $state<string | null>(null);
+  let pairingForm = $state<{ startAdding: () => void }>();
+  /**
+   * A machine that tried and did not answer is out of reach, a laptop shut or
+   * a server switched off: its row goes grey and keeps only what works without
+   * it, its name, its icon and its removal. The client still retries behind it
+   * and the row comes back by itself. A machine that refused this device's key
+   * keeps its own repair flow instead. One the user depended on (`lost`: this
+   * PC, the window's own machine, a turn still running there) stays a warning,
+   * in red with its error, as the footer's machine menu shows it.
+   */
+  const away = (machine: Machine): 'offline' | 'lost' | null => {
+    if (machine.store.pairingRequired) return null;
+    const health = machineHealth(machine, workspace.active);
+    const coreId = GroupLinks.coreOf(machine);
+    const route = coreId === undefined ? undefined : workspace.groups.states[coreId];
+    if (health === 'connecting' && (route === 'unreachable' || route === 'insecure')) return 'offline';
+    return health === 'offline' || health === 'lost' ? health : null;
+  };
+
+  const thisName = $derived.by(() => { const machine = workspace.machines.find((m) => m.store === here); return machine ? machineName(machine) : strings.connection.current; });
+
+  function updates(machine: Machine): MachineUpdates | null {
+    const store = machine.store;
+    if (store.connection !== 'ready') return null;
+    return {
+      server: store.localCore ? null : store.serverUpdater.busy ? { phase: 'checking' }
+        : store.serverUpdater.error ? { phase: 'error', error: store.serverUpdater.error } : store.serverUpdater.snapshot,
+      // Another machine's desktop app counts once its window reports it, where it can be updated from here.
+      app: store.localCore ? (showAppUpdateUi() && appUpdater.snapshot.phase !== 'error' ? appUpdater.snapshot : null)
+        : store.core?.os === 'windows' ? (store.serverUpdater.desktopFailure ? { phase: 'error', error: store.serverUpdater.desktopFailure.message } : store.serverUpdater.desktop) : null,
+      agents: store.owner ? store.harnessUpdates : []
+    };
+  }
+  /** The version the updates card heads with: a row repeats it only where it differs. */
+  const headVersion = $derived(showAppUpdateUi() && appUpdater.snapshot.supported ? appUpdater.snapshot.currentVersion : workspace.active.core?.version ?? '');
+  const updateLabels: Record<MachineUpdateState, string> = {
+    failed: strings.machines.updateFailed,
+    updating: strings.providerSettings.updating,
+    available: strings.harnessUpdates.availableShort,
+    checking: strings.harnessUpdates.checking,
+    current: strings.serverUpdate.current
+  };
+  /** Docker and hand-made installs update by their own command, and a server too old for the button once by hand: the row says how. */
+  function byHand(machine: Machine): string | null {
+    if (machine.store.localCore || !machine.store.owner) return null;
+    if (machine.store.serverUpdater.legacy) return strings.serverUpdate.legacy;
+    const state = machine.store.serverUpdater.snapshot;
+    if (!state || ['systemd', 'android'].includes(state.mode) || state.phase !== 'available') return null;
+    return state.mode === 'docker' ? `${strings.serverUpdate.docker} docker compose pull && docker compose up -d` : strings.serverUpdate.manual;
+  }
+
+  /**
+   * A managed server's channel, chosen on its row as the card chooses the
+   * app's: the server reports whether it keeps one (`choosesChannel`). Docker,
+   * hand-made and Android servers keep their own, and an older core says nothing.
+   */
+  function serverChannel(machine: Machine) {
+    const store = machine.store;
+    const state = store.serverUpdater.snapshot;
+    return !store.localCore && store.owner && store.connection === 'ready' && state?.choosesChannel === true ? state : null;
+  }
+  /**
+   * The row says the server moved by itself while that move is under way, and
+   * how it ends; the marker of a past move is history and says nothing here.
+   */
+  function moveNote(state: ServerUpdateStatus): string | null {
+    const move = state.pendingMove;
+    if (!move) return null;
+    const end = state.phase === 'blocked' ? strings.appUpdate.movedBlocked
+      : move.install === 'auto' ? strings.serverUpdate.movedInstalls : move.install === 'waits' ? strings.serverUpdate.movedWaits : null;
+    return [fill(strings.serverUpdate.moved, { version: move.from }), end].filter(Boolean).join(' ');
+  }
+
+  /** The form already on the page takes it; a second one is drawn only when none is. */
+  const topForm = $derived(!desktopShell() && groupStore.principal !== 'owner' && !workspace.machines.some(machine => machine.store.connection === 'ready'));
+  async function repair() {
+    if (!topForm) {
+      memberRepair = true;
+      await tick();
+    }
+    pairingForm?.startAdding();
+  }
+
+  /**
+   * A machine's row menu: the two switches it holds for the group, each named
+   * in full with its explanation under the name (a finger has no hover), then
+   * its removal. One menu per row rather than a column of unnamed switches per
+   * machine.
+   */
+  function optionsOf(machine: Machine, shared: boolean): MenuItem[] {
+    const settings = machine.store.settings;
+    const locked = lockedBy(machine.store.policy, 'network.groups') !== null;
+    const items: MenuItem[] = shared ? [
+      { id: 'threads', label: strings.machines.groupThreads, hint: strings.machines.groupThreadsBrief, checked: settings?.groupThreads === true, disabled: locked, testid: 'machine-group-threads-switch' },
+      { id: 'bots', label: strings.machines.groupBots, hint: strings.machines.groupBotsBrief, checked: settings?.groupBots === true, disabled: locked, testid: 'machine-group-bots-switch' }
+    ] : [];
+    if (machine.store !== primary) items.push(...(items.length ? [separator()] : []), { id: 'remove', label: strings.machines.remove, glyph: Trash2, danger: true, testid: 'machine-remove' });
+    return items;
+  }
+
+  function pickOption(machine: Machine, owner: Store, id: string) {
+    const settings = machine.store.settings;
+    if (id === 'threads') void machine.store.saveSettings({ groupThreads: settings?.groupThreads !== true });
+    else if (id === 'bots') void machine.store.saveSettings({ groupBots: settings?.groupBots !== true });
+    else if (id === 'remove') void removeMachine(machine, owner);
+  }
+
+  /** Removing a member ends its group membership and forgets its connection on this client. */
+  async function removeMachine(machine: Machine, owner: Store) {
+    const groupId = owner.group?.id;
+    const member = workspace.machines.find(candidate => candidate.id === machine.id);
+    const coreId = member && GroupLinks.coreOf(member);
+    const grouped = coreId !== undefined && owner.group?.cores.some(core => core.coreId === coreId);
     const ok = await confirm.ask({
-      title: fill(strings.machines.removeTitle, { machine: machine.label }),
-      body: strings.machines.removeBody,
+      title: fill(grouped ? strings.group.removeTitle : strings.machines.removeTitle, { machine: machine.label }),
+      body: grouped ? strings.group.removeBody : strings.machines.removeBody,
       confirmLabel: strings.machines.remove,
       cancelLabel: strings.common.cancel,
       danger: true
     });
     if (!ok) return;
-    await workspace.remove(machine.id);
-
-  }
-  function startAdding() {
-    adding = true;
-    requestAnimationFrame(() => linkInput?.focus());
-  }
-  function stopAdding() {
-    adding = false;
-    link = '';
-    token = '';
-    url = '';
-    label = '';
-  }
-  async function add(manual = false) {
-    if (busy) return;
-    busy = true;
-    try {
-      const ok = manual
-        ? await workspace.add({ url: url.trim(), token }, label)
-        : await workspace.pair(link.trim(), label);
-      if (ok) stopAdding();
-    } finally {
-      busy = false;
+    if (grouped && (!owner.owner || owner.group?.id !== groupId)) return;
+    if (coreId && owner.owner && owner.group?.cores.some(core => core.coreId === coreId)) {
+      const removed = coreId === owner.group.self ? await owner.leaveGroup() : await owner.removeFromGroup(coreId);
+      if (!removed) return;
     }
+    await workspace.remove(machine.id);
   }
 </script>
 
 <div class="page machines-page" data-testid="machines-page">
-  <header class="head">
-    <div>
-      <h1>{mobile ? strings.machines.heading : strings.settings.tabs.machines}<InfoTip topic={strings.machines.heading} text={strings.machines.intro} /></h1>
-    </div>
-    {#if !open}
-      <button class="primary add-open" data-testid="machine-add-open" onclick={startAdding}><Plus size={15} />{strings.machines.add}</button>
-    {/if}
-  </header>
+  <!-- The title and its button belong to the section: a link to the machines lands on them, not under them. -->
+  <section class="connections-section" id="settings-machines" aria-label={strings.machines.heading}>
+  {#if showTitle}<SettingsPageHeader title={strings.settings.tabs.machines} page="machines" />{/if}
 
-  <div class="reveal" class:open inert={!open}>
-    <div>
-      <section class="card add" data-testid="machine-add-card" aria-label={strings.machines.add}>
-        <div class="add-head">
-          <h2>{strings.machines.add}<InfoTip topic={strings.machines.add} text={strings.machines.addHint} /></h2>
-          {#if workspace.machines.length > 0}
-            <button class="ghost icon-only" data-testid="machine-add-close" aria-label={strings.common.cancel} title={strings.common.cancel} onclick={stopAdding}><X size={15} /></button>
+  <UpdatesCard />
+
+    <!-- A device of a group has nothing to add: its group brings every machine. One that reaches none adds itself here. -->
+    {#if topForm}<PairMachine {mobile} bind:this={pairingForm} />{/if}
+    {#each groupStores as owner (owner.group?.id ?? 'ungrouped')}
+    <GroupCard store={owner} {mobile} migration={owner === groupStores[0] ? migration : undefined}>
+    <ul class="machines">
+      {#each machinesOf(owner) as machine (machine.id)}
+        {@const coreId = GroupLinks.coreOf(machine)}
+        {@const group = owner.group}
+        {@const member = group?.cores.find(core => core.coreId === coreId)}
+        {@const lastSeenAt = member && group ? workspace.groups.lastSeen(group.id, member) : undefined}
+        {@const findingRoute = coreId !== undefined && workspace.groups.states[coreId] === 'connecting'}
+        {@const readings = updates(machine)}
+        {@const state = readings && machineUpdateState(readings)}
+        {@const failures = readings ? machineUpdateFailures(readings) : []}
+        {@const failure = failures[0]}
+        {@const failureLabel = failure?.source === 'agent' && failure.phase ? strings.machines.updatePhaseFailed[failure.phase] : strings.machines.updateFailed}
+        {@const gone = away(machine) !== null}
+        {@const carrier = GroupLinks.carrier(machine, workspace.machines)}
+        {@const home = coreId !== undefined && owner.group?.settingsHome === coreId}
+        {@const bots = coreId !== undefined && owner.group?.botsHome === coreId}
+        {@const manual = byHand(machine)}
+        {@const channel = gone ? null : serverChannel(machine)}
+        {@const moved = channel && moveNote(channel)}
+        {@const shared = groupThreadsShown(machine, owner, coreId)}
+        {@const options = optionsOf(machine, shared && !gone)}
+        <li data-core-id={coreId} class="machine-card" class:away={gone} class:lost={away(machine) === 'lost'} data-testid="machine-card" data-group-member={coreId && owner.group?.cores.some(core => core.coreId === coreId) ? "true" : undefined} data-machine-id={machine.id} data-away={away(machine) ?? undefined}>
+          <div class="main">
+            <button
+              class="ghost logo"
+              data-testid="machine-customize"
+              aria-label={strings.machines.icon}
+              title={strings.machines.icon}
+              aria-expanded={customizing === machine.id}
+              onclick={() => (customizing = customizing === machine.id ? null : machine.id)}
+            ><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={18} /></button>
+            <div class="identity">
+              <span class="title">
+                <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machineName(machine)} maxlength="80" size={Math.max(4, machineName(machine).length)}
+                  onchange={(event) => { workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machineName(machine); }} />
+                {#if listedName(machine) !== machineName(machine)}<span class="you" data-testid="machine-you">{strings.machines.youTag}</span>{/if}
+                {#if home}<span class="badge" data-testid="machine-home">{strings.machines.homeBadge}</span>{/if}
+                {#if bots}<span class="badge" data-testid="machine-bots">{strings.machines.botsBadge}</span>{/if}
+              </span>
+              <span class="meta" title={machine.store.localCore ? undefined : carrier !== undefined ? fill(strings.group.through, { machine: machineName(carrier) }) : machine.id}>
+                <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
+                <span class="status ui-label" class:ready={machine.store.connection === 'ready'} data-testid="machine-card-status">{machine.store.pairingRequired ? strings.mobile.pairingRequired : findingRoute && machine.store.connection !== 'ready' ? strings.group.connecting : gone ? fill(strings.machines.offlineLine, { machine: machineName(machine) }) : carrier !== undefined && machine.store.connection === 'ready' ? fill(strings.group.relayed, { machine: machineName(carrier) }) : strings.connection[machine.store.connection]}</span>
+                {#if gone && !findingRoute && lastSeenAt !== undefined}<time class="last-seen" datetime={new Date(lastSeenAt).toISOString()}>{fill(strings.group.memberLastSeen, { date: relativeTime(lastSeenAt) })}</time>{/if}
+                {#if machine.store.connection === 'ready' && machine.store.core?.version && machine.store.core.version !== headVersion}<span class="version" data-testid="machine-version">{machine.store.core.version}</span>{/if}
+                <!-- A current machine shows a quiet check, its words for a screen reader: the card above already says
+                     "Up to date", and a word on every row repeated it. Other states say themselves. -->
+                {#if state === 'current'}<span class="updates" data-testid="machine-updates-state" data-state={state} title={strings.serverUpdate.current}><Check size={14} aria-hidden="true" /><span class="visually-hidden">{updateLabels[state]}</span></span>
+                {:else if state}<span class="updates ui-label" data-testid="machine-updates-state" data-state={state}>{failure ? failureLabel : updateLabels[state]}</span>{/if}
+                {#if manual}<InfoTip topic={strings.serverUpdate.manualTitle} text={manual} />{/if}
+              </span>
+            </div>
+            <div class="actions">
+              {#if machine.store.pairingRequired}
+                <button class="ghost small" data-testid="machine-repair" onclick={() => void repair()}><ScanLine size={15} /><span class="ui-label">{strings.mobile.pairAgain}</span></button>
+              {:else if machine.store.connection === 'closed' || gone}
+                <!-- The remedy beside an offline state: a closed client opens again, one waiting out its backoff tries now; the row comes back by itself. -->
+                <MachineReconnect store={machine.store} testid="machine-reconnect" inline />
+              {/if}
+              <!-- The machine already open has nowhere to go, and one out of reach has nothing to open. -->
+              {#if machine.store !== workspace.active && !gone}
+                <button class="ghost small" data-testid="machine-open" onclick={() => void workspace.select(machine.store)}
+                  ><span class="ui-label">{strings.machines.open}</span><ArrowUpRight size={13} /></button
+                >
+              {/if}
+            </div>
+            <!-- The row's menu keeps the name's line on a phone too, where the actions wrap under it. -->
+            {#if shared || options.length > 0}
+              <div class="row-end">
+                {#if shared}<PolicyLock store={machine.store} keys={['network.groups']} />{/if}
+                {#if options.length > 0}
+                  <!-- Its own cap: the default, 45 % of a short window, hid Remove under a scroll with room left above. -->
+                  <Menu items={options} onpick={(id) => pickOption(machine, owner, id)} label={fill(strings.machines.options, { machine: machineName(machine) })} heading={machineName(machine)} placement="bottom" align="end" variant="ghost" switches={shared && !gone} cap={320} testid="machine-menu">
+                    <Ellipsis size={16} />
+                  </Menu>
+                {/if}
+              </div>
+            {/if}
+          </div>
+          {#if channel}
+            <div class="server-channel" data-testid="machine-server-channel">
+              <ChannelChoice channel={channel.channel} testid="machine-server-channel"
+                disabled={machine.store.serverUpdater.busy || ['downloading', 'waiting', 'installing'].includes(channel.phase)}
+                onchoose={(next, consent) => machine.store.serverUpdater.setChannel(next, consent)} />
+              {#if moved}<p class="note" data-testid="machine-server-moved">{moved}</p>
+              {:else if channel.phase === 'blocked' && channel.version}<p class="note" data-testid="machine-server-blocked">{fill(strings.appUpdate.blocked, { version: channel.version })}</p>{/if}
+            </div>
           {/if}
-        </div>
-        <form
-          onsubmit={(e) => {
-            e.preventDefault();
-            void add();
-          }}
-        >
-          <label>{strings.machines.link}<input
-              bind:this={linkInput}
-              bind:value={link}
-              data-testid="machine-link"
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-            /></label>
-          <label>{strings.machines.labelOptional}<input bind:value={label} data-testid="machine-name" autocomplete="off" placeholder={strings.machines.labelPlaceholder} /></label>
-          <button type="submit" class="primary" data-testid="machine-add" disabled={busy || !link.trim()}
-            ><Plus size={14} />{busy ? strings.machines.adding : strings.machines.connect}</button
-          >
-        </form>
-        <details class="disclosure">
-          <summary>{strings.machines.manual}</summary>
-          <form
-            onsubmit={(e) => {
-              e.preventDefault();
-              void add(true);
-            }}
-          >
-            <label>{strings.settings.coreUrl}<input bind:value={url} data-testid="machine-url" autocomplete="off" spellcheck="false" /></label>
-            <label>{strings.settings.token}<input bind:value={token} data-testid="machine-token" type="password" autocomplete="off" /></label>
-            <button class="primary" disabled={busy || !url.trim() || !token}
-              >{busy ? strings.machines.adding : strings.machines.connect}</button
-            >
-          </form>
-        </details>
-        {#if workspace.error}<p class="error" role="alert">{workspace.error}</p>{/if}
-      </section>
-    </div>
-  </div>
-
-  <div class="machines" id="settings-machines">
-    {#each workspace.machines as machine (machine.id)}
-      <section class="card machine-card" data-testid="machine-card" data-machine-id={machine.id}>
-        <div class="main">
-          <button
-            class="ghost logo"
-            data-testid="machine-customize"
-            aria-label={strings.machines.icon}
-            title={strings.machines.icon}
-            aria-expanded={customizing === machine.id}
-            onclick={() => (customizing = customizing === machine.id ? null : machine.id)}
-          ><MachineIcon icon={machine.icon} os={machine.store.core?.os} size={20} /></button>
-          <div class="identity">
-            <input class="machine-name" data-testid="machine-rename" aria-label={strings.machines.label} value={machine.label} maxlength="80" onchange={(event) => { workspace.customize(machine.id, event.currentTarget.value, machine.icon); event.currentTarget.value = machine.label; }} />
-            <span class="meta">
-              <span class="dot" class:ready={machine.store.connection === 'ready'} aria-hidden="true"></span>
-              <span class="status" class:ready={machine.store.connection === 'ready'}>{strings.connection[machine.store.connection]}</span>
-              <span class="address">{machine.store.localCore ? strings.machines.local : machine.id}</span>
-            </span>
-          </div>
-          <div class="actions">
-            {#if machine.store.connection === 'closed'}
-              <button class="ghost icon-only" aria-label={strings.common.refresh} title={strings.common.refresh} onclick={() => void machine.store.connect()}><RefreshCw size={15} /></button>
-            {/if}
-            {#if machine.store !== primary}
-              <button class="ghost icon-only" data-testid="machine-remove" aria-label={strings.machines.remove} title={strings.machines.remove} onclick={() => void removeMachine(machine)}><Trash2 size={15} /></button>
-            {/if}
-            <!-- The machine already open has nowhere to go. -->
-            {#if machine.store !== workspace.active}
-              <button class="ghost small" data-testid="machine-open" onclick={() => void workspace.select(machine.store)}
-                >{strings.machines.open}<ArrowUpRight size={13} /></button
-              >
-            {/if}
-          </div>
-        </div>
-        <div class="reveal" class:open={customizing === machine.id} inert={customizing !== machine.id}>
-          <div>
-            <div class="icon-choices" role="group" aria-label={strings.machines.icon}>
-              {#each machineIcons as icon (icon)}
-                <button class="ghost icon" class:chosen={machine.icon === icon} data-testid="machine-icon-{icon}" aria-label={strings.machines.icons[icon]} title={strings.machines.icons[icon]} aria-pressed={machine.icon === icon} onclick={() => workspace.customize(machine.id, machine.label, icon)}><MachineIcon {icon} size={17} /></button>
-              {/each}
+          <div class="disclosure-fold" class:open={customizing === machine.id} inert={customizing !== machine.id}>
+            <div>
+              <div class="icon-choices" role="group" aria-label={strings.machines.icon}>
+                {#each machineIcons as icon (icon)}
+                  <button class="ghost icon" class:chosen={machine.icon === icon} data-testid="machine-icon-{icon}" aria-label={strings.machines.icons[icon]} title={strings.machines.icons[icon]} aria-pressed={machine.icon === icon} onclick={() => workspace.customize(machine.id, machine.label, icon)}><MachineIcon {icon} size={17} /></button>
+                {/each}
+              </div>
             </div>
           </div>
-        </div>
-        {#if sync.enabled(machine) || canSync(machine)}
-          <label class="sync-option">
-            <input type="checkbox" data-testid="machine-sync" checked={sync.enabled(machine)}
-              onchange={(event) => sync.set(machine, event.currentTarget.checked ? source : null)} />
-            <span>{fill(strings.machines.syncFrom, { source: sync.source(machine)?.label ?? source?.label ?? '' })}</span>
-            <InfoTip topic={strings.machines.syncConfirm} text={strings.machines.syncHint} />
-          </label>
-          {#if sync.busy[machine.id]}<p class="sync-progress" role="status">{strings.machines.syncing}</p>{/if}
-        {/if}
-        {#if sync.reports[machine.id]}
-
-          {@const done = sync.reports[machine.id]!}
-          <div class="sync-report" role="status" data-testid="machine-sync-report">
-            <p>{fill(strings.machines.synced, { source: done.source })}</p>
-            {#if done.report.keybindings === null}<p>{strings.machines.syncKeysAbsent}</p>{/if}
-            {#if done.report.brain === 'absent'}<p>{strings.machines.syncBrainAbsent}</p>{/if}
-            {#if done.report.providers.length > 0}
-              <p>{fill(strings.machines.syncProviders, { providers: done.report.providers.map((row) => row.name).join(', ') })}</p>
-              <button class="small" data-testid="machine-sync-providers" onclick={() => void openProviders(machine)}>{strings.machines.syncOpenProviders}</button>
-            {/if}
-          </div>
-        {/if}
-        {#if machine.store.error}<p class="error">{machine.store.error}</p>{/if}
-      </section>
+          {#each failures as failure}
+            <div class="error update-failure" role="alert" data-testid="machine-update-failure">
+              <span>{failure.source === 'agent' ? failure.name : strings.machines.updateSource[failure.source]}{failure.reason ? ` · ${failure.reason}` : ''}</span>
+              {#if failure.source === 'server' && (machine.store.serverUpdater.error || !machine.store.serverUpdater.snapshot?.version)}
+                <button type="button" class="ghost small" disabled={machine.store.serverUpdater.busy} onclick={() => void machine.store.serverUpdater.load(true)}><span class="ui-label">{strings.common.retry}</span></button>
+              {/if}
+            </div>
+          {/each}
+          {#if mobile && machine.store.pairingRequired && (machine.store.error === strings.errors.unpaired || machine.store.error === strings.errors.revoked)}
+            <p class="pair-hint">{strings.mobile.pairInstalled}</p>
+          <!-- A thread's failure carries the thread's title, never its cause: say it is a thread, and open it. -->
+          {:else if machine.store.error && machine.store.errorThreadId}
+            <div class="error thread-failed" data-testid="machine-thread-failed">
+              <p>{fill(strings.machines.threadFailed, { thread: machine.store.error })}</p>
+              <button class="ghost small" data-testid="machine-thread-failed-open" onclick={() => openFailedThread(machine)}><span class="ui-label">{strings.notify.openThread}</span><ArrowUpRight size={13} /></button>
+            </div>
+          <!-- A remote machine switched off has nothing to explain; this PC's own core failing to start does. A call that found it away repeats its status. -->
+          {:else if machine.store.error && away(machine) !== 'offline' && !(away(machine) === 'lost' && machine.store.errorOffline)}<p class="error">{machine.store.error}</p>{/if}
+        </li>
+      {/each}
+    </ul>
+    </GroupCard>
     {/each}
-  </div>
+    {#if memberRepair}<PairMachine {mobile} bind:this={pairingForm} onpaired={() => memberRepair = false} />{/if}
+  </section>
 
-  <!-- Links join two machines this window owns: with one, the card has nothing to offer. -->
-  {#if !mobile && workspace.machines.filter(machine => machine.store.owner).length > 1}
-    <RemoteCoordination />
-  {/if}
+  <!-- Chosen on the device itself, a phone included: it says where that device opens. -->
+  <MainMachine />
 
-  {#if !mobile}
-    <!-- A phone pairs from the computer, never from itself: both cards are the desktop's. -->
-    <PairingCard store={workspace.active} />
-    <PhoneSettings store={workspace.active} />
+  <!-- What agents may see on this window's machine, the task these cards serve . -->
+  {#if here?.owner}
+    <p class="scope cards-scope" data-testid="machines-windows-scope">{fill(strings.machines.scopeOn, { machine: thisName })}</p>
+    <WindowAllowlistCard store={here} />
+    <WindowExclusionsCard store={here} />
   {/if}
 </div>
 
 <style>
-  .machines-page {
-    padding: 36px clamp(20px, 4vw, 64px);
-  }
   .machines-page > :global(*) { max-width: var(--settings-width); }
-  .machines-page > .reveal { margin-bottom: 20px; }
-  .machines-page > .reveal:not(.open) { margin-bottom: 0; }
-  .machines { margin-bottom: 20px; }
-  .head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  h1 {
-    font-size: var(--text-lg);
-    margin: 0 0 8px;
-  }
-  h2 {
-    font-size: var(--text-base);
-    margin: 0;
-  }
-  .add-open {
-    flex: none;
-    margin-top: 2px;
-  }
-
-  /* Folds on its row height, so a close animates as much as an open. */
-  .reveal {
-    display: grid;
-    grid-template-rows: 0fr;
-    opacity: 0;
-    transition: grid-template-rows var(--dur-3) var(--ease-out-quint), opacity var(--dur-2);
-  }
-  .reveal.open {
-    grid-template-rows: 1fr;
-    opacity: 1;
-  }
-  .reveal > div {
-    overflow: hidden;
-    min-height: 0;
-  }
-
-  .add {
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .add-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    align-items: flex-start;
-    margin-top: 6px;
-  }
+  /* The windows cards' machine, over their first title's room. */
+  .cards-scope { display: flex; margin: var(--space-8) 0 0; }
+  .connections-section { scroll-margin-top: 24px; }
+  .connections-section > :global(.card) { margin-bottom: 20px; }
 
   .machines {
-    display: grid;
-    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
     scroll-margin-top: 24px;
   }
   .machine-card {
     display: flex;
     flex-direction: column;
-    padding: 12px 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-border);
   }
+  /* Rules separate machines; the group card's own edge closes the list. */
+  .machine-card:last-child { border-bottom: 0; }
   .main {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-height: 40px;
   }
+  .row-end { flex: none; display: flex; align-items: center; gap: 4px; }
   .logo {
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border-radius: var(--radius-md);
     background: var(--color-surface-3);
@@ -310,21 +404,45 @@
     flex-direction: column;
     gap: 2px;
   }
-  /* A name that reads as a title until it is clicked. */
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  /* A name that reads as a title until it is clicked, as wide as the name. */
   .machine-name {
-    width: 100%;
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
     height: var(--control-sm);
     padding: 0 6px;
     margin-left: -6px;
     font-weight: 600;
     background: transparent;
     border-color: transparent;
+    field-sizing: content;
   }
   .machine-name:hover {
     border-color: var(--color-border);
   }
   .machine-name:focus {
     background: var(--color-surface-2);
+  }
+  .you {
+    flex: none;
+    color: var(--color-muted-foreground);
+    font-size: var(--text-sm);
+    margin-left: -4px;
+  }
+  .badge {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: var(--radius-sm);
+    background: var(--color-active);
+    color: var(--color-foreground);
+    font-size: var(--text-xs);
+    font-weight: 400;
   }
   .meta {
     display: flex;
@@ -338,127 +456,108 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--color-live);
+    background: var(--color-caution);
     flex: none;
   }
   .dot.ready {
     background: var(--color-success);
   }
   .status {
-    color: var(--color-live);
+    color: var(--color-caution);
     flex: none;
   }
   .status.ready {
     color: var(--color-success);
   }
-  .address {
+  .version {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted-foreground);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    min-width: 0;
   }
-  .address::before {
-    content: '·';
-    margin-right: 6px;
-  }
+  .version::before,
+  .last-seen::before,
+  .updates::before { content: '·'; margin-right: 6px; color: var(--color-subtle); font-family: var(--font-sans); }
+  /* Under the name, where the icon choices open: the channel, then what it says about it. */
+  .server-channel { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 0 48px; }
+  .server-channel .note { margin: 0; flex: 1 1 260px; min-width: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  .update-failure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+  /* Out of reach: still named and still removable, its state the words a project card's head says ("Builder is
+     offline", MachineOffline.svelte) after the status grammar's grey dot, Reconnect among the row's actions. */
+  .away .logo { opacity: 0.5; }
+  .away .machine-name { color: var(--color-muted-foreground); }
+  .away .dot { background: var(--color-muted-foreground); }
+  .away .status { color: var(--color-muted-foreground); }
+  .lost .dot { background: var(--color-danger); }
+  .lost .status { color: var(--color-danger); }
+  /* What the machine has to say about its updates, after its connection. */
+  .updates { color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+  .updates[data-state='current'] { display: inline-flex; align-items: center; overflow: visible; }
+  .updates[data-state='available'] { color: var(--color-foreground); }
+  .updates[data-state='failed'] { color: var(--color-danger); }
   .actions {
     display: flex;
     align-items: center;
     gap: 2px;
     flex: none;
   }
-  .icon-only {
-    width: var(--control);
-    padding: 0;
-    color: var(--color-muted-foreground);
-  }
   .icon-choices {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 10px 0 2px 52px;
+    padding: 8px 0 2px 48px;
   }
   .icon-choices .chosen {
     color: var(--color-foreground);
     background: var(--color-surface-3);
     box-shadow: inset 0 0 0 1px var(--color-border);
   }
-
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    width: 100%;
-    font-size: var(--text-sm);
-    color: var(--color-muted-foreground);
-  }
-  input {
-    width: 100%;
-  }
-  details {
-    margin-top: 8px;
-    color: var(--color-muted-foreground);
-    font-size: var(--text-sm);
-  }
-  summary {
-    cursor: pointer;
-  }
-  /* What the copy did, under the card it wrote to, and what is left to do there. */
-  .sync-option {
-    flex-direction: row;
-    align-items: center;
-    width: auto;
-    margin: 10px 0 2px 52px;
-    min-height: var(--control);
-  }
-  .sync-option input { width: auto; flex: none; }
-  .sync-progress { margin: 6px 0 2px 52px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
-  .sync-report {
-    display: grid;
-    justify-items: start;
-    gap: 6px;
-    margin: 10px 0 2px 52px;
-    font-size: var(--text-sm);
-    color: var(--color-muted-foreground);
-  }
-  .sync-report p { margin: 0; }
   .error {
     color: var(--color-danger);
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
-    margin-top: 8px;
+    margin: 6px 0 0 48px;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .reveal {
-      transition: none;
-    }
+  .thread-failed {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
   }
+  .thread-failed p { margin: 0; min-width: 0; }
+  .thread-failed button { flex: none; }
+  .pair-hint { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.6; margin: 12px 0 0; }
   @media (max-width: 720px) {
     .machines-page {
       padding: 16px;
     }
-    .head {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 12px;
-    }
-    .add-open {
-      width: 100%;
-      min-height: var(--touch-target);
-    }
+    /* The name keeps the first line; what else the row offers goes under it. */
     .main {
       flex-wrap: wrap;
     }
-    .identity {
-      flex-basis: calc(100% - 52px);
-    }
+    .identity { flex: 1 1 140px; }
+    .meta { flex-wrap: wrap; gap: 2px 10px; }
+    .version::before,
+    .last-seen::before,
+    .updates::before { content: none; }
     .actions {
+      order: 3;
       width: 100%;
       justify-content: flex-end;
     }
+    .actions:empty {
+      display: none;
+    }
+    .actions button {
+      min-height: var(--touch-target);
+    }
+    .row-end :global(.trigger) { min-width: var(--touch-target); min-height: var(--touch-target); }
+    .row-end { order: 2; }
     .icon-choices,
-    .sync-report,
-    .sync-option,
-    .sync-progress {
+    .error,
+    .server-channel {
       padding-left: 0;
       margin-left: 0;
     }

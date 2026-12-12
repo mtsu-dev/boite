@@ -1,5 +1,5 @@
 /** `threads.move` and `agent.move`, as the core's `threads/move.ts` answers them: the same refusals by field, the same placement. */
-import { RpcErrorCode, type AgentMove, type Message, type MoveEnd, type MoveNotice, type Project, type Thread, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { RpcErrorCode, threadActive, type AgentMove, type Message, type MoveEnd, type MoveNotice, type Project, type Thread, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { missingFolder } from './checks';
 import { archiveProject } from './project-archive';
@@ -9,11 +9,11 @@ import type { FakeContext, FakeMethods } from './context';
 
 /** The core's sentence, word for word, so a capture reads what the agent reads. */
 export function fakeMoveNote(from: MoveEnd, to: MoveEnd, branch: string | null): string {
-  return `This thread moved from project ${from.name} (${from.cwd}) to project ${to.name} (${to.cwd}). Your working directory is now ${whereOf(to, branch)}. Files you changed in the old folder stay there.\n\n`;
+  return `This thread moved from project ${from.name} (${from.cwd}) to project ${to.name} (${to.cwd}). Your working directory is now ${whereOf(to, branch)}.\n- Run every command and resolve every relative path from this new directory.\n- File contents, paths, git state and command results from earlier in this conversation describe the old folder: read files again here before relying on them.\n- Changes made in the old folder stayed there and were not carried over. Leave the old folder alone unless the user asks.\n- Follow this project's own instructions (CLAUDE.md, AGENTS.md or the like), not the old project's.\n\n`;
 }
 
 /** What the history of a thread the agent moved itself says, as the core's `agentMoveNote`. */
-export function fakeAgentMoveNote(from: MoveEnd, to: MoveEnd, branch: string | null): string {
+function fakeAgentMoveNote(from: MoveEnd, to: MoveEnd, branch: string | null): string {
   return `You moved this thread from project ${from.name} (${from.cwd}) to project ${to.name} (${to.cwd}). Your working directory is now ${whereOf(to, branch)}.`;
 }
 
@@ -28,9 +28,18 @@ function refuse(message: string, data: Record<string, unknown>): RpcFailure {
 /** As the core's `Phase`: `now` wants the whole family idle, `request` lets the thread's own turn run, `apply` runs once it ended. */
 type Phase = 'now' | 'request' | 'apply';
 type By = 'user' | 'agent';
-const IN_FLIGHT = ['queued', 'running', 'waiting'];
 
-function familyOf(ctx: FakeContext, thread: Thread): Thread[] {
+/** The core keeps only Codex's session across a change of folder, whose resume takes the new one; any other starts afresh. */
+export function startAfresh(ctx: FakeContext, one: Thread): void {
+  const protocol = ctx.providers.find((p) => p.id === one.providerId)?.protocol;
+  if (protocol === 'codex-appserver' && one.sessionId !== null) return;
+  one.sessionId = null;
+  one.sessionGeneration = (one.sessionGeneration ?? 0) + 1;
+  one.context = null;
+  one.promptCache = null;
+}
+
+export function familyOf(ctx: FakeContext, thread: Thread): Thread[] {
   return [thread, ...[...ctx.threads.values()].filter((one) => one.parentThreadId === thread.id)];
 }
 
@@ -43,6 +52,7 @@ function check(ctx: FakeContext, thread: Thread, projectId: string, stopBackgrou
     throw refuse('a sub-thread moves with its parent; move the parent thread instead', { threadId, parentThreadId: thread.parentThreadId, field: 'threadId', expected: 'a thread that is not a sub-thread' });
   }
   if (thread.archived) throw refuse('cannot move an archived thread', { threadId, field: 'threadId', expected: 'a thread that is not archived' });
+  if (thread.incognito) throw refuse('an incognito conversation cannot be moved: it is erased when it is left', { threadId, field: 'threadId', expected: 'a conversation that is not incognito' });
   const target = ctx.projects.find((p) => p.id === projectId);
   if (!target) throw ctx.notFound('project', projectId);
   if (target.id === thread.projectId) {
@@ -51,7 +61,7 @@ function check(ctx: FakeContext, thread: Thread, projectId: string, stopBackgrou
   const busyNow = (one: Thread): boolean => {
     if (one.id === threadId && phase === 'request') return false;
     if (one.id === threadId && phase === 'apply') return ctx.inFlight.has(one.id) || one.status === 'running' || one.status === 'waiting';
-    return IN_FLIGHT.includes(one.status) || ctx.inFlight.has(one.id);
+    return threadActive(one.status) || ctx.inFlight.has(one.id);
   };
   const busy = familyOf(ctx, thread).find(busyNow);
   if (busy) {
@@ -80,7 +90,7 @@ function systemMessage(ctx: FakeContext, thread: Thread, part: Message['parts'][
   ctx.emitToThread(thread.id, 'message.completed', { threadId: thread.id, messageId: message.id, state: 'complete' });
 }
 
-function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackground: boolean | undefined, phase: Phase, by: By): ThreadSummary {
+function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackground: boolean | undefined, phase: Phase, by: By, inFolder = false): ThreadSummary {
   if (stopBackground !== undefined && typeof stopBackground !== 'boolean') {
     throw refuse('threads.move.stopBackground must be a boolean', { threadId, field: 'stopBackground', expected: 'true, false or absent' });
   }
@@ -88,37 +98,33 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
   const target = check(ctx, thread, projectId, stopBackground, phase);
   // Whatever waited is done or overtaken: the row loses its "Moves to" line.
   forgetWaiting(ctx, thread);
-  const placed = wantsWorktree(thread, target) ? fakeWorktree(target.path, thread.title, undefined, ctx.settings.worktreeStorage, target.id) : null;
+  const placed = !inFolder && wantsWorktree(thread, target) ? fakeWorktree(target.path, thread.title, undefined, ctx.settings.worktreeStorage, target.id) : null;
   if (placed) registerFakeWorktree(ctx, target.id, placed);
   const cwd = placed?.path
     ?? (target.kind === 'drafts' ? fakeDraftFolder(target.path, thread.title, new Date(ctx.now()), new Set([...ctx.threads.values()].map((one) => one.cwd))) : target.path);
   const branch = placed?.branch ?? null;
+  const branchNamingPending = placed?.namingPending ?? false;
   const source = ctx.projects.find((p) => p.id === thread.projectId);
   const from: MoveEnd = { projectId: thread.projectId ?? '', name: source?.name ?? thread.projectId ?? '', cwd: thread.cwd };
   const to: MoveEnd = { projectId: target.id, name: target.name, cwd };
   let answer = toSummary(thread);
   for (const one of familyOf(ctx, thread)) {
-    if ((one.background?.length ?? 0) > 0 && stopBackground === true) ctx.setBackground(one, []);
-    // The core keeps only Codex's session, whose resume takes the new folder.
-    const protocol = ctx.providers.find((p) => p.id === one.providerId)?.protocol;
-    if (protocol !== 'codex-appserver' || one.sessionId === null) {
-      one.sessionId = null;
-      one.sessionGeneration = (one.sessionGeneration ?? 0) + 1;
-      one.context = null;
-      one.promptCache = null;
-    }
+    one.branchNamingPending = branchNamingPending;
+    if ((one.background?.length ?? 0) > 0 && stopBackground === true) ctx.setBackground(one, [], 'session-ended');
+    startAfresh(ctx, one);
+    // The note each moved thread's next message carries, as the core's `move-note:` setting, read back as `moveNote`.
     if (by === 'user') {
-      const earlier = ctx.moveNotes.get(one.id);
+      const earlier = one.moveNote ?? null;
       const origin = earlier?.from ?? { ...from, cwd: one.cwd };
-      if (origin.cwd === cwd) ctx.moveNotes.delete(one.id);
-      else ctx.moveNotes.set(one.id, { from: origin, to, note: fakeMoveNote(origin, to, branch), at: ctx.now() } satisfies MoveNotice);
+      one.moveNote = origin.cwd === cwd ? null : { from: origin, to, note: fakeMoveNote(origin, to, branch), at: ctx.now() } satisfies MoveNotice;
     } else {
       // The agent asked and knows where it goes: nothing waits for its next message.
-      ctx.moveNotes.delete(one.id);
+      one.moveNote = null;
     }
     one.projectId = target.id;
     one.cwd = cwd;
     one.branch = branch;
+    one.pullRequest = null;
     const summary = ctx.touch(one);
     if (one.id === thread.id) answer = summary;
   }
@@ -130,10 +136,15 @@ function move(ctx: FakeContext, threadId: ThreadId, projectId: string, stopBackg
   return structuredClone(answer);
 }
 
+/** A user's move done at once, background work stopped: `threads.recoverFolder`'s `folder` to another project. */
+export function moveNow(ctx: FakeContext, threadId: ThreadId, projectId: string): ThreadSummary {
+  return move(ctx, threadId, projectId, true, 'now', 'user', true);
+}
+
 /** A project named by id, by name (any case) or by its folder, as the core resolves `agent.move.project`. */
-function resolveProject(ctx: FakeContext, threadId: ThreadId, query: string): Project {
+export function resolveProject(ctx: FakeContext, threadId: ThreadId | undefined, query: string, method = 'agent.move'): Project {
   const expected = 'the id, name or absolute folder of a project added to Boite';
-  if (typeof query !== 'string' || query.trim().length === 0) throw refuse('agent.move.project must name a project', { threadId, field: 'project', expected });
+  if (typeof query !== 'string' || query.trim().length === 0) throw refuse(`${method}.project must name a project`, { threadId, field: 'project', expected });
   const wanted = query.trim();
   const fold = (text: string): string => text.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
   const byId = ctx.projects.find((p) => p.id === wanted);
@@ -148,7 +159,7 @@ function resolveProject(ctx: FakeContext, threadId: ThreadId, query: string): Pr
 }
 
 function inFlight(ctx: FakeContext, thread: Thread): boolean {
-  return IN_FLIGHT.includes(thread.status) || ctx.inFlight.has(thread.id);
+  return threadActive(thread.status) || ctx.inFlight.has(thread.id);
 }
 
 /** The row hears its pending move without a new `updatedAt`, as the core's `announce`. */
@@ -218,6 +229,10 @@ export function threadMoveMethods(ctx: FakeContext) {
       }
       forgetWaiting(ctx, thread);
       return announce(ctx, thread);
+    },
+    'agent.projects': async (params) => {
+      const own = ctx.thread(params.threadId).projectId;
+      return ctx.projects.filter((p) => p.archived !== true).map((p) => ({ id: p.id, name: p.name, path: p.path, repository: p.repository === true, drafts: p.kind === 'drafts', current: p.id === own }));
     },
     'agent.move': async (params): Promise<AgentMove> => {
       const { threadId } = params;
