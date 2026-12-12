@@ -5,7 +5,8 @@
  * fetch that failed with that list cached. An admin policy can block the
  * fetch while leaving the cached list visible. The read marks live in memory only.
  */
-import { announcementApplies, buildKindOf, newestAnnouncementsFirst, versionNoteId, type Announcement, type AnnouncementsState, type ListedVersionNote } from '@boite/contracts';
+import { announcementApplies, buildKindOf, newestAnnouncementsFirst, RpcErrorCode, versionNoteId, type Announcement, type AnnouncementsState, type ListedVersionNote } from '@boite/contracts';
+import { RpcFailure } from '../client';
 import type { FakeContext, FakeMethods } from './context';
 import { policyRefusal } from './policy';
 
@@ -77,7 +78,7 @@ export function announcementMethods(ctx: FakeContext, seed: string | null = fixt
     'announcements.list': async () => state(),
     'announcements.translate': async ({ version, locale }) => {
       const fixture = fixtures.find(note => note.version === version);
-      if (!fixture) throw new Error('version must name an installed note');
+      if (!fixture) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'version must name an installed note', data: { field: 'version' } });
       return structuredClone(fixture.text[locale]);
     },
     'announcements.markRead': async ({ ids, undo = false }) => {
