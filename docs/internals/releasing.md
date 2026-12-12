@@ -554,6 +554,23 @@ agent's `--version`, and an agent's own updater can open a console window.
 
 ## Release notes
 
+Set the repository Actions secret `ANTHROPIC_API_KEY` to enable bilingual
+notes. The optional variable `BOITE_NOTES_MODEL` selects the Messages API
+model (default `claude-opus-5-5`). A changed Nightly on main and a candidate
+on a release branch each prepare the note once before packaging. Dry runs
+send nothing. Only that step receives the key. It sends up to 1,000 commit
+subjects (240 characters each) from the release range to Anthropic, with no
+tools. There is no request from an installed app.
+
+`scripts/ci/version-note.ts` checks both languages, section sizes and plain
+text before writing the `version-note` artifact. The desktop packages and
+server images embed it. The publishing job takes the same file from the
+build run and puts its English summary above a collapsed list of commits
+and contributors on GitHub and in the updater manifest. Release drafts use
+the candidate's build date. A missing key, an API failure, an invalid reply
+or no user-visible changes leaves the original changelog and no new card.
+The [history on the core](announcements.md#installed-versions) stays available.
+
 The release and nightly workflows pass their downloaded artifact directories to
 `scripts/ci/changelog.ts`. The generated notes start with direct download links
 grouped by platform: Windows x64, macOS Apple Silicon/Intel, Linux x64/ARM64,

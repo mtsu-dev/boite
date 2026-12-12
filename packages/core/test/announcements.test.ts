@@ -57,6 +57,36 @@ function dataDir(): string {
   return dir;
 }
 
+test('a bundled note works offline, survives news refreshes and becomes history on upgrade', async () => {
+  const { core: host } = await core();
+  const file = serveFile({ version: 1, items: [item('notice')] });
+  const note = { version: NIGHTLY, at: '2026-12-04', text: {
+    en: [{ heading: 'Activity', changes: ['Dismiss messages.'] }],
+    fr: [{ heading: 'Activité', changes: ['Masquez les nouvelles.'] }],
+  } };
+  const open = (version: string) => {
+    const service = new AnnouncementsService(host, { url: file.url, build: { version, kind: 'nightly' }, note: { ...note, version } });
+    cleanups.push(() => service.close());
+    return service;
+  };
+  const service = open(NIGHTLY);
+  const id = `version:${NIGHTLY}`;
+  expect(service.state().versions).toEqual([{ ...note, current: true, read: false }]);
+  expect(file.requests).toBe(0);
+  await service.refresh();
+  service.markRead([id, 'notice']);
+  await service.refresh();
+  service.close();
+  const reopened = open(NIGHTLY);
+  expect(reopened.state().versions?.[0]?.read).toBe(true);
+  const restored = reopened.markRead([id, 'notice'], true);
+  expect(restored.versions?.[0]?.read).toBe(false);
+  expect(restored.items[0]?.read).toBe(true);
+  reopened.close();
+  const next = open('2.1.0-nightly.20261205.1');
+  expect(next.state().versions?.map(v => [v.current, v.read])).toEqual([[true, false], [false, true]]);
+});
+
 test('the validator drops a bad item alone and names its field and the value expected', () => {
   const file = {
     version: 1,

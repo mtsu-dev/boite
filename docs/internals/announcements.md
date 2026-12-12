@@ -82,10 +82,24 @@ imported on the first call, so nothing loads or fetches at startup.
 - A failed fetch (network, HTTP status, timeout, a refused file) keeps the
   cached list and sets `error`. A successful one replaces the list, clears
   `error` and forgets the read ids of items no longer in the file.
-- `announcements.markRead` takes up to 200 ids; ids of no item in the file are
-  ignored. Each change sends `announcements.changed` with the whole state.
+- `announcements.markRead` takes up to 200 ids. It ignores unknown ids.
+  Each change sends `announcements.changed` with the whole state.
 - `BOITE_ANNOUNCEMENTS_URL` replaces the address. Tests serve the file locally
   with a temporary `BOITE_DATA_DIR` (`packages/core/test/announcements.test.ts`).
+
+### Installed versions
+
+The [release jobs](releasing.md#release-notes) place a bilingual note in
+`packages/core/src/announcements/version-note.json` before packaging. The
+empty object in the checkout means no note. On first use the service checks
+the embedded version against the running core, then keeps its text and read
+mark alongside up to eleven earlier notes in the cache. A refresh replaces
+only the remote messages. The optional `versions` field of the list and its
+change event carries the history. Only the current version can be unread.
+Its id is `version:<version>`, outside the file's id alphabet.
+`announcements.markRead` with `undo: true` clears only the current note's
+read mark. The in-memory client has a Nightly and a Release at
+`?fake=1&announcements=versions`.
 
 ### Admin policy
 

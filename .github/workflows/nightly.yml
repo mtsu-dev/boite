@@ -74,6 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ steps.ci.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -89,6 +90,22 @@ jobs:
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
           # An older commit's planner reads only GITHUB_SHA: hand it the commit whose CI passed.
           GITHUB_SHA="$NIGHTLY_SHA" bun scripts/ci/nightly.ts "$RUNNER_TEMP/released.json" "$RUNNER_TEMP/tags.json"
+
+      - name: Write the bilingual version note
+        if: ${{ !inputs.dry-run && steps.revision.outputs.changed == 'true' }}
+        continue-on-error: true
+        env:
+          RELEASE_TAG: ${{ steps.revision.outputs.tag }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BOITE_NOTES_MODEL: ${{ vars.BOITE_NOTES_MODEL }}
+        run: bun scripts/ci/version-note.ts "$RUNNER_TEMP/released.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !inputs.dry-run && steps.revision.outputs.changed == 'true' }}
+        with:
+          name: version-note
+          path: packages/core/src/announcements/version-note.json
+          overwrite: true
+          retention-days: 30
 
   # Built once per platform and tested as installed; the Rust tests already
   # passed in the commit's CI.
@@ -254,6 +271,12 @@ jobs:
         with:
           name: mobile-apk
           path: mobile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.reserve.outputs.published != 'true'
+        with:
+          pattern: version-note
+          merge-multiple: true
+          path: packages/core/src/announcements
       - name: Publish prerelease
         if: steps.reserve.outputs.published != 'true'
         env:

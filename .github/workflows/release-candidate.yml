@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
@@ -45,6 +46,28 @@ jobs:
         run: bun scripts/ci/release-version.ts
       - name: Require every UI sentence in every language
         run: bun scripts/ci/translations.ts --release
+
+      - name: List published releases for the candidate
+        if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/released.json"
+      - name: Write the bilingual version note
+        if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
+        continue-on-error: true
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BOITE_NOTES_MODEL: ${{ vars.BOITE_NOTES_MODEL }}
+        run: bun scripts/ci/version-note.ts "$RUNNER_TEMP/released.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !inputs.dry-run && startsWith(github.ref, 'refs/heads/release/') }}
+        with:
+          name: version-note
+          path: packages/core/src/announcements/version-note.json
+          overwrite: true
+          retention-days: 30
 
   verify:
     needs: version

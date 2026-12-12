@@ -1,5 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { targetOf } from './updater-manifest.ts';
+import { versionNote, type VersionNote } from '../../packages/contracts/src/announcements.ts';
+import bundledNote from '../../packages/core/src/announcements/version-note.json';
 
 export interface Release {
   tag_name: string;
@@ -94,6 +96,7 @@ function downloadNotes(repository: string, tag: string, files: string[]): string
 
 export function releaseNotes(
   commits: Commit[], repository: string, tag: string, previous?: string, announcement = '', files: string[] = [],
+  note?: VersionNote | null,
 ): string {
   const url = `https://github.com/${repository}`;
   const entry = ({ sha, subject, authors }: Commit) =>
@@ -114,8 +117,12 @@ export function releaseNotes(
     ? '> [!WARNING]\n> Nightly builds are unstable and may contain bugs or unfinished changes. Back up your Boite data before installing or switching channels.'
     : '';
   const downloads = downloadNotes(repository, tag, files);
+  const summary = note && `v${note.version}` === tag ? note.text.en.map(section =>
+    [`### [ ${escapeMarkdown(section.heading.toUpperCase())} ]`, '', ...section.changes.map(change => `- ${escapeMarkdown(change)}`)].join('\n')
+  ).join('\n\n') : '';
   const assemble = (changes: string, more = '') =>
-    [warning, downloads, announcement.trim(), downloads ? '## What\'s changed' : '', changes || 'No code changes.', more, compare]
+    [warning, downloads, announcement.trim(), downloads ? '## What\'s changed' : '', summary,
+      summary && '<details><summary>Commits and contributors</summary>', changes || 'No code changes.', more, summary && '</details>', compare]
       .filter(Boolean).join('\n\n') + '\n';
   // A release page is read in a minute: each section shows its latest
   // entries and one line links the rest.
@@ -157,13 +164,8 @@ function git(args: string[]): string {
   return result.stdout.toString().trim();
 }
 
-if (import.meta.main) {
-  const tag = process.env.RELEASE_TAG;
-  const repository = process.env.GITHUB_REPOSITORY;
-  if (!tag || !repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
-    throw new Error('RELEASE_TAG and GITHUB_REPOSITORY (owner/repository) are required');
-  }
-  const pages = JSON.parse(readFileSync(process.argv[2]!, 'utf8')) as Release[][];
+export function releaseRange(tag: string, file: string) {
+  const pages = JSON.parse(readFileSync(file, 'utf8')) as Release[][];
   const releases = pages.flat();
   const previous = previousRelease(releases, tag, (candidate) => {
     const ref = `refs/tags/${candidate}`;
@@ -172,6 +174,21 @@ if (import.meta.main) {
     return result.exitCode === 0;
   });
   const range = previous ? `refs/tags/${previous}..HEAD` : 'HEAD';
+  return { previous, range };
+}
+
+export function changeSubjects(tag: string, file: string): string[] {
+  const { range } = releaseRange(tag, file);
+  return git(['log', '--no-merges', '--format=%s', range]).split('\n').filter(Boolean);
+}
+
+if (import.meta.main) {
+  const tag = process.env.RELEASE_TAG;
+  const repository = process.env.GITHUB_REPOSITORY;
+  if (!tag || !repository || !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+    throw new Error('RELEASE_TAG and GITHUB_REPOSITORY (owner/repository) are required');
+  }
+  const { previous, range } = releaseRange(tag, process.argv[2]!);
   // One NUL-ended record per commit, its fields split by US: a trailer value
   // never holds either, and every field stays on its own commit.
   const commits = git(['log', '--no-merges', '-z',
@@ -182,7 +199,7 @@ if (import.meta.main) {
     });
   const files = process.argv.slice(4).flatMap((directory) =>
     readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name));
-  const notes = releaseNotes(commits, repository, tag, previous, process.env.RELEASE_ANNOUNCEMENT, files);
+  const notes = releaseNotes(commits, repository, tag, previous, process.env.RELEASE_ANNOUNCEMENT, files, versionNote(bundledNote));
   writeFileSync(process.argv[3] ?? 'release-notes.md', notes);
   console.log(`Changelog: ${commits.length} commits since ${previous ?? 'the first commit'}`);
 }

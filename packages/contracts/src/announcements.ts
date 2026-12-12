@@ -62,7 +62,28 @@ export interface ListedAnnouncement extends Announcement {
   read: boolean;
 }
 
+export interface VersionSection {
+  heading: string;
+  changes: string[];
+}
+
+/** Plain text bundled with the core. An empty set of changes produces no note. */
+export interface VersionNote {
+  version: string;
+  at: string;
+  text: { en: VersionSection[]; fr: VersionSection[] };
+}
+
+export interface ListedVersionNote extends VersionNote {
+  current: boolean;
+  read: boolean;
+}
+
+export const versionNoteId = (version: string): string => `version:${version}`;
+
 export interface AnnouncementsState {
+  /** Notes from installed versions, newest first. Only the current build may be unread. */
+  versions?: ListedVersionNote[];
   /** The items that apply to this build (channel, version bounds, not expired), newest first. */
   items: ListedAnnouncement[];
   /** When the list was last fetched successfully; null before the first success. */
@@ -81,7 +102,7 @@ export interface AnnouncementsRpcMethods {
    */
   'announcements.list': { params: Record<string, never>; result: AnnouncementsState };
   /** Marks these ids read; ids of no listed item are ignored. */
-  'announcements.markRead': { params: { ids: string[] }; result: AnnouncementsState };
+  'announcements.markRead': { params: { ids: string[]; undo?: boolean }; result: AnnouncementsState };
 }
 
 export interface AnnouncementsRpcEvents {
@@ -106,6 +127,29 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.
 /** Control characters other than a line break or a tab, which no text needs. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
 const TITLE_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** CI and the on-disk history share the same bounds. Keep only display fields. */
+export function versionNote(value: unknown): VersionNote | null {
+  const note = value as Partial<VersionNote> | null;
+  if (typeof note?.version !== 'string' || !SEMVER.test(note.version) || versionNoteId(note.version).length > ANNOUNCEMENT_LIMITS.id
+    || typeof note.at !== 'string' || !ISO_DATE.test(note.at) || !Number.isFinite(Date.parse(note.at))) return null;
+  const line = (s: unknown, max: number): s is string => typeof s === 'string' && s.length <= max && !!s.trim() && !TITLE_CONTROL.test(s);
+  const clean = (sections?: VersionSection[]): VersionSection[] | null => {
+    if (!Array.isArray(sections) || sections.length < 1 || sections.length > 8) return null;
+    const result: VersionSection[] = [];
+    let count = 0;
+    for (const section of sections) {
+      if (!line(section?.heading, 40) || !Array.isArray(section.changes) || !section.changes.length
+        || (count += section.changes.length) > 16 || !section.changes.every(s => line(s, 180))) return null;
+      result.push({ heading: section.heading, changes: [...section.changes] });
+    }
+    return result;
+  };
+  const en = clean(note.text?.en);
+  const fr = clean(note.text?.fr);
+  if (!en || !fr || en.length !== fr.length || en.some((s, i) => s.changes.length !== fr[i]?.changes.length)) return null;
+  return { version: note.version, at: note.at, text: { en, fr } };
+}
 
 const length = (text: string): number => [...text].length;
 const shown = (value: unknown): string => {
@@ -286,6 +330,8 @@ export function newestAnnouncementsFirst<T extends Announcement>(items: readonly
 
 /** What is wrong with `announcements.markRead`'s params, naming the field, or null. */
 export function markReadProblem(params: unknown): { message: string; field: string } | null {
+  const undo = (params as { undo?: unknown } | null)?.undo;
+  if (undo !== undefined && typeof undo !== 'boolean') return { message: 'announcements.markRead: undo must be a boolean', field: 'undo' };
   const ids = (params as { ids?: unknown } | null | undefined)?.ids;
   if (!Array.isArray(ids) || ids.length > ANNOUNCEMENT_LIMITS.markRead) {
     return { message: `announcements.markRead: ids must be an array of at most ${ANNOUNCEMENT_LIMITS.markRead} announcement ids`, field: 'ids' };

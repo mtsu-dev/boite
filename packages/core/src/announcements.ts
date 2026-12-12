@@ -10,5 +10,5 @@ export function registerAnnouncementMethods(core: Core): void {
   let service: Promise<AnnouncementsService> | null = null;
   const load = (): Promise<AnnouncementsService> => service ??= import('./announcements/service.ts').then(module => new module.AnnouncementsService(core));
   core.router.register('announcements.list', async (_params, ctx) => (await load()).list(ctx.connection));
-  core.router.register('announcements.markRead', async params => (await load()).markRead(params.ids));
+  core.router.register('announcements.markRead', async params => (await load()).markRead(params.ids, params.undo));
 }

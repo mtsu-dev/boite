@@ -24,7 +24,19 @@ title bar, beside Settings.
   always on a phone), or Mark all as read for every message and update at
   once. A dismissed message leaves Activity on every device paired with the
   same Boite, and the dot goes away once none is left.
-- With no message left, Activity has no News from Boite section.
+- With no messages or version history left, the section disappears.
+
+### Version notes
+
+When a build includes notes, up to two changes appear under its Nightly
+date or Release number. Expand the list to see the rest by topic. The cross
+hides the note immediately. For a few seconds, press Undo to bring it back.
+Mark all as read also clears the note.
+
+History keeps the last 12 versions with notes opened on this machine,
+including the current one. Reading a past note leaves it hidden in Activity.
+The notes travel with Boite and work offline. A phone sees the history of the
+machine it connects to.
 
 If Boite could not check for new messages (no network, for example), the
 section keeps the last messages it received and says it could not check.

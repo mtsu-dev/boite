@@ -11,8 +11,9 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ANNOUNCEMENT_LIMITS, ANNOUNCEMENTS_URL, ANNOUNCEMENTS_VERSION, announcementApplies, buildKindOf, checkAnnouncements, newestAnnouncementsFirst,
-  type Announcement, type AnnouncementsState, type BuildKind, type PolicyKey,
+  versionNote, versionNoteId, type Announcement, type AnnouncementsState, type BuildKind, type PolicyKey, type VersionNote,
 } from '@boite/contracts';
+import bundledNote from './version-note.json';
 import type { Core } from '../core.ts';
 import { messageOf } from '../errors.ts';
 import type { Connection } from '../router.ts';
@@ -21,8 +22,10 @@ import type { Connection } from '../router.ts';
 export const ANNOUNCEMENTS_EVERY_MS = 6 * 60 * 60_000;
 export const ANNOUNCEMENTS_TIMEOUT_MS = 30_000;
 const CACHE_FILE = 'announcements.json';
+const HISTORY_LIMIT = 12;
 
 interface Cache {
+  versions: (VersionNote & { read: boolean })[];
   items: Announcement[];
   read: string[];
   fetchedAt: number | null;
@@ -31,6 +34,7 @@ interface Cache {
 }
 
 export interface AnnouncementsOptions {
+  note?: VersionNote;
   /** The file's address; `BOITE_ANNOUNCEMENTS_URL`, else the repository's branch. */
   url?: string;
   fetch?: typeof fetch;
@@ -96,6 +100,15 @@ export class AnnouncementsService {
     this.#build = options.build ?? { kind: buildKindOf(core.version), version: core.version };
     this.#file = join(core.dataDir, CACHE_FILE);
     this.#cache = this.#load();
+    const note = versionNote(options.note ?? bundledNote);
+    if (note?.version === this.#build.version) {
+      const previous = this.#cache.versions.find(v => v.version === note.version);
+      this.#cache.versions = [
+        { ...note, read: previous?.read ?? false },
+        ...this.#cache.versions.filter(v => v.version !== note.version),
+      ].slice(0, HISTORY_LIMIT);
+      if (!previous) this.#save();
+    }
     // A policy that forbids the fetch says so at once; one that allows it again fetches for the clients still here.
     this.#offPolicy = core.policy.onChange(() => {
       if (this.#blockedBy() !== null) this.#request?.abort();
@@ -112,7 +125,7 @@ export class AnnouncementsService {
   }
 
   #load(): Cache {
-    const empty: Cache = { items: [], read: [], fetchedAt: null, attemptedAt: null, error: null };
+    const empty: Cache = { items: [], versions: [], read: [], fetchedAt: null, attemptedAt: null, error: null };
     let raw: Partial<Record<keyof Cache, unknown>>;
     try { raw = JSON.parse(readFileSync(this.#file, 'utf8')) as typeof raw; }
     catch { return empty; }
@@ -122,6 +135,10 @@ export class AnnouncementsService {
     const time = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
     return {
       items,
+      versions: Array.isArray(raw.versions) ? raw.versions.slice(0, HISTORY_LIMIT).flatMap(entry => {
+        const note = versionNote(entry);
+        return note ? [{ ...note, read: entry.read === true }] : [];
+      }) : [],
       read: Array.isArray(raw.read) ? raw.read.filter((id): id is string => typeof id === 'string').slice(0, ANNOUNCEMENT_LIMITS.items) : [],
       fetchedAt: time(raw.fetchedAt),
       attemptedAt: time(raw.attemptedAt),
@@ -145,6 +162,10 @@ export class AnnouncementsService {
     const read = new Set(this.#cache.read);
     const key = this.#blockedBy();
     return {
+      ...(this.#cache.versions.length ? { versions: this.#cache.versions.map(note => {
+        const current = note.version === this.#build.version;
+        return { ...note, current, read: !current || note.read };
+      }) } : {}),
       items: newestAnnouncementsFirst(this.#cache.items.filter(item => announcementApplies(item, { ...this.#build, now })))
         .map(item => ({ ...structuredClone(item), read: read.has(item.id) })),
       fetchedAt: this.#cache.fetchedAt,
@@ -175,12 +196,15 @@ export class AnnouncementsService {
     return this.state();
   }
 
-  markRead(ids: readonly string[]): AnnouncementsState {
+  markRead(ids: readonly string[], undo = false): AnnouncementsState {
     if (this.#closed || this.#core.draining) return this.state();
     const known = new Set(this.#cache.items.map(item => item.id));
     const read = new Set(this.#cache.read);
-    const added = ids.filter(id => known.has(id) && !read.has(id));
-    if (added.length > 0) {
+    const added = undo ? [] : ids.filter(id => known.has(id) && !read.has(id));
+    const note = this.#cache.versions.find(v => v.version === this.#build.version);
+    const changed = note && ids.includes(versionNoteId(note.version)) && note.read === undo;
+    if (changed) note.read = !undo;
+    if (changed || added.length > 0) {
       this.#cache.read = [...this.#cache.read, ...new Set(added)];
       this.#save();
       this.#emit();
@@ -265,7 +289,7 @@ export class AnnouncementsService {
     const items = outcome.items ?? this.#cache.items;
     const ids = new Set(items.map(item => item.id));
     // The read marks of items the file no longer holds go with them.
-    this.#cache = { items, read: this.#cache.read.filter(id => ids.has(id)), fetchedAt: outcome.fetchedAt ?? this.#cache.fetchedAt, attemptedAt, error: outcome.error };
+    this.#cache = { versions: this.#cache.versions, items, read: this.#cache.read.filter(id => ids.has(id)), fetchedAt: outcome.fetchedAt ?? this.#cache.fetchedAt, attemptedAt, error: outcome.error };
     this.#save();
     this.#emit();
   }
