@@ -95,7 +95,7 @@ describe('threads.snooze', () => {
     // The second question comes while the first is still open.
     for (const text of ['Which one?', 'And this one?']) {
       await client.call('threads.snooze', { threadId, until: Date.now() + 3_600_000 });
-      await client.call('questions.ask', { threadId, text, async: true, options: ['short', 'long'] });
+      await client.call('questions.ask', { threadId, text, options: ['short', 'long'] });
       await waitFor(() => harness.core.snoozes.of(threadId) === null);
       expect((await row(harness, threadId)).snoozedUntil).toBeNull();
       // The row a client keeps is the woken one, not the snoozed one the question was announced with.
