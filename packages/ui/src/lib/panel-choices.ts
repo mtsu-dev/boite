@@ -3,7 +3,7 @@ import type { ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { separator, type MenuItem } from './menu';
 import type { SurfaceKind } from './right-panel.svelte';
-import { available as availableTo, kindName, offeredCards, unavailable } from './surface-labels';
+import { available as availableTo, CARDS, kindName, offeredCards, unavailable } from './surface-labels';
 import { surfaceGlyph } from './surface-glyphs';
 import { work } from './work-prefs.svelte';
 import { fill, strings } from './strings';
@@ -90,6 +90,12 @@ const ROLES: Record<string, () => string> = {
   trace: () => strings.rightPanel.roles.trace,
   [CUSTOMIZE]: () => strings.rightPanel.roles.customize
 };
+
+/** The surfaces this device put away (Settings, Appearance): the launcher's search still names them, to say where they went. */
+export function hiddenPanels(): { label: string; hint: string }[] {
+  const offered = new Set(offeredCards().map((card) => card.kind));
+  return CARDS.filter((card) => !offered.has(card.kind)).map((card) => ({ label: kindName(card.kind), hint: ROLES[card.kind]?.() ?? '' }));
+}
 
 /**
  * The panel launcher's list (`PanelSwitcher.svelte`, shown by the door), the

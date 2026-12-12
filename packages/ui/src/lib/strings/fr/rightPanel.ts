@@ -27,6 +27,7 @@ export const fr: Translation = {
     untitled: 'Navigateur',
     findPanel: 'Chercher un panneau',
     noPanelMatch: 'Aucun panneau ne correspond',
+    hiddenPanel: 'Cette liste masque {name}.',
     roles: {
       board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de ce fil',
       trace: 'Les programmes que lance ce fil', messages: 'Ce que cet agent et les autres agents se sont écrit',

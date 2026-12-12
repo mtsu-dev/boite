@@ -9,6 +9,7 @@
   import { menuRows, type MenuItem } from '../lib/menu';
   import { controlMenu } from '../lib/controls';
   import { CARDS } from '../lib/surface-labels';
+  import { CUSTOMIZE, hiddenPanels } from '../lib/panel-choices';
   import type { ControlId } from '../lib/work-prefs.svelte';
 
   /**
@@ -35,7 +36,7 @@
 
   const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
   /** The rows that match, each under its section; a section left empty goes with its rows. */
-  const shown = $derived.by(() => {
+  const matched = $derived.by(() => {
     const needle = fold(query.trim());
     if (!needle) return items;
     const kept: MenuItem[] = [];
@@ -48,6 +49,13 @@
     }
     return kept;
   });
+  /** A hidden panel the search names when no row does: the list says it is hidden and keeps its way to Customize. */
+  const hiddenMatch = $derived.by(() => {
+    const needle = fold(query.trim());
+    if (!needle || matched.length > 0) return null;
+    return hiddenPanels().find((panel) => fold(`${panel.label} ${panel.hint}`).includes(needle))?.label ?? null;
+  });
+  const shown = $derived(hiddenMatch ? items.filter((item) => item.id === CUSTOMIZE) : matched);
   /** What Enter opens: the first row named by the search ("bro" is the Browser), else the first whose line holds it. */
   const first = $derived.by(() => {
     const rows = shown.filter((item) => !item.separator && !item.disabled);
@@ -126,6 +134,7 @@
         <SearchField bind:input={field} bind:value={query} placeholder={strings.rightPanel.findPanel} data-testid="panel-find" />
       </div>
       <div class="rows" role="menu" aria-label={strings.thread.panelMenu}>
+        {#if hiddenMatch}<EmptyState compact line={fill(strings.rightPanel.hiddenPanel, { name: hiddenMatch })} testid="panel-find-hidden" />{/if}
         {#each shown as item (item.id)}
           {#if item.separator && item.label}
             <div class="section ui-label" role="presentation">{item.label}</div>
@@ -143,7 +152,7 @@
             </button>
           {/if}
         {:else}
-          <EmptyState compact line={strings.rightPanel.noPanelMatch} testid="panel-find-none" />
+          {#if !hiddenMatch}<EmptyState compact line={strings.rightPanel.noPanelMatch} testid="panel-find-none" />{/if}
         {/each}
       </div>
     </div>

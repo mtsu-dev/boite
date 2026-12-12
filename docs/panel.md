@@ -148,6 +148,8 @@ machine's project cannot be added to this machine's message.
   menu, does the same, and the menu's last row,
   Customize, leads back there: the Side panel menu row is scrolled to and
   briefly outlined. A phone has no Buttons settings and no Customize row.
+  Searching the menu for a hidden surface says it is hidden from the list,
+  above the Customize row.
 
 A hidden surface still opens from the command palette, its shortcut, or when
 the agent opens it.

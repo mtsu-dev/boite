@@ -29,6 +29,7 @@ export const strings = {
     /** The panel launcher's search (PanelSwitcher.svelte), and what it says when nothing matches. */
     findPanel: 'Find a panel',
     noPanelMatch: 'No panel matches',
+    hiddenPanel: '{name} is hidden from this list.',
     /** The plain line under every panel's name in the launcher: what it holds. The board and the goal read apart by whose work it is. */
     roles: {
       board: "The whole project's todos, in columns", tasks: "This thread's goal, loop, todos and watches",
