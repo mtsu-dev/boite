@@ -147,7 +147,7 @@ test('a mochi\'s own conversation is not named twice: its title says the mochi, 
   const machine = { id: 'local', label: 'Local', store };
   try {
     for (const [thread, named] of [[own!, false], [started!, true]] as const) {
-      mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
+      mounted = mount(MobileThreadRow, { target: document.body, props: { machine, thread, project: store.projects.find(row => row.id === thread.projectId), now: Date.now(), items: [], onopen: () => {}, onaction: () => {} } });
       flushSync();
       expect(document.querySelector('[data-testid=thread-bot]') !== null).toBe(named);
       await unmount(mounted);
