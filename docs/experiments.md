@@ -3,7 +3,8 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-Seven experiments exist today: the [new thread background](#new-thread-background),
+The eight experiments include [Work details](conversations.md#follow-work-as-it-happens),
+the [new thread background](#new-thread-background),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
 [automatic goals](goals.md#automatic-goals), session import,
 [background compaction](context.md) and the

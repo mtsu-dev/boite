@@ -38,6 +38,10 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
     ],
     core: [],
   },
+  'work-details': {
+    ui: ['packages/ui/src/components/ThreadWork.svelte', 'packages/ui/src/components/WorkDetails.svelte'],
+    core: [],
+  },
   'draft-backdrop': {
     ui: [
       'packages/ui/src/components/backdrop/BackdropPicker.svelte',

@@ -12,6 +12,7 @@ export function backgroundLabel(kinds: readonly BackgroundTask['kind'][]): strin
 }
 
 export interface ThreadWait {
+  detail?: string | null;
   label: string;
   since: number | null;
 }
@@ -42,7 +43,7 @@ export function threadWait(thread: ThreadSummary | null, store: Requests & RowSo
     return { label: strings.sidebar.state.waiting, since: pending?.since ?? progress?.since ?? progress?.at ?? null };
   }
   if (thread.status === 'running' && thread.progress?.phase === 'waiting') {
-    return { label: strings.agents.activity.provider, since: thread.progress.since ?? thread.progress.at };
+    return { label: strings.agents.activity.provider, detail: thread.progress.detail?.trim(), since: thread.progress.since ?? thread.progress.at };
   }
   if (threadActive(thread.status)) return null;
   if (state === 'delegating' && children !== null) {

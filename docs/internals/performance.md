@@ -1184,9 +1184,9 @@ the turn's other events, which no channel holds back.
   pending cards, secrets and settings are small.
 - A streamed delta, part or turn looks up its message or turn from the end of
   the loaded timeline, where the item being written sits.
-- The trace is read when the trace surface is on screen, not on every open.
-  `process.started` and `process.exited`, about 180 a second under sixteen
-  agents, are dropped until it is, and the list keeps the newest
+- The owner reads the trace only while Trace or Work details is open.
+  The UI drops `process.started` and `process.exited`, about 180 a second
+  under sixteen agents, until then. Both views share the newest
   `TRACE_LIMIT` (200) rows, what `trace.get` returns. The old handler copied a
   list that only grew: 0.6 ms a start and exit after 10 minutes, 11 ms after
   an hour, past a core at that rate (plain arrays in Bun, 2026-10-17).

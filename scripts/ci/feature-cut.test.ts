@@ -84,6 +84,7 @@ test('every feature declared cut has one lazy entry that writes its flag in full
   const root = join(import.meta.dir, '..', '..');
   /** The entry of each cut feature, by bundle: the only module that imports the feature's code. */
   const entries: Partial<Record<ExperimentId, { ui?: string; core?: string }>> = {
+    'work-details': { ui: 'packages/ui/src/lib/work-entry.ts' },
     'draft-backdrop': { ui: 'packages/ui/src/lib/backdrop-entry.svelte.ts' },
     'auto-goal': { ui: 'packages/ui/src/lib/auto-goal-entry.ts', core: 'packages/core/src/auto-goal-entry.ts' },
     contacts: { ui: 'packages/ui/src/lib/contacts-entry.ts' },
