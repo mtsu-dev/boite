@@ -34,7 +34,7 @@ import { threadStats } from './journal/thread-stats.ts';
 import { eraseThreadUsage } from './journal/usage-slots.ts';
 import { keepRemovedTurnUsage, usageByBucket, usageByThread, usageOfTree, type UsageGroupRow, type UsageSumRow, type UsageThreadRow } from './journal/usage-sums.ts';
 import { sent, type Projection } from './journal/sent.ts';
-import { threadSessions, type NativeSession } from './threads/native-sessions.ts';
+import { threadSessions, type TranscriptTarget } from './threads/native-sessions.ts';
 import { deleteComposerInput } from './journal/composer-assets.ts';
 
 export interface JournalOptions {
@@ -87,7 +87,7 @@ export class Journal {
   private readonly turnListeners = new Set<(turn: Turn) => void>();
   private readonly onError: (message: string) => void;
   private closed = false;
-  #incognitoSessions: NativeSession[] = [];
+  #incognitoSessions: TranscriptTarget[] = [];
   /** Checkpoints the WAL off the event loop; null for a database without a WAL file. */
   readonly checkpoints: WalCheckpoints | null = null;
   /** The schema version found on disk and the one after migration, for the startup log. */
@@ -322,7 +322,7 @@ export class Journal {
   }
 
   /** The native sessions of the incognito conversations erased since the last call. */
-  takeIncognitoSessions(): NativeSession[] {
+  takeIncognitoSessions(): TranscriptTarget[] {
     return this.#incognitoSessions.splice(0);
   }
 
@@ -353,6 +353,13 @@ export class Journal {
     return ids;
   }
 
+  /** Remember only Boite-selected databases, across account changes and failed launches. */
+  noteOpenCodeDatabase(threadId: string, accountId: string): void {
+    const key = `opencode-db:${threadId}`;
+    const accounts = (this.getSetting(key) as string[] | undefined) ?? [];
+    if (!accounts.includes(accountId)) this.setSetting(key, [...accounts, accountId]);
+  }
+
   /** Erase conversation history and its dependent records in one transaction, before client notifications. */
   deleteThreads(threadIds: string[], options: { keepUsage?: boolean } = {}): void {
     if (threadIds.length === 0) return;
@@ -376,6 +383,7 @@ export class Journal {
         this.db.query('DELETE FROM workflow_requests WHERE run_id IN (SELECT id FROM workflow_runs WHERE root_id = ?)').run(id);
         this.db.query('DELETE FROM workflow_runs WHERE root_id = ?').run(id);
         deleteComposerInput(this.db, id, this.collectComposerAssets);
+        this.deleteSetting(`opencode-db:${id}`);
         for (const prefix of ['merged-pr-archive:', 'linked-pull-requests:', 'pr-watches:', 'activity:', 'activity-input:', 'activity-choice:', 'move-note:', 'compaction-tail:', 'history-start:', 'agents:handoff:', 'agents:new-session:', 'session-totals:', 'brain-sent:', 'coordination-sent:', 'account-sessions:', 'memory-notices:', 'coordination:', 'coordination-autopause:', 'delegation:', 'delegation-turns:', 'delegation-episode:', 'delegation-follow-up-end:', 'delegation-worktree:', 'spawn-origin:', 'spawns:', 'worktree-removed:', 'folder-gone:', 'remote-parent:', 'created-by:', 'deferred-answers:', 'background-loss:', 'background-loss-hold:', 'thread-machine-out:']) this.deleteSetting(`${prefix}${id}`);
         this.db.query('DELETE FROM threads WHERE id = ?').run(id);
         this.db.query('DELETE FROM thread_deletions WHERE thread_id = ?').run(id);

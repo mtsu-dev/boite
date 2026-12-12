@@ -1,11 +1,12 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAcpDriver } from '../src/drivers/acp.ts';
 import { setDriver } from '../src/drivers/index.ts';
+import { removeTranscripts } from '../src/threads/transcript-purge.ts';
 import { openCodeChildEnv, openCodeServerReachable } from '../src/providers/opencode.ts';
-import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
 const dirs: string[] = [];
@@ -82,6 +83,86 @@ linuxOnly('OpenCode 2 through the BoiteOS shim answers over ACP when its server 
     restore();
   }
 }, 30_000);
+
+async function childFixture() {
+  harness = await startTestCore();
+  const { core } = harness;
+  const owner = await harness.connect();
+  const { threadId } = await echoThread(harness, owner);
+  const provider = core.providers.require('opencode-v2');
+  await owner.call('providers.setEnabled', { providerId: provider.id, enabled: true });
+  const account = core.accounts.add({ providerId: provider.id, label: 'Fixture' });
+  const child = { ...core.threads.require(threadId), id: 'thr_worker', parentThreadId: threadId,
+    providerId: provider.id, accountId: account.id, model: 'gateway/model' };
+  core.journal.putThread(child);
+  const home = account.isolationDir!;
+  spyOn(core.accounts, 'accountEnv').mockReturnValue({ XDG_DATA_HOME: home, BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/' });
+  return { core, child, account, provider, home, threadId };
+}
+
+test('a delegated turn chooses its database from the effective model in both directions', async () => {
+  const { core, child, provider, account } = await childFixture();
+  const direct = 'opencode-go/model';
+  for (const [model, effectiveModel] of [[direct, child.model], [child.model, direct]] as const) {
+    const thread = { ...child, model };
+    const ctx = await core.threads.contexts.makeContext(thread, provider, account, {
+      id: 'trn_fixture', threadId: child.id, status: 'running', queuedAt: 1, startedAt: 1, finishedAt: null, usage: null, error: null,
+      execution: { ...thread, selectionVersion: 0, sessionGeneration: 0, effectiveModel, operation: 'keepalive' },
+    }, {}, { prompt: 'fixture' });
+    expect(ctx.accountEnv['OPENCODE_DB']).toBe(effectiveModel === direct ? undefined : 'boite-thr_worker.db');
+    const warm = core.threads.contexts.makeSessionContext(thread, provider, account, effectiveModel);
+    expect(warm.accountEnv['OPENCODE_DB']).toBe(ctx.accountEnv['OPENCODE_DB']);
+    expect(warm.thread.model).toBe(effectiveModel);
+    expect(ctx.thread.model).toBe(effectiveModel);
+    expect(thread.model).toBe(model);
+  }
+});
+
+for (const mode of ['incognito', 'expiry', 'classic', 'delete'] as const) test(`OpenCode child database cleanup on ${mode} without a session id`, async () => {
+  const { core, child, provider, account, home, threadId } = await childFixture();
+  const env = core.threads.contexts.makeSessionContext(child, provider, account).accountEnv;
+  const dir = join(home, 'opencode');
+  mkdirSync(dir, { recursive: true });
+  const db = join(dir, env['OPENCODE_DB']!);
+  const files = [db, db + '-wal', db + '-shm', db + '-journal'];
+  const kept = [join(dir, 'opencode.db'), join(dir, 'boite-thr_other.db'), join(dir, 'custom.db')];
+  for (const file of [...files, ...kept]) writeFileSync(file, 'fixture');
+  if (mode === 'incognito') {
+    core.journal.putThread({ ...core.threads.require(threadId), incognito: true });
+    core.journal.purgeIncognitoThreads();
+    await removeTranscripts(core, core.journal.takeIncognitoSessions());
+  } else {
+    core.settings.set({ threadDeletionRetentionDays: 1 });
+    core.journal.stageThreadDeletion(threadId, [core.threads.require(threadId), child]);
+    core.threads.purgeDeleted();
+    expect(files.every(file => existsSync(file))).toBe(true);
+    core.journal.db.query('UPDATE thread_deletions SET deleted_at = 1 WHERE root_id = ?').run(threadId);
+    if (mode === 'expiry') {
+      core.threads.purgeDeleted();
+      await core.threads.transcriptPurge;
+    } else {
+      core.settings.set({ transcriptStorage: { mode } });
+      await core.transcripts.run();
+    }
+  }
+  expect(core.journal.db.query('SELECT id FROM threads WHERE id = ?').get(child.id)).toBeNull();
+  expect(files.filter(file => existsSync(file))).toEqual([]);
+  expect(kept.every(file => existsSync(file))).toBe(true);
+});
+
+test('a configured OpenCode database stays even when its name matches the child', async () => {
+  const { core, child, provider, account, home } = await childFixture();
+  const dir = join(home, 'opencode');
+  mkdirSync(dir, { recursive: true });
+  const name = `boite-${child.id}.db`;
+  writeFileSync(join(dir, name), 'configured');
+  spyOn(core.accounts, 'accountEnv').mockReturnValue({ XDG_DATA_HOME: home, BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/', OPENCODE_DB: name });
+  core.threads.contexts.makeSessionContext(child, provider, account);
+  core.journal.putThread({ ...child, incognito: true });
+  core.journal.purgeIncognitoThreads();
+  await removeTranscripts(core, core.journal.takeIncognitoSessions());
+  expect(readFileSync(join(dir, name), 'utf8')).toBe('configured');
+});
 
 test('gateway workers use independent OpenCode databases and resume in the original one', () => {
   const home = mkdtempSync(join(tmpdir(), 'boite-opencode-data-'));

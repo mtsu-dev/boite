@@ -247,7 +247,7 @@ export class TurnAttempts {
       if (checkpoint && driver.prepare && !state.quota) {
         const account = this.#core.accounts.require(accountId);
         assertDriverRunnable(provider.protocol, this.#core.providers.summary(provider.id), account);
-        const context = this.threads.contexts.makeSessionContext(state.thread, provider, account);
+        const context = this.threads.contexts.makeSessionContext(state.thread, provider, account, state.running.execution?.effectiveModel);
         void driver.prepare(context, { forTurn: true }).catch(error => {
           if (!signal.aborted) this.#core.log('warn', `preparing the turn failed: ${String(error)}`, { source: provider.id, threadId, event: 'provider.prepareFailed' });
         });

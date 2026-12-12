@@ -158,15 +158,23 @@ export class TurnContexts {
     };
   }
 
+  // ACP reads the model from its context. Keep the saved selection intact.
+  #contextThread(thread: ThreadSummary, provider: ProviderDescriptor, effectiveModel?: string): ThreadSummary {
+    const shared = this.#core.sharedAccess.contextThread(thread);
+    return provider.id === OPENCODE_V2 && effectiveModel !== undefined ? { ...shared, model: effectiveModel } : shared;
+  }
+
   #accountEnv(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): Record<string, string> {
     const env = this.#core.accounts.accountEnv(account, provider, thread);
     if (provider.id !== OPENCODE_V2) return env;
-    return openCodeChildEnv(env, thread, thread.sessionId, this.#core.delegation.remote.parentOf(thread.id) !== undefined);
+    const child = openCodeChildEnv(env, thread, thread.sessionId, this.#core.delegation.remote.parentOf(thread.id) !== undefined);
+    if (child !== env) this.#core.journal.noteOpenCodeDatabase(thread.id, account.id);
+    return child;
   }
 
   /** Setup only: no journalled turn, no consumed deferred input and no message sink. */
-  makeSessionContext(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): SessionContext {
-    thread = this.#core.sharedAccess.contextThread(thread);
+  makeSessionContext(thread: ThreadSummary, provider: ProviderDescriptor, account: Account, effectiveModel?: string): SessionContext {
+    thread = this.#contextThread(thread, provider, effectiveModel);
     const threadId = thread.id;
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: null };
     const current = (): boolean => this.#core.journal.getThread(threadId)?.selectionVersion === thread.selectionVersion;
@@ -242,7 +250,7 @@ export class TurnContexts {
     let deferred: (() => void)[] | null = [];
     const effect = (run: () => void): void => { if (deferred) deferred.push(run); else run(); };
     const hostContextMode = thread.contextMode;
-    thread = this.#core.sharedAccess.contextThread(thread);
+    thread = this.#contextThread(thread, provider, turn.execution?.effectiveModel);
     const threadId = thread.id;
     const protectedExecution = this.#core.sharedAccess.execution.context(threadId);
     const backgroundOwner = { providerId: provider.id, sessionGeneration: thread.sessionGeneration ?? 0, parentTurnId: turn.id };

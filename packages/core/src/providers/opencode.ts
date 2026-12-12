@@ -126,6 +126,10 @@ export function openCode2Key(dataHome: string, integration: string): string | nu
   }
 }
 
+export function openCodeDatabaseName(threadId: string): string | null {
+  return /^thr_[a-zA-Z0-9_-]+$/.test(threadId) ? `boite-${threadId}.db` : null;
+}
+
 /**
  * OpenCode 2 runs one SQLite writer per process. Concurrent delegated turns
  * otherwise contend on the account database. Gateway credentials arrive in
@@ -137,8 +141,8 @@ export function openCodeChildEnv(env: Record<string, string>, thread: Pick<Threa
   const home = env['XDG_DATA_HOME'];
   const prefix = env[PROXY_PREFIX_ENV];
   if (!prefix || !thread.model?.startsWith(prefix) || (!thread.parentThreadId && !remoteChild)) return env;
-  if (!home || env['OPENCODE_DB'] !== undefined || process.env['OPENCODE_DB'] !== undefined || !/^thr_[a-zA-Z0-9_-]+$/.test(thread.id)) return env;
-  const file = `boite-${thread.id}.db`;
+  const file = openCodeDatabaseName(thread.id);
+  if (!home || env['OPENCODE_DB'] !== undefined || process.env['OPENCODE_DB'] !== undefined || !file) return env;
   if (sessionId !== null && !existsSync(join(home, 'opencode', file))) return env;
   return { ...env, OPENCODE_DB: file };
 }

@@ -20,6 +20,21 @@ export interface NativeSession {
   sessionId: string;
 }
 
+export interface OpenCodeDatabase {
+  accountId: string;
+  threadId: string;
+}
+
+export type TranscriptTarget = NativeSession | OpenCodeDatabase;
+
+/** A launch may have created SQLite files even if it never returned a session ID. */
+export function threadDatabases(db: Database, ids: readonly string[]): OpenCodeDatabase[] {
+  const rows = db.query(`SELECT t.value AS threadId, a.value AS accountId
+    FROM json_each(?) t JOIN settings s ON s.key = 'opencode-db:' || t.value
+    JOIN json_each(s.value) a WHERE a.type = 'text'`).all(JSON.stringify(ids));
+  return rows as OpenCodeDatabase[];
+}
+
 export interface NamedSession {
   threadId: string;
   sessionId: string;
@@ -55,7 +70,7 @@ function savedSessions(db: Database, threadId: string): NativeSession[] {
  * execution and checkpoint, which keep the sessions an account change or a
  * fresh retry left behind.
  */
-export function threadSessions(db: Database, threadIds: readonly string[]): NativeSession[] {
+export function threadSessions(db: Database, threadIds: readonly string[]): TranscriptTarget[] {
   const out = new Map<string, NativeSession>();
   const add = (accountId: string, sessionId: string | null) => {
     if (sessionId !== null) out.set(`${accountId}\0${sessionId}`, { accountId, sessionId });
@@ -73,7 +88,7 @@ export function threadSessions(db: Database, threadIds: readonly string[]): Nati
       add(accountId, fieldOf(turn.checkpoint, 'sessionId'));
     }
   }
-  return [...out.values()];
+  return [...out.values(), ...threadDatabases(db, threadIds)];
 }
 
 /**
