@@ -1,6 +1,6 @@
 import type { Message, MessagePart } from './index';
 import { imageSize } from './image-size.ts';
-import { decodedBytes } from './attachment-validation.ts';
+import { decodedBytes, uploadedFile } from './attachment-validation.ts';
 import { CHAT_PREVIEW_IMAGES, CHAT_PREVIEW_SIZES } from './messages.ts';
 
 /**
@@ -37,6 +37,8 @@ export function previewFileData(messages: Message[], previews?: ImagePreviews): 
 /** One part as `previewFileData` leaves it, for a message of `role`; the same part when it stays whole. */
 export function previewFilePart(part: MessagePart, role: Message['role'], messageId: string, index: number, previews?: ImagePreviews): MessagePart {
   if (part.type !== 'file' || part.dataDeferred) return part;
+  const uploaded = uploadedFile(part.data);
+  if (uploaded) return { ...part, bytes: uploaded.bytes };
   const picture = CHAT_PREVIEW_IMAGES.test(part.mimeType);
   const size = picture ? imageSize(part.data) : null;
   if (role !== 'user' && (picture ? inlineImage(part.data, IMAGE_INLINE_CHARS, size) : part.mimeType.startsWith('image/') || part.mimeType === 'application/pdf')) return part;

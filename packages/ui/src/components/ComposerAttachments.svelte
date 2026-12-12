@@ -1,9 +1,9 @@
 <script lang="ts">
   import { ChevronUp, FileText, LoaderCircle, X } from '@lucide/svelte';
-  import type { Attachment } from '@boite/contracts';
+  import { uploadedFile, type Attachment } from '@boite/contracts';
   import { bytes } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
-  import { isLoading, tileKey, unresolvedAssetId } from '../lib/draft-attachments';
+  import { type DraftAttachment, isLoading, tileKey, unresolvedAssetId } from '../lib/draft-attachments';
   import { fill, strings } from '../lib/strings';
   import { imageLabel } from '../lib/composer-images';
   import { Closing } from '../lib/closing.svelte';
@@ -111,6 +111,7 @@
     {@const label = attachment.name ?? strings.composer.attachAlt}
     {@const pending = unresolvedAssetId(attachment)}
     {@const loading = isLoading(attachment)}
+    {@const transfer = (attachment as DraftAttachment).transfer}
     <div class="attachment" style:width="{widths[at]}px" class:highlighted={highlighted === attachment} class:selected={visible === attachment && preview.shown} class:document={attachment.kind === 'file' || !!pending} class:loading
       data-testid="composer-attachment" data-loading={loading || undefined} aria-busy={loading || undefined}
       title={pending ? strings.errors.draftAttachment : attachment.kind === 'image' ? `${imageLabel(images.indexOf(attachment) + 1)} · ${loading ? strings.composer.attachLoading : label}` : label}>
@@ -125,7 +126,14 @@
         </button>
       {:else}
         {#if loading}<LoaderCircle size={20} strokeWidth={1.5} class="spinner" />{:else}<FileText size={20} strokeWidth={1.5} />{/if}
-        <span class="file-info"><span>{label}</span><small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : bytes(decodedBytes(attachment.data))}</small></span>
+        <span class="file-info"><span>{label}</span>
+          {#if transfer}
+            <small>{Math.floor(transfer.done * 100 / transfer.total)}% · {bytes(transfer.total)}</small>
+            <progress aria-label={label} value={transfer.done} max={transfer.total}></progress>
+          {:else}
+            <small>{loading ? strings.composer.attachLoading : pending ? strings.composer.attachPending : bytes(uploadedFile(attachment.data)?.bytes ?? decodedBytes(attachment.data))}</small>
+          {/if}
+        </span>
       {/if}
       <button
         type="button"
@@ -152,6 +160,10 @@
 {#if warning}<p class="warning" role="status" data-testid="composer-image-warning">{warning}</p>{/if}
 
 <style>
+  progress { position: absolute; inset: auto 0 0; width: 100%; height: 3px; border: 0; appearance: none; background: var(--color-accent-soft); }
+  progress::-webkit-progress-bar { background: var(--color-accent-soft); }
+  progress::-webkit-progress-value { background: var(--color-accent); }
+  progress::-moz-progress-bar { background: var(--color-accent); }
   .warning {
     margin: 0;
     padding: 4px 12px 0;

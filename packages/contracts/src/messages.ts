@@ -47,6 +47,7 @@ export interface ImageAttachment {
 export interface FileAttachment {
   kind: 'file';
   mimeType: string;
+  /** Inline base64 or an opaque, machine-local reference parsed by uploadedFile. */
   data: string;
   name: string | null;
 }
@@ -526,6 +527,10 @@ export interface MessagesRpcMethods {
   };
   /** Release only the named reservation owned by this connection, including preparation still in flight. */
   'drafts.release': { params: { preparationId: string }; result: { ok: true } };
+  /** A draft has no threadId yet. Existing threads must allow disk-backed transfers. */
+  'attachments.begin': { params: { threadId?: ThreadId; name: string; mimeType: string; bytes: number }; result: { id: string } };
+  'attachments.append': { params: { id: string; offset: number; data: string }; result: { offset: number; file?: FileAttachment } };
+  'attachments.cancel': { params: { id: string }; result: { ok: true } };
   /** Transfer one validated attachment before Send. The lease belongs to this connection. */
   'attachments.upload': { params: { attachment: Attachment }; result: { id: string } };
   'attachments.release': { params: { ids: string[] }; result: { ok: true } };

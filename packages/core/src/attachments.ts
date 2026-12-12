@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ATTACHMENTS_TOTAL_MAX_BYTES, decodedBytes, type AnswerAttachment, type Attachment, type FileAttachment, type ImageAttachment, type MessagePart, type ProviderDescriptor, type QuestionAnswer } from '@boite/contracts';
 import type { HistoryInput } from './continuation.ts';
+import { uploadedCopy } from './large-uploads.ts';
 import { historyImagePreview } from './media.ts';
 
 /**
@@ -41,6 +42,8 @@ function referenceLine(file: FileAttachment | Extract<MessagePart, { type: 'file
 }
 
 function storeFile(dataDir: string, file: FileAttachment | Extract<MessagePart, { type: 'file' }>): { line: string; path: string } {
+  const copy = uploadedCopy(dataDir, file);
+  if (copy) return { line: referenceLine(file, copy.path, copy.bytes), path: copy.path };
   const body = Buffer.from(file.data, 'base64');
   const { directory, name } = copyPlace(dataDir, file, body);
   mkdirSync(directory, { recursive: true });
@@ -73,6 +76,8 @@ export function fileReference(dataDir: string, file: FileAttachment | Extract<Me
  * prompt will say about it, for a bound checked before the prompt is built.
  */
 export function plannedFileReference(dataDir: string, file: FileAttachment | Extract<MessagePart, { type: 'file' }>): string {
+  const copy = uploadedCopy(dataDir, file);
+  if (copy) return referenceLine(file, copy.path, copy.bytes);
   const body = Buffer.from(file.data, 'base64');
   const { directory, name } = copyPlace(dataDir, file, body);
   return referenceLine(file, join(directory, name), body.length);

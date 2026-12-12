@@ -154,6 +154,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Composing a phone draft uses the same creation authority, with no prompt or arbitrary executable.
   'drafts.prepare', 'drafts.release',
   // Only this phone connection's bounded attachment bytes, with the same validation as Send.
+  // A paired phone may stream its own files to the composer. The core chooses every path.
+  'attachments.begin', 'attachments.append', 'attachments.cancel',
   'attachments.upload', 'attachments.release',
   'threads.get',
   'threads.search', // Read-only search of the owner's conversations for the desktop and phone palette.

@@ -42,6 +42,7 @@ export interface CoreInfo {
     catalogDrops?: boolean;
     /** Connection-owned attachment uploads resolved by turns.start. */
     attachmentUploads?: boolean;
+    chunkedUploads?: boolean;
     /** Durable per-record composer CAS, shared assets and core-owned queue delivery. */
     composerPersistence?: boolean;
     /** `ui.reveal` takes `coreId` on a thread or an agent target and opens it on that machine. An older core drops the field and opens this core's. */

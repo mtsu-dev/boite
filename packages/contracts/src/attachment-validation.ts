@@ -1,11 +1,28 @@
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, IMAGE_MIME_TYPES } from './attachment-limits.ts';
 import type { ModelInfo, ProviderDescriptor } from './index.ts';
 
+export const UPLOAD_CHUNK_BYTES = 1024 * 1024;
+
+/** The opaque body survives draft sync, retries, history and rewinds exactly like inline data.
+ * The colon is outside the base64 alphabet. Never accept a path from the sender. */
+export function uploadedFile(data: string): { id: string; bytes: number } | null {
+  if (typeof data !== 'string' || !data.startsWith('upload:')) return null;
+  const match = /^upload:([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}):([1-9]\d{0,15})$/.exec(data);
+  return match && Number.isSafeInteger(Number(match[2])) ? { id: match[1]!, bytes: Number(match[2]) } : null;
+}
+
+export function uploadChunkBytes(data: string): number {
+  if (typeof data !== 'string' || data.length > 4 * Math.ceil(UPLOAD_CHUNK_BYTES / 3) || data.length % 4 || !BASE64.test(data)) return 0;
+  const bytes = decodedBytes(data);
+  return bytes <= UPLOAD_CHUNK_BYTES ? bytes : 0;
+}
+
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 type Refusal = { message: string; data?: Record<string, unknown> };
 function refused(message: string, data?: Record<string, unknown>): Refusal { return { message, ...(data ? { data } : {}) }; }
-/** The bytes a base64 string decodes to. */
+/** Bytes carried inline. A machine-local reference never consumes the inline budget. */
 export function decodedBytes(data: string): number {
+  if (uploadedFile(data)) return 0;
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
   return Math.floor(data.length * 3 / 4) - padding;
 }
@@ -69,6 +86,7 @@ function shapeError(attachments: Record<string, unknown>[]): Refusal | null {
         mimeType: attachment.mimeType,
       });
     }
+    if (attachment.kind === 'file' && typeof attachment.data === 'string' && uploadedFile(attachment.data)) continue;
     if (typeof attachment.data !== 'string' || (attachment.kind === 'image' && attachment.data.length === 0) || attachment.data.length % 4 !== 0 || (attachment.data !== '' && !BASE64.test(attachment.data))) {
       return refused(`${label}: the attachment data is not base64 (no data: prefix, no line breaks)`, { index });
     }

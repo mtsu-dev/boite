@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, type Attachment } from '@boite/contracts';
+import { RpcFailure } from './rpc-error';
 import { receiveFiles } from './composer-attachments';
 import type { Store } from './store.svelte';
 import { WORKER_IDLE_MS } from './worker-idle';
@@ -162,6 +163,26 @@ describe('receiveFiles', () => {
     return { store, box };
   }
   const noImages = 'Antigravity takes no images: send the prompt without them.';
+
+  test('incognito drafts refuse large files before any bytes can reach disk', async () => {
+    const { store, box } = inbox();
+    const call = vi.fn();
+    Object.assign(store, { client: { call }, core: { features: { chunkedUploads: true } }, draft: { incognito: true } });
+    await receiveFiles(store, [file('archive.zip', 'application/zip', ATTACHMENT_MAX_BYTES + 1)], box, null);
+    expect(call).not.toHaveBeenCalled();
+    expect(store.error).toMatch(/incognito.*5.*10/i);
+    expect(box.attachments).toEqual([]);
+  });
+
+  test('shared jobs name the inline limits and send no file bytes', async () => {
+    const { store, box } = inbox();
+    const call = vi.fn().mockRejectedValue(new RpcFailure({ code: -32000, message: 'refused', data: { inlineOnly: 'shared' } }));
+    Object.assign(store, { client: { call }, core: { features: { chunkedUploads: true } }, openThread: { id: 'worker' } });
+    await receiveFiles(store, [file('archive.zip', 'application/zip', ATTACHMENT_MAX_BYTES + 1)], box, null);
+    expect(call).toHaveBeenCalledExactlyOnceWith('attachments.begin', expect.objectContaining({ threadId: 'worker' }));
+    expect(store.error).toMatch(/shared job.*5.*10/i);
+    expect(box.attachments).toEqual([]);
+  });
 
   test('a full turn of reduced screenshots goes in, the next one is refused by name', async () => {
     const fake = codec({ width: 1179, height: 2556 }, { 'image/jpeg': 150_000, 'image/png': 1_500_000 });

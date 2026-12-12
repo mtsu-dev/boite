@@ -61,7 +61,7 @@ describe('a drop from the system on the shell window', () => {
     expect(invoke).not.toHaveBeenCalledWith('dropped_file', expect.anything());
   });
 
-  test('an oversized file is refused before its bytes are read', async () => {
+  test('a large file reaches the composer before any of its bytes are read', async () => {
     const big = { ...IMAGE, size: ATTACHMENT_MAX_BYTES + 1 };
     shell([big]);
     const take = vi.fn();
@@ -70,8 +70,8 @@ describe('a drop from the system on the shell window', () => {
 
     await routeDrop([big.path], { addProjects: vi.fn(async () => undefined), fail });
 
-    expect(fail).toHaveBeenCalledWith(expect.stringContaining('shot.png'));
-    expect(take).not.toHaveBeenCalled();
+    expect(fail).not.toHaveBeenCalled();
+    expect(take.mock.calls[0]![0][0].size).toBe(big.size);
     expect(invoke).not.toHaveBeenCalledWith('dropped_file', expect.anything());
   });
 
