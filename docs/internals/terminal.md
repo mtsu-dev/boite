@@ -121,8 +121,14 @@ the shell ends.
 
 It draws on the GPU with xterm's WebGL renderer, loaded with the screen. A
 browser that refuses a WebGL context, or loses it, falls back to the DOM
-renderer for that screen and asks for no other. Settings, Appearance, "Draw
+renderer for that screen and asks for no other. Settings, General, "Draw
 terminals on the GPU" turns it off per device for the screens opened next. The
+DOM renderer sets its font, colours and cursor in a `<style>` it writes at run
+time, which the desktop and Android policies allow with `style-src
+'unsafe-inline'`. Their `dangerousDisableAssetCspModification: ["style-src"]`
+keeps Tauri from adding a nonce to `style-src` for `index.html`'s own
+`<style>`: a nonce turns `'unsafe-inline'` off, and the rows then drew in the
+page's proportional font, uncoloured and without a cursor. The
 cursor blink then comes from xterm's own timer rather than a CSS animation.
 Unicode 11 widths keep emoji and East Asian text at the two cells the shell
 counts. The end-to-end pages run the DOM renderer, whose rows they read, unless
