@@ -166,17 +166,6 @@
     anchors.current = anchor;
   }
   function releaseAnchor() { anchors.restoring = false; anchors.held = false; }
-  onMount(() => {
-    // Capture the settled layout before a navigation click removes this list.
-    document.addEventListener('pointerdown', rememberBeforePointer, true);
-    document.addEventListener('click', rememberBeforeClick, true);
-    document.addEventListener('keydown', rememberBeforeKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', rememberBeforePointer, true);
-      document.removeEventListener('click', rememberBeforeClick, true);
-      document.removeEventListener('keydown', rememberBeforeKey, true);
-    };
-  });
   let restoredReading = false;
   onDestroy(() => {
     anchors.cancelPending();
@@ -228,9 +217,18 @@
     scrollTop = box.scrollTop; return true;
   }
   useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row));
-
   unread.reveal(() => pinned && !navigationTarget && !promptTarget ? viewport : undefined, () => cutBelow, id => anchors.nodes.get(id), jumpToMessage);
 
+  function readingPoint() {
+    if (pinned) return jump;
+    const target = navigationTarget, anchor = navigationAnchor;
+    const restore = anchors.bookmark(viewport, id => totals(rows)[slots.indexOf(rows, id)]);
+    return () => {
+      if (target && jumpToMessage(target, undefined, undefined, anchor ?? undefined)) return;
+      releaseNavigation();
+      if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); }
+    };
+  }
   // Keep the target aligned as estimated heights become real measurements; wheel, touch, scrollbar and keyboard input return control to the reader.
   $effect(() => {
     const id = navigationTarget;
@@ -711,10 +709,12 @@
   }
 </script>
 
+<!-- Capture the settled layout before a navigation click removes this list. -->
+<svelte:document onpointerdowncapture={rememberBeforePointer} onclickcapture={rememberBeforeClick} onkeydowncapture={rememberBeforeKey} />
 <div class="timeline-wrap">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
-      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}`, from: 0 } : row ?? { id, from: 0 }; }} onclose={() => (store.findOpen = false)} />
+      rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}`, from: 0 } : row ?? { id, from: 0 }; }} reading={readingPoint} onclose={() => (store.findOpen = false)} />
   {/if}
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}

@@ -3,6 +3,11 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   resources: {
     memory: 'Mémoire',
+    bar: 'Mémoire de cette machine : {total}',
+    barBudget: 'Plafond des agents',
+    barCap: 'Une conversation',
+    barReserve: 'Gardé libre',
+    barHint: "Le plafond est le maximum de mémoire que tous les agents peuvent occuper ensemble, une conversation au plus sa propre limite. La réserve est la mémoire laissée libre pour le reste de la machine : en dessous, Boite intervient.",
     resolved: (mb: number) => `${Math.round(mb)} Mo`,
     auto: (mb: number) => `Auto : ${Math.round(mb)} Mo`,
     agents: 'Agents / budget',

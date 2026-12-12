@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy } from 'svelte';
   import { renderBlock } from '../lib/markdown';
   import { workspace } from '../lib/workspace.svelte';
   import { ParagraphScan, answerText } from '../lib/message-display';
@@ -38,7 +38,14 @@
   const directLinks = $derived(featureOn('open-chat-links'));
   const rich = $derived(featureOn('chat-artifacts') || directLinks);
   let opening = false;
+  const copyLabel = $derived(live ? undefined : strings.common.copy);
   function follow(event: MouseEvent): void {
+    const button = event.target;
+    if (button instanceof HTMLButtonElement && button.matches('.code-block > .copy')) {
+      const pre = button.previousElementSibling;
+      if (pre instanceof HTMLPreElement) void copy(pre, button);
+      return;
+    }
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!anchor || workspace.followThreadLink(event, store, threadId)) return;
     if (!anchor.dataset.filePath) {
@@ -172,50 +179,19 @@
   }
   onDestroy(closeViewer);
 
-  // Attach copy buttons once the final paragraph has reached the DOM.
-  $effect(() => {
-    void blocks;
-    if (live) return;
-    const node = host;
-    if (!node) return;
-    // The `{@html}` write lands with the rest of the render, so the buttons go
-    // on one tick later, once the new blocks are the ones in the document. They
-    // hang on the `pre` the renderer drew: a fence it nests, in a quote, is
-    // one no reading of the raw lines would see.
-    void tick().then(() => {
-      for (const pre of node.querySelectorAll('pre')) hangCopy(pre);
-    });
-  });
-
-  function hangCopy(pre: HTMLPreElement): void {
-    // A diagram's, a view's or a native block's code has its own buttons.
-    if (pre.parentElement?.matches('.code-block, .md-mermaid, .md-view, .md-native')) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'code-block';
-    pre.replaceWith(wrap);
-    wrap.append(pre);
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'ghost small copy';
-    button.textContent = strings.common.copy;
-    button.title = strings.common.copy;
-    button.setAttribute('data-testid', 'code-copy');
-    const reset = () => {
-      button.textContent = strings.common.copy;
-    };
-    button.addEventListener('click', () => void copy(pre, button));
-    button.addEventListener('pointerleave', reset);
-    button.addEventListener('blur', reset);
-    wrap.append(button);
-  }
-
   /** The label says it landed and goes back on the way out, so nothing times it. */
   async function copy(pre: HTMLPreElement, button: HTMLButtonElement): Promise<void> {
     const code = pre.querySelector('code');
     try {
       await navigator.clipboard.writeText((code ?? pre).textContent ?? '');
       button.textContent = strings.chat.copied;
+      const reset = () => {
+        button.textContent = strings.common.copy;
+        button.removeEventListener('pointerleave', reset);
+        button.removeEventListener('blur', reset);
+      };
+      button.addEventListener('pointerleave', reset);
+      button.addEventListener('blur', reset);
     } catch {
       button.textContent = strings.common.copy;
     }
@@ -244,7 +220,7 @@
         <!-- A slice of a cut answer joins the slices around it at its continuous ends: its first and its last run of text. -->
         <div class="prose" class:live class:answer-bubble={bubble} class:joined-above={joined?.above && group === groups[0]} class:joined-below={joined?.below && group === end} data-testid="text-run">
           {#each group.blocks as piece (piece.key)}
-            <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich)}</div>
+            <div class="paragraph" data-testid="paragraph">{@html renderBlock(piece.block, rich, copyLabel)}</div>
           {/each}{#if group === end}{@render writing()}{/if}
         </div>
       {/if}
@@ -258,7 +234,7 @@
   <div class="prose" class:live class:answer-bubble={bubble && (blocks.length > 0 || hasPending)} class:joined-above={joined?.above} class:joined-below={joined?.below} data-testid="text-part" bind:this={host} use:selectionClicks use:longPress={hasMenu} use:richMarkdown={drawing} use:fileChecks={linkOwner} onclick={follow} oncontextmenu={linkMenu}>
     {#each blocks as block, index (index)}
       <!-- Completed Markdown blocks stay mounted while the pending paragraph changes. -->
-      <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich)}</div>
+      <div class="paragraph" data-testid="paragraph">{@html renderBlock(block, rich, copyLabel)}</div>
     {/each}{@render writing()}
   </div>
 {/if}

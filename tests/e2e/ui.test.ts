@@ -627,7 +627,9 @@ test(
     await page.waitFor(`${keyOf('new-thread')} === 'Ctrl+Shift+N'`);
     expect(await page.evaluate<string>(keyOf('palette'))).toBe('Ctrl+K');
     expect(await page.evaluate<string>(textOf('keybindings-path'))).toBe(file);
-    expect(await page.evaluate<string>(textOf('keybinding-error'))).toContain('"nope" is not a command Boite has');
+    // The row explains the error in the app's language and keeps the core's wording in its tooltip.
+    expect(await page.evaluate<string>(textOf('keybinding-error-reason'))).toBe('"nope" is not a Boite command.');
+    expect(await page.evaluate<string>(`document.querySelector('${testid('keybinding-error')}').title`)).toContain('"nope" is not a command Boite has');
     await page.screenshot(KEYBOARD_SCREENSHOT);
 
     // The old chord is nobody's now; the new one opens a draft from the settings page.
