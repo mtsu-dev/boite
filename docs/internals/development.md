@@ -20,10 +20,12 @@ answers. Storage-exhaustion tests drain that outstanding operation through a
 board read before asserting the local disk error and retained pending edit.
 The authority must still contain the accepted change.
 
-Two remote browser viewers share one page viewport. A lone viewer fits it to
-its available area; another viewer or an agent preset may change its dimensions.
-The real-core E2E test checks a decoded, usable frame without distortion on the
-second viewer and verifies its input still reaches the page.
+Two remote browser viewers share one page viewport. A viewer fits a page
+nobody sized to its available area, the last to act keeping it; an agent
+preset or a size chosen in Display pins its dimensions.
+The real-core E2E test checks that the first viewer fitted the page, a decoded,
+usable frame without distortion on the second viewer, and that its input still
+reaches the page.
 
 ## The core
 

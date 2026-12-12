@@ -1,5 +1,5 @@
 import { expect } from 'bun:test';
-import { BrowserStreamClose, groupRelayUrl, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
+import { BrowserStreamClose, groupRelayUrl, type RemoteBrowserInput, type RemoteStreamMessage, type RemoteStreamPage } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import { startTestCore, waitFor } from './harness.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
@@ -94,6 +94,91 @@ real('a viewer is pushed the page then its pictures on a socket of its own, at t
   await agent.call('browser.command', { threadId, tabId, action: { kind: 'close' } });
   await waitFor(() => viewer.closed !== undefined, 10_000);
   expect(viewer.closed).toBe(BrowserStreamClose.TabGone);
+}, 120_000);
+
+real('a viewer’s fit is followed, a size someone chose stays, and the stream says which even when the size stays', async () => {
+  const { harness, owner, agent, threadId } = browserFixture;
+  const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
+  await owner.call('threads.subscribe', { threadId });
+  const window = await evaluate('[innerWidth, innerHeight]', tabId) as [number, number];
+  const answer = await owner.call('browser.remoteStream', { threadId, tabId });
+  if (!('path' in answer)) throw new Error('a tab of the core\'s own Chromium is streamed');
+  const viewer = watch(harness.url + answer.path);
+  try {
+    const shown = async (wanted: Partial<RemoteStreamPage>) => {
+      await waitFor(() => Object.entries(wanted).every(([key, value]) => viewer.pages.at(-1)?.[key as keyof RemoteStreamPage] === value), 10_000);
+      return viewer.pages.at(-1)!;
+    };
+    // Nobody holds the page yet: it has the browser window's size.
+    let page = await shown({ width: window[0], height: window[1], sizing: 'free' });
+    expect(await thrown(owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 700, height: 500, fit: false as unknown as true } }))).toThrow('fit must be true');
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 700, height: 500, fit: true } });
+    page = await shown({ width: 700, height: 500, sizing: 'fit' });
+    expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([700, 500]);
+    // The agent pins the very size the viewer fitted: the viewer is told, though nothing moved.
+    await agent.call('browser.command', { threadId, tabId, action: { kind: 'resize', width: 700, height: 500 } });
+    page = await shown({ width: 700, height: 500, sizing: 'pinned' });
+    // The agent's reset gives the page back to its viewers, at the size the viewer fitted it to, not the window's.
+    await agent.call('browser.command', { threadId, tabId, action: { kind: 'preset', preset: 'iphone-15-pro' } });
+    page = await shown({ width: 393, sizing: 'pinned' });
+    // A view's own follow, sent before it heard that the agent chose that size, arrives late: it is dropped.
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    expect((await evaluate('[innerWidth, innerHeight]', tabId) as number[])[0]).toBe(393);
+    await agent.call('browser.command', { threadId, tabId, action: { kind: 'reset-viewport' } });
+    page = await shown({ width: 700, height: 500, sizing: 'free' });
+    // On a page nobody holds, it is followed, as a fit.
+    expect(await thrown(owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, follow: true } }))).toThrow('with fit true');
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    page = await shown({ width: 640, height: 480, sizing: 'fit' });
+    // The agent picks a size while a view's follow is on its way: resizes take turns, and a follow whose
+    // turn comes after the agent's leaves the page at the agent's size.
+    const preset = agent.call('browser.command', { threadId, tabId, action: { kind: 'preset', preset: 'iphone-15-pro' } });
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 640, height: 480, fit: true, follow: true } });
+    await preset;
+    expect((await evaluate('[innerWidth, innerHeight]', tabId) as number[])[0]).toBe(393);
+    page = await shown({ width: 393, sizing: 'pinned' });
+    // A size the viewer chose stays, the browser window's included.
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'viewport', width: 600, height: 400 } });
+    page = await shown({ width: 600, height: 400, sizing: 'pinned' });
+    await owner.call('browser.remoteInput', { threadId, frameId: page.id, input: { kind: 'reset-viewport' } });
+    page = await shown({ width: window[0], height: window[1], sizing: 'pinned' });
+    // A frame asked for, as a client from before the stream does, says it too.
+    expect((await picture(owner.call('browser.remoteFrame', { threadId, tabId }))).sizing).toBe('pinned');
+    await agent.call('browser.command', { threadId, tabId, action: { kind: 'reset-viewport' } });
+    await shown({ width: 640, height: 480, sizing: 'free' });
+    expect(await evaluate('[innerWidth, innerHeight]', tabId)).toEqual([640, 480]);
+  } finally { viewer.socket.close(); }
+}, 120_000);
+
+real('Forward with nothing ahead and an address that downloads leave a resting page where it was: its viewer is told the page again, and a tap on it lands', async () => {
+  const { harness, owner, agent, threadId } = browserFixture;
+  await owner.call('threads.subscribe', { threadId });
+  const tap = (page: RemoteStreamPage): RemoteBrowserInput => ({ kind: 'tap', x: 200 / page.width, y: 140 / page.height, width: page.width, height: page.height });
+  // A tab the agent opens has a blank page behind it: nothing lies ahead of it, which is the same path as Back with nothing behind.
+  const moves: RemoteBrowserInput[] = [{ kind: 'history', direction: 'forward' }, { kind: 'navigate', url: url('/download/tool.sh') }];
+  for (const move of moves) {
+    const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } });
+    const answer = await owner.call('browser.remoteStream', { threadId, tabId });
+    if (!('path' in answer)) throw new Error('a tab of the core\'s own Chromium is streamed');
+    const viewer = watch(harness.url + answer.path);
+    try {
+      // The page draws nothing: once its first pictures are in, none comes unless the core sends a still.
+      await waitFor(() => viewer.pictures.length > 0 && Date.now() - viewer.pictures.at(-1)!.at > 1000, 20_000);
+      const before = viewer.pages.at(-1)!, told = viewer.pages.length;
+      await owner.call('browser.remoteInput', { threadId, frameId: before.id, input: move });
+      // The page stayed, yet what the viewer was shown is retired, as the view takes it (`RemoteBrowser.svelte`).
+      expect(await evaluate('[location.href, document.title]', tabId)).toEqual([url(), 'Fixture']);
+      expect(await thrown(owner.call('browser.remoteInput', { threadId, frameId: before.id, input: tap(before) }))).toThrow('refresh');
+      // A still of it comes, after a page of its own.
+      await waitFor(() => viewer.pages.length > told && viewer.pictures.at(-1)?.page === viewer.pages.at(-1), 10_000);
+      const after = viewer.pages.at(-1)!;
+      expect(after.id).not.toBe(before.id);
+      expect(after).toMatchObject({ tabId, url: url(), title: 'Fixture', width: before.width, height: before.height });
+      await owner.call('browser.remoteInput', { threadId, frameId: after.id, input: tap(after) });
+      for (let i = 0; i < 100 && await evaluate('document.title', tabId) !== 'clicked'; i++) await Bun.sleep(50);
+      expect(await evaluate('document.title', tabId)).toBe('clicked');
+    } finally { viewer.socket.close(); }
+  }
 }, 120_000);
 
 real('an active stream reconnects and a pending stream opens on the new profile', async () => {

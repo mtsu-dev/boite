@@ -87,10 +87,12 @@ conversation and leaves the tabs open.
 - Tabs narrow to share the bar; past that, the tabs scroll with the wheel
   while **+** and the cookies pill stay in place. The left and right arrows,
   Home and End move between tabs.
-- The preview fits your screen. Use Display to change the shared page size
-  to Phone, Tablet or your own dimensions, from 240 to 3840 pixels on each
-  side. The agent sees that page size too. Escape or a click outside closes
-  Display. While the view is paused, resume it to change the size.
+- The page takes the size of the panel that shows it and follows it when you
+  resize the panel. Use Display to give the shared page a size of its own:
+  Phone, Tablet, PC or your own dimensions, from 240 to 3840 pixels on each
+  side. That size stays until you press Fit this screen. The agent sees that
+  page size too. Escape or a click outside closes Display. While the view is
+  paused, resume it to change the size.
 - Preview zoom enlarges the preview on your device only, around the middle
   of what you were looking at. Drag it, with the mouse or a finger, to see
   another part; the page itself does not move.
