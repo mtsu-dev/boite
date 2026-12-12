@@ -282,7 +282,7 @@
   .unlinked > span { flex: 1; min-width: 0; }
   .unlinked button { flex: none; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .gain, .unlinked, .life { flex-direction: column; align-items: stretch; }
     .then { display: none; }

@@ -256,7 +256,7 @@
      the count the next line. */
   .line.counted { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
   .counted > .head { flex: 1 1 0; width: auto; min-width: 0; }
-  @media (max-width: 720px) { .counted > .head { flex-basis: 100%; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .counted > .head { flex-basis: 100%; } }
 
   .head {
     display: flex;
@@ -359,7 +359,7 @@
   /* A phone reads the run's line whole: a settled summary fills the width,
      then wraps rather than ends in an ellipsis, and its time, which no pointer can bring up there,
      leaves the line its width until the run is opened. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .label:not(.shimmer) { white-space: normal; overflow-wrap: anywhere; }
   }
   @media (hover: none) {

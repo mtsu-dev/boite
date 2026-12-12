@@ -19,7 +19,7 @@
   import { linuxShell } from '../lib/shell-platform';
   let { store, readOnly = false }: { store: Store; readOnly?: boolean } = $props();
   /** A phone reads the engine as a label and its value, the row opening a sheet, as Appearance does. */
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /** The admin policy's dictation: `local` keeps the cloud engines off, `off` every engine and download. */
   const dictation = $derived(lockedBy(store.policy, 'dictation') ? store.policy?.values.dictation ?? null : null);
   const off = $derived(dictation === 'off');
@@ -476,7 +476,7 @@
   /* The track and its lit option are app.css's settings segments, as on Appearance; a read-only one stays legible. */
   .segmented button:disabled { opacity: 1; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row:has(.segmented),
     :global(.settings .page) .switch-row.link,
     :global(.settings .page) .switch-row.key { flex-direction: column; align-items: stretch; gap: 10px; }

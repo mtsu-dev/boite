@@ -209,7 +209,7 @@
     opacity: 0.45;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A strip across the top: the tiles scroll sideways, the add tile and the refresh end it. */
     .rail, .tiles, .foot { flex-direction: row; }
     .rail { padding: 0 0 6px; }

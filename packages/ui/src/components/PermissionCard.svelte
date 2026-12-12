@@ -184,7 +184,7 @@
   .change { margin: 0 12px 12px; min-width: 0; }
   /* The choices belong to the card: its foot, under a hairline. */
   .choices { display: flex; justify-content: flex-end; min-width: 0; padding: 8px 12px; border-top: 1px solid var(--color-border); background: color-mix(in oklab, var(--card-fill), var(--color-foreground) 2%); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The state takes its own line under the title, and the pair the card's width, two halves. */
     .head { flex-wrap: wrap; row-gap: 0; padding-block: 8px; }
     .sentence { flex-basis: calc(100% - 40px); }

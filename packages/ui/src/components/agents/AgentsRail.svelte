@@ -73,7 +73,7 @@
   const uid = $props.id();
   const now = $derived(minuteClock.now);
 
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const multi = $derived(workspace.machinesOr(view.store).length > 1);
   /** A row names its machine only when the bot lives on another one, or its own is out of reach: on this window's machine the glyph says nothing. */
   const elsewhere = (machine: Machine) => multi && (machine.store !== workspace.primary || machine.store.connection !== 'ready') ? machine : undefined;

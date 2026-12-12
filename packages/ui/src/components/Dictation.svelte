@@ -209,7 +209,7 @@
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :global(.dictation .spinner) { animation: spin 1s linear infinite var(--loops); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .panel button { width: var(--touch-target); height: var(--touch-target); }
     .wave { width: 150px; height: 26px; }
   }

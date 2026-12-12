@@ -94,7 +94,7 @@
   fieldset { border: 0; border-top: 1px solid var(--color-border); padding: var(--space-3) 0; margin: 0; min-width: 0; }
   fieldset:disabled { opacity: 0.6; }
   .background { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .card > .scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ui-chip { min-width: 0; }
   }

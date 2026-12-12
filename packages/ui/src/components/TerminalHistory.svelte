@@ -215,7 +215,7 @@
     border-top: 1px solid var(--color-border);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .history { left: 8px; right: 8px; width: auto; }
   }
 </style>

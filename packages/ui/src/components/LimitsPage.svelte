@@ -36,7 +36,7 @@
    */
   let { store, showTitle = true }: { store: Store; showTitle?: boolean } = $props();
   /** Providers is a desktop settings page and the owner's: a phone is offered no way to it. */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let providersReachable = $derived(store.owner && desktopSettings(phoneWidth.current));
   let native = $state(false);
   const proxy = $derived(store.settings?.subscriptionProxy);

@@ -330,7 +330,7 @@
     .row, .switch, .switch::after { transition: none; }
   }
   :global(html[data-motion='reduced']) .panel.closing { animation: none !important; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .panel { width: auto; padding: 8px 6px max(8px, env(safe-area-inset-bottom)); }
     .row, .filter :global(.trigger) { height: var(--touch-target); }
     .row[role='switch'] { min-height: var(--touch-target); }

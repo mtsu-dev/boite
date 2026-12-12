@@ -121,7 +121,7 @@
   .sub :global(a:hover) { color: var(--color-foreground); }
   .actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
   .dismiss { flex: none; margin-top: calc((var(--control-sm) - var(--icon-button)) / 2); color: var(--color-subtle); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A phone row is short: the words wrap beside the buttons, which go under them only past a few words' width. */
     .text { flex: 1 1 10em; }
     .docked { width: calc(100% - 24px); }

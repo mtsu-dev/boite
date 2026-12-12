@@ -199,7 +199,7 @@
   .actions { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
   .stop, .view { flex: none; gap: 5px; }
   /* A narrow desktop line keeps its count's words before View's: the icon stays, named by its tooltip. A phone wraps the actions onto a line of their own instead. */
-  @media (min-width: 721px) { @container dock (max-width: 520px) { .view .ui-label { display: none; } } }
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) { @container dock (max-width: 520px) { .view .ui-label { display: none; } } }
   .pill > :global(svg.chevron) { flex: none; color: var(--color-subtle); transition: transform var(--motion-duration) var(--motion-curve); }
   .pill > :global(svg.turned) { transform: rotate(180deg); }
   @media (prefers-reduced-motion: reduce) { button.pill, .pill > :global(svg.chevron) { transition: none; } }
@@ -223,7 +223,7 @@
   /* A child waiting on the user, as the chat's card and the panel mark it. */
   .asking { flex: none; width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-live); }
   .effort { flex: none; margin-block: 0; padding: 2px 6px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-muted-foreground); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .pill:not(.bare) { height: 36px; padding-inline: 6px; gap: 4px; }
     /* A phone keeps the words whole: Stop takes a line of its own under a pill too long to share one, and the time is on each row once unfolded. */
     div.foot-row.waiting { flex-wrap: wrap; row-gap: 2px; }

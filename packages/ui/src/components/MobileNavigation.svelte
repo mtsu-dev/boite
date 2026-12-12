@@ -24,9 +24,9 @@
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { whipEntry } from '../lib/whip-entry.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { mobileChrome } from '../lib/mobile-chrome.svelte';
@@ -85,7 +85,7 @@
     screen: 'chat' | 'threads' | 'activity';
     tabbed?: boolean;
   } = $props();
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /**
    * A conversation slides in over the list it opens from, and back off it to
    * the list; between the bottom bar's places, or to a page, nothing slides.
@@ -337,6 +337,15 @@
     else store.startDraft(project?.id, { fresh: true });
     show('chat');
   }
+  /** "New" offers a project too where this machine takes one, the thread first; elsewhere it starts the thread. */
+  function newMenu(anchor: HTMLElement) {
+    if (!store.addsProjects) { void newThread(); return; }
+    const rect = anchor.getBoundingClientRect();
+    contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
+      { id: 'thread', label: strings.sidebar.newThread, testid: 'mobile-new-thread' },
+      { id: 'project', label: strings.sidebar.addProject, testid: 'mobile-new-project' }
+    ], id => { if (id === 'project') addProject(); else void newThread(); }, anchor);
+  }
   /** The projects a project moves among: its own section as drawn, or the one list a search shows. */
   function foldOf(entry: ProjectEntry): ProjectEntry[] {
     if (query) return groups;
@@ -397,14 +406,13 @@
   {#if threadViews}<span class="header-display"><DisplayOptions entries={groups} target={undefined} owner={store} prefix="mobile-" compact filters={filters} {atWork} onaddproject={store.addsProjects ? addProject : undefined} /></span>{/if}
   {#if searchable}<button class="ghost icon" data-testid={lent?.searchTestid ?? 'mobile-search-open'} aria-label={lent?.searchLabel ?? strings.mobile.search} title={lent?.searchLabel ?? strings.mobile.search} onclick={() => searching = true}><Search size={20} /></button>{/if}
   {/if}
-  <!-- The thread list's row is full with its views, three squares, "New" and the gear: the Whip waits on the other lists. -->
-  {#if !recover && !chatting && !newShown && !(searching && searchable) && featureOn('whip') && whipEntry.feature}{@const WhipButton = whipEntry.feature.WhipButton}<WhipButton mobile />{/if}
   {#if narrow.current && ContactRequestNotice && contactsShownAnywhere(store)}<ContactRequestNotice {store} />{/if}
   <!-- One way to create per screen: a page (Bots, Contacts, Settings) owns its own. Activity answers what is
        asked, so it creates nothing; the thread list's "+" is one tab away. -->
   {#if newShown}
-    <!-- A new conversation, the list's one labelled action: "New" where the row is narrow, "New thread" past it. -->
-    <button class="primary new" data-testid="mobile-new" aria-label={strings.sidebar.newThread} disabled={draftOwner.connection !== 'ready'} onclick={() => void newThread()}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{strings.sidebar.newThread}</span></button>
+    <!-- The list's one labelled action: "New" opens its menu (a thread, a project); with no project to add, the
+         thread itself, "New thread" past a narrow row. -->
+    <button class="primary new" data-testid="mobile-new" aria-label={store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread} aria-haspopup={store.addsProjects ? 'menu' : undefined} disabled={draftOwner.connection !== 'ready'} onclick={(event) => newMenu(event.currentTarget)}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread}</span></button>
   {:else if lent?.create && !(searching && searchable)}
     {@const create = lent.create}
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
@@ -602,7 +610,7 @@
   /* Typed, so the foot's fade eases to a row's top when the list settles instead of jumping. */
   @property --cut { syntax: '<length>'; inherits: false; initial-value: 0px; }
   .mobile-header, .mobile-list { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
 
     .mobile-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 60px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--color-background); border-bottom: 1px solid var(--color-border); padding-top: max(8px, env(safe-area-inset-top)); }
     .mobile-header.detail-hidden { display: none; }

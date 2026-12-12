@@ -87,7 +87,7 @@
     }
     seen = { store: owner, request };
     untrack(() => {
-      if (selection || !trigger || window.matchMedia('(max-width: 720px)').matches !== phone) return;
+      if (selection || !trigger || window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches !== phone) return;
       if (popover.open) search?.focus();
       else open(true);
     });

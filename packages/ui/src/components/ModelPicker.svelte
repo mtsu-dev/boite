@@ -189,7 +189,7 @@
   /* Apart from the model's name: an account named after its agent read as one word twice ("Echo Echo"). */
   .trigger .account::before { content: '\00b7'; margin-right: 4px; }
   /* A phone keeps the row for the model's whole name: the sheet's head names the login. */
-  @media (max-width: 720px) { .trigger .account { display: none; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .trigger .account { display: none; } }
   .trigger.readonly { cursor: default; }
   @media (hover: hover) { .trigger.readonly:hover { background: transparent; color: inherit; } }
 </style>

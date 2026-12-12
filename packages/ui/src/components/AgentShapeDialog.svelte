@@ -209,7 +209,7 @@
   .params .betas { display: block; }
   .betas dd { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; text-align: left; }
   .chip-beta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); color: var(--color-muted-foreground); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim { padding-top: 0; align-items: flex-end; }
     .dialog { width: 100%; max-height: calc(100dvh - 24px); border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; border-bottom: none; }
     .head { padding: 14px 8px 10px 14px; }

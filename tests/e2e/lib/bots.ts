@@ -55,7 +55,7 @@ export async function mochiAdd(page: BrowserPage, what: 'bot' | 'team'): Promise
  * sidebar on a desktop, the Mochis tab then its row on a phone (720 px and below).
  */
 export async function openBot(page: BrowserPage, agentId: string, timeoutMs?: number): Promise<void> {
-  if (!await page.evaluate<boolean>(`matchMedia('(max-width: 720px)').matches`)) return openSidebarBot(page, agentId, timeoutMs);
+  if (!await page.evaluate<boolean>(`matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches`)) return openSidebarBot(page, agentId, timeoutMs);
   const row = `[data-testid="agent-entry-${agentId}"]`;
   // A phone opens on a draft, which hides the tab bar: back to the list first.
   if (!await page.evaluate<boolean>(`document.querySelector('${row}')?.getBoundingClientRect().width > 0`)) await mobileAction(page, 'mobile-agents');

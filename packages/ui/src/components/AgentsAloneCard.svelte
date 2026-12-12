@@ -49,7 +49,7 @@
   /* Three steps never run past the card: on a narrow screen they share its width. */
   .segmented { max-width: 100%; min-width: 0; }
   .segmented button { flex: 1 1 auto; min-width: 0; white-space: nowrap; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .segmented { display: flex; flex: 1 1 100%; }
     .segmented button { padding: 0 4px; }
   }

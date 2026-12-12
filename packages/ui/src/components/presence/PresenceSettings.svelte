@@ -101,7 +101,7 @@
   .status { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
   .dot { width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--color-success); }
   .sockets { font-family: var(--font-mono); opacity: 0.8; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .profile { max-width: none; }
   }
 </style>

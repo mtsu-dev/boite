@@ -571,7 +571,7 @@
     border-color: var(--color-border);
     background: var(--color-hover);
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .keys .key :global(.choice-select), .keys .key :global(.choice-select .trigger) { width: auto; }
     .keys .key :global(.choice-select .trigger) { min-height: var(--control-sm); }
   }

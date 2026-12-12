@@ -27,7 +27,7 @@ html[data-glass] #app {
   html[data-glass] { --overlay-surface: color-mix(in oklab, var(--color-surface-2) 55%, var(--color-background)); }
 }
 
-@media (min-width: 721px) {
+@media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
   html[data-glass] .app {
     background: color-mix(in oklab, var(--color-frame) 80%, transparent);
   }
@@ -37,7 +37,7 @@ html[data-glass] #app {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   html[data-glass] .titlebar {
     background: color-mix(in oklab, var(--color-frame) 80%, transparent);
   }
@@ -70,7 +70,7 @@ html[data-glass] #app {
 /* The app's body row (App.svelte): a pane sliding in from the right edge
    comes from past it, and while the sidebar folds (RailFrame.svelte marks the
    row) the chat card's own left gap eases in step. */
-@media (min-width: 721px) {
+@media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
   .app > .body { overflow-x: clip; }
   .app > .body[data-rail-sliding] { transition: padding-left var(--motion-duration) var(--motion-curve); }
   .app > .body.sidebar-folded[data-rail-sliding] { transition-duration: var(--motion-duration); }
@@ -252,7 +252,7 @@ input[type=checkbox][role=switch]:focus-visible { outline-offset: 3px; }
 input[type=checkbox][role=switch]:disabled { opacity: .45; cursor: not-allowed; }
 /* Under a finger the outline rail is a touch target wide (MessageOutline.svelte): the text starts past it. */
 @media (pointer: coarse) { :root { --outline-room: calc(var(--touch-target) + 4px); } }
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .mobile-sheet-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--sheet-scrim); animation: fade var(--motion-duration) var(--motion-curve); }
   .mobile-sheet-backdrop.closing { animation: fade-out var(--motion-duration) var(--motion-curve); pointer-events: none; }
   /* The one phone sheet (lib/floating.ts): docked to the bottom edge, rounded on top only, a grabber (pulled down, it closes the sheet)
@@ -288,10 +288,10 @@ input[type=checkbox][role=switch]:disabled { opacity: .45; cursor: not-allowed; 
   input[type=checkbox][role=switch], input[type=checkbox][role=switch]::after, .switch, .switch::after { transition: none; }
 }
 /* Reduced motion: the sheet is simply there and simply gone (lib/closing.svelte.ts unmounts a node with no animation). */
-@media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+@media (max-width: 720px) and (prefers-reduced-motion: reduce), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) and (prefers-reduced-motion: reduce) {
   [data-mobile-sheet='true'], [data-mobile-sheet='true'].closing { animation: none !important; }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   html[data-motion='reduced'] [data-mobile-sheet='true'], html[data-motion='reduced'] [data-mobile-sheet='true'].closing { animation: none !important; }
 }
 

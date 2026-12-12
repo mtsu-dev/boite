@@ -68,7 +68,7 @@
 
 <style>
   .mobile-tabs { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .mobile-tabs {
       grid-row: 3; grid-column: 1; z-index: 2;
       display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start;

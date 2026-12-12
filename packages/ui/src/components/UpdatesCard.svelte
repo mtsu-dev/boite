@@ -241,7 +241,7 @@
   .actions :global(.spinning) { animation: spin 1s linear infinite var(--loops); }
   :global(html[data-motion='reduced']) .actions :global(.spinning) { animation: none; }
   @media (prefers-reduced-motion: reduce) { .actions :global(.spinning) { animation: none; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .updates { padding: 14px 16px; }
     .actions { width: 100%; }
     .actions button { flex: 1; min-height: var(--touch-target); }

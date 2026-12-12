@@ -37,5 +37,5 @@
   h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-md); font-weight: 600; }
   header button { flex: none; }
   .body { padding: 14px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  @media (max-width: 720px) { dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); } header { padding: 8px 10px; } header button { min-height: var(--touch-target); min-width: var(--touch-target); } .body { padding: 12px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { dialog { width: calc(100vw - 20px); max-height: calc(100dvh - 20px); } header { padding: 8px 10px; } header button { min-height: var(--touch-target); min-width: var(--touch-target); } .body { padding: 12px; } }
 </style>

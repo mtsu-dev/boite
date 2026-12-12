@@ -199,7 +199,7 @@
     border: none;
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     textarea, .input-mirror { font-size: var(--text-md); }
     textarea, .input-paint { min-height: max(var(--icon-button-target), calc(var(--composer-input-height, 44px) - var(--composer-input-gap, 6px))); }
     /* The gap under the field stays outside it, so a scrolled line stops short of the bar, but it is the wrap's

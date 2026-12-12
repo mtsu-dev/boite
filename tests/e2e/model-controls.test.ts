@@ -19,7 +19,7 @@ async function resetPicker() {
     await page.click('[data-testid=composer-picker]');
     await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
   }
-  if (await page.evaluate(`matchMedia('(max-width: 720px)').matches && !!document.querySelector('[data-testid=mobile-back]')`)) {
+  if (await page.evaluate(`matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches && !!document.querySelector('[data-testid=mobile-back]')`)) {
     await page.click('[data-testid=mobile-back]');
     await page.waitFor(`document.querySelector('[data-testid=mobile-tabs]')`);
   }

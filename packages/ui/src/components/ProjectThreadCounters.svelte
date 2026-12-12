@@ -148,7 +148,7 @@
   .fold-toggle.active, .fold-toggle.active:hover:not(:disabled) { background: var(--color-active); color: var(--color-foreground); }
 
   /* A phone: the tag a 32px target of its own, and a finger's 44px around it. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .counter { height: 32px; min-width: 32px; justify-content: center; font-size: var(--text-sm); }
     .fold-toggle { height: var(--touch-target); padding: 0 12px; border-radius: 0; font-size: var(--text-sm); }
     button.counter { position: relative; }

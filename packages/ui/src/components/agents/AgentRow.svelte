@@ -216,7 +216,7 @@
   .rename { flex: 1; min-width: 0; height: 22px; padding: 0 6px; }
   /* A long press opens the menu, not the system's link and text callout. */
   .row { -webkit-touch-callout: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .row { min-height: 60px; padding: 10px 12px 10px 10px; gap: 12px; }
     .title { font-size: var(--text-reading); }
     .detail-line { font-size: var(--text-sm); }

@@ -99,5 +99,5 @@
   .project-name { display: grid; gap: 3px; }
   small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .hint, .error { color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.5; } .error { color: var(--color-danger); }
-  @media (max-width: 720px) { button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { button { min-height: var(--touch-target); } }
 </style>

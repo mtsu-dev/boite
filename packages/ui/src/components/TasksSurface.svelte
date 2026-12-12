@@ -718,7 +718,7 @@
     }
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer input { font-size: var(--text-md); }
   }
 </style>

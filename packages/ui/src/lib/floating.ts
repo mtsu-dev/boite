@@ -195,7 +195,7 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   const gap = 6;
   const margin = 12;
   function place() {
-    setSheet(window.matchMedia('(max-width: 720px)').matches && options.sheet !== false);
+    setSheet(window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches && options.sheet !== false);
     placed = true;
     const anchor = options.anchor();
     if (!anchor) return;

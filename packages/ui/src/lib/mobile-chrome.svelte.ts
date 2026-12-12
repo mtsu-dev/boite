@@ -2,6 +2,8 @@ import { hasUnsentDraft } from './composer-queue';
 import { machineAway } from './machine-away';
 import type { mobileNavigation } from './mobile-navigation';
 import type { Workspace } from './workspace.svelte';
+import { SETTINGS_TABS, type SettingsTab } from './settings-tabs';
+import { untrack } from 'svelte';
 
 /**
  * What a phone's page tells the navigation around it. A page that opens a
@@ -83,4 +85,62 @@ export function startupFrame(
     get booted() { return booted; },
     get ready() { return ready; }
   };
+}
+
+const PLACE_KEY = 'boite.phonePlace';
+/** The conversation or the Settings page a phone's tab shows, on the machine that answered it. */
+type PhonePlace = { core: string; thread: string } | { core: string; settings: SettingsTab };
+
+function readPlace(): PhonePlace | null {
+  try {
+    const place = JSON.parse(sessionStorage.getItem(PLACE_KEY) ?? 'null') as Record<string, unknown> | null;
+    if (typeof place?.core !== 'string') return null;
+    if (typeof place.thread === 'string') return { core: place.core, thread: place.thread };
+    return SETTINGS_TABS.includes(place.settings as SettingsTab) ? { core: place.core, settings: place.settings as SettingsTab } : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePlace(place: PhonePlace | null): void {
+  try {
+    if (place) sessionStorage.setItem(PLACE_KEY, JSON.stringify(place));
+    else sessionStorage.removeItem(PLACE_KEY);
+  } catch { /* a browser that refuses storage reloads on the list */ }
+}
+
+/**
+ * A phone's tab notes the conversation or the Settings page on screen, for that tab alone (`sessionStorage`), and a
+ * reload of the tab, the user's or the phone reclaiming it, reopens it once the same machine answered, unless the
+ * user went somewhere first. A conversation gone since leaves the list there.
+ */
+export function keepPhonePlace(
+  workspace: Pick<Workspace, 'active'>,
+  phone: () => boolean,
+  screen: () => 'chat' | 'threads' | 'activity',
+  showChat: () => void
+): void {
+  let left = readPlace();
+  $effect.pre(() => {
+    const store = workspace.active;
+    if (!phone()) return;
+    // Read before any return: the effect follows them once the place is restored.
+    const core = store.core?.coreId, booted = store.booted;
+    const page = store.page, tab = store.settingsTab, open = store.openThread, on = screen();
+    if (left) {
+      if (!booted) return;
+      const place = left;
+      left = null;
+      if (core !== place.core || store.userNavigation > 0) return;
+      untrack(() => {
+        if ('settings' in place) { store.automatic(() => store.showSettings(place.settings)); return; }
+        if (!store.threads.some(thread => thread.id === place.thread)) return;
+        void store.automatic(() => store.open(place.thread)).then(() => { if (store.openThread?.id === place.thread) showChat(); });
+      });
+      return;
+    }
+    // A machine still answering keeps the last place: the reload it may come back from needs it.
+    if (!core || !booted) return;
+    writePlace(page === 'settings' ? { core, settings: tab } : page === 'chat' && on === 'chat' && open ? { core, thread: open.id } : null);
+  });
 }

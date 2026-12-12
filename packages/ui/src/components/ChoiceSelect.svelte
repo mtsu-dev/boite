@@ -123,7 +123,7 @@
   .row .trigger .name { flex: 0 1 auto; }
   .row .trigger > :global(svg) { color: var(--color-subtle); }
   .row .trigger[aria-expanded='true'] > :global(svg) { transform: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .choice-select:not(.row), .choice-select:not(.row) .trigger { width: 100%; }
     .choice-select:not(.row) .trigger { min-height: var(--touch-target); }
     .option { min-height: var(--touch-target); padding-inline: var(--space-4); }

@@ -522,7 +522,7 @@
     padding-inline: calc(8px + 14px + 8px - 1px) 8px;
   }
   /* A phone has no pointer to wait for: the buttons always show, and the title's line always ends before them. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .done, .actions { opacity: 1; }
     .thread:not(.feed) .row > :global(.headline) { margin-right: calc(var(--act-room) + 4px - var(--pad-x)); }
     .thread:not(.feed):is(:hover, :focus-within) .row > :global(.headline) { mask-image: none; }

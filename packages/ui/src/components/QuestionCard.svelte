@@ -364,7 +364,7 @@
   /* The question's own column beside the compact controls; folded, it holds one line. */
   .docked .prompt { display: block; min-width: 0; padding-block: calc((var(--dock-row, var(--control)) - 20px) / 2); font-weight: inherit; }
   .docked .prompt.folded { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .question.docked { padding: 8px var(--dock-inset, 8px); gap: 4px; }
   }
   /* An action, not a caption: the words in ink, underlined like a link, the chevron saying the list goes on below. */
@@ -550,7 +550,7 @@
 
   .given-files { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: var(--text-xs); color: var(--color-muted-foreground); }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .options, .docked .options { gap: 6px; }
     .option, .docked .option { min-height: 48px; padding: 10px 12px; gap: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); }
     .option.picked { border-color: var(--color-live); }

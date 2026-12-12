@@ -470,7 +470,7 @@
   100% { transform: none; filter: none; }
 }
 /* A phone opens the popover as a bottom sheet (lib/floating.ts): every target a finger high. */
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .popover { padding: 12px 16px 20px; --track-pad: 18px; }
   .heading { min-height: var(--touch-target); font-size: var(--text-md); }
   .speed { height: 36px; padding: 0 12px 0 10px; gap: 8px; font-size: var(--text-sm); }

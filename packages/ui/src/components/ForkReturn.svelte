@@ -47,5 +47,5 @@
   textarea { width: 100%; resize: vertical; min-height: 80px; font: inherit; }
   .actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0; }
   p { margin: 4px 0; color: var(--color-success); }
-  @media (max-width: 720px) { .fork { padding: 4px 10px; } summary, button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .fork { padding: 4px 10px; } summary, button { min-height: var(--touch-target); } }
 </style>

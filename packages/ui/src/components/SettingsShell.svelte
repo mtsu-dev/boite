@@ -122,7 +122,7 @@
     const page = section && movedTo(store.settingsTab, section.id);
     if (page && section) untrack(() => store.showSettings(page, section.id, { flash: section.flash === true, ...(section.project ? { project: section.project } : {}) }));
   });
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const inShell = desktopShell();
   const HomeIcon = SETTINGS_ICONS.home;
 
@@ -599,11 +599,11 @@
   .framed > :global(.machine-bar) { padding: 24px var(--settings-gutter) 0; }
   .framed > :global(.page) { height: auto; overflow: visible; padding-top: 20px; }
   .framed > :global(.policy-banner) { margin: 24px var(--settings-gutter) 0; }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .framed > :global(.machine-bar) { padding-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)); max-width: none; }
     .framed > :global(.policy-banner) { margin-inline: max(var(--settings-gutter), calc((100% - var(--settings-width)) / 2)); }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .framed > :global(.machine-bar) { padding: 16px 16px 0; }
     .framed > :global(.page) { padding-top: 16px; }
     .framed > :global(.policy-banner) { margin: 16px 16px 0; }
@@ -644,7 +644,7 @@
   .result .trail { flex: 1; min-width: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result :global(svg) { flex: none; color: var(--color-subtle); }
   /* A phone puts the page and section under the setting, at the row's full width, so each row cuts it at the same place. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .result { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: 2px; }
     .result .label { max-width: none; }
     .result .trail { grid-row: 2; grid-column: 1; }
@@ -726,14 +726,14 @@
   }
 
   /* Up to the window's top, like the thread list (App.svelte's bar starts right of it). */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     nav { margin-top: calc(-1 * var(--titlebar)); }
   }
 
   /* A narrow desktop window (a phone-sized browser gets MobileSettings) keeps the pages' list a
      column, narrower: every page stays in view under its family and named in full, wrapping where
      a name is long, and the list scrolls on its own rather than hiding most pages in a clipped row. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     nav { width: var(--settings-nav-narrow); padding: 0 4px 12px; }
     .tab { gap: 8px; padding: 5px 8px; font-size: var(--text-sm); }
     .family-head { padding-inline: 8px; }

@@ -213,7 +213,7 @@ function conversationAssets(mobile: boolean): Plugin {
         // The app awaits these chunks on desktop. Start the graph before the
         // entry runs so its imports do not cost another trip for each layer.
         const preload = `(function(){if(new URLSearchParams(location.search).get('view')==='quotas'||` +
-          `(window.__TAURI_INTERNALS__===undefined&&matchMedia('(max-width: 720px)').matches))return;` +
+          `(window.__TAURI_INTERNALS__===undefined&&matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches))return;` +
           `var linked=new Set(Array.from(document.querySelectorAll('link[rel="modulepreload"],link[rel="preload"],link[rel="stylesheet"]'),function(link){return link.href}));` +
           `${JSON.stringify(desktop)}.forEach(function(path){` +
           `if(linked.has(new URL(path,document.baseURI).href))return;var link=document.createElement('link');` +

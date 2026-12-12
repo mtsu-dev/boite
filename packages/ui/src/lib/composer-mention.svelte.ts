@@ -146,7 +146,7 @@ export function addRequestFromPanel(target: Store, key: string, text: string, pa
 }
 
 /** The phone layout, where the side panel is a sheet over the conversation. */
-const PHONE_LAYOUT = '(max-width: 720px)';
+const PHONE_LAYOUT = '(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
 
 /** The "Add to message" row of a menu, or none when the box cannot take `source`. */
 export function mentionItems(target: Store, source: MentionSource): MenuItem[] {

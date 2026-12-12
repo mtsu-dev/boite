@@ -566,7 +566,7 @@
   /* A provider's stderr tail keeps its own lines. */
   .data li { white-space: pre-wrap; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .facts > div, .detail > div { grid-template-columns: 1fr; gap: 2px; }
     .facts dd { text-align: start; }
     .facts { margin-left: 0; }

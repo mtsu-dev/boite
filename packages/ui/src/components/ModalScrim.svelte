@@ -49,7 +49,7 @@
   }
   .scrim.sheet { align-items: flex-start; padding-top: var(--modal-top, min(8vh, 72px)); }
   .scrim.closing { animation-name: fade-out; pointer-events: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scrim.sheet { align-items: flex-end; padding-top: 0; }
   }
 </style>

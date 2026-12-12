@@ -383,7 +383,7 @@
   .presets .custom.on {
     background: var(--segment-on); border-color: var(--color-edge); color: var(--color-foreground); box-shadow: var(--shadow-e1);
   }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     :global(.settings .framed) .presets .custom { padding: 0 14px; }
   }
   .places { display: grid; padding: var(--space-1) 0 var(--space-3); }
@@ -418,14 +418,14 @@
   /* A label beside its segments keeps a readable width: where the two no longer fit side by side
      (the narrowest window, a short landscape phone), the segments wrap under the label instead of
      squeezing it to a word a line. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .page :global(.switch-row:has(> .segmented)) { flex-wrap: wrap; row-gap: var(--space-3); }
     .page :global(.switch-row:has(> .segmented) > .text) { flex: 1 1 12rem; }
   }
   /* Scoped under the page so it outranks the shared row, which centres its children.
      On a phone a label sits above its choices: side by side, a French label was
      squeezed to one word a line and ran under the three-option control. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .page :global(.switch-row:has(.segmented)) { flex-direction: column; align-items: stretch; }
     :global(.settings .page) .segmented { display: flex; }
     .page :global(.choice-row:not(.value)) { flex-direction: column; align-items: stretch; gap: var(--space-3); }

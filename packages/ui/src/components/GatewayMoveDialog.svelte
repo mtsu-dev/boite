@@ -197,7 +197,7 @@
   .clear { display: flex; align-items: center; gap: 6px; min-height: var(--row); }
   .error { margin: 0; padding: 8px 18px 0; }
   .actions { display: flex; justify-content: flex-end; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--color-border); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .dialog { width: 100vw; max-height: 88dvh; border-radius: var(--radius-overlay) var(--radius-overlay) 0 0; padding-bottom: env(safe-area-inset-bottom); }
     .row { align-items: flex-start; flex-wrap: wrap; }
     .status { max-width: none; flex-basis: 100%; text-align: left; padding-left: 26px; }

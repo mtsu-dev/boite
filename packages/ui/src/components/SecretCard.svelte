@@ -331,7 +331,7 @@
   .lifetime button { flex: 1 1 auto; min-width: 0; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .revoke { flex: none; margin-inline-start: auto; }
   /* A finger's target on a phone. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .actions > button, .revoke { min-height: var(--touch-target); }
   }
   .field-row { display: flex; align-items: center; gap: 8px; position: relative; }
@@ -349,7 +349,7 @@
     font-size: var(--text-sm);
   }
   /* A phone wraps the receipt rather than cut the time it is kept until. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .outcome { white-space: normal; overflow-wrap: anywhere; }
   }
 </style>

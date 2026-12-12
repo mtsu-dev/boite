@@ -10,6 +10,7 @@ import MobileNavigation from './MobileNavigation.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
 import { takePaletteKeys } from '../lib/palette-typeahead';
 
@@ -165,18 +166,25 @@ test('the header holds the search, opened in place, the new thread and the Setti
   expect(list()).toBe('Activity');
   // Activity answers what is asked: it creates nothing, the thread list's "+" is one tab away.
   expect(id('mobile-new')).toBeNull();
-  // The Whip waits in Activity's header: the thread list's row is full with its views, three squares, "New" and the gear.
+  // The Whip stays off the phone's headers, loaded and on: a bare icon there read as a list action.
   whipEntry.need(error => { throw error; });
   await vi.waitFor(() => expect(whipEntry.feature).toBeDefined());
   await settle();
-  expect(id('whip-button-mobile')).not.toBeNull();
+  expect(document.querySelector('.whip')).toBeNull();
   id('mobile-conversations')!.click(); await settle();
   expect(list()).toBe('Threads');
-  expect(id('whip-button-mobile')).toBeNull();
-  // The new thread is the header's one labelled action, filled, its short word in sight at a phone's width.
+  expect(document.querySelector('.whip')).toBeNull();
+  // "New" is the header's one labelled action, filled, its short word in sight at a phone's width; it opens its menu,
+  // a thread first, then Add a project.
   expect(id('mobile-new')?.classList.contains('primary')).toBe(true);
-  expect(id('mobile-new')?.getAttribute('aria-label')).toBe('New thread');
+  expect(id('mobile-new')?.getAttribute('aria-label')).toBe('New');
+  expect(id('mobile-new')?.getAttribute('aria-haspopup')).toBe('menu');
   expect(id('mobile-new')?.querySelector('.short')?.textContent).toBe('New');
+  id('mobile-new')!.click(); await settle();
+  expect(contextMenu.current?.items.map(item => item.label)).toEqual(['New thread', 'Add a project']);
+  contextMenu.current!.onpick('project'); contextMenu.current = null; await settle();
+  expect(store.projectPickerOpen).toBe(true);
+  store.projectPickerOpen = false; await settle();
   // The header names the list's two views, the one on marked, a press switching them; the display menu is beside them.
   const views = () => [...id('mobile-view-switch')!.querySelectorAll('[role=radio]')].map(side => `${side.textContent?.trim()}:${side.getAttribute('aria-checked')}`);
   expect(views()).toEqual(['Projects:true', 'Recent:false']);
@@ -235,6 +243,7 @@ test('the header holds the search, opened in place, the new thread and the Setti
   // The new thread is the header's neutral "+", out of the bottom bar.
   expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-new]')).toBeNull();
   id('mobile-new')!.click(); await settle();
+  contextMenu.current!.onpick('thread'); contextMenu.current = null; await settle();
   expect(store.draft).not.toBeNull();
   expect(document.querySelector('.mobile-list:not(.covered)')).toBeNull();
   expect(id('mobile-back')).not.toBeNull();
@@ -353,7 +362,6 @@ test("a project header's menu starts a thread there and leaves the list for its 
   await settle();
   const group = document.querySelector<HTMLElement>('[data-testid=mobile-project-group][data-project-id=p-boite]')!;
   group.querySelector<HTMLButtonElement>('[data-testid=mobile-project-menu]')!.click(); await settle();
-  const { contextMenu } = await import('../lib/context-menu.svelte');
   expect(contextMenu.current?.items.map(item => item.id)).toContain('new');
   contextMenu.current!.onpick('new'); await settle();
   // The draft was made, yet the list stayed over it.
@@ -554,7 +562,6 @@ test('a phone opened on a machine with no AI keeps its Back to the list, where t
 test("a tap on a project's header folds it as the sidebar does, and the fold outlives a restart", async () => {
   everyQueryMatches();
   const { projectView } = await import('../lib/project-view.svelte');
-  const { contextMenu } = await import('../lib/context-menu.svelte');
   const order = projectView.order;
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();

@@ -49,7 +49,7 @@
   let previous: HTMLElement | null = null;
 
   const inShell = desktopShell();
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const now = $derived(minuteClock.now);
   /** Each machine's done and archived threads, read when the palette opens: a Store's list holds neither (lib/archive.ts). */
   let shelved = $state.raw(new Map<Store, ThreadSummary[]>());
@@ -628,7 +628,7 @@
   }
 
   /* A phone gives the sheet its height above the keyboard, not the desktop's cap. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .palette { max-height: calc(var(--app-height, 100dvh) - min(14vh, 120px) - var(--space-4)); }
   }
 

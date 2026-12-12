@@ -229,7 +229,7 @@
     if (!rail || !tile) return;
     const railBox = rail.getBoundingClientRect();
     const tileBox = tile.getBoundingClientRect();
-    if (!window.matchMedia('(max-width: 720px)').matches) {
+    if (!window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
       if (tileBox.bottom > railBox.bottom) rail.scrollTop += tileBox.bottom - railBox.bottom;
       else if (tileBox.top < railBox.top) rail.scrollTop -= railBox.top - tileBox.top;
       return;
@@ -356,7 +356,7 @@
    * Installing and signing in happen on the Providers page, so the picker sends
    * the owner there; a phone has no such page, so it offers no way to it.
    */
-  const phoneWidth = new MediaQuery('(max-width: 720px)');
+  const phoneWidth = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let providersReachable = $derived(store.owner && desktopSettings(phoneWidth.current));
   function openInstall() {
     popover.hide();
@@ -837,7 +837,7 @@
   @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
   :global(html[data-motion='reduced']) .skeleton { animation: none; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .popover {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr);

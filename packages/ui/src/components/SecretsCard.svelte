@@ -86,7 +86,7 @@
   .detail { white-space: nowrap; }
   .held button { height: var(--control-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); }
   /* A phone keeps the name and the button on one line and puts the limit under them. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .held li { grid-template-columns: minmax(0, 1fr) auto; }
     .detail { grid-row: 2; grid-column: 1; }
     .held button { grid-row: 1; grid-column: 2; }

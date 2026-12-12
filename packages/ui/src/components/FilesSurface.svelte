@@ -473,7 +473,7 @@
   :global(div.surface-head:has(.files-filter-field)) { min-width: min-content; }
 
   /* Under 16px Safari zooms the page into the field on focus. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .filter { font-size: var(--text-md); }
   }
 
@@ -537,7 +537,7 @@
     border-top: 1px solid var(--color-border);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .filter { font-size: var(--text-md); }
   }
 </style>

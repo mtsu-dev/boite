@@ -55,7 +55,7 @@
   import SideHead from './agents/SideHead.svelte';
   import SidebarMochis from './SidebarMochis.svelte';
   let { store, browserBackground, onbrowser }: { store: Store; browserBackground?: boolean; onbrowser?: () => void } = $props();
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let scrollRoot = $state<HTMLDivElement>();
   let savedScroll = 0;
   const measuredRows = new Map<string, Map<string, number>>();
@@ -641,7 +641,7 @@
       transform: translateY(4px);
     }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .project-actions {
       opacity: 1;
     }

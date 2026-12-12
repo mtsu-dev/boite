@@ -386,7 +386,7 @@ describe('the right panel', () => {
     const first = panel('t-1');
     first.bound.open('trace');
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
     try {
       const again = new RightPanelStore().for('t-1');
       expect(again.isOpen).toBe(false);
@@ -400,7 +400,7 @@ describe('the right panel', () => {
   test('the desktop shell, read before its window is laid out, keeps an open panel open', () => {
     panel('t-1').bound.open('trace');
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
     vi.stubGlobal('__TAURI_INTERNALS__', {});
     try {
       expect(new RightPanelStore().for('t-1').isOpen).toBe(true);
@@ -414,7 +414,7 @@ describe('the right panel', () => {
     first.bound.open('trace');
     first.root.for('t-2').open('changes');
     const matchMedia = window.matchMedia;
-    window.matchMedia = ((media: string) => ({ media, matches: media === '(max-width: 720px)' })) as unknown as typeof window.matchMedia;
+    window.matchMedia = ((media: string) => ({ media, matches: media.includes('max-width: 720px') })) as unknown as typeof window.matchMedia;
     try {
       const phone = new RightPanelStore();
       const stored = () => JSON.parse(window.localStorage.getItem(PANEL_STORAGE_KEY) ?? '{}').threads as Record<string, { isOpen: boolean }>;

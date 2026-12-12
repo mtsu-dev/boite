@@ -80,7 +80,7 @@
    * the "i" and closed the sheet, or took the click meant to pin it. There, only a press opens it.
    */
   function onpointerenter(event: PointerEvent): void {
-    if (event.pointerType === 'mouse' && !window.matchMedia?.('(max-width: 720px)').matches) open();
+    if (event.pointerType === 'mouse' && !window.matchMedia?.('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) open();
   }
 
   function onpointerleave(event: PointerEvent): void {
@@ -164,7 +164,7 @@
 
   .info-tip[hidden] { display: none; }
   /* A finger needs the touch target: the mark and its line keep their size, the press area reaches over the air around them. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .info-tip.icon { position: relative; }
     .info-tip.icon::before { content: ''; position: absolute; top: 50%; left: 50%; width: var(--touch-target); height: var(--touch-target); translate: -50% -50%; border-radius: 50%; }
   }
@@ -213,7 +213,7 @@
 
   /* A finger gets a bigger target that takes no more room on the line, and
      the open state shows in the icon alone: a filled disc that size is loud. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .info-tip { width: 30px; height: 30px; margin: -8px -6px -8px -2px; }
     .info-tip[aria-expanded='true'] { background: transparent; color: var(--color-foreground); }
   }

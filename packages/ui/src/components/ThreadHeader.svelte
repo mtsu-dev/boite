@@ -33,7 +33,7 @@
   import { threadWait } from '../lib/background';
   let { store }: { store: Store } = $props();
   let thread = $derived(store.openThread);
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const wait = $derived(store.connection === 'ready' ? threadWait(thread, store) : null);
   /** Under a phone's title: where the conversation lives, its machine once there are two. */
   let place = $derived.by(() => {
@@ -414,7 +414,7 @@
   .title-menu { display: flex; flex: none; }
   /* After the title and its menu, in meta: the machine reads as where it runs, and gives way before the title does. */
   .title-menu :global(.trigger) { min-width: 32px; min-height: 32px; justify-content: center; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The title is what tells one conversation from another: the buttons give
        up their words for it, and keep a finger-sized square. */
     .thread-header { gap: 4px; }

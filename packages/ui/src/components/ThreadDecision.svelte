@@ -300,7 +300,7 @@
   .pager { --icon-button: var(--control); }
   .pager-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px 0 calc(var(--dock-inset) - 8px); }
   .up-next { flex: 1 1 auto; min-width: 0; contain: inline-size; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-subtle); font-size: var(--text-sm); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .thread-decision { --dock-row: 30px; --dock-inset: 12px; --question-cap: min(max(200px, calc(50dvh - 40px)), 50cqh); }
     .activity-row { gap: 6px; }
     /* A finger's arrows; the next title waits for a wider screen. */

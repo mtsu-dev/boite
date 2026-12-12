@@ -120,7 +120,7 @@
   .address { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: var(--radius-sm); background: var(--color-surface-3); color: var(--color-foreground); font-family: var(--font-mono); font-size: var(--text-xs); }
   .more { display: flex; flex-wrap: wrap; gap: 2px 10px; padding-top: 2px; font-size: var(--text-xs); }
   .id { font-family: var(--font-mono); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .ask { width: 100%; min-height: var(--touch-target); }
   }
 </style>

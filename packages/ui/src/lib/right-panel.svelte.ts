@@ -277,7 +277,7 @@ export class RightPanelStore {
       // The desktop shell is never that narrow (880 px at least): a narrow
       // reading there is its window not laid out yet, as Linux starts it hidden.
       this.phoneShut.clear();
-      if (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px)').matches) {
+      if (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
         for (const [threadId, state] of Object.entries(threads)) if (state.isOpen) this.phoneShut.add(threadId);
       }
       this.threads = threads;

@@ -609,7 +609,7 @@
   .mobile .field input { flex-basis: 100%; }
   .mobile button { min-height: var(--touch-target); }
   .mobile .field button { flex: 1; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .group { padding: 14px 16px; }
     .row { flex-wrap: wrap; }
     .identity { flex-basis: calc(100% - 48px); }

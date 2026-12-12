@@ -225,7 +225,7 @@
     .done-thread:is(:hover, :focus-within) time { opacity: 1; }
     .done-thread:is(:hover, :focus-within) .headline { mask-image: none; }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A phone's live rows (MobileThreadRow.svelte) sit further in: the same title edge there too. */
     .done-thread { --pad-x: 16px; }
     .actions { opacity: 1; }

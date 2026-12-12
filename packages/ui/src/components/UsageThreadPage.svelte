@@ -315,7 +315,7 @@
   /* A phone: the date wraps over its time, so the model and the price keep their room. */
   @container (max-width: 480px) { .wide { display: none; } td:first-child { white-space: normal; } }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .models li { grid-template-columns: 10px minmax(0, 1fr) auto; }
     .models li > .muted { display: none; }
     .models .bar { grid-column: 2 / -1; }

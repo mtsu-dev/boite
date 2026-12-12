@@ -180,7 +180,7 @@
     .row { min-height: 0; padding-block: 6px; }
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .trigger { height: var(--touch-target); padding: 0 6px; }
     .popover { gap: var(--space-1); padding: var(--space-2); }
     .row { min-height: 56px; gap: var(--space-4); padding-inline: var(--space-3); font-size: var(--text-base); }

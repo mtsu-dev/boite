@@ -55,5 +55,5 @@
   .phases i.stopped { background: var(--color-muted-foreground); }
   .phases i.skipped { background: transparent; border: 1px dashed var(--color-edge); }
   @media (prefers-reduced-motion: reduce) { .phases i.running { animation: none; } }
-  @media (max-width: 720px) { .phases i { width: 12px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .phases i { width: 12px; } }
 </style>
