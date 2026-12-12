@@ -27,7 +27,7 @@ export function seededAnnouncements(now: number): Announcement[] {
 }
 
 /** ?announcements=versions shows one installed nightly and a past release. */
-function versionHistory(): ListedVersionNote[] {
+function versionHistory() {
   return [
     { version: '2.1.0-nightly.20261211.1', at: '2026-12-11', current: true, read: false, text: {
       en: [
@@ -52,9 +52,10 @@ function fixture(): string | null {
   return typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('announcements');
 }
 
-export function announcementMethods(ctx: FakeContext, seed: string | null = fixture()): Pick<FakeMethods, 'announcements.list' | 'announcements.markRead'> {
+export function announcementMethods(ctx: FakeContext, seed: string | null = fixture()): Pick<FakeMethods, 'announcements.list' | 'announcements.markRead' | 'announcements.translate'> {
   const items = seed === 'seed' || seed === 'failed' ? seededAnnouncements(Date.now()) : [];
-  const versions = seed === 'versions' ? versionHistory() : [];
+  const fixtures = seed === 'versions' ? versionHistory() : [];
+  const versions: ListedVersionNote[] = fixtures.map(note => ({ ...note, text: { en: note.text.en } }));
   const read = new Set<string>(seed === 'seed' || seed === 'failed' ? ['seed-news'] : []);
   const fetchedAt = items.length > 0 ? Date.now() - 2 * 60 * 60_000 : null;
   const error = seed === 'failed' ? 'Could not fetch https://raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json: HTTP 503' : null;
@@ -74,6 +75,11 @@ export function announcementMethods(ctx: FakeContext, seed: string | null = fixt
 
   return {
     'announcements.list': async () => state(),
+    'announcements.translate': async ({ version, locale }) => {
+      const fixture = fixtures.find(note => note.version === version);
+      if (!fixture) throw new Error('version must name an installed note');
+      return structuredClone(fixture.text[locale]);
+    },
     'announcements.markRead': async ({ ids, undo = false }) => {
       const known = new Set(items.map(item => item.id));
       const added = undo ? [] : ids.filter(id => known.has(id) && !read.has(id));

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, History, Moon, Tag, X } from '@lucide/svelte';
+  import { activeLocale } from '../lib/i18n.svelte';
+  import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, History, Languages, Moon, Tag, X } from '@lucide/svelte';
   import { announcements, MOVED_ID, type ShownAnnouncement, type ShownVersion } from '../lib/announcements.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { ago, longDay } from '../lib/format';
@@ -91,12 +92,35 @@
     root?.querySelector<HTMLElement>('[data-testid=version-hide]')?.focus({ preventScroll: true });
   }
 
+  type Translation = {
+    client: Client; version: string; locale: Exclude<ReturnType<typeof activeLocale>, 'en'>;
+    status: 'pending' | 'failed' | 'translated'; sections?: ShownVersion['sections'];
+  };
+  let translation = $state.raw<Translation | null>(null);
+  const locale = $derived(activeLocale());
+
+  async function translate(version: string) {
+    if (locale === 'en' || !store.client) return;
+    if (translation?.client === store.client && translation.version === version && translation.locale === locale) {
+      if (translation.status === 'pending') return;
+      if (translation.status === 'translated') { translation = null; return; }
+    }
+    const pending: Translation = { client: store.client, version, locale, status: 'pending' };
+    translation = pending;
+    try {
+      const sections = await pending.client.call('announcements.translate', { version, locale });
+      if (translation === pending) translation = { ...pending, status: 'translated', sections };
+    } catch {
+      if (translation === pending) translation = { ...pending, status: 'failed' };
+    }
+  }
+
   /** A note's changes as shown: all of them open; folded, the first heading's first two. `more` counts the folded rest. */
-  function preview(note: ShownVersion, open: boolean) {
-    const first = note.sections[0]!;
+  function preview(sections: ShownVersion['sections'], open: boolean) {
+    const first = sections[0]!;
     const changes = first.changes.slice(0, 2);
-    const more = note.sections.reduce((sum, section) => sum + section.changes.length, 0) - changes.length;
-    return { sections: open ? note.sections : [{ heading: first.heading, changes }], more };
+    const more = sections.reduce((sum, section) => sum + section.changes.length, 0) - changes.length;
+    return { sections: open ? sections : [{ heading: first.heading, changes }], more };
   }
 
   function unfold(note: ShownVersion, home: boolean, open: boolean) {
@@ -135,18 +159,31 @@
 
 {#snippet versionNote(note: ShownVersion, home: boolean)}
   {@const open = home ? opened.includes(note.id) : at.page === 'note' && at.open}
-  {@const shown = preview(note, open)}
+  {@const translated = translation?.client === store.client && translation.version === note.version && translation.locale === locale ? translation : null}
+  {@const shown = preview(translated?.sections ?? note.sections, open)}
   <article class="version" data-testid="version-note" data-version={note.version} aria-labelledby="{uid}-{note.id}-title">
     <div class="version-title">
       {#if note.release}<Tag size={20} strokeWidth={1.75} aria-hidden="true" />{:else}<Moon size={20} strokeWidth={1.75} aria-hidden="true" />{/if}
       <h3 id="{uid}-{note.id}-title" data-testid="version-title">{note.title}</h3>
     </div>
-    <p class="version-line" data-testid="version-line">{note.line}</p>
+    <div class="version-meta">
+      <p class="version-line" data-testid="version-line">{note.line}</p>
+      {#if locale !== 'en'}
+        <button type="button" class="ghost small translate" data-testid="version-translate"
+          aria-busy={translated?.status === 'pending'} disabled={translated?.status === 'pending'} onclick={() => void translate(note.version)}>
+          <Languages size={15} aria-hidden="true" />
+          {translated?.status === 'pending' ? strings.announcements.versions.translating : translated?.sections ? strings.announcements.versions.original : strings.announcements.versions.translate}
+        </button>
+      {/if}
+    </div>
+    {#if translated?.status === 'failed'}
+      <p class="translation-error" role="status">{strings.announcements.versions.translationFailed}</p>
+    {/if}
     {#if home}
       <button type="button" class="ghost icon hide" aria-label={strings.announcements.versions.hide} title={strings.announcements.versions.hide}
         onclick={hide} data-testid="version-hide"><X size={18} strokeWidth={1.75} aria-hidden="true" /></button>
     {/if}
-    <div class="changes" id="{uid}-{note.id}-changes">
+    <div class="changes" lang={translated?.sections ? locale : 'en'} id="{uid}-{note.id}-changes">
       {#each shown.sections as section, index (index)}
         <section class="rubric-block">
           <h4 class="rubric" data-testid="version-heading">{section.heading}</h4>
@@ -262,7 +299,10 @@
   .version-title { display: flex; align-items: center; gap: 10px; min-width: 0; padding-right: 24px; color: var(--color-accent); }
   .version-title :global(svg) { flex: none; }
   .version-title h3 { margin: 0; min-width: 0; font-size: 21px; line-height: 1.25; font-weight: var(--weight-title); letter-spacing: -0.03em; color: var(--color-foreground); overflow-wrap: anywhere; }
-  .version-line { margin: 5px 0 0; font: 12px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); overflow-wrap: anywhere; }
+  .version-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 5px; }
+  .translate { gap: 6px; margin: -4px 0; min-height: 32px; font-size: var(--text-xs); }
+  .translation-error { margin: 8px 0 0; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .version-line { margin: 0; font: 12px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--color-muted-foreground); overflow-wrap: anywhere; }
   .hide { position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; min-height: 44px; padding: 0; color: var(--color-muted-foreground); }
   .changes { margin-top: 16px; border-top: 1px solid var(--color-border); }
   .rubric-block { padding-top: 16px; }
@@ -310,7 +350,9 @@
     .version-title :global(svg) { width: 17px; height: 17px; }
     .version-title h3 { font-size: 17px; }
     .version-line { font-size: 11px; }
-    .hide { top: 5px; right: 1px; }
+    .version-meta { column-gap: 6px; }
+    .translate { min-height: var(--touch-target); margin: 2px 0 -10px; padding: 0 4px; }
+    .hide { top: 0; right: 1px; }
     .changes { margin-top: 12px; }
     .rubric-block { padding-top: 14px; }
     li { gap: 8px; line-height: 1.45; }

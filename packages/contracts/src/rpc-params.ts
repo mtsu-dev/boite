@@ -81,6 +81,14 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
     const problem = presenceParamsProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['presence.set']['params'] };
   },
+  'announcements.translate': params => {
+    const value = params as { version?: unknown; locale?: unknown } | null;
+    if (typeof value?.version !== 'string' || !value.version || value.version.length > 80) {
+      return { ok: false, field: 'version', message: 'announcements.translate: version must name an installed version' };
+    }
+    if (value.locale !== 'fr') return { ok: false, field: 'locale', message: 'announcements.translate: locale must be fr' };
+    return { ok: true, params: { version: value.version, locale: value.locale } };
+  },
   'announcements.markRead': params => {
     const problem = markReadProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['announcements.markRead']['params'] };

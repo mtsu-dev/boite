@@ -589,6 +589,8 @@ export interface ProbeResult {
  * give, and the core falls back to the first line of the prompt.
  */
 export interface TitleContext {
+  /** A tool-free translation supplies its own complete prompt and expects raw JSON. */
+  translateNote?: boolean;
   thread: ThreadSummary;
   /** The provider that writes the title: the thread's own, or the one Settings names. */
   provider: ProviderDescriptor;

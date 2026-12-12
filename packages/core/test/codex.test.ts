@@ -8,6 +8,8 @@ import { LIMIT_SWITCH_NO_QUOTA, type MessagePart, type PermissionMode, type Quot
 import type { CoreClient } from '../src/client.ts';
 import { Core } from '../src/core.ts';
 import { getDriver, probedModelsOf } from '../src/drivers/index.ts';
+import { toolFreeInference } from '../src/drivers/tool-free.ts';
+import { profileFor } from '../src/providers/resolve.ts';
 import { readCodexQuota } from '../src/drivers/codex.ts';
 import { codexQuotaDetails, codexQuotaReading } from '../src/quota-details.ts';
 import { consumeCodexReset } from '../src/drivers/codex/models.ts';
@@ -2681,6 +2683,26 @@ describe('codex driver', () => {
     expect(fakeLog()).toContain('thread/start approvalPolicy=on-request sandbox=workspace-write model=');
     expect(fakeLog()).toContain('turn/start model= effort=');
     expect(fakeLog()).not.toContain('model=default');
+  });
+
+  test('version note translation leaves out project instructions and tools even when the profile enables the shell', async () => {
+    const client = await startCore();
+    const { accountId } = await codexAccount(client);
+    const { core } = harness!;
+    const providerId = 'codex-fake';
+    profileFor(core.providers.require(providerId))!.launch!.args!.push('--enable', 'shell_tool');
+    const spawn = spyOn(core.procs, 'spawnChild');
+    try {
+      await toolFreeInference(core, { providerId, accountId, model: 'gpt-6-luna', effort: 'low' },
+        'Translate the note', AbortSignal.timeout(10_000), 'version-note');
+      const args = spawn.mock.calls.find(([id]) => id.startsWith('version-note-inference:'))?.[2];
+      expect(args).toContain('features.shell_tool=false');
+      expect(args?.join(' ')).toContain('--disable shell_tool');
+      expect(args).toContain('project_doc_max_bytes=0');
+      expect(args).toContain('web_search="disabled"');
+    } finally {
+      spawn.mockRestore();
+    }
   });
 
   test('the first turn is titled on an ephemeral read-only thread, on the small model at low effort, with no MCP server, hook or plugin', async () => {

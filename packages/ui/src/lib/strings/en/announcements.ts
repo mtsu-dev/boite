@@ -12,6 +12,10 @@ export const strings = {
     dismiss: 'Dismiss',
     /** What changed in the installed versions: one card for the version running, the others in the history. */
     versions: {
+      translate: 'Translate',
+      translating: 'Translating',
+      original: 'Show original',
+      translationFailed: 'Translation unavailable. Try again or check the title model in Settings.',
       /** Opens the list of past notes in place of the news. */
       history: 'History',
       historyHeading: 'Version history',

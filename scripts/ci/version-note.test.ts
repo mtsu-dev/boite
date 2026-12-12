@@ -7,7 +7,6 @@ const tag = 'v2.1.0-nightly.20261211.1';
 const subjects = ['fix(activity): put news under the updates', 'test(core): wait for a send'];
 const text = {
   en: [{ heading: 'Activity', changes: ['News now sits below finished threads.'] }],
-  fr: [{ heading: 'Activité', changes: ['Les nouvelles passent sous les fils terminés.'] }],
 };
 
 function response(data: unknown, stop = 'end_turn') {
@@ -34,13 +33,13 @@ test('missing credentials, internal changes or no useful news produce no card', 
   const never = (async () => { throw new Error('unexpected network call'); }) as typeof fetch;
   expect(await draftNote(tag, subjects, '', 'test', never)).toBeNull();
   expect(await draftNote(tag, subjects.slice(1), 'test', 'test', never)).toBeNull();
-  expect(await draftNote(tag, subjects, 'test', 'test', (async () => response({ en: [], fr: [] })) as typeof fetch)).toBeNull();
+  expect(await draftNote(tag, subjects, 'test', 'test', (async () => response({ en: [] })) as typeof fetch)).toBeNull();
 });
 
 test('partial, malformed and unsafe summaries are rejected before reaching the package', async () => {
-  for (const data of [{}, { ...text, fr: [] }, { ...text, fr: [{ heading: 'Fils', changes: ['a', 'b'] }] },
+  for (const data of [{}, { fr: text.en }, { en: [{ heading: 'Threads', changes: [] }] },
     ...['@mention', 'line\nbreak', '<img>', 'x'.repeat(181)].map(heading => ({ ...text, en: [{ heading, changes: ['change'] }] }))]) {
-    expect(await thrown(draftNote(tag, subjects, 'test', 'test', (async () => response(data)) as typeof fetch))).toThrow('invalid bilingual note');
+    expect(await thrown(draftNote(tag, subjects, 'test', 'test', (async () => response(data)) as typeof fetch))).toThrow('invalid English note');
   }
   expect(await thrown(draftNote(tag, subjects, 'test', 'test', (async () => response(text, 'max_tokens')) as typeof fetch))).toThrow('incomplete');
 });

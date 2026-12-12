@@ -91,7 +91,7 @@ jobs:
           # An older commit's planner reads only GITHUB_SHA: hand it the commit whose CI passed.
           GITHUB_SHA="$NIGHTLY_SHA" bun scripts/ci/nightly.ts "$RUNNER_TEMP/released.json" "$RUNNER_TEMP/tags.json"
 
-      - name: Write the bilingual version note
+      - name: Write the English version note
         if: ${{ !inputs.dry-run && steps.revision.outputs.changed == 'true' }}
         continue-on-error: true
         env:

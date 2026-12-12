@@ -11,6 +11,10 @@ export const fr: Translation = {
     open: 'En savoir plus',
     dismiss: 'Ignorer',
     versions: {
+      translate: 'Traduire',
+      translating: 'Traduction',
+      original: 'Original',
+      translationFailed: 'Traduction indisponible. Réessayez ou vérifiez le modèle des titres dans les réglages.',
       history: 'Historique',
       historyHeading: 'Historique des versions',
       noteHeading: 'Notes de version',

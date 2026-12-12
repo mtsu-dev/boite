@@ -33,6 +33,12 @@ date or Release number. Expand the list to see the rest by topic. The cross
 hides the note immediately. For a few seconds, press Undo to bring it back.
 Mark all as read also clears the note.
 
+Notes open in English. In the French interface, press Traduire on the
+note to read it in French. Original switches back. This works in History
+too. The first translation uses the title model on the connected machine and
+counts against that account's usage. Boite saves the translation there for
+later. If the model is unavailable, you can still read the English note.
+
 History keeps the last 12 versions with notes opened on this machine,
 including the current one. Reading a past note leaves it hidden in Activity.
 The notes travel with Boite and work offline. A phone sees the history of the
@@ -49,7 +55,7 @@ the first message says so. Dismissing it there counts as Got it.
 
 A message can be meant for one channel (Release or Nightly), for some versions
 of Boite only, or until a date. You only see the ones that apply to the app
-you run. Messages are written in English, and in French when the team wrote a
+you run. Team messages are written in English, and in French when the team wrote a
 French version; the app shows the one in its language.
 
 ## Privacy

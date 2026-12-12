@@ -91,7 +91,7 @@ export function shownVersion(note: ListedVersionNote, notes: readonly ListedVers
     release,
     title,
     line: release ? fill(text.released, { date: day(note.at, true) }) : fill(text.build, { version: note.version }),
-    sections: activeLocale() === 'fr' ? note.text.fr : note.text.en,
+    sections: note.text.en,
   };
 }
 

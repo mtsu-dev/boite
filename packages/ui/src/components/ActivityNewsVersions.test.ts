@@ -39,6 +39,7 @@ test('the running version unread is the first card: its title, its number, two c
   await vi.waitFor(() => expect(all('version-note')).toHaveLength(1));
   const card = one('version-note')!;
   expect(card.dataset.version).toBe(NIGHTLY);
+  expect(one('version-translate')).toBeNull();
   expect(one('version-title', card)!.textContent).toBe('December 11 Nightly');
   expect(one('version-line', card)!.textContent).toBe(`Boite ${NIGHTLY}`);
   expect(texts('version-heading', card)).toEqual(['Activity']);
@@ -218,18 +219,34 @@ test('the move to Release stays first, then the note, then the news; Mark all as
   expect(one('version-history')).not.toBeNull();
 });
 
-test('the note speaks French, its headings and day included', async ({ ready }) => {
+test('a French interface starts in English and translates only the selected note on request', async ({ ready }) => {
   await setLocaleSetting('fr');
   history.replaceState(null, '', '/?announcements=versions');
   const { store } = await ready();
   view = mount(ActivityNews, { target: document.body, props: { store } });
   await vi.waitFor(() => expect(one('version-note')).not.toBeNull());
   expect(one('version-title')!.textContent).toBe('Nightly du 11 décembre');
-  expect(texts('version-heading')).toEqual(['Activité']);
+  expect(texts('version-heading')).toEqual(['Activity']);
+  expect(one('version-translate')!.textContent!.trim()).toBe('Traduire');
+  press('version-translate');
+  await vi.waitFor(() => expect(texts('version-heading')).toEqual(['Activité']));
+  expect(one('version-translate')!.textContent!.trim()).toBe('Original');
+  press('version-more');
+  expect(texts('version-heading')).toEqual(['Activité', 'Mochis', 'Démarrage']);
+  press('version-translate');
+  expect(texts('version-heading')).toEqual(['Activity', 'Mochis', 'Startup']);
+  press('version-more');
   expect(one('version-more')!.textContent!.trim()).toBe('Voir les 3 autres changements');
   press('version-history');
   expect(all('version-row')[1]!.querySelector('.row-title')!.textContent).toBe('Release 2.0.0');
   all('version-row')[1]!.click();
   flushSync();
   expect(one('version-line')!.textContent).toBe('Boite · 4 décembre 2026');
+  expect(texts('version-change')[0]).toContain('Switch agents');
+  press('version-translate');
+  await vi.waitFor(() => expect(texts('version-change')[0]).toContain('Vous pouvez'));
+  await setLocaleSetting('en');
+  flushSync();
+  expect(one('version-translate')).toBeNull();
+  expect(texts('version-change')[0]).toContain('Switch agents');
 });

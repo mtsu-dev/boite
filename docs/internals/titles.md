@@ -81,6 +81,12 @@ no `title` hook, and a blank or over 200 characters model. The menu lists
 each provider with the hook, installed and signed in, its small model first,
 from the models already probed: opening Settings starts no agent.
 
+[Version notes](announcements.md#installed-versions) use the same title
+model and tool-free driver call on demand. With no thread to supply an
+account, Automatic takes the first signed-in, enabled, available provider
+that writes titles and its usual small model. pi uses its default model.
+The driver receives a translation request in place of the title prompt.
+
 ## Asking again
 
 `threads.retitle` runs the same call on demand, on any thread with a prompt,

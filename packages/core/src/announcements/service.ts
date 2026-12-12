@@ -11,11 +11,11 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ANNOUNCEMENT_LIMITS, ANNOUNCEMENTS_URL, ANNOUNCEMENTS_VERSION, announcementApplies, buildKindOf, checkAnnouncements, newestAnnouncementsFirst,
-  versionNote, versionNoteId, type Announcement, type AnnouncementsState, type BuildKind, type PolicyKey, type VersionNote,
+  noteSections, versionNote, versionNoteId, type VersionSection, type Announcement, type AnnouncementsState, type BuildKind, type PolicyKey, type VersionNote,
 } from '@boite/contracts';
 import bundledNote from './version-note.json';
 import type { Core } from '../core.ts';
-import { messageOf } from '../errors.ts';
+import { invalidParams, messageOf, refused } from '../errors.ts';
 import type { Connection } from '../router.ts';
 
 /** At most one fetch in this long, counted from the last attempt, failed or not. */
@@ -25,7 +25,7 @@ const CACHE_FILE = 'announcements.json';
 const HISTORY_LIMIT = 12;
 
 interface Cache {
-  versions: (VersionNote & { read: boolean })[];
+  versions: (VersionNote & { read: boolean; fr?: VersionSection[] })[];
   items: Announcement[];
   read: string[];
   fetchedAt: number | null;
@@ -88,6 +88,8 @@ export class AnnouncementsService {
   #fetching: Promise<void> | null = null;
   #request: AbortController | null = null;
   #closed = false;
+  readonly #translations = new Map<string, Promise<VersionSection[]>>();
+  readonly #stop = new AbortController();
   readonly #offPolicy: () => void;
 
   constructor(core: Core, options: AnnouncementsOptions = {}) {
@@ -104,7 +106,8 @@ export class AnnouncementsService {
     if (note?.version === this.#build.version) {
       const previous = this.#cache.versions.find(v => v.version === note.version);
       this.#cache.versions = [
-        { ...note, read: previous?.read ?? false },
+        { ...note, read: previous?.read ?? false,
+          fr: JSON.stringify(previous?.text) === JSON.stringify(note.text) ? previous?.fr : undefined },
         ...this.#cache.versions.filter(v => v.version !== note.version),
       ].slice(0, HISTORY_LIMIT);
       if (!previous) this.#save();
@@ -137,7 +140,7 @@ export class AnnouncementsService {
       items,
       versions: Array.isArray(raw.versions) ? raw.versions.slice(0, HISTORY_LIMIT).flatMap(entry => {
         const note = versionNote(entry);
-        return note ? [{ ...note, read: entry.read === true }] : [];
+        return note ? [{ ...note, read: entry.read === true, fr: noteSections(entry.fr, note.text.en) ?? undefined }] : [];
       }) : [],
       read: Array.isArray(raw.read) ? raw.read.filter((id): id is string => typeof id === 'string').slice(0, ANNOUNCEMENT_LIMITS.items) : [],
       fetchedAt: time(raw.fetchedAt),
@@ -164,7 +167,7 @@ export class AnnouncementsService {
     return {
       ...(this.#cache.versions.length ? { versions: this.#cache.versions.map(note => {
         const current = note.version === this.#build.version;
-        return { ...note, current, read: !current || note.read };
+        return { version: note.version, at: note.at, text: note.text, current, read: !current || note.read };
       }) } : {}),
       items: newestAnnouncementsFirst(this.#cache.items.filter(item => announcementApplies(item, { ...this.#build, now })))
         .map(item => ({ ...structuredClone(item), read: read.has(item.id) })),
@@ -194,6 +197,27 @@ export class AnnouncementsService {
     }
     this.#schedule();
     return this.state();
+  }
+
+  /** Share one request across paired readers. Translations never enter the news broadcast. */
+  async translate(version: string, locale: 'fr'): Promise<VersionSection[]> {
+    const note = this.#cache.versions.find(v => v.version === version);
+    if (!note) throw invalidParams('version must name an installed note', { field: 'version' });
+    if (this.#closed || this.#core.draining) throw refused('Boite is shutting down');
+    if (note[locale]) return note[locale];
+    const key = `${version}:${locale}`;
+    const pending = this.#translations.get(key);
+    if (pending) return pending;
+    const request = import('./translate.ts').then(async ({ translateNote }) => {
+      const result = await translateNote(this.#core, note.text.en, locale, this.#stop.signal);
+      if (!this.#closed && !this.#core.draining) {
+        note[locale] = result;
+        this.#save();
+      }
+      return result;
+    }).finally(() => this.#translations.delete(key));
+    this.#translations.set(key, request);
+    return request;
   }
 
   markRead(ids: readonly string[], undo = false): AnnouncementsState {
@@ -296,6 +320,7 @@ export class AnnouncementsService {
 
   close(): void {
     this.#closed = true;
+    this.#stop.abort();
     this.#stopTimer();
     this.#request?.abort();
     this.#offPolicy();

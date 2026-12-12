@@ -71,7 +71,7 @@ export interface VersionSection {
 export interface VersionNote {
   version: string;
   at: string;
-  text: { en: VersionSection[]; fr: VersionSection[] };
+  text: { en: VersionSection[] };
 }
 
 export interface ListedVersionNote extends VersionNote {
@@ -101,6 +101,8 @@ export interface AnnouncementsRpcMethods {
    * Answers at once with the cached list; `announcements.changed` follows a fetch.
    */
   'announcements.list': { params: Record<string, never>; result: AnnouncementsState };
+  /** Only a known version and an interface language. The core supplies the text and model. */
+  'announcements.translate': { params: { version: string; locale: 'fr' }; result: VersionSection[] };
   /** Marks these ids read; ids of no listed item are ignored. */
   'announcements.markRead': { params: { ids: string[]; undo?: boolean }; result: AnnouncementsState };
 }
@@ -133,22 +135,23 @@ export function versionNote(value: unknown): VersionNote | null {
   const note = value as Partial<VersionNote> | null;
   if (typeof note?.version !== 'string' || !SEMVER.test(note.version) || versionNoteId(note.version).length > ANNOUNCEMENT_LIMITS.id
     || typeof note.at !== 'string' || !ISO_DATE.test(note.at) || !Number.isFinite(Date.parse(note.at))) return null;
+  const en = noteSections(note.text?.en);
+  return en ? { version: note.version, at: note.at, text: { en } } : null;
+}
+
+/** A translation keeps the same headings and line counts, with room for longer words. */
+export function noteSections(value: unknown, source?: VersionSection[]): VersionSection[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > 8 || (source && value.length !== source.length)) return null;
   const line = (s: unknown, max: number): s is string => typeof s === 'string' && s.length <= max && !!s.trim() && !TITLE_CONTROL.test(s);
-  const clean = (sections?: VersionSection[]): VersionSection[] | null => {
-    if (!Array.isArray(sections) || sections.length < 1 || sections.length > 8) return null;
-    const result: VersionSection[] = [];
-    let count = 0;
-    for (const section of sections) {
-      if (!line(section?.heading, 40) || !Array.isArray(section.changes) || !section.changes.length
-        || (count += section.changes.length) > 16 || !section.changes.every(s => line(s, 180))) return null;
-      result.push({ heading: section.heading, changes: [...section.changes] });
-    }
-    return result;
-  };
-  const en = clean(note.text?.en);
-  const fr = clean(note.text?.fr);
-  if (!en || !fr || en.length !== fr.length || en.some((s, i) => s.changes.length !== fr[i]?.changes.length)) return null;
-  return { version: note.version, at: note.at, text: { en, fr } };
+  const result: VersionSection[] = [];
+  let count = 0;
+  for (const [i, section] of value.entries()) {
+    if (!line(section?.heading, source ? 80 : 40) || !Array.isArray(section.changes) || !section.changes.length
+      || (source && section.changes.length !== source[i]?.changes.length)
+      || (count += section.changes.length) > 16 || !section.changes.every((s: unknown) => line(s, source ? 360 : 180))) return null;
+    result.push({ heading: section.heading, changes: [...section.changes] });
+  }
+  return result;
 }
 
 const length = (text: string): number => [...text].length;
