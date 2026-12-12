@@ -14,7 +14,8 @@ const LAST_LINE = 'An odd count means the closing one is gone.';
 beforeAll(async () => {
   const port = await freePort();
   server = await startDevUi(port);
-  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&reasoning=1`, windowSize: { width: 1300, height: 850 } });
+  // The contact request loads independently and could arrive after the capture dismissed the other notices.
+  page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&reasoning=1&contactNotice=0`, windowSize: { width: 1300, height: 850 } });
   await page.waitFor(`globalThis.__boiteTest?.workspace?.active?.client`);
 }, 90000);
 afterAll(async () => { await page?.close(); await server?.close(); }, 30_000);
@@ -55,9 +56,6 @@ async function walk(width: 'desktop' | 'phone') {
   // The long step is labelled from its whole text; the short one came whole.
   expect(await page.evaluate(labels)).toEqual(['Checking the fence', 'Only the HTML path needs the trim']);
   expect(await page.evaluate(deferredParts)).toBe(1);
-  // The seeded request loads separately from the thread on each page load.
-  // Let it arrive before capture dismisses the notices.
-  await page.waitFor(`document.querySelector('[data-testid="contact-request-dismiss"]')`);
   await capture(`reasoning-folded-${width}`);
   await page.click('[data-testid="thinking-toggle"]');
   await page.waitFor(`document.querySelector('[data-testid="thinking-loading"]')`);
