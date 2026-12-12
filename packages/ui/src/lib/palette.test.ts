@@ -173,5 +173,8 @@ describe('paletteSections', () => {
     expect(sections[0]!.items[0]!.id).toBe('r19');
     // The heading counts what its cap left out; a group shown whole counts nothing.
     expect(sections.map((section) => section.more)).toEqual([12, undefined]);
+    // Under a query too: twelve matches show eight rows and count the four left out.
+    const echoes = Array.from({ length: 12 }, (_, n) => thread(`e${n}`, 'finished', n, `Echo: reply ${n}`));
+    expect(paletteSections('echo', echoes).map((section) => [section.items.length, section.more])).toEqual([[8, 4]]);
   });
 });
