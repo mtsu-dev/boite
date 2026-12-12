@@ -265,6 +265,31 @@ test('counted loops run consecutive iterations, retain each result and stop at t
   expect(count).toBe(2);
 });
 
+// After /undo of a finished loop's last iteration the bar still read 2 of 2, complete.
+test('an undo of a loop iteration takes it off the loop, and putting it back returns it', async () => {
+  const client = await h.connect();
+  const { threadId } = await echoThread(h, client);
+  let count = 0;
+  restore = setDriver('echo', { protocol: 'echo', startTurn(ctx) {
+    const id = ctx.emit.startMessage('assistant');
+    ctx.emit.part(id, 0, { type: 'text', text: `probe ${++count}` });
+    ctx.emit.complete(id, 'complete');
+    return { stop() {}, done: Promise.resolve({ status: 'done', sessionId: null, usage: null }) };
+  } });
+  await client.call('threads.activity.set', { threadId, loop: { prompt: 'echo probe', intervalMs: 0, maxIterations: 2 } });
+  await waitFor(() => h.core.activity.get(threadId).loop?.status === 'complete' && h.core.threads.get(threadId).status === 'idle');
+  const last = h.core.threads.get(threadId).messages.filter(m => m.role === 'user').at(-1)!;
+  await client.call('threads.rewind', { threadId, messageId: last.id, keep: true });
+  await waitFor(() => h.core.activity.get(threadId).loop?.iterations === 1);
+  let loop = h.core.activity.get(threadId).loop!;
+  expect([loop.status, loop.nextRunAt, loop.history?.map(run => run.iteration)]).toEqual(['paused', null, [1]]);
+  await client.call('threads.unrewind', { threadId, messageId: last.id });
+  await waitFor(() => h.core.activity.get(threadId).loop?.iterations === 2);
+  loop = h.core.activity.get(threadId).loop!;
+  expect([loop.status, loop.history?.map(run => [run.iteration, run.summary])]).toEqual(['complete', [[1, 'probe 1'], [2, 'probe 2']]]);
+  expect(count).toBe(2);
+});
+
 test('finished tasks retire on a user prompt and new work brings them back', async () => {
   const client = await h.connect();
   const { threadId } = await echoThread(h, client);
