@@ -11,7 +11,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+N | Start a new thread in the open project |
 | Ctrl+Enter | Send the message, then open a fresh draft with the same choices |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
+| Ctrl+F | Find in this thread. Enter and Shift+Enter move through matches. Click the count or press Down for the first 200 by day and author. Escape closes the list, then returns to where you were reading unless you picked a match |
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+T | Reopen the thread archived last |
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |

@@ -28,6 +28,8 @@ interface ThreadMenuOptions {
   place?: MenuItem[];
   /** A phone's menu: the path and the pull request stay on the desktop. */
   phone?: boolean;
+  /** The header's menu: Mark done, Archive and Delete say under their label where the thread goes. */
+  destinations?: boolean;
   /** A row offers to name its conversation in the message box on screen, unless that box is its own. */
   mention?: boolean;
 }
@@ -79,9 +81,19 @@ export function threadToolItems(store: Store, thread: ThreadSummary, options: Th
   return [{ id: 'back', label: name, title: strings.sidebar.backToThreadMenu, back: true }, ...rows];
 }
 
-function doneItem(store: Store, thread: ThreadSummary): MenuItem {
+function doneItem(store: Store, thread: ThreadSummary, destinations = false): MenuItem {
   const why = markDoneBlocker(store, thread);
-  return { id: 'done', label: strings.sidebar.markDone, glyph: CircleCheck, disabled: why !== null, ...(why ? { hint: why, title: why } : {}) };
+  return { id: 'done', label: strings.sidebar.markDone, glyph: CircleCheck, disabled: why !== null, ...(why ? { hint: why, title: why } : destinations ? { hint: strings.sidebar.goesTo.done } : {}) };
+}
+
+/** Archive, and where it puts the thread when the menu says so. */
+function archiveItem(destinations = false): MenuItem {
+  return { id: 'archive', label: strings.sidebar.archive, glyph: Archive, ...(destinations ? { hint: strings.sidebar.goesTo.archive } : {}) };
+}
+
+/** Delete, apart and in red: its dialog still asks first; an incognito thread has no Trash to go to. */
+function deleteItem(thread: ThreadSummary, destinations = false): MenuItem {
+  return { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true, ...(destinations ? { hint: thread.incognito ? strings.sidebar.goesTo.erase : strings.sidebar.goesTo.delete } : {}) };
 }
 
 /**
@@ -112,8 +124,8 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
       ...opening, ...own, ...(canExport ? [threadExportItem()] : []),
       ...(managed ? [{ id: 'pin', label: thread.pinned ? strings.sidebar.unpin : strings.sidebar.pin, glyph: thread.pinned ? PinOff : Pin }] : []),
       { id: 'copy-thread-id', label: strings.sidebar.copyThreadId, glyph: Copy },
-      ...(managed ? [separator('sep-archive'), { id: 'archive', label: strings.sidebar.archive, glyph: Archive }] : []),
-      ...(managed && canDeleteThread(thread) ? [separator('sep-delete'), { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true }] : []),
+      ...(managed ? [separator('sep-archive'), archiveItem(options.destinations)] : []),
+      ...(managed && canDeleteThread(thread) ? [separator('sep-delete'), deleteItem(thread, options.destinations)] : []),
     ];
   }
   const group = threadToolItems(store, thread, options);
@@ -134,15 +146,15 @@ export function threadMenuItems(store: Store, thread: ThreadSummary, options: Th
       separator('sep-archive'),
       // A ringed check: the bare one is every menu's selection mark, and Done is an action, not a chosen row.
       // Off, the row says why in its hint: a disabled action that only greys out leaves the user guessing.
-      ...(options.showDone ? [doneItem(store, thread)] : []),
-      { id: 'archive', label: strings.sidebar.archive, glyph: Archive }
+      ...(options.showDone ? [doneItem(store, thread, options.destinations)] : []),
+      archiveItem(options.destinations)
     ] : []),
     ...(group.length || loose.length || movesToMachine ? [separator('sep-tools')] : []),
     ...(movesToMachine ? [{ id: 'move-machine', label: strings.threadMove.machine.menu, glyph: Laptop }] : []),
     // A transfer sign: the group moves the thread or hands it over, it sets nothing.
     ...(group.length ? [{ id: 'more', label: group[0]!.label, glyph: ArrowRightLeft, submenu: true, hint: '›', items: group }] : loose)
   ];
-  if (canDeleteThread(thread)) items.push(separator('sep-delete'), { id: 'delete', label: strings.common.delete, glyph: Trash2, danger: true });
+  if (canDeleteThread(thread)) items.push(separator('sep-delete'), deleteItem(thread, options.destinations));
   return items;
 }
 
