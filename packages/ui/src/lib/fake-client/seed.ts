@@ -6,6 +6,7 @@ import { T0 } from './shared';
 import { heavyThread } from './heavy-thread';
 import { longRunThread } from './long-run-thread';
 import { diagramsThread } from './diagrams-thread';
+import { reasoningThread } from './reasoning-thread';
 import { readabilityThread } from './readability-thread';
 import { markdownThread } from './markdown-thread';
 import { longThread, seedThreads } from './threads-seed';
@@ -106,6 +107,10 @@ export function seed(ctx: FakeContext): void {
   if (ctx.diagrams) {
     const diagrams = diagramsThread();
     ctx.threads.set(diagrams.id, diagrams);
+  }
+  if (ctx.reasoning) {
+    const reasoning = reasoningThread();
+    ctx.threads.set(reasoning.id, reasoning);
   }
   if (ctx.markdown) {
     const written = markdownThread();

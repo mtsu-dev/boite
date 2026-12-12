@@ -190,8 +190,14 @@ export type MessagePart =
    * the download. `source` is as on a `file` part.
    */
   | { type: 'artifact'; id: string; mimeType: string; bytes: number; name: string; view?: InlineView; windowCapture?: true; source?: string }
-  /** The model's reasoning as the provider streams it, folded in the UI. */
-  | { type: 'thinking'; text: string; startedAt?: Timestamp; finishedAt?: Timestamp | null; omitted?: number }
+  /**
+   * The model's reasoning as the provider streams it, folded in the UI. A page
+   * asked with `compactThinking` sends a finished step past
+   * `THINKING_INLINE_CHARS` as its first words, with `textDeferred` and
+   * `title`, the line its fold reads from the whole text (null when it has no
+   * words); `messages.thinking` reads the whole text. Neither is persisted.
+   */
+  | { type: 'thinking'; text: string; startedAt?: Timestamp; finishedAt?: Timestamp | null; omitted?: number; textDeferred?: true; title?: string | null }
   | {
       type: 'tool';
       toolId: string;
@@ -390,17 +396,19 @@ export const MESSAGE_PAGE_MAX_BYTES = 12 * 1024 * 1024;
 export const INITIAL_PAGE_BYTES = 128 * 1024;
 /**
  * What a client strips from a page it asks for, for the features its core
- * announced: tool outputs, file contents, pictures and long tool parts stay
- * on the core until a card opens. The app's pages and the transfer bench
+ * announced: tool outputs, file contents, pictures, long tool parts and
+ * finished reasoning stay on the core until a card or a step opens. The app's pages and the transfer bench
  * (`bench/transfer/measure.ts`) ask with the same.
  */
-export function lightPageFlags(features: CoreInfo['features']): { compactTools: true; compactFiles?: true; compactImages?: true; compactToolParts?: true } {
+export function lightPageFlags(features: CoreInfo['features']): { compactTools: true; compactFiles?: true; compactImages?: true; compactToolParts?: true; compactThinking?: true } {
   return {
     compactTools: true,
     ...(features?.threadSnapshots ? { compactFiles: true as const } : {}),
     ...(features?.readingPages ? { compactImages: true as const } : {}),
     // Long tool inputs and diffs too, and no message too heavy to open.
     ...(features?.deferredToolParts ? { compactToolParts: true as const } : {}),
+    // Finished reasoning as its first words: the fold draws only its title.
+    ...(features?.deferredThinking ? { compactThinking: true as const } : {}),
   };
 }
 /** The `maxBytes` of each page a reader scrolls into, above or below the window. */
@@ -555,9 +563,10 @@ export interface MessagesRpcMethods {
    * thinking text so an unchecked reasoning block cannot push a message past
    * `RPC_MAX_FRAME_BYTES`. `omitTools` drops tool parts (`true`) or running
    * tool calls (`'running'`) before measuring page and frame limits.
+   * `compactThinking` sends finished reasoning as `threads.get` does.
    */
   'messages.list': {
-    params: { threadId: ThreadId; before?: MessageId; after?: MessageId; from?: number; limit?: number; maxBytes?: number; compactTools?: boolean; compactFiles?: boolean; compactImages?: boolean; compactToolParts?: boolean; fullText?: boolean; omitThinking?: boolean; omitTools?: boolean | 'running' };
+    params: { threadId: ThreadId; before?: MessageId; after?: MessageId; from?: number; limit?: number; maxBytes?: number; compactTools?: boolean; compactFiles?: boolean; compactImages?: boolean; compactToolParts?: boolean; compactThinking?: boolean; fullText?: boolean; omitThinking?: boolean; omitTools?: boolean | 'running' };
     result: { messages: Message[]; before: MessageId | null; after?: MessageId | null; turns?: Turn[]; offset?: number };
   };
   /** The full output of a tool already visible in this conversation. No filesystem path is accepted. */
@@ -575,6 +584,15 @@ export interface MessagesRpcMethods {
   'messages.toolPart': {
     params: { threadId: ThreadId; messageId: MessageId; toolId: string; diffsOnly?: boolean };
     result: { part: Extract<MessagePart, { type: 'tool' }> };
+  };
+  /**
+   * The whole text of a reasoning step a page sent as its preview
+   * (`textDeferred`), by its index in the message, as journalled. A part that
+   * is not reasoning is refused by name.
+   */
+  'messages.thinking': {
+    params: { threadId: ThreadId; messageId: MessageId; partIndex: number };
+    result: { text: string };
   };
   /**
    * Read one journalled attachment on demand. No filesystem path or executable

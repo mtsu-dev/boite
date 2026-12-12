@@ -40,6 +40,21 @@ export function cacheExpiryMinTokens(rule: Pick<AutoCompact, 'cacheExpiryMinToke
   return rule.cacheExpiryMinTokens === undefined ? CACHE_EXPIRY_MIN_TOKENS[target] : rule.cacheExpiryMinTokens;
 }
 
+/**
+ * The shortest prompt cache `cache-expiry` compacts before while a rule names
+ * none (`AutoCompact.cacheExpiryMinCacheSeconds`), for every type: an hour.
+ * Over the owner's journal from 2026-11-17 to 2026-12-11, on a 5 minute cache
+ * 38% of the conversations the user came back to would have been compacted
+ * within 5 minutes of their return, and 53% within 30 minutes on a 30 minute
+ * cache (`docs/internals/context.md`, "A short prompt cache").
+ */
+export const CACHE_EXPIRY_MIN_CACHE_SECONDS = 3600;
+
+/** The shortest cache lifetime, in seconds, `cache-expiry` compacts before under this rule; null: any. */
+export function cacheExpiryMinCacheSeconds(rule: Pick<AutoCompact, 'cacheExpiryMinCacheSeconds'>): number | null {
+  return rule.cacheExpiryMinCacheSeconds === undefined ? CACHE_EXPIRY_MIN_CACHE_SECONDS : rule.cacheExpiryMinCacheSeconds;
+}
+
 export function effectiveCompaction(settings: Pick<Settings, 'autoCompact' | 'backgroundCompaction' | 'compactionByType' | 'compactionSummary'>, thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'>): CompactionPolicy {
   const target = compactionTarget(thread);
   return settings.compactionByType?.[target] ?? {

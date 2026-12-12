@@ -67,26 +67,29 @@
 
   /**
    * How much the foot gives up to stay on one line, as the list narrows or a figure joins it: 1, the limits' countdown
-   * (the ring's fill stays); 2, the subagents' number; 3, Activity's count moves onto the glyph's shoulder; 4, the work
-   * at hand. Each stays in its name card and label. Measured, since which buttons show varies by machine.
+   * (the ring's fill stays); 2, the subagents' number; 3, the figures' padding; 4, Activity's count moves onto the
+   * glyph's shoulder; 5, the work at hand. Each stays in its name card and label. Measured, since which buttons show
+   * varies by machine.
    */
   let tight = $state(0);
   let foot = $state<HTMLElement>();
-  const TIGHTEST = 4;
+  const TIGHTEST = 5;
+  const whipOn = $derived(featureOn('whip') && !!whipEntry.feature);
   function fit(nav: HTMLElement) {
-    // The last group's edge, not scrollWidth: the hidden name cards hang past the foot too.
-    const last = nav.lastElementChild;
+    // Settings' edge, not scrollWidth: the hidden name cards hang past the foot too.
+    const last = nav.lastElementChild?.lastElementChild;
     const over = () => !!last && last.getBoundingClientRect().right > nav.getBoundingClientRect().right + 0.5;
     flushSync(() => { tight = 0; });
     while (tight < TIGHTEST && over()) flushSync(() => { tight++; });
   }
   $effect(() => {
     const nav = foot;
+    // The slots that come and go: each one shown is watched, since a figure that appears or grows resizes its slot.
+    void [contactsOn, busyLabel, whipOn];
     if (!nav || typeof ResizeObserver === 'undefined') return;
-    // The groups take their content's width, so a figure that appears or grows resizes one of them.
     const observer = new ResizeObserver(() => fit(nav));
     observer.observe(nav);
-    for (const group of nav.querySelectorAll(':scope > .group')) observer.observe(group);
+    for (const slot of nav.querySelectorAll('.slot')) observer.observe(slot);
     return () => observer.disconnect();
   });
   // A figure already given up has no width to change, so a count that moves measures again on its own.
@@ -153,7 +156,7 @@
   </span>
 {/snippet}
 
-<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot">
+<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} class:t5={tight >= 5} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot">
   <div class="group">
     <div class="slot" class:selected={onActivity}>
       <button type="button" class="ghost icon foot-btn" class:on={onActivity} class:counted={waiting > 0} aria-current={onActivity ? 'page' : undefined}
@@ -195,7 +198,7 @@
     <div class="slot extra">
       <Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice name={statusName} />{/snippet}</Deferred>
     </div>
-    {#if featureOn('whip') && whipEntry.feature}
+    {#if whipOn && whipEntry.feature}
       {@const WhipButton = whipEntry.feature.WhipButton}
       <div class="slot extra"><WhipButton name={statusName} /></div>
     {/if}
@@ -228,7 +231,8 @@
   /* Rows still below the fold: a quiet hairline mirrors the scrolled head above. */
   :global(.rail.more) .sidebar-foot { border-top-color: var(--color-border); }
 
-  .group { display: flex; flex: none; align-items: center; gap: 2px; }
+  /* The groups only name the two ends: every slot is the foot's own flex item, so a narrow foot can space them evenly. */
+  .group { display: contents; }
   .grow { flex: 1; min-width: 4px; }
   .slot { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 
@@ -333,17 +337,22 @@
   .slot:has(:global(:focus-visible)) .rail-name { opacity: 1; transform: translateY(0); }
   .slot:has(:global([aria-expanded='true'])) .rail-name { opacity: 0; transition-delay: 0ms !important; }
 
+  /* Narrow, the gap between the two ends would read as a stray hole: every button gets the same share of the room. */
+  @container sidebar (max-width: 279px) {
+    .sidebar-foot { justify-content: space-between; gap: 0; }
+    .grow { display: none; }
+  }
   @container sidebar (max-width: 239px) {
-    .sidebar-foot { --foot-btn: 28px; margin: 0 6px; gap: 0; }
-    .group { gap: 0; }
+    .sidebar-foot { --foot-btn: 28px; margin: 0 6px; }
   }
   /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
   .t1 :global(.limits .countdown) { display: none; }
   .t1 :global(.limits.counting .trigger) { width: var(--foot-btn); padding: 0; }
   .t2 .part.helpers:not(:only-child) { display: none; }
-  .t2 .work-slot :global(button.trigger) { padding: 0 2px; }
-  .t3 .foot-btn.counted { width: var(--foot-btn); padding: 0; }
-  .t3 .count {
+  .t3 .foot-btn.counted { gap: 4px; padding: 0 4px 0 3px; }
+  .t3 .work-slot :global(button.trigger) { gap: 6px; padding: 0 2px; }
+  .t4 .foot-btn.counted { width: var(--foot-btn); padding: 0; }
+  .t4 .count {
     position: absolute;
     left: calc(50% + 3px);
     top: 2px;
@@ -354,11 +363,12 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-full);
-    background: var(--segment-on);
+    background: var(--color-live);
+    color: var(--color-on-live);
     box-shadow: 0 0 0 2px var(--foot-ring);
     font-size: 10px;
   }
-  .t4 .work-slot { display: none; }
+  .t5 .work-slot { display: none; }
   @media (max-width: 720px) {
     .sidebar-foot { display: none; }
   }

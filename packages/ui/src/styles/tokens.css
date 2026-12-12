@@ -83,6 +83,7 @@
   --color-reasoning-on: #ffffff;
   /* Needs you: the one warm colour, and its soft fill behind a count. */
   --color-live: #f5b84a;
+  --color-on-live: var(--color-on-foreground);
   --color-live-soft: rgba(245, 184, 74, 0.12);
   /* A warning that asks nothing of the user (a quota running low, a setting left open): the full ink and its own
      glyph, never the amber, which means only that something needs the user. */
