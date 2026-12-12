@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { store } from './lib/store.svelte';
@@ -21,6 +21,12 @@ import { inbox } from './lib/inbox.svelte';
 import { announcements } from './lib/announcements.svelte';
 import { projectThreadView } from './lib/project-threads.svelte';
 import { agentDirectory } from './lib/agent-directory.svelte';
+import { agentsPage } from './lib/agents-views';
+
+// A loaded CI runner can take most of a wait to transform the mochis page on its first open: load it before the clocks start.
+beforeAll(async () => {
+  await agentsPage.load();
+}, 60_000);
 
 /**
  * The desktop behaviours the UX audit found broken, on the whole app over the

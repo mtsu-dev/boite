@@ -1,11 +1,17 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import type { ThreadId } from '@boite/contracts';
 import { restoreThread } from '../lib/archive';
 import { store } from '../lib/store.svelte';
 import { openWorkbench, query, test, treePaths, type, waitFor } from '../test/app';
+import { appViews } from '../lib/app-views';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+// A loaded CI runner can take most of a wait to transform the panel on its first open: load it before the clocks start.
+beforeAll(async () => {
+  await appViews.RightPanel.load();
+}, 60_000);
 
 test('the file tree lists the root, expands a directory on click and opens a file on its own tab', async () => {
   await openWorkbench();
