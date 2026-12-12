@@ -29,6 +29,14 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+If an update wakes the agent, the line shows the total time spent on your
+request. The time beside "this reply" covers just that reply. Tap the "i"
+on a phone to see it.
+An event that woke the conversation, such as a pull request update or an
+agent delegation, is a short line with where it came from, what happened and
+its time. Select it to unfold what the agent was told, in place. The line
+across the column belongs to the day it opens.
+
 A finished reasoning step in a reply shows as one folded line, its title.
 Opening a long one shows its first words and Loading the rest of the
 reasoning until the rest arrives, on desktop and phone. A step still being
@@ -197,7 +205,10 @@ keeps its name. The header shows the branch.
   checks the branch out there again with all its commits. Changes that were never committed are gone with
   the folder. When that cannot work (the branch is gone, the project folder
   was moved or deleted, or Remove settled worktrees took the folder), the
-  conversation stops sending and shows a card in place of the message box:
+  conversation stops sending. A card in place of the message box shows
+  the last folder. Files saved only there will be missing from a fresh
+  worktree. Restore the folder and choose Check again to use them.
+
   - Check again looks for the folder once more and, when it is back, resumes
     the message that failed.
   - Choose another folder continues in a project you pick, with the
@@ -270,7 +281,8 @@ System Settings > Notifications > Boite.
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up
-  later; the toast offers Undo, or press Ctrl+Z.
+  later; the toast offers Undo, or press Ctrl+Z. The header menu explains
+  where each action sends the thread. Delete asks for confirmation.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.

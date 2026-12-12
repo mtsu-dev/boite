@@ -97,9 +97,9 @@ for (const width of [1280, 390]) {
         await page.waitFor(`document.querySelector('[role=menu]:not(.closing)')`);
       };
       const chooseDelete = async () => {
-        const hasDelete = await page.evaluate<boolean>(`Array.from(document.querySelectorAll('[role=menu]:not(.closing) [role=menuitem]')).some(b => b.textContent.trim() === 'Delete')`);
-        expect(hasDelete).toBe(true);
-        await page.evaluate(`Array.from(document.querySelectorAll('[role=menu]:not(.closing) [role=menuitem]')).find(b => b.textContent.trim() === 'Delete').click()`);
+        const action = '[role=menu]:not(.closing) [role=menuitem][data-value=delete]';
+        expect((await page.text(`${action} .label`)).trim()).toBe('Delete');
+        await page.click(action);
         await page.waitFor(`(() => {
           const dialog = document.querySelector('[data-testid=confirm-dialog]:not(.closing)');
           return dialog && Number(getComputedStyle(dialog).opacity) === 1 && !document.querySelector('[role=menu]');

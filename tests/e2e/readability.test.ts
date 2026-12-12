@@ -487,3 +487,21 @@ test('multiple-choice questions are checkboxes and single-choice ones radios, ea
   }
   await page.send('Emulation.setDeviceMetricsOverride', {width:1300, height:850, deviceScaleFactor:1, mobile:false});
 }, 30_000);
+
+test('search results scroll without shrinking the excerpts on desktop and phone', async () => {
+  await update(`
+    thread.messages[0].parts = [{ type: 'text', text: 'Find this passage in the longer thread. '.repeat(16) }];
+    store.findOpen = true; store.findRequest += 1;
+  `);
+  await page.waitFor(`document.querySelector('${id('find-input')}')`);
+  await page.type(id('find-input'), 'passage');
+  await page.click(id('find-count'));
+  await page.waitFor(`document.querySelectorAll('${id('find-result')}').length >= 16`);
+  for (const width of [1280, 390]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 720 });
+    await page.settleAnimations();
+    expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('find-result-words')}')).every(node =>
+      node.getBoundingClientRect().height + 1 >= parseFloat(getComputedStyle(node).lineHeight))`)).toBe(true);
+  }
+  await page.click(id('find-close'));
+}, 30_000);

@@ -17,6 +17,16 @@ export const strings = {
     noWorktree: 'The project folder is not a git repository, so Boite cannot make a worktree there.',
     projectGone: 'The project folder is gone too.',
     /** The picker Choose another folder opens: the machine's projects, the thread's own checked. */
+    /** Under the card's line: where the thread last worked, `{path}` its folder. */
+    lastPlace: 'Last location:',
+    /** What each way out gives, beside its button's name. */
+    /** A way out's name before what it gives. */
+    meansOf: '{name}:',
+    chooseMeans: 'works in a project folder that exists, with the files already there.',
+    /** `{branch}` is the thread's branch, checked out again from git. */
+    worktreeMeans: 'a new copy of {branch} from git; only committed work comes back.',
+    worktreeMeansDefault: "a new copy of the project's default branch from git; only committed work comes back.",
+    notBack: 'Files that only lived in the missing folder do not come back by themselves: put the folder back, then Check again.',
     pickLabel: 'Continue in',
     noProject: 'No project with a folder on this machine'
   }

@@ -155,12 +155,13 @@
   /**
    * One menu on a desktop and a phone: find, then the frequent actions, then
    * the named group, which opens in place (`Menu.svelte`): its bot, its title,
-   * its folder, its pull request first. A phone's has no path.
+   * its folder, its pull request first. A phone's has no path. Mark done,
+   * Archive and Delete each say where the thread goes (`destinations`).
    */
-  let menuShown = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, phone: mobile.current }) : []);
+  let menuShown = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, phone: mobile.current, destinations: true }) : []);
   /** The right-click's two levels, which the shared context menu swaps through the picks. */
   let toolItems = $derived(thread ? threadToolItems(store, thread, { lead: identity, place: where }) : []);
-  let desktopItems = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true }) : []);
+  let desktopItems = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, destinations: true }) : []);
   /** Every row in view on a desktop: the first level and its group stay short, but a long bot name still wants the room. */
   const MENU_CAP = 560;
   function titleAction(action: string) {

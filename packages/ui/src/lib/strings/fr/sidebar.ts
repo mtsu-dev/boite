@@ -167,6 +167,12 @@ export const fr: Translation = {
     pin: 'Épingler',
     unpin: 'Désépingler',
     archive: 'Archiver',
+    goesTo: {
+      done: 'Va dans Terminés. Restaurez-le là pour le reprendre',
+      archive: "Va dans Archivés et y reste jusqu'à sa restauration",
+      delete: 'Demande confirmation, puis va dans Fils supprimés des paramètres',
+      erase: 'Efface ce fil incognito pour de bon',
+    },
     deleteUnavailable: 'Mettez à jour Boite sur la machine qui héberge ce fil pour le supprimer. Le fil a été conservé.',
     deleteThreadTitle: 'Supprimer « {title} » ?',
     deleteThreadForever: 'Cette machine conserve les fils supprimés jusqu’à leur suppression définitive.',

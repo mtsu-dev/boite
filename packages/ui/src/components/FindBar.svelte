@@ -2,7 +2,10 @@
   import { tick, untrack } from 'svelte';
   import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import type { Message } from '@boite/contracts';
-  import { clearFind, findHits, findRanges, paintFind } from '../lib/find';
+  import { clearFind, findExcerpt, findHits, findRanges, paintFind, type FindHit } from '../lib/find';
+  import { dayLabel } from '../lib/day-breaks';
+  import { dayClock, fullTime } from '../lib/format';
+  import { menuRows, moveMenuFocus } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
 
   /**
@@ -10,6 +13,10 @@
    * the window has not drawn yet is counted; the arrows jump to its message and
    * the page paints what is drawn. Enter goes down, Shift+Enter up, Escape
    * closes and hands the keyboard back to the composer's side of the page.
+   * The count opens every match as a list, by day, each with its time, who
+   * wrote it and its words around it: a pick goes straight to that one.
+   * Closed without a pick, the bar puts the reader back where they were
+   * reading when it opened (`reading`).
    */
   let {
     messages,
@@ -17,6 +24,7 @@
     request,
     jump,
     rowOf,
+    reading,
     onclose
   }: {
     messages: Message[];
@@ -26,8 +34,77 @@
     jump: (messageId: string, part: number, offset: number) => void;
     /** The row of the timeline that draws a part of a message at `offset` of its text, the first part it draws, and where its slice of that text starts. */
     rowOf: (messageId: string, part: number, offset: number) => { id: string; from: number; text?: { start: number } };
+    /** Called once as the bar opens: reads where the reader is and returns what puts them back there. */
+    reading?: () => () => void;
     onclose: () => void;
   } = $props();
+
+  /** Where the reader was when the bar opened; dropped once they pick a match from the list, the passage they chose. */
+  let back: (() => void) | null = untrack(() => reading?.() ?? null);
+  /** The list of every match, opened from the count. */
+  let listOpen = $state(false);
+  let list = $state<HTMLElement>();
+  /** Enough rows to find one by its day or its words; past that, a narrower query does better. */
+  const LIST_CAP = 200;
+  const byId = $derived(new Map(messages.map((message) => [message.id, message])));
+  /** Each match with its message, under the day it opens, oldest first: the order the thread reads. */
+  const entries = $derived.by(() => {
+    if (!listOpen) return [];
+    let day = '';
+    return hits.slice(0, LIST_CAP).flatMap((hit, at) => {
+      const message = byId.get(hit.messageId);
+      if (!message) return [];
+      const label = dayLabel(message.createdAt);
+      const opens = label !== day;
+      day = label;
+      return [{ hit, at, message, day: opens ? label : null }];
+    });
+  });
+
+  function author(message: Message): string {
+    return strings.chat.findAuthor[message.role];
+  }
+
+  /** The reader chose this match: the bar goes there, and closing keeps them on it. */
+  function pick(at: number) {
+    index = at;
+    back = null;
+    listOpen = false;
+    input?.focus();
+  }
+
+  /** Escape or the cross: the search is given up, the reader goes back where they were. */
+  function cancel() {
+    const restore = back;
+    onclose();
+    restore?.();
+  }
+
+  async function openList() {
+    if (hits.length === 0) return;
+    listOpen = !listOpen;
+    if (!listOpen) return;
+    await tick();
+    const current = list?.querySelector<HTMLElement>('[aria-current="true"]');
+    current?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  async function intoList() {
+    if (!listOpen) await openList();
+    await tick();
+    (list?.querySelector<HTMLElement>('[aria-current="true"]') ?? menuRows(list)[0])?.focus();
+  }
+
+  function onlistkey(event: KeyboardEvent) {
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      event.preventDefault();
+      moveMenuFocus(event, menuRows(list));
+    }
+  }
+
+  function excerpt(message: Message, hit: FindHit) {
+    return findExcerpt(message, hit, query);
+  }
 
   let input = $state<HTMLInputElement>();
   let query = $state('');
@@ -92,31 +169,64 @@
     if (event.key === 'Enter') {
       event.preventDefault();
       step(event.shiftKey ? -1 : 1);
-    } else if (event.key === 'Escape') {
-      // Taken here, so the page's Escape does not stop a running turn.
+    } else if (event.key === 'ArrowDown' && hits.length > 0) {
+      // Down from the field goes into the list of matches, opening it.
       event.preventDefault();
-      event.stopPropagation();
-      onclose();
+      void intoList();
     }
   }
+
+  function escape(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (listOpen) {
+      listOpen = false;
+      input?.focus();
+    } else cancel();
+  }
+
+  // A new query closes a list drawn for the last one only when nothing matches any more.
+  $effect(() => {
+    if (hits.length === 0) untrack(() => { listOpen = false; });
+  });
 </script>
 
-<div class="find" role="search" data-testid="find-bar">
-  <input
-    bind:this={input}
-    bind:value={query}
-    {onkeydown}
-    placeholder={strings.chat.findPlaceholder}
-    aria-label={strings.palette.find}
-    spellcheck="false"
-    data-testid="find-input"
-  />
-  <span class="count" data-testid="find-count" aria-live="polite">
-    {#if query.trim()}{hits.length === 0 ? strings.chat.findNone : fill(strings.chat.findCount, { at: String(Math.min(index, hits.length - 1) + 1), total: String(hits.length) })}{/if}
-  </span>
-  <button type="button" class="ghost small icon" title={strings.chat.findPrevious} aria-label={strings.chat.findPrevious} disabled={hits.length === 0} onclick={() => step(-1)} data-testid="find-previous"><ChevronUp size={14} /></button>
-  <button type="button" class="ghost small icon" title={strings.chat.findNext} aria-label={strings.chat.findNext} disabled={hits.length === 0} onclick={() => step(1)} data-testid="find-next"><ChevronDown size={14} /></button>
-  <button type="button" class="ghost small icon" title={strings.common.close} aria-label={strings.common.close} onclick={onclose} data-testid="find-close"><X size={14} /></button>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape belongs to the whole search bar) -->
+<div class="find" role="search" data-testid="find-bar" onkeydown={escape}>
+  <div class="bar">
+    <input
+      bind:this={input}
+      bind:value={query}
+      {onkeydown}
+      placeholder={strings.chat.findPlaceholder}
+      aria-label={strings.palette.find}
+      spellcheck="false"
+      data-testid="find-input"
+    />
+    <!-- The count is the list's door: every match, by day, to go straight to one. -->
+    <button type="button" class="ghost small count" data-testid="find-count" aria-live="polite" aria-expanded={hits.length > 0 ? listOpen : undefined} aria-controls={listOpen ? 'find-results' : undefined}
+      title={hits.length > 0 ? (listOpen ? strings.chat.findListHide : strings.chat.findListShow) : undefined} disabled={hits.length === 0} onclick={() => void openList()}>
+      {#if query.trim()}{hits.length === 0 ? strings.chat.findNone : fill(strings.chat.findCount, { at: String(Math.min(index, hits.length - 1) + 1), total: String(hits.length) })}{/if}
+    </button>
+    <button type="button" class="ghost small icon" title={strings.chat.findPrevious} aria-label={strings.chat.findPrevious} disabled={hits.length === 0} onclick={() => step(-1)} data-testid="find-previous"><ChevronUp size={14} /></button>
+    <button type="button" class="ghost small icon" title={strings.chat.findNext} aria-label={strings.chat.findNext} disabled={hits.length === 0} onclick={() => step(1)} data-testid="find-next"><ChevronDown size={14} /></button>
+    <button type="button" class="ghost small icon" title={strings.chat.findCancel} aria-label={strings.chat.findCancel} onclick={cancel} data-testid="find-close"><X size={14} /></button>
+  </div>
+  {#if listOpen}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div class="results" id="find-results" role="group" aria-label={strings.chat.findListLabel} bind:this={list} onkeydown={onlistkey} data-testid="find-results">
+      {#each entries as entry (entry.at)}
+        {@const words = excerpt(entry.message, entry.hit)}
+        {#if entry.day}<p class="day ui-label" data-testid="find-result-day">{entry.day}</p>{/if}
+        <button type="button" class="result" data-row aria-current={current === entry.hit ? 'true' : undefined} data-testid="find-result" onclick={() => pick(entry.at)}>
+          <span class="meta"><time datetime={new Date(entry.message.createdAt).toISOString()} title={fullTime(entry.message.createdAt)}>{dayClock(entry.message.createdAt)}</time><span class="who" data-testid="find-result-author">{author(entry.message)}</span></span>
+          <span class="words" data-testid="find-result-words">{words.lead}<mark>{words.match}</mark>{words.tail}</span>
+        </button>
+      {/each}
+      {#if hits.length > LIST_CAP}<p class="more ui-label" data-testid="find-results-more">{fill(strings.chat.findListMore, { count: String(hits.length - LIST_CAP) })}</p>{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -126,14 +236,20 @@
     right: 16px;
     z-index: 4;
     display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 4px 4px 4px 10px;
+    flex-direction: column;
+    width: max-content;
+    max-width: calc(100% - 32px);
     border: 1px solid var(--overlay-edge);
     border-radius: var(--radius-overlay);
     background: var(--overlay-surface);
     box-shadow: var(--shadow-overlay);
     animation: pop var(--dur-2) var(--ease-out-quint);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 4px 4px 10px;
   }
   input {
     width: 180px;
@@ -152,13 +268,64 @@
     color: var(--color-muted-foreground);
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
-    text-align: right;
+    justify-content: flex-end;
   }
+  .count:disabled { opacity: 1; cursor: default; }
+  .count[aria-expanded='true'] { color: var(--color-foreground); background: var(--color-active); }
+  /* Every match, under its day: the time and who wrote it, then the words around it. */
+  .results {
+    display: flex;
+    flex-direction: column;
+    width: 360px;
+    max-width: 100%;
+    max-height: min(360px, 50vh);
+    overflow: auto;
+    padding: 4px;
+    border-top: 1px solid var(--color-border);
+    overscroll-behavior: contain;
+  }
+  .day {
+    margin: 6px 8px 2px;
+    color: var(--color-subtle);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .result {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    height: auto;
+    min-height: var(--control);
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--color-foreground);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+  }
+  .result:hover, .result:focus-visible { background: var(--color-hover); }
+  .result[aria-current='true'] { background: var(--color-active); }
+  .meta { display: flex; gap: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .who { font-weight: 600; }
+  .words { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
+  .words mark { border-radius: 2px; background: color-mix(in oklch, var(--color-live) 35%, transparent); color: inherit; font-weight: 600; }
+  .more { margin: 6px 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); }
   @media (max-width: 720px) {
     .find {
       left: 12px;
       right: 12px;
+      width: auto;
+      max-width: none;
     }
+    .results { width: auto; }
+    /* A finger's row, and a count a thumb can open. */
+    .result { min-height: var(--touch-target); }
+    .count { min-height: var(--touch-target); }
     input {
       flex: 1;
       width: auto;
