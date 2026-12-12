@@ -511,8 +511,9 @@ function ensureThreadJob(api: Native, threadId: string): ThreadJob | null {
   nextKey += 1;
   associatePort(api, handle, key);
 
-  const cap = holdsConversationQuota(threadId) ? limits.threadMemoryCapMb * 1.1 : 0;
-  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, cap, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
+  // The cap is read at each write: a settings change reapplies it to the jobs already open.
+  const quota = holdsConversationQuota(threadId);
+  const startup = new StartupPriority((active) => applyMemoryLimit(api, handle, quota ? limits.threadMemoryCapMb * 1.1 : 0, active ? NORMAL_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS));
   const job: ThreadJob = { handle, startup, key, pids: new Set(), lastCpu100ns: 0n, lastSampleAt: 0, forgotten: false };
   startup.apply();
   threadJobs.set(threadId, job);
