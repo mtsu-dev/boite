@@ -263,7 +263,7 @@
 
 <div class="effort" bind:this={root} {onfocusout}>
   {#if readonly}
-  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={hint || chipTitle} aria-label={chipName} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={note.open ? undefined : hint || chipTitle} aria-label={chipName} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
     {@render face()}
   </button>
   {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-effort-note" />{/if}
@@ -273,7 +273,7 @@
     class="ui-chip trigger"
     aria-haspopup="dialog"
     aria-expanded={popover.open}
-    title={hint || chipTitle}
+    title={popover.open ? undefined : hint || chipTitle}
     data-testid="composer-effort"
     {disabled}
     bind:this={trigger}

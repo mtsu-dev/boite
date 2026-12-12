@@ -48,10 +48,14 @@ test('a model whose agent keeps its own level reads Default, with no level lit, 
 test('a known level lights its dots and names itself', () => {
   open('low', vi.fn());
   expect(query('[data-testid=composer-effort]').textContent?.trim()).toBe('Effort Low');
-  // A narrow composer hides the words: the tooltip still names the level.
-  expect(query('[data-testid=composer-effort]').getAttribute('title')).toBe('Effort: Low. How long the agent thinks before it answers: higher is slower and uses more quota.');
   expect(Array.from(document.querySelectorAll('[data-testid=composer-effort-menu] .dot.on')).map(dot => dot.getAttribute('data-dot'))).toEqual(['off', 'low']);
   expect(document.querySelector('[data-testid=composer-effort-menu] .thumb')).not.toBeNull();
+  // The open popover says it all: no tooltip stays over it or the draft.
+  expect(query('[data-testid=composer-effort]').hasAttribute('title')).toBe(false);
+  query<HTMLButtonElement>('[data-testid=composer-effort]').click();
+  flushSync();
+  // A narrow composer hides the words: the tooltip still names the level.
+  expect(query('[data-testid=composer-effort]').getAttribute('title')).toBe('Effort: Low. How long the agent thinks before it answers: higher is slower and uses more quota.');
 });
 
 test('a level picked on such a model can be handed back to the agent with Default', () => {

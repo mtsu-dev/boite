@@ -1,5 +1,5 @@
 import { experimentStartRefusal, threadActive } from '@boite/contracts';
-import type { ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
+import type { ActivityIteration, ActivityTurn, AgentTask, Attachment, ComposerChoice, GoalReview, MessagePart, RpcParams, ThreadActivity, ThreadSummary, Turn } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';
 import { isAgentHeld } from './agents/runtime.ts';
@@ -41,6 +41,8 @@ type ComposerFollowUp = { turnId: string; requestId: string; kind: 'goal' | 'loo
 export class ActivityStore {
   readonly #states = new Map<string, ThreadActivity>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The loop iterations the last undo cut, kept while their messages can still come back. */
+  readonly #cutIterations = new Map<string, { loop: NonNullable<ThreadActivity['loop']>; runs: ActivityIteration[]; iterations: number; status: 'active' | 'paused' | 'complete' }>();
   readonly #ownTurns = new Map<string, { kind: 'goal' | 'loop'; generation: number; iteration: number }>();
   readonly #generations = new Map<string, number>();
   readonly #goalListeners = new Set<(event: GoalOutcome) => void>();
@@ -115,6 +117,7 @@ export class ActivityStore {
         const thread = payload as { id: string; archived: boolean };
         if (thread.archived) this.pauseAll(thread.id);
       }
+      if (name === 'message.truncated' || name === 'message.restored') this.#followRewind((payload as { threadId: string }).threadId);
       if (name === 'thread.removed' && !(payload as { undoable?: boolean }).undoable) {
         const { threadId } = payload as { threadId: string };
         const review = this.#reviewing.get(threadId);
@@ -671,6 +674,32 @@ export class ActivityStore {
       if (run.threadId !== threadId) continue;
       try { this.#core.threads.stopTurn(reviewer); } catch (error) { this.#core.log('warn', `goal review ${reviewer}: ${messageOf(error)}`); }
     }
+  }
+
+  /**
+   * An undo that cuts a loop's last iterations takes them off the loop's count, so the bar and the
+   * conversation agree; a finished loop it reopens waits paused. Putting the messages back brings them back.
+   */
+  #followRewind(threadId: string): void {
+    const loop = this.#states.get(threadId)?.loop;
+    if (!loop) return;
+    const present = (turnId: string) => { for (const _ of this.#core.journal.walkTurnMessages(threadId, turnId, { blobs: false })) return true; return false; };
+    const held = this.#cutIterations.get(threadId);
+    if (held?.loop === loop && held.runs.every(run => present(run.turnId))) {
+      this.#cutIterations.delete(threadId);
+      loop.history = [...(loop.history ?? []), ...held.runs].sort((a, b) => a.iteration - b.iteration).slice(-50);
+      loop.iterations = Math.max(loop.iterations, held.iterations);
+      if (held.status === 'complete' && loop.status === 'paused') { loop.status = 'complete'; loop.nextRunAt = null; }
+      this.#save(threadId);
+      return;
+    }
+    const cut = (loop.history ?? []).filter(run => run.status !== 'running' && !present(run.turnId));
+    if (!cut.length) return;
+    this.#cutIterations.set(threadId, { loop, runs: cut, iterations: loop.iterations, status: loop.status });
+    loop.history = loop.history!.filter(run => !cut.includes(run));
+    loop.iterations = Math.min(loop.iterations, Math.min(...cut.map(run => run.iteration)) - 1);
+    if (loop.status === 'complete') { loop.status = 'paused'; loop.nextRunAt = null; }
+    this.#save(threadId);
   }
 
   #save(threadId: string): void {

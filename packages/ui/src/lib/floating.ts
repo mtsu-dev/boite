@@ -260,6 +260,9 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   content.observe(node, { childList: true, subtree: true, characterData: true });
   const anchor = options.anchor();
   if (anchor) observer.observe(anchor);
+  // A chip's menu stands over the whole message box: the box growing or shrinking under it (a resized window) moves the chip.
+  const card = options.placement === 'top' ? anchor?.closest<HTMLElement>('[data-testid=composer]') : null;
+  if (card && card !== anchor) observer.observe(card);
   const sideAnchor = options.sideAnchor?.();
   if (sideAnchor) observer.observe(sideAnchor);
   // A control arriving in the list's foot moves the trigger without resizing it or the rail.

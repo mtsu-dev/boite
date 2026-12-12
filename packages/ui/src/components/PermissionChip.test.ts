@@ -110,3 +110,17 @@ test('a letter typed at the open list closes it and goes to the message box, non
   expect(chip().getAttribute('aria-expanded')).toBe('false');
   expect(onpick).not.toHaveBeenCalled();
 });
+
+test('the chip keeps no tooltip while its menu is open, so none stays over the draft or the choice', async () => {
+  mounted = mount(PermissionChip, { target: document.body, props: { items: ITEMS, active: 'default', onpick: vi.fn() } });
+  flushSync();
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
+  chip().click();
+  flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(menu()).not.toBeNull();
+  expect(chip().hasAttribute('title')).toBe(false);
+  chip().click();
+  flushSync();
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
+});

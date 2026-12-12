@@ -153,7 +153,8 @@ removing one also stops the turn it is running.
 While a turn of a loop runs, the bar's Stop the turn and pause the loop
 button is its one stop; Escape does the same. After a
 restart of Boite, press resume to continue. Archiving the conversation pauses
-them.
+them. Undoing a loop's turns takes them off its count: a finished loop waits
+paused, ready to resume, and putting the turns back returns them.
 
 In a Claude conversation, a job Claude schedules for itself keeps it running
 after the turn until the job is over or removed. Stop or archiving the

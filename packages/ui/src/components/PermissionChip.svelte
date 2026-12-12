@@ -120,13 +120,13 @@
 
 <div class="permission" bind:this={root}>
   {#if readonly}
-    <button type="button" class="ui-chip trigger readonly" class:caution data-testid="composer-mode" title={hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+    <button type="button" class="ui-chip trigger readonly" class:caution data-testid="composer-mode" title={note.open ? undefined : hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
     </button>
     {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-mode-note" />{/if}
   {:else}
-    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current ? fill(strings.composer.chipValue, { name: current.label, value: current.title }) : strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
+    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={popover.open ? undefined : hint || (current ? fill(strings.composer.chipValue, { name: current.label, value: current.title }) : strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
       <!-- The chevron the model chip has: all three read as controls that open. -->
