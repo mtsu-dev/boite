@@ -9,6 +9,7 @@ import * as palette from '../lib/palette';
 import * as themePresets from '../lib/theme-presets';
 import { followDesktopOf, setExperiment } from '../lib/experiments';
 import { seedPaletteQuery } from '../lib/palette-typeahead';
+import { strings } from '../lib/strings';
 
 let running: Record<string, unknown> | null = null;
 let store: Store;
@@ -624,7 +625,7 @@ test('a long query is held to the words the search reads, typed, pasted or carri
   expect(input.value).toBe(long.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
 });
 
-test('a phone lists the commands without their chords', async () => {
+test('a phone lists the commands without their chords, under a placeholder its field holds whole', async () => {
   const wide = window.matchMedia;
   const phone = (query: string) => ({ matches: query.includes('max-width: 720px'), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false });
   if (running) await unmount(running, { outro: false });
@@ -638,6 +639,10 @@ test('a phone lists the commands without their chords', async () => {
     expect(rows()).not.toContain('sidebar');
     expect(document.querySelector('[data-testid=palette-row] .kbd')).toBeNull();
     expect(document.querySelector('[data-testid=palette-legend]')).toBeNull();
+    // A focused field drops its ellipsis: the long sentence would stop mid-word beside the close button.
+    const input = document.querySelector<HTMLInputElement>('[data-testid=palette-input]')!;
+    expect(input.placeholder).toBe(strings.palette.searchAll);
+    expect(input.getAttribute('aria-label')).toBe(strings.palette.placeholder);
   } finally {
     vi.unstubAllGlobals();
     window.matchMedia = wide;
