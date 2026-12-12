@@ -691,7 +691,8 @@ desktop shell answers what a webview cannot (`user_presence`): whether its
 window is the one in front, and on Windows how long the whole session has gone
 without a key or a mouse move (`GetLastInputInfo`), so a window left in front
 of an empty chair or a locked screen stops counting. A browser counts input on
-the page. The page repeats its report every 10 seconds and the core believes it
+the page; a pointer that stays in place is none, though WebKit sends it a
+`pointermove` each time the page moves under it. The page repeats its report every 10 seconds and the core believes it
 for 25, so a phone that iOS suspends before it can say so (`pagehide`,
 `freeze`) stops counting within that time.
 
