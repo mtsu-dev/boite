@@ -10,6 +10,7 @@ import { TestComposerCore } from '../test/composer-core';
 import { RpcFailure } from '../lib/client';
 import { runCommand } from '../lib/commands.svelte';
 import { actionNotice } from '../lib/action-notice.svelte';
+import { latest } from '../lib/latest.svelte';
 import { defaultPrefs, PREFS_STORAGE_KEY, STASH_STORAGE_KEY } from '../lib/prefs';
 import { Store, store } from '../lib/store.svelte';
 import { repliesOf, sendAnswer, TYPING_PAUSE_MS } from '../lib/question-reply.svelte';
@@ -955,6 +956,20 @@ test('each queued prompt is a dashed bubble above the composer card: a press edi
   flushSync();
   await waitFor(() => input().value === 'first pending');
   expect(store.composerStates['t-trace']!.queued).toEqual([]);
+});
+
+test('a prompt queued behind a running turn takes the reader to the end of the conversation', async ({ queueApp: _app }) => {
+  await store.open('t-trace');
+  await store.client!.call('turns.start', { threadId: 't-trace', prompt: 'Wait [permission]' });
+  await waitFor(() => store.openThread?.status === 'waiting');
+  vi.spyOn(store, 'answer').mockResolvedValue(false);
+  // Scrolled up in the history: the timeline lends its way back to the end.
+  const jump = vi.fn();
+  latest.jump = jump;
+  await type('while you work');
+  press('Enter');
+  await waitFor(() => store.composerStates['t-trace']?.queued.length === 1);
+  expect(jump).toHaveBeenCalledTimes(1);
 });
 
 test('ArrowUp removes the latest queued prompt and restores its images for editing', async ({ queueApp: _app }) => {
