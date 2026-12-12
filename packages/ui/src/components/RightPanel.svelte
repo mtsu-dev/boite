@@ -4,7 +4,7 @@
   import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, Minimize2, X, GripHorizontal, PanelRightClose, PanelsTopLeft } from '@lucide/svelte';
   import { floatingPanel, RESIZE_DIRECTIONS } from '../lib/floating-panel';
   import { browserBridge } from '../lib/browser-bridge';
-  import { stripOverflows } from '../lib/strip-overflow';
+  import { observeStripOverflow } from '../lib/strip-overflow';
   import { longPress } from '../lib/long-press';
   import { dragTab, openTabMenu, tabMentions } from '../lib/tab-menu';
   import { controlMenu, CONTROLS_SECTION } from '../lib/controls';
@@ -142,19 +142,6 @@
     return availableTo(kind, inShell, store.owner);
   }
 
-  function measure(): void {
-    const node = tabs;
-    // A strip with no width yet, a phone's sheet still coming in, has nothing to
-    // measure: the observer calls again once it has one. Measured at zero, 44 px
-    // chevrons wider than the tabs flipped the state on every run.
-    if (!node || node.clientWidth === 0) return;
-    tabsWidth = node.clientWidth;
-    const gap = parseFloat(getComputedStyle(node.parentElement ?? node).columnGap) || 0;
-    const room = [...(node.parentElement?.querySelectorAll<HTMLElement>(':scope > .chev') ?? [])].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
-    overflowing = stripOverflows(node.scrollWidth, node.clientWidth, room, untrack(() => overflowing));
-    readEdges();
-  }
-
   /** Which ends of the strip hide a tab: that end fades instead of cutting a label in half, and its chevron rests. */
   let hiddenStart = $state(false);
   let hiddenEnd = $state(false);
@@ -171,21 +158,11 @@
     // The strip is remeasured when its width or its content changes: the showing tab carries its name.
     void surfaces.length;
     void panel.activeSurfaceId;
-    untrack(measure);
-    // jsdom lays nothing out and ships no ResizeObserver: the strip still renders.
-    if (typeof ResizeObserver === 'undefined') return;
-    // The chevrons resize the observed tabs: toggling them inside the callback
-    // was a resize the observer could not deliver that frame (a loop error).
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
+    return observeStripOverflow(node, (width, overflows) => {
+      tabsWidth = width;
+      overflowing = overflows;
+      readEdges();
     });
-    observer.observe(node);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
   });
 
   // Reveal the selection when the strip narrows, including a resize that keeps
