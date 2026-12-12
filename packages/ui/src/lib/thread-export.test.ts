@@ -577,3 +577,13 @@ test('export omits tool parts on the wire when tools are unchecked and omits run
   await loadAllThreadMessages(client, 't-trace', { ...clean, includeDiffs: true });
   expect(call).toHaveBeenCalledWith('threads.get', expect.objectContaining({ threadId: 't-trace', omitTools: 'running', omitThinking: true }));
 });
+
+test('an export with reasoning reads it whole, never as the preview a light page sends', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const call = vi.spyOn(client, 'call');
+  await loadAllThreadMessages(client, 't-trace', { ...clean, includeThinking: true }, undefined, { deferredToolParts: true, deferredThinking: true });
+  const pages = call.mock.calls.filter(([method]) => method === 'threads.get' || method === 'messages.list');
+  expect(pages.length).toBeGreaterThan(0);
+  for (const [, params] of pages) expect(params).not.toHaveProperty('compactThinking');
+  expect(pages[0]![1]).toMatchObject({ compactToolParts: true });
+});
