@@ -500,7 +500,7 @@ export function rankTools<T extends CatalogEntry>(catalog: T[], query: string, l
  * A schema within SCHEMA_MAX characters of JSON: unchanged when it fits;
  * else its descriptions shortened, then the nested ones dropped, then each
  * top-level argument cut to its type and a short description, then to its
- * type, then the arguments that fit. The required list always stays.
+ * type, then the arguments that fit, the required ones first.
  */
 export function compactSchema(schema: unknown): unknown {
   const fits = (value: unknown) => JSON.stringify(value).length <= SCHEMA_MAX;
@@ -515,12 +515,20 @@ export function compactSchema(schema: unknown): unknown {
     const smaller = step(schema);
     if (fits(smaller)) return smaller;
   }
+  const all = isRecord(schema.properties) ? schema.properties : {};
+  const required = Array.isArray(schema.required) ? schema.required.filter((name): name is string => typeof name === 'string') : undefined;
   const properties: Record<string, unknown> = {};
-  const required = Array.isArray(schema.required) ? schema.required : undefined;
-  const shell = { type: 'object', properties, ...(required ? { required } : {}) };
-  for (const [name, property] of Object.entries(isRecord(schema.properties) ? schema.properties : {})) {
-    properties[name] = isRecord(property) ? typeOf(property) : {};
-    if (!fits(shell)) { delete properties[name]; break; }
+  const kept: string[] = [];
+  const shell = { type: 'object', properties, ...(required ? { required: kept } : {}) };
+  for (const name of new Set([...(required ?? []), ...Object.keys(all)])) {
+    const isRequired = required?.includes(name) === true;
+    if (isRequired) kept.push(name);
+    if (name in all) properties[name] = isRecord(all[name]) ? typeOf(all[name]) : {};
+    if (!fits(shell)) {
+      delete properties[name];
+      if (isRequired) kept.pop();
+      break;
+    }
   }
   return shell;
 }

@@ -214,3 +214,14 @@ test('a schema too large for a search answer is cut to its size with its top-lev
   const small = { type: 'object', properties: { said: { type: 'string', description: 'What to say.' } } };
   expect(compactSchema(small)).toEqual(small);
 });
+
+test('a schema whose required list alone passes the size keeps the required arguments that fit', () => {
+  const names = Array.from({ length: 200 }, (_, at) => `order_line_field_${at}`);
+  const schema = { type: 'object', properties: Object.fromEntries(names.map(name => [name, { type: 'string' }])), required: names };
+  expect(JSON.stringify(names).length).toBeGreaterThan(SCHEMA_MAX);
+  const compact = compactSchema(schema) as { properties: Record<string, unknown>; required: string[] };
+  expect(JSON.stringify(compact).length).toBeLessThanOrEqual(SCHEMA_MAX);
+  expect(compact.required.length).toBeGreaterThan(0);
+  expect(compact.required).toEqual(names.slice(0, compact.required.length));
+  expect(Object.keys(compact.properties)).toEqual(compact.required);
+});
