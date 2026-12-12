@@ -15,7 +15,7 @@ export function continuation(core: Core, rootId: string, childId: string): { req
   if (!child || child.archived || !turn || childBusy(core, child)) return null;
   const lost = withLoad(core, child).backgroundWait?.state === 'interrupted' || unwoken(core, child.id) !== null;
   if (turn.status === 'done' && !lost) return null;
-  const why = turn.status === 'done' ? 'its background work ended without waking it' : `it ended ${turn.status}${turn.error ? `: ${turn.error}` : ''}`;
+  const why = turn.status === 'done' ? 'its background work ended without waking it' : `it ended ${turn.status}${turn.error ? `: ${turn.error.slice(0, 1000)}` : ''}`;
   const requestId = `resume:${turn.id}`;
   const sent = core.journal.db.query('SELECT status FROM delegation_messages WHERE sender_id = ? AND (request_id = ? OR substr(request_id, 1, ?) = ?)').all(rootId, requestId, requestId.length + 1, `${requestId}:`) as { status: string }[];
   if (sent.some(row => row.status !== 'rejected')) return null;
