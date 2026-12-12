@@ -556,12 +556,16 @@ agent's `--version`, and an agent's own updater can open a console window.
 
 Set the repository Actions secret `ANTHROPIC_API_KEY` to enable English
 notes. The optional variable `BOITE_NOTES_MODEL` selects the Messages API
-model (default `claude-opus-5-5`). A changed Nightly on main and a candidate
-on a release branch each prepare the note once before packaging. Dry runs
-send nothing. Only that step receives the key. It sends up to 1,000 commit
-subjects (240 characters each) from the release range to Anthropic, with no
-tools. Installed apps never receive this key. An explicit translation in
-Activity uses the [title model](titles.md#which-model-writes-it) instead.
+model. The default is `claude-opus-5-5` with high effort. Other models use
+their own effort defaults. A changed Nightly on main and a candidate on a
+release branch each prepare the note once before packaging. Dry runs send
+nothing. Only that step receives the key. It skips internal changes and
+duplicates, then sends up to 1,000 commit subjects (240 characters each),
+newest first. The JSON list is limited to 16 KiB, the response to 8,192
+tokens including reasoning. The step uses no tools and makes no retries.
+The step waits up to five minutes. The commit history remains available on GitHub.
+Installed apps never receive this key. Translating a note in Activity uses
+the [title model](titles.md#which-model-writes-it) instead.
 
 `scripts/ci/version-note.ts` checks section sizes and plain
 text before writing the `version-note` artifact. The desktop packages and

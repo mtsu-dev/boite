@@ -115,9 +115,21 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
-  /** The thread `trace` belongs to, and whether the trace surface is on screen to read it. */
   tracedThreadId: ThreadId | null = null;
-  traceWatched = false;
+  // Trace and Work details can both be visible. Closing either leaves the other subscribed.
+  private traceReaders = new Map<symbol, ThreadId>();
+  get traceWatched() { return this.traceReaders.size > 0; }
+
+  watchTrace(): () => void {
+    const reader = Symbol();
+    const id = this.ctx.store.openThread?.id;
+    if (!id) return () => {};
+    const first = ![...this.traceReaders.values()].includes(id);
+    this.traceReaders.set(reader, id);
+    if (first) untrack(() => void this.refreshTrace());
+    return () => { this.traceReaders.delete(reader); };
+  }
+
   private traceRead = 0;
 
   constructor(private readonly ctx: StoreContext) {}

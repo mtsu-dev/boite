@@ -1383,7 +1383,7 @@ around it. It never brings up its model or effort unless the user does
 The card is asked without stopping and outlives its turn.
 Apply (`agents.settings.apply`, owner only) goes through the same checks as the
 mochi's settings page, and for projects the owner can untick part of the
-proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.1-sol`),
+proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.3-astra`),
 on any provider signed in on the machine; a model id of the mochi's own provider
 needs no prefix. On its own provider the mochi keeps its account, on another it
 takes that provider's signed-in default; an account the owner granted only to

@@ -13,7 +13,7 @@
 </script>
 
 {#if source}
-  <details bind:open={expanded} data-testid="proof-output">
+  <details class="proof-output" bind:open={expanded} data-testid="proof-output">
     <summary class:failed={source.status === 'error'}>
       {source.status === 'error' ? strings.chat.proofError : strings.chat.proofDone}
       {#if source.exitCode != null} · {fill(strings.chat.toolExitCode, { code: String(source.exitCode) })}{/if}
@@ -34,7 +34,7 @@
     {/if}
   </details>
 {:else}
-  <div>{strings.chat.proofUnknown}</div>
+  <div class="proof-output">{strings.chat.proofUnknown}</div>
 {/if}
 
 <style>

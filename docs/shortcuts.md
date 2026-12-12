@@ -40,8 +40,10 @@ While a terminal has the keyboard, its own shortcuts come first:
 Pin, rename, archive, Regenerate title, the theme and a few Settings tabs have
 no default shortcut; you can give them one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
-characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
-itself.
+characters. Hold Alt to see numbers on the first nine rows. Each number stays
+with its thread until you release Alt, even when a new thread appears above
+it. If a row disappears, its number does nothing until you release Alt.
+In a plain browser tab, the browser keeps Ctrl+Shift+T for itself.
 
 ## Change a shortcut
 
