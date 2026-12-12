@@ -43,6 +43,8 @@ export const DEVICE_SECRET_FILE =
  * association scope checks are installed; see docs/internals/contacts.md for permissions.
  */
 export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  // Paired devices may review and annotate existing designs in the thread folder.
+  'design.list', 'design.get', 'design.annotate',
   // Paired apps share the owner's composer and its validated, content-addressed attachments.
   'composer.list', 'composer.put', 'composer.asset.put', 'composer.asset.get',
   'composer.listPage', 'composer.get', // Bounded and individual reads of the same composer records.
@@ -294,6 +296,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
 
 /** Push events must not bypass the read permissions enforced on RPC calls. */
 export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
+  'design.updated',
   'composer.updated', // Same metadata composer.list exposes, without attachment bytes or subscription routing.
   'composer.revision', // Point-read hint for a shared composer record.
   'sharedProjects.changed', // Direct delivery only to the connection's exact subscribed association and source.
@@ -479,6 +482,15 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
+  ['design.list', 'designs stored under .boite/designs/ in its working directory'],
+  ['design.get', 'artboards, tokens and user pins of one design in its working directory'],
+  ['design.create', 'creating a design folder under .boite/designs/ in its working directory'],
+  ['design.save', 'updating layout, edges, tweaks and tokens of a design in its working directory'],
+  ['design.frame.write', 'adding or updating an artboard HTML file under .boite/designs/'],
+  ['design.frame.remove', 'removing an artboard from a design under .boite/designs/'],
+  ['design.annotate', 'adding or resolving design feedback pins inside its thread'],
+  ['design.import', 'converting a Figma, Claude Design or HTML export into .boite/designs/'],
+  ['design.extractSystem', 'reading CSS custom properties from stylesheets in its working directory'],
   ['panel.open', 'showing the user a file, a diff or a page instead of pasting it into the transcript'],
   ['browser.command', 'the headless browser its own conversation has on this machine, which it could start from its shell anyway; never another conversation\'s tabs'],
   ['devices.list', 'the simulators and emulators its SDK lists on this machine; adb and xcrun are already within its shell\'s reach'],
@@ -727,7 +739,7 @@ export function mayHearEvent(name: RpcEventName, principal: Principal, permissio
 }
 
 /** Events any socket hears only while it is subscribed to the thread they name. */
-export const SUBSCRIBED_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>(['collaboration.changed', 'delegation.changed', 'workflows.changed']);
+export const SUBSCRIBED_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>(['design.updated', 'collaboration.changed', 'delegation.changed', 'workflows.changed']);
 
 /** The thread an event is about, when its payload names one. */
 export function eventThreadId(payload: unknown): string | null {

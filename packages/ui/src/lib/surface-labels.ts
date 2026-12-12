@@ -17,6 +17,7 @@ export const CARDS: { kind: SurfaceKind; key: string }[] = [
   // One browser: the conversation's, which the agent drives too. On the app's
   // own core it is the app's webview, elsewhere frames from the thread's machine.
   { kind: 'agent-browser', key: 'B' },
+  { kind: 'design', key: 'G' },
   { kind: 'device', key: 'D' },
   { kind: 'changes', key: 'C' },
   { kind: 'files', key: 'F' },
@@ -46,6 +47,7 @@ export function kindName(kind: SurfaceKind): string {
   if (kind === 'browser' || kind === 'agent-browser') return strings.rightPanel.browser;
   if (kind === 'changes') return strings.rightPanel.changes;
   if (kind === 'files') return strings.rightPanel.files;
+  if (kind === 'design') return strings.rightPanel.design;
   if (kind === 'device') return strings.rightPanel.device;
   if (kind === 'window') return strings.rightPanel.window;
   if (kind === 'file') return strings.rightPanel.file;
@@ -62,7 +64,7 @@ export function kindName(kind: SurfaceKind): string {
  * the trace read what only the owner may ask for.
  */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
-  if (kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
+  if (kind === 'design' || kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
   return kind === 'browser' ? inShell : owner;
 }
 

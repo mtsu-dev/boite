@@ -101,6 +101,7 @@ import { FakeWorkflows } from './workflows';
 import { initialDesktopUpdate, initialServerUpdate } from './server-update';
 import { observeLog } from './logs';
 import { addGoalCard, agentTodos, followGoal, unlinkGoalCards } from './todos';
+import type { FakeDesignRecord } from './design';
 import { applyPolicy, lockedSettingsOf, policyFixture } from './policy';
 import type { FakeWorktree } from './worktrees';
 import { workflowThere, type DelegationRow } from './delegation-machine';
@@ -239,6 +240,7 @@ function tokenStream(): number | undefined {
 type Rest<F> = F extends (ctx: FakeContext, ...rest: infer R) => unknown ? R : never;
 
 export class FakeContext {
+  readonly designs = new Map<string, Map<string, FakeDesignRecord>>();
   readonly composerClientId = secureId();
   readonly composer: FakeComposerState;
   hasProtectedInput(threadId: ThreadId): boolean {

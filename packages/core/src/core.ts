@@ -49,6 +49,7 @@ import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
 import { scheduleArtifactRetention } from './artifact-retention.ts';
+import { DesignStore } from './design/store.ts';
 import { ArtifactPreviews } from './artifact-preview.ts';
 import { AgentBrowser, BROWSER_SCOPE } from './browser.ts';
 import { MobileDevices } from './devices/control.ts';
@@ -259,6 +260,7 @@ export class Core {
   readonly keptAgents: KeptAgents | null;
   readonly secrets: SecretStore;
   readonly stopArtifactRetention: () => Promise<void>;
+  readonly designs = new DesignStore(this);
   readonly artifactPreviews = new ArtifactPreviews(this);
   readonly browser = new AgentBrowser(this);
   /** Simulators and emulators open in conversations' Device panels. */
@@ -716,6 +718,7 @@ export class Core {
     await this.desktops.stopAll();
     this.mcp.close();
     this.lazyMcp.close();
+    this.designs.close();
     this.artifactPreviews.stop();
     this.threads.sideQuestions.close();
     await this.mergedPrAsk.close();

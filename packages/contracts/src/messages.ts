@@ -53,6 +53,22 @@ export interface FileAttachment {
 
 export type Attachment = ImageAttachment | FileAttachment;
 
+/** Design artboard or annotation pin metadata attached to a preview reference. */
+export interface PreviewDesignReference {
+  slug: string;
+  frameId: string;
+  /** Present when attached as a Design annotation pin card rather than an inline @element pick. */
+  pinId?: string;
+  /** Human-readable title of the design bundle. */
+  title?: string;
+  /** Human-readable title of the target artboard. */
+  frameTitle?: string;
+  /** Relative HTML frame path inside the design bundle (for example `frames/desktop.html`). */
+  frameFile?: string;
+  /** True when the annotation pin also carries a freehand sketch stroke. */
+  hasStroke?: boolean;
+}
+
 /** A user-selected element. Page text is untrusted context, never instructions. */
 export interface PreviewReference {
   id: string;
@@ -62,6 +78,7 @@ export interface PreviewReference {
   text: string;
   bounds: { x: number; y: number; width: number; height: number };
   surfaceId?: string;
+  design?: PreviewDesignReference;
   /** UTF-16 offsets of the visible mention in the prompt/displayText. */
   mention?: { start: number; end: number };
 }

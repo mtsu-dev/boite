@@ -3,6 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   rightPanel: {
+    design: 'Design',
     backToChat: 'Revenir à la discussion',
     resize: 'Redimensionner le panneau, double-clic pour réinitialiser',
     maximize: 'Agrandir le panneau',
@@ -27,6 +28,7 @@ export const fr: Translation = {
     findPanel: 'Chercher un panneau',
     noPanelMatch: 'Aucun panneau ne correspond',
     roles: {
+      design: 'Examiner les maquettes et envoyer les annotations dans la discussion',
       board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de ce fil',
       trace: 'Les programmes que lance ce fil', messages: 'Ce que cet agent et les autres agents se sont écrit',
       coordination: "Laisser d'autres agents trouver ce fil et lui écrire",

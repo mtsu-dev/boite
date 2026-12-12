@@ -29,6 +29,7 @@ the feature is for.
 ## Beside the chat
 
 - [The right panel](panel.md): changes, files, tasks and pull requests.
+- [Design canvas](design.md): artboards, imports and feedback pins.
 - [Files and previews](files-and-previews.md): attachments, previews, diagrams and formulas.
 - [The terminal](terminal.md): a shell under the chat.
 - [The agent's browser](browser.md): let an agent use a web page, and watch it.

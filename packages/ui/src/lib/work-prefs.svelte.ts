@@ -32,6 +32,7 @@ const CONTROL_IDS = [
   'panel.agent-browser',
   'panel.changes',
   'panel.files',
+  'panel.design',
   'panel.tasks',
   'panel.trace',
   'panel.device'

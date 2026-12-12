@@ -1,3 +1,8 @@
+<script module lang="ts">
+  import { LazyComponent } from '../lib/lazy-component.svelte';
+  const designSurface = new LazyComponent(() => import('./design/DesignSurface.svelte'));
+</script>
+
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount, tick, untrack } from 'svelte';
@@ -28,6 +33,7 @@
   import DelegationSurface from './DelegationSurface.svelte';
   import AgentMessagesSurface from './AgentMessagesSurface.svelte';
   import ChangesSurface from './ChangesSurface.svelte';
+  import Deferred from './Deferred.svelte';
   import DeviceSurface from './DeviceSurface.svelte';
   import WindowSurface from './WindowSurface.svelte';
   import FileSurface from './FileSurface.svelte';
@@ -379,7 +385,7 @@
     if (!root?.contains(event.relatedTarget as Node | null)) near = false;
   }}
 >
-  {#if !rightPanel.floating && !over}<PanelResizeHandle {store} bind:dragging />{/if}
+  {#if !rightPanel.floating && !rightPanel.maximized && !over}<PanelResizeHandle {store} bind:dragging />{/if}
 
   <header class="strip" data-panel-move data-testid="panel-titlebar">
     {#if rightPanel.floating}
@@ -508,6 +514,9 @@
       {#if store.openThread?.agentSessionId}
         {#key store.threadKey(store.openThread.id)}<AgentDesk {store} />{/key}
       {/if}
+    {:else if active?.kind === 'design'}
+      {@const surface = active}
+      <Deferred part={designSurface}>{#snippet children(DesignSurface)}<DesignSurface {store} {surface} {panel} />{/snippet}</Deferred>
     {:else if active?.kind === 'agents'}
       <DelegationSurface {store} surface={active} {panel} />
     {:else if active?.kind === 'messages'}

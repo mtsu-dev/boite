@@ -196,7 +196,6 @@ export class Store {
     // fake timers through stores by the hundred, so the reporter stays out of them.
     if (import.meta.env.MODE !== 'test') ctx.off.push(startDiagnosticsReport(client));
   }
-
   detach(): void {
     const ctx = this.#ctx;
     ctx.threads.releaseCaches(this.machineId);
@@ -241,7 +240,6 @@ export class Store {
     ctx.threads.subscribedThreadId = null;
     ctx.delegation.delegationSubscribedThreadId = null;
   }
-
   // -------------------------------------------------------------------------
   // Connection: store/connection.svelte.ts
   // -------------------------------------------------------------------------
@@ -745,6 +743,8 @@ export class Store {
   startEdit(...args: Parameters<Composer['startEdit']>) { return this.#ctx.composer.startEdit(...args); }
   restoreDraft(...args: Parameters<Composer['restoreDraft']>) { return this.#ctx.composer.restoreDraft(...args); }
   addPreviewReference(...args: Parameters<Composer['addPreviewReference']>) { return this.#ctx.composer.addPreviewReference(...args); }
+  attachDesignPins(...args: Parameters<Composer['attachDesignPins']>) { return this.#ctx.composer.attachDesignPins(...args); }
+  removePreviewReference(...args: Parameters<Composer['removePreviewReference']>) { return this.#ctx.composer.removePreviewReference(...args); }
   revealPreviewReference(...args: Parameters<Composer['revealPreviewReference']>) { return this.#ctx.composer.revealPreviewReference(...args); }
   appendComposerText(...args: Parameters<Composer['appendComposerText']>) { return this.#ctx.composer.appendComposerText(...args); }
   insertComposerMention(...args: Parameters<Composer['insertComposerMention']>) { return this.#ctx.composer.insertComposerMention(...args); }

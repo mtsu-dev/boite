@@ -2,6 +2,7 @@ export const strings = {
 
   /** The panel on the right of the chat: its tab strip, its launcher, its surfaces. */
   rightPanel: {
+    design: 'Design',
     backToChat: 'Back to chat',
     resize: 'Resize the panel, double-click to reset',
     maximize: 'Maximize the panel',
@@ -29,6 +30,7 @@ export const strings = {
     noPanelMatch: 'No panel matches',
     /** The plain line under every panel's name in the launcher: what it holds. The board and the goal read apart by whose work it is. */
     roles: {
+      design: 'Review artboards and send pinned feedback to the chat',
       board: "The whole project's todos, in columns", tasks: "This thread's goal, loop, todos and watches",
       trace: 'The programs this thread runs', messages: 'What this agent and other agents wrote each other',
       coordination: 'Let other agents find and message this thread',

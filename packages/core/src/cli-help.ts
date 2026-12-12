@@ -52,10 +52,11 @@ ${CONTROL_HELP}
   view check <file.html>         check at desktop and phone widths without
                                  publishing; save PNGs in the cwd
                                  (--script <checks.js>, --scheme dark|light)
-  preview <file.html>             open a local HTML artifact with its assets
-  preview-close <file.html>       stop serving a local HTML preview
-  open trace|tasks|changes|files|workflow [dir|run-id]
-  status                         git status of the working directory
+  preview <file.html>             open local HTML and its assets
+  preview-close <file.html>       stop the local preview
+  open trace|tasks|changes|files|workflow|design [dir|run-id|slug]
+  design help                    edit artboards
+  status                         git status in this folder
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner
   server channel [stable|nightly] its channel; nightly needs --yes

@@ -27,10 +27,11 @@ import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from
  * (`docs/internals/council.md`), opened from its card. `plugin` is a tab a plugin's
  * interface script draws (`lib/plugin-ui.svelte.ts`), one per plugin tab.
  */
-export type SurfaceKind = 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin';
+export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 const SURFACE_KINDS: readonly SurfaceKind[] = [
+  'design',
   'desk',
   'agents',
   'messages',
@@ -51,7 +52,7 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
  * The kinds that get one tab and no more: asking for them again brings the tab
  * that exists forward. A browser page and a file are the two that multiply.
  */
-const SINGLETON_KINDS: readonly SurfaceKind[] = ['desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council'];
+const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council'];
 
 export interface Surface {
   id: string;
@@ -76,6 +77,8 @@ export interface Surface {
   line?: number;
   /** The workflow run the subagents tab is on; absent means its list. */
   runId?: string;
+  slug?: string;
+  frameId?: string;
   /** The discussion the messages tab shows (`discussionKey`); absent means the list of discussions. */
   peer?: string;
   /** The letter a timeline row opens the discussion on. */
@@ -145,7 +148,7 @@ function parse(raw: string): Record<string, PanelState> {
     const surfaces: Surface[] = [];
     for (const surface of raws) {
       if (typeof surface !== 'object' || surface === null) continue;
-      const { title, url, profile, zoom, path, line, runId, peer, letterId, tab } = surface as Surface;
+      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab } = surface as Surface;
       // A layout stored while workflows had a tab of their own: that tab is the subagents tab now.
       const merged = (surface as { kind?: unknown }).kind === 'workflow';
       // A layout stored while the salon was a debate's: the same tab, on the same id.
@@ -174,6 +177,8 @@ function parse(raw: string): Record<string, PanelState> {
         ...stored,
         ...(typeof path === 'string' ? { path } : {}),
         ...(typeof line === 'number' && Number.isFinite(line) ? { line } : {}),
+        ...(typeof slug === 'string' ? { slug } : {}),
+        ...(typeof frameId === 'string' ? { frameId } : {}),
         ...(typeof runId === 'string' ? { runId } : {}),
         // A letter only means something inside its discussion: a tab stored before discussions comes back on the list.
         ...(typeof peer === 'string' ? { peer } : {}),
@@ -522,6 +527,12 @@ export class BoundPanel {
     return this.active!;
   }
 
+  openDesign(slug?: string, frameId?: string): Surface {
+    const opened = this.open('design');
+    if (slug !== undefined) this.update(opened.id, { slug, frameId });
+    return this.state.surfaces.find(surface => surface.id === opened.id) ?? opened;
+  }
+
   /** The subagents tab, on one workflow run when one is named. */
   openWorkflow(runId?: string): Surface {
     const opened = this.open('agents');
@@ -563,6 +574,7 @@ export class BoundPanel {
     else if (surface.kind === 'browser') this.open('browser', surface.url);
     else if (surface.kind === 'tasks') this.openTasks();
     else if (surface.kind === 'workflow') this.openWorkflow(surface.runId);
+    else if (surface.kind === 'design') this.openDesign(surface.slug, surface.frameId);
     else this.open('trace');
   }
 

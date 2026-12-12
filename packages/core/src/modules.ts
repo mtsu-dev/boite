@@ -9,6 +9,7 @@ import { registerTidyMethods } from './agents/tidy.ts';
 import { approveAgent, createAgent } from './agents/create.ts';
 import { registerAccountMethods } from './account-methods.ts';
 import { registerHookMethods } from './hooks.ts';
+import { registerDesignMethods } from './design/store.ts';
 import { registerMcpMethods } from './mcp/rpc.ts';
 import { registerSecretMethods } from './secrets/rpc.ts';
 import { registerAgentMethods } from './agent.ts';
@@ -87,6 +88,7 @@ export function registerModules(core: Core): void {
   core.router.register('brain.sync', () => core.brain.sync());
   registerHookMethods(core);
   registerSecretMethods(core);
+  registerDesignMethods(core);
   registerMcpMethods(core);
   registerTelemetry(core);
   registerCoordination(core);

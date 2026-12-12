@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Clock, Paperclip, X } from '@lucide/svelte';
-  import { COMPACTION_FAILED, type Attachment, type PreviewReference } from '@boite/contracts';
+  import { Clock, MapPin, Paperclip, X } from '@lucide/svelte';
+  import { isDesignPinReference, COMPACTION_FAILED, type Attachment, type PreviewReference } from '@boite/contracts';
   import type { OutboxRequest } from '../lib/store/composer.svelte';
   import { fill, strings } from '../lib/strings';
 
@@ -53,6 +53,8 @@
 
 <div class="queued" data-testid="composer-queued">
   {#each queued as entry, at (entry)}
+    {@const pinCount = (entry.previewReferences ?? []).filter(isDesignPinReference).length}
+    {@const inlineCount = (entry.previewReferences ?? []).length - pinCount}
     <!-- The text clamps to three lines: the tooltip carries the whole prompt. It sits on the row, since a disabled
          button (a held answer, a box with text in it) gets no hover and so no tooltip in Chromium. -->
     <div class="queued-item" class:failed={entry.request?.failed !== undefined} data-testid="composer-queued-item"
@@ -60,11 +62,12 @@
       <button type="button" class="queued-bubble"
         disabled={disabled || !!entry.request?.start}
         onclick={() => onrestore(at)}>
-        <span class="queued-text">{entry.text || strings.composer.attachAlt}</span>
+        <span class="queued-text">{entry.text || (pinCount ? fill(strings.design.pinsQueued, { count: String(pinCount) }) : strings.composer.attachAlt)}</span>
         {#if entry.attachments.length || entry.previewReferences?.length}
           <span class="queued-extras">
             {#if entry.attachments.length}<span><span class="ui-label">{entry.attachments.length}</span> <Paperclip size={12} /></span>{/if}
-            {#if entry.previewReferences?.length}<span>@{entry.previewReferences.length}</span>{/if}
+            {#if pinCount}<span>{pinCount} <MapPin size={12} /></span>{/if}
+            {#if inlineCount}<span>@{inlineCount}</span>{/if}
           </span>
         {/if}
       </button>

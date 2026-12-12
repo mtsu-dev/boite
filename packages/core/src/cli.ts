@@ -230,6 +230,10 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
         : await client.call('threads.pullRequests', { threadId, refresh: action === 'refresh' });
       print(result.map(pr => `${pr.state} #${pr.number} ${pr.title} (${pr.head} -> ${pr.base}) ${pr.url}${pr.error ? ` [${pr.error}]` : ''}`), result);
     },
+    design: async () => {
+      const { designCommand } = await import('./design/cli.ts');
+      await designCommand(client, threadId, io.cwd, rest, print);
+    },
     browser: async () => {
       const { BROWSER_HELP, browserCommand, browserRecipe, browserRun } = await families();
       if (rest[0] === 'help') return print([BROWSER_HELP], { help: BROWSER_HELP });
@@ -450,8 +454,9 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       print(['preview closed'], result);
     },
     open: async () => {
-      const kind = want(0, 'trace, tasks, changes, files or workflow');
+      const kind = want(0, 'trace, tasks, changes, files, workflow or design');
       if (kind === 'trace' || kind === 'tasks') await opened({ kind });
+      else if (kind === 'design') await opened(rest[1] === undefined ? { kind } : { kind, slug: rest[1] });
       else if (kind === 'workflow') await opened(rest[1] === undefined ? { kind } : { kind, runId: rest[1] });
       else if (kind === 'changes') await opened({ kind: 'diff' });
       else if (kind === 'files') {

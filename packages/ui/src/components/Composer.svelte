@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { tick, untrack, type Snippet } from 'svelte';
-  import { COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
+  import { isDesignPinReference, COMPACTION_FAILED, supportsSideQuestions, type AgentSelection, type Attachment, type PreviewReference } from '@boite/contracts';
   import { restorePreviewMentions } from '../lib/preview-mentions';
   import { runCommand } from '../lib/commands.svelte';
   import { agentSlashItems, boiteSlashItems, skillSlashItems, slashCompletion, listKey, mentionQueryOf, slashQueryOf, type ChipCommand } from '../lib/composer-menus';
@@ -30,6 +30,7 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
+  import ComposerDesignPins from './ComposerDesignPins.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
   import ComposerBar from './ComposerBar.svelte';
@@ -79,6 +80,9 @@
   let inputScroll = $state(0);
   let toolbar = $state<ReturnType<typeof ComposerBar> | undefined>(undefined);
   let shell = $state<HTMLDivElement | undefined>(undefined);
+  let designPins = $derived(previewReferences.filter(isDesignPinReference));
+  let inlineReferences = $derived(previewReferences.filter(ref => !isDesignPinReference(ref)));
+  let pinStrip = $state<ReturnType<typeof ComposerDesignPins> | undefined>();
   let attachmentStrip = $state<ReturnType<typeof ComposerAttachments> | undefined>();
   let highlightedImage = $state<Attachment | null>(null);
   /** Where ArrowUp stands in this thread's sent prompts, or null outside recall. */
@@ -263,7 +267,7 @@
   let keywords = $derived(claudeKeywords(provider?.protocol, choice?.model));
   let segments = $derived(promptSegments(text, commandToken || undefined, keywords));
   let painted = $derived(segments.some(segment => segment.kind !== 'plain'));
-  let highlighted = $derived(painted || previewReferences.length > 0 || attachments.some(item => item.kind === 'image'));
+  let highlighted = $derived(painted || inlineReferences.length > 0 || attachments.some(item => item.kind === 'image'));
 
   function syncInput() {
     if (!box) return;
@@ -660,7 +664,6 @@
     recall = null;
     put(stashed);
   }
-
   /** Prompt commands complete the box; other commands execute and close the menu. */
   function pickSlash(item: PaletteItem) {
     const completion = slashCompletion(item);
@@ -677,7 +680,6 @@
     }
     runCommand(store, item.id, inShell);
   }
-
   /**
    * The `@word` under the caret becomes `@path `, the rest of the text stays,
    * and the caret lands after the space. The text stops matching, so the menu
@@ -691,7 +693,6 @@
     put(written + text.slice(caret), written.length);
     box?.focus({ preventScroll: true });
   }
-
   /**
    * The keys of whichever menu is open. True when the key was ours: Escape
    * shuts it on the text as typed, Enter and Tab take the row, the arrows move.
@@ -705,7 +706,6 @@
     }
     return false;
   }
-
   function onkeydown(event: KeyboardEvent) {
     if (event.isComposing) return;
     const meta = event.ctrlKey || event.metaKey;
@@ -770,7 +770,7 @@
 <svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={() => { viaKeys = false; }} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
-  if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && attachmentStrip?.closePreview()) {
+  if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && (attachmentStrip?.closePreview() || pinStrip?.closePreview())) {
     event.preventDefault(); event.stopPropagation();
   }
 }}>
@@ -793,7 +793,10 @@
       {#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}
     {/if}
 
-    <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={previewReferences} {attachments}
+    {#if designPins.length > 0}
+      {#key composer}<ComposerDesignPins bind:this={pinStrip} pins={designPins} {store} threadId={key} compactTop={attachments.length > 0} onremove={(id) => { store.removePreviewReference(key, id); box?.focus(); }} onfocus={() => box?.focus()} />{/key}
+    {/if}
+    <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={inlineReferences} {attachments}
       gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}
       onopenimage={(attachment) => attachmentStrip?.open(attachment)} onhoverimage={(attachment) => highlightedImage = attachment} onsuggested={put}
@@ -831,13 +834,11 @@
     flex: none;
     padding: 8px 20px 16px;
   }
-
   /* Centred under the draft's heading: the air above and below is the column's
      to give, and the horizontal padding is the one the heading uses too. */
   .composer-wrap.centered {
     padding: 0 20px;
   }
-
   /* The notice in the box's place keeps the bottom gap; only the strip stays here. */
   .composer-wrap.stopped { padding-bottom: 0; }
   .composer[hidden] { display: none; }
@@ -865,7 +866,6 @@
     box-shadow: var(--composer-rest);
     transition: border-color var(--motion-duration) var(--motion-curve), box-shadow var(--motion-duration) var(--motion-curve);
   }
-
   /* The first page on its way is said by the conversation's centre: the box keeps its words at full ink and takes typing. */
 
   /* A card the script focused for a touch screen shows no ring: only a key lights it. */

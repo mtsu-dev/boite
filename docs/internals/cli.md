@@ -1264,6 +1264,27 @@ or `--details` to print the full run. `delegate list` also keeps results out
 of its summary. Use `delegate result` for a bounded page or `--details` on
 the list for the result previews.
 
+## Design canvas
+
+The [Design panel](../design.md) reads the conversation's working directory.
+Use a path inside that directory for file imports. Only the owner can delete
+a design. Agents can remove a frame and resolve feedback.
+
+```sh
+boite design help
+boite design list
+boite design create <title> [--slug <slug>] [--from-project]
+boite design open [slug] [--frame <id>]
+boite design inspect <slug>
+boite design delete <slug>
+boite design frame add <slug> <id> [title] [--title <t>] [--width <w>] [--height <h>] [--device desktop|tablet|mobile|none] [--file <path>]
+boite design frame link <slug> <from-id> <to-id> [--label <text>]
+boite design frame remove <slug> <id>
+boite design import <path|url> [--slug <slug>] [--title <t>] [--kind figma-file|claude-design|figma-api|html]
+boite design extract [slug] [--slug <slug>]
+boite design resolve <slug> <pin-id> [--reopen]
+```
+
 ## State
 
 `boite state` reads what the user sees in Boite, read-only, so an agent asked

@@ -1,0 +1,345 @@
+import { seedDesigns } from '../../lib/fake-client/design';
+import { buildFrameSrcdoc, restoreDesignAssets } from '../../lib/design/frame-doc';
+import { designPinsToReferences } from '../../lib/design/io';
+import { previewReferencesError } from '@boite/contracts';
+import { expect, test, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { FakeClient } from '../../lib/fake-client';
+import { RightPanelStore } from '../../lib/right-panel.svelte';
+import { Store } from '../../lib/store.svelte';
+import DesignSurface from './DesignSurface.svelte';
+
+async function setup(width = 1200) {
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const panelStore = new RightPanelStore();
+  const panel = panelStore.for('t-trace');
+  const surface = panel.openDesign();
+
+  const prevInnerWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+
+  // Provide predictable container width to ResizeObserver in jsdom
+  const OriginalRO = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class MockRO {
+    private cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb;
+    }
+    observe(target: Element) {
+      this.cb(
+        [{ target, contentRect: { width, height: 760 } as DOMRectReadOnly } as ResizeObserverEntry],
+        this as unknown as ResizeObserver,
+      );
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+
+  const component = mount(DesignSurface, { target: document.body, props: { store, surface, panel } });
+  flushSync();
+  return {
+    client,
+    store,
+    panel,
+    surface,
+    component,
+    async cleanup() {
+      await unmount(component);
+      store.detach();
+      client.close();
+      localStorage.clear();
+      globalThis.ResizeObserver = OriginalRO;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
+      document.body.innerHTML = '';
+    },
+  };
+}
+
+test('desktop canvas loads seeded design with sandboxed iframes, minimap, tweaks and sends pins to composer', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-testid=design-artboard]')).toHaveLength(2);
+    });
+    expect(document.querySelector('[data-testid=design-canvas]')).not.toBeNull();
+    expect(document.querySelector('[data-testid=design-carousel]')).toBeNull();
+    expect(document.querySelector('[data-testid=design-minimap]')).not.toBeNull();
+
+    // Every artboard iframe is strictly sandbox="allow-scripts" (no allow-same-origin)
+    const iframes = [...document.querySelectorAll<HTMLIFrameElement>('[data-testid=design-artboard] iframe')];
+    expect(iframes).toHaveLength(2);
+    for (const iframe of iframes) {
+      expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
+      expect(iframe.getAttribute('srcdoc')).toContain('boite-design-bridge');
+    }
+
+    // Switch to Pins tab and send open pins to the thread composer
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=design-inspector] [role=tab]')];
+    const pinsTab = tabs.find((t) => /pin/i.test(t.textContent ?? ''));
+    expect(pinsTab).toBeDefined();
+    pinsTab!.click();
+    flushSync();
+
+    const sendBtn = document.querySelector<HTMLButtonElement>('[data-testid=design-send-pins]');
+    expect(sendBtn).not.toBeNull();
+    sendBtn!.click();
+    sendBtn!.click();
+    flushSync();
+
+    const composerState = ctx.store.composerStates['t-trace'];
+    expect(composerState?.text ?? '').toBe('');
+    const pins = composerState?.previewReferences ?? [];
+    expect(pins.length).toBeGreaterThanOrEqual(1);
+    expect(pins.every((p) => p.design?.slug === 'onboarding-flow' && typeof p.design?.pinId === 'string')).toBe(true);
+    // Clicking send-pins twice deduplicates by slug/pinId instead of duplicating entries
+    expect(new Set(pins.map((p) => p.id)).size).toBe(pins.length);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('narrow phone width automatically switches to artboard carousel', async () => {
+  const ctx = await setup(390);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid=design-carousel]')).not.toBeNull();
+    });
+    expect(document.querySelector('[data-testid=design-canvas]')).toBeNull();
+    expect(document.querySelector('[data-testid=design-minimap]')).toBeNull();
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('picked postMessage requires matching nonce AND iframe source window', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-testid=design-artboard] iframe')).toHaveLength(2);
+    });
+    const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
+    const srcdoc = iframe.getAttribute('srcdoc') ?? '';
+    const match = /NONCE\s*=\s*"([^"]+)"/.exec(srcdoc);
+    expect(match?.[1]).toBeTruthy();
+    const nonce = match![1]!;
+
+    // Wrong nonce must be ignored
+    window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow,
+      data: {
+        channel: 'boite-design-bridge',
+        nonce: 'wrong-nonce',
+        frameId: 'desktop',
+        type: 'picked',
+        selector: 'h1',
+        text: 'Ignored',
+        bounds: { x: 0, y: 0, width: 100, height: 30 },
+      },
+    }));
+    flushSync();
+    expect(ctx.store.composerStates['t-trace']?.previewReferences ?? []).toHaveLength(0);
+
+    // Matching nonce from spoofed/null source must also be ignored
+    window.dispatchEvent(new MessageEvent('message', {
+      source: null,
+      data: {
+        channel: 'boite-design-bridge',
+        nonce,
+        frameId: 'desktop',
+        type: 'picked',
+        selector: 'h1',
+        text: 'Spoofed',
+        bounds: { x: 0, y: 0, width: 100, height: 30 },
+      },
+    }));
+    flushSync();
+    expect(ctx.store.composerStates['t-trace']?.previewReferences ?? []).toHaveLength(0);
+
+    // Valid nonce from the matching iframe contentWindow attaches reference
+    window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow,
+      data: {
+        channel: 'boite-design-bridge',
+        nonce,
+        frameId: 'desktop',
+        type: 'picked',
+        selector: 'button.cta',
+        text: 'Get started',
+        bounds: { x: 10, y: 20, width: 140, height: 42 },
+      },
+    }));
+    flushSync();
+    const refs = ctx.store.composerStates['t-trace']?.previewReferences ?? [];
+    expect(refs).toHaveLength(1);
+    expect(refs[0]?.design).toEqual({ slug: 'onboarding-flow', frameId: 'desktop' });
+    expect(refs[0]?.selector).toBe('button.cta');
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('tweak drag updates live without reloading srcdoc and commit persists cleanly without DataCloneError', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-testid=design-artboard] iframe')).toHaveLength(2);
+    });
+    const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
+    const beforeSrcdoc = iframe.getAttribute('srcdoc');
+    const slider = document.querySelector<HTMLInputElement>('[data-testid=design-inspector] input[type=range]');
+    expect(slider).not.toBeNull();
+
+    // Dragging (input) must NOT rewrite srcdoc
+    slider!.value = '20';
+    slider!.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
+
+    // Committing (change) persists cleanly without DataCloneError or reloading srcdoc
+    slider!.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.document.tweaks.some((t) => t.value === '20px')).toBe(true);
+    });
+    expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
+    expect(document.querySelector('.toast.error')).toBeNull();
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('live iframe edit persists without reloading srcdoc, while undo restores previous srcdoc', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-testid=design-artboard] iframe')).toHaveLength(2);
+    });
+    const iframe = document.querySelector<HTMLIFrameElement>('[data-testid=design-artboard] iframe')!;
+    const beforeSrcdoc = iframe.getAttribute('srcdoc') ?? '';
+    const nonce = /NONCE\s*=\s*"([^"]+)"/.exec(beforeSrcdoc)![1]!;
+
+    // Live edit emitted by bridge persists via RPC without rewriting srcdoc
+    const editedHtml = '<!doctype html><html><body><h1>Edited Live</h1></body></html>';
+    const edit = () => window.dispatchEvent(new MessageEvent('message', {
+      source: iframe.contentWindow,
+      data: {
+        channel: 'boite-design-bridge',
+        nonce,
+        frameId: 'desktop',
+        type: 'edited',
+        html: editedHtml,
+      },
+    }));
+    edit();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect((await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' })).frames.desktop).not.toBe(editedHtml);
+    document.querySelector<HTMLButtonElement>('[data-testid=design-tool-edit]')!.click();
+    flushSync();
+    edit();
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.frames.desktop).toBe(editedHtml);
+    });
+    expect(iframe.getAttribute('srcdoc')).toBe(beforeSrcdoc);
+
+    // Undo (Ctrl+Z) restores the previous HTML in both persistence and iframe srcdoc
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await vi.waitFor(async () => {
+      const bundle = await ctx.client.call('design.get', { threadId: 't-trace', slug: 'onboarding-flow' });
+      expect(bundle.frames.desktop).not.toBe(editedHtml);
+    });
+    expect(iframe.getAttribute('srcdoc')).not.toContain('Edited Live');
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('narrow phone width opens inspector as an overlay sheet with close control', async () => {
+  const ctx = await setup(390);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid=design-carousel]')).not.toBeNull();
+    });
+    // Inspector starts closed on narrow screens
+    expect(document.querySelector('[data-testid=design-inspector]')).toBeNull();
+
+    // Open inspector via toolbar button
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid=design-inspector-toggle]');
+    expect(toggle).not.toBeNull();
+    toggle!.click();
+    flushSync();
+
+    const inspector = document.querySelector('[data-testid=design-inspector]');
+    expect(inspector).not.toBeNull();
+    expect(inspector!.classList.contains('overlay')).toBe(true);
+
+    const closeBtn = inspector!.querySelector<HTMLButtonElement>('[data-testid=design-inspector-close]');
+    expect(closeBtn).not.toBeNull();
+    closeBtn!.click();
+    flushSync();
+    expect(document.querySelector('[data-testid=design-inspector]')).toBeNull();
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('import dialog imports pasted HTML into a new design', async () => {
+  const ctx = await setup(1200);
+  try {
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid=design-import-btn]')).not.toBeNull();
+    });
+    document.querySelector<HTMLButtonElement>('[data-testid=design-import-btn]')!.click();
+    flushSync();
+    const dialog = document.querySelector('[data-testid=design-import-dialog]');
+    expect(dialog).not.toBeNull();
+
+    // Switch to HTML tab (3rd tab) inside import dialog
+    const modeBtns = [...dialog!.querySelectorAll<HTMLButtonElement>('.tab-bar [role=tab]')];
+    expect(modeBtns).toHaveLength(3);
+    modeBtns[2]!.click();
+    flushSync();
+
+    const textarea = dialog!.querySelector<HTMLTextAreaElement>('textarea');
+    expect(textarea).not.toBeNull();
+    textarea!.value = '<main><h1>Imported Hero</h1></main>';
+    textarea!.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    const submit = dialog!.querySelector<HTMLButtonElement>('[data-testid=design-import-submit]')!;
+    expect(submit.disabled).toBe(false);
+    submit.click();
+
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid=design-import-dialog]')).toBeNull();
+    });
+    const list = await ctx.client.call('design.list', { threadId: 't-trace' });
+    expect(list.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('long comments and pins with a common prefix reach the composer intact', () => {
+  const { document } = seedDesigns().get('onboarding-flow')!;
+  const text = 'x'.repeat(2000);
+  document.annotations = ['1', '2'].map(n => ({ ...document.annotations[0]!, id: 'a'.repeat(45) + n, text }));
+  const pins = designPinsToReferences(document);
+  expect(previewReferencesError(pins)).toBeNull();
+  expect(pins[0]?.text).toBe(text);
+});
+
+test('a local-only artboard can round-trip imported images without saving temporary file URLs', () => {
+  const assetUrls = { 'assets/logo.svg': '/file/preview' };
+  const httpOrigin = 'https://core.example';
+  const html = '<img src="../assets/logo.svg" srcset="../assets/logo.svg 2x">';
+  const rendered = buildFrameSrcdoc({ frameId: 'home', nonce: 'frame', html, tokensCss: '', tweaks: [], assetUrls, httpOrigin, localOnly: true });
+  expect(rendered.indexOf('Content-Security-Policy')).toBeGreaterThanOrEqual(0);
+  expect(rendered.indexOf('Content-Security-Policy')).toBeLessThan(rendered.indexOf('<img'));
+  expect(rendered).toContain('src="https://core.example/file/preview"');
+  expect(restoreDesignAssets(rendered, assetUrls, httpOrigin)).toContain(html);
+});

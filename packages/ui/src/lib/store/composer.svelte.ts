@@ -1,4 +1,4 @@
-import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
+import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
 import type { Attachment, ExperimentId, Message, MessageId, MessagePart, SentFrom, ThreadId, ThreadSummary, Turn, TurnInFlightData } from '@boite/contracts';
 import { SENDING_PREFIX, sentPrompt } from '../composer-queue';
 import { checkpoint } from '../composer-history';
@@ -230,7 +230,7 @@ export class Composer {
     const refs = draft.previewReferences ?? [];
     if (refs.some(item => item.id === reference.id)) return true;
     const inserted = insertPreviewMention(draft.text, refs, reference, draft.selection?.start, draft.selection?.end);
-    if (inserted.references.length > PREVIEW_REFERENCES_PER_TURN) { s.error = strings.previewComments.tooMany; return false; }
+    if (inserted.references.filter(item => !isDesignPinReference(item)).length > PREVIEW_REFERENCES_PER_TURN) { s.error = strings.previewComments.tooMany; return false; }
     const historyKey = s.threadKey(threadId);
     const history = this.previewUndo.get(historyKey) ?? [];
     history.push({ text: draft.text, references: refs });
@@ -244,6 +244,37 @@ export class Composer {
     draft.selection = { start: inserted.caret, end: inserted.caret };
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
     return true;
+  }
+
+  /** Attach Design annotation pins as structured composer cards (deduplicated per design slug). */
+  attachDesignPins(threadId: string, slug: string, pins: PreviewReference[], mode: 'replace' | 'add' = 'replace'): number {
+    const s = this.ctx.store;
+    if (!pins.length) return 0;
+    if (previewReferencesError(pins)) { s.error = strings.previewComments.failed; return 0; }
+    this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const draft = this.composerStates[threadId]!;
+    const existing = draft.previewReferences ?? [];
+    const incomingIds = new Set(pins.map(pin => pin.design?.pinId));
+    const kept = existing.filter(ref => {
+      if (!isDesignPinReference(ref)) return true;
+      if (mode === 'replace' && ref.design?.slug === slug) return false;
+      return ref.design?.slug !== slug || !incomingIds.has(ref.design.pinId);
+    });
+    const existingPinCount = kept.filter(isDesignPinReference).length;
+    const room = Math.max(0, DESIGN_PIN_REFERENCES_PER_TURN - existingPinCount);
+    const nextPins = pins.slice(0, room);
+    if (!nextPins.length) return 0;
+    draft.previewReferences = [...kept, ...nextPins];
+    this.ctx.drafts.persist(threadId);
+    return nextPins.length;
+  }
+
+  /** Remove a single attached preview reference (for example, a Design pin card). */
+  removePreviewReference(threadId: string, id: string): void {
+    const draft = this.composerStates[threadId];
+    if (!draft?.previewReferences?.length) return;
+    draft.previewReferences = draft.previewReferences.filter(ref => ref.id !== id);
+    this.ctx.drafts.persist(threadId);
   }
 
   async revealPreviewReference(threadId: string, reference: PreviewReference): Promise<void> {

@@ -101,7 +101,7 @@ const OWNED: { owns: (positional: string[]) => boolean; help: boolean; text?: (p
   // agent-browser's own flags (-i, --text, --timeout...); see `browserText` for its text.
   { owns: ([command, action]) => command === 'browser' && action !== undefined, help: true, text: positional => browserText(positional.slice(1)) },
   // Their own filters (logs-cli.ts); a value comes next and is passed the same way.
-  { owns: ([command]) => command === 'logs' || command === 'issue', help: true },
+  { owns: ([command]) => command === 'design' || command === 'logs' || command === 'issue', help: true },
   // transcripts-cli.ts: its own --query, --limit and --session.
   { owns: ([command]) => command === 'transcripts', help: true },
   // window-cli.ts: its --title names a window, not a thread.

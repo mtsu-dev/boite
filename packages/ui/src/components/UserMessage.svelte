@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
-  import { CornerDownLeft, FileText, Puzzle } from '@lucide/svelte';
-  import type { Message, Turn } from '@boite/contracts';
+  import { PenTool, ArrowUpRight, CornerDownLeft, FileText, Puzzle } from '@lucide/svelte';
+  import { isDesignPinReference, type PreviewReference, type Message, type Turn } from '@boite/contracts';
   import { bytes, count } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
   import { browserDownload, decodeBase64, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
@@ -118,7 +118,19 @@
       }
     };
   }
-  const copyText = $derived(message.parts.flatMap((part) => part.type === 'text' ? [promptText(part)] : []).join('\n\n'));
+  function pinMeta(pin: PreviewReference): string {
+    const where = pin.design?.frameTitle ?? pin.design?.frameId ?? '';
+    const extra = pin.selector ? pin.selector : `(${Math.round(pin.bounds.x)}, ${Math.round(pin.bounds.y)})`;
+    return where ? `${where} · ${extra}` : extra;
+  }
+
+  const designPins = $derived(message.parts.flatMap((part) => (part.type === 'text' ? (part.previewReferences ?? []).filter(isDesignPinReference) : [])));
+  const copyText = $derived.by(() => {
+    const text = message.parts.flatMap((part) => part.type === 'text' ? [promptText(part)] : []).filter(Boolean).join('\n\n');
+    if (text) return text;
+    return designPins.map((pin, idx) => `#${idx + 1} ${pin.design?.frameTitle ?? pin.design?.frameId ?? ''}: ${pin.text}`).join('\n');
+  });
+
   /** The move this prompt told the agent about, first thing the core put before its words. */
   const moved = $derived(message.parts.flatMap((part) => (part.type === 'text' && part.moved ? [part.moved] : []))[0]);
   /** The thread whose agent sent this prompt with `boite thread new`. */
@@ -153,7 +165,11 @@
       {@const keywords = turn?.execution
         ? claudeKeywords(store.providerOf(turn.execution.providerId)?.protocol, turn.execution.model)
         : claudeKeywords(store.providerOf(store.openThread?.providerId ?? '')?.protocol, store.openThread?.model)}
-      <p class="user-text" data-testid="text-part">{#if part.previewReferences?.length}<PreviewReferences text={prompt} references={part.previewReferences} {store} threadId={message.threadId} {keywords} />{:else}{#each promptSegments(prompt, promptCommand(prompt), keywords) as segment, at (at)}{#if segment.kind === 'command'}<span class="command">{segment.text}</span>{:else if segment.kind === 'plain'}{segment.text}{:else}<span class="keyword-{segment.kind}" data-testid="keyword-highlight">{segment.text}</span>{/if}{/each}{/if}</p>
+      {@const inlineRefs = (part.previewReferences ?? []).filter((ref) => !isDesignPinReference(ref))}
+      {#if prompt.length > 0 || inlineRefs.length > 0 || designPins.length === 0}
+        <p class="user-text" data-testid="text-part">{#if inlineRefs.length}<PreviewReferences text={prompt} references={inlineRefs} {store} threadId={message.threadId} {keywords} />{:else}{#each promptSegments(prompt, promptCommand(prompt), keywords) as segment, at (at)}{#if segment.kind === 'command'}<span class="command">{segment.text}</span>{:else if segment.kind === 'plain'}{segment.text}{:else}<span class="keyword-{segment.kind}" data-testid="keyword-highlight">{segment.text}</span>{/if}{/each}{/if}</p>
+      {/if}
+
       {#if part.omitted}<p class="text-omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
     {:else if part.type === 'file'}
       <a class="file-attachment" data-testid="file-part" href={part.dataDeferred ? '#' : `data:application/octet-stream;base64,${part.data}`} download={part.name ?? strings.composer.attachAlt} onclick={(event) => openFile(event, part)}>
@@ -162,6 +178,30 @@
       </a>
     {/if}
   {/each}
+  {#if designPins.length > 0}
+    <div class="design-pins" data-testid="design-pin-parts">
+      {#each designPins as pin, idx (pin.id)}
+        <button
+          type="button"
+          class="pin-chip"
+          data-testid="design-pin-part"
+          title={strings.design.pinOpenOnCanvas}
+          onclick={() => void store.revealPreviewReference(message.threadId, pin)}
+        >
+          <span class="pin-num">#{idx + 1}</span>
+          <span class="pin-body">
+            <span class="pin-comment">{pin.text}</span>
+            <small class="pin-meta">
+              {#if pin.design?.hasStroke}<PenTool size={10} />{/if}
+              <span>{pinMeta(pin)}</span>
+            </small>
+          </span>
+          <span class="pin-go" aria-hidden="true"><ArrowUpRight size={13} /></span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
   {#if images.length > 0}
     <div class="images" class:unfolded bind:this={row} bind:contentRect={rowSize} style:--thumb="{THUMB_HEIGHT}px" data-testid="message-images">
       {#each images as { image, index }, at (at)}
@@ -296,6 +336,88 @@
 
   .more:hover {
     background: color-mix(in oklab, var(--color-background) 58%, transparent);
+  }
+
+  .design-pins {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .user-text + .design-pins {
+    margin-top: 8px;
+  }
+  .pin-chip {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 9px;
+    width: 100%;
+    max-width: 380px;
+    height: auto;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in oklch, var(--color-accent) 28%, var(--color-border));
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-foreground);
+    text-align: left;
+    font-weight: 400;
+    white-space: normal;
+  }
+  .pin-chip:hover:not(:disabled) {
+    background: var(--color-surface-hover);
+    border-color: var(--color-accent);
+    color: var(--color-foreground);
+  }
+  .pin-num {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--color-accent-soft);
+    color: var(--color-accent);
+    font-size: var(--text-xs);
+    font-weight: 700;
+    line-height: 1;
+  }
+  .pin-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .pin-comment {
+    font-size: var(--text-sm);
+    line-height: 1.38;
+    color: var(--color-foreground);
+    overflow-wrap: anywhere;
+  }
+  .pin-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    font-size: var(--text-xs);
+    color: var(--color-muted-foreground);
+  }
+  .pin-meta > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pin-go {
+    flex: none;
+    color: var(--color-muted-foreground);
+    opacity: 0.65;
+    margin-top: 2px;
+  }
+  .pin-chip:hover .pin-go {
+    color: var(--color-accent);
+    opacity: 1;
   }
 
 </style>

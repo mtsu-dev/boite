@@ -250,6 +250,7 @@ export class Connection {
     const name = cut < 0 ? kind : kind.slice(0, cut);
     const path = cut < 0 ? '' : kind.slice(cut + 1);
     if (name === 'changes') panel.openChanges(path === '' ? undefined : path);
+    else if (name === 'design') panel.openDesign(path === '' ? undefined : path);
     else if (name === 'files') panel.openFiles(path === '' ? undefined : path);
     else if (name === 'file' && path !== '') panel.openFile(path);
     else if (name === 'tasks') panel.openTasks();
