@@ -87,7 +87,10 @@ afterAll(async () => {
 }, 15_000);
 
 test('design canvas renders seeded artboards on desktop and switches to carousel on phone', async () => {
-  await onStore(`store.panel.closeAll(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 880; store.panel.openDesign();`);
+  await onStore(`store.panel.closeAll(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 880;`);
+  await page.click(id('panel-toggle'));
+  await page.waitFor(`document.querySelector('${id('launch-design')}')`);
+  await page.click(id('launch-design'));
   await page.waitFor(`document.querySelectorAll('${id('design-artboard')}').length === 2`);
   await page.waitFor(`document.querySelector('${id('design-minimap')}') !== null`);
   // Let camera fit-all settle and iframes paint.
