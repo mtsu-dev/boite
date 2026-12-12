@@ -12,10 +12,8 @@
   import { separator, type MenuItem } from '../lib/menu';
   import { closeTabs } from '../lib/panel-close';
   import { innerWidth } from 'svelte/reactivity/window';
-  import { MediaQuery } from 'svelte/reactivity';
-  import { PHONE_LAYOUT } from '../lib/viewport';
-  import { clampPanel, panelOverChat, panelSibling, rightPanel } from '../lib/right-panel.svelte';
-  import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
+  import { phoneMedia } from '../lib/viewport';
+  import { clampPanel, panelOverChat, panelSibling, rightPanel, type BoundPanel, type Surface, type SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
@@ -66,7 +64,7 @@
   const inShell = desktopShell();
   /** The showing surface's way back, which a phone's head arrow takes first (`lib/panel-tools.svelte.ts`). */
   const tools = providePanelTools();
-  const phoneQuery = new MediaQuery(PHONE_LAYOUT);
+  const phoneQuery = phoneMedia();
   const phone = $derived(phoneQuery.current || (innerWidth.current ?? window.innerWidth) <= 720);
   /**
    * The docked width: the one asked for, within the room the chat keeps once
