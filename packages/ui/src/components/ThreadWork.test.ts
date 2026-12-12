@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { setExperiment } from '../lib/experiments';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
@@ -13,7 +14,8 @@ const stores: Store[] = [];
 const button = () => document.querySelector<HTMLButtonElement>('[data-testid=thread-work]')!;
 const details = () => document.querySelector<HTMLElement>('[data-testid=work-details]')!;
 
-async function start() {
+async function start(enabled = true) {
+  setExperiment('work-details', enabled);
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();
   clients.push(client);
@@ -45,15 +47,37 @@ afterEach(async () => {
   for (const store of stores.splice(0)) store.detach();
   for (const client of clients.splice(0)) client.close();
   document.body.innerHTML = '';
+  setExperiment('work-details', false);
   localStorage.clear();
   vi.restoreAllMocks();
+});
+
+test('the switch hides all three entry points and releases an open trace without a reload', async () => {
+  const store = await start(false);
+  const props = { thread: store.openThread!, project: undefined, machine: { id: 'local', label: 'Local', store }, now: Date.now() };
+  mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
+  mounted.push(mount(ThreadCard, { target: document.body, props }));
+  mounted.push(mount(MobileThreadRow, { target: document.body, props: { ...props, items: [], onopen() {}, onaction() {} } }));
+  flushSync();
+  expect(button()).toBeNull();
+  expect(document.querySelector('.work-slot, .with-work')).toBeNull();
+  setExperiment('work-details', true);
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=thread-work]')).toHaveLength(3));
+  button().click();
+  await vi.waitFor(() => expect(store.traceWatched).toBe(true));
+  setExperiment('work-details', false);
+  flushSync();
+  expect(button()).toBeNull();
+  expect(document.querySelector('.work-slot, .with-work')).toBeNull();
+  expect(details()).toBeNull();
+  expect(store.traceWatched).toBe(false);
 });
 
 test('preview is local and escaped, details stay live and open the current log and results', async () => {
   const store = await start();
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
-  expect(button()).toBeTruthy();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   const read = vi.spyOn(store.client!, 'call');
   button().dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
   flushSync();
@@ -100,7 +124,7 @@ test.each(['desktop', 'phone'])('%s list resolves the owning machine even with m
   mounted.push(surface === 'desktop' ? mount(ThreadCard, { target: document.body, props }) :
     mount(MobileThreadRow, { target: document.body, props: { ...props, items: [], onopen: () => workspace.select(store, thread.id), onaction() {} } }));
   flushSync();
-  expect(button()).toBeTruthy();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().focus();
   flushSync();
   const preview = document.getElementById(button().getAttribute('aria-describedby')!)!;
@@ -113,6 +137,7 @@ test.each(['desktop', 'phone'])('%s list resolves the owning machine even with m
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store: other } }));
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().click();
   await vi.waitFor(() => expect(details()?.textContent).toContain('bun test'));
   expect(select.mock.calls[0]?.[0]).toBe(store);
@@ -126,6 +151,7 @@ test('only an open owner view follows process starts and exits, alongside the Tr
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
   expect(store.traceWatched).toBe(false);
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().click();
   await vi.waitFor(() => expect(details()?.querySelector('[data-testid=work-trace]')).toBeTruthy());
   const record = {
@@ -154,6 +180,7 @@ test('a paired reader still gets the log without requesting a process trace', as
   const call = vi.spyOn(store.client!, 'call');
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().click();
   await vi.waitFor(() => expect(details()?.textContent).toContain('report.txt'));
   expect(details().querySelector('[data-testid=work-trace]')).toBeNull();
@@ -165,6 +192,7 @@ test('a later turn needs its own hover or focus', async () => {
   const store = await start();
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
   flushSync();
   expect(button().hasAttribute('aria-describedby')).toBe(true);
@@ -186,6 +214,7 @@ test.each([5, 6])('incoming calls keep the open log and its keyboard focus with 
   for (let i = 1; i < initial; i++) append(i);
   mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
   flushSync();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
   button().click();
   await vi.waitFor(() => expect(details()?.querySelectorAll('[data-testid=tool-toggle]')).toHaveLength(initial));
   const oldest = details().querySelectorAll<HTMLButtonElement>('[data-testid=tool-toggle]')[initial - 1]!;

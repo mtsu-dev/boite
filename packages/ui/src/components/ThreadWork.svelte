@@ -1,7 +1,9 @@
 <script lang="ts" module>
+  import { markFeature } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { LazyComponent } from '../lib/lazy-component.svelte';
 
+  markFeature('boite-feature:work-details');
   const details = new LazyComponent(() => import('./WorkDetails.svelte'));
   // A list opens the conversation first. Only the matching header may consume the request.
   const request = $state<{ store: Store | null; id: string | null }>({ store: null, id: null });

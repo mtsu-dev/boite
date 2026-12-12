@@ -1,3 +1,9 @@
+<script lang="ts" module>
+  import { markFeature } from '@boite/contracts';
+
+  markFeature('boite-feature:work-details');
+</script>
+
 <script lang="ts">
   import { Check, Circle, CircleDot, ListTree } from '@lucide/svelte';
   import type { MessagePart, Thread } from '@boite/contracts';

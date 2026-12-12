@@ -43,6 +43,10 @@ check time.
 
 ### Follow work as it happens
 
+In Nightly or Dev, turn on **Work details** in Settings > Experiments.
+The switch starts off. Turn it off to close the panel and hide the activity
+buttons. See [how devices share experiments](experiments.md#how-the-switches-work).
+
 Point at the pulse icon on an active conversation or focus it with Tab to
 preview the current step, elapsed time and any known reason for a wait.
 Click or tap the icon to open that conversation with Work details pinned.

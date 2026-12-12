@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -66,6 +66,7 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'session-import': 'nightly',
   'background-compaction': 'nightly',
   'device-stream': 'nightly',
+  'work-details': 'nightly',
 };
 
 /**
@@ -74,7 +75,7 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
  * not connected yet changes nothing. Each names its setting and the value it
  * reads as in a build below its tag (`holdExperimentalSettings`). The
  * Experiments page shows them beside the app's switches and writes the
- * setting. The others (`teams`, `session-import`, `draft-backdrop`) are an
+ * setting. The other experiments are an
  * app's choice, and the core gates its side of them on its own version
  * (`featureRuns`), whatever an app reports.
  */
@@ -166,6 +167,7 @@ function refusalTail(stage: FeatureStage, version: string | null | undefined): s
  */
 declare global {
   const __BOITE_BUILD_KIND__: BuildKind | undefined;
+  const __BOITE_HAS_WORK_DETAILS__: boolean | undefined;
   const __BOITE_HAS_DRAFT_BACKDROP__: boolean | undefined;
   const __BOITE_HAS_AUTO_GOAL__: boolean | undefined;
   const __BOITE_HAS_CONTACTS__: boolean | undefined;
@@ -204,6 +206,7 @@ export function featureDefines(version: string | null | undefined, stages: Recor
  */
 export const FEATURE_CUTS: Partial<Record<ExperimentId, { ui: boolean; core: boolean }>> = {
   'draft-backdrop': { ui: true, core: false },
+  'work-details': { ui: true, core: false },
   'auto-goal': { ui: true, core: true },
   contacts: { ui: true, core: false },
   teams: { ui: true, core: true },

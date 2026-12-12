@@ -1,5 +1,7 @@
 <script lang="ts">
-  import ThreadWork from './ThreadWork.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { rowAsks, rowSaysState, stateForm } from '../lib/status-order';
   import { Archive, Ellipsis, Pin, PinOff } from '@lucide/svelte';
   import { trackThreadPullRequest } from '../lib/thread-pull-request.svelte';
@@ -71,7 +73,7 @@
   /** A dot when the user must act or a turn failed, the arc for work, each with its word; "Done" for news; the time alone otherwise (ThreadState draws it then). */
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
-  const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work'));
+  const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work') && experimentOn('work-details') && workEntry);
   const pr = trackThreadPullRequest(() => ({ owner, thread }));
   /** A list row's pull request and branch; Activity's cards keep their own lines. */
   const pullRequest = $derived(reason === undefined ? pr.value : null);
@@ -144,7 +146,11 @@
       {#if listLine}<span class="meta meta-room" aria-hidden="true"><span class="ui-label">&nbsp;</span></span>{/if}
     </button>
     {#if showWork}
-      <div class="work-slot"><ThreadWork store={owner} {thread} {onopen} /></div>
+      <Deferred part={showWork} quiet>
+        {#snippet children(ThreadWork)}
+          <div class="work-slot"><ThreadWork store={owner} {thread} {onopen} /></div>
+        {/snippet}
+      </Deferred>
     {/if}
     <!-- A list row's place line over the room kept for it: the pull request's link cannot sit inside the row's button. -->
     {#if listLine}<div class="list-meta">{@render placeLine()}</div>{/if}

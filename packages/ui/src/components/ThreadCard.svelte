@@ -1,5 +1,7 @@
 <script lang="ts">
-  import ThreadWork from './ThreadWork.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { tick, type Snippet } from 'svelte';
   import { Check, Ellipsis, Folder, FolderInput } from '@lucide/svelte';
   import { type Project, type ThreadSummary } from '@boite/contracts';
@@ -243,8 +245,12 @@
          a long text unfolds with a button of its own (ClampText.svelte). -->
     {#if detail}<div class="feed-detail">{@render detail()}</div>{/if}
     {#if action}<div class="feed-actions">{@render action()}</div>{/if}
-    {#if !detail && !away && (kind === 'waiting' || stateForm(kind) === 'work')}
-      <div class="work-slot"><ThreadWork store={owner} {thread} onopen={() => workspace.select(owner, thread.id)} /></div>
+    {#if !detail && !away && (kind === 'waiting' || stateForm(kind) === 'work') && workEntry && experimentOn('work-details')}
+      <Deferred part={workEntry} quiet>
+        {#snippet children(ThreadWork)}
+          <div class="work-slot"><ThreadWork store={owner} {thread} onopen={() => workspace.select(owner, thread.id)} /></div>
+        {/snippet}
+      </Deferred>
     {/if}
     {#if showDone && doneAllowed}<button type="button" class="ghost small icon done" data-testid="thread-done"
       aria-label={strings.sidebar.markDone} title={strings.sidebar.markDone} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}

@@ -1,5 +1,7 @@
 <script lang="ts">
-  import ThreadWork from './ThreadWork.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { openResident, residentOfThread } from '../lib/resident';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
@@ -308,7 +310,11 @@
           </Menu>
         </span>
       {/if}
-      {#if thread}{#key thread.id}<ThreadWork {store} {thread} />{/key}{/if}
+      {#if thread && workEntry && experimentOn('work-details')}
+        {#key thread.id}
+          <Deferred part={workEntry} quiet>{#snippet children(ThreadWork)}<ThreadWork {store} {thread} />{/snippet}</Deferred>
+        {/key}
+      {/if}
       <!-- The door to the side panel, on a phone too; with a panel open it names it and switches it. -->
       {#if thread && store === workspace.primary}<PluginSlotButtons slot="thread-header" threadId={thread.id} />{/if}
       {#if thread}<PanelDoor {store} count={panelCount} ontoggle={() => store.togglePanel()} testid="panel-toggle" />{/if}
