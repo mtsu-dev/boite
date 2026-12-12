@@ -73,6 +73,7 @@ test('pause targets the owning store and disabled control prevents duplicate req
   const call = vi.fn().mockResolvedValue({ ...store.openThread!.activity, goal: { ...store.openThread!.activity!.goal, status: 'paused' } });
   vi.spyOn(store, 'client', 'get').mockReturnValue({ call } as unknown as Store['client']);
   const pause = document.querySelector<HTMLButtonElement>('[aria-label=Pause]')!;
+  pause.focus();
   pause.click();
   flushSync();
   expect(pause.disabled).toBe(true);
@@ -82,6 +83,11 @@ test('pause targets the owning store and disabled control prevents duplicate req
   flushSync();
   expect(call).toHaveBeenCalledWith('threads.activity.control', { threadId: 'thread', kind: 'goal', action: 'pause' });
   await vi.waitFor(() => expect(document.querySelector('[aria-label=Resume]')).not.toBeNull());
+  // A new button, never the Pause one retitled: a tooltip shown on it would go on saying Pause.
+  expect(document.querySelector('[aria-label=Resume]')).not.toBe(pause);
+  expect(pause.isConnected).toBe(false);
+  // The keyboard stays on the control it pressed.
+  expect(document.activeElement).toBe(document.querySelector('[aria-label=Resume]'));
 });
 
 test('while a loop turn runs, the bar holds the one Stop: the loop pauses and the turn stops', async () => {

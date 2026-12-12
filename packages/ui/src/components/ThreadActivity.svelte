@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { errorText } from '../lib/errors';
   import { Check, ChevronDown, Circle, CircleCheck, CircleDot, Hand, ListChecks, ListTodo, PanelRight, Pause, Play, Repeat, Reply, Square, Target, X } from '@lucide/svelte';
   import { focusComposer } from '../lib/focus';
@@ -93,6 +94,16 @@
     try { return await send(thread.id, kind, action); } finally { saving = null; }
   }
 
+  let bar = $state<HTMLElement | undefined>(undefined);
+  /** Pause or Resume, a new button once pressed: one that held the focus hands it to the button now there. */
+  async function press(event: MouseEvent, kind: 'goal' | 'loop', action: 'pause' | 'resume'): Promise<void> {
+    const focused = document.activeElement === event.currentTarget;
+    await (action === 'pause' ? pause(kind) : control(kind, action));
+    if (!focused) return;
+    await tick();
+    if (document.activeElement === document.body) bar?.querySelector<HTMLElement>(`[data-testid=activity-${kind}-pause], [data-testid=activity-${kind}-resume]`)?.focus({ preventScroll: true });
+  }
+
   /** A running loop's one Stop: the loop pauses, then its turn stops. The composer shows no Stop of its own meanwhile. */
   let loopTurn = $derived(store.busy && loop?.status === 'active');
   async function pause(kind: 'goal' | 'loop'): Promise<void> {
@@ -130,7 +141,7 @@
 </script>
 
 {#if activity}
-  <section class="activity" class:hidden={!visible} data-testid="thread-activity" aria-label={strings.activity.tasks} inert={!visible}>
+  <section bind:this={bar} class="activity" class:hidden={!visible} data-testid="thread-activity" aria-label={strings.activity.tasks} inert={!visible}>
     {#each ['goal', 'loop'] as kind (kind)}
       {@const entry = kind === 'goal' ? goal : loop}
       {@const waiting = kind === 'goal' && blocked}
@@ -147,13 +158,16 @@
           {#if entry.status !== 'complete'}
             {@const action = entry.status === 'active' ? 'pause' : 'resume'}
             {@const stops = kind === 'loop' && loopTurn}
+            <!-- A new button for each action: WebKitGTK keeps showing the tooltip of a title changed in place. -->
+            {#key `${action}:${stops}`}
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === `${kind}:${action}` || undefined}
               aria-label={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
               title={stops ? strings.activity.stopLoop : entry.status === 'active' ? strings.activity.pause : strings.activity.resume}
               data-testid="activity-{kind}-{action}"
-              onclick={() => void (action === 'pause' ? pause(kind as 'goal' | 'loop') : control(kind as 'goal' | 'loop', action))}>
+              onclick={(event) => void press(event, kind as 'goal' | 'loop', action)}>
               {#if saving === `${kind}:${action}`}<Spinner size={14} />{:else if stops}<Square size={14} />{:else if entry.status === 'active'}<Pause size={16} />{:else}<Play size={16} />{/if}
             </button>
+            {/key}
           {/if}
           {#if kind === 'goal' && entry.status !== 'complete'}
             <button type="button" class="ghost small icon" disabled={Boolean(saving) || store.connection !== 'ready'} aria-busy={saving === 'goal:complete' || undefined} aria-label={strings.activity.finish} title={strings.activity.finish} data-testid="activity-goal-finish" onclick={() => void control('goal', 'complete')}>{#if saving === 'goal:complete'}<Spinner size={14} />{:else}<Check size={16} />{/if}</button>
