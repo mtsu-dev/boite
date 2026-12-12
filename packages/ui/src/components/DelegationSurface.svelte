@@ -4,6 +4,7 @@
   import { tick, untrack } from 'svelte';
   import AgentExecutionRow from './AgentExecutionRow.svelte';
   import MachineIcon from './MachineIcon.svelte';
+  import SearchField from './SearchField.svelte';
   import { MessageSquare, Pause, Play, Plus, RotateCcw, Settings, Square, Trash2 } from '@lucide/svelte';
   import { DEFAULT_DELEGATION_CONFIG, threadActive, threadBusy, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
@@ -55,6 +56,16 @@
   let doneAgents = $derived(agents.filter(agent => !agentProgress(agent).active).sort((a, b) => endOf(b) - endOf(a)));
   let liveRuns = $derived(runs.filter(isLive));
   let doneRuns = $derived(runs.filter(entry => !isLive(entry)));
+  /** A long list takes a filter on titles: a hundred children leave no other way to find one. The head keeps counting them all. */
+  const FILTER_FROM = 6;
+  let filter = $state('');
+  let filtering = $derived(agents.length + runs.length >= FILTER_FROM);
+  let needle = $derived(filtering ? filter.trim().toLocaleLowerCase() : '');
+  const shown = <T,>(list: T[], title: (entry: T) => string): T[] => needle ? list.filter(entry => title(entry).toLocaleLowerCase().includes(needle)) : list;
+  let liveRunsShown = $derived(shown(liveRuns, entry => entry.name));
+  let liveAgentsShown = $derived(shown(liveAgents, agent => agent.thread.title));
+  let doneRunsShown = $derived(shown(doneRuns, entry => entry.name));
+  let doneAgentsShown = $derived(shown(doneAgents, agent => agent.thread.title));
   /** How each ended one ended, as its row says it: done, failed, or stopped (stopped by hand or interrupted). */
   const ending = (status: string): 'done' | 'failed' | 'stopped' => status === 'done' ? 'done' : status === 'error' || status === 'failed' ? 'failed' : 'stopped';
   /** "2 at work, 3 done, 1 stopped": the head's words, the panel's own name being on its door. A stopped or failed one is not done. */
@@ -85,6 +96,7 @@
   $effect(() => {
     const threadId = openThreadId;
     settings = false;
+    filter = '';
     // Loaded again when the machine is back. The loads read the open conversation itself: tracked, its
     // full copy replacing the row a click drew would ask for both a second time.
     if (!threadId || store.connection !== 'ready') return;
@@ -312,27 +324,31 @@
             </button>
           {/if}
         </div>
-      {:else if view}
+      {/if}
+      <!-- The settings sit above the list, never in its place: a child stays listed while the switch turns subagents off. -->
+      {#if view}
+        {#if filtering}<div class="filter"><SearchField bind:value={filter} placeholder={strings.delegation.filter} compact data-testid="delegation-filter" /></div>{/if}
         <div class="team">
           <div class="members" aria-label={strings.delegation.heading}>
-            {#if liveRuns.length || liveAgents.length}
+            {#if liveRunsShown.length || liveAgentsShown.length}
               <section class="group" data-testid="delegation-active">
-                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRuns.length + liveAgents.length}</span></h3>
-                {#each liveRuns as entry (entry.id)}{@render runRow(entry)}{/each}
-                {#each liveAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.activeSection}</span><span class="count">{liveRunsShown.length + liveAgentsShown.length}</span></h3>
+                {#each liveRunsShown as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each liveAgentsShown as agent (agent.thread.id)}{@render member(agent)}{/each}
               </section>
             {/if}
-            {#if doneRuns.length || doneAgents.length}
+            {#if doneRunsShown.length || doneAgentsShown.length}
               <section class="group" data-testid="delegation-finished">
-                <h3 class="group-head"><span class="ui-label">{strings.delegation.finishedSection}</span><span class="count">{doneRuns.length + doneAgents.length}</span></h3>
-                {#each doneRuns as entry (entry.id)}{@render runRow(entry)}{/each}
-                {#each doneAgents as agent (agent.thread.id)}{@render member(agent)}{/each}
+                <h3 class="group-head"><span class="ui-label">{strings.delegation.finishedSection}</span><span class="count">{doneRunsShown.length + doneAgentsShown.length}</span></h3>
+                {#each doneRunsShown as entry (entry.id)}{@render runRow(entry)}{/each}
+                {#each doneAgentsShown as agent (agent.thread.id)}{@render member(agent)}{/each}
               </section>
             {/if}
+            {#if needle && !liveRunsShown.length && !liveAgentsShown.length && !doneRunsShown.length && !doneAgentsShown.length}<p class="empty" data-testid="delegation-no-match">{strings.delegation.noMatch}</p>{/if}
           </div>
 
         </div>
-        {#if !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>
+        {#if !settings && !agents.length && !runs.length && !native.length && !processes.length}<p class="empty" data-testid="delegation-empty">{config.enabled ? strings.delegation.empty : strings.delegation.enabledHint}</p>
           {#if council}<p class="empty council" data-testid="delegation-council"><span>{strings.delegation.councilElsewhere}</span>
             <button type="button" class="small" onclick={() => store.panel.openCouncil(council.id, council.request)} data-testid="delegation-council-open">{strings.council.open}</button></p>{/if}
         {/if}
@@ -366,12 +382,13 @@
   .on { background: var(--color-active); color: var(--color-foreground); }
   .state { flex: none; white-space: nowrap; padding: 1px 7px; border-radius: 999px; background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .spacer { flex: 1; }
-  .settings { flex: none; padding: 4px 16px 14px; }
+  .settings { flex: none; padding: 4px 16px 14px; border-bottom: 1px solid var(--color-border); }
   .profiles-head { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .error { margin: 12px 16px; }
   .switch-row { min-height: var(--control-lg); padding: 6px 0; display: flex; align-items: center; gap: 14px; }
   .switch-row > span, .profiles-head > span { flex: 1; min-width: 0; }
   .switch-row small, .profiles-head small { display: block; margin-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-xs); line-height: 1.4; font-weight: normal; }
+  .filter { flex: none; padding: 8px 16px 0; }
   .empty { margin: 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
   .empty.council { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0; }
   .profiles { margin-top: 7px; display: grid; gap: 5px; }

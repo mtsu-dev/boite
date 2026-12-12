@@ -260,12 +260,15 @@ test('ended children sit under Ended with their result named, and turning delega
     expect(effort.title).toBe(`Reasoning level: ${effort.textContent}`);
     const listed = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member]')].map(row => row.dataset.agentId).sort();
     const before = listed();
-    // The settings take the list's place while the gear is on, whatever the switch says; closed, the list is whole.
+    // The settings sit above the list while the gear is on: switched off, every child stays listed under them.
     document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
     flushSync();
     document.querySelector<HTMLInputElement>('[data-testid=delegation-settings] input[role=switch]')!.click();
     await settle();
     expect(shown.store.delegation!.config.enabled).toBe(false);
+    expect(document.querySelector('[data-testid=delegation-settings]')).not.toBeNull();
+    expect(listed()).toEqual(before);
+    expect(document.querySelector('[data-testid=delegation-empty]')).toBeNull();
     document.querySelector<HTMLButtonElement>('[data-testid=delegation-settings-toggle]')!.click();
     flushSync();
     expect(document.querySelector('[data-testid=delegation-state]')!.textContent).toBe('Off');
@@ -276,6 +279,36 @@ test('ended children sit under Ended with their result named, and turning delega
     expect(document.querySelector('[data-testid=delegation-finished] .group-head')!.textContent).toMatch(/^Plus en cours\d+$/);
   } finally {
     await setLocaleSetting('en');
+    await close(shown);
+  }
+});
+
+test('a long list takes a filter on titles, the head still counting them all', async () => {
+  const shown = await teamShown();
+  try {
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid=delegation-member], [data-testid=delegation-run]')];
+    // Five rows read at a glance; a sixth brings the field.
+    expect(rows()).toHaveLength(5);
+    expect(document.querySelector('[data-testid=delegation-filter]')).toBeNull();
+    await shown.client.call('delegation.spawn', { threadId: 't-trace', task: 'Inspect the project', title: 'Inspect the project', requestId: 'sixth' });
+    await shown.store.loadDelegation('t-trace');
+    await settle();
+    expect(rows()).toHaveLength(6);
+    const head = document.querySelector('[data-testid=delegation-head]')!.textContent;
+    const field = document.querySelector<HTMLInputElement>('[data-testid=delegation-filter]')!;
+    expect(field.placeholder).toBe('Filter by title');
+    field.value = 'PANEL copy';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(rows().map(row => row.dataset.agentId)).toEqual(['t-team-done']);
+    expect(document.querySelector('[data-testid=delegation-finished] .count')!.textContent).toBe('1');
+    expect(document.querySelector('[data-testid=delegation-head]')!.textContent).toBe(head);
+    field.value = 'nothing like it';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(rows()).toHaveLength(0);
+    expect(document.querySelector('[data-testid=delegation-no-match]')!.textContent).toBe('No subagent or run matches the filter.');
+  } finally {
     await close(shown);
   }
 });

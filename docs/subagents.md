@@ -40,6 +40,8 @@ usage. It starts in the parent's project, folder and permission mode.
   asked to split the work. A [council](council.md)'s members are
   not listed there: with no subagent, the tab says they answer in the salon
   and its Open the salon button opens the newest council's salon.
+- From six entries on, Filter by title at the top of the tab keeps the
+  subagents and runs whose title holds the words you type.
 - Click the count above the message box to unfold the active subagents and
   running workflows over it; click it again to fold them. Each row shows its
   elapsed time, with the known model and reasoning level when they fit, and an
@@ -71,7 +73,8 @@ a message to the parent, never an answer to the child.
 
 ## Model profiles
 
-The gear in the Subagents tab opens its settings:
+The gear in the Subagents tab opens its settings above the list, which stays
+in view:
 
 | Setting | What it does |
 | --- | --- |

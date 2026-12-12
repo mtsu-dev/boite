@@ -25,6 +25,9 @@ export const strings = {
     empty: 'No subagents yet. The agent can hand parts of a task to subagents or run a workflow, a plan of steps: ask it to split the work. Each subagent and each run appears here: open one to follow it.',
     /** Under the empty list, when the conversation started a council: its members are not listed here. */
     councilElsewhere: 'The council members of this conversation answer in its salon.',
+    /** Over a long list: it keeps the subagents and runs whose title holds the words. */
+    filter: 'Filter by title',
+    noMatch: 'No subagent or run matches the filter.',
     addProfile: 'Add a model',
     profileName: 'Model {count}',
     profileLabel: 'Model for the subagent',

@@ -26,6 +26,8 @@ export const fr: Translation = {
     profilesHint: "L'agent les voit par leur nom. Ajoutez-en un pour suggérer un modèle et un niveau de réflexion pour un type de tâche.",
     empty: "Aucun sous-agent pour l'instant. L'agent peut confier une partie de la tâche à des sous-agents ou lancer un workflow, un plan d'étapes : demandez-lui de répartir le travail. Chaque sous-agent et chaque exécution s'affichent ici : ouvrez-les pour les suivre.",
     councilElsewhere: 'Les membres du conseil de cette conversation répondent dans son salon.',
+    filter: 'Filtrer par titre',
+    noMatch: 'Aucun sous-agent ni aucune exécution ne correspond au filtre.',
     addProfile: 'Ajouter un modèle',
     profileName: 'Modèle {count}',
     profileLabel: 'Modèle du sous-agent',
