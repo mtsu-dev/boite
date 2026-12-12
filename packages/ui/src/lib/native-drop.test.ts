@@ -75,6 +75,16 @@ describe('a drop from the system on the shell window', () => {
     expect(invoke).not.toHaveBeenCalledWith('dropped_file', expect.anything());
   });
 
+  test('large dropped recordings keep their audio types before a ranged read', async () => {
+    const files = ['memo.wav', 'memo.m4a'].map(name => ({ name, path: name, directory: false, size: ATTACHMENT_MAX_BYTES + 1 }));
+    shell(files);
+    const taken: File[] = [];
+    release = receiveDroppedFiles(batch => { taken.push(...batch); });
+    await routeDrop(files.map(file => file.path), { addProjects: vi.fn(), fail: vi.fn() });
+    expect(taken.map(file => file.type)).toEqual(['audio/wav', 'audio/mp4']);
+    expect(invoke).not.toHaveBeenCalledWith('dropped_file', expect.anything());
+  });
+
   test('the overlay offers a project only when a folder is dragged', () => {
     expect(dropKind([IMAGE])).toBe('attach');
     expect(dropKind([IMAGE, FOLDER])).toBe('project');

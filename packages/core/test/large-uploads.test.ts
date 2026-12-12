@@ -3,6 +3,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { UPLOAD_CHUNK_BYTES, uploadedFile, type FileAttachment } from '@boite/contracts';
 import { prepareAttachments } from '../src/attachments.ts';
+import { CODEX_MEDIA } from '../src/drivers/codex/protocol.ts';
+import { mediaInputsOf } from '../src/drivers/codex/mapping.ts';
 import { connect } from '../src/client.ts';
 import { openEchoThread, startTestCore, waitFor } from './harness.ts';
 import { rejection } from './settle.ts';
@@ -39,6 +41,24 @@ test('a chunked upload reaches a turn as one machine-local file, even beyond the
     expect(JSON.stringify(thread.messages).length).toBeLessThan(10000);
   } finally { await h.stop(); }
 }, 180000);
+
+test('uploaded WAV and M4A files give Codex the same native audio path as their file line', async () => {
+  const h = await startTestCore();
+  try {
+    const { client, threadId } = await openEchoThread(h);
+    for (const [name, mimeType] of [['note.wav', 'audio/wav'], ['note.m4a', 'audio/mp4']] as const) {
+      const { id } = await client.call('attachments.begin', { name, mimeType, threadId, bytes: 3 });
+      const { file } = await client.call('attachments.append', { id, data: 'YWJj', offset: 0 });
+      const input = { prompt: '', attachments: [file!] };
+      const prepared = prepareAttachments(h.dataDir, input, undefined, CODEX_MEDIA);
+      const line = JSON.parse(prepared.prompt.split('\n').at(-1)!);
+      expect(line).toMatchObject({ name, mimeType, bytes: 3, sentAs: 'audio' });
+      expect(mediaInputsOf(prepared.media)).toEqual([{ type: 'localAudio', path: line.path }]);
+      expect(readFileSync(line.path, 'utf8')).toBe('abc');
+      expect(prepareAttachments(h.dataDir, input).prompt).not.toContain('sentAs');
+    }
+  } finally { await h.stop(); }
+});
 
 test('an unfinished upload is connection-bound, ordered, space checked and cancellable', async () => {
   const h = await startTestCore();
