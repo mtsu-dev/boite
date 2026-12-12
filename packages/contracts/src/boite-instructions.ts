@@ -142,12 +142,12 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
 
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
-  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout.' },
+  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Wait for a completion event or use the job wait command instead of sleeping and polling.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
   { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat: inline `path:line` opens files; `boite attach <file>` sends files (512 MB max); a line `![caption](file)` alone in your answer draws an attached file at that spot. `boite proof` publishes a recorded command, its deciding line, unchecked scope and an optional capture.' },
   { id: 'agent.web', group: 'agent', editable: true, text: 'Web and emulators: `boite browser help`, `boite device help`. Boite browser actions print the page they leave. Batch steps with `&&` or `boite browser run -`.' },
-  { id: 'agent.windows', group: 'agent', editable: true, text: 'Window captures: `boite window help`. Images cost ~w×h/750 tokens; use `--max`/`--crop`.' },
+  { id: 'agent.windows', group: 'agent', editable: true, text: 'Window captures: `boite window help`. After a capture, verify the output file exists and use the returned path before reading or attaching it. Images cost ~w×h/750 tokens; use `--max`/`--crop`.' },
   // Only Linux has a virtual desktop (docs/internals/desktop.md): elsewhere the line would point at a refusal.
   { id: 'agent.desktop', group: 'agent', editable: true, text: 'Run GUI apps with `boite desktop help`.' },
   { id: 'agent.visuals', group: 'agent', editable: true, text: CHAT_VISUALS },

@@ -70,6 +70,24 @@ describe('the CLI prints records oldest first, filters by time and level, and ex
     expect(await refusal(['issue', 'draft', '--title', 'The window froze', '--description', 'x'.repeat(20_001)], agentEnv)).toContain('at most 20000');
   });
 
+  test('problems counts each troubled turn once and leaves incomplete outcomes unknown', async () => {
+    const attempt = (turnId: string, status = 'error') => harness.core.logs.record(status === 'done' ? 'info' : 'warn', 'SQLiteError: database is locked', {
+      source: 'turns', event: 'turn.attempt.finished', threadId, turnId, data: { status },
+    });
+    attempt('trn_one');
+    attempt('trn_one');
+    attempt('trn_one', 'done');
+    attempt('trn_two');
+    harness.core.logs.error('driver exited', { source: 'test', event: 'turn.failed', threadId, turnId: 'trn_two' });
+    attempt('trn_three');
+    harness.core.logs.error('no available subscription', { source: 'test', event: 'turn.failed', threadId: 'thr_other', turnId: 'trn_other' });
+    const output = await run(['logs', 'problems'], agentEnv);
+    expect(output).toMatch(/sqlite-locked +1 +1 +1 +1/);
+    expect(output).not.toContain('no available subscription');
+    const summary = await owner.call('diagnostics.summary', {});
+    expect(summary.turnProblems).toContainEqual({ cause: 'no-subscription', threads: 1, recovered: 0, failed: 1, unknown: 0 });
+  });
+
   test('a folder given as --out fails to open and keeps its permissions; the core refuses an unknown field', async () => {
     mkdirSync(join(harness.dataDir, 'out'));
     if (process.platform !== 'win32') {

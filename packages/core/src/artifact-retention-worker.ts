@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { ARTIFACT_REFERENCES } from './journal/artifact-references.ts';
 import { scanRecall } from './agents/recall-scan.ts';
+import { historyRows } from './journal/usage-sums.ts';
 import { searchChat } from './chat-search.ts';
 import { searchThreadMessages } from './journal/message-search.ts';
 import type { JournalSearchReply, JournalSearchRequest } from './journal-reads.ts';
@@ -34,6 +35,8 @@ scope.onmessage = ({ data }): void => {
       // A streaming message keeps its latest parts in streaming_parts until its row is written whole.
       const rows = db.query(ARTIFACT_REFERENCES).all() as { id: string }[];
       scope.postMessage({ ids: rows.map(row => row.id) });
+    } else if (data.kind === 'usage') {
+      scope.postMessage({ hits: historyRows(db, data.edges) });
     } else if (data.kind === 'chat') {
       scope.postMessage({ hits: searchChat(db, data.search) });
     } else if (data.kind === 'recall') {

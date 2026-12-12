@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAcpDriver } from '../src/drivers/acp.ts';
 import { setDriver } from '../src/drivers/index.ts';
-import { openCodeServerReachable } from '../src/providers/opencode.ts';
+import { openCodeChildEnv, openCodeServerReachable } from '../src/providers/opencode.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
@@ -82,3 +82,28 @@ linuxOnly('OpenCode 2 through the BoiteOS shim answers over ACP when its server 
     restore();
   }
 }, 30_000);
+
+test('gateway workers use independent OpenCode databases and resume in the original one', () => {
+  const home = mkdtempSync(join(tmpdir(), 'boite-opencode-data-'));
+  dirs.push(home);
+  const env = { XDG_DATA_HOME: home, BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/' };
+  const worker = { id: 'thr_first', parentThreadId: 'thr_root', model: 'gateway/model' };
+  const first = openCodeChildEnv(env, worker, null)['OPENCODE_DB'];
+  const second = openCodeChildEnv(env, { ...worker, id: 'thr_second' }, null)['OPENCODE_DB'];
+  expect(first).toBeDefined();
+  expect(second).toBeDefined();
+  expect(second).not.toEqual(first);
+  expect(openCodeChildEnv(env, worker, 'old-session')).toBe(env);
+  mkdirSync(join(home, 'opencode'));
+  writeFileSync(join(home, 'opencode', first!), '');
+  expect(openCodeChildEnv(env, worker, 'resumed')['OPENCODE_DB']).toBe(first);
+  expect(openCodeChildEnv(env, { id: 'thr_root', model: worker.model }, null)).toBe(env);
+  expect(openCodeChildEnv(env, { ...worker, model: 'opencode-go/model' }, null)).toBe(env);
+  expect(openCodeChildEnv(env, { ...worker, model: null }, null)).toBe(env);
+  const remote = { id: 'thr_remote', model: worker.model };
+  expect(openCodeChildEnv(env, remote, null, true)['OPENCODE_DB']).toBe('boite-thr_remote.db');
+  const direct = { XDG_DATA_HOME: home };
+  expect(openCodeChildEnv(direct, worker, null)).toBe(direct);
+  const configured = { ...env, OPENCODE_DB: 'custom.db' };
+  expect(openCodeChildEnv(configured, worker, null)).toBe(configured);
+});

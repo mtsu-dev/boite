@@ -251,3 +251,19 @@ export function usageGroups(db: Database, scope: { key?: string; join?: string; 
     )
     .all(...params) as UsageGroup[];
 }
+
+/** The expensive range scans for one history request, from one WAL snapshot. */
+export function historyRows(db: Database, edges: readonly number[]) {
+  return db.transaction(() => {
+    const from = edges[0]!;
+    const to = edges[edges.length - 1]!;
+    return {
+      buckets: usageByBucket(db, edges),
+      threads: usageByThread(db, from, to),
+      removed: db.query('SELECT provider_id, model, usage FROM removed_turn_usage WHERE unsure = 1 AND finished_at >= ? AND finished_at < ?')
+        .all(from, to) as { provider_id: string; model: string | null; usage: string | null }[],
+    };
+  })();
+}
+
+export type HistoryRows = ReturnType<typeof historyRows>;

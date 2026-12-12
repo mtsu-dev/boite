@@ -34,6 +34,8 @@ test('an edit replaces its block in the prompt an echo turn receives, empty leav
     await owner.call('settings.set', { shortAnswers: true });
     const before = await fresh();
     expect(before).toStartWith(INTRO);
+    expect(before).toContain('Wait for a completion event');
+    expect(before).toContain('verify the output file exists');
     expect(before).toContain(CHAT_VISUALS);
     expect(before).toContain(SHORT_ANSWERS);
     expect(before).toContain('Boite coordination: `boite threads` (state/completion/pause/archive)');

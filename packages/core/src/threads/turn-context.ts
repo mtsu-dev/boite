@@ -1,3 +1,4 @@
+import { OPENCODE_V2, openCodeChildEnv } from '../providers/opencode.ts';
 import { builtinSkills, COUNCIL_SKILL, mochiSkills, PROVE_IT_SKILL } from '../builtin-skills.ts';
 import type {
   Account,
@@ -157,6 +158,12 @@ export class TurnContexts {
     };
   }
 
+  #accountEnv(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): Record<string, string> {
+    const env = this.#core.accounts.accountEnv(account, provider, thread);
+    if (provider.id !== OPENCODE_V2) return env;
+    return openCodeChildEnv(env, thread, thread.sessionId, this.#core.delegation.remote.parentOf(thread.id) !== undefined);
+  }
+
   /** Setup only: no journalled turn, no consumed deferred input and no message sink. */
   makeSessionContext(thread: ThreadSummary, provider: ProviderDescriptor, account: Account): SessionContext {
     thread = this.#core.sharedAccess.contextThread(thread);
@@ -170,7 +177,7 @@ export class TurnContexts {
       sessionId: thread.sessionId,
       resumeAt: thread.sessionResumeAt ?? null,
       sessionBefore: provider.protocol === 'claude-sdk' ? this.#sessionBefore(thread, '') : undefined,
-      accountEnv: this.#core.accounts.accountEnv(account, provider, thread),
+      accountEnv: this.#accountEnv(thread, provider, account),
       catalog: piCatalogOf(this.#core, provider, account.id),
       readCatalogIdentity: this.#catalogIdentity(provider, account),
       systemGuide: this.#systemGuide(thread, provider),
@@ -530,7 +537,7 @@ export class TurnContexts {
     effect(() => this.#core.sharedAccess.uploads(threadId, uploads));
     const build = (history: HistoryInput, account: Account): TurnContext => {
       signal?.throwIfAborted();
-      const env = this.#core.accounts.accountEnv(account, provider, thread);
+      const env = this.#accountEnv(thread, provider, account);
       // The sounds and videos the model this turn runs reads, as `modelOf` in the Codex driver names it.
       const media = nativeMediaOf(this.#core, provider, account.id, turn.execution?.effectiveModel ?? thread.model);
       const prepared = prepareAttachments(this.#core.dataDir, history, provider, media);
