@@ -54,6 +54,8 @@ export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn
   });
 
   settlePermission(ctx, thread, message, partIndex, request, decision, unanswered);
+  // As the core: time on the user's answer is the turn's wait, not its work (`Turn.waited`).
+  turn.waited = (turn.waited ?? 0) + Math.max(0, ctx.now() - request.createdAt);
   thread.status = 'running';
   ctx.touch(thread);
 }
@@ -92,6 +94,7 @@ export async function askQuestion(ctx: FakeContext, thread: Thread, turn: Turn, 
   });
 
   settleQuestion(ctx, thread, message, partIndex, request, answer);
+  turn.waited = (turn.waited ?? 0) + Math.max(0, ctx.now() - request.createdAt);
   thread.status = 'running';
   ctx.touch(thread);
 }

@@ -19,7 +19,7 @@
   import type { Snippet } from 'svelte';
   import InfoTip from './InfoTip.svelte';
   import Spinner from './Spinner.svelte';
-  let { turn, workedBefore = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
+  let { turn, workedBefore = 0, waited = 0, clockOffset = 0, progress, waiting = false, activeTool = false, activeContent = false, background = [], stop, pointed = false, tucked = false, resting = false, steps, memory, compactions = [], actions, heard = null, carded = false, changes }: {
     turn: Turn;
     /** The failure has its own card above (`failureCarded`): the card is its one mark, so the line drops its own. */
     carded?: boolean;
@@ -29,6 +29,13 @@
      * elapsed time adds the turn's own.
      */
     workedBefore?: number;
+    /**
+     * How long, in ms, the running turn already stood on the user's answer, as
+     * its thread's row says (`ThreadSummary.waited`); a closed turn carries its
+     * own (`Turn.waited`). Not the agent's work: its time leaves it out and the
+     * line says it apart.
+     */
+    waited?: number;
     /** How far the core's clock runs ahead of this device's: every time here is the core's. */
     clockOffset?: number;
     progress?: ThreadProgress | null;
@@ -93,7 +100,8 @@
     if (turn.status === 'stopped') return compactOperation ? strings.chat.compactionStopped : strings.chat.stopped;
     return waiting ? strings.notify.needsYou : strings.chat.working;
   });
-  const own = $derived(turn.startedAt === null ? null : Math.max(0, (turn.finishedAt ?? now) - turn.startedAt));
+  const wait = $derived(Math.max(turn.waited ?? 0, waited));
+  const own = $derived(turn.startedAt === null ? null : Math.max(0, (turn.finishedAt ?? now) - turn.startedAt - wait));
   // A compaction reports its own duration; work counts what the user's request worked before this turn.
   const spent = $derived(own === null ? null : own + (compactOperation ? 0 : Math.max(0, workedBefore)));
   /** This turn's own share, shown on hover when the request spans several turns. */
@@ -158,6 +166,9 @@
         data-testid={stale ? 'turn-last-update' : 'turn-elapsed'}
         title={stale ? exactTime(heard!) : ownLabel}
       >{stale ? lastUpdate : starting ? label + (own === null ? '' : ` · ${elapsed(own)}`) : fill(elapsedLabel, { time: elapsed(spent!) })}</span>
+    {/if}
+    {#if wait >= 1000 && !held && !stale && !compactOperation}
+      {@render metric('turn-waited', fill(strings.chat.waitedForYou, { time: elapsed(wait) }))}
     {/if}
     {#if compactOperation && (turn.status === 'error' || turn.status === 'stopped')}
       {@render metric('compaction-result', label)}

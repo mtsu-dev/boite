@@ -38,6 +38,8 @@ A finished reasoning step in a reply shows as one folded line, its title.
 Opening a long one shows its first words and Loading the rest of the
 reasoning until the rest arrives, on desktop and phone. A step still being
 written shows whole as it arrives.
+Time a reply spent waiting on your answer to a card is left out of its time
+and shown apart on the same line, as waited 2m 30s for you.
 The conversation header names what it is waiting on and how long the wait has
 lasted when the start time is available. In the thread list, rows waiting on
 sub-agents (including ones on another machine), pull requests, monitors or

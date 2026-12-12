@@ -79,6 +79,7 @@ export interface TurnRow {
   agent_totals?: string | null;
   quiet?: number | null;
   switched?: string | null;
+  waited?: number | null;
 }
 
 export interface MessageRow {
@@ -189,6 +190,7 @@ export function toTurn(row: TurnRow): Turn {
     ...(row.agent_totals ? { agentTotals: parseJson<NonNullable<Turn['agentTotals']>>(row.agent_totals, `turns.agent_totals of ${row.id}`) } : {}),
     ...(row.quiet ? { quiet: true as const } : {}),
     ...(row.switched ? { switched: parseJson<NonNullable<Turn['switched']>>(row.switched, `turns.switched of ${row.id}`) } : {}),
+    ...(row.waited ? { waited: row.waited } : {}),
   };
 }
 

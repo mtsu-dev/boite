@@ -18,6 +18,7 @@ import AgentMessagesSurface from './AgentMessagesSurface.svelte';
 import { AgentsView, openAgent } from '../lib/agents.svelte';
 import * as messageOrder from '../lib/message-order';
 import { TimelineRows } from '../lib/timeline-rows';
+import { reactive } from '../test/reactive.svelte';
 
 /**
  * jsdom has no layout, so the three numbers the window is computed from are
@@ -265,6 +266,45 @@ test('the top fade is told the padding a sent prompt gets, so it stays at the he
   // A sent prompt is led down from the header by padding: the sticky fade stops at that padding and must be told the same number.
   expect(timeline.style.paddingTop).not.toBe('');
   expect(timeline.style.getPropertyValue('--scroll-edge-top')).toBe(timeline.style.paddingTop);
+});
+
+test('a press inside a sent prompt\'s answer that already took the bottom keeps following it, as Allow once on a card under a long message', async ({ createStore }) => {
+  const { store: owner, client } = createStore({ delayMs: 0 });
+  owner.attach(client); await owner.connect(); await owner.open('t-trace');
+  const threadId = owner.openThread!.id;
+  const messages: Message[] = [
+    { id: 'm-prompt', threadId, turnId: 'turn-prompt', role: 'user', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: '[permission]' }] },
+    ...Array.from({ length: 12 }, (_, at): Message => ({ id: `m-long-${at}`, threadId, turnId: 'turn-prompt', role: 'assistant', state: 'complete', createdAt: 2 + at, parts: [{ type: 'text', text: `Line ${at} of a long answer` }] })),
+  ];
+  stubLayout(messages.length * ESTIMATE);
+  // The prompt stands at the top of the list, wherever it is scrolled: the lift reads where it is drawn.
+  const rect = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const box = this.closest('[data-testid=timeline]');
+    return box && box !== this && (this.matches('[data-mid="m-prompt"]') || this.querySelector('[data-mid="m-prompt"]')) ? new DOMRect(0, 20 - box.scrollTop, 100, ESTIMATE) : rect.call(this);
+  };
+  onTestFinished(() => { Element.prototype.getBoundingClientRect = rect; });
+  // The store's prompt focus, as Send sets it, without sending.
+  const focus = reactive({ value: null as Store['promptFocus'] });
+  const sent = new Proxy(owner, { get: (target, key) => {
+    if (key === 'promptFocus') return focus.value;
+    const value: unknown = Reflect.get(target, key, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  running = mount(MessageList, { target: document.body, props: { store: sent, threadId, messages } });
+  const box = document.querySelector<HTMLDivElement>('[data-testid=timeline]')!;
+  const frames = async () => { for (let frame = 0; frame < 4; frame += 1) { flushSync(); await new Promise(resolve => requestAnimationFrame(resolve)); } flushSync(); };
+  await frames();
+  // The prompt was just sent: it lifts to the top, and its answer outgrew the room under it, so the list took its bottom.
+  focus.value = { threadId, turnId: 'turn-prompt', after: null };
+  await frames();
+  expect(box.classList.contains('below')).toBe(false);
+  expect(box.scrollTop).toBe(box.scrollHeight);
+  // A button pressed in the answer (the card's Allow once) is no reader leaving the bottom.
+  box.querySelector('[data-mid="m-long-11"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', buttons: 1 }));
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'mouse' }));
+  flushSync();
+  expect(box.classList.contains('below')).toBe(false);
 });
 
 test('system coordination messages show their display text outside the user bubble', () => {

@@ -543,6 +543,9 @@ export function migrate(db: Database, file: string): { from: number; to: number 
       DELETE FROM settings WHERE substr(key, 1, 15) = 'turn-user-stop:';`);
     version = 55;
   }
+  // How long a turn stood on the user's answer (`Turn.waited`), and since when it stands on it now (`markTurnWaiting`).
+  if (!hasColumn('turns', 'waited')) db.exec('ALTER TABLE turns ADD COLUMN waited INTEGER');
+  if (!hasColumn('turns', 'waiting_since')) db.exec('ALTER TABLE turns ADD COLUMN waiting_since INTEGER');
   if (!objects.has('messages_fts')) createMessageSearch(db);
   else ensureMessageSearchTriggers(db);
   createSharedProjects(db);

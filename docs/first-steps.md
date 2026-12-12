@@ -74,7 +74,8 @@ Each row of choices is a single Tab stop. Use the arrow keys to move to
 the next choice and pick it.
 
 The language and the time format are saved on this device only, and changes everywhere at once,
-with no reload. Dates and numbers follow the language, in your machine's
+with no reload. Other windows of the same browser follow the language at
+once; the desktop app and a browser each keep their own. Dates and numbers follow the language, in your machine's
 region. App update errors that Boite knows are shown in your language.
 Any other reason the desktop app gives stays in English.
 

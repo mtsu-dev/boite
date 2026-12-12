@@ -1264,9 +1264,9 @@ test('the permission waits on its command row in the timeline, the field says a 
   expect(Array.from(document.querySelectorAll('[data-testid=timeline] .part')).filter((part) => part.children.length === 0)).toHaveLength(0);
   // The row under the field stays whole:
   // the "+", the named model chip, then one round button, Stop or Send, never both.
-  // A turn standing on the owner's answer is not working: no Stop beside the ask, Deny is the way out.
+  // A turn standing on the owner's answer keeps its Stop: a mouse can end it without refusing anything.
   const row = () => Array.from(query('[data-testid=composer] .bar').querySelectorAll<HTMLElement>('[data-testid=composer-options], [data-testid=composer-picker], [data-testid=composer-stop], [data-testid=composer-send]:not(.resting)')).map((node) => node.dataset.testid);
-  expect(row()).toEqual(['composer-options', 'composer-picker', 'composer-send']);
+  expect(row()).toEqual(['composer-options', 'composer-picker', 'composer-stop']);
   expect(query('[data-testid=composer-picker]').querySelector('.label')?.textContent?.trim()).toBeTruthy();
   const rpc = vi.spyOn(store.client!, 'call');
   // Shift+Enter starts a line, never a decision.
@@ -1287,6 +1287,15 @@ test('the permission waits on its command row in the timeline, the field says a 
   expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer').map(([, params]) => (params as { decision: string }).decision)).toEqual(['allow', 'deny']);
   expect(rpc.mock.calls.filter(([method]) => method === 'turns.stop')).toHaveLength(0);
   await waitFor(() => !store.busy);
+  // The round Stop beside a waiting ask ends the turn and answers nothing: the card reads Not answered.
+  await type('Once more [permission]');
+  press('Enter');
+  await waitFor(() => asks().length > 0 && document.querySelector('[data-testid=composer-stop]') !== null);
+  query<HTMLButtonElement>('[data-testid=composer-stop]').click();
+  await waitFor(() => !store.busy);
+  expect(rpc.mock.calls.filter(([method]) => method === 'turns.stop')).toHaveLength(1);
+  expect(rpc.mock.calls.filter(([method]) => method === 'permissions.answer')).toHaveLength(2);
+  await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-testid=timeline] [data-testid=permission-card]')).at(-1)?.dataset.unanswered === 'true');
 });
 
 test('a question in the field keeps Enter and Escape from a permission waiting beside it, and so does a machine out of reach', async ({ app: _app }) => {
