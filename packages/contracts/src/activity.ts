@@ -99,8 +99,8 @@ export function mergeWorkingChildren(local: WorkingChildren | null, remote: Work
     asking: local.asking + remote.asking,
     blocked: (local.blocked ?? 0) + (remote.blocked ?? 0),
     since: since === null ? remote.since : remote.since === null ? since : Math.min(since, remote.since),
-    timed: (local.timed ?? 0) + (remote.timed ?? 0),
-    startSum: (local.startSum ?? 0) + (remote.startSum ?? 0),
+    // An older core's children have no sum: the total would leave their time out.
+    ...local.timed === undefined || remote.timed === undefined ? {} : { timed: local.timed + remote.timed, startSum: (local.startSum ?? 0) + (remote.startSum ?? 0) },
   };
 }
 

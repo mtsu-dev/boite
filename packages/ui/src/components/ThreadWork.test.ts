@@ -206,6 +206,10 @@ test('waiting on subagents adds up their time, here and on another machine, not 
   expect(tip.textContent).toContain(strings.app.rail.subagentsMany.replace('{count}', '3'));
   // 1 + 3 + 2 minutes, where the oldest alone said 3.
   expect(tip.querySelector('.time')?.textContent).toMatch(/^6m 0\ds in total$/);
+  // An older remote core sends no sum: the oldest clock again rather than a total without it.
+  store.threads = store.threads.map(row => row.id === parent.id ? { ...row, remoteSubagents: { count: 1, since: now - 240_000, asking: 0 } } : row);
+  flushSync();
+  await vi.waitFor(() => expect(tip.querySelector('.time')?.textContent).toMatch(/^4m 0\ds$/));
 });
 
 test('a later turn needs its own hover or focus', async () => {
