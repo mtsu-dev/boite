@@ -184,8 +184,10 @@
    * Downloads to open in another app.
    */
   async function togglePreview(): Promise<void> {
-    if (!expanded && file?.type === 'file' && file.dataDeferred && !url) await load();
-    expanded = !expanded;
+    const opening = !expanded;
+    if (opening && file?.type === 'file' && file.dataDeferred && !url) await load();
+    // Bytes that failed to load or are no preview after all leave it closed, with no open state and no button.
+    if (!opening || (url && previewable)) expanded = opening;
   }
 
   /** The name or the icon: take the file out and open it. */

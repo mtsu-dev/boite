@@ -265,7 +265,7 @@
                     <input id="{uid}-floor" type="number" inputmode="numeric" min={AUTO_COMPACT_TOKENS.min} max={AUTO_COMPACT_TOKENS.max} step="1000"
                       data-testid="auto-compact-floor-tokens" aria-labelledby="{uid}-floor-name" aria-invalid={!floorValid}
                       aria-describedby={floorValid ? undefined : `${uid}-floor-error`} bind:value={floor}
-                      oninput={() => typeFloor(TYPING_MS)} onchange={() => void floorSave.flush()} />
+                      oninput={(event) => { if (capDigits(event.currentTarget)) floor = Number(event.currentTarget.value); typeFloor(TYPING_MS); }} onchange={() => void floorSave.flush()} />
                     <span class="unit ui-label">{strings.settings.autoCompactUnit}</span>
                   </span>
                 {/if}
