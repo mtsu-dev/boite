@@ -80,6 +80,8 @@ test('shared fixture commits are consumable without a host Git identity', async 
 test('shared compaction tails enforce upload policy before materializing historical files', async () => {
   const {a, b, worker, agent} = await fixture();
   try {
+    expect(await thrown(b.client.call('attachments.begin', { threadId: worker.id, name: 'data.bin', mimeType: 'application/octet-stream', bytes: 42 }))).toThrow('shared');
+    expect(() => b.h.core.sharedAccess.uploads(worker.id, [{ name: 'data.bin', data: 'upload:21ec2020-3aea-4069-a2dd-08002b30309d:42' }])).toThrow('shared');
     const journal = b.h.core.journal, source = journal.lastTurn(worker.id)!;
     const history = {...source, id: 'trn_shared_tail_history', status: 'done' as const, finishedAt: Date.now()};
     const current = {...source, id: 'trn_shared_tail_current', execution: undefined};

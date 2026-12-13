@@ -19,7 +19,7 @@ import type {
   ThreadResources,
   Todo
 } from '@boite/contracts';
-import { RpcErrorCode, TRACE_LIMIT } from '@boite/contracts';
+import { RpcErrorCode, threadBusy, TRACE_LIMIT } from '@boite/contracts';
 import { untrack } from 'svelte';
 import { strings } from '../strings';
 import { RpcFailure } from '../rpc-error';
@@ -115,9 +115,21 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
-  /** The thread `trace` belongs to, and whether the trace surface is on screen to read it. */
   tracedThreadId: ThreadId | null = null;
-  traceWatched = false;
+  // Trace and Work details can both be visible. Closing either leaves the other subscribed.
+  private traceReaders = new Map<symbol, ThreadId>();
+  get traceWatched() { return this.traceReaders.size > 0; }
+
+  watchTrace(): () => void {
+    const reader = Symbol();
+    const id = this.ctx.store.openThread?.id;
+    if (!id) return () => {};
+    const first = ![...this.traceReaders.values()].includes(id);
+    this.traceReaders.set(reader, id);
+    if (first) untrack(() => void this.refreshTrace());
+    return () => { this.traceReaders.delete(reader); };
+  }
+
   private traceRead = 0;
 
   constructor(private readonly ctx: StoreContext) {}
@@ -274,24 +286,58 @@ export class Workbench {
     return this.ctx.command('threads.unwatchPullRequest', { threadId, url });
   }
 
-  async addTodo(threadId: ThreadId, text: string): Promise<void> {
+  /** The card the core added, for a caller that acts on it next (the Tasks panel's undo). */
+  async addTodo(threadId: ThreadId, text: string): Promise<Todo | undefined> {
     const trimmed = text.trim();
-    if (!this.#mayTodos() || !trimmed) return;
-    return this.ctx.command('todos.add', { threadId, text: trimmed });
+    if (!this.#mayTodos() || !trimmed) return undefined;
+    let added: Todo | undefined;
+    await this.ctx.command('todos.add', { threadId, text: trimmed }, (todo) => { added = todo; });
+    return added;
   }
 
   async updateTodo(
     threadId: ThreadId,
     todoId: string,
-    patch: { status?: Todo['status']; text?: string; goalThreadId?: ThreadId | null }
-  ): Promise<void> {
-    if (!this.#mayTodos()) return;
-    return this.ctx.command('todos.update', { threadId, todoId, ...patch });
+    patch: { status?: Todo['status']; text?: string; goalThreadId?: ThreadId | null },
+    detach?: { threadId: ThreadId; stop: boolean }
+  ): Promise<boolean> {
+    const { client, clientGeneration } = this.ctx;
+    if (!client || !this.#mayTodos()) return false;
+    const current = () => this.ctx.currentClient(client, clientGeneration);
+    try {
+      if (detach) {
+        const linked = async () => {
+          const cards = await client.call('todos.list', { threadId });
+          return current() && cards.some(card => !card.shared && card.id === todoId && card.goalThreadId === detach.threadId);
+        };
+        if (!await linked()) return false;
+        if (detach.stop) {
+          // Stop also pauses the goal and its reviewer. Between turns there may
+          // be no foreground turn to stop, so verify that the goal is at rest.
+          const result = await client.call('turns.stop', { threadId: detach.threadId });
+          if (!current()) return false;
+          if (result.pending) throw new Error(strings.board.stopFailed);
+          if (!result.stopped) {
+            const thread = await client.call('threads.get', { threadId: detach.threadId, limit: 1, compactToolParts: true });
+            if (threadBusy(thread) || thread.activity?.goal?.status === 'active') throw new Error(strings.board.stopFailed);
+          }
+          // Another device may have replaced the link while Stop was pending.
+          if (!current() || !await linked()) return false;
+        }
+      }
+      await client.call('todos.update', { threadId, todoId, ...patch });
+      return current();
+    } catch (error) {
+      if (current()) this.ctx.fail(error);
+      return false;
+    }
   }
 
-  async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {
-    if (!this.#mayTodos()) return;
-    return this.ctx.command('todos.remove', { threadId, todoId });
+  async removeTodo(threadId: ThreadId, todoId: string): Promise<boolean> {
+    if (!this.#mayTodos()) return false;
+    let removed = false;
+    await this.ctx.command('todos.remove', { threadId, todoId }, () => { removed = true; });
+    return removed;
   }
 
   /**
@@ -337,7 +383,7 @@ export class Workbench {
     const clientGeneration = this.ctx.clientGeneration;
     if (!client || !todo.goalThreadId || !this.#mayTodos()) return false;
     try {
-      await client.call('threads.activity.set', { threadId: todo.goalThreadId, goal: { objective: todo.text, review: true } });
+      await client.call('threads.activity.set', { threadId: todo.goalThreadId, goal: { objective: todo.text, review: true, onlyIfMissing: true } });
       return true;
     } catch (error) {
       if (this.ctx.currentClient(client, clientGeneration)) this.ctx.fail(error);

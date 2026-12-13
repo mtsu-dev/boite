@@ -2,6 +2,7 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   decisions: {
+    diff: 'Modifications',
     heading: 'À vous de décider',
     goes: 'Voilà exactement ce qui part :',
     notDone: 'Pas fait : {text}',

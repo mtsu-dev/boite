@@ -1,7 +1,9 @@
+import type { Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { answerAttachmentError, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, type Attachment } from '@boite/contracts';
+import { answerAttachmentError, decodedBytes, uploadedFile, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, type Attachment } from '@boite/contracts';
+import { LargeUploads } from './large-uploads.ts';
 import { refused } from './errors.ts';
 import { AttachmentUploadInstances, type UploadRecovery } from './attachment-upload-instances.ts';
 
@@ -26,6 +28,7 @@ type Lease = {
 type Upload = { connectionId: string; cancelled: boolean };
 
 type Options = {
+  db?: Database;
   ttlMs?: number;
   cleanupIntervalMs?: number;
   globalMaxBytes?: number;
@@ -38,6 +41,7 @@ function expired(id?: string) {
 
 /** Pre-send bytes belong to a connection, never to the journal or permanent attachment store. */
 export class AttachmentUploads {
+  readonly large: LargeUploads;
   private readonly directory: string;
   readonly #instances: AttachmentUploadInstances;
   readonly #leases = new Map<string, Lease>();
@@ -60,7 +64,9 @@ export class AttachmentUploads {
     // A manager only removes its own instance, including when two cores share a parent directory.
     this.#instances = new AttachmentUploadInstances(dataDir);
     this.directory = this.#instances.directory;
+    this.large = new LargeUploads(dataDir, this.#instances, this.ttlMs, options.db);
     this.#timer = setInterval(() => {
+      void this.large.cleanup().catch(error => console.error('partial upload cleanup failed', error));
       void this.#expire().catch(error => { console.error('attachment upload cleanup failed', error); });
     }, interval);
     this.#timer.unref();
@@ -73,6 +79,7 @@ export class AttachmentUploads {
     if (this.#closed) throw expired();
     const error = answerAttachmentError([attachment]);
     if (error) throw refused(error.message, error.data);
+    if (uploadedFile(attachment.data)) throw refused('attachment.data: expected inline bytes');
     const snapshot = { ...attachment };
     const pending: Upload = { connectionId, cancelled: false };
     this.#uploads.add(pending);
@@ -136,7 +143,7 @@ export class AttachmentUploads {
       if (id === null) {
         const error = answerAttachmentError([attachment]);
         if (error) throw refused(error.message, error.data);
-        totalBytes += Buffer.byteLength(attachment.data, 'base64');
+        totalBytes += decodedBytes(attachment.data);
         return null;
       }
       const lease = this.require(connectionId, id);
@@ -184,7 +191,7 @@ export class AttachmentUploads {
 
   async disconnect(connectionId: string): Promise<void> {
     for (const upload of this.#uploads) if (upload.connectionId === connectionId) upload.cancelled = true;
-    await this.#removeAll([...this.#leases.values()].filter(lease => lease.connectionId === connectionId));
+    await Promise.all([this.large.cleanup(connectionId), this.#removeAll([...this.#leases.values()].filter(lease => lease.connectionId === connectionId))]);
   }
 
   close(): Promise<void> {
@@ -194,6 +201,7 @@ export class AttachmentUploads {
     for (const upload of this.#uploads) upload.cancelled = true;
     this.#closing = (async () => {
       const errors: unknown[] = [];
+      try { await this.large.close(); } catch (error) { errors.push(error); }
       try { await this.recover(); } catch (error) { errors.push(error); }
       try { await this.#removeAll([...this.#leases.values()]); } catch (error) { errors.push(error); }
       try { await rm(this.directory, { recursive: true, force: true }); } catch (error) { errors.push(error); }

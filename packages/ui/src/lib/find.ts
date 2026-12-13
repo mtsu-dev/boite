@@ -1,5 +1,5 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
-import { promptText, visibleAnswer } from './message-display';
+import { promptText, readProof, visibleAnswer } from './message-display';
 import { planOf } from './plan';
 
 /**
@@ -15,9 +15,14 @@ export interface FindHit {
   at: number;
 }
 
+/** Default lowercasing expands dotted I into i plus a combining dot. Keep one code unit so excerpts and DOM ranges index the original text. */
+function findText(text: string): string {
+  return text.replaceAll('\u0130', 'I').toLowerCase();
+}
+
 function occurrences(text: string, needle: string): number[] {
   if (!needle) return [];
-  const hay = text.toLowerCase();
+  const hay = findText(text);
   const found: number[] = [];
   for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + needle.length)) found.push(at);
   return found;
@@ -28,9 +33,13 @@ function occurrences(text: string, needle: string): number[] {
  * the prompt, or the answer without its hidden markers, and a plan card's
  * plan. Other tool cards are folded to one line and left out.
  */
-function readable(message: Message): { part: number; text: string }[] {
+function readable(message: Message): { part: number; text: string; command?: string }[] {
   return message.parts.flatMap((part, index) => {
-    if (part.type === 'text') return [{ part: index, text: message.role === 'user' ? promptText(part) : visibleAnswer(part.text) }];
+    if (part.type === 'text') {
+      const text = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;
+      return [proof ? { part: index, text: `${proof.line}\n${proof.note}`, command: proof.command } : { part: index, text }];
+    }
     if (part.type === 'tool') {
       const plan = planOf(part.name, part.input);
       return plan === null ? [] : [{ part: index, text: plan }];
@@ -45,7 +54,7 @@ function readable(message: Message): { part: number; text: string }[] {
  * drawn is still counted and can be jumped to.
  */
 export function findHits(messages: readonly Message[], query: string): FindHit[] {
-  const needle = query.trim().toLowerCase();
+  const needle = findText(query.trim());
   if (!needle) return [];
   // A query is one line, so no occurrence spans two parts: counted part by part, they are the message's.
   return messages.flatMap((message) => {
@@ -55,15 +64,37 @@ export function findHits(messages: readonly Message[], query: string): FindHit[]
   });
 }
 
+/**
+ * The words around one occurrence, for the find bar's list: a few words
+ * before it, the match as written, a line's worth after it, on one line, cut
+ * at word ends with an ellipsis where the text goes on.
+ */
+export function findExcerpt(message: Message, hit: Pick<FindHit, 'part' | 'at'>, query: string, before = 28, after = 72): { lead: string; match: string; tail: string } {
+  const text = readable(message).find((entry) => entry.part === hit.part)?.text ?? '';
+  const length = query.trim().length;
+  const flat = (value: string) => value.replace(/\s+/g, ' ');
+  let start = Math.max(0, hit.at - before);
+  if (start > 0) { const space = text.indexOf(' ', start); if (space >= 0 && space < hit.at) start = space + 1; }
+  let end = Math.min(text.length, hit.at + length + after);
+  if (end < text.length) { const space = text.lastIndexOf(' ', end); if (space > hit.at + length) end = space; }
+  return {
+    lead: (start > 0 ? '…' : '') + flat(text.slice(start, hit.at)).trimStart(),
+    match: text.slice(hit.at, hit.at + length),
+    tail: flat(text.slice(hit.at + length, end)).trimEnd() + (end < text.length ? '…' : ''),
+  };
+}
+
 /** The ranges of `query` in the text drawn under `root`, without case, in reading order. */
 export function findRanges(root: Node, query: string): Range[] {
-  const needle = query.trim().toLowerCase();
+  const needle = findText(query.trim());
   if (!needle) return [];
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.nodeValue ?? '').toLowerCase();
-    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+    const text = findText(node.nodeValue ?? '');
+    const first = text.indexOf(needle);
+    if (first < 0 || node.parentElement?.closest('.proof-output, .proof button, .proof .command')) continue;
+    for (let at = first; at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
       range.setStart(node, at);
       range.setEnd(node, at + needle.length);
@@ -77,9 +108,15 @@ const ALL = 'boite-find';
 const CURRENT = 'boite-find-current';
 const MESSAGE_SEARCH = 'boite-message-search';
 
-export function messageSearchPosition(message: Message, terms: MessageSearchTerm[]): { part: number; offset: number } | undefined {
-  for (const { part, text } of readable(message)) {
+/** Palette results can name a command that the in-thread search leaves folded. */
+export const revealProof = new WeakMap<HTMLElement, () => Promise<void>>();
+
+export function messageSearchPosition(message: Message, terms: MessageSearchTerm[]): { part: number; offset: number; command?: true } | undefined {
+  for (const { part, text, command } of readable(message)) {
     const first = messageMatchRanges(text, terms)[0];
+    if (command && terms.some(term => !messageMatchRanges(text, [term]).length && messageMatchRanges(command, [term]).length)) {
+      return { part, offset: 0, command: true };
+    }
     if (first) return { part, offset: first.start };
   }
 }
@@ -93,7 +130,7 @@ export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[]
     const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const value = node.nodeValue ?? '';
-      if (!value) continue;
+      if (!value || node.parentElement?.closest('.proof-output, .proof button')) continue;
       nodes.push({ node, start: text.length, end: text.length + value.length });
       text += value;
     }

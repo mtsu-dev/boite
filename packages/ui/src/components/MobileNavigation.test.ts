@@ -6,6 +6,7 @@ import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import MobileNavigation from './MobileNavigation.svelte';
+import { NARROW } from './MobileThreadRow.svelte';
 import { activityReturn } from '../lib/activity-return.svelte';
 import { tabHeader } from '../lib/tab-header.svelte';
 import { whipEntry } from '../lib/whip-entry.svelte';
@@ -26,8 +27,9 @@ afterEach(async () => {
 
 /** A phone: every media query answers yes. `vi.restoreAllMocks` in the afterEach puts the window back. */
 function everyQueryMatches(): void {
+  // A phone of common width: a 330 px one (MobileThreadRow's NARROW) moves the row's state under its title.
   vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), {
-    media, matches: true, onchange: null, addListener() {}, removeListener() {}
+    media, matches: media !== NARROW, onchange: null, addListener() {}, removeListener() {}
   }));
 }
 
@@ -414,22 +416,23 @@ test("the team's news closes Activity, under Needs you, and marks its tab with a
   }
 });
 
-test('Mark all as read under a search clears the threads it lists and leaves the news the search hides', async () => {
+test('Move to Done under a search clears the finished threads it lists and leaves the news the search hides', async () => {
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();
-    const failed = store.threads.find(thread => thread.id === 't-trace')!;
-    store.threads = store.threads.map(thread => thread === failed ? { ...thread, status: 'error', unread: true } : thread);
+    const done = store.threads.find(thread => thread.id === 't-trace')!;
+    store.threads = store.threads.map(thread => thread === done ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
     workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
     const calls = vi.spyOn(client, 'call');
     mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
     await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2); });
     document.querySelector<HTMLElement>('[data-testid=mobile-search-open]')!.click(); await settle();
     const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
-    field.value = failed.title; field.dispatchEvent(new Event('input')); await settle();
+    field.value = done.title; field.dispatchEvent(new Event('input')); await settle();
     expect(document.querySelector('[data-testid=activity-news]')).toBeNull();
-    document.querySelector<HTMLElement>('[data-testid=activity-mark-all-read]')!.click();
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: failed.id })));
+    expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();
+    document.querySelector<HTMLElement>('[data-testid=activity-mark-finished]')!.click();
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: done.id })));
     await settle();
     expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
     expect((await client.call('announcements.list', {})).items.filter(item => !item.read)).toHaveLength(2);
@@ -439,7 +442,7 @@ test('Mark all as read under a search clears the threads it lists and leaves the
   }
 });
 
-test('with nothing but the news in Activity, its heading carries Mark all as read, and the press dismisses every card', async () => {
+test('with nothing but the news in Activity, Mark news as read dismisses every card', async () => {
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();
@@ -473,6 +476,7 @@ test("a project header names another machine as a place once two are connected, 
     await settle();
     const host = () => document.querySelector<HTMLElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=mobile-project-host]`);
     expect(host()?.textContent).toBe('on Builder');
+    expect(document.querySelector('[data-testid=mobile-project-group][data-machine-id="local"] [data-testid=mobile-project-host]')?.textContent).toBe('on Local');
     expect(host()?.querySelector('[data-testid=machine-away]')).toBeNull();
     expect(host()?.classList.contains('offline')).toBe(false);
     const reconnect = () => document.querySelector<HTMLButtonElement>(`[data-testid=mobile-project-group][data-machine-id="${remote.machineId}"] [data-testid=project-reconnect]`);
@@ -658,4 +662,36 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-search]')).not.toBeNull();
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
+});
+
+test('Activity on a phone filters requests and offers to read just the finished threads', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  store.threads = store.threads.map(thread => thread.id === 't-descriptors'
+    ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const pick = (kind: string) => document.querySelector<HTMLButtonElement>(`[data-testid=activity-filter][data-kind=${kind}]`)!.click();
+  const finished = () => document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]');
+  pick('question');
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual(['t-scheduler']);
+  expect(finished()).toBeNull();
+  pick('all');
+  await settle();
+  expect(finished()?.textContent).toBe('Move to Done (1)');
+});
+
+test('the phone failure filter includes an idle parent with a failed sub-agent', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  const parent = { ...store.threads.find(t => t.id === 't-trace')!, id: 'idle-parent', status: 'idle' as const, unread: false };
+  store.threads = [...store.threads, parent, { ...parent, id: 'failed-child', status: 'error', unread: true, parentThreadId: parent.id }];
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const failed = document.querySelector<HTMLButtonElement>('[data-testid=activity-filter][data-kind=failed]');
+  expect(failed?.querySelector('.n')?.textContent).toBe('1');
+  failed!.click();
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual([parent.id]);
 });

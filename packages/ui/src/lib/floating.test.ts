@@ -10,6 +10,29 @@ describe('floating', () => {
     document.body.innerHTML = '';
   });
 
+  it('ignores a scrolling menu and follows its moving anchor once per frame', async () => {
+    const scroller = document.createElement('div');
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    const list = document.createElement('div');
+    node.append(list);
+    scroller.append(anchor, node);
+    document.body.append(scroller);
+    const read = vi.spyOn(anchor, 'getBoundingClientRect');
+    const handle = floating(node, { anchor: () => anchor });
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      read.mockClear();
+      list.dispatchEvent(new Event('scroll'));
+      await frame();
+      expect(read).not.toHaveBeenCalled();
+      scroller.dispatchEvent(new Event('scroll'));
+      scroller.dispatchEvent(new Event('scroll'));
+      await frame();
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally { handle.destroy(); }
+  });
+
   // A phone sheet once landed 28 px low under reduced motion: its padding came
   // in through a 0.01ms transition, the first measure read the desktop box, and
   // no observer fired when the padding alone grew.
@@ -26,6 +49,27 @@ describe('floating', () => {
     const handle = floating(node, { anchor: () => anchor });
     expect(node.style.transitionProperty).toBe('none');
     expect(boxes[0]).toEqual({ box: 'border-box' });
+    handle.destroy();
+  });
+
+  // The rail's machines card opens on its button: a control then arriving beside it in the sidebar's foot, which keeps
+  // its size, slid the button left and left the card behind where the button had been.
+  it('follows a trigger that a control arriving in its foot slides along', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+    const foot = document.createElement('div');
+    const anchor = document.createElement('button');
+    const node = document.createElement('div');
+    foot.append(anchor);
+    document.body.append(foot, node);
+    let left = 212;
+    anchor.getBoundingClientRect = () => new DOMRect(left, 700, 30, 30);
+    const handle = floating(node, { anchor: () => anchor, layoutAnchor: () => foot, placement: 'top', align: 'start' });
+    expect(node.style.left).toBe('212px');
+    left = 178;
+    foot.prepend(document.createElement('button'));
+    await new Promise(resolve => setTimeout(resolve));
+    expect(node.style.left).toBe('178px');
     handle.destroy();
   });
 

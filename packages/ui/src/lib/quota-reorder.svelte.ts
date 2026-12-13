@@ -104,7 +104,8 @@ export class QuotaReorder {
   start(event: PointerEvent, id: string) {
     if (!this.enabled || event.button !== 0 || !event.isPrimary || this.saving) return;
     if (event.pointerType === 'touch' && !(event.target as Element).closest(this.#options.grip)) return;
-    (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+    // Let the press focus the button. Focusing it before mousedown can give it
+    // keyboard focus styling and expand a mochi's wake date under the pointer.
     this.#pointer = event.pointerId;
     this.#candidate = id;
     this.#original = [...this.#shown];

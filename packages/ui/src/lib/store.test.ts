@@ -784,7 +784,7 @@ test('process events wait for the trace surface, which keeps the latest the core
   const before = store.trace;
   for (let pid = 1; pid <= 300; pid += 1) { client.traceProcess(record(pid)); client.traceProcess(record(pid, pid + 1)); }
   expect(store.trace).toBe(before);
-  store.traceWatched = true;
+  const releaseTrace = store.watchTrace();
   try {
     for (let pid = 1; pid <= TRACE_LIMIT + 50; pid += 1) client.traceProcess(record(pid));
     client.traceProcess(record(TRACE_LIMIT + 50, 999));
@@ -805,7 +805,7 @@ test('process events wait for the trace surface, which keeps the latest the core
       expect(store.trace).toHaveLength(TRACE_LIMIT);
       expect(store.trace[0]?.pid).toBe(2000 + TRACE_LIMIT - 1);
     } finally { gate.resolve(); spy.mockRestore(); }
-  } finally { store.traceWatched = false; }
+  } finally { releaseTrace(); }
 });
 
 test('an older page cannot release a newer thread paging guard or duplicate its cursor request', async () => {

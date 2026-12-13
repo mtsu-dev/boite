@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { activeLocale } from '../lib/i18n.svelte';
-  import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, History, Languages, Moon, Tag, X } from '@lucide/svelte';
+  import { ArrowLeft, CheckCheck, ChevronDown, ChevronRight, ExternalLink, History, Languages, Moon, Tag, X } from '@lucide/svelte';
   import { announcements, MOVED_ID, type ShownAnnouncement, type ShownVersion } from '../lib/announcements.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { ago, longDay } from '../lib/format';
@@ -10,7 +10,6 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import ActivityKind from './ActivityKind.svelte';
-  import MarkAllRead from './MarkAllRead.svelte';
 
   /**
    * Activity's last section: the Boite team's messages (docs/announcements.md),
@@ -21,12 +20,11 @@
    * card: the whole text, its line breaks kept, and Read more when it has a
    * link. A card stays until it is dismissed, as an update stays until it is
    * read: its own Dismiss at the kind line's end, where the other cards keep
-   * their menu, or Mark all as read (MarkAllRead.svelte). Dismissing marks it
+   * their menu, or Mark news as read. Dismissing marks it
    * read on the core, so it leaves every device; the move to Release is marked
    * through the app's updater (lib/announcements.svelte.ts). Nothing here adds
-   * to the Needs you count. Nothing left to read, no section. With no thread
-   * line above it (`markAll`), its heading is the page's first line and carries
-   * Mark all as read, as the first line does whichever it is.
+   * to the Needs you count. Marking news as read leaves finished threads
+   * alone. The heading stays while there is version history to browse.
    *
    * The notes of the versions installed (`announcements.versions`): the one
    * running, while unread, is the first card after the move to Release, its
@@ -36,7 +34,7 @@
    * the list of notes in place, and a note for its whole text; reading one
    * there marks nothing. Back returns one step.
    */
-  let { store, markAll = false }: { store: Store; markAll?: boolean } = $props();
+  let { store }: { store: Store } = $props();
   $effect(() => { announcements.follow(store.client, store.connection === 'ready', store.returns); });
 
   const uid = $props.id();
@@ -211,7 +209,10 @@
       <h2 class="section-label" id="{uid}-heading">{heading}</h2>
       <div class="head-actions">
         {#if at.page === 'news'}
-          {#if markAll}<MarkAllRead rows={[]} />{/if}
+          {#if announcements.unread > 0}
+            <button type="button" class="ghost small step" data-testid="activity-mark-all-read"
+              onclick={() => void announcements.dismissAll()}><CheckCheck size={14} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.mobile.feed.markAllRead}</span></button>
+          {/if}
           {#if versions.length > 0}
             <button type="button" class="ghost small step" data-testid="version-history"
               onclick={() => void go({ page: 'list' }, '[data-testid=version-row]')}><History size={14} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.announcements.versions.history}</span></button>
@@ -258,7 +259,7 @@
      (ContactInboxRows.svelte): 12 px in, the kind line, then the title and the text on the kind word's edge (`--gutter`). */
   .activity-news { display: flex; flex-direction: column; min-width: 0; margin-top: var(--space-6); }
   .activity-news:first-child { margin-top: 0; }
-  .news-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; margin: 0 0 var(--space-2) 10px; }
+  .news-head { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); min-width: 0; margin: 0 0 var(--space-2) 10px; }
   .news-head > h2 { margin: 0; min-width: 0; }
   .note { margin: -2px 0 var(--space-2) 10px; font-size: var(--text-xs); line-height: 1.45; color: var(--color-muted-foreground); }
   .news-row { --feed-pad: 12px; --pad-x: 12px; --gutter: 19px; --act: max(32px, var(--control-sm)); --menu-h: 20px;
@@ -290,7 +291,7 @@
   .open .body { white-space: pre-line; overflow-wrap: anywhere; overflow: visible; color: var(--color-foreground); }
   a { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-sm); color: var(--color-accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  .head-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-left: auto; }
   .step { gap: 6px; padding: 0 8px; font-size: var(--text-xs); }
 
   /* A version's note (.boite/views/versions.html): an Activity card's paper, a larger title over its exact number, its
@@ -343,8 +344,8 @@
     a { min-height: var(--touch-target); }
     /* No pointer to wait for: Dismiss always shows, a finger's height around its glyph. */
     .dismiss { opacity: 1; height: var(--touch-target); top: calc(var(--feed-pad) + 8px - var(--touch-target) / 2); }
-    .step, .more, .version-row { min-height: var(--touch-target); }
-    .step { height: auto; padding: 4px; gap: 5px; }
+    .more, .version-row { min-height: var(--touch-target); }
+    .head-actions :global(button) { min-height: var(--touch-target); height: auto; padding: 4px; gap: 5px; }
     .version { padding: 16px 14px 6px; }
     .version-title { gap: 7px; padding-right: 27px; }
     .version-title :global(svg) { width: 17px; height: 17px; }

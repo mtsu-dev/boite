@@ -1383,7 +1383,7 @@ around it. It never brings up its model or effort unless the user does
 The card is asked without stopping and outlives its turn.
 Apply (`agents.settings.apply`, owner only) goes through the same checks as the
 mochi's settings page, and for projects the owner can untick part of the
-proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.1-sol`),
+proposal first. A model is named `<provider>/<model>` (`codex/gpt-6.3-astra`),
 on any provider signed in on the machine; a model id of the mochi's own provider
 needs no prefix. On its own provider the mochi keeps its account, on another it
 takes that provider's signed-in default; an account the owner granted only to
@@ -2207,6 +2207,8 @@ command included), and `problem`, the reason the brain cannot go as
 it is, naming the file, with the name rules of `machine`'s system (Windows when
 the group view does not say). The window refuses an older target ("update
 Boite on <machine>") from that machine's `features` before any request.
+Only the source owner's preview includes `threadTitles`, up to three nonempty
+titles. The window uses `left.threads` for the total, including unnamed threads.
 
 From the snapshot to the end of the move, the source holds the mochi's wakes
 (`BotMoves.moving`): a due routine, an event or a waking fact waits as it

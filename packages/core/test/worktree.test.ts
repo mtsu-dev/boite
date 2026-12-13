@@ -61,6 +61,53 @@ async function echoAccount(): Promise<string> {
 }
 
 describe('a thread in its own worktree', () => {
+  test('a timed out default uses the newer tracking tip without moving main, even with no origin/HEAD', async () => {
+    const project = await repoProject();
+    git(project.path, 'branch', '-M', 'main');
+    git(project.path, 'config', 'init.defaultBranch', 'main');
+    git(project.path, 'remote', 'add', 'origin', join(harness.dataDir, 'offline'));
+    const local = git(project.path, 'rev-parse', 'main').trim();
+    const tip = git(project.path, 'commit-tree', 'HEAD^{tree}', '-p', local, '-m', 'newer').trim();
+    git(project.path, 'update-ref', 'refs/remotes/origin/main', tip);
+    const worktrees = harness.core.worktrees;
+    const run = worktrees.git.bind(worktrees);
+    const spy = spyOn(worktrees, 'git').mockImplementation(async (...args) => {
+      if (args[2][0] === 'ls-remote') throw new Error('git ls-remote did not finish within 2500 ms');
+      return run(...args);
+    });
+    try {
+      const thread = await client.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: await echoAccount(), worktree: {} });
+      expect(git(thread.cwd, 'rev-parse', 'HEAD').trim()).toBe(tip);
+      expect(git(project.path, 'rev-parse', 'main').trim()).toBe(local);
+      const start = { commit: tip, fallback: 'origin/main', diverged: false };
+      expect((await client.call('threads.get', { threadId: thread.id })).worktreeStart).toEqual(start);
+      expect((await client.call('agent.where', { threadId: thread.id })).worktreeStart).toEqual(start);
+      const logs = await client.call('diagnostics.logs', { threadId: thread.id, scope: 'thread' });
+      expect(logs.find(row => row.event === 'worktree.baseFallback')).toMatchObject({
+        source: 'git', data: { ref: 'origin/main', base: tip, reason: 'timeout', relation: 'remote-ahead' },
+      });
+    } finally { spy.mockRestore(); }
+  });
+
+  test('an offline default keeps local commits and reports diverging tips without moving either', async () => {
+    const { path } = await repoProject();
+    git(path, 'branch', '-M', 'main');
+    git(path, 'remote', 'add', 'origin', join(harness.dataDir, 'offline'));
+    git(path, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(path, 'remote', 'set-head', 'origin', 'main');
+    git(path, 'commit', '-q', '--allow-empty', '-m', 'local');
+    const local = git(path, 'rev-parse', 'main').trim();
+    expect(await harness.core.worktrees.defaultBase('thr_ahead', path)).toBe(local);
+    const other = git(path, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD^', '-m', 'other').trim();
+    git(path, 'update-ref', 'refs/remotes/origin/main', other);
+    expect(await harness.core.worktrees.defaultBase('thr_diverged', path)).toBe(local);
+    expect(git(path, 'rev-parse', 'main', 'origin/main').trim().split('\n')).toEqual([local, other]);
+    const logs = await client.call('core.logs', { threadId: 'thr_diverged' });
+    expect(logs.find(row => row.event === 'worktree.baseFallback')).toMatchObject({
+      level: 'warn', data: { ref: 'main', base: local, reason: 'unavailable', relation: 'diverged' },
+    });
+  });
+
   test('new worktrees fetch the remote default tip and use its local branch offline', async () => {
     const project = await repoProject();
     const remote = await repoProject('remote');

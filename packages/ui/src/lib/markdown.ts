@@ -169,16 +169,21 @@ const rendered = new Map<string, string>();
 const RENDERED_CHARS = 4_000_000;
 let renderedChars = 0;
 
+// The same fence can be streamed without controls, then read in either language.
+function blockPrefix(rich: boolean, copyLabel?: string): string {
+  return (rich ? 'r' : 'p') + (copyLabel === undefined ? '-' : copyLabel.length + ':' + copyLabel);
+}
+
 /** `renderMarkdown` for a block that will not change again. */
-export function renderBlock(source: string, rich = false): string {
-  const key = (rich ? 'r' : 'p') + source;
+export function renderBlock(source: string, rich = false, copyLabel?: string): string {
+  const key = blockPrefix(rich, copyLabel) + source;
   const known = rendered.get(key);
   if (known !== undefined) {
     rendered.delete(key);
     rendered.set(key, known);
     return known;
   }
-  const html = renderMarkdown(source, rich);
+  const html = renderMarkdown(source, rich, copyLabel);
   keep(key, html);
   return html;
 }
@@ -244,8 +249,8 @@ function prepareWorker(): Worker | null {
  * their blocks on the main thread as `renderBlock` always did (an answer that
  * comes later still fills the cache), `known` when every block was cached.
  */
-export function prepareBlocks(sources: readonly string[], rich = false, wait = PREPARE_WAIT_MS, make: () => Worker | null = prepareWorker): Promise<'worker' | 'here' | 'known'> {
-  const prefix = rich ? 'r' : 'p';
+export function prepareBlocks(sources: readonly string[], rich = false, copyLabel?: string, wait = PREPARE_WAIT_MS, make: () => Worker | null = prepareWorker): Promise<'worker' | 'here' | 'known'> {
+  const prefix = blockPrefix(rich, copyLabel);
   const blocks = [...new Set(sources)].filter((source) => !rendered.has(prefix + source));
   if (blocks.length === 0) return Promise.resolve('known');
   const away = make();
@@ -259,7 +264,7 @@ export function prepareBlocks(sources: readonly string[], rich = false, wait = P
       settle(html ? 'worker' : 'here');
     });
     if (away === preparer) idle.touch();
-    try { away.postMessage({ id, blocks, rich }); }
+    try { away.postMessage({ id, blocks, rich, copyLabel }); }
     catch {
       if (away === preparer) stopPreparer(null);
       else { preparing.get(id)?.(null); preparing.delete(id); }
@@ -268,13 +273,13 @@ export function prepareBlocks(sources: readonly string[], rich = false, wait = P
 }
 
 /** Whether `renderBlock` has this block's HTML already. */
-export function knownBlock(source: string, rich = false): boolean {
-  return rendered.has((rich ? 'r' : 'p') + source);
+export function knownBlock(source: string, rich = false, copyLabel?: string): boolean {
+  return rendered.has(blockPrefix(rich, copyLabel) + source);
 }
 
-export function renderMarkdown(source: string, rich = false): string {
+export function renderMarkdown(source: string, rich = false, copyLabel?: string): string {
   const html: string[] = [];
-  walkMarkdown(source, rich, html);
+  walkMarkdown(source, rich, html, null, copyLabel);
   return html.join('');
 }
 
@@ -288,7 +293,7 @@ export function trailingOrderedList(source: string, previous: ListMarker | null)
   return walkMarkdown(source, false, null, previous);
 }
 
-function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null): OrderedListTail | null {
+function walkMarkdown(source: string, rich: boolean, html: string[] | null, previous: ListMarker | null = null, copyLabel?: string): OrderedListTail | null {
   const lines = source.replaceAll('\r\n', '\n').split('\n');
   let paragraph: string[] = [];
   const list = html ? new MarkdownList(rich) : null;
@@ -323,7 +328,7 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
 
     // An indented line under an open item belongs to the item, a fence included, as it always has.
     const followsItem = root !== null && LIST_CONT.test(line);
-    const fence = followsItem ? null : readFence(lines, index, rich);
+    const fence = followsItem ? null : readFence(lines, index, rich, copyLabel);
     if (fence) {
       flushAll();
       html?.push(fence.html());
@@ -357,7 +362,7 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
       continue;
     }
 
-    const quote = readQuote(lines, index, rich);
+    const quote = readQuote(lines, index, rich, copyLabel);
     if (quote) {
       flushAll();
       html?.push(quote.html());
@@ -403,15 +408,15 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
 interface Block { html: () => string; end: number }
 
 /** A fenced block under the grammar of `lib/fences.ts`, its code shifted left by the opening line's indent. */
-function readFence(lines: string[], start: number, rich: boolean): Block | null {
+function readFence(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
   const fence = openFence(lines[start] ?? '');
   if (!fence) return null;
   let end = start + 1;
   while (end < lines.length && !closesFence(lines[end] ?? '', fence)) end++;
-  return { html: () => renderFence(lines, start, end, fence, rich), end };
+  return { html: () => renderFence(lines, start, end, fence, rich, copyLabel), end };
 }
 
-function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean): string {
+function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean, copyLabel?: string): string {
   const outdent = new RegExp(`^ {0,${fence.indent}}`);
   const source = lines.slice(start + 1, end).map(line => line.replace(outdent, '')).join('\n');
   // Only a closed block is drawn: one still being written stays code.
@@ -426,7 +431,9 @@ function renderFence(lines: string[], start: number, end: number, fence: Fence, 
   const mark = fence.marker === '```' ? '' : ` data-fence="${escape(fence.marker)}"`;
   if (closed && (kind === 'mermaid' || kind === 'view') && source.trim()) return `<div class="md-${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
   if (closed && rich && NATIVE.has(kind) && source.trim()) return `<div class="md-native md-native-${kind}" data-kind="${kind}"${mark} data-source="${escape(source)}">${pre}</div>`;
-  return pre;
+  if (copyLabel === undefined) return pre;
+  const label = escape(copyLabel);
+  return `<div class="code-block">${pre}<button type="button" class="ghost small copy" title="${label}" data-testid="code-copy">${label}</button></div>`;
 }
 
 /** The blocks `lib/native-blocks.ts` draws from plain lines; without rich rendering they stay code. */
@@ -453,7 +460,7 @@ function readDisplayMath(lines: string[], start: number): Block | null {
   return null;
 }
 
-function readQuote(lines: string[], start: number, rich: boolean): Block | null {
+function readQuote(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
   const quoted: string[] = [];
   let cursor = start;
   while (cursor < lines.length) {
@@ -462,7 +469,7 @@ function readQuote(lines: string[], start: number, rich: boolean): Block | null 
     quoted.push(match[1] ?? '');
     cursor++;
   }
-  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich)}</blockquote>`, end: cursor - 1 } : null;
+  return quoted.length ? { html: () => `<blockquote>${renderMarkdown(quoted.join('\n'), rich, copyLabel)}</blockquote>`, end: cursor - 1 } : null;
 }
 
 function readTable(lines: string[], start: number, rich: boolean): Block | null {

@@ -68,7 +68,13 @@ test('the keybindings file moves a chord, takes one away, and the Keyboard page 
   expect(query('[data-testid=keybinding-row][data-command=theme-light]').classList.contains('custom')).toBe(true);
   expect(query('[data-testid=keybinding-row][data-command=new-thread]').classList.contains('custom')).toBe(false);
   expect(query('[data-testid=keybindings-path]').textContent).toBe('C:\\Users\\you\\AppData\\Local\\boite2\\keybindings.json');
-  expect(query('[data-testid=keybinding-error]').textContent).toContain('"trace": "t" has no modifier');
+  // The refused line reads as the command, the key the file asked for and why, never as the core's English line.
+  const refused = query('[data-testid=keybinding-error]');
+  expect(refused.dataset.command).toBe('trace');
+  expect(query('[data-testid=keybinding-error-command]').textContent).toBe('Not applied to "Show the trace"');
+  expect(query('[data-testid=keybinding-error-keys]').textContent?.trim()).toBe('T');
+  expect(query('[data-testid=keybinding-error-reason]').textContent).toBe('Hold Ctrl, Alt or Win with the key. A key alone, or with Shift only, is typing.');
+  expect(refused.textContent).not.toContain('keybindings.json');
 
   query<HTMLButtonElement>('[data-testid=settings-back]').click();
   await waitFor(() => document.querySelector('[data-testid=settings]') === null);
@@ -117,6 +123,40 @@ test('a shortcut is recorded from the keys pressed, a taken one asks first, and 
   await waitFor(() => document.querySelector(`${row('pin')} [data-testid=keybinding-capture]`) === null);
   expect(press({ key: 'p', ctrlKey: true, altKey: true })).toBe(true);
   expect(store.bindings.pin.text).toBe(null);
+});
+
+test('a refused line records another shortcut for its command: a taken chord asks first, and the file is only written once one is chosen', async ({ app: _app }) => {
+  store.showSettings('keyboard');
+  await waitFor(() => document.querySelector('[data-testid=keybinding-error-record]') !== null);
+  const row = '[data-testid=keybinding-row][data-command=trace]';
+  const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  // The filter hid the row; the button brings it back, listening.
+  const filter = query<HTMLInputElement>('[data-testid=keybindings-filter]');
+  filter.value = 'palette';
+  filter.dispatchEvent(new Event('input', { bubbles: true }));
+  await waitFor(() => document.querySelector(row) === null);
+  const before = JSON.parse(JSON.stringify(store.keybindings)) as unknown;
+  const button = query<HTMLButtonElement>('[data-testid=keybinding-error-record]');
+  button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  button.click();
+  await waitFor(() => document.querySelector(`${row} [data-testid=keybinding-capture]`) !== null);
+  expect(filter.value).toBe('');
+  // The focus went into the row, so the recording outlives the move; nothing was written yet.
+  expect(document.activeElement?.closest(row)).not.toBeNull();
+  expect(store.keybindings).toEqual(before);
+
+  // Ctrl+K is the palette's: the page asks before moving it, and Cancel leaves both as they were.
+  press({ key: 'k', ctrlKey: true });
+  await waitFor(() => document.querySelector(`${row} [data-testid=keybinding-conflict]`) !== null);
+  expect(store.keybindings).toEqual(before);
+
+  query<HTMLButtonElement>(`${row} [data-testid=keybinding-edit]`).click();
+  await waitFor(() => document.querySelector(`${row} [data-testid=keybinding-capture]`) !== null);
+  press({ key: 't', ctrlKey: true, altKey: true, shiftKey: true });
+  await waitFor(() => store.bindings.trace.text === 'mod+alt+shift+t');
+  // The core read the new line back: the refusal is gone with it.
+  await waitFor(() => document.querySelector('[data-testid=keybinding-problems]') === null);
+  expect(store.bindings.palette.text).toBe('mod+k');
 });
 
 test('the wheel zoom has no chord, records one from a turn of the wheel, and the interface follows it at once', async ({ app: _app }) => {

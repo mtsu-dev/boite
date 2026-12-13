@@ -4,8 +4,18 @@ import { RpcFailure } from '../client';
 import { threadModel } from './provider-catalog';
 
 /** The fixture reports its implemented controls through the same pure mapping as the core. */
-export function capabilityMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.capabilities' | 'drafts.images'> {
+export function capabilityMethods(ctx: FakeContext): Pick<FakeMethods, 'threads.capabilities' | 'drafts.media' | 'drafts.images'> {
   return {
+    'drafts.media': async params => {
+      const provider = ctx.providers.find(item => item.id === params.providerId);
+      if (!provider) throw ctx.notFound('provider', params.providerId);
+      const account = ctx.accounts.find(item => item.id === params.accountId);
+      if (!account) throw ctx.notFound('account', params.accountId);
+      if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'drafts.media.accountId: expected an account of this provider' });
+      if (params.model !== null && typeof params.model !== 'string') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'drafts.media.model: expected a model id or null' });
+      const media = threadModel(ctx, params)?.media;
+      return provider.protocol === 'codex-appserver' && media?.includes('audio') ? { audio: ['wav', 'mp3', 'm4a', 'webm', 'ogg'] } : {};
+    },
     // The fixture has no folders of pi settings: the account's catalog answers, as the core's does for a folder that changes nothing.
     'drafts.images': async ({ projectId, providerId, accountId, model, threadId, worktree, incognito }) => {
       if (!ctx.projects.some(project => project.id === projectId)) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `unknown project ${projectId}` });

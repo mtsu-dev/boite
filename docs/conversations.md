@@ -29,6 +29,14 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+If an update wakes the agent, the line shows the total time spent on your
+request. The time beside "this reply" covers just that reply. Tap the "i"
+on a phone to see it.
+An event that woke the conversation, such as a pull request update or an
+agent delegation, is a short line with where it came from, what happened and
+its time. Select it to unfold what the agent was told, in place. The line
+across the column belongs to the day it opens.
+
 A finished reasoning step in a reply shows as one folded line, its title.
 Opening a long one shows its first words and Loading the rest of the
 reasoning until the rest arrives, on desktop and phone. A step still being
@@ -41,6 +49,26 @@ the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 
+### Follow work as it happens
+
+In Nightly or Dev, turn on **Work details** in Settings > Experiments.
+The switch starts off. Turn it off to close the panel and hide the activity
+buttons. See [how devices share experiments](experiments.md#how-the-switches-work).
+
+Point at the pulse icon on an active conversation or focus it with Tab to
+preview the current step, elapsed time and any known reason for a wait.
+Click or tap the icon to open that conversation with Work details pinned.
+You can also open Work details from the conversation header.
+
+The details follow the agent's task list and background work when available.
+Under Steps and logs, open a tool call to see its input and output. Captures
+and results holds files the agent shared in that turn. These sections use the
+messages already loaded in the conversation. The owner's preview and details
+show CPU and memory when the machine reports them. Trace opens the process list. Press Escape, use Close or tap outside to dismiss
+the details.
+
+### Interrupted work
+
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
 chance to check that work. If the check cannot run, or the work it restarted
@@ -48,6 +76,11 @@ is lost again before another message arrives, the notice goes with the next
 regular message you send to the agent. Stop holds automatic recovery until
 that message. Slash commands leave the notice waiting. If you retry the latest
 prompt that failed because the process exited, the retry carries its notice too.
+
+A reply that failed ends on an error card. Its Resume continues the work in the
+same session, from where it stopped, without sending your message again. When
+Boite plans to resume by itself, the card counts down to it and offers Resume
+now and Do not resume.
 
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached
@@ -102,8 +135,9 @@ when the machine answers.
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
-Fold a project to hide its threads. Its heading shows the thread count just
-after the project name, on desktop and phone.
+When projects on different machines share a name, the machine name follows
+the project name. Fold a project to hide its threads and see the thread
+count in its heading, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
@@ -125,7 +159,8 @@ words, or click them to see those threads with their project, their machine and
 their subagents, and open one. When the sidebar is too narrow for them, the
 foot drops the limits' time left first, then the subagents' number; both stay
 in the cards you see on hover. At its narrowest, it hides the figures of the
-work at hand altogether.
+work at hand altogether. The foot shows one card at a time: the button you last
+pointed at, or the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the threads their agent put in Done before you
@@ -135,11 +170,31 @@ finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
 in Done.
 
-A middle click on the Activity button sends the threads under Done by their
-agent to Done on every machine, without opening it. Failures, questions and
-permissions stay, and so does the button's number. On a phone, or without a
-middle button, Mark all as read at the top of Activity does the same and clears
-failures and News from Boite too.
+When a parent thread shows only a helper's summary, choose Answer or Allow
+once to open the helper's thread and read the full request before you decide.
+
+While two kinds of requests or more wait, buttons over the list show one kind
+at a time, each with its number: All, Questions, Permissions, Failures and
+Contacts. The choice holds when Activity comes back after you answered from a
+thread, and goes back to All once its last request is answered or when you
+open Activity again yourself.
+
+A contact request that Activity shows has no bubble in the corner: its row
+there lights up instead. On any other screen the bubble still alerts you.
+
+Beside Done by their agent, Move to Done shows how many finished threads
+it will file across your machines. It marks them as read without archiving
+them. A middle click on the Activity button does the same without opening it.
+Failures, stopped turns, questions and permissions stay in Activity.
+Mark news as read applies only to News from Boite.
+
+In a conversation the New messages line marks where unread replies start.
+It stays at the first one as more arrive. Scroll to the end or jump to the
+latest message to clear it.
+
+When an agent shares a verification, the result and what remains unchecked
+appear together. Choose **Show command** to inspect or copy the exact command
+that produced the result. **Hide command** folds it back up.
 
 ## Find conversations and messages
 
@@ -150,7 +205,8 @@ type `opus orchard` to find Orchard conversations that used Opus.
 
 Mentions in messages shows the best matching message in each conversation,
 including archives. Put a phrase in double quotes to find its words together.
-Choose a mention to open the conversation at that message.
+You can also search by attachment name. Choose a mention to open the
+conversation at that message. The palette names machines it could not search.
 
 ## Drafts without a project
 
@@ -182,8 +238,12 @@ folder, stay.
 ## Worktrees
 
 A new worktree conversation starts from the project's default branch. Boite
-checks the remote for its latest commit and uses the local default branch when
-offline. Boite renames the temporary branch after the conversation's title
+checks the remote for its latest commit. Offline, it uses the cached remote
+branch if it is ahead of the local one or the local branch is missing.
+If the branches have diverged it keeps the local commits. In the conversation
+menu you can copy the starting commit and see which branch Boite used offline.
+
+Boite renames the temporary branch after the conversation's title
 while the first turn runs. A branch you named yourself, or one with a remote,
 keeps its name. The header shows the branch.
 
@@ -199,7 +259,10 @@ keeps its name. The header shows the branch.
   checks the branch out there again with all its commits. Changes that were never committed are gone with
   the folder. When that cannot work (the branch is gone, the project folder
   was moved or deleted, or Remove settled worktrees took the folder), the
-  conversation stops sending and shows a card in place of the message box:
+  conversation stops sending. A card in place of the message box shows
+  the last folder. Files saved only there will be missing from a fresh
+  worktree. Restore the folder and choose Check again to use them.
+
   - Check again looks for the folder once more and, when it is back, resumes
     the message that failed.
   - Choose another folder continues in a project you pick, with the
@@ -227,6 +290,11 @@ keeps its name. The header shows the branch.
   The agent moves it to Done or keeps it open when it still has something to
   say, or when its last answer waits on you: a build to try, a question, a
   choice or an offer. Nothing goes to Done by itself.
+
+On desktop, open Display options in the sidebar and choose After work to
+change Ask to finish after merge and Remove settled worktrees. Check the
+project name above the switches. The back arrow or Escape takes you back to
+Display options.
 
 ## Titles
 
@@ -272,7 +340,8 @@ System Settings > Notifications > Boite.
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up
-  later; the toast offers Undo, or press Ctrl+Z.
+  later; the toast offers Undo, or press Ctrl+Z. The header menu explains
+  where each action sends the thread. Delete asks for confirmation.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.

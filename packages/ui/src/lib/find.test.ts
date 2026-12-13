@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { Message } from '@boite/contracts';
-import { findHits, findRanges } from './find';
+import { findExcerpt, findHits, findRanges } from './find';
 
 const message = (id: string, role: Message['role'], parts: Message['parts']) =>
   ({ id, threadId: 't-1', turnId: 'u-1', role, parts, createdAt: 0 }) as Message;
@@ -22,6 +22,16 @@ test('every occurrence counts, without case, oldest message first, and tool card
   expect(findHits(messages, 'lexer')).toEqual([]);
 });
 
+test('excerpts and highlights use original offsets even when lowercasing expands a character', () => {
+  const text = 'İstanbul a+b A+B';
+  const entry = message('m-1', 'user', [{ type: 'text', text }]);
+  const hits = findHits([entry], 'a+b');
+  expect.soft(hits.map(hit => findExcerpt(entry, hit, 'a+b').match)).toEqual(['a+b', 'A+B']);
+  const root = document.createElement('p');
+  root.textContent = text;
+  expect(findRanges(root, 'a+b').map(range => range.toString())).toEqual(['a+b', 'A+B']);
+});
+
 test('a plan card is searched, since the page draws it whole', () => {
   const messages = [
     message('m-1', 'assistant', [
@@ -37,6 +47,12 @@ test('a plan card is searched, since the page draws it whole', () => {
 test('a hidden goal marker is not a match', () => {
   const messages = [message('m-1', 'assistant', [{ type: 'text', text: 'Done.\n[BOITE_GOAL_COMPLETE]\n' }])];
   expect(findHits(messages, 'goal')).toEqual([]);
+});
+
+test('a folded command does not add an invisible hit before its result', () => {
+  const messages = [message('proof', 'assistant', [{ type: 'text', proof: true, text: '```\necho ok\nok\n```\n\nWindows pending.' }])];
+  expect(findHits(messages, 'ok')).toEqual([{ messageId: 'proof', nth: 0, part: 0, at: 0 }]);
+  expect(findHits(messages, 'Windows')).toHaveLength(1);
 });
 
 test('the drawn ranges follow reading order across elements, one per occurrence', () => {

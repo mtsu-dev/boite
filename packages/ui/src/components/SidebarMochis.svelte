@@ -5,7 +5,6 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
-  import { dateTime } from '../lib/schedule';
   import { minuteClock } from '../lib/clock.svelte';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
@@ -23,7 +22,7 @@
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
   import { railOrder } from '../lib/rail-order.svelte';
   import { projectThreadView } from '../lib/project-threads.svelte';
-  import { asksCount, deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, type MochiEntry } from '../lib/sidebar-mochis';
+  import { deskInHand, DESK_UNDER_MOCHI, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, wakeFull, wakeShort, type MochiEntry } from '../lib/sidebar-mochis';
   import { deskRollup, deskThreads, holdsOpen, type DeskThread } from '../lib/mochi-desk';
   import { SteadyAfter } from '../lib/steady-after';
   import FoldHeader from './FoldHeader.svelte';
@@ -34,12 +33,15 @@
    * The head of the desktop's sidebar, above the project cards: the Mochis category (what the mochis ask the user is
    * listed in Activity too), a fold like Inactive or No threads whose open state the list's layout keeps. Its header counts the mochis and
    * teams of every machine and, folded or open, says how many need the user. Inside, a card each (MochiCard.svelte):
-   * the ones that need the user first, then the ones at work, then the rest, each group in the order the user dragged
+   * the ones the user pinned first, in their place whatever they do, then the ones that need the user, then the ones at
+   * work, then the rest, each group in the order the user dragged
    * (lib/rail-order.svelte.ts), the arrow keys, Home and End moving a focused card within its group. Under a card, the
    * threads its mochi still handles (MochiDeskRows.svelte), which its project's card lists as well: folded, its line
    * saying their most urgent state, until its conversation or one of them is on screen, one card at a time. Past four cards at
    * rest without threads, the others fold under "N more at rest". A right click or a long press gives the menu the
-   * mochi lists share (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team.
+   * mochi lists share (``agentMenuItems``), a team's its chat's. The "+" makes a mochi or a team. Folded or open, the
+   * header keeps two ways in: To do lists the mochis that ask something, To read the ones with replies not read; a
+   * conversation can be in both, and listing them marks nothing read.
    */
   let { store }: { store: Store } = $props();
 
@@ -105,8 +107,15 @@
   $effect(() => () => { for (const release of deskReaders.values()) release(); deskReaders.clear(); });
 
   /** A card with threads, or whose conversation is on screen, never folds away. */
-  const order = $derived(orderMochis(entries, entry => entry.state, entry => !desks.get(entry.key)?.length && !selectedOf(entry)));
-  const asks = $derived(asksCount(entries.map(entry => entry.state)));
+  const order = $derived(orderMochis(entries, entry => entry.state, entry => !desks.get(entry.key)?.length && !selectedOf(entry), pinnedOf));
+  /** The cards drawn, top to bottom: the pinned zone, then the groups, then the resting ones once unfolded. */
+  const drawnCards = $derived([...order.pinned, ...order.shown, ...(restingOpen ? order.folded : [])]);
+  /** The header's two ways in, folded or open, over every card, pinned or not: what asks something, what has replies to read. */
+  const asking = $derived(entries.filter(entry => mochiGroup(entry.state) === 'asks'));
+  const toRead = $derived(entries.filter(entry => unreadOf(entry) > 0));
+  function pinnedOf(entry: MochiEntry): boolean {
+    return entry.kind === 'bot' && entry.bot.row.profile.pinned === true;
+  }
 
   /** The bot whose conversation the Mochis page shows, on the window's machine. */
   const openBot = $derived.by(() => {
@@ -165,8 +174,19 @@
       asking: waitingOn(machine.store, row.status?.threadId),
       problem: row.status?.problem,
       since: thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null,
-      wake: wake ? fill(strings.agents.nextWake, { name: wake.label, when: dateTime(wake.at, minuteClock.now) }) : null
+      wake: wake?.label ?? null
     });
+  }
+  /** A bot's next wake: its routine's name goes under its name, the time to the card's right end, whole. */
+  function wakeOf(entry: MochiEntry): { at: number; short: string; full: string } | null {
+    if (entry.kind !== 'bot') return null;
+    const { machine, row } = entry.bot;
+    const wake = row.profile.status === 'active' ? row.status?.nextWake : null;
+    if (!wake) return null;
+    const remote = machine.store !== workspace.primary;
+    const routine = remote ? agentDirectory(machine.store).snapshot?.routines.find(item => item.id === wake.routineId) : undefined;
+    const zone = routine && 'timezone' in routine.schedule ? routine.schedule.timezone : null;
+    return { at: wake.at, short: wakeShort(wake.at, minuteClock.now), full: wakeFull(wake.at, remote ? { zone } : null) };
   }
   function selectedOf(entry: MochiEntry): boolean {
     return entry.kind === 'bot'
@@ -181,9 +201,29 @@
   }
   const unreadOf = (entry: MochiEntry) => selectedOf(entry) ? 0 : entry.kind === 'bot' ? entry.bot.row.status?.unread ?? 0 : entry.team.chat?.unread ? 1 : 0;
   /** What a card says of itself, read out joined by commas: its name, its line, its replies not read yet, then its machine once there are several. */
-  function partsOf(entry: MochiEntry, unread: number, line: string): string[] {
-    const unreadWords = !unread ? null : entry.kind === 'team' ? strings.app.rail.unread : unread === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(unread) });
-    return [nameOf(entry), line, unreadWords, several ? machineName(machineOf(entry)) : null].filter((part): part is string => !!part);
+  function partsOf(entry: MochiEntry, unread: number, line: string, wake: string | null = null): string[] {
+    return [nameOf(entry), line, wake, unreadWords(entry, unread), several ? machineName(machineOf(entry)) : null].filter((part): part is string => !!part);
+  }
+  function unreadWords(entry: MochiEntry, unread: number): string | null {
+    return !unread ? null : entry.kind === 'team' ? strings.app.rail.unread : unread === 1 ? strings.app.rail.unreadOne : fill(strings.app.rail.unreadMany, { count: String(unread) });
+  }
+
+  /**
+   * To do and To read: each lists its mochis under the header, the pick opening that conversation. Listing them reads
+   * nothing; only the conversation opened does, as anywhere else.
+   */
+  function showList(anchor: HTMLElement, list: MochiEntry[], kind: 'asks' | 'unread') {
+    const rect = anchor.getBoundingClientRect();
+    const items: MenuItem[] = list.map(entry => ({
+      id: entry.key,
+      label: several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : nameOf(entry),
+      hint: kind === 'asks' ? lineOf(entry).text : unreadWords(entry, unreadOf(entry)) ?? undefined,
+      live: kind === 'asks',
+    }));
+    contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, items, key => {
+      const entry = entries.find(item => item.key === key);
+      if (entry) openEntry(entry);
+    }, anchor);
   }
 
   function openEntry(entry: MochiEntry) {
@@ -206,8 +246,9 @@
     }
     const to = event.key === 'ArrowUp' ? 'back' : event.key === 'ArrowDown' ? 'ahead' : event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
     if (!to || reorder.saving) return;
-    const drawn = [...order.shown, ...(restingOpen ? order.folded : [])];
-    const group = drawn.filter(item => mochiGroup(item.state) === mochiGroup(entry.state)).map(item => item.key);
+    const drawn = drawnCards;
+    const groupOf = (item: MochiEntry) => mochiGroup(item.state, pinnedOf(item));
+    const group = drawn.filter(item => groupOf(item) === groupOf(entry)).map(item => item.key);
     const next = moveInGroup(entries.map(item => item.key), group, entry.key, to);
     if (!next) return;
     event.preventDefault();
@@ -316,12 +357,13 @@
 {#snippet card(entry: MochiEntry)}
   {@const unread = unreadOf(entry)}
   {@const line = lineOf(entry)}
+  {@const wake = wakeOf(entry)}
   {@const desk = desks.get(entry.key) ?? []}
   {@const threadsShown = unfolded === entry.key}
   {@const rollup = threadsShown ? null : deskRollup(desk)}
   {@const rollupWords = rollup ? fill(rollup.count === 1 ? strings.sidebar.rollupOne : strings.sidebar.rollupMany, { count: String(rollup.count), state: strings.sidebar.state[rollup.kind] }) : null}
-  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text).join(', ')}
-    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} {desk} unfolded={threadsShown} {rollup}
+  <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text, wake?.full).join(', ')}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} {wake} pinned={pinnedOf(entry)} {desk} unfolded={threadsShown} {rollup}
     dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
@@ -333,8 +375,19 @@
         <FoldHeader label={labels.heading} count={entries.length} {open} controls={uid} testid="sidebar-mochis-toggle" hint={labels.hint}
           onclick={() => projectThreadView.toggleFold('mochis')}>
           {#snippet icon()}<span class="glyph"><BotIcon size={14} aria-hidden="true" /></span>{/snippet}
-          {#snippet badge()}{#if asks > 0}{@const asksLabel = asks === 1 ? labels.yourTurnOne : fill(labels.yourTurnMany, { count: String(asks) })}<span class="asks" data-testid="sidebar-mochis-asks" data-count={asks} title={asksLabel} aria-label={asksLabel} role="img"><span class="dot" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.yourTurn}</span><span class="ui-label number" aria-hidden="true">{count(asks)}</span></span>{/if}{/snippet}
         </FoldHeader>
+        {#if asking.length > 0 || toRead.length > 0}<div class="ways">
+        {#if asking.length > 0}
+          {@const asksLabel = asking.length === 1 ? labels.yourTurnOne : fill(labels.yourTurnMany, { count: String(asking.length) })}
+          <button type="button" class="ghost small way asks" data-testid="sidebar-mochis-asks" data-count={asking.length} title={asksLabel} aria-label={asksLabel} aria-haspopup="menu"
+            onclick={(event) => showList(event.currentTarget, asking, 'asks')}><span class="dot" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toDo}</span><span class="ui-label number" aria-hidden="true">{count(asking.length)}</span></button>
+        {/if}
+        {#if toRead.length > 0}
+          {@const readLabel = toRead.length === 1 ? labels.toReadOne : fill(labels.toReadMany, { count: String(toRead.length) })}
+          <button type="button" class="ghost small way unread" data-testid="sidebar-mochis-unread" data-count={toRead.length} title={readLabel} aria-label={readLabel} aria-haspopup="menu"
+            onclick={(event) => showList(event.currentTarget, toRead, 'unread')}><span class="ring" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toRead}</span><span class="ui-label number" aria-hidden="true">{count(toRead.length)}</span></button>
+        {/if}
+        </div>{/if}
         <button type="button" class="ghost icon small add" title={labels.add} aria-label={labels.add} aria-haspopup="menu"
           aria-expanded={contextMenu.current !== null && contextMenu.anchor === addButton} bind:this={addButton}
           data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
@@ -342,8 +395,11 @@
       <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">
         {#if entries.length}
           <ul class="list" use:reorder.track>
-            {#each order.shown as entry (entry.key)}{@render card(entry)}{/each}
-            {#if restingOpen}{#each order.folded as entry (entry.key)}{@render card(entry)}{/each}{/if}
+            <!-- One keyed list, so a card pinned or unpinned moves with its focus instead of being drawn again. -->
+            {#each drawnCards as entry, at (entry.key)}
+              {#if at > 0 && at === order.pinned.length}<li class="zone-break" role="separator" aria-hidden="true" data-testid="sidebar-mochis-pinned-end"></li>{/if}
+              {@render card(entry)}
+            {/each}
           </ul>
           {#if order.folded.length}
             <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
@@ -358,16 +414,26 @@
   .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; }
   /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
   .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
-  .category-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-  .category-head :global(.fold-header) { flex: 1; width: auto; min-width: 0; }
+  /* The heading, its two ways in, the add button; a list too narrow for all three puts the ways on a line of their
+     own under the heading, so the heading is never cut for them. */
+  .category-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 2px; padding-right: 4px; }
+  .category-head :global(.fold-header) { grid-column: 1; grid-row: 1; width: auto; min-width: 0; }
+  .category-head .add { grid-column: 3; grid-row: 1; }
+  .ways { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
+  @container sidebar (max-width: 379.98px) { .ways { grid-column: 1 / -1; grid-row: 2; padding: 0 0 4px 22px; } }
   .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
   .add { flex: none; color: var(--color-subtle); }
   .add:hover, .add[aria-expanded='true'] { color: var(--color-foreground); }
-  /* What needs the user, as a project card's count (ProjectThreadCounters.svelte): the rows' amber dot, the word in
-     the header's grey, the number in amber. It stays while the category is folded. */
-  .asks { display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: var(--text-xs); }
-  .asks .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
-  .asks .number { color: var(--color-live); font-weight: var(--weight-title); font-variant-numeric: tabular-nums; }
+  /* The header's two ways in, folded or open: To do as a project card's count (ProjectThreadCounters.svelte), the
+     rows' amber dot, the word in the header's grey, the number in amber; To read with the unread mark's ink. */
+  .way { display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 6px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
+  .way:hover { color: var(--color-foreground); }
+  .way .dot { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-live); }
+  .way .ring { width: 8px; height: 8px; flex: none; border-radius: var(--radius-full); background: var(--color-foreground); }
+  .way .number { font-weight: var(--weight-title); font-variant-numeric: tabular-nums; color: var(--color-foreground); }
+  .asks .number { color: var(--color-live); }
+  /* The pinned zone's end: a hairline before the cards sorted by what they do. */
+  .zone-break { height: 1px; margin: 2px 8px 8px; background: var(--color-border); list-style: none; }
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }

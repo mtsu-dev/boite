@@ -351,6 +351,8 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
           `cwd: ${where.cwd}`,
           `branch: ${where.branch ?? '(none)'}`,
           `worktree: ${where.worktree ? 'yes' : 'no'}`,
+          ...(where.worktreeStart ? [`created from: ${where.worktreeStart.commit}`] : []),
+          ...(where.worktreeStart?.fallback ? [`remote refresh failed at creation, used ${where.worktreeStart.fallback}${where.worktreeStart.diverged ? ' (diverged)' : ''}`] : []),
           `agent: ${where.providerId} ${where.model}`,
         ],
         where,

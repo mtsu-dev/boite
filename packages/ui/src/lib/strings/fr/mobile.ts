@@ -3,6 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   mobile: {
     clearSearch: 'Effacer la recherche',
+    showBranch: 'Afficher la branche {branch}', hideBranch: 'Masquer la branche {branch}',
     atWork: '{count} en cours', atWorkFilter: 'Afficher seulement les fils en cours',
     draftTitle: 'Que voulez-vous faire ?', draftHint: 'Lancez une tâche, posez une question ou reprenez votre travail.',
     pairTitle: 'Votre Boite, sur votre téléphone',
@@ -28,7 +29,7 @@ export const fr: Translation = {
     settingsLeave: 'Retour',
     settingsBack: 'Retour aux réglages',
     /** Activity's second line: why the thread is listed. */
-    feed: { run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Tout marquer comme lu', markAllReadHint: 'Retire les échecs et les nouvelles, et range dans Terminés les fils que leur agent a finis. Les questions et les permissions restent.', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },
+    feed: { run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Marquer les actus lues', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },
     navigation: 'Navigation', activity: 'Activité',
     waitingElsewhere: '{count} en attente de vous',
     search: 'Trouver un fil', noThreads: 'Aucun fil ne correspond.'

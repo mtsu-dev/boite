@@ -402,6 +402,33 @@ test('a pinned conversation follows its answer on every frame, and a wheel turne
   await page.waitFor(`!document.querySelector('${jump}') && (() => { const t = document.querySelector('${timeline}'); return t.scrollHeight - t.clientHeight - t.scrollTop < 2; })()`);
 }, 45_000);
 
+test('cancelling Find keeps the first unread reply in view as the conversation narrows', async () => {
+  const resize = (width: number) => page.send('Emulation.setDeviceMetricsOverride', { width, height: 780, deviceScaleFactor: 1, mobile: false });
+  await resize(1280);
+  await page.navigate(url.replace('&open=recent', ''));
+  await page.waitFor('window.__boiteTest?.workspace.active.booted');
+  await page.evaluate(`(async () => {
+    const store = window.__boiteTest.workspace.active;
+    store.threads = store.threads.map(t => t.id === 't-long' ? { ...t, unread: true, firstUnreadMessageId: 'm-long-101' } : t);
+    await store.open('t-long');
+  })()`);
+  const marker = `document.querySelector('[data-mid="m-long-101"] [data-testid=unread-divider]')`;
+  const offset = `${marker}?.getBoundingClientRect().top - document.querySelector('${timeline}').getBoundingClientRect().top`;
+  const aligned = `Math.abs(${offset} - 20) < 2`;
+  await page.waitFor(aligned);
+  await page.evaluate('window.__boiteTest.workspace.active.findOpen = true');
+  await page.waitFor("document.querySelector('[data-testid=find-input]')");
+  await page.type('[data-testid=find-input]', 'scheduler.ts');
+  await page.waitFor(`!${marker} || ${offset} < 0`);
+  await page.click('[data-testid=find-close]');
+  await page.waitFor(aligned);
+  await settled();
+  await resize(390);
+  await page.waitFor(aligned);
+  await settled();
+  expect(Math.abs(await page.evaluate<number>(offset) - 20)).toBeLessThan(2);
+}, 30_000);
+
 test('a row growing above a reader just off the bottom leaves the reader there', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);

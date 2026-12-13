@@ -89,8 +89,11 @@ export interface Opener {
  * thread with no page held; the device's snapshot (the last page) yields to it.
  */
 export function readingAround(ctx: StoreContext, opener: Pick<Opener, 'readingPositions'>, threadId: ThreadId): MessageId | undefined {
-  const saved = ctx.store.core?.features?.readingPages ? opener.readingPositions.get(threadId) : undefined;
-  return saved && !saved.pinned ? saved.anchor?.id : undefined;
+  if (!ctx.store.core?.features?.readingPages) return undefined;
+  const saved = opener.readingPositions.get(threadId);
+  if (saved && !saved.pinned && saved.anchor) return saved.anchor.id;
+  // A press can preload the page before open() saves the boundary.
+  return saved?.firstUnreadMessageId ?? ctx.threads.rowOf(threadId)?.firstUnreadMessageId;
 }
 
 /**
@@ -103,8 +106,11 @@ function pageRequest(ctx: StoreContext, opener: Opener, threadId: ThreadId, held
   // what it cannot vouch for: a reconnect on a long conversation used to
   // download its last 120 messages again for the two that were new.
   const features = ctx.store.core?.features;
-  const resume = snapshotResume(threadId, held, features?.threadPrefixProofs === true, true);
   const around = anchor ?? (!held || features?.threadPrefixProofs ? readingAround(ctx, opener, threadId) : undefined);
+  // A speculative last page can be newer than the first unread reply. A
+  // successful tail resume would skip the requested page in that case.
+  const base = around && held && !held.messages.some(message => message.id === around) ? undefined : held;
+  const resume = snapshotResume(threadId, base, features?.threadPrefixProofs === true, true);
   // A page holds about one screen; the rest comes as the reader scrolls. A resume tail is never cut.
   const { sync, ...target } = resume;
   const limit = target.after ? MESSAGE_PAGE_MAX : Math.min(MESSAGE_PAGE_MAX, Math.max(INITIAL_MESSAGE_PAGE, held?.messages.length ?? 0));
@@ -420,7 +426,13 @@ export class ThreadPreloads {
       }
     }
     const place = () => {
-      if (replaced && (!around || !fresh.messages.some(message => message.id === around))) readingPositions.delete(fresh.id);
+      if (replaced && (!around || !fresh.messages.some(message => message.id === around))) {
+        // Old heights and scroll offsets no longer apply. The unread reply
+        // belongs to the new visit, independently of the page we replaced.
+        const firstUnreadMessageId = readingPositions.get(fresh.id)?.firstUnreadMessageId;
+        if (firstUnreadMessageId) readingPositions.set(fresh.id, { top: 0, pinned: true, heights: new Map(), firstUnreadMessageId });
+        else readingPositions.delete(fresh.id);
+      }
     };
     if (held && prefixProofs) {
       const mark = readingThreads.mark(fresh.id);

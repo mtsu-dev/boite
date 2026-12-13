@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Scale } from '@lucide/svelte';
+  import { ChevronDown, Scale } from '@lucide/svelte';
   import type { DecisionAsk, QuestionAnswer } from '@boite/contracts';
   import { keepFocus } from '../lib/focus';
   import { mailPlanText } from '../lib/mail-plan';
@@ -44,6 +44,7 @@
   const words = $derived(strings.decisions);
   /** A Mail trigger's plan (`boite mochi mail plan`) reads in the user's language; any other card as its mochi wrote it. */
   const shown = $derived(decision.mail ? mailPlanText(decision.mail) : { title: text, lines: decision.lines, notDone: decision.notDone });
+  let expanded = $state(false);
   let busy = $state(false);
 
   async function pick(optionId: 'go' | 'later'): Promise<void> {
@@ -59,12 +60,32 @@
   }
 </script>
 
+{#snippet scope()}
+  <div class="goes">
+    <p class="lead">{words.goes}</p>
+    <ul data-testid="decision-lines">
+      {#each shown.lines as line, index (index)}<li>{line}</li>{/each}
+    </ul>
+  </div>
+  <p class="not-done" data-testid="decision-not-done">{fill(words.notDone, { text: shown.notDone })}</p>
+{/snippet}
+
 <!-- An answer this client just sent clears the pending list before the card's answer arrives: it stays busy until then. -->
 {#if answer !== null || (!pending && !busy)}
-  <div class="decision-card resolved" data-testid="decision-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]} title={[shown.title, ...shown.lines.map((line) => `- ${line}`)].join('\n')}>
-    <span class="glyph"><Scale size={15} strokeWidth={1.75} /></span>
-    <span class="verdict ui-label" data-testid="decision-verdict">{verdict(answer)}</span>
-    <span class="given ui-label">{shown.title}</span>
+  <div class="decision-card resolved" data-testid="decision-card" data-state={answer === null ? 'closed' : 'answered'} data-outcome={answer?.optionIds[0]}>
+    <button class="ghost receipt" type="button" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+      <span class="glyph"><Scale size={15} strokeWidth={1.75} /></span>
+      <span class="verdict ui-label" data-testid="decision-verdict">{verdict(answer)}</span>
+      <span class="given ui-label">{shown.title}</span>
+      <ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {#if expanded}
+      {@render scope()}
+      {#if decision.review}
+        {@const review = decision.review}
+        <p class="lead">{words.review}: {review.kind === 'browser' ? review.url : review.kind === 'diff' ? review.path ?? strings.decisions.diff : review.path + (review.line ? ':' + review.line : '')}</p>
+      {/if}
+    {/if}
   </div>
 {:else}
   <div class="decision-card" class:docked data-testid="decision-card" data-state="pending" role="group" aria-label={words.heading}>
@@ -75,13 +96,7 @@
       </div>
     {/if}
     <p class="title" data-testid="decision-title">{shown.title}</p>
-    <div class="goes">
-      <p class="lead">{words.goes}</p>
-      <ul data-testid="decision-lines">
-        {#each shown.lines as line, index (index)}<li>{line}</li>{/each}
-      </ul>
-    </div>
-    <p class="not-done" data-testid="decision-not-done">{fill(words.notDone, { text: shown.notDone })}</p>
+    {@render scope()}
 
     <!-- The app's one decision pair (DecisionActions.svelte): outlines first, the solid primary last. -->
     <DecisionActions>
@@ -142,15 +157,18 @@
 
   /* Closed: one quiet row in the timeline, like an answered question. */
   .decision-card.resolved {
-    flex-direction: row;
-    align-items: center;
-    gap: var(--activity-gap);
+
     border: none;
     background: transparent;
     min-height: var(--control);
-    padding: var(--activity-padding);
+    padding: 0;
     color: var(--color-muted-foreground);
   }
+  .receipt { justify-content: flex-start; gap: var(--activity-gap); padding: var(--activity-padding); min-width: 0; width: 100%; color: inherit; }
+  .receipt :global(svg) { flex: none; }
+  .receipt[aria-expanded=true] > :global(svg) { transform: rotate(180deg); }
+  .receipt[aria-expanded=true] { height: auto; min-height: var(--control); }
+  .receipt[aria-expanded=true] .given { white-space: normal; text-align: left; overflow-wrap: anywhere; }
   .resolved .glyph { width: var(--activity-glyph); justify-content: center; color: var(--color-subtle); }
   .verdict { flex: none; font-size: var(--text-sm); }
   .given { min-width: 0; font-size: var(--text-sm); color: var(--color-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

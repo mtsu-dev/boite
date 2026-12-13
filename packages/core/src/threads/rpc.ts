@@ -5,7 +5,7 @@ import { invalidParams, messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { ensureThreadCwd } from './cwd.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
-import { defaultModel, imageInputModel, needsModelDiscovery, selectionFor } from './selection.ts';
+import { defaultModel, imageInputModel, nativeMediaOf, needsModelDiscovery, selectionFor } from './selection.ts';
 import { LinkedPullRequests } from '../linked-pull-requests.ts';
 import { threadCapabilities } from './capabilities.ts';
 import { agentShape } from './agent-shape.ts';
@@ -98,6 +98,13 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     return { ok: true };
   });
   core.router.register('threads.capabilities', params => threadCapabilities(core, params.threadId));
+  core.router.register('drafts.media', ({ providerId, accountId, model }) => {
+    const provider = core.providers.require(providerId);
+    const account = core.accounts.require(accountId);
+    if (account.providerId !== providerId) throw invalidParams('drafts.media.accountId: expected an account of this provider');
+    if (model !== null && typeof model !== 'string') throw invalidParams('drafts.media.model: expected a model id or null');
+    return nativeMediaOf(core, provider, account.id, model);
+  });
   core.router.register('drafts.images', (params, ctx) => {
     const project = core.projects.require(params.projectId);
     const provider = core.providers.require(params.providerId);
@@ -166,6 +173,15 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     await core.drafts.release(ctx.connection.id, params.preparationId);
     return { ok: true };
   });
+  core.router.register('attachments.begin', (params, ctx) => {
+    if (params.threadId !== undefined) core.sharedAccess.assertChunkedUpload(params.threadId);
+    return core.attachmentUploads.large.begin(ctx.connection.id, params);
+  });
+  core.router.register('attachments.append', (params, ctx) => core.attachmentUploads.large.append(ctx.connection.id, params));
+  core.router.register('attachments.cancel', async (params, ctx) => {
+    await core.attachmentUploads.large.cancel(ctx.connection.id, params.id);
+    return { ok: true };
+  });
   core.router.register('attachments.upload', (params, ctx) => core.attachmentUploads.upload(ctx.connection.id, params.attachment));
   core.router.register('attachments.release', async (params, ctx) => {
     await core.attachmentUploads.release(ctx.connection.id, params.ids);
@@ -215,6 +231,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (params.open.markRead) {
       const read = core.threads.markRead(params.threadId, unreadInterruptionAt(thread), true);
       thread.unread = read.unread;
+      delete thread.firstUnreadMessageId;
       thread.interruptionReadAt = read.interruptionReadAt ?? thread.interruptionReadAt;
     }
     return { ...thread, opened: params.open.requests === false ? {} : {

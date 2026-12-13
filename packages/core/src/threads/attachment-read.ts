@@ -1,4 +1,4 @@
-import { CHAT_PREVIEW_IMAGES, FILE_ROUTE, chatPreviewSizeProblem, type MessagePart, type RpcParams, type RpcResult } from '@boite/contracts';
+import { uploadedFile, CHAT_PREVIEW_IMAGES, FILE_ROUTE, chatPreviewSizeProblem, type MessagePart, type RpcParams, type RpcResult } from '@boite/contracts';
 import type { Core } from '../core';
 import { invalidParams, notFound } from '../errors';
 import { DISPLAY_TYPES, type DisplaySize } from '../media';
@@ -61,6 +61,7 @@ function attachmentOf(core: Core, threadId: string, messageId: string, partIndex
   const found = core.journal.messagePart(messageId, partIndex);
   if (!found || found.message.threadId !== threadId) throw notFound(`message ${messageId} is not a message of thread ${threadId}`, { threadId, messageId });
   const part = found.part;
+  if (part?.type === 'file' && uploadedFile(part.data)) throw notFound('This file is stored on the conversation machine.', { messageId, partIndex });
   if (part?.type !== 'file' && part?.type !== 'image') throw notFound(`part ${partIndex} is not an attachment of message ${messageId}`, { messageId, partIndex });
   return part;
 }

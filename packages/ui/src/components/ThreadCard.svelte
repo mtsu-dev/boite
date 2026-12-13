@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { tick, type Snippet } from 'svelte';
   import { Check, Ellipsis, Folder, FolderInput } from '@lucide/svelte';
   import { type Project, type ThreadSummary } from '@boite/contracts';
@@ -18,6 +21,7 @@
   import ThreadHeadline, { pullRequestLabel } from './ThreadHeadline.svelte';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadState from './ThreadState.svelte';
+  import { sidebarRows } from '../lib/sidebar-rows.svelte';
   import { threadState } from '../lib/thread-state';
   import { rowAsks, stateForm } from '../lib/status-order';
   import { wordFit } from '../lib/word-fit';
@@ -70,6 +74,7 @@
     placed?: boolean;
   } = $props();
   let owner = $derived(machine.store);
+  const digit = $derived(sidebarRows.numberOf(owner, thread.id));
   const away = $derived(owner.connection !== 'ready');
   const kind = $derived(thread.archived ? null : threadState(thread, rowAsks(owner, thread.id)));
   const bot = $derived(agentDirectory(owner).rowAgentOf(thread));
@@ -120,7 +125,7 @@
   let movable = $derived(canMove(thread) && !moveBlocked(owner, thread.id));
   function dragStart(event: PointerEvent) {
     // The row's own buttons, its pull request link and an Activity action keep their press: a small drift stays a click.
-    if (event.target instanceof Element && event.target.closest('.actions, .done, .feed-actions, a')) return;
+    if (event.target instanceof Element && event.target.closest('.work-slot, .actions, .done, .feed-actions, a')) return;
     startThreadDrag(event, owner, { machineId: machine.id, threadId: thread.id, projectId: thread.projectId, movable }, { title: thread.title, providerId: thread.providerId }, workspace.active);
   }
   /** The common actions first; All tools opens the rest in the same place, and Back returns. */
@@ -171,9 +176,9 @@
     {#if detail}
       <span class="title-line">{#if !lead && stateForm(kind) !== null}<span class="lone-mark"><ThreadState {thread} {now} subagents={rowAsks(owner, thread.id)} {away} mark /></span>{/if}<ThreadHeadline {owner} {thread} {open} pullRequest={placePr ? null : pullRequest} offline={away} /></span>
     {:else if classic}
-      <ThreadHeadline {owner} {thread} {now} {open} fit offline={away} />
+      <ThreadHeadline {owner} {thread} {now} {open} {digit} fit offline={away} />
     {:else}
-      <ThreadHeadline {owner} {thread} {now} {open} tile={compact && !where ? project : undefined} showProvider={bot !== null} pullRequest={placePr ? null : pullRequest} fit offline={away} at={thread.lastUserMessageAt ?? thread.createdAt} />
+      <ThreadHeadline {owner} {thread} {now} {open} {digit} tile={compact && !where ? project : undefined} showProvider={bot !== null} pullRequest={placePr ? null : pullRequest} fit offline={away} at={thread.lastUserMessageAt ?? thread.createdAt} />
     {/if}
     {#if showPlace && !placePr}{@render placeLine()}{/if}
     {#if pending && !placePr}{@render pendingMove(pending)}{/if}
@@ -242,6 +247,13 @@
          a long text unfolds with a button of its own (ClampText.svelte). -->
     {#if detail}<div class="feed-detail">{@render detail()}</div>{/if}
     {#if action}<div class="feed-actions">{@render action()}</div>{/if}
+    {#if !detail && !away && (kind === 'waiting' || stateForm(kind) === 'work') && workEntry && experimentOn('work-details')}
+      <Deferred part={workEntry} quiet>
+        {#snippet children(ThreadWork)}
+          <div class="work-slot"><ThreadWork store={owner} {thread} onopen={() => workspace.select(owner, thread.id)} /></div>
+        {/snippet}
+      </Deferred>
+    {/if}
     {#if showDone && doneAllowed}<button type="button" class="ghost small icon done" data-testid="thread-done"
       aria-label={strings.sidebar.markDone} title={strings.sidebar.markDone} onclick={() => void markDone(owner, thread)}><Check size={14} /></button>{/if}
     <button
@@ -423,6 +435,11 @@
     top: calc(17px - var(--act) / 2);
     opacity: 0;
   }
+  .work-slot { position: absolute; top: 1px; right: 3px; }
+  .classic .work-slot { top: 3px; }
+  .thread:has(.work-slot) .row > :global(.headline) { margin-right: var(--act); }
+  .thread:has(.work-slot) .actions { right: calc(3px + var(--act)); }
+  .thread:has(.work-slot) .done { right: calc(3px + 2 * var(--act)); }
   .actions { right: 3px; }
   .done { right: calc(3px + var(--act)); color: var(--color-muted-foreground); }
   .thread:has(.done) { --act-room: calc(2 * var(--act) + 3px); }

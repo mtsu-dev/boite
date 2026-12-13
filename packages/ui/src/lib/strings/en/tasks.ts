@@ -23,6 +23,10 @@ export const strings = {
     markClaimed: 'Mark it waiting on you',
     markDone: 'Confirm it is done',
     removeTodo: 'Remove this todo',
+    // A claimed card's named button; the removal waits in the row's menu, with an undo.
+    confirm: 'Confirm',
+    todoMenu: 'More actions',
+    removed: 'Removed "{text}"',
     collapse: 'Fold this section',
     expand: 'Unfold this section',
     /** The pull requests the agent asked Boite to watch (`boite pr watch`). */

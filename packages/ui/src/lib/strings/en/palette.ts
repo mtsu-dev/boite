@@ -1,14 +1,18 @@
 export const strings = {
 
   palette: {
-    placeholder: 'Search threads, messages or commands',
+    placeholder: 'Search threads, messages, files or commands',
     searchAll: 'Search all',
     mentions: 'Mentions in messages',
-    searchFailed: 'Some messages could not be searched.',
+    searching: 'Searching messages and attachments',
+    searchFailed: 'Messages and attachments not searched on {machines}.',
     speakers: { user: 'You:', assistant: 'Agent:' },
     matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
     /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */
-    groups: { running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
+    /** `needs` is the list's own "Needs you": the threads that wait for an answer or an approval, apart from the work under way. */
+    groups: { needs: 'Needs you', running: 'Running', finished: 'Finished', done: 'Done', archived: 'Archived' },
+    /** Under a Needs you row: what it waits for, with the question or the command when the machine holds it. */
+    asks: { question: 'Answer its question', permission: 'Allow or deny its request', questionWhat: 'Answer: {what}', permissionWhat: 'Allow or deny: {what}' },
     projects: 'Projects',
     /** Extra words a project row answers to: picking one starts a thread there. */
     newThreadWords: 'new thread start draft',

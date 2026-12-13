@@ -76,7 +76,8 @@ afterEach(async () => { restore?.(); await h.stop(); });
 async function run(prompt: string, timeoutMs?: number): Promise<string> {
   const turn = await client.call('turns.start', { threadId, prompt });
   await waitFor(() => h.core.journal.getTurn(turn.id)?.finishedAt != null, timeoutMs);
-  expect(h.core.journal.getTurn(turn.id)?.status).toBe('done');
+  const finished = h.core.journal.getTurn(turn.id);
+  expect(finished?.status, finished?.error ?? undefined).toBe('done');
   return h.core.threads.get(threadId).messages.find(message => message.turnId === turn.id && message.role === 'user')!.id;
 }
 
@@ -447,9 +448,12 @@ test('revoked Git authority leaves the turn complete and its file rewind unavail
   const protection = h.core.procs.protection;
   change = async () => {
     await writeFile(join(cwd, 'app.ts'), 'agent');
+    const checkout = await realpath(cwd);
+    // Windows can still report checkpoint Git processes after the last Git read returns.
+    await h.core.procs.waitForExit(threadId, undefined, { native: true });
     expect(await thrown(protection.install(threadId, {
       scope: { kind: 'letter', id: 'letter', associationId: 'association', grantRevision: 1 },
-      checkout: await realpath(cwd), credentialPaths: [], expiresAt: Date.now() + 60_000,
+      checkout, credentialPaths: [], expiresAt: Date.now() + 60_000,
     }, () => { throw new Error('test authority was revoked'); }))).toThrow('test authority was revoked');
   };
   const messageId = await run('edit before authority is revoked');
