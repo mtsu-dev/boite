@@ -99,6 +99,11 @@ export function writeFakeFork(ctx: FakeContext, source: Thread, kept: Message[],
     if (!turnIds.has(message.turnId)) turnIds.set(message.turnId, `turn-${++ctx.seq}`);
     return { ...structuredClone(message), id: `m-${++ctx.seq}`, threadId: id, turnId: turnIds.get(message.turnId) ?? message.turnId, state: message.state === 'streaming' ? 'complete' : message.state };
   });
+  const ids = new Map(kept.map((message, i) => [message.id, messages[i]!.id]));
+  for (const message of messages) {
+    const part = message.parts[0];
+    if (part?.type === 'text' && part.proofSource) part.proofSource.messageId = ids.get(part.proofSource.messageId) ?? part.proofSource.messageId;
+  }
   const turns: Turn[] = source.turns.filter((turn) => turnIds.has(turn.id)).map((turn) => ({
     ...structuredClone(turn),
     id: turnIds.get(turn.id) ?? turn.id,

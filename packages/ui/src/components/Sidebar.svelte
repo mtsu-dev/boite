@@ -11,14 +11,14 @@
   import { projectName } from '../lib/format';
   import { compareRecent } from '../lib/thread-order';
   import { rowPlaces } from '../lib/row-place';
-  import { hostName } from '../lib/machine-host';
+  import { hostName, projectHomonyms } from '../lib/machine-host';
   import { projectRollup, threadState } from '../lib/thread-state';
   import { foldQuiet } from '../lib/card-fold';
   import { storeNeeds } from '../lib/activity-feed';
   import { needsYou, rowAsks } from '../lib/status-order';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
-  import { sidebarRows } from '../lib/sidebar-rows.svelte';
+  import { altAlone, sidebarRows } from '../lib/sidebar-rows.svelte';
   import { projectMenu } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
@@ -100,6 +100,7 @@
   let shownFilter = $derived(machineFilter.shown(machines));
   let visible = $derived(machines.filter((m) => shownFilter === null || m.id === shownFilter));
   let all = $derived(visible.flatMap((machine) => machine.store.projects.map((project) => ({ machine, project }))));
+  const homonyms = $derived(projectHomonyms(all));
   /** An archived project leaves the list for the fold under it; its threads keep running. */
   let groups = $derived(projectView.sorted(all.filter(({ project }) => project.archived !== true)));
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold. Each stays a card when its grouping is off. */
@@ -178,10 +179,10 @@
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
-  function projectRows(): { store: Store; threadId: ThreadId }[] {
+  function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
     for (const entry of activeGroups) {
-      if (rows.length >= 9) break;
+      if (rows.length >= limit) break;
       if (entry.machine.store.isCollapsed(entry.project.id)) continue;
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
@@ -194,13 +195,21 @@
     }
     return rows;
   }
-  // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history.
+  // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history. While Alt is held
+  // the nine are frozen (lib/sidebar-rows.svelte.ts) and every drawn row is read, so a frozen row that left the list loses its key.
   $effect(() => {
-    sidebarRows.list = (workspace.view === 'recent'
+    const limit = sidebarRows.held ? Infinity : 9;
+    sidebarRows.update(workspace.view === 'recent'
       ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
-      : projectRows().concat(idleRows)
-    ).slice(0, 9);
+      : projectRows(limit).concat(idleRows));
   });
+  /** Alt down shows the rows' numbers and freezes where they lead; up, a lost focus or a hidden window lets them go. */
+  function altDown(event: KeyboardEvent) {
+    if (altAlone(event)) { if (!event.repeat) sidebarRows.hold(); }
+    else if (!event.altKey && sidebarRows.held) sidebarRows.release();
+  }
+  function altUp(event: KeyboardEvent) { if (event.key === 'Alt' || !event.altKey) sidebarRows.release(); }
+  $effect(() => () => sidebarRows.release());
   /** The threads of a project that need the user, its header's count, and how many of them failed; a sub-agent's question counts for its parent. */
   function needsCount(entry: ProjectEntry): { count: number; failed: number } {
     const owner = entry.machine.store;
@@ -234,6 +243,9 @@
     });
   }
 </script>
+
+<svelte:window onkeydown={altDown} onkeyup={altUp} onblur={() => sidebarRows.release()} />
+<svelte:document onvisibilitychange={() => { if (document.hidden) sidebarRows.release(); }} />
 
 <RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listAbsent(workspace.machinesOr(store).map(machine => machine.store), mobile.current) && !mochisListed(workspace.machinesOr(store).map(machine => machine.store))} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
   {#snippet head()}
@@ -349,8 +361,12 @@
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
-                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}<span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span
-              >{#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
+                title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
+              <span class="names">
+                <span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
+                {#if multi && homonyms.has(projectName(project))}<span class="host-name ui-label" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
+              </span>
+              {#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
             </button>
             <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} failed={needs.failed} {listed} {controls} {collapsed} {away} />
             <button
@@ -411,8 +427,8 @@
             {#each sections.paused as entry (projectKey(entry))}{@render card(entry, sections.paused)}{/each}
           </ProjectCardsSection>
         {/if}
-        <ProjectShelf projects={sections.idle} {multi} {now} {scrollRoot} onrows={rows => idleRows = rows} />
-        <ProjectShelf kind="archived" projects={shelved} {multi} {now} {scrollRoot} />
+        <ProjectShelf projects={sections.idle} {homonyms} {multi} {now} {scrollRoot} onrows={rows => idleRows = rows} />
+        <ProjectShelf kind="archived" projects={shelved} {homonyms} {multi} {now} {scrollRoot} />
       </div>
     {/if}
     {/if}
@@ -538,15 +554,17 @@
   /* The rows' ring, inside the header: the list's scroll edge would clip one outside it. */
   .toggle:focus-visible { outline-offset: -2px; }
   .toggle:active:not(:disabled) { transform: none; }
-  /* The card's title, the user's folder name: it takes what is left after the
-     machine and the counters, which stay whole, and ends in an ellipsis. */
-  .name {
-    flex: 0 1 auto;
-    min-width: 0;
+  /* If the counters leave too little room for both names, put the machine below the project. */
+  .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 5px 8px; }
+  /* Keep both lines inside the sticky head even without text-box trimming. */
+  .name, .host-name {
+    line-height: 1;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-align: left;
     white-space: nowrap;
+  }
+  .name {
+    text-align: left;
     /* A full size step over the rows' 14 px: the card reads as a place, its rows as what is in it. */
     font-size: var(--text-title);
     font-weight: var(--weight-title);
@@ -584,6 +602,7 @@
   }
   /* The machine, once two are listed: its icon before the name, its name and state in the tooltip. */
   .host { display: flex; flex: none; color: var(--color-muted-foreground); }
+  .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
   .host.away { color: var(--color-danger); }
   .head :global(.counters) { flex: 0 1000 auto; min-width: min-content; }

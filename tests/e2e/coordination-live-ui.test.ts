@@ -45,7 +45,7 @@ test('signed agent mail opens from a compact summary and survives reload in its 
     await page.reload();
     await page.click(`[data-testid="thread-row"][data-thread-id="${threads[0]!.id}"]`);
     await page.click('[data-testid=machine-status]');
-    await page.waitFor('document.querySelectorAll("[data-testid=machine-status-menu] .status-dot[data-tone=success]").length === 2');
+    await page.waitFor('document.querySelectorAll("[data-testid=machine-status-menu] [data-testid=machine-line][data-tone=success]").length === 2');
     await page.click('[data-testid=machine-status-menu] [data-value=all]');
     await page.waitFor(`document.querySelector('[data-testid="thread-row"][data-thread-id="${threads[1]!.id}"]')`);
     const letter = await sender.call('collaboration.send', {

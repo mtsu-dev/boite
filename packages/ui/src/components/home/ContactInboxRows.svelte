@@ -12,6 +12,7 @@
   import { fill, strings } from '../../lib/strings';
   import { workspace, type Machine } from '../../lib/workspace.svelte';
   import { mergeAsks } from '../../lib/contact-inbox';
+  import { inbox } from '../../lib/inbox.svelte';
   import { hostMark } from '../../lib/machine-host';
   import MachinePlace from '../MachinePlace.svelte';
   import Menu from '../Menu.svelte';
@@ -37,7 +38,7 @@
    * (lib/contacts.svelte.ts `waitsForOwner`), as on the toast that counts it; on a request for a thread the
    * Contacts bot settles, Accept lets the bot put the threads in touch, shares no project and has no project menu.
    */
-  let { store }: { store: Store } = $props();
+  let { store, visible = true }: { store: Store; visible?: boolean } = $props();
   type Row = { machine: Machine; view: ContactsView; key: string; createdAt: number }
     & ({ request: ContactRequest; letter?: undefined } | { letter: HeldContactLetter; request?: undefined });
   const watched = watchContacts(() => workspace.machinesOr(store).filter(machine => contactsShown(machine.store)));
@@ -47,6 +48,12 @@
     ...(view.state?.mail ?? []).map(letter => ({ machine, view, key: `${machine.id}:mail:${letter.id}`, createdAt: letter.createdAt, letter }))
   ]));
   const merged = $derived(mergeAsks(rows));
+  // Drawn in Activity: the toast for these asks stands down and lights their row (ContactRequestNotice.svelte).
+  $effect(() => {
+    if (!visible) return;
+    inbox.listed = new Set(rows.map(row => row.key));
+    return () => { inbox.listed = new Set(); };
+  });
   const several = $derived(workspace.machinesOr(store).length > 1);
   const labels = strings.contacts.requests;
   /** The menu's own rows, beside the projects (whose ids are never these). */
@@ -116,7 +123,7 @@
   {@const text = (row.request ?? row.letter).text}
   <!-- Activity's row (ActivityRow.svelte): its kind, who asks, where and since when, then what, whole; the answer
        beside the head, under it all on a phone. Another project waits in the row's menu. -->
-  <article class="contact-row" data-testid="activity-contact" data-kind={row.letter ? 'mail' : 'request'} data-count={same.length}>
+  <article class="contact-row" class:flash={same.some(copy => copy.key === inbox.flash)} data-flash={same.some(copy => copy.key === inbox.flash) || undefined} data-testid="activity-contact" data-kind={row.letter ? 'mail' : 'request'} data-count={same.length}>
     <div class="lines">
       <ActivityKind kind={row.letter ? 'mail' : 'request'} />
       <p class="head">
@@ -206,6 +213,10 @@
      the place line under it, the text under that, the pair beside the head or under it all. */
   .contact-row { --feed-pad: 12px; --pad-x: 12px; --gutter: 19px; --menu-w: max(32px, var(--control-sm)); --menu-h: 20px;
     position: relative; display: flex; flex-direction: column; padding: var(--feed-pad) var(--pad-x); }
+  /* The ask a toast would have announced, lit where it stands: the turn's amber edge, one pulse on arrival. */
+  .contact-row.flash { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-live) 70%, transparent); animation: flash calc(var(--dur-3) * 2) var(--ease-out-quint) 3; }
+  @keyframes flash { 50% { box-shadow: inset 0 0 0 2px var(--color-live); } }
+  @media (prefers-reduced-motion: reduce) { .contact-row.flash { animation: none; } }
   .lines { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .lines > :global(.activity-kind) { margin: 0 calc(var(--menu-w) + 4px) 8px 0; }
   .content { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px 0 0 var(--gutter); }

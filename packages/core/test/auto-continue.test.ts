@@ -10,8 +10,10 @@ import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { profileFor } from '../src/providers/resolve.ts';
 import { startServer } from '../src/server.ts';
 import { AUTO_CONTINUE } from '../src/threads/auto-continue.ts';
+import { CAPACITY_RETRY } from '../src/threads/turn-attempts.ts';
 import { RESUME_TEXT } from '../src/threads/resume-text.ts';
 import { CRASH_RESUMING, CRASH_WHILE_RUNNING } from '../src/threads/recovery.ts';
+import { thrown } from './settle.ts';
 import { echoThread, holdAccountTurns, removeDir, rolledBackArchive, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 const defaults = { ...AUTO_CONTINUE, delaysMs: [...AUTO_CONTINUE.delaysMs] };
@@ -125,6 +127,31 @@ test('two resumes in a row that fail again end the row: the last failure stays f
     await client.call('turns.start', { threadId, prompt: 'try again' });
     await waitFor(() => turns(h, threadId).length === 6);
   } finally { await h.stop(); }
+});
+
+test('a failed turn with no recovery offered still resumes by hand, in its session, without sending its prompt again', async () => {
+  const h = await startTestCore();
+  const delays = CAPACITY_RETRY.delaysMs;
+  CAPACITY_RETRY.delaysMs = [];
+  const asked = scripted({ ...failed('API Error: 529 overloaded'), refusal: { kind: 'capacity' } }, done);
+  try {
+    const client = await h.connect();
+    const { threadId } = await echoThread(h, client);
+    const source = await client.call('turns.start', { threadId, prompt: 'migrate the save files' });
+    await waitFor(() => h.core.journal.getTurn(source.id)?.status === 'error');
+    // A refusal plans nothing and offers no recovery: only the error card can bring it back.
+    expect(await client.call('threads.get', { threadId })).toMatchObject({ retry: null, recovery: null });
+    const resume = await client.call('turns.resume', { threadId, turnId: source.id });
+    await waitFor(() => h.core.journal.getTurn(resume.id)?.status === 'done');
+    expect(resume.execution?.operation).toBe('resume');
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.prompt).toContain('Continue the current task from where it stopped');
+    expect(asked[1]!.thread.sessionId).toBe('native');
+    expect(turns(h, threadId).map(turn => turn.id)).toEqual([source.id, resume.id]);
+    expect(h.core.threads.get(threadId).messages.filter(message => message.role === 'user')).toHaveLength(1);
+    // Only the latest failed turn resumes.
+    expect(await thrown(client.call('turns.resume', { threadId, turnId: resume.id }))).toThrow('latest interrupted turn');
+  } finally { CAPACITY_RETRY.delaysMs = delays; await h.stop(); }
 });
 
 test('a cache ping neither cancels a planned resume nor holds it back: it gives way', async () => {

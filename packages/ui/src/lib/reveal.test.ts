@@ -54,7 +54,7 @@ test('the app updates open in Settings, on the machine that asked', async () => 
   const workspace: RevealWorkspace = { ...alone, active: from, select: vi.fn(async () => undefined), showAgents: vi.fn() };
   await reveal(workspace, from, { kind: 'update' }, async () => undefined);
   expect(workspace.select).toHaveBeenCalledWith(from);
-  expect(from.showSettings).toHaveBeenCalledWith('machines', 'machines');
+  expect(from.showSettings).toHaveBeenCalledWith('machines', 'updates');
   expect(workspace.showAgents).not.toHaveBeenCalled();
 
   const other = fakeStore(true);

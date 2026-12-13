@@ -65,6 +65,10 @@ export const strings = {
     compacting: 'Compacting conversation',
     compactionElapsed: 'Elapsed: {time}',
     turnOwnTime: 'This reply alone: {time}',
+    /** A request carried over several turns: its line names the total, then this reply's share beside it. */
+    workedForTotal: 'Worked for {time} in total',
+    workingForTotal: 'Working for {time} in total',
+    turnOwnShare: 'this reply {time}',
     turnDetails: 'this turn',
     compactedFor: 'Compacted in {time}',
     compactionFailed: 'Compaction failed',
@@ -80,6 +84,14 @@ export const strings = {
     findCount: '{at} of {total}',
     findPrevious: 'Previous match (Shift+Enter)',
     findNext: 'Next match (Enter)',
+    /** The count opens every match as a list, by day: the time, who wrote it, the words around it. */
+    findListShow: 'Show every match',
+    findListHide: 'Hide the matches',
+    findListLabel: 'Matches in this thread',
+    findListMore: '{count} more: narrow the search to see them',
+    findAuthor: { user: 'You', assistant: 'Agent', system: 'Boite' },
+    /** The cross, and Escape: the search is given up and the reader goes back where they were reading. */
+    findCancel: 'Close and go back to where you were (Escape)',
     finishedAt: 'done {time}',
     failedAt: 'failed {time}',
     /** `{what}` is a list of `backgroundOne` and `backgroundMany` joined by `backgroundJoin`. */
@@ -111,6 +123,8 @@ export const strings = {
     toolIssueMany: '{count} unsuccessful calls',
     system: 'System',
     toolInput: 'Input',
+    showCommand: 'Show command',
+    hideCommand: 'Hide command',
     toolOutput: 'Output',
     toolDocuments: 'Documents',
     /** Under a text the core cut because its message was too heavy to send whole. */
@@ -140,6 +154,11 @@ export const strings = {
     diffAdded: '+{count}',
     diffRemoved: '−{count}',
     noOutput: 'No output',
+    proofDone: 'Command completed',
+    proofError: 'Command failed',
+    proofUnknown: 'Command status unavailable',
+    proofUnavailable: 'Could not load the recorded output.',
+    unreadDivider: 'New messages',
     toolExitCode: 'Exit code {code}',
     /** A failed step's mark when no exit code says more. */
     toolFailed: 'Failed',
@@ -174,6 +193,8 @@ export const strings = {
     moveHide: 'Hide what the agent was told',
     /** The divider a turn Boite opened by itself starts with, when the core gave it no words of its own. */
     wake: { routine: 'Routine', event: 'Woken up', 'pull-request': 'Pull request update', delegation: 'Agent delegation', coordination: 'Agent coordination', background: 'Background work finished', resume: 'Resumed after a restart' },
+    /** A pull request wake's origin, on its line's chip. */
+    wakePullRequest: 'Pull request #{number}',
     wakeShow: 'Show what the agent read',
     wakeHide: 'Hide what the agent read',
     /** The divider where a conversation changes day. */
@@ -399,6 +420,8 @@ export const strings = {
     },
     editMessage: 'Edit and send again from here',
     retry: 'Retry this answer',
+    /** A failed turn's error card while its automatic resume counts down: send it now. */
+    resumeNow: 'Resume now',
     fork: 'Fork from here',
     forkHere: 'Fork into a new thread',
     forkWorktree: 'Fork into a new worktree',

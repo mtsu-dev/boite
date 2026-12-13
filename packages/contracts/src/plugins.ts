@@ -160,6 +160,9 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
  */
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'design.', reason: 'project artboards and their review comments are outside the conversation permissions' },
+  { name: 'attachments.begin', reason: 'only the owner and paired devices can reserve disk space for large attachments' },
+  { name: 'attachments.append', reason: 'only the owner and paired devices can write large attachments to disk' },
+  { name: 'attachments.cancel', reason: 'only the connection that started a large attachment can discard it' },
   { name: 'agents.trigger.', reason: 'only the owner configures a mochi\'s triggers and receives webhook credentials' },
   { name: 'agents.mail.', reason: 'a mochi\'s mailboxes connect only on the owner\'s card, and their OAuth clients and tokens stay in the core' },
   { name: 'agents.checkpoints', reason: 'a mochi\'s checkpoints are for the owner and their paired devices; no plugin permission opens them yet' },
@@ -169,6 +172,7 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'agents.open.list', reason: 'a mochi\'s open list is for the owner and their paired devices' },
   { name: 'agents.tidy.notes', reason: 'the notes of a mochi\'s nightly tidies are for the owner and their paired devices' },
   { name: 'accounts.', reason: 'the agents\' sign-ins and their settings are the owner\'s' },
+  { name: 'drafts.media', reason: 'only the owner and paired devices can query the media formats of an account and model' },
   { name: 'quotas.alert', reason: 'an account\'s alert thresholds are the owner\'s account settings' },
   { name: 'providers.probe', reason: 'it starts an agent with the owner\'s login' },
   { name: 'providers.install', reason: 'installing an agent runs its installer on this machine' },

@@ -205,9 +205,17 @@ export function parseWorktreeList(out: string): Listed[] {
 export class WorktreeSweep {
   constructor(private readonly core: Core) {}
 
+  /** Only overlapping panel reads share a listing. Removal and cleanup always inspect Git themselves. */
+  readonly #listing = new Map<ProjectId, Promise<Listed[]>>();
+
   async list(projectId: ProjectId): Promise<WorktreeEntry[]> {
     const project = this.project(projectId);
-    const listed = await this.listed(project);
+    let pending = this.#listing.get(projectId);
+    if (!pending) {
+      pending = this.listed(project).finally(() => this.#listing.delete(projectId));
+      this.#listing.set(projectId, pending);
+    }
+    const listed = await pending;
     const [own, keys, holders] = await Promise.all([
       realKey(project.path),
       Promise.all(listed.map((worktree) => realKey(worktree.path))),

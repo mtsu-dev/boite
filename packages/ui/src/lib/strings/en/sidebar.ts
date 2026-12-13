@@ -122,6 +122,11 @@ export const strings = {
     worktreeDefault: 'Worktree by default',
     autoArchiveMergedPr: 'Ask to finish after merge',
     autoRemoveWorktrees: 'Remove settled worktrees',
+    /** The display menu's row to a project's rules for finished work (merge and worktree cleanup), and that page's heading. */
+    afterWork: 'After work',
+    afterWorkOf: 'After work in {project}',
+    afterWorkOn: '{count} on',
+    afterWorkHint: 'What Boite does once a conversation of this project is finished: after a merge, and with its worktree.',
     backToProjectMenu: 'Back',
     backToThreadMenu: 'Back',
     importSession: 'Import a session',
@@ -199,6 +204,13 @@ export const strings = {
     pin: 'Pin',
     unpin: 'Unpin',
     archive: 'Archive',
+    /** Under Mark done, Archive and Delete in the thread header's menu: where the thread goes, read before the click. */
+    goesTo: {
+      done: 'Goes to Done. Restore it there to pick it up again',
+      archive: 'Goes to Archived and stays until you restore it',
+      delete: 'Asks first, then goes to Deleted conversations in Settings',
+      erase: 'Erases this incognito conversation for good',
+    },
     deleteUnavailable: 'Update Boite on the machine hosting this conversation to delete it. The conversation has been kept.',
     deleteThreadTitle: 'Delete "{title}"?',
     deleteThreadForever: 'This machine keeps deleted conversations indefinitely, until you permanently delete them.',
@@ -233,6 +245,13 @@ export const strings = {
       yourTurnMany: '{count} mochis need you',
       /** The spoken name of the threads listed under a card. */
       desk: 'Threads {name} handles',
+      /** The header's two ways in, folded or open: the mochis that ask something, those with replies not read yet. */
+      toDo: 'To do',
+      toRead: 'To read',
+      toReadOne: '1 mochi has replies to read',
+      toReadMany: '{count} mochis have replies to read',
+      /** A remote machine's wake, in focus: the date here with its zone, then the time where its routine runs. */
+      wakeZone: '{date} ({time} in {zone})',
     }
   }
 } as const;

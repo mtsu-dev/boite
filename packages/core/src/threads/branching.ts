@@ -26,6 +26,7 @@ import { MOVE_NOTE_PREFIX, moveNote } from './move.ts';
 import { withLoad } from './records.ts';
 import { imageInputModel } from './selection.ts';
 
+type ForkPlacement = Pick<ThreadSummary, 'id' | 'title' | 'cwd' | 'branch' | 'worktreeStart'> & { branchNamingPending: boolean };
 type SessionPlan = Pick<ThreadSummary, 'sessionId' | 'sessionResumeAt'> & { session: ThreadRewind['session'] };
 /** What a fork needs of a source message to place its copy. */
 type MessageHead = Pick<Message, 'id' | 'turnId' | 'state'>;
@@ -232,14 +233,17 @@ export class ThreadBranching {
     const base = worktree ? await this.#core.worktrees.head(id, source.cwd) : undefined;
     const placed = worktree ? await this.#core.worktrees.add(id, project, undefined, undefined, undefined, base) : null;
     try {
-      return await this.#writeFork(source, target, rowid, { id, title, cwd: placed?.path ?? source.cwd, branch: placed?.branch ?? source.branch, branchNamingPending: placed?.namingPending ?? false });
+      return await this.#writeFork(source, target, rowid, {
+        id, title, cwd: placed?.path ?? source.cwd, branch: placed?.branch ?? source.branch,
+        branchNamingPending: placed?.namingPending ?? false, worktreeStart: base ? { commit: base } : source.worktreeStart,
+      });
     } catch (error) {
       if (placed !== null) await this.#core.worktrees.remove(id, project, placed);
       throw error;
     }
   }
 
-  async #writeFork(source: ThreadSummary, target: Message, rowid: number, placed: { id: ThreadId; title: string; cwd: string; branch: string | null; branchNamingPending: boolean }): Promise<ThreadSummary> {
+  async #writeFork(source: ThreadSummary, target: Message, rowid: number, placed: ForkPlacement): Promise<ThreadSummary> {
     const lastOfTurn = this.#lastTurnMessage(source.id, target.turnId)?.id === target.id;
     // Codex can fork into the target cwd. Claude transcript cuts stay in their original folder.
     const checkpoint = lastOfTurn ? this.#nativeForkCheckpoint(source, target.turnId) : null;
@@ -299,13 +303,13 @@ export class ThreadBranching {
       { id: newId('msg_'), threadId: source.id, turnId, role: 'assistant', parts: [{ type: 'text', text: answer }], state: 'complete', createdAt: now },
     ];
     return this.#persistFork(source, [...snapshot, ...exchange], [...turns.map(turn => ({ ...turn, checkpoint: null })), sideTurn], {
-      id: newId('thr_'), title: `${source.title}${FORK_TITLE_SUFFIX}`, cwd: source.cwd, branch: source.branch, branchNamingPending: false,
+      id: newId('thr_'), title: `${source.title}${FORK_TITLE_SUFFIX}`, cwd: source.cwd, branch: source.branch, branchNamingPending: false, worktreeStart: source.worktreeStart,
     }, null, { threadId: source.id, messageId: snapshot.at(-1)?.id ?? null, turnId: snapshot.at(-1)?.turnId ?? null, sideQuestion: true },
     (message, copy) => this.#core.journal.putMessage({ ...structuredClone(message), ...copy }));
   }
 
   /** Writes the fork; `write` stores each message's copy inside the fork's transaction. */
-  #persistFork<M extends MessageHead>(source: ThreadSummary, messages: readonly M[], originals: Turn[], placed: { id: ThreadId; title: string; cwd: string; branch: string | null; branchNamingPending: boolean }, plan: SessionPlan | null, from: Record<string, unknown>, write: (message: M, copy: MessageCopy) => void): ThreadSummary {
+  #persistFork<M extends MessageHead>(source: ThreadSummary, messages: readonly M[], originals: Turn[], placed: ForkPlacement, plan: SessionPlan | null, from: Record<string, unknown>, write: (message: M, copy: MessageCopy) => void): ThreadSummary {
     const now = Date.now();
     const thread: ThreadSummary = {
       id: placed.id,
@@ -321,6 +325,7 @@ export class ThreadBranching {
       speed: source.speed ?? null,
       cwd: placed.cwd,
       branch: placed.branch,
+      worktreeStart: placed.worktreeStart,
       branchNamingPending: placed.branchNamingPending,
       permissionMode: source.permissionMode,
       status: 'idle',
@@ -380,6 +385,19 @@ export class ThreadBranching {
         this.#core.journal.putThread(thread);
         for (const turn of turns) this.#core.journal.putTurn(turn);
         messages.forEach((message, index) => write(message, copies[index]!));
+        // Published proofs start with a text part. Only rewrite its source when
+        // the command itself was copied, without decoding every message body.
+        const db = this.#core.journal.db;
+        const proofs = db.query<{ id: string; source: string }, [string]>(`
+          SELECT id, parts->>'$[0].proofSource.messageId' AS source FROM messages
+          WHERE thread_id = ? AND instr(parts, '"proofSource"') > 0`).all(thread.id);
+        if (proofs.length) {
+          const ids = new Map(messages.map((message, i) => [message.id, copies[i]!.id]));
+          for (const proof of proofs) {
+            const sourceId = ids.get(proof.source);
+            if (sourceId) db.query("UPDATE messages SET parts = json_set(parts, '$[0].proofSource.messageId', ?) WHERE id = ?").run(sourceId, proof.id);
+          }
+        }
       },
     );
     const row = withLoad(this.#core, this.#threads.require(thread.id));

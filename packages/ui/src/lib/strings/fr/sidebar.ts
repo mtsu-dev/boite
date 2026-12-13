@@ -106,6 +106,10 @@ export const fr: Translation = {
     worktreeDefault: 'Worktree par défaut',
     autoArchiveMergedPr: 'Proposer de terminer après merge',
     autoRemoveWorktrees: 'Supprimer les worktrees terminés',
+    afterWork: 'Fin de travail',
+    afterWorkOf: 'Fin de travail dans {project}',
+    afterWorkOn: 'Actives : {count}',
+    afterWorkHint: 'Ce que fait Boite quand un fil de ce projet est terminé : après un merge, et avec son worktree.',
     backToProjectMenu: 'Retour',
     backToThreadMenu: 'Retour',
     importSession: 'Importer une session',
@@ -167,6 +171,12 @@ export const fr: Translation = {
     pin: 'Épingler',
     unpin: 'Désépingler',
     archive: 'Archiver',
+    goesTo: {
+      done: 'Va dans Terminés. Restaurez-le là pour le reprendre',
+      archive: "Va dans Archivés et y reste jusqu'à sa restauration",
+      delete: 'Demande confirmation, puis va dans Fils supprimés des paramètres',
+      erase: 'Efface ce fil incognito pour de bon',
+    },
     deleteUnavailable: 'Mettez à jour Boite sur la machine qui héberge ce fil pour le supprimer. Le fil a été conservé.',
     deleteThreadTitle: 'Supprimer « {title} » ?',
     deleteThreadForever: 'Cette machine conserve les fils supprimés jusqu’à leur suppression définitive.',
@@ -191,6 +201,11 @@ export const fr: Translation = {
       yourTurnOne: '1 mochi vous attend',
       yourTurnMany: '{count} mochis vous attendent',
       desk: 'Fils gérés par {name}',
+      toDo: 'À traiter',
+      toRead: 'À lire',
+      toReadOne: '1 mochi a des réponses à lire',
+      toReadMany: '{count} mochis ont des réponses à lire',
+      wakeZone: '{date} ({time}, fuseau {zone})',
     }
   }
 };

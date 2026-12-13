@@ -6,7 +6,7 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
   import { on } from 'svelte/events';
-  import { Archive, Check, ChevronDown, ChevronRight, Folder, FolderPlus, Layers } from '@lucide/svelte';
+  import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Folder, FolderPlus, Layers } from '@lucide/svelte';
   import type { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { listedName, workspace } from '../lib/workspace.svelte';
@@ -29,7 +29,9 @@
    * label over rows of one height: the view (Projects or Recent, on a phone
    * named in its title instead), the project Recent lists, the project
    * order, the machine, what the list folds away (Display), the open project's
-   * own switches, then the two ways out of the list on its last lines, the
+   * own rules for finished work behind one row (After work, the project's
+   * name beside it: its own page in the menu, so cleanup never sits among the
+   * filters), then the two ways out of the list on its last lines, the
    * archive and Add a project. It stays open while the user adjusts it; a
    * row's details sit in its tooltip. `target` is the project
    * the project section speaks for, owned by `owner`, which may be another
@@ -68,6 +70,15 @@
   /** The worktree removal switch, beside it on cores that know it. */
   const removal = $derived(merged && merged.autoRemoveWorktrees !== undefined ? merged : null);
   const removalBusy = $derived(removal ? owner.connection !== 'ready' || owner.projectAutoRemoveWorktreesBusy(removal.id) : true);
+  /** The menu's second page: the project's rules for finished work, reached from its row and left by Back or Escape. */
+  let page = $state<'view' | 'after-work'>('view');
+  $effect(() => { if ((!merged || !popover.open) && page !== 'view') page = 'view'; });
+  async function showPage(next: 'view' | 'after-work'): Promise<void> {
+    page = next;
+    await tick();
+    // The keyboard lands where the eye goes: the page's first switch, or back on the row that opened it.
+    panel?.querySelector<HTMLElement>(next === 'after-work' ? '[data-page=after-work] [role=switch]' : '[data-testid$=after-work-entry]')?.focus();
+  }
 
   $effect(() => {
     if (!popover.open) return;
@@ -88,7 +99,8 @@
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && popover.open) {
       event.stopPropagation();
-      onclose(true);
+      if (page !== 'view') void showPage('view');
+      else onclose(true);
       return;
     }
     // Inside a group of choices the arrows move between its options, the radio way.
@@ -152,6 +164,24 @@
   use:floating={{ anchor, placement: 'bottom', align: 'end', cap: 640, dismiss: () => onclose() }}
   onanimationend={popover.end}
 >
+  {#if page === 'after-work' && merged}
+    {@const project = merged}
+    <!-- The project's rules for finished work, a page of its own: its name heads it, Back returns to the view's choices. -->
+    <section class="group" data-page="after-work" data-testid={`${prefix}after-work`}>
+      <button type="button" class="row back" data-testid={`${prefix}after-work-back`} onclick={() => void showPage('view')}>
+        <span class="glyph" aria-hidden="true"><ChevronLeft size={16} /></span><span class="ui-label">{strings.sidebar.groupingOptions}</span>
+      </button>
+      <h3 class="ui-label project" id="{uid}-after-work"><ProjectTile {project} store={owner} size={14} /><span>{fill(strings.sidebar.afterWorkOf, { project: projectName(project) })}</span></h3>
+      <div role="group" aria-labelledby="{uid}-after-work">
+        {@render toggle('merged', strings.sidebar.autoArchiveMergedPr, project.autoArchiveMergedPr === true, strings.sidebar.autoArchiveMergedPrHint,
+          () => { if (!mergedBusy) void owner.setProjectAutoArchiveMergedPr(project.id, !project.autoArchiveMergedPr); }, mergedBusy)}
+        {#if removal}
+          {@render toggle('auto-remove-worktrees', strings.sidebar.autoRemoveWorktrees, removal.autoRemoveWorktrees === true, strings.sidebar.autoRemoveWorktreesHint,
+            () => { if (!removalBusy) void owner.setProjectAutoRemoveWorktrees(removal.id, !removal.autoRemoveWorktrees); }, removalBusy)}
+        {/if}
+      </div>
+    </section>
+  {:else}
   <!-- A phone names both views in its title (ViewSwitch.svelte); the desktop head holds Back and Forward instead. -->
   {#if !compact}
     <section class="group">
@@ -213,14 +243,15 @@
   </section>
   {#if merged}
     {@const project = merged}
+    {@const on = [project.autoArchiveMergedPr === true, removal?.autoRemoveWorktrees === true].filter(Boolean).length}
+    <!-- The project's rules for finished work behind one row, so the view's choices stay together above it. -->
     <section class="group">
-      <h3 class="ui-label project"><ProjectTile {project} store={owner} size={14} /><span>{projectName(project)}</span></h3>
-      {@render toggle('merged', strings.sidebar.autoArchiveMergedPr, project.autoArchiveMergedPr === true, strings.sidebar.autoArchiveMergedPrHint,
-        () => { if (!mergedBusy) void owner.setProjectAutoArchiveMergedPr(project.id, !project.autoArchiveMergedPr); }, mergedBusy)}
-      {#if removal}
-        {@render toggle('auto-remove-worktrees', strings.sidebar.autoRemoveWorktrees, removal.autoRemoveWorktrees === true, strings.sidebar.autoRemoveWorktreesHint,
-          () => { if (!removalBusy) void owner.setProjectAutoRemoveWorktrees(removal.id, !removal.autoRemoveWorktrees); }, removalBusy)}
-      {/if}
+      <button type="button" class="row after-work" aria-haspopup="true" data-testid={`${prefix}after-work-entry`} title={strings.sidebar.afterWorkHint} onclick={() => void showPage('after-work')}>
+        <span class="glyph" aria-hidden="true"><ProjectTile {project} store={owner} size={16} /></span>
+        <span class="after-work-words"><span class="ui-label">{strings.sidebar.afterWork}</span><span class="ui-label project-name">{projectName(project)}</span></span>
+        <span class="after-work-count ui-label" data-testid={`${prefix}after-work-count`}>{fill(strings.sidebar.afterWorkOn, { count: String(on) })}</span>
+        <span class="check" aria-hidden="true"><ChevronRight size={14} /></span>
+      </button>
     </section>
   {/if}
   <!-- The ways out of the list: the archive, which takes the list's place, and a new project. -->
@@ -237,6 +268,7 @@
       </button>
     {/if}
   </section>
+  {/if}
   {/if}
 </div>
 
@@ -301,6 +333,14 @@
   .row:hover:not(:disabled), .row:focus-visible { background: var(--color-hover); }
   .row:active:not(:disabled) { transform: none; background: var(--color-active); }
   .row:disabled { opacity: 0.55; }
+  /* The After work row: the word over the project it speaks for, how many of its rules are on, then the way in. */
+  .row.after-work { height: auto; min-height: 40px; padding-block: 5px; }
+  .after-work-words { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 1px; }
+  /* Two labels stacked: each keeps its own line box, without the trim and negative margins that centre a lone label. */
+  .after-work-words .ui-label { flex: none; margin-block: 0; padding-block: 0; line-height: 1.25; text-box: normal; }
+  .after-work-words .project-name { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+  .row .after-work-count { flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+  .row.back { color: var(--color-muted-foreground); }
   /* The picked choice shows by its fill and its tick. */
   .row.on[role='radio'] { background: var(--color-active); }
   .glyph, .check { display: inline-flex; flex: none; align-items: center; justify-content: center; }

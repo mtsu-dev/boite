@@ -58,6 +58,20 @@ export function offerRecovery(ctx: FakeContext, threadId: string, recovery: Thre
   ctx.touch(thread);
 }
 
+/** A fixture for a turn the provider failed: the thread's last turn ends in an error its answer draws as a card. */
+export function failLastTurn(ctx: FakeContext, threadId: string, error: string): Turn {
+  const thread = ctx.thread(threadId);
+  const turn = thread.turns.findLast(entry => entry.execution?.operation !== 'keepalive');
+  const answer = turn && thread.messages.findLast(message => message.turnId === turn.id && message.role === 'assistant');
+  if (!turn || !answer) throw new Error(`${threadId} has no answered turn to fail`);
+  turn.status = 'error';
+  turn.error = error;
+  answer.parts.push({ type: 'error', message: error });
+  thread.status = 'error';
+  ctx.touch(thread);
+  return structuredClone(turn);
+}
+
 export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, expectedSelectionVersion }: RpcParams<'turns.resume'>): Turn {
   const thread = ctx.thread(threadId);
   const key = `${threadId}:manual-resume_${turnId}`;
@@ -69,8 +83,12 @@ export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, 
     if (conflict === 'effort') throw refusal('this turn already resumed with another reasoning effort');
     return structuredClone(receipt.turn);
   }
-  const recovery = thread.recovery;
-  if (!recovery || recovery.turnId !== turnId || thread.archived || thread.parentThreadId || thread.turns.findLast(turn => turn.execution?.operation !== 'keepalive')?.id !== turnId) {
+  const last = thread.turns.findLast(turn => turn.execution?.operation !== 'keepalive');
+  // As the core's `failedRecovery`: a failed last turn no recovery was offered for still resumes by hand.
+  const failed = !thread.archived && last?.id === turnId && last.status === 'error' && !threadActive(thread.status) ? { kind: 'interrupted' as const, turnId } : null;
+  const offered = thread.recovery && !thread.parentThreadId ? thread.recovery : null;
+  const recovery = offered ?? failed;
+  if (!recovery || recovery.turnId !== turnId || thread.archived || last?.id !== turnId) {
     throw refusal('turnId must name the latest interrupted turn of this thread', { field: 'turnId', threadId, turnId });
   }
   if (expectedSelectionVersion !== undefined && expectedSelectionVersion !== (thread.selectionVersion ?? 0)) throw refusal('the agent selection changed');
@@ -87,6 +105,10 @@ export function resumeTurn(ctx: FakeContext, { threadId, turnId, model, effort, 
   const { text, attachments } = interruptedInput(thread, turnId);
   const turn = ctx.startTurn(threadId, `Continue the interrupted task.\n\n${text}`, attachments, 'resume', undefined, undefined, [], false, 'Resumed interrupted work',
     changed ? { model: selected, effort: nextEffort, speed: changedModel ? null : thread.speed } : undefined);
+  // As the core's admission: the resume replaces any it planned by itself, and the turn is no longer the interrupted one.
+  thread.retry = null;
+  thread.recovery = null;
+  ctx.touch(thread);
   ctx.turnRequests.set(key, {
     content: text,
     turn: thread.turns.find(entry => entry.id === turn.id)!,

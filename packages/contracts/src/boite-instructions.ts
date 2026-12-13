@@ -142,12 +142,12 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
 
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
-  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout.' },
+  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
-  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`, `boite design help` for artboards. Chat: `path:line` opens files. `boite attach <file>` sends up to 512 MB. Place it with `![caption](file)` on its own line. `boite proof` publishes a recorded command, its deciding line, unchecked scope and an optional capture.' },
-  { id: 'agent.web', group: 'agent', editable: true, text: 'Web and emulators: `boite browser help`, `boite device help`. Boite browser actions print the page they leave. Batch steps with `&&` or `boite browser run -`.' },
-  { id: 'agent.windows', group: 'agent', editable: true, text: 'Window captures: `boite window help`. Images cost ~w×h/750 tokens; use `--max`/`--crop`.' },
+  { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`, `boite design help`. Chat opens `path:line`. `boite attach <file>` (512 MB). Put `![caption](file)` alone on a line. `boite proof` shares a recorded command, key line, unchecked scope and optional capture.' },
+  { id: 'agent.web', group: 'agent', editable: true, text: '`boite browser help`, `boite device help` (emulators). Boite browser actions print the page they leave. Batch with `&&` or `boite browser run -`.' },
+  { id: 'agent.windows', group: 'agent', editable: true, text: '`boite window help`: check that the returned file exists before use. ~w×h/750 tokens. Use `--max`/`--crop`.' },
   // Only Linux has a virtual desktop (docs/internals/desktop.md): elsewhere the line would point at a refusal.
   { id: 'agent.desktop', group: 'agent', editable: true, text: 'Run GUI apps with `boite desktop help`.' },
   { id: 'agent.visuals', group: 'agent', editable: true, text: CHAT_VISUALS },

@@ -4,7 +4,8 @@ export const strings = {
   rightPanel: {
     design: 'Design',
     backToChat: 'Back to chat',
-    resize: 'Resize the panel, double-click to reset',
+    resize: 'Resize the panel. Double-click for the default width, again for your width',
+    hide: 'Hide the panel',
     maximize: 'Maximize the panel',
     restore: 'Restore the panel',
     scrollLeft: 'Scroll the tabs left',

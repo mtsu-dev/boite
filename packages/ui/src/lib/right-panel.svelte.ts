@@ -8,6 +8,7 @@ import { secureId } from './secure-id';
  */
 
 import type { PanelSurface } from '@boite/contracts';
+import { untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import { DEFAULT_BROWSER_PROFILE } from '@boite/contracts';
 import { browserBridge, type BrowserEvent } from './browser-bridge';
@@ -101,6 +102,7 @@ export interface PanelState {
 
 export const PANEL_STORAGE_KEY = 'boite:right-panel:v1';
 export const PANEL_WIDTH_KEY = 'boite:right-panel-width';
+const PREVIOUS_WIDTH_KEY = 'boite:right-panel-width:previous';
 export const PANEL_VERSION = 1;
 
 export const PANEL_DEFAULT = 420;
@@ -241,6 +243,15 @@ export class RightPanelStore {
    */
   threads = $state.raw<Record<string, PanelState>>({});
   width = $state(PANEL_DEFAULT);
+  /**
+   * The width a docked panel showed when the room beside it last grew: the
+   * chat takes what the window gained and the stored `width` waits for the
+   * handle's double click. A narrower room still narrows it. Memory only;
+   * null shows `width` within the room.
+   */
+  hold = $state<number | null>(null);
+  /** The width the handle's last double click replaced with the default: the next double click brings it back. */
+  #replaced: number | null = null;
   /** The chat column at zero width. Deliberately not persisted, like T3's. */
   maximized = $state(false);
   /** A movable panel inside the app, never a separate operating-system window. */
@@ -286,10 +297,15 @@ export class RightPanelStore {
     } catch {
       this.threads = {};
     }
+    this.#replaced = null;
     try {
       const raw = window.localStorage.getItem(PANEL_WIDTH_KEY);
       const width = raw === null ? Number.NaN : Number(raw);
       this.width = Number.isFinite(width) ? Math.max(PANEL_MIN, Math.round(width)) : PANEL_DEFAULT;
+      if (width === PANEL_DEFAULT) {
+        const previous = Number(window.localStorage.getItem(PREVIOUS_WIDTH_KEY));
+        if (Number.isSafeInteger(previous) && previous >= PANEL_MIN) this.#replaced = previous;
+      }
     } catch {
       this.width = PANEL_DEFAULT;
     }
@@ -304,10 +320,51 @@ export class RightPanelStore {
     }
   }
 
-  /** Written on drag end only, never on every mouse move. */
+  /** The docked width shown in this room: the stored one within it, no wider than a hold. */
+  docked(viewport: number, sibling: number): number {
+    const fit = clampPanel(this.width, viewport, sibling);
+    return this.hold === null ? fit : Math.min(fit, this.hold);
+  }
+
+  /**
+   * The window or the columns beside the docked panel changed. Grown, the
+   * panel keeps the width it showed and the chat takes the rest; shrunk, it
+   * narrows, and keeps that narrower width when the room comes back.
+   */
+  resized(from: { viewport: number; sibling: number }, to: { viewport: number; sibling: number }): void {
+    const before = this.docked(from.viewport, from.sibling);
+    const now = clampPanel(this.width, to.viewport, to.sibling);
+    if (now > before) this.hold = before;
+    else if (this.hold !== null) this.hold = now;
+    if (this.hold !== null && this.hold >= this.width) this.hold = null;
+  }
+
+  /** A width the user set, by a drag or the arrow keys: shown at once, nothing held. */
+  setWidth(width: number): void {
+    this.width = Math.max(PANEL_MIN, Math.round(width));
+    this.hold = null;
+  }
+
+  /** The handle's double click: the default width, and on the next one the width it replaced. Saved either way. */
+  toggleDefault(): void {
+    if (this.#replaced !== null && this.width === PANEL_DEFAULT) {
+      this.width = this.#replaced;
+      this.#replaced = null;
+    } else {
+      this.#replaced = this.width === PANEL_DEFAULT ? null : this.width;
+      this.width = PANEL_DEFAULT;
+    }
+    this.hold = null;
+    this.saveWidth();
+  }
+
+  /** Only a committed resize supersedes a pending restore. Escape cancels a drag. */
   saveWidth(): void {
+    if (this.width !== PANEL_DEFAULT) this.#replaced = null;
     try {
       window.localStorage.setItem(PANEL_WIDTH_KEY, String(Math.round(this.width)));
+      if (this.#replaced === null) window.localStorage.removeItem(PREVIOUS_WIDTH_KEY);
+      else window.localStorage.setItem(PREVIOUS_WIDTH_KEY, String(this.#replaced));
     } catch {
       /* same */
     }
@@ -756,3 +813,19 @@ export class BoundPanel {
 
 export const rightPanel = new RightPanelStore();
 browserBridge.on(event => rightPanel.browserEvent(event));
+
+/** Remember the displayed width only while the panel is docked. */
+export function trackDockedWidth(size: () => { viewport: number; sibling: number }): void {
+  let room: { viewport: number; sibling: number } | null = null;
+  $effect.pre(() => {
+    const next = size();
+    untrack(() => {
+      const was = room;
+      room = next;
+      if (!was || (was.viewport === next.viewport && was.sibling === next.sibling)) return;
+      // Only a width the panel showed docked is kept: over the chat, maximized or floating it had none.
+      if (panelOverChat(was.viewport, was.sibling) || rightPanel.floating || rightPanel.maximized) return;
+      rightPanel.resized(was, next);
+    });
+  });
+}

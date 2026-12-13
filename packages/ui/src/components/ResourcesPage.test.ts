@@ -71,6 +71,52 @@ test('saves a percentage by itself and can return the quota and reserve to auto'
   expect(document.querySelector('[data-testid=memory-cap-auto]')?.textContent).toBe(strings.resources.auto(9728));
 });
 
+test('each memory field reads in gigabytes as it is typed, and one bar shows the agents\' ceiling apart from the reserve kept free', async () => {
+  await setup();
+  const text = (id: string) => document.querySelector(`[data-testid=${id}]`)?.textContent?.trim();
+  const width = (id: string) => document.querySelector<HTMLElement>(`[data-testid=${id}]`)!.style;
+  // A 32 GB machine at 60 %: the auto values the core resolves, in gigabytes beside their fields.
+  expect([text('memory-budget-gb'), text('memory-cap-gb'), text('memory-reserve-gb')]).toEqual(['19.0 GB', '9.5 GB', '3.2 GB']);
+  expect(document.querySelector('[data-testid=memory-budget-gb]')!.parentElement!.contains(document.querySelector('[data-testid=memory-budget]'))).toBe(true);
+  // The ceiling grows from the bar's start, the reserve from its end, the conversation's limit a mark inside the ceiling.
+  expect(width('memory-bar-budget').width).toBe('59.38%');
+  expect(width('memory-bar-reserve').width).toBe('10%');
+  expect(width('memory-bar-cap').left).toBe('29.69%');
+  const legend = document.querySelector('[data-testid=memory-bar]')!.textContent!.replace(/\s+/g, ' ');
+  expect(legend).toContain('Agent ceiling 19.0 GB');
+  expect(legend).toContain('Kept free 3.2 GB');
+  expect(legend).toContain('Memory of this machine: 32.0 GB');
+
+  // Typing moves the figures at once; the limits stay what they were until the field's own save.
+  const save = vi.spyOn(store, 'saveSettings');
+  const field = document.querySelector<HTMLInputElement>('[data-testid=memory-cap]')!;
+  field.value = '4096';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(text('memory-cap-gb')).toBe('4.0 GB');
+  expect(width('memory-bar-cap').left).toBe('12.5%');
+  const reserve = document.querySelector<HTMLInputElement>('[data-testid=memory-reserve]')!;
+  reserve.value = '512';
+  reserve.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(text('memory-reserve-gb')).toBe('0.5 GB');
+  const bar = document.querySelector('[data-testid=memory-bar]')!;
+  expect(bar.textContent).toContain('Kept free 0.5 GB');
+  expect(bar.querySelector('[role=img]')!.getAttribute('aria-label')).toContain('Kept free 0.5 GB');
+  reserve.value = '1';
+  reserve.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(text('memory-reserve-gb')).toBe('<0.1 GB');
+  expect(save).not.toHaveBeenCalled();
+  expect(store.memory!.limits.threadMemoryCapMb).toBe(9728);
+
+  // Protection off: no figure claims a limit that is not there.
+  document.querySelector<HTMLInputElement>('[data-testid=setting-memory-protection]')!.click();
+  await settle();
+  expect(document.querySelector('[data-testid=memory-bar]')).toBeNull();
+  expect(document.querySelector('[data-testid=memory-budget-gb]')).toBeNull();
+});
+
 test('memory protection toggles immediately, keeps configured values and explains auto sizing', async () => {
   await setup();
   const toggle = document.querySelector<HTMLInputElement>('[data-testid=setting-memory-protection]')!;

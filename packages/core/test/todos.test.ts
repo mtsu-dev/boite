@@ -318,6 +318,16 @@ describe('the project board', () => {
     expect((await client.call('todos.list', { threadId }))[0]?.goal).toBeUndefined();
   });
 
+  test('a card start cannot replace a plain goal that appeared after confirmation', async () => {
+    await client.call('threads.activity.set', { threadId, goal: { objective: 'Check the palette' } });
+    await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'pause' });
+    const start = () => client.call('threads.activity.set', { threadId, goal: { objective: 'Do the card', review: true, onlyIfMissing: true } });
+    expect(await thrown(start())).toThrow('already has a goal');
+    expect(harness.core.activity.get(threadId).goal).toMatchObject({ objective: 'Check the palette', status: 'paused' });
+    await client.call('threads.activity.control', { threadId, kind: 'goal', action: 'remove' });
+    expect((await start()).goal?.objective).toBe('Do the card');
+  });
+
   test('a goal completed by hand after a failed review claims nothing', async () => {
     passingGoal('FAIL');
     const card = await client.call('todos.add', { threadId, text: 'Do the card' });

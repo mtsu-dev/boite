@@ -153,6 +153,10 @@ export class WorktreeCleanup {
       if (this.#core.journal.getSetting(autoRemoveWorktreesKey(project.id)) === false) continue;
       // The drafts folder and plain folders have no worktrees; a missing folder has nothing to clean.
       if (!existsSync(join(project.path, '.git'))) continue;
+      // A project cannot have a removable checkout outside these roots.
+      // Avoid a git process (and resolving every thread) for an empty project.
+      const storage = this.#core.settings.get().worktreeStorage;
+      if (!existsSync(worktreeRoot(project.path)) && !existsSync(worktreeRoot(project.path, storage, project.id))) continue;
       try {
         holders ??= await this.#holders();
         heads ??= openLinkedHeads(this.#core.journal);

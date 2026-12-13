@@ -75,7 +75,7 @@ refuses a preset unavailable on that account by name. Presets live in client
 configuration; descriptor lists and native probes own availability.
 
 Without a configured preset, Claude starts on Opus 5.5 at high effort, Codex
-on GPT 6.1 Sol at medium and Grok on Grok 4.7 at high (`BUILT_IN_MODELS` in
+on GPT 6.3 Astra at medium and Grok on Grok 4.7 at high (`BUILT_IN_MODELS` in
 `packages/ui/src/lib/model-defaults.ts`). Each built-in entry carries the
 effort scale its agent reported, so the composer offers reasoning levels
 before the account's catalog is read; the catalog's entry replaces it once it
@@ -327,7 +327,7 @@ A turn that starts on another agent, account, model, effort or speed than the
 transcript last stated records it as `Turn.switched` (`TurnSwitch` in
 `packages/contracts/src/turns.ts`): the two sides, each with its account's
 label as it read then. The timeline draws one line above that turn's prompt,
-saying only what differs: `Opus 5.5 high` to `GPT 6.1 Sol medium`, or the
+saying only what differs: `Opus 5.5 high` to `GPT 6.3 Astra medium`, or the
 shared model once and `high` to `medium` when the effort alone changed. An
 agent's mark stands before each side when the agent changed, once otherwise
 (`packages/ui/src/components/SwitchMarker.svelte`, words in

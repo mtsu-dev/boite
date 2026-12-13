@@ -11,7 +11,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+N | Start a new thread in the open project |
 | Ctrl+Enter | Send the message, then open a fresh draft with the same choices |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this thread; Enter and Shift+Enter walk the matches |
+| Ctrl+F | Find in this thread. Enter and Shift+Enter move through matches. Click the count or press Down for the first 200 by day and author. Escape closes the list, then returns to where you were reading unless you picked a match |
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+T | Reopen the thread archived last |
 | Alt+1 to Alt+9 | Go to the thread in that row of the sidebar |
@@ -40,8 +40,10 @@ While a terminal has the keyboard, its own shortcuts come first:
 Pin, rename, archive, Regenerate title, the theme and a few Settings tabs have
 no default shortcut; you can give them one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
-characters. In a plain browser tab, the browser keeps Ctrl+Shift+T for
-itself.
+characters. Hold Alt to see numbers on the first nine rows. Each number stays
+with its thread until you release Alt, even when a new thread appears above
+it. If a row disappears, its number does nothing until you release Alt.
+In a plain browser tab, the browser keeps Ctrl+Shift+T for itself.
 
 ## Change a shortcut
 
@@ -89,8 +91,10 @@ path when this device cannot open it. It maps command ids to keys, or to `null` 
 
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
-it cannot read appear under Refused on the Keyboard page, and the others still
-apply. A file that is not valid JSON applies nothing until you fix it.
+it cannot read appear under Shortcuts not applied. Each entry explains what
+went wrong. For a known command, choose Record another shortcut to try a
+different combination. Opening the page leaves the file alone. Other valid
+lines still apply. If the file contains invalid JSON, fix that first.
 
 ## What you cannot change
 

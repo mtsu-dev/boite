@@ -166,6 +166,26 @@ test('draft survives navigation and the light phone layout fits landscape', asyn
   expect(bounds.bottom).toBeLessThanOrEqual(390);
 }, 15_000);
 
+test('the French news heading fits with the read and history actions on a narrow phone', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: true });
+  await page.navigate(`${origin}/?fake=1&open=recent&announcements=versions`);
+  await navigateMobile('mobile-activity');
+  await page.waitFor(`document.querySelector('[data-testid=version-history]') && document.querySelector('[data-testid=activity-news] [data-testid=activity-mark-all-read]')`);
+  try {
+    await page.evaluate(`__boiteTest.setLocaleSetting('fr')`);
+    await page.waitFor(`document.documentElement.lang === 'fr' && ${screensSettled}`);
+    await page.evaluate('document.fonts.ready.then(() => true)');
+    expect(await page.evaluate(`(() => {
+      const news = document.querySelector('[data-testid=activity-news]');
+      const heading = news.querySelector('h2');
+      return heading.clientWidth > 0 && heading.scrollWidth <= heading.clientWidth && news.scrollWidth <= news.clientWidth;
+    })()`)).toBe(true);
+  } finally {
+    await page.evaluate(`__boiteTest.setLocaleSetting('en')`);
+  }
+}, 30_000);
+
 test('the phone header and composer stay visible when keyboard focus scrolls the document', async () => {
   const origin = await page.evaluate<string>('location.origin');
   await page.navigate(`${origin}/?fake=1&open=recent`);

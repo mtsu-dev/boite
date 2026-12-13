@@ -47,6 +47,7 @@ export interface ImageAttachment {
 export interface FileAttachment {
   kind: 'file';
   mimeType: string;
+  /** Inline base64 or an opaque, machine-local reference parsed by uploadedFile. */
   data: string;
   name: string | null;
 }
@@ -182,7 +183,7 @@ export type MessagePart =
    * prompt carries it until a turn that received it answers, so a history a
    * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; backgroundLost?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; proofSource?: { messageId: MessageId; toolId: string; status: 'done' | 'error'; exitCode?: number }; backgroundLost?: true }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -471,7 +472,6 @@ export class ProofInputError extends Error {
 }
 
 function recordedCommand(tool: Extract<MessagePart, { type: 'tool' }>): string {
-  if (tool.status !== 'done' && tool.status !== 'error') return '';
   const input = typeof tool.input === 'object' && tool.input ? tool.input as Record<string, unknown> : {};
   const command = input.command ?? input.cmd;
   if (typeof command === 'string') return command.trim();
@@ -491,16 +491,20 @@ export function proofPart(source: ProofSource, parts: readonly MessagePart[]): E
   }
   const line = source.line.trim();
   const commands = parts.flatMap(part => {
-    if (part.type !== 'tool' || !part.output?.split(/\r?\n/).some(output => output.trim() === line)) return [];
+    if (part.type !== 'tool' || (part.status !== 'done' && part.status !== 'error') || !part.output?.split(/\r?\n/).some(output => output.trim() === line)) return [];
     const command = recordedCommand(part);
-    return command ? [command] : [];
+    if (!command) return [];
+    const { toolId, exitCode } = part;
+    const status = part.status === 'error' || (exitCode != null && exitCode !== 0) ? 'error' as const : 'done' as const;
+    return [{ command, proofSource: { messageId: source.messageId, toolId, status, ...(exitCode == null ? {} : { exitCode }) } }];
   });
   if (commands.length !== 1) throw new ProofInputError('line', 'expected a line from exactly one completed command in this message');
-  const evidence = `${commands[0]}\n${line}`;
+  const { command, proofSource } = commands[0]!;
+  const evidence = `${command}\n${line}`;
   let fenceLength = 3;
   for (const run of evidence.matchAll(/`{3,}/g)) fenceLength = Math.max(fenceLength, run[0].length + 1);
   const fence = '`'.repeat(fenceLength);
-  return { type: 'text', text: `${fence}\n${evidence}\n${fence}\n\n${source.unchecked.trim()}`, proof: true };
+  return { type: 'text', text: `${fence}\n${evidence}\n${fence}\n\n${source.unchecked.trim()}`, proof: true, proofSource };
 }
 
 export interface MessagesRpcMethods {
@@ -551,6 +555,10 @@ export interface MessagesRpcMethods {
   };
   /** Release only the named reservation owned by this connection, including preparation still in flight. */
   'drafts.release': { params: { preparationId: string }; result: { ok: true } };
+  /** A draft has no threadId yet. Existing threads must allow disk-backed transfers. */
+  'attachments.begin': { params: { threadId?: ThreadId; name: string; mimeType: string; bytes: number }; result: { id: string } };
+  'attachments.append': { params: { id: string; offset: number; data: string }; result: { offset: number; file?: FileAttachment } };
+  'attachments.cancel': { params: { id: string }; result: { ok: true } };
   /** Transfer one validated attachment before Send. The lease belongs to this connection. */
   'attachments.upload': { params: { attachment: Attachment }; result: { id: string } };
   'attachments.release': { params: { ids: string[] }; result: { ok: true } };

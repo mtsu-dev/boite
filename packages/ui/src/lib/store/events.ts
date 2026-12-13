@@ -320,9 +320,8 @@ export function listen(ctx: StoreContext, client: Client): void {
   });
   on('secret.held', ({ threadId, held }) => requests.mergeHeldSecrets(threadId, held));
 
-  // An agent's shell loop starts and ends dozens of processes a second. Only
-  // the trace surface draws them, and it reads `trace.get` whenever it shows,
-  // so the rows wait for it; it keeps what that call returns at most.
+  // A shell loop can start and end dozens of processes a second. The first
+  // visible reader gets a snapshot, then both views share the bounded live list.
   on('process.started', (record) => {
     if (s.openThread?.id !== record.threadId || !s.traceWatched) return;
     s.trace = [record, ...s.trace.filter((p) => !sameProcess(p, record))].slice(0, TRACE_LIMIT);

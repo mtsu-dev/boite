@@ -1,7 +1,8 @@
+import { uploadedCopy } from '../large-uploads.ts';
 import { createHash } from 'node:crypto';
 import { previewPrompt, previewReferencesError, ranModel, type Message, type MessagePart, type PluginActor, type RpcParams, type SentFrom, type ThreadCapabilityReason, type Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
-import { prepareAttachments } from '../attachments.ts';
+import { mediaOnlyRequest, prepareAttachments } from '../attachments.ts';
 import { messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { newId } from '../ids.ts';
@@ -62,6 +63,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   const handle = runner.handles.get(threadId);
   const submit = handle?.steerUser?.bind(handle) ?? handle?.steer?.bind(handle);
   if (userSteeringUnavailable(core, threads, threadId, turn) !== null || !handle || !submit) return { accepted: false };
+  for (const file of attachments) uploadedCopy(core.dataDir, file);
   core.sharedAccess.uploads(threadId, attachments);
   const expanded = expandSlashPrompt(core, prompt, threads.agentState.commands.get(threadId));
   const offset = expanded.length - prompt.length;
@@ -70,7 +72,8 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
   } : reference);
   const text = previewPrompt(expanded, expandedReferences);
   // Its sounds go to the active turn's model as the turn's own do, when that model hears them.
-  const prepared = prepareAttachments(core.dataDir, { prompt: text, attachments }, provider, nativeMediaOf(core, provider, runs.accountId, runs.model));
+  const media = nativeMediaOf(core, provider, runs.accountId, runs.model);
+  const prepared = prepareAttachments(core.dataDir, mediaOnlyRequest({ prompt: text, attachments }, media), provider, media);
   const message: Message = { id: newId('msg_'), threadId, turnId, role: 'user', state: 'complete', createdAt: Date.now(), parts: [
     { type: 'text', text, ...(sentFrom ? { sentFrom } : {}), ...(plugin ? { byPlugin: plugin } : {}), ...(references.length ? { displayText: expanded, previewReferences: structuredClone(expandedReferences) } : {}) },
     ...attachments.map((attachment): MessagePart => attachment.kind === 'file'

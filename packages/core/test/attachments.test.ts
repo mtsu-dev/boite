@@ -7,7 +7,7 @@ import type { Attachment, FileAttachment } from '@boite/contracts';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, RpcErrorCode } from '@boite/contracts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { checkAttachments } from '../src/threads/inputs.ts';
-import { FileReferences, fileReference, prepareAttachments } from '../src/attachments.ts';
+import { FileReferences, fileReference, mediaOnlyRequest, prepareAttachments } from '../src/attachments.ts';
 import { continuationInput } from '../src/continuation.ts';
 import { rejection } from './settle.ts';
 
@@ -20,8 +20,13 @@ test('files reach the driver as persistent host paths and remain in history', as
   const client = await harness.connect();
   const { threadId } = await echoThread(harness, client);
   await client.call('brain.configure', { path: null, enabled: false, boiteGuide: true });
-  const turn = await client.call('turns.start', { threadId, prompt: 'Read this', attachments: [file] });
-  await waitFor(() => harness.core.journal.getTurn(turn.id)?.status === 'done');
+  // Echo streams the full guide in small chunks. Listen before starting so even a fast reply is observed.
+  const [finished, turn] = await Promise.all([
+    client.next('turn.finished', event => event.threadId === threadId, 15_000),
+    client.call('turns.start', { threadId, prompt: 'Read this', attachments: [file] }),
+  ]);
+  expect(finished).toMatchObject({ id: turn.id, status: 'done' });
+  expect(harness.core.journal.getTurn(turn.id)?.status).toBe('done');
   const messages = harness.core.journal.listMessages(threadId);
   expect(messages[0]!.parts).toContainEqual({ type: 'file', name: file.name, mimeType: file.mimeType, data: file.data });
   const reply = messages.filter(m => m.role === 'assistant').flatMap(m => m.parts).filter(p => p.type === 'text').map(p => p.text).join('');
@@ -106,6 +111,12 @@ test('only the media kinds and formats a turn carries go natively, each still na
   expect(plain.media).toEqual([]);
   expect(plain.prompt).not.toContain('sentAs');
   expect(plain.prompt.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line).path)).toContain(heard.media[0]!.path);
+  // A voice note sent without text is the request itself, only when the model hears it.
+  const spoken = mediaOnlyRequest({ prompt: ' ', attachments: [sound] }, { audio: ['ogg'] });
+  expect(spoken.prompt).toBe("The user's message is the attached voice note, sent without text. Listen to it, then answer what it says as their request, in the language they speak.");
+  expect(mediaOnlyRequest({ prompt: 'Listen', attachments: [sound] }, { audio: ['ogg'] }).prompt).toBe('Listen');
+  expect(mediaOnlyRequest({ prompt: '', attachments: [sound] }, {}).prompt).toBe('');
+  expect(mediaOnlyRequest({ prompt: '', attachments: [lossless] }, { audio: ['ogg'] }).prompt).toBe('');
 });
 
 test('file names cannot escape storage or use Windows device names; empty files work', () => {

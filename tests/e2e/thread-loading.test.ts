@@ -203,6 +203,10 @@ describe('deferred pictures on a real core', () => {
       writeFileSync(join(core.dataDir, `scene-${index + 1}.png`), Buffer.from(screenshot(SHOTS + index), 'base64'));
       await client.call('artifacts.publish', { threadId: agentThreadId, path: `scene-${index + 1}.png` });
     }
+    // Both scenarios open at the bottom. An unread reply would open at the
+    // first screenshot and fetch it before the phone checks its placeholder.
+    await client.call('threads.markRead', { threadId });
+    await client.call('threads.markRead', { threadId: agentThreadId });
     page = await BrowserPage.launch({ url: 'about:blank', windowSize: { width: 1280, height: 900 } });
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_MEDIA });
     await page.navigate(pairingUrlOf(core));

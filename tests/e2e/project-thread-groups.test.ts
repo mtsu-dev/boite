@@ -49,11 +49,15 @@ for (const width of [1280, 390]) {
       const option = async (key: string) => {
         if (await page.evaluate(`document.querySelector('${id(`${prefix}grouping-options`)}').getAttribute('aria-expanded') !== 'true'`)) await page.click(id(`${prefix}grouping-options`));
         const selector = `${menu} [data-value=${key}]`;
+        const afterWork = key === 'merged' || key === 'auto-remove-worktrees';
+        if (afterWork) await page.click(`${menu} [data-testid=after-work-entry]`);
         await page.waitFor(`document.querySelector('${selector}')`);
         const checked = await page.evaluate(`document.querySelector('${selector}').getAttribute('aria-checked')`);
         await page.click(selector);
         await page.waitFor(`document.querySelector('${selector}')?.getAttribute('aria-checked') === '${checked === 'true' ? 'false' : 'true'}'`);
         expect(await page.evaluate(`document.querySelector('${id(`${prefix}grouping-options`)}').getAttribute('aria-expanded')`)).toBe('true');
+        // The next step can switch views or machines, both on the menu's first page.
+        if (afterWork) await page.click(`${menu} [data-testid=after-work-back]`);
       };
       const shot = async (state: string) => {
         await page.settleAnimations();

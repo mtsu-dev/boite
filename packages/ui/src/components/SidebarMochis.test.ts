@@ -7,6 +7,7 @@ import { workspace } from '../lib/workspace.svelte';
 import { agentDirectory } from '../lib/agent-directory.svelte';
 import { openAgent } from '../lib/agents.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
+import { contextMenu } from '../lib/context-menu.svelte';
 import SidebarMochis from './SidebarMochis.svelte';
 
 const closers: (() => void)[] = [];
@@ -105,4 +106,116 @@ test("a mochi of the group's other machine keeps its threads folded until the wi
 
   workspace.showAgents(home.store);
   await vi.waitFor(() => expect(head()!.getAttribute('aria-expanded')).toBe('false'));
+});
+
+/** The demo machine drawn alone in the Mochis category, its cards by name. */
+async function demo() {
+  const home = await machine('home', true);
+  followDesktopOf(home.store);
+  setExperiment('resident-agents', true);
+  workspace.machines = [home.machine]; workspace.active = home.store;
+  await settle();
+  const view = mount(SidebarMochis, { target: document.body, props: { store: home.store } });
+  closers.push(() => { void unmount(view); });
+  const cards = () => [...document.querySelectorAll<HTMLElement>('[data-testid=sidebar-mochi-card]')];
+  const names = () => cards().map(card => card.querySelector('.name')?.textContent);
+  const card = (name: string) => cards().find(item => item.querySelector('.name')?.textContent === name);
+  await vi.waitFor(() => expect(card('Iris') && card('Mira') && card('Nova')).toBeTruthy());
+  return { ...home, cards, names, card };
+}
+
+test('the header keeps To do and To read, folded or open; a mochi can be in both, and listing them reads nothing', async () => {
+  const { store, cards, card } = await demo();
+  const calls = vi.mocked(store.client!.call);
+  const asking = () => cards().filter(item => ['waiting', 'failed'].includes(item.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!.dataset['state']!));
+  const unread = () => cards().filter(item => item.querySelector('[data-testid=sidebar-mochi-unread]'));
+  await vi.waitFor(() => expect(unread().length).toBeGreaterThan(0));
+  const toDo = () => document.querySelector<HTMLButtonElement>('.category-head [data-testid=sidebar-mochis-asks]');
+  const toRead = () => document.querySelector<HTMLButtonElement>('.category-head [data-testid=sidebar-mochis-unread]');
+  expect(toDo()!.dataset['count']).toBe(String(asking().length));
+  expect(toRead()!.dataset['count']).toBe(String(unread().length));
+  expect(toDo()!.textContent).toContain('To do');
+  expect(toRead()!.textContent).toContain('To read');
+  expect(card('Mira')!.querySelector('[data-testid=sidebar-mochi-unread]')).not.toBeNull();
+
+  // Folded, both stay: two ways in, outside the fold button.
+  document.querySelector<HTMLButtonElement>('[data-testid=sidebar-mochis-toggle]')!.click();
+  await settle();
+  expect(document.querySelector('[data-testid=sidebar-mochis-toggle]')!.getAttribute('aria-expanded')).toBe('false');
+  expect(toDo()?.closest('[data-testid=sidebar-mochis-toggle]')).toBeNull();
+  const before = calls.mock.calls.length;
+  toRead()!.click();
+  await settle();
+  const menu = contextMenu.current!;
+  expect(menu.items.map(item => item.label)).toContain('Mira');
+  expect(menu.items.find(item => item.label === 'Mira')?.hint).toBe('1 new reply');
+  toDo()!.click();
+  await settle();
+  expect(contextMenu.current!.items.map(item => item.label).sort()).toEqual(asking().map(item => item.querySelector('.name')!.textContent).sort());
+  // Nothing was marked read by listing: no call went out, the count stands.
+  expect(calls.mock.calls.slice(before).map(([method]) => method).filter(method => /read|seen/i.test(method))).toEqual([]);
+  expect(toRead()!.dataset['count']).toBe(String(unread().length));
+  // A pick opens that conversation.
+  const show = vi.spyOn(workspace, 'showAgents').mockImplementation(() => {});
+  const mira = card('Mira')!.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!.dataset['agentId'];
+  toRead()!.click();
+  await settle();
+  contextMenu.current!.onpick(contextMenu.current!.items.find(item => item.label === 'Mira')!.id);
+  expect(show).toHaveBeenCalledWith(store, mira);
+  contextMenu.close();
+});
+
+test('pinned mochis lead in a small zone of their own, each once; what asks something still counts in the header', async () => {
+  const { store, names, card, cards } = await demo();
+  const profiles = (await store.client!.call('agents.snapshot', {})).profiles;
+  const pin = async (name: string) => {
+    const profile = profiles.find(row => row.name === name)!;
+    await store.client!.call('agents.profile.save', { id: profile.id, expectedRevision: profile.revision, value: { ...profile, pinned: true } });
+  };
+  const asks = Number(document.querySelector<HTMLElement>('[data-testid=sidebar-mochis-asks]')!.dataset['count']);
+  await pin('Mira');
+  await pin('Iris');
+  agentDirectory(store).reload();
+  await vi.waitFor(() => expect(cards().filter(item => item.dataset['pinned'] === 'true').length).toBe(2));
+  // The two pinned first, the separator after them, then the rest by what they do; no card twice.
+  const order = names();
+  expect(order.slice(0, 2).sort()).toEqual(['Iris', 'Mira']);
+  expect(new Set(order).size).toBe(order.length);
+  const end = document.querySelector('[data-testid=sidebar-mochis-pinned-end]')!;
+  expect(card('Mira')!.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(end.compareDocumentPosition(card('Nova')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // The header's To do still counts every mochi that asks, pinned or not.
+  expect(Number(document.querySelector<HTMLElement>('[data-testid=sidebar-mochis-asks]')!.dataset['count'])).toBe(asks);
+});
+
+test('a mochi at rest is one line with its wake time at the right end; one that asks keeps two lines, its mark on its picture', async () => {
+  const { store, card } = await demo();
+  const selection = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: 'low', permissionMode: 'bypassPermissions' as const };
+  const scout = await store.client!.call('agents.profile.save', { value: { name: 'Juniper', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
+  await store.client!.call('agents.routine.save', { value: { agentId: scout.id, name: 'Night check', prompt: 'Check the builds.', schedule: { kind: 'daily', time: '20:00', timezone: 'UTC' }, enabled: true, nextAt: null, lastTurnId: null, lastScheduledAt: null } });
+  // Its first answer read: at rest, nothing to read.
+  const thread = (await store.client!.call('agents.snapshot', {})).status.find(row => row.agentId === scout.id)!.threadId!;
+  await store.client!.call('threads.markRead', { threadId: thread });
+  agentDirectory(store).reload();
+  await vi.waitFor(() => expect(card('Juniper')?.classList.contains('one-line')).toBe(true));
+  const scoutCard = card('Juniper')!;
+  const snapshotWake = (await store.client!.call('agents.snapshot', {})).status.find(row => row.agentId === scout.id)!.nextWake!.label;
+  expect(scoutCard.classList.contains('one-line')).toBe(true);
+  expect(scoutCard.querySelector('.live')).toBeNull();
+  // The routine sits by the name, the time owns the right end, the whole date is in reach on focus and in the name read out.
+  expect(scoutCard.querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toBe(snapshotWake);
+  const wake = scoutCard.querySelector<HTMLTimeElement>('[data-testid=sidebar-mochi-wake]')!;
+  const head = scoutCard.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!;
+  expect(head.lastElementChild === wake || wake.nextElementSibling?.matches('[data-testid=sidebar-mochi-unread]')).toBe(true);
+  const full = scoutCard.querySelector('[data-testid=sidebar-mochi-wake-full]')!.textContent!;
+  expect(wake.title).toBe(full);
+  expect(head.getAttribute('aria-label')).toContain(full);
+  expect(full.length).toBeGreaterThan(wake.textContent!.length);
+  // Iris asks something: two lines, the reason whole on its own, the amber mark on the picture's corner.
+  const iris = card('Iris')!;
+  expect(iris.classList.contains('one-line')).toBe(false);
+  expect(iris.querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('waiting');
+  expect(iris.querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('title')).toBe(iris.querySelector('.live-text')?.textContent);
+  // Mira has a reply to read: two lines though at rest.
+  expect(card('Mira')!.classList.contains('one-line')).toBe(false);
 });

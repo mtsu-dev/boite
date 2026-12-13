@@ -165,7 +165,11 @@ test('the tasks surface lists the project todos and adds, claims and drops one',
   added.querySelector<HTMLButtonElement>('[data-testid=todo-claim]')!.click();
   await waitFor(() => store.todos['p-boite']?.some((todo) => todo.text === 'Capture the phone layout' && todo.status === 'claimed') === true);
 
-  added.querySelector<HTMLButtonElement>('[data-testid=todo-remove]')!.click();
+  // Removal waits in the row's menu, away from the Confirm a claimed card shows.
+  expect(added.querySelector('[data-testid=todo-remove]')).toBeNull();
+  added.querySelector<HTMLButtonElement>('[data-testid=todo-menu]')!.click();
+  await waitFor(() => document.querySelector('[data-testid=context-menu] [data-testid=todo-remove]') !== null);
+  query<HTMLButtonElement>('[data-testid=context-menu] [data-testid=todo-remove]').click();
   await waitFor(() => document.querySelectorAll('[data-testid=todo-row]').length === 3);
   expect(document.body.textContent).not.toContain('Capture the phone layout');
 });

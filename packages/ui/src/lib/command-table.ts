@@ -107,7 +107,7 @@ export function runCommand(store: Store, id: string, inShell: boolean): void {
   // Hidden owner rows can still be reached by a shortcut.
   if (!store.owner && command?.ownerOnly) return;
   if (threadCommands.has(id)) {
-    const target = sidebarRows.list[Number(id.slice('thread-'.length)) - 1];
+    const target = sidebarRows.target(Number(id.slice('thread-'.length)));
     if (target) { store.showChat(); void workspace.select(target.store, target.threadId); }
     return;
   }

@@ -6,6 +6,7 @@ import { connect } from '../src/client.ts';
 import { thrown } from './settle.ts';
 import { spawn } from 'node:child_process';
 import { echoDriver } from '../src/drivers/echo.ts';
+import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 
 let harness: TestCore;
@@ -666,8 +667,13 @@ describe('echo driver', () => {
     const account = await client.call('accounts.add', { providerId: 'claude', label: 'system store' });
     expect(account.status).toBe('unknown');
     const thread = await client.call('threads.create', { projectId: project.id, providerId: 'claude', accountId: account.id });
-    await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
-    await waitFor(() => harness.core.threads.require(thread.id).status !== 'running');
+    // Keep the real account check, then answer locally instead of launching the SDK against Bun.
+    const restore = setDriver('claude-sdk', { protocol: 'claude-sdk', startTurn: echoDriver.startTurn });
+    try {
+      await client.call('threads.subscribe', { threadId: thread.id });
+      const { finished } = await startTurn(client, thread.id, 'hello');
+      expect((await finished).status).toBe('done');
+    } finally { restore(); }
   });
 
   test.skipIf(process.platform === 'darwin' || process.platform === 'win32')('turns.start on a claude account with no login fails with Unavailable', async () => {

@@ -59,11 +59,19 @@ function formatters(): Formatters {
 export function bytes(value: number | null | undefined): string {
   const units = strings.units;
   if (value === null || value === undefined) return strings.common.none;
-  const { tenths, whole } = formatters();
+  const { whole } = formatters();
   if (value < 1024) return `${value} ${units.bytes}`;
   if (value < 1024 * 1024) return `${whole.format(value / 1024)} ${units.kilobytes}`;
   if (value < 1024 * 1024 * 1024) return `${whole.format(value / (1024 * 1024))} ${units.megabytes}`;
-  return `${tenths.format(value / (1024 * 1024 * 1024))} ${units.gigabytes}`;
+  return gigabytes(value);
+}
+
+/** Keep comparable limits in one unit even below a gigabyte. */
+export function gigabytes(bytes: number): string {
+  const value = bytes / (1024 * 1024 * 1024);
+  const { tenths } = formatters();
+  const amount = value > 0 && value < 0.05 ? `<${tenths.format(0.1)}` : tenths.format(value);
+  return `${amount} ${strings.units.gigabytes}`;
 }
 
 /**

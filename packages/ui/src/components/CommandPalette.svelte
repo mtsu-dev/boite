@@ -17,7 +17,8 @@
   import type { FieldName } from '../lib/palette-search';
   import { projectThread } from '../lib/thread-rows';
   import { threadState } from '../lib/thread-state';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
+  import { feedOperation, feedQuestion } from '../lib/activity-feed';
   import type { Store } from '../lib/store.svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import { desktopSettings } from '../lib/settings-tabs';
@@ -48,18 +49,20 @@
   const now = $derived(minuteClock.now);
   /** Each machine's done and archived threads, read when the palette opens: a Store's list holds neither (lib/archive.ts). */
   let shelved = $state.raw(new Map<Store, ThreadSummary[]>());
-  let reading = 0;
-
-  function readShelved() {
-    const read = ++reading;
-    for (const machine of untrack(() => machines)) {
-      const owner = machine.store;
-      // A machine that cannot answer keeps what it showed last; the rest of the list does not wait for it.
-      void archivedThreads(owner, undefined, { includeSubagents: true }).then((threads) => {
-        if (read === reading) shelved = new Map(shelved).set(owner, threads);
-      }).catch(() => {});
+  $effect(() => {
+    if (!store.paletteOpen) return;
+    for (const { store: owner } of machines) {
+      // A reconnect also makes archived attachment hits navigable again.
+      $effect(() => {
+        if (owner.connection !== 'ready') return;
+        let current = true;
+        void archivedThreads(owner, undefined, { includeSubagents: true }).then(threads => {
+          if (current) shelved = new Map(shelved).set(owner, threads);
+        }).catch(() => {});
+        return () => { current = false; };
+      });
     }
-  }
+  });
 
   $effect(() => {
     if (!store.paletteOpen) {
@@ -77,9 +80,7 @@
     selection = null;
     keyed = false;
     mentions = [];
-    searchFailed = false;
     overlay.show();
-    readShelved();
     void tick().then(() => input?.focus({ preventScroll: true }));
   });
 
@@ -97,46 +98,68 @@
   let machines = $derived(workspace.machinesOr(store));
   let mentions = $state.raw<{ machine: Machine; hit: ThreadMessageMatch }[]>([]);
   let mentionsQuery = $state('');
-  let searchFailed = $state(false);
+  let skipped = $state.raw<string[]>([]);
+  let pending = $state(0);
+  let retries = $state.raw<(() => void)[]>([]);
+  let retryButton = $state<HTMLButtonElement>();
   const mentionQuery = $derived(query.slice(0, MESSAGE_SEARCH_QUERY_LIMIT));
   const searchTerms = $derived(messageSearchTerms(mentionQuery));
   const mentionTerms = $derived(messageSearchTerms(mentionsQuery));
   $effect(() => {
     if (!store.paletteOpen) return;
     const asked = mentionQuery;
-    const owners = machines.filter(machine => machine.store.connection === 'ready' && machine.store.core?.features?.messageSearch);
-    const enough = searchTerms.some(term => term.words.some(word => word.length >= 2));
-    searchFailed = false;
-    if (!enough || owners.length === 0) {
-      mentions = [];
-      mentionsQuery = '';
-      return;
+    mentions = [];
+    skipped = [];
+    pending = 0;
+    retries = [];
+    if (!searchTerms.some(term => term.words.some(word => word.length >= 2))) return;
+    mentionsQuery = asked;
+    const results = new Map<string, { machine: Machine; hit: ThreadMessageMatch }[]>();
+    const missing = new Map<string, Machine>();
+    const waiting = new Set<string>();
+    const failures = new Map<string, () => void>();
+    const publish = () => {
+      mentions = [...results.values()].flat().sort((a, b) =>
+        orderMessageMatches(a.hit, b.hit) || a.machine.id.localeCompare(b.machine.id)).slice(0, 20);
+      skipped = [...missing.values()].map(machine => machine.label);
+      pending = waiting.size;
+      retries = [...failures.values()];
+    };
+    for (const machine of machines) {
+      // Each connection retries independently, leaving the other results usable.
+      let retry = $state(0);
+      $effect(() => {
+        const owner = machine.store;
+        const client = owner.client;
+        results.delete(machine.id);
+        failures.delete(machine.id);
+        waiting.delete(machine.id);
+        if (owner.connection !== 'ready' || !owner.core?.features?.messageSearch || !client) {
+          missing.set(machine.id, machine);
+          publish();
+          return;
+        }
+        void retry;
+        missing.delete(machine.id);
+        waiting.add(machine.id);
+        publish();
+        let current = true;
+        const timer = setTimeout(async () => {
+          try {
+            const { matches } = await client.call('threads.search', { query: asked, replacePending: true });
+            if (!current || owner.client !== client) return;
+            results.set(machine.id, matches.map(hit => ({ machine, hit })));
+          } catch (error) {
+            if (!current || owner.client !== client) return;
+            missing.set(machine.id, machine);
+            if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) failures.set(machine.id, () => { retry++; });
+          }
+          waiting.delete(machine.id);
+          publish();
+        }, 120);
+        return () => { current = false; clearTimeout(timer); };
+      });
     }
-    let current = true;
-    const timer = setTimeout(() => {
-      const byMachine = new Map<string, { machine: Machine; hit: ThreadMessageMatch }[]>();
-      const publish = () => {
-        mentionsQuery = asked;
-        mentions = [...byMachine.values()].flat().sort((a, b) =>
-          orderMessageMatches(a.hit, b.hit) || a.machine.id.localeCompare(b.machine.id)).slice(0, 20);
-      };
-      for (const machine of owners) {
-        const client = machine.store.client;
-        if (!client) continue;
-        const wanted = () => current && machine.store.client === client;
-        void client.call('threads.search', { query: asked, replacePending: true }).then(({ matches }) => {
-          if (!wanted()) return;
-          byMachine.set(machine.id, matches.map(hit => ({ machine, hit })));
-          publish();
-        }).catch((error: unknown) => {
-          if (!wanted()) return;
-          byMachine.delete(machine.id);
-          publish();
-          if (!(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) searchFailed = true;
-        });
-      }
-    }, 120);
-    return () => { current = false; clearTimeout(timer); };
   });
   /** One machine names no machine. */
   let several = $derived(workspace.machines.length > 1);
@@ -307,9 +330,8 @@
   /** On the whole dialog, so a key pressed with a row focused never reaches the window's Escape. */
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Tab') {
-      // The field is the one stop: the rows are walked with the arrows.
       event.preventDefault();
-      input?.focus({ preventScroll: true });
+      (retryButton && event.target === input ? retryButton : input)?.focus({ preventScroll: true });
       return;
     }
     if (event.key === 'Escape') {
@@ -318,6 +340,7 @@
       close();
       return;
     }
+    if (event.target === retryButton) return;
     if (event.key === 'Enter') {
       if (event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
@@ -343,6 +366,22 @@
     if (section.kind === 'command') return strings.palette.commands;
     if (section.kind === 'mention') return strings.palette.mentions;
     return strings.palette.groups[section.id as keyof typeof strings.palette.groups] ?? section.id;
+  }
+
+  /** What a Needs you row waits for, in the list's words, with its question or command when the machine holds it. */
+  function askOf(place: Place | null): string | null {
+    if (!place?.thread) return null;
+    const owner = place.machine.store, id = place.thread.id;
+    const firstLine = (text: string | null) => text?.split('\n').find(line => line.trim())?.trim() ?? null;
+    if (owner.pendingQuestions.some(question => question.threadId === id)) {
+      const what = firstLine(feedQuestion(owner, id));
+      return what ? fill(strings.palette.asks.questionWhat, { what }) : strings.palette.asks.question;
+    }
+    if (owner.pendingPermissions.some(permission => permission.threadId === id)) {
+      const what = firstLine(feedOperation(owner, id));
+      return what ? fill(strings.palette.asks.permissionWhat, { what }) : strings.palette.asks.permission;
+    }
+    return null;
   }
 
   function placeOf(id: string): Place | null {
@@ -400,13 +439,14 @@
               {@const index = first + n}
               {@const mention = mentionRows.get(item.id)}
               {@const place = mention?.place ?? placeOf(item.id)}
+              {@const ask = section.id === 'needs' && !mention && !item.matchHint ? askOf(place) : null}
               <button
                 type="button"
                 class="row"
                 class:selected={index === selected}
                 class:keyed={keyed && index === selected}
                 class:sub={!!place?.parent}
-                class:two-lines={!!mention || !!item.matchHint}
+                class:two-lines={!!mention || !!item.matchHint || !!ask}
                 role="option"
                 tabindex="-1"
                 aria-selected={index === selected}
@@ -438,6 +478,8 @@
                     <span class="detail mention-snippet"><span class="speaker">{strings.palette.speakers[mention.hit.role]}</span> {@render highlighted(mention.hit.snippet, messageMatchRanges(mention.hit.snippet, mentionTerms))}</span>
                   {:else if item.matchHint}
                     <span class="detail" data-testid="palette-match-hint">{strings.palette.matchFields[item.matchHint.field]} {@render highlighted(item.matchHint.text, item.matchHint.ranges)}</span>
+                  {:else if ask}
+                    <span class="detail" data-testid="palette-ask">{ask}</span>
                   {/if}
                 </span>
                 {#if place?.parent && !mention}{@const [before, after = ''] = strings.palette.subagentOf.split('{parent}')}<span class="parent ui-label" data-testid="palette-parent"><span class="joint">{before}</span><span class="parent-title">{place.parent}</span>{#if after}<span class="joint">{after}</span>{/if}</span>{/if}
@@ -455,11 +497,18 @@
             {/each}
           </div>
         {/each}
-        {#if rows.length === 0}
-          <p class="empty subtle">{strings.palette.empty}</p>
+        {#if rows.length === 0 && (pending || !skipped.length)}
+          <p class="empty subtle">{pending ? strings.palette.searching : strings.palette.empty}</p>
         {/if}
       </div>
-      {#if searchFailed}<p class="search-hint subtle" role="status" data-testid="palette-search-hint">{strings.palette.searchFailed}</p>{/if}
+      {#if skipped.length}
+        <div class="search-hint subtle" role="status" data-testid="palette-search-hint">
+          <span>{fill(strings.palette.searchFailed, { machines: skipped.join(', ') })}</span>
+          {#if retries.length}
+            <button type="button" class="ghost small" bind:this={retryButton} onclick={() => { input?.focus(); for (const retry of retries) retry(); }}>{strings.common.retry}</button>
+          {/if}
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -639,7 +688,7 @@
   time { flex: none; }
   .speaker { color: var(--color-subtle); }
   @media (max-width: 600px) {
-    .mention-snippet { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+    .mention-snippet { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
   }
   mark { color: var(--color-foreground); background: var(--color-accent-soft); border-radius: var(--radius-sm); }
   .row.selected mark { background: color-mix(in oklch, var(--color-accent) 28%, transparent); }
@@ -680,7 +729,13 @@
   }
 
   .search-hint {
-    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+    max-height: 25vh;
+    overflow-y: auto;
     padding: var(--space-2) calc(var(--overlay-pad) + var(--overlay-row-pad));
     font-size: var(--text-sm);
   }

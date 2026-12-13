@@ -145,8 +145,19 @@ async function summary(env: ContractEnv, threadId: string): Promise<ThreadSummar
 
 /** One echo turn, run to its end, so the thread has a turn to ask in. */
 async function finishedTurn(env: ContractEnv, threadId: string, prompt = 'hello'): Promise<void> {
-  await env.call('turns.start', { threadId, prompt });
-  await until('the turn to finish', async () => !['queued', 'running', 'waiting'].includes((await summary(env, threadId)).status));
+  // Listen before starting: a fast turn can finish before the reply. The test
+  // runner bounds the wait even on hosts where streaming takes over five seconds.
+  let off!: () => void;
+  const finished = new Promise<RpcEvents['turn.finished']>(resolve => {
+    off = env.on('turn.finished', turn => {
+      if (turn.threadId === threadId) resolve(turn);
+    });
+  });
+  try {
+    const started = await env.call('turns.start', { threadId, prompt });
+    const turn = await finished;
+    same([turn.id, turn.status], [started.id, 'done'], 'the completed echo turn');
+  } finally { off(); }
 }
 
 /** A thread with a two-option, single-choice card on it. */
@@ -527,6 +538,14 @@ export const SCENARIOS: Record<string, Scenario> = {
     same(messages[0]!.parts.filter(part => part.type === 'image'), [{ type: 'image', mimeType: image.mimeType, data: image.data, alt: image.name }], 'initial image');
     same(messages[0]!.parts.filter(part => part.type === 'file'), [{ type: 'file', mimeType: file.mimeType, data: file.data, name: file.name }], 'initial file');
     same(messages[1]!.parts.filter(part => part.type === 'image' || part.type === 'file'), [], 'uploads on the next iteration');
+  },
+  'drafts.media reports no formats for echo and rejects missing or mismatched accounts': async env => {
+    const setup = await echo(env);
+    const params = { providerId: setup.provider.id, accountId: setup.account.id, model: setup.model };
+    same(await env.call('drafts.media', params), {}, 'echo media formats');
+    await refusedWith(env.call('drafts.media', { ...params, accountId: 'missing-draft-account' }), RpcErrorCode.NotFound);
+    const { account } = await unavailable(env);
+    await refusedWith(env.call('drafts.media', { ...params, accountId: account.id }), RpcErrorCode.InvalidParams);
   },
   'drafts.images answers from the draft provider and refuses a missing account or one of another provider': async env => {
     const setup = await echo(env);

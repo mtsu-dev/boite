@@ -209,7 +209,7 @@ export const MODEL_ROUTE_FAMILIES: Readonly<Record<string, ModelFamily>> = {
   gemini: 'google', google: 'google', xai: 'xai', grok: 'xai', muse: 'meta',
 };
 
-/** A model id without a vendor route prefix: `codex/gpt-6.1-sol` is `gpt-6.1-sol`, `antigravity/claude-sonnet-5` stays. */
+/** A model id without a vendor route prefix: `codex/gpt-6.3-astra` is `gpt-6.3-astra`, `antigravity/claude-sonnet-5-5` stays. */
 export function nativeModelId(id: string): string {
   const slash = id.indexOf('/');
   return slash > 0 && Object.hasOwn(MODEL_ROUTE_FAMILIES, id.slice(0, slash).toLowerCase()) ? id.slice(slash + 1) : id;
