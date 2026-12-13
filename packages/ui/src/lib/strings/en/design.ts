@@ -81,6 +81,7 @@ export const strings = {
     editRadius: 'Corner radius',
     editContrastLow: 'Low',
     editInterrupted: 'The design changed before the edit finished. Check the latest version and retry.',
+    editMissing: 'Could not save your edit. "{title}" is no longer available.',
     editContrast: 'Contrast',
     editDuplicate: 'Duplicate',
     editDelete: 'Delete',

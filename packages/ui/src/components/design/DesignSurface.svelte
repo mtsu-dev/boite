@@ -278,6 +278,9 @@
       summaries = list;
       const slug = preferSlug ?? surface.slug ?? list[0]?.slug;
       if (!slug || !list.some((s) => s.slug === slug)) {
+        if (editError !== undefined && bundle) {
+          store.reportError(fill(strings.design.editMissing, { title: bundle.document.title }), 'minor');
+        }
         const fallback = list[0]?.slug;
         if (!fallback) {
           pendingPin = null; activeStroke = null;

@@ -309,6 +309,27 @@ test('a late save failure and its queued edit stay off the next design', async (
   } finally { await ctx.cleanup(); }
 });
 
+test.each([false, true])('a save lost to removal names the missing design (fallback: %s)', async fallback => {
+  const ctx = await setup();
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.range-row input')).not.toBeNull());
+    const threadId = 't-trace';
+    if (fallback) await ctx.client.call('design.create', { threadId, title: 'Checkout' });
+    const call = ctx.client.call.bind(ctx.client);
+    vi.spyOn(ctx.client, 'call').mockImplementationOnce(async () => {
+      await call('design.delete', { threadId, slug: 'onboarding-flow' });
+      throw new Error('Design not found');
+    });
+    document.querySelector<HTMLInputElement>('.range-row input')!.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      if (fallback) expect(document.querySelector('.design-name')?.textContent).toBe('Checkout');
+      else expect(document.querySelector('[data-testid=design-empty]')).not.toBeNull();
+    });
+    expect(ctx.store.error).toContain('Onboarding Flow');
+    expect(document.querySelector('.design-root [role=alert]')).toBeNull();
+  } finally { await ctx.cleanup(); }
+});
+
 test('extraction announces the exact saved revision even when the clock stands still', async () => {
   const ctx = await setup();
   const target = { threadId: 't-trace', slug: 'onboarding-flow' };

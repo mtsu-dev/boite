@@ -83,6 +83,7 @@ export const fr: Translation = {
     editRadius: 'Rayon',
     editContrastLow: 'Faible',
     editInterrupted: 'Le design a changé pendant la modification. Vérifiez la dernière version et réessayez.',
+    editMissing: 'Modification non enregistrée. « {title} » n’est plus disponible.',
     editContrast: 'Contraste',
     editDuplicate: 'Dupliquer',
     editDelete: 'Supprimer',
