@@ -319,10 +319,10 @@ function provisionalProjectName(thread: ThreadSummary): string | null {
 
 /** The folder added as a project, then the thread moved there; false when either was refused (the banner says why). */
 export async function makeFolderProject(store: Store, thread: ThreadSummary): Promise<boolean> {
-  const project = await store.addProject(thread.cwd, { navigate: false });
-  if (project === null) return false;
+  // The name goes with the add: a folder that is already a project keeps the name it has.
   const name = provisionalProjectName(thread);
-  if (name !== null && project.name !== name) await store.renameProject(project.id, name);
+  const project = await store.addProject(thread.cwd, name === null ? { navigate: false } : { navigate: false, name });
+  if (project === null) return false;
   return (await store.move(thread.id, project.id)) !== null;
 }
 

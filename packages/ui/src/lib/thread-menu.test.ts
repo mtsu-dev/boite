@@ -170,19 +170,18 @@ test('a thread in a folder of its own in Drafts can make that folder a project a
 test('a folder still bearing its provisional draft name gives the project the day and the first words of the title', async () => {
   const store = Object.assign(stub(), {
     projects: [{ id: 'p-drafts', name: 'Drafts', path: '/docs/Boite', kind: 'drafts' }],
-    addProject: vi.fn(async (path: string) => ({ id: 'p-new', name: '2026-12-09 Draft-navvz9d1ej7g6dd86t8f', path })),
-    renameProject: vi.fn(async () => {}),
+    addProject: vi.fn(async (path: string, options?: { name?: string }) => ({ id: 'p-new', name: options?.name ?? 'Plan', path })),
     move: vi.fn(async () => thread({ projectId: 'p-new' }))
   });
   const draft = thread({ projectId: 'p-drafts', title: 'Create the project folder', cwd: '/docs/Boite/2026-12-09 Draft-navvz9d1ej7g6dd86t8f' });
   expect(pickThreadAction(store, draft, 'make-project', { rename: () => {} })).toBe(true);
   await vi.waitFor(() => expect(store.move).toHaveBeenCalledWith('t1', 'p-new'));
-  expect(store.renameProject).toHaveBeenCalledWith('p-new', '2026-12-09 Create the project folder');
-  // A folder named after its title already names the project the same way: no rename.
-  store.renameProject.mockClear();
+  // The name rides on the add, so a folder already a project keeps its own: the core only names a new one.
+  expect(store.addProject).toHaveBeenCalledWith('/docs/Boite/2026-12-09 Draft-navvz9d1ej7g6dd86t8f', { navigate: false, name: '2026-12-09 Create the project folder' });
+  // A folder named after its title already names the project the same way: no name sent.
   pickThreadAction(store, thread({ projectId: 'p-drafts', cwd: '/docs/Boite/2026-12-08 Plan' }), 'make-project', { rename: () => {} });
   await vi.waitFor(() => expect(store.move).toHaveBeenCalledTimes(2));
-  expect(store.renameProject).not.toHaveBeenCalled();
+  expect(store.addProject).toHaveBeenLastCalledWith('/docs/Boite/2026-12-08 Plan', { navigate: false });
 });
 
 test('a row offers Open in a new tab, off once the thread is a tab, never for an incognito conversation', async () => {
