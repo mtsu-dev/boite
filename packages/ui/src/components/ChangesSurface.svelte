@@ -418,6 +418,9 @@
     min-width: 4px;
   }
 
+  /* A crowded head (Review, the diff options) never squeezes Refresh under a finger's target. */
+  .refresh { flex: none; }
+
   .total {
     flex: none;
     display: inline-flex;
