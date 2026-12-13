@@ -10,8 +10,9 @@ export function stripOverflows(scrollWidth: number, clientWidth: number, chevron
 
 /** Measure the tabs now and whenever the strip resizes, including when its chevrons appear. */
 export function observeStripOverflow(tabs: HTMLElement, update: (overflows: boolean) => void): (() => void) | void {
+  let width = 0;
   function measure(): void {
-    const width = tabs.clientWidth;
+    width = tabs.clientWidth;
     // A phone sheet can start at zero width. The observer calls again once it has room.
     if (!width) return;
     const strip = tabs.parentElement ?? tabs;
@@ -26,6 +27,9 @@ export function observeStripOverflow(tabs: HTMLElement, update: (overflows: bool
   // Toggling chevrons inside the observer would resize its target in the same frame.
   let frame = 0;
   const observer = new ResizeObserver(() => {
+    // The initial notification repeats the opening measurement. Revealing the
+    // tab again would undo a manual scroll. Keep any real resize already queued.
+    if (tabs.clientWidth === width) return;
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(measure);
   });
