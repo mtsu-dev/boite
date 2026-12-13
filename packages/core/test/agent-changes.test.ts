@@ -67,6 +67,17 @@ describe('reading what the calls did', () => {
   });
 });
 
+describe('reading what the calls did, in the hard cases', () => {
+  test('a removed line that reads as a header stays in its hunk when the hunk counts its lines', () => {
+    expect(hunkEdits('--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,2 @@\n a\n--- old note\n c\n'))
+      .toEqual([{ kind: 'edit', oldText: 'a\n-- old note\nc', newText: 'a\nc', all: false }]);
+  });
+
+  test('an edit whose new text shows more than once cannot be undone, rather than undo the wrong one', () => {
+    expect(textBefore('flag = true\nother = true\n', [{ kind: 'edit', oldText: 'false', newText: 'true', all: false }])).toBeUndefined();
+  });
+});
+
 describe('files.changes and files.changeDiff', () => {
   let harness: TestCore;
   let client: CoreClient;

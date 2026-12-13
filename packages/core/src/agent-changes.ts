@@ -45,16 +45,25 @@ export function hunkEdits(diff: string): FileOp[] {
   };
   const lines = diff.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
+  // Removed lines a counted header (`@@ -1,3 +1,2 @@`) still owes: a removed `-- note` then reads `--- note`, no header.
+  let owed = 0;
   for (const line of lines) {
-    if (line.startsWith('@@')) { close(); old = []; continue; }
+    if (line.startsWith('@@')) {
+      close();
+      old = [];
+      const counts = /^@@ -\d+(?:,(\d+))? \+/.exec(line);
+      owed = counts ? Number(counts[1] ?? 1) : 0;
+      continue;
+    }
     if (old === null) continue;
-    if (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ ')) { close(); continue; }
+    if (owed <= 0 && (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ '))) { close(); continue; }
     if (line.startsWith('\\')) continue;
     const mark = line[0];
     const body = line.slice(1);
     if (mark === '-') old.push(body);
     else if (mark === '+') next.push(body);
     else if (mark === ' ' || line === '') { old.push(body); next.push(body); }
+    if (mark !== '+') owed -= 1;
   }
   close();
   return ops;
@@ -108,7 +117,9 @@ function undoEdit(state: string, oldText: string, newText: string, all: boolean)
   if (newText === '') return oldText === '' ? state : null;
   if (all) return state.includes(newText) ? state.split(newText).join(oldText) : null;
   const at = state.indexOf(newText);
-  return at < 0 ? null : state.slice(0, at) + oldText + state.slice(at + newText.length);
+  // Seen twice, the edited one is not known: undoing the first could change the wrong line.
+  if (at < 0 || state.indexOf(newText, at + 1) >= 0) return null;
+  return state.slice(0, at) + oldText + state.slice(at + newText.length);
 }
 
 /**
