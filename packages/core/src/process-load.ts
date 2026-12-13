@@ -23,7 +23,7 @@ export function measureLoad(
   for (const measured of sample.workingSets ?? []) {
     const entry = live?.get(measured.pid);
     if (entry !== undefined) memory?.push({ threadId, pid: measured.pid, exe: entry.record.exe, bytes: measured.committedBytes ?? measured.bytes, root: entry.root });
-    else if (!platform.memoryVictimsMustBeRegistered) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
+    else if (!platform.memoryVictimsMustBeRegistered && !measured.sandboxed) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
   }
   return { processes, cpuPercent: sample.cpuPercent, memoryBytes: sample.memoryBytes };
 }

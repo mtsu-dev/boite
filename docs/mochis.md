@@ -14,9 +14,9 @@ to open the conversation.
 
 Pin a mochi from its card menu to keep it at the top. Other cards follow in
 order of what needs you, what's running and what's at rest. The mark on the
-picture shows the state. Requests and errors get up to two lines. A mochi
-at rest with no unread replies fits on one line, with its next wake time
-on the right. Focus the card with the keyboard or point at the time to see
+picture shows the state. Under its name, each card says what the mochi
+does, asks, failed on, or its next routine at rest. Requests and errors get
+up to two lines. The next wake time sits on the right. Focus the card with the keyboard or point at the time to see
 the full date. For a remote machine, you also see the routine's time zone
 when it differs from yours. On a phone's Mochis screen, an answer you have
 not read comes before the wake.

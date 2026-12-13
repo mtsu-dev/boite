@@ -5,7 +5,7 @@
   import { count } from '../lib/format';
   import { longPress } from '../lib/long-press';
   import type { DeskThread, deskRollup } from '../lib/mochi-desk';
-  import { atRest, type MochiEntry, type MochiLine } from '../lib/sidebar-mochis';
+  import type { MochiEntry, MochiLine } from '../lib/sidebar-mochis';
   import { strings } from '../lib/strings';
   import type { TeamRow } from '../lib/teams.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
@@ -19,9 +19,9 @@
    * One card of the sidebar's Mochis category (SidebarMochis.svelte), in the shape of a project card: its head is the
    * mochi's portrait in its state ring, the state's mark on its corner (the amber dot while it needs the user, the red
    * disc once it failed, the arc while it works), its name and the line its state gives (lib/sidebar-mochis.ts
-   * `mochiLine`): what it asks or why it failed comes whole on up to two lines, nothing beside it cutting it. A card at
-   * rest with nothing to read is one line: its name, its next wake's routine or Paused, the wake's time kept whole at
-   * the right end, the full date under it once the card has the keyboard. The head opens its conversation; a right click or a long
+   * `mochiLine`) under it, whatever its state: what it asks or why it failed comes whole on up to two lines, nothing
+   * beside it cutting it; at rest, its next wake's routine, Paused or Idle. The wake's time is kept whole at the right
+   * end, the full date under the line once the card has the keyboard. The head opens its conversation; a right click or a long
    * press gives the menu the parent draws. Under it, the threads the mochi still handles (MochiDeskRows.svelte),
    * folded as a project's rows fold (`disclosure-fold`) unless the parent unfolds them (`unfolded`): its
    * conversation or one of those threads is on screen. Folded, the head says their most urgent state beside the name,
@@ -55,10 +55,6 @@
 
   const name = $derived(entry.kind === 'bot' ? entry.bot.row.profile.name : entry.team.team.name);
   const machine = $derived(entry.kind === 'bot' ? entry.bot.machine : entry.team.machine);
-  /** At rest with nothing to read: the head is one line. A request, a failure, work or a reply keeps the second. */
-  const oneLine = $derived(atRest(entry.state) && !unread);
-  /** The line's words on one line, its own when at rest: Idle says nothing a picture at rest does not. */
-  const restText = $derived(entry.state === 'paused' ? line.text : wake ? line.text : '');
 
   function mood(): AgentMood {
     if (entry.state === 'working') return 'working';
@@ -75,7 +71,7 @@
   }
 </script>
 
-<li class="mochi-entry card" class:dragging class:selected class:one-line={oneLine} class:pinned data-rail-id={entry.key} data-testid="sidebar-mochi-card" data-pinned={pinned ? 'true' : undefined}>
+<li class="mochi-entry card" class:dragging class:selected class:pinned data-rail-id={entry.key} data-testid="sidebar-mochi-card" data-pinned={pinned ? 'true' : undefined}>
   <button type="button" class="ghost mochi-head" aria-current={selected ? 'page' : undefined} aria-haspopup="menu" aria-label={label} {title}
     aria-expanded={desk.length ? unfolded : undefined} aria-controls={desk.length ? deskId : undefined}
     aria-keyshortcuts="ArrowUp ArrowDown Home End Shift+F10 ContextMenu"
@@ -87,28 +83,21 @@
     <span class="face">
       {#if entry.kind === 'bot'}
         {@const profile = entry.bot.row.profile}
-        <AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} size={oneLine ? 20 : 26} ring mood={mood()}
+        <AgentAvatar kind="profile" id={profile.id} name={profile.name} avatar={profile.avatar} size={26} ring mood={mood()}
           lit={entry.state === 'working' || avatarLit({ open: selected, attention: entry.state === 'waiting', failed: entry.state === 'failed', unread: unread > 0 })} />
       {:else}
-        <AgentAvatar kind="team" id={entry.team.team.id} name={entry.team.team.name} members={pictures(entry.team)} size={oneLine ? 20 : 26} squircle lit={avatarLit({ open: selected, unread: unread > 0 })} />
+        <AgentAvatar kind="team" id={entry.team.team.id} name={entry.team.team.name} members={pictures(entry.team)} size={26} squircle lit={avatarLit({ open: selected, unread: unread > 0 })} />
       {/if}
       <!-- The state's mark on the picture's corner: the line beside it keeps the card's width for what it says. -->
       {#if entry.state === 'waiting' || entry.state === 'failed' || entry.state === 'working'}
         <span class="state-mark" data-state={entry.state} data-testid="sidebar-mochi-mark" aria-hidden="true">{#if entry.state === 'waiting'}<span class="dot"></span>{:else if entry.state === 'failed'}<FailMark size={10} />{:else}<span class="work-ring"></span>{/if}</span>
       {/if}
     </span>
-    {#if oneLine}
-      <span class="who single">
-        <span class="name-line"><span class="name">{name}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}{#if restText}<span class="rest-text" data-tone={line.tone} data-testid="sidebar-mochi-live">{restText}</span>{/if}</span>
-        {#if wake}<span class="wake-full" data-testid="sidebar-mochi-wake-full">{wake.full}</span>{/if}
-      </span>
-    {:else}
-      <span class="who">
-        <span class="name-line"><span class="name">{name}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}</span>
-        <span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live" title={line.text}><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>
-        {#if wake}<span class="wake-full" data-testid="sidebar-mochi-wake-full">{wake.full}</span>{/if}
-      </span>
-    {/if}
+    <span class="who">
+      <span class="name-line"><span class="name">{name}</span>{#if entry.kind === 'bot' && entry.bot.row.profile.builtin}<BuiltinBadge />{/if}{#if rollup && !unfolded}<ProjectRollup {rollup} />{/if}</span>
+      <span class="live" data-tone={line.tone} data-testid="sidebar-mochi-live" title={line.text}><span class="live-text">{line.text}</span>{#if line.since !== null}<span class="live-time">· <Elapsed startedAt={line.since} finishedAt={null} active /></span>{/if}</span>
+      {#if wake}<span class="wake-full" data-testid="sidebar-mochi-wake-full">{wake.full}</span>{/if}
+    </span>
     {#if wake}<time class="wake" datetime={new Date(wake.at).toISOString()} title={wake.full} data-testid="sidebar-mochi-wake">{wake.short}</time>{/if}
     {#if unread}<span class="unread" data-testid="sidebar-mochi-unread" aria-hidden="true">{entry.kind === 'team' ? '' : unread > 99 ? '99+' : count(unread)}</span>{/if}
   </button>
@@ -139,7 +128,6 @@
   .mochi-head:active:not(:disabled) { transform: none; }
   .mochi-head:focus-visible { outline-offset: -2px; }
   .face { position: relative; display: inline-flex; flex: none; align-self: flex-start; margin-top: 1px; }
-  .one-line .face { align-self: center; margin-top: 0; }
   .face :global(.agent-avatar) { flex: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .name-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
@@ -148,10 +136,6 @@
   .live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* What it asks or why it failed: whole up to two lines, the reason the card is there. */
   .live:is([data-tone='waiting'], [data-tone='failed']) .live-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
-  /* A card at rest: one line, its picture a size down, its name then its routine or Paused in the rest ink. */
-  .one-line .mochi-head { min-height: 30px; padding-block: 3px; gap: 8px; }
-  .rest-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--color-subtle); }
-  .card.one-line { margin-bottom: 2px; padding-block: 1px; }
   /* The wake's time owns the head's right end, never cut; its whole date shows under the name once the keyboard is on the card. */
   .wake { flex: none; font-size: var(--text-xs); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .wake-full { display: none; font-size: var(--text-xs); line-height: 1.35; color: var(--color-muted-foreground); white-space: normal; overflow-wrap: anywhere; }

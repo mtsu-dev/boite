@@ -31,7 +31,11 @@ export interface ProcessSample {
   cpuMeasured?: boolean;
   memoryMeasured?: boolean;
   /** Working set for the UI; private commit for the Windows governor. */
-  workingSets?: { pid: number; bytes: number; committedBytes?: number; exe?: string }[];
+  workingSets?: {
+    pid: number; bytes: number; committedBytes?: number; exe?: string;
+    /** In a sandbox its supervisor governs (BoiteOS's osd): shown in the load, never a memory guard victim. */
+    sandboxed?: boolean;
+  }[];
   /** Collected only while a visible task manager holds a detail lease. */
   resources?: { disk: ResourceByteUsage; network: ResourceByteUsage };
 }
