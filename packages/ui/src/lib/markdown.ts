@@ -93,8 +93,8 @@ export function blockText(text: string): string {
 
 interface ListItem extends ListLine {
   task: 'open' | 'done' | null;
-  /** Fenced blocks written under the item, drawn after its text. */
-  blocks: (() => string)[];
+  /** What follows the item's first fenced block, in source order: a fenced block or a run of text. */
+  after: (string | (() => string))[];
   children: ListItem[];
 }
 
@@ -111,7 +111,7 @@ function renderItems(items: ListItem[], rich = false): string {
       html.push(`<${tag}${start}>`);
     }
     const nested = item.children.length > 0 ? renderItems(item.children, rich) : '';
-    const content = inline(item.text, rich) + item.blocks.map(block => block()).join('');
+    const content = inline(item.text, rich) + item.after.map(part => (typeof part === 'string' ? inline(part, rich) : part())).join('');
     if (item.task === null) html.push(`<li>${content}${nested}</li>`);
     else {
       const checked = item.task === 'done' ? ' checked' : '';
@@ -508,7 +508,7 @@ class MarkdownList {
       ...item,
       text: task ? task[2]! : item.text,
       task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
-      blocks: [],
+      after: [],
       children: [],
     };
     while (this.stack.length && this.stack[this.stack.length - 1]!.indent >= entry.indent) this.stack.pop();
@@ -519,11 +519,15 @@ class MarkdownList {
   }
 
   appendBlock(html: () => string): void {
-    this.stack[this.stack.length - 1]!.blocks.push(html);
+    this.stack[this.stack.length - 1]!.after.push(html);
   }
 
   appendText(line: string): void {
-    this.stack[this.stack.length - 1]!.text += ` ${line.trim()}`;
+    const item = this.stack[this.stack.length - 1]!;
+    const last = item.after.length - 1;
+    if (last < 0) item.text += ` ${line.trim()}`;
+    else if (typeof item.after[last] === 'string') item.after[last] += ` ${line.trim()}`;
+    else item.after.push(line.trim());
   }
 
   flush(): string {

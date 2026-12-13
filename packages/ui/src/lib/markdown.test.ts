@@ -122,6 +122,10 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('- item\n  ```ts\n  const x = 1;\n    nested\n  ```\n- next')).toBe(
       '<ul><li>item<pre data-language="ts"><code>const x = 1;\n  nested</code></pre></li><li>next</li></ul>'
     );
+    // Text written after the block stays after it.
+    expect(renderMarkdown('- Run:\n  ```sh\n  bun run build\n  ```\n  Then start\n  the app.\n- Next')).toBe(
+      '<ul><li>Run:<pre data-language="sh"><code>bun run build</code></pre>Then start the app.</li><li>Next</li></ul>'
+    );
   });
 
   test('lists nest by indentation, switch kind, and carry task boxes', () => {

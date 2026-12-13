@@ -297,9 +297,13 @@ class DrawingScan {
       if (complete) { this.#quote = null; this.#inList = false; }
       return false;
     }
-    // Mirrors `renderMarkdown`: an indented line under an open list item
-    // continues the item rather than opening a fenced block.
-    const fence = this.#inList && LIST_CONT.test(line) ? null : openFence(line);
+    // Mirrors `renderMarkdown`: a fence indented under an open list item is
+    // code inside the item, never a drawing, but its lines are still code.
+    const fence = openFence(line);
+    if (fence && this.#inList && LIST_CONT.test(line)) {
+      if (complete) this.#fences.line(line);
+      return false;
+    }
     if (fence) {
       if (complete) { this.#fences.line(line); this.#quote = null; this.#inList = false; }
       const kind = fenceLanguage(fence).toLowerCase();
