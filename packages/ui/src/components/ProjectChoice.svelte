@@ -90,7 +90,9 @@
     });
   });
 
+  const starting = $derived(!selection && !!store.composerStates.draft?.starting);
   function open(keyboard = false) {
+    if (starting) return;
     byKeyboard = keyboard;
     popover.show();
   }
@@ -138,6 +140,7 @@
   <button
     type="button"
     class="trigger"
+    disabled={starting}
     class:ui-chip={!!selection}
     aria-haspopup="dialog"
     aria-expanded={popover.open}

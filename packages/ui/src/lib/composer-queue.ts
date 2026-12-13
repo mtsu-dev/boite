@@ -29,7 +29,7 @@ export function emptyBox(state: ComposerState): void {
  * that one, and this one waits, held, at the head of the queue.
  */
 export function returnPrompt(state: ComposerState, text: string, attachments: Attachment[], previewReferences: PreviewReference[]): void {
-  if (state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length) {
+  if (state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length && !(state.starting && state.queued.length)) {
     state.text = text;
     state.attachments = attachments;
     state.previewReferences = previewReferences;
@@ -99,10 +99,11 @@ export function sendNowAction(
   thread: { status: string } | null,
   store: Pick<Store, 'connection' | 'busy'>
 ): 'steer' | 'resume' | null {
-  if (!composer?.queued.length || composer.sending || store.connection !== 'ready' || !thread) return null;
+  if (!composer?.queued.length || composer.sending || store.connection !== 'ready') return null;
   const head = composer.queued[0]!;
   // A refused outbox prompt has its own Send again; one written offline is a turn of its own, not steering.
   if (head.request?.failed !== undefined) return null;
+  if (!thread) return composer.paused ? 'resume' : null;
   if (thread.status === 'running') return head.request ? null : 'steer';
   return store.busy ? null : composer.paused ? 'resume' : null;
 }

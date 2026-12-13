@@ -700,7 +700,6 @@ export class ComposerSync {
     if (value.choice !== undefined && JSON.stringify($state.snapshot(s.draftChoice)) !== JSON.stringify(value.choice)) s.draftChoice = value.choice ? { ...value.choice } : null;
   }
 
-  // Sending
   /** The over-limit warning `key` raised ends once that box no longer has to reach the core. */
   #fits(key: string): void {
     if (this.#overLimit?.key !== key) return;
@@ -716,8 +715,8 @@ export class ComposerSync {
       await this.#readRevision(key);
       if (epoch !== this.#epoch || !this.#listed || this.#revisions.has(key) || !this.#dirty.has(key)) return;
     }
-    if (this.#inflight.has(key)) return;
     const source = this.#source(key);
+    if (this.#inflight.has(key) || source?.input.starting) return;
     const [section, id] = parseKey(key);
     const privateMode = this.#isPrivate(section, id);
     if (privateMode) this.#private.add(key);
@@ -738,8 +737,9 @@ export class ComposerSync {
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         await this.#upload(client, files, privateMode, epoch);
-        if (epoch !== this.#epoch) return;
-        local = this.#localOf(this.#source(key));
+        const latest = this.#source(key);
+        if (epoch !== this.#epoch || latest?.input.starting) return;
+        local = this.#localOf(latest);
         value = this.#shape(local);
         if (value && [...value.input.attachments, ...value.input.queued.flatMap(entry => entry.attachments)].some(file => file.assetId.startsWith('local:'))) { this.#dirty.add(key); return; }
         const sent = this.#parts(value);

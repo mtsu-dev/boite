@@ -286,6 +286,7 @@
           aria-label={strings.drafts.incognito}
           aria-pressed={on}
           data-testid="draft-incognito"
+          disabled={!!store.composerStates.draft?.starting}
           onclick={() => store.setDraftIncognito(!on)}
         >
           <VenetianMask size={16} strokeWidth={1.75} />
