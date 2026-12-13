@@ -102,6 +102,24 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   await page.waitFor(`document.querySelector('${id('sidebar')}').getBoundingClientRect().width <= 210`);
   await capture('readability-thread-narrow');
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('thread-row')} .headline')).every(e => e.scrollWidth <= e.clientWidth)`)).toBe(true);
+  // Both names must fit the sticky header even in browsers without text-box trimming.
+  await update(`workspace.machines[1].label = 'Remote build machine in the studio';`);
+  try {
+    expect(await page.evaluate(`(() => {
+      const row = document.querySelector('${id('project-row')}[title$="Remote build machine in the studio"]');
+      const host = row.querySelector('${id('project-host-name')}');
+      const names = host.parentElement;
+      for (const label of names.children) label.style.textBox = 'normal';
+      const box = names.getBoundingClientRect(), head = row.getBoundingClientRect();
+      for (const label of names.children) label.style.removeProperty('text-box');
+      return {
+        truncated: host.clientWidth > 0 && host.scrollWidth > host.clientWidth && getComputedStyle(host).textOverflow === 'ellipsis',
+        inside: box.top >= head.top && box.bottom <= head.bottom,
+      };
+    })()`)).toEqual({ truncated: true, inside: true });
+  } finally {
+    await update(`workspace.machines[1].label = 'Builder';`);
+  }
   await page.evaluate(`globalThis.__boiteTest.workspace.active.setSidebarWidth(280)`);
   await page.send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
   await mobileAction(page, 'mobile-conversations');

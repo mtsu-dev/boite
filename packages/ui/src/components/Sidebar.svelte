@@ -556,13 +556,15 @@
   .toggle:active:not(:disabled) { transform: none; }
   /* If the counters leave too little room for both names, put the machine below the project. */
   .names { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 5px 8px; }
-  .name {
-    flex: 0 1 auto;
-    min-width: 0;
+  /* Keep both lines inside the sticky head even without text-box trimming. */
+  .name, .host-name {
+    line-height: 1;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-align: left;
     white-space: nowrap;
+  }
+  .name {
+    text-align: left;
     /* A full size step over the rows' 14 px: the card reads as a place, its rows as what is in it. */
     font-size: var(--text-title);
     font-weight: var(--weight-title);
@@ -600,7 +602,7 @@
   }
   /* The machine, once two are listed: its icon before the name, its name and state in the tooltip. */
   .host { display: flex; flex: none; color: var(--color-muted-foreground); }
-  .host-name { overflow: hidden; text-overflow: ellipsis; color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .host-name { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   /* The rows under it carry no machine icon, so the header says the machine is unreachable. */
   .host.away { color: var(--color-danger); }
   .head :global(.counters) { flex: 0 1000 auto; min-width: min-content; }
