@@ -146,6 +146,11 @@ projects without a single thread: choose one to start a thread there. Archived
 projects come last, closed too. Turn off Inactive projects in the Filter menu
 to keep every project in the main list.
 
+A project keeps its place when you mark one of its threads done or archive it.
+On a desktop, the projects and threads stay where they are while the mouse is
+over the list or one of its menus, so a click never moves what you are about
+to click; once the mouse leaves, they slide to their new places.
+
 A thread with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the thread is listed, and Boite
 updates it when it checks again.
