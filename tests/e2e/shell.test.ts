@@ -975,9 +975,9 @@ shellTest('the machine picker opens a folder on the selected core and reports a 
     await page?.click(testid('group-add-device'));
     await page?.waitFor(`(document.querySelector('[data-testid=add-device]')?.dataset.link ?? '').includes('#join=')`);
     const invite = await page!.evaluate<string>(`document.querySelector('[data-testid=add-device]').dataset.link`);
-    await page?.click(testid('add-device-close'));
+    // Closing the card would cancel its link: the card closes itself once the machine is in.
     await remoteClient.call('group.join', { invite });
-    await page?.waitFor(`document.querySelectorAll('[data-testid=machine-card]').length === 2`);
+    await page?.waitFor(`document.querySelectorAll('[data-testid=machine-card]').length === 2 && !document.querySelector('[data-testid=add-device]')`);
     await page?.click(testid('settings-back'));
     // One machine draws no machine button; the second one brings it back.
     await page?.waitFor(`document.querySelector('[data-testid=status-connection] [data-testid=machine-status]')`);
