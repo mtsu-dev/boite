@@ -38,6 +38,11 @@ async function launch(experiments: string[], viewport: typeof DESKTOP): Promise<
   await page.waitFor(`${STORE}?.connection === 'ready'`);
   await page.evaluate(`window.__boiteTest.workspace.select(${STORE}, 't-council')`);
   await page.waitFor(`document.body.textContent.includes('Three AIs reviewed the cache plan')`);
+  // A phone with nothing to read at launch opens on its list (docs/phone.md): the conversation is opened from there.
+  if (viewport.mobile && await page.evaluate<boolean>(`!!document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`)) {
+    await page.click(`[data-testid="mobile-thread-t-council"]`);
+    await page.waitFor(`!document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`);
+  }
   return page;
 }
 

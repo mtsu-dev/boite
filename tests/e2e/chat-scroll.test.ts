@@ -154,7 +154,18 @@ for (const phone of [false, true]) {
         const inset = Math.min(96, Math.max(48, box.clientHeight * 0.12));
         return row ? Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - inset) : Infinity;
       })()`;
-      await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=permission-card]')`).catch(async error => {
+      // The answer and its permission card (Allow once, Always allow) can outgrow the room under the prompt on a
+      // phone: the list then follows their end, the prompt still in sight above its inset.
+      const risen = `(${offset} < 2 || (() => {
+        const box = document.querySelector('${timeline}');
+        const store = window.__boiteTest.workspace.active;
+        const prompt = store.openThread.messages.findLast(message => message.role === 'user');
+        const row = box.querySelector('[data-mid="' + prompt.id + '"]');
+        const inset = Math.min(96, Math.max(48, box.clientHeight * 0.12));
+        const top = row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : -1;
+        return box.scrollHeight - box.clientHeight - box.scrollTop < 2 && top >= 0 && top < inset;
+      })())`;
+      await page.waitFor(`${risen} && document.querySelector('[data-testid=permission-card]')`).catch(async error => {
         const state = await page.evaluate(`(() => {
           const box = document.querySelector('${timeline}');
           return { offset: ${offset}, height: box.clientHeight, top: box.scrollTop, content: box.scrollHeight,
@@ -162,7 +173,7 @@ for (const phone of [false, true]) {
         })()`);
         throw new Error(`Sent prompt failed to align: ${JSON.stringify(state)}`, { cause: error });
       });
-      expect(await page.evaluate<number>(offset)).toBeLessThan(2);
+      expect(await page.evaluate<boolean>(risen)).toBe(true);
       // A phone has no room for the message rail.
       if (phone) expect(await page.evaluate(`document.querySelector('[data-testid=message-marker]') === null`)).toBe(true);
       else if (history !== 'empty') expect(await page.evaluate(`document.querySelector('[data-testid=message-marker][aria-current=location]')?.dataset.messageId === window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user').id`)).toBe(true);

@@ -168,7 +168,8 @@ test('the installed phone app is added with a pasted link, and a removed one get
       const sessions = await owner.call('sessions.list', {});
       expect(sessions.map((session) => session.role)).toEqual(['device']);
       const devices = (await owner.call('group.get', {}))?.devices ?? [];
-      expect(devices.map((device) => device.name)).toEqual(['phone']);
+      // Named after its system and browser (lib/device.ts `deviceName`), so two phones read apart.
+      expect(devices.map((device) => device.name)).toEqual([expect.stringMatching(/^(Windows|Linux|macOS) · Chrome$/)]);
 
       // Reload so the active socket uses the signed device key saved by admission.
       await phone.reload();
@@ -177,8 +178,9 @@ test('the installed phone app is added with a pasted link, and a removed one get
       await owner.call('group.revokeDevice', { id: devices[0]!.id });
       await phone.waitFor(`document.querySelector('${id('mobile-connect')}')`, 20_000);
       await capture(phone, 'recovery-revoked-phone.png');
+      // Held sideways, a phone keeps the phone's screen (App.svelte): its recovery, not the wide one.
       await phone.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
-      await phone.waitFor(`document.querySelector('${id('wide-recovery')}') && document.querySelector('${id('machine-scan')}')`);
+      await phone.waitFor(`document.querySelector('${id('mobile-connect')}') && !document.querySelector('${id('wide-recovery')}') && document.querySelector('${id('machine-scan')}')`);
       await capture(phone, 'recovery-revoked-landscape.png');
       await phone.send('Emulation.setDeviceMetricsOverride', DESKTOP);
       await phone.waitFor(`document.querySelector('${id('wide-recovery')}')`);

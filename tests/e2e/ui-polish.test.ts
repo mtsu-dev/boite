@@ -93,17 +93,18 @@ test('a composer the side panel narrows keeps its send button on the row of the 
   await onStore(`store.sidebarCollapsed = true; store.panel.closeAll(); store.panel.open('files'); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 480;`);
   await page.waitFor(`document.querySelector('${id('composer')}').getBoundingClientRect().width < 480`);
   await capture('polish-composer-narrow.png');
-  const narrow = await page.evaluate<{ send: number; effort: number; label: string }>(`(() => {
+  const narrow = await page.evaluate<{ send: number; effort: number; chips: boolean }>(`(() => {
     const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
     return {
       send: bottom('${id('composer-send')}'),
       effort: bottom('${id('composer-effort')}'),
-      label: getComputedStyle(document.querySelector('${id('composer-effort')} .ui-label')).display,
+      chips: (() => { const row = document.querySelector('${id('composer-effort')}').closest('.chips'); return row.scrollWidth <= row.clientWidth; })(),
     };
   })()`);
   // Wrapped, the tools sat centred on two rows of chips, half a row above the last one.
   expect(Math.abs(narrow.send - narrow.effort)).toBeLessThanOrEqual(1);
-  expect(narrow.label).toBe('none');
+  // The chips keep their words while they fit, and never overflow their row (lib/chip-words.ts).
+  expect(narrow.chips).toBe(true);
 
   await size(1440, 900);
   await onStore(`store.sidebarCollapsed = false; store.panel.closeAll(); store.panel.hide(); (await import('/src/lib/right-panel.svelte.ts')).rightPanel.width = 360;`);
@@ -289,14 +290,16 @@ test('the subagents count in a Windows window\'s panel strip stays on one line, 
       store.panel.closeAll();
       for (const kind of ['files', 'changes', 'trace', 'tasks', 'messages', 'browser', 'browser', 'agents']) store.panel.open(kind);
     })`);
-    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('delegation-head')}')`);
+    // No subagent yet: the surface says so once in its body, with no head (DelegationSurface).
+    await windows.waitFor(`document.querySelectorAll('${id('panel-tab')}').length === 8 && document.querySelector('${id('delegation-empty')}')`);
     // One subagent at work and 61 finished, under the open conversation: placeholder titles only.
     // Stop subagents is counted, not sent: the fake core holds none of these subagents.
     await windows.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => {
       const parent = store.openThread, now = Date.now();
       const agents = Array.from({ length: 62 }, (_, i) => ({
         thread: { ...parent, messages: undefined, id: 'sub-' + i, title: 'Subagent ' + (i + 1), parentThreadId: parent.id, status: i === 0 ? 'running' : 'idle', createdAt: now - 60_000 * (i + 1) },
-        profileId: 'review', task: 'Task ' + (i + 1), lastTurn: null, result: null }));
+        // A finished one's last turn ended done: one with none reads stopped (the head counts them apart).
+        profileId: 'review', task: 'Task ' + (i + 1), lastTurn: i === 0 ? null : { id: 'turn-sub-' + i, status: 'done' }, result: null }));
       store.delegation = { rootThreadId: parent.id, config: { ...store.delegation?.config, enabled: true, paused: false, profiles: [] }, agents, nativeAgents: [], messages: [], turnsUsed: 0, usage: { inputTokens: 0, outputTokens: 0 } };
       window.__stops = 0;
       store.stopDelegatedAgent = async () => { window.__stops++; };

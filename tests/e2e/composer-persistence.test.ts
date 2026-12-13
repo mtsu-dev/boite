@@ -8,6 +8,14 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 const input = '[data-testid=composer-input]';
 const content = 'Continue this draft on the phone';
 
+/** A phone with no conversation to show opens on its list (docs/phone.md); one that opened a conversation goes back to it. */
+async function toList(page: BrowserPage): Promise<void> {
+  const list = `document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`;
+  const back = `document.querySelector('[data-testid=mobile-back], [data-testid=mobile-home]')`;
+  await page.waitFor(`${list} || ${back}`);
+  if (!(await page.evaluate<boolean>(`!!(${list})`))) await page.click('[data-testid=mobile-back], [data-testid=mobile-home]');
+}
+
 test('desktop and paired phone share drafts and attachments, and the core drains queues after both close', async () => {
   ensureProductionUi();
   let core = await startCore();
@@ -26,7 +34,7 @@ test('desktop and paired phone share drafts and attachments, and the core drains
 
     // A new conversation can be picked up by an independently paired device.
     await desktop.type(input, content);
-    await phone.click('[data-testid=mobile-back], [data-testid=mobile-home]');
+    await toList(phone);
     await phone.waitFor(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).some(el => el.textContent.includes(${JSON.stringify(content)}))`);
     await phone.evaluate(`Array.from(document.querySelectorAll('[data-testid=draft-row]')).find(el => el.textContent.includes(${JSON.stringify(content)})).click()`);
     await phone.waitFor(`document.querySelector('${input}')?.value === ${JSON.stringify(content)}`);
@@ -107,7 +115,7 @@ test('a long reply open on desktop and phone survives a core restart, words type
     const ready = 'document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"';
     for (const page of [desktop, phone]) await page.waitFor(ready);
     await desktop.click(`[data-thread-id="${thread.id}"]`);
-    await phone.click('[data-testid=mobile-back], [data-testid=mobile-home]');
+    await toList(phone);
     await phone.click(`[data-testid="mobile-thread-${thread.id}"]`);
     for (const page of [desktop, phone]) await page.waitFor(`document.querySelector('${input}')`);
     const long = 'a reply that describes every problem at once. '.repeat(500);
