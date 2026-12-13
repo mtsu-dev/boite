@@ -33,8 +33,8 @@
     ?? null
   );
   let instance = $derived(chosen?.inst ?? null);
-  /** A step stopped before any of its executions started reads as not started, without the run's stop as its error. */
-  let neverRan = $derived(node.status === 'stopped' && !node.instances.some(inst => inst.startedAt !== null));
+  /** An execution of a stopped step that never started reads as not started, without the run's stop as its error. */
+  let neverRan = $derived(node.status === 'stopped' && (chosen?.inst.startedAt ?? null) === null);
   let canRetry = $derived(store.owner && run.status !== 'done' && (node.status === 'failed' || node.status === 'stopped' || node.instances.some(inst => inst.status === 'failed' || inst.status === 'stopped')));
 
   // Keyed on the id: a reload hands a new node object for the same step.
@@ -101,7 +101,6 @@
         <button type="button" class="quiet open" data-testid="workflow-open-thread" data-preload-thread={instance.threadId} onclick={() => void store.open(instance.threadId!)}><MessageSquare size={14} strokeWidth={1.75} /><span class="ui-label">{strings.workflow.openThread}</span></button>
       {:else}
         <p class="muted">{strings.workflow.notStarted}</p>
-        {#if instance.task}<p class="section-label">{strings.workflow.task}</p><pre class="well">{instance.task}</pre>{/if}
       {/if}
     {/if}
   </div>
