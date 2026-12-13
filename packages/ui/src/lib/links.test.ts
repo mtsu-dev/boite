@@ -46,6 +46,8 @@ test('a direct caller cannot pass launch arguments to Steam: the shell scope can
   (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
   await openExternal('steam://run/480//-console');
   await openExternal('STEAM://open/console');
+  // A URL parser drops leading spaces and every tab or line break before reading the scheme.
+  for (const url of [' steam://run/480//-console', 'ste\tam://run/480//-console', '\nsteam://run/480', 'steam://run/480\t']) await openExternal(url);
   expect(invoke).not.toHaveBeenCalled();
   await openExternal('steam://run/480');
   expect(invoke).toHaveBeenCalledWith('plugin:opener|open_url', expect.objectContaining({ url: 'steam://run/480' }), undefined);

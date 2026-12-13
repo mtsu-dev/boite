@@ -15,9 +15,19 @@ import { desktopShell, tauriApp } from './shell-platform';
 
 
 /** Opens a url where the user expects it: the system browser, never this window. */
+function urlScheme(url: string): string {
+  try {
+    return new URL(url).protocol.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export async function openExternal(url: string): Promise<void> {
   // The opener scope matches `steam://run/*` with a glob that cannot pin the id, so this is the gate.
-  if (/^steam:/i.test(url) && !appLink(url)) return;
+  // The scheme is read as a URL parser reads it (leading spaces, tabs and line breaks dropped);
+  // the pin is checked on the string as given.
+  if (urlScheme(url) === 'steam:' && !appLink(url)) return;
   if (tauriApp()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
