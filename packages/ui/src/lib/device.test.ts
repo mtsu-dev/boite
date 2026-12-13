@@ -14,6 +14,8 @@ test('a paired device is named after its system and its browser, so two phones r
   expect(named('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0')).toBe('Windows · Edge');
   expect(named('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0')).toBe('Linux · Firefox');
   expect(named('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/115.0.0.0')).toBe('Linux · Opera');
+  // A headless Chrome (an automated check) is Chrome too, not the Safari its agent string also names.
+  expect(named('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36')).toBe('Linux · Chrome');
   // Neither named: the caller falls back to phone or browser, which the list translates.
   expect(named('curl/8.5.0')).toBeNull();
 });

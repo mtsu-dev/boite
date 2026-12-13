@@ -48,6 +48,6 @@ export function systemAndBrowser(agent: string, touchPoints: number): string | n
     : /Macintosh|Mac OS X/.test(agent) ? 'macOS' : /Linux/.test(agent) ? 'Linux' : null;
   // The ones built on another's engine say so after its token: they are tested first.
   const browser = /\bEdg(e|A|iOS)?\//.test(agent) ? 'Edge' : /\b(OPR|OPiOS)\//.test(agent) ? 'Opera' : /\bSamsungBrowser\//.test(agent) ? 'Samsung Internet'
-    : /\b(Firefox|FxiOS)\//.test(agent) ? 'Firefox' : /\b(Chrome|CriOS|Chromium)\//.test(agent) ? 'Chrome' : /\bSafari\//.test(agent) ? 'Safari' : null;
+    : /\b(Firefox|FxiOS)\//.test(agent) ? 'Firefox' : /\b(?:Headless)?(Chrome|CriOS|Chromium)\//.test(agent) ? 'Chrome' : /\bSafari\//.test(agent) ? 'Safari' : null;
   return system && browser ? `${system} · ${browser}` : system ?? browser;
 }
