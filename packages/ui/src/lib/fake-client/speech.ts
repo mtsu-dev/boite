@@ -196,11 +196,18 @@ export function speechMethods(ctx: FakeContext) {
       if (ctx.speechRequests.get(p.requestId) !== request) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Transcription cancelled' });
       ctx.speechRequests.delete(p.requestId);
       if (ctx.speech.engine === 'api') {
+        // As the core: a refused key hands the recording to the other provider when Fallback is on and it has a key.
+        const judge = (provider: 'groq' | 'openrouter') => {
+          const state = refusedKeys.get(ctx)?.has(provider) ? 'rejected' : 'working';
+          if (provider === 'groq') ctx.speechStatus.groqKeyState = state; else ctx.speechStatus.openrouterKeyState = state;
+          return state === 'working';
+        };
         const provider = ctx.speech.apiProvider;
-        const state = refusedKeys.get(ctx)?.has(provider) ? 'rejected' : 'working';
-        if (provider === 'groq') ctx.speechStatus.groqKeyState = state; else ctx.speechStatus.openrouterKeyState = state;
+        const second = provider === 'groq' ? 'openrouter' : 'groq';
+        const secondKey = second === 'groq' ? ctx.speechStatus.groqKeySet : ctx.speechStatus.openrouterKeySet;
+        const heard = judge(provider) || (ctx.speech.fallback && secondKey && judge(second));
         settle(ctx);
-        if (state === 'rejected') throw refused(`speech: ${provider} refused the key (HTTP 401); save a working key in Voice settings`);
+        if (!heard) throw refused(`speech: ${provider} refused the key (HTTP 401); save a working key in Voice settings`);
       }
       const text = 'Please add a test for this change.';
       return ctx.speech.engine === 'local' ? { text, language: ctx.speech.language || p.language || 'english' } : { text };

@@ -15,3 +15,10 @@ test('as the core, a made-up key is unchecked when saved and leaves the engine n
   await client.call('speech.transcribe', { requestId: 'b', revision: status.revision, audio: '' });
   expect(await client.call('speech.status', {})).toMatchObject({ ready: true, groqKeyState: 'working' });
 });
+
+test('as the core, a refused key hands the recording to the other provider when Fallback is on', async ({ ready }) => {
+  const { client } = await ready({ delayMs: 0 });
+  const status = await client.call('speech.configure', { ...API, fallback: true, groqKey: 'refused-made-up-key', openrouterKey: 'fixture-key' });
+  expect(await client.call('speech.transcribe', { requestId: 'a', revision: status.revision, audio: '' })).toMatchObject({ text: expect.any(String) });
+  expect(await client.call('speech.status', {})).toMatchObject({ ready: true, groqKeyState: 'rejected', openrouterKeyState: 'working' });
+});
