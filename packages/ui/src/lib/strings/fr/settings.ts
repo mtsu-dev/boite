@@ -87,7 +87,7 @@ export const fr: Translation = {
       autoGoals: 'Un long message lance un objectif relu sur lui-même',
       appAutoInstall: 'Les mises à jour s\'installent quand Boite attend dans la zone de notification sans rien en cours',
       harnessAutoUpdate: 'Les agents se mettent à jour seuls, même sans personne de connecté',
-      voiceInput: 'Un micro dans la barre de message transforme votre voix en texte'
+      voiceInput: 'Enregistrez une note ou dictez du texte à côté du bouton Envoyer'
     },
     groupWorkingThreads: 'Regrouper les fils en cours',
     groupWorkingThreadsHint: 'Replie les fils en cours et le travail en arrière-plan dans Projets et Récent, et range en haut, dans En cours, les projets dont tous les fils sont au travail. Les épingles, brouillons, erreurs et demandes de réponse restent visibles. Cet appareil seulement.',

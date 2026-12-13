@@ -1,6 +1,8 @@
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
-  import { CornerDownLeft, FileText, Puzzle } from '@lucide/svelte';
+  import VoiceNoteChip from './VoiceNoteChip.svelte';
+  import { noteLength } from '../lib/voice-note-length';
+  import { CornerDownLeft, Download, FileText, Puzzle } from '@lucide/svelte';
   import { uploadedFile, type Message, type Turn } from '@boite/contracts';
   import { bytes, count } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
@@ -160,6 +162,16 @@
         <FileText size={20} strokeWidth={1.5} />
         <span><span>{part.name}</span><small>{bytes(uploadedFile(part.data)!.bytes)}</small></span>
       </span>
+    {:else if part.type === 'file' && noteLength(part) !== null}
+      <div class="sent-note" data-testid="file-part">
+        {#key part}
+          <VoiceNoteChip attachment={part} load={part.dataDeferred ? () => store.loadMessageAttachment(message.threadId, message.id, index) : undefined} />
+        {/key}
+        <a href={part.dataDeferred ? '#' : 'data:application/octet-stream;base64,' + part.data} download={part.name ?? strings.composer.attachAlt}
+          title={part.name ?? strings.composer.attachAlt} aria-label={part.name ?? strings.composer.attachAlt} onclick={event => openFile(event, part)}>
+          <Download size={15} />
+        </a>
+      </div>
     {:else if part.type === 'file'}
       <a class="file-attachment" data-testid="file-part" href={part.dataDeferred ? '#' : `data:application/octet-stream;base64,${part.data}`} download={part.name ?? strings.composer.attachAlt} onclick={(event) => openFile(event, part)}>
         <FileText size={20} strokeWidth={1.5} />
@@ -247,6 +259,8 @@
   }
 
   /* The images sent with the prompt, in a row that wraps under the text. */
+  .sent-note { display: flex; align-items: center; gap: 8px; width: min(226px, 100%); min-height: var(--touch-target); }
+  .sent-note a { display: grid; place-items: center; width: var(--control); height: var(--control); color: var(--color-muted-foreground); }
   .file-attachment { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); color: inherit; text-decoration: none; max-width: 280px; }
   .file-attachment:hover { background: var(--color-surface); }
   .file-attachment > span { min-width: 0; display: flex; flex-direction: column; gap: 3px; }

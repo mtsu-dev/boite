@@ -88,7 +88,7 @@ export const strings = {
       autoGoals: 'A long prompt starts a reviewed goal on itself',
       appAutoInstall: 'Updates install while Boite waits in the tray with nothing running',
       harnessAutoUpdate: 'Agents update themselves, even with nobody connected',
-      voiceInput: 'A microphone in the message bar turns your speech into text'
+      voiceInput: 'Record a note or dictate text beside Send'
     },
     groupWorkingThreads: 'Group working threads',
     groupWorkingThreadsHint: 'Fold working and background threads in Projects and Recent, and list projects where every thread is at work under Working, on top. Pins, drafts, errors and threads that need you stay visible. This device only.',

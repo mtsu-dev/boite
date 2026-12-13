@@ -5,7 +5,7 @@ import { invalidParams, messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
 import { ensureThreadCwd } from './cwd.ts';
 import type { ProviderProbe } from '../providers/probe.ts';
-import { defaultModel, imageInputModel, needsModelDiscovery, selectionFor } from './selection.ts';
+import { defaultModel, imageInputModel, nativeMediaOf, needsModelDiscovery, selectionFor } from './selection.ts';
 import { LinkedPullRequests } from '../linked-pull-requests.ts';
 import { threadCapabilities } from './capabilities.ts';
 import { agentShape } from './agent-shape.ts';
@@ -98,6 +98,13 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     return { ok: true };
   });
   core.router.register('threads.capabilities', params => threadCapabilities(core, params.threadId));
+  core.router.register('drafts.media', ({ providerId, accountId, model }) => {
+    const provider = core.providers.require(providerId);
+    const account = core.accounts.require(accountId);
+    if (account.providerId !== providerId) throw invalidParams('drafts.media.accountId: expected an account of this provider');
+    if (model !== null && typeof model !== 'string') throw invalidParams('drafts.media.model: expected a model id or null');
+    return nativeMediaOf(core, provider, account.id, model);
+  });
   core.router.register('drafts.images', (params, ctx) => {
     const project = core.projects.require(params.projectId);
     const provider = core.providers.require(params.providerId);
