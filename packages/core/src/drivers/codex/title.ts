@@ -1,12 +1,13 @@
+import { TOOL_FREE_CONTEXT } from '@boite/contracts';
 import pkg from '../../../package.json';
 import { messageOf, unavailable } from '../../errors.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
-import { titleRequest } from '../../titles.ts';
+import { titleInput } from '../../titles.ts';
 import type { TitleContext } from '../types.ts';
 import { subscriptionProxyCodexArgs } from '../../subscription-proxy.ts';
 import { imageInputsOf, textOf } from './mapping.ts';
 import type { CodexThreadOpened, CodexTurnRecord, Timer } from './protocol.ts';
-import { AGENT_OWN_MODEL, CLIENT_NAME, NO_NATIVE_SUBAGENTS, NO_PLUGINS, overUserEnables, STDERR_MAX } from './protocol.ts';
+import { AGENT_OWN_MODEL, CLIENT_NAME, contextArgs, NO_NATIVE_SUBAGENTS, NO_PLUGINS, overUserEnables, STDERR_MAX } from './protocol.ts';
 import { CodexRpc } from './rpc.ts';
 import { mcpServersOff, readConfig } from './config.ts';
 
@@ -32,8 +33,11 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
 
   let lastStderr = '';
   // No hooks, plugins, connectors or native subagents: a title is one read-only answer.
+  const flags = ctx.translateNote
+    ? [...contextArgs(TOOL_FREE_CONTEXT), '--config', 'features.shell_tool=false']
+    : ['--config', 'features.hooks=false', ...NO_PLUGINS];
   const args = overUserEnables(await subscriptionProxyCodexArgs(profile?.launch?.args ?? [], ctx.accountEnv),
-    ['--config', 'features.hooks=false', ...NO_NATIVE_SUBAGENTS, ...NO_PLUGINS]);
+    [...flags, ...NO_NATIVE_SUBAGENTS]);
   const child = ctx.spawnChild(executable, args, {
     cwd: ctx.thread.cwd,
     env: { ...process.env, ...ctx.accountEnv },
@@ -105,7 +109,7 @@ export async function titleTurn(ctx: TitleContext): Promise<string | null> {
       });
       const started = await rpc.request<{ turn: CodexTurnRecord }>('turn/start', {
         threadId: opened.thread.id,
-        input: [{ type: 'text', text: titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch), text_elements: [] }, ...imageInputsOf(ctx.attachments ?? [])],
+        input: [{ type: 'text', text: titleInput(ctx), text_elements: [] }, ...imageInputsOf(ctx.attachments ?? [])],
         ...(model === null ? {} : { model }),
         effort: 'low',
       });

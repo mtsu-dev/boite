@@ -3,7 +3,8 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-Seven experiments exist today: the [new thread background](#new-thread-background),
+The eight experiments include [Work details](conversations.md#follow-work-as-it-happens),
+the [new thread background](#new-thread-background),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
 [automatic goals](goals.md#automatic-goals), session import,
 [background compaction](context.md) and the
@@ -43,9 +44,11 @@ Dev only.
 - For the switches of the device, a phone or a browser starts with those of
   the desktop app on its computer, and follows it when they change. Settings
   on a phone has its own Experiments row. Flipping one of them there keeps the
-  phone's own set; Same as the computer, at the top, follows the desktop app
-  again. A machine's switch flipped on a phone changes that machine for every
-  window, as it does from the computer.
+  phone's own set. From followed by a machine name means the device follows
+  that machine. Local marks a value that differs. Choose Use next to it to
+  restore that one value. Restoring the last difference turns following
+  back on. Same as the computer, or Same as followed by the machine name,
+  restores them all. A machine switch affects every window connected to it.
 
 ## New thread background
 

@@ -72,6 +72,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
   permissions stay until you answer them.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
+- On a narrow phone, the status and time appear below the title. Tap the
+  branch icon on the right to show or hide the branch name.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
   to pin, rename, find, archive or delete. Tap Panels to open the side panel.
 - Enter writes a new line and the send button sends. With a physical

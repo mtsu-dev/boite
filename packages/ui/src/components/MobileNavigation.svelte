@@ -411,7 +411,7 @@
       <!-- Activity: the row's verb is its own, else the first asking sub-agent's, which opens that sub-agent (ActivityRow.svelte). -->
       {@const target = row.verb ? row : helpers.find(helper => helper.verb) ?? row}
       <MobileThreadRow machine={row.machine} thread={row.thread} project={row.project} {now} compact={!grouped} reason={row.reason} at={row.at} {helpers} verb={target.verb ?? null} kind={target.kind ?? null} where={rowWhere(row, grouped)} placed={grouped && !!hostName(row.machine, machines, home?.id)?.away} items={rowItems(row.machine.store, row.thread)}
-        onopen={() => { show('chat'); void workspace.select(row.machine.store, row.thread.id); }}
+        onopen={() => { show('chat'); return workspace.select(row.machine.store, row.thread.id); }}
         onverb={(event) => { leaveForAct(target.machine.store, target.thread.id, event?.currentTarget as Element ?? null, true); show('chat'); void workspace.select(target.machine.store, target.thread.id); }}
         onaction={action => rowAction(row.machine.store, row.thread, action, row.machine.id)} />
     {/snippet}

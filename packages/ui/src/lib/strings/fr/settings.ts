@@ -171,7 +171,19 @@ export const fr: Translation = {
       contrastHint: 'Le contraste le plus faible du texte sur le fond, le cadre et les panneaux. La cible est de 4,5:1.',
       contrastLow: 'Contraste faible du texte {ratio}:1',
       improveContrast: 'Améliorer le contraste',
-      custom: 'Personnalisée'
+      custom: 'Personnalisée',
+      preview: {
+        label: "Aperçu d'un fil",
+        current: 'En cours : {name}',
+        trying: 'Aperçu : {name}, non enregistré',
+        use: 'Utiliser {name}',
+        cancel: 'Revenir à {name}',
+        thread: 'Corriger le formulaire de connexion',
+        other: 'Mettre à jour la doc',
+        alert: 'Vous attend',
+        message: "Le formulaire de connexion perd le mot de passe à l'envoi.",
+        reply: "Trouvé : le formulaire se vide avant d'envoyer. Corrigé, avec un test."
+      }
     },
     themeSystem: 'Système',
     themeDark: 'Sombre',
@@ -196,6 +208,13 @@ export const fr: Translation = {
     experiments: {
       intro: 'Ce n\'est pas fini et peut changer ou disparaître.',
       follow: 'Comme sur l\'ordinateur',
+      followMachine: 'Comme sur {machine}',
+      fromMachine: 'De {machine}',
+      fromMachineHint: "Comme dans l'application de bureau Boite sur {machine}. Changez-le pour garder votre propre valeur sur cet appareil.",
+      local: 'Local',
+      localHint: 'Seulement sur cet appareil : {machine} l\'a {state}. Les autres appareils gardent les leurs.',
+      localState: { on: 'activé', off: 'désactivé' },
+      useMachine: 'Reprendre la valeur de {machine}',
       followHint: "Cet appareil active les mêmes expérimentations que l'application de bureau Boite et suit ses changements. Si vous changez un interrupteur ci-dessous, cet appareil garde ses propres réglages.",
       followNone: "Aucune application de bureau n'a encore transmis ses expérimentations à cet ordinateur. Cet appareil garde les siennes en attendant.",
       tags: { nightly: 'Nightly', dev: 'Dev seulement' },

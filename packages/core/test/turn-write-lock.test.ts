@@ -17,9 +17,8 @@ afterEach(async () => {
 
 /**
  * Another process takes the journal's write lock and keeps it until `signal`
- * exists, then `ms` longer. `startTurn` runs on the core's thread without
- * yielding, so the release lands while SQLite waits on that thread, whatever
- * the time the core took before it admitted the prompt.
+ * exists, then `ms` longer. The journal write runs on the core's thread
+ * without yielding, so the release lands while SQLite waits on that thread.
  */
 async function holdWriteLockUntil(file: string, signal: string, ms: number): Promise<{ held: () => boolean; released: Promise<number> }> {
   const child = Bun.spawn([process.execPath, '-e', `
@@ -44,6 +43,41 @@ async function holdWriteLockUntil(file: string, signal: string, ms: number): Pro
   reader.releaseLock();
   if (!new TextDecoder().decode(first.value).includes('locked')) throw new Error('the lock holder did not take the lock');
   return { held: () => child.exitCode === null, released: child.exited };
+}
+
+test('a standalone thread write waits for the journal lock before reading usage', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const thread = harness.core.threads.require(threadId);
+  const journal = harness.core.journal;
+  const signal = join(harness.dataDir, 'put-thread-entered');
+  const lock = await holdWriteLockUntil(journal.db.filename, signal, 300);
+  expect(lock.held()).toBe(true);
+  writeFileSync(signal, '');
+  journal.putThread({ ...thread, id: 'thr_new' });
+  expect(await lock.released).toBe(0);
+  expect(journal.getThread('thr_new')?.title).toBe(thread.title);
+});
+
+for (const target of ['project', 'thread'] as const) {
+  test(`removing a ${target} waits for the journal lock before reading archive state`, async () => {
+    harness = await startTestCore();
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const { core, dataDir } = harness;
+    const thread = core.threads.require(threadId);
+    const signal = join(dataDir, 'remove-entered');
+    const lock = await holdWriteLockUntil(core.journal.db.filename, signal, 300);
+    expect(lock.held()).toBe(true);
+    writeFileSync(signal, '');
+    if (target === 'project') await core.projects.remove(thread.projectId!);
+    else await core.threads.remove(threadId);
+    expect(await lock.released).toBe(0);
+    expect(core.journal.getThread(threadId)).toBeNull();
+    if (target === 'project') expect(core.journal.listRemovedProjects().some(row => row.id === thread.projectId)).toBe(true);
+    else expect(core.journal.listDeletedThreads().some(row => row.id === threadId)).toBe(true);
+  });
 }
 
 // The installed AppImage smoke answered turns.start with "database is locked"

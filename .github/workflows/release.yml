@@ -82,6 +82,14 @@ jobs:
           path: digests
           run-id: ${{ steps.candidate.outputs.run-id }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: ${{ !inputs.dry-run }}
+        with:
+          pattern: version-note
+          merge-multiple: true
+          path: packages/core/src/announcements
+          run-id: ${{ steps.candidate.outputs.run-id }}
+          github-token: ${{ github.token }}
       - name: Prepare release for review
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1484,7 +1484,7 @@ This feed adds no timer, SDK or model process.
 fallback model. Provider/account/model/effort and `revokeOnViolation` stay
 host-local. Unsupported tool-free routes record unavailable, never start an
 ordinary turn. Claude and echo support this query path; Codex, ACP, Muse and pi
-do not. The reviewer runs through `contacts/side-inference.ts`, and a doubt
+do not. The reviewer runs through `drivers/tool-free.ts`, and a doubt
 it records wakes the Contacts mochi as a `review` flag.
 
 Schema 43 persists configuration revisions, admitted event work and reasoned

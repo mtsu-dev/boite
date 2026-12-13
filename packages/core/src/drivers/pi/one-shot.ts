@@ -6,7 +6,7 @@ import type { ModelInfo } from '@boite/contracts';
 import { abortable } from '../../abortable.ts';
 import { unavailable } from '../../errors.ts';
 import { profileFor, resolveLaunch } from '../../providers/resolve.ts';
-import { titleRequest } from '../../titles.ts';
+import { titleInput } from '../../titles.ts';
 import { NativeForkUnsupported } from '../native-fork.ts';
 import { releaseChild } from '../session-close.ts';
 import type { SideQuestionContext, TitleContext } from '../types.ts';
@@ -157,7 +157,7 @@ async function askOn(ctx: TitleContext | SideQuestionContext, prompt: string, mo
 
 export async function title(ctx: TitleContext): Promise<string | null> {
   const model = ctx.model ?? ctx.thread.model;
-  return await askOn(ctx, titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch), model, AbortSignal.timeout(30_000)) || null;
+  return await askOn(ctx, titleInput(ctx), model, AbortSignal.timeout(30_000)) || null;
 }
 
 export async function sideQuestion(ctx: SideQuestionContext): Promise<string> {

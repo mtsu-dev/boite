@@ -152,3 +152,7 @@ or downloads an app update.
 The core's fetch of the team's [announcements](announcements.md) reaches the
 same host as the update checks: `updates.app` or `updates.server` set to `off`
 stops it, and the list carries the refusal instead.
+
+Installed release notes work offline. Translate sends an uncached note to
+the title model through a provider permitted by `providers.allow` and
+`providers.deny`. Update policy does not control this user request.

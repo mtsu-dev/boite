@@ -379,6 +379,9 @@ shellTest('a resident core finishes agent work after shell exit, is adopted, and
 }, 60000);
 
 shellTest('close exits by default; the persisted setting hides instead; the native quota page connects', async () => {
+  // A saved frame can paint before the core connects. Closing then asks for
+  // confirmation because the shell cannot yet check for active work.
+  const readyToClose = `document.querySelector('[data-testid=status-connection][data-state=ready]') && document.querySelector('[data-testid=titlebar-close]')`;
   const ownDataDir = freshDataDir();
   let ownPid = 0;
   let ownCore: CoreFile | undefined;
@@ -403,10 +406,8 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     expect(Math.abs(main.dx), JSON.stringify(main)).toBeLessThanOrEqual(16);
     expect(Math.abs(main.dy), JSON.stringify(main)).toBeLessThanOrEqual(16);
     expect(await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior')`)).toBe(false);
-    // Before connection readiness, closing must ask about unverifiable work.
-    // This scenario checks a known idle engine, which closes without asking.
-    await ownPage.waitFor(`document.querySelector('.app.ready') && document.querySelector('[data-testid="titlebar"] .close')`);
-    await ownPage.evaluate(`document.querySelector('[data-testid="titlebar"] .close').click()`);
+    await ownPage.waitFor(readyToClose, READY_TIMEOUT_MS);
+    await ownPage.evaluate(`document.querySelector('[data-testid=titlebar-close]').click()`);
     await waitUntil(() => !pidAlive(ownPid) && !pidAlive(ownCore!.pid), CORE_GONE_TIMEOUT_MS);
     expect(pidAlive(ownPid)).toBe(false); expect(pidAlive(ownCore.pid)).toBe(false);
     await ownPage.close(); ownPage = undefined;
@@ -523,8 +524,8 @@ shellTest('close exits by default; the persisted setting hides instead; the nati
     await shellReady(ownPage);
     expect(await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior')`)).toBe(true);
     await ownPage.evaluate(`window.__TAURI_INTERNALS__.invoke('close_behavior', {enabled:false})`);
-    await ownPage.waitFor(`document.querySelector('.app.ready') && document.querySelector('[data-testid="titlebar"] .close')`);
-    await ownPage.evaluate(`document.querySelector('[data-testid="titlebar"] .close').click()`);
+    await ownPage.waitFor(readyToClose, READY_TIMEOUT_MS);
+    await ownPage.evaluate(`document.querySelector('[data-testid=titlebar-close]').click()`);
     await waitUntil(() => !pidAlive(ownPid) && !pidAlive(ownCore!.pid), CORE_GONE_TIMEOUT_MS);
     expect(pidAlive(ownPid)).toBe(false); expect(pidAlive(ownCore.pid)).toBe(false);
   } finally {

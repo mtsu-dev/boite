@@ -159,6 +159,9 @@ export const PLUGIN_PERMISSIONS: Readonly<Record<PluginPermission, PluginPermiss
  * reason is worth saying.
  */
 export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
+  { name: 'attachments.begin', reason: 'only the owner and paired devices can reserve disk space for large attachments' },
+  { name: 'attachments.append', reason: 'only the owner and paired devices can write large attachments to disk' },
+  { name: 'attachments.cancel', reason: 'only the connection that started a large attachment can discard it' },
   { name: 'agents.trigger.', reason: 'only the owner configures a mochi\'s triggers and receives webhook credentials' },
   { name: 'agents.mail.', reason: 'a mochi\'s mailboxes connect only on the owner\'s card, and their OAuth clients and tokens stay in the core' },
   { name: 'agents.checkpoints', reason: 'a mochi\'s checkpoints are for the owner and their paired devices; no plugin permission opens them yet' },

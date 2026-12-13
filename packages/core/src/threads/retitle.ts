@@ -1,9 +1,8 @@
-import { defaultTitleModel } from '@boite/contracts';
-import { usableAccount } from './account-fallback.ts';
-import type { Account, ImageAttachment, Message, MessageId, MessagePart, ProviderDescriptor, ProviderId, RpcEvents, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
+import { titleWriter } from './title-writer.ts';
+import type { ImageAttachment, Message, MessageId, MessagePart, RpcEvents, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Core } from '../core.ts';
-import { getDriver, probedModelsOf, writesTitles } from '../drivers/index.ts';
+import { getDriver } from '../drivers/index.ts';
 import { piCatalogOf } from './selection.ts';
 import { messageOf, refused } from '../errors.ts';
 import { requireAgent } from './agentless.ts';
@@ -14,13 +13,6 @@ import { saveThread, withLoad } from './records.ts';
 /** What only the turn's agent writes: its text, its reasoning, its tool calls. */
 function isAgentWriting(part: MessagePart): boolean {
   return part.type === 'text' || part.type === 'thinking' || part.type === 'tool';
-}
-
-/** Who writes a title: a provider, the account it runs under, and the model. */
-interface TitleWriter {
-  provider: ProviderDescriptor;
-  account: Account;
-  model: string | null;
 }
 
 /** Retry transient title failures twice, with the same backoff as T3 Code. Mutable for offline tests. */
@@ -66,7 +58,7 @@ export class ThreadTitles {
     const thread = this.#core.journal.getThread(threadId);
     if (thread === null || thread.archived || thread.titleSource !== 'prompt' || thread.titleState !== undefined) return;
     const first = this.#core.journal.listTurns(threadId).find((turn) => !turn.execution?.operation);
-    if (first?.id !== turnId || this.#writer(thread) === null || this.#retitling.has(threadId) || this.#waiting.has(threadId)) return;
+    if (first?.id !== turnId || titleWriter(this.#core, thread) === null || this.#retitling.has(threadId) || this.#waiting.has(threadId)) return;
     // The pending decision survives a restart or a title call that finishes after the user turn.
     const pending = saveThread(this.#core, { ...thread, titleState: { version: 1, needsRefinement: true } }, 'thread.updated');
     // The turn's assistant messages, and whether the agent wrote in one: a
@@ -105,7 +97,7 @@ export class ThreadTitles {
     const thread = this.#core.journal.getThread(threadId);
     if (thread === null || thread.archived || thread.titleSource === 'user' || !thread.titleState?.needsRefinement || thread.status !== 'idle') return;
     const turns = this.#core.journal.listTurns(threadId).filter((turn) => !turn.execution?.operation);
-    if (turns.length !== 1 || turns[0]?.status !== 'done' || this.#writer(thread) === null) return;
+    if (turns.length !== 1 || turns[0]?.status !== 'done' || titleWriter(this.#core, thread) === null) return;
     this.#background(thread, false);
   }
 
@@ -159,7 +151,7 @@ export class ThreadTitles {
     }
     if (first === undefined) throw refused('this thread has no prompt to write a title from', { threadId: thread.id });
     const prompt = textOf(first);
-    const writer = this.#writer(thread);
+    const writer = titleWriter(this.#core, thread);
     const attachments: ImageAttachment[] = first.parts.flatMap((part) => part.type === 'image'
       ? [{ kind: 'image' as const, mimeType: part.mimeType, data: part.data, name: part.alt }]
       : []);
@@ -245,45 +237,5 @@ export class ThreadTitles {
   #latest(fallback: ThreadSummary): ThreadSummary {
     if (this.#core.journal.isClosed()) return fallback;
     return withLoad(this.#core, this.#core.journal.getThread(fallback.id) ?? fallback);
-  }
-
-  /**
-   * The model Settings names, on its provider, under the thread's account when
-   * the provider is the thread's and that provider's first signed-in account
-   * otherwise. Without a choice, or while the chosen provider cannot run or
-   * write titles, the thread's own provider writes it on its small default.
-   * Null when that one cannot either: no title hook, not installed, or every
-   * account of it signed out.
-   */
-  #writer(thread: ThreadSummary): TitleWriter | null {
-    const chosen = this.#core.settings.get().titleModel ?? null;
-    if (chosen !== null) {
-      const provider = this.#core.providers.get(chosen.providerId);
-      const account = provider === undefined ? undefined : this.#accountOf(thread, provider.id);
-      if (provider !== undefined && account !== undefined && this.#canWrite(provider)) {
-        return { provider, account, model: chosen.model };
-      }
-    }
-    const provider = this.#core.providers.get(thread.providerId);
-    const account = provider === undefined ? undefined : this.#accountOf(thread, provider.id);
-    if (provider === undefined || account === undefined || !this.#canWrite(provider)) return null;
-    const models = probedModelsOf(provider.protocol, provider.id, account.id) ?? provider.models;
-    return { provider, account, model: defaultTitleModel(provider, models) };
-  }
-
-  /** A provider with a title hook that is installed here, the check a turn passes too. */
-  #canWrite(provider: ProviderDescriptor): boolean {
-    const summary = this.#core.providers.summary(provider.id);
-    return writesTitles(provider.protocol) && summary?.available === true && summary.enabled !== false;
-  }
-
-  /**
-   * The account a provider writes a title under: for the thread's provider,
-   * the account its next turn would run on (`threads/account-fallback.ts`),
-   * else that provider's first account signed in.
-   */
-  #accountOf(thread: ThreadSummary, providerId: ProviderId): Account | undefined {
-    if (thread.providerId === providerId) return usableAccount(this.#core, providerId, thread.accountId) ?? undefined;
-    return this.#core.accounts.list().find((account) => account.providerId === providerId && account.status === 'ok');
   }
 }

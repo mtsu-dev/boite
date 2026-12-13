@@ -65,7 +65,7 @@ a provider and a model, or `null` for Automatic.
   wins over `claude-haiku-4-5-20251001` and `gpt-6-luna` over `gpt-5.6-luna`.
   An account that lists none of the family is asked for the fallback:
   Claude's `haiku` alias, which its CLI resolves to its newest Haiku, and
-  `gpt-6-luna` for Codex. pi uses the thread's selected model, since its catalog
+  `gpt-6-luna` for Codex and `openai/gpt-6-luna` for OpenCode. pi uses the thread's selected model, since its catalog
   depends on which providers the user configured.
 - A pick: every title goes to that model, on the thread's own account when
   the thread uses the same provider, else on that provider's first account
@@ -80,6 +80,12 @@ a provider and a model, or `null` for Automatic.
 no `title` hook, and a blank or over 200 characters model. The menu lists
 each provider with the hook, installed and signed in, its small model first,
 from the models already probed: opening Settings starts no agent.
+
+[Version notes](announcements.md#installed-versions) use the same title
+model and tool-free driver call on demand. With no thread to supply an
+account, Automatic takes the first signed-in, enabled, available provider
+that writes titles and its usual small model. pi uses its default model.
+The driver receives a translation request in place of the title prompt.
 
 ## Asking again
 

@@ -11,6 +11,10 @@ import {
   ANNOUNCEMENT_LIMITS, announcementApplies, announcementUrl, checkAnnouncements, compareAnnouncementVersions, RpcErrorCode,
   type Announcement, type AnnouncementsState,
 } from '@boite/contracts';
+import { echoDriver } from '../src/drivers/echo.ts';
+import { setDriver } from '../src/drivers/index.ts';
+import { titleInput } from '../src/titles.ts';
+import { thrown } from './settle.ts';
 import { connect } from '../src/client.ts';
 import { AnnouncementsService } from '../src/announcements/service.ts';
 import { ServerConnection } from '../src/server/connection.ts';
@@ -56,6 +60,71 @@ function dataDir(): string {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('the phone translates only installed notes with the title model, once per language and version', async () => {
+  const dir = dataDir();
+  const en = [{ heading: 'Activity', changes: ['Dismiss messages.'] }];
+  const fr = [{ heading: 'Activité', changes: ['Masquez les nouvelles.'] }];
+  const note = { version: NIGHTLY, at: '2026-12-04', text: { en }, read: false };
+  writeFileSync(join(dir, 'announcements.json'), JSON.stringify({ versions: [note] }));
+  const harness = await core({ dataDir: dir, version: NIGHTLY });
+  const owner = await harness.connect();
+  const { grant } = await owner.call('pairing.grant', {});
+  const phone = await connect(harness.url, harness.core.sessions.exchange(grant, { name: 'phone', version: 'test' }).token);
+  cleanups.push(() => phone.close());
+  await owner.call('settings.set', { titleModel: { providerId: 'echo', model: 'echo-small' } });
+  const requests: string[] = [];
+  cleanups.push(setDriver('echo', { ...echoDriver, title: async ctx => {
+    requests.push(ctx.model + ':' + titleInput(ctx));
+    await Bun.sleep(30);
+    return JSON.stringify(requests.length === 1 ? [{ ...fr[0], changes: ['a', 'b'] }] : fr);
+  } }));
+  const params = { version: NIGHTLY, locale: 'fr' } as const;
+  const translate = () => phone.call('announcements.translate', params);
+  expect(await thrown(phone.call('announcements.translate', { ...params, version: 'my prompt' }))).toThrow('installed note');
+  expect(await thrown(phone.call('announcements.translate', { ...params, locale: 'en' as 'fr' }))).toThrow('locale');
+  expect(requests).toEqual([]);
+  expect(await thrown(translate())).toThrow('could not translate');
+  expect(await Promise.all([translate(), owner.call('announcements.translate', params)])).toEqual([fr, fr]);
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toStartWith('echo-small:Translate');
+  expect(requests[0]).toContain(JSON.stringify(en));
+  expect(requests[0]).not.toContain('needsRefinement');
+  const reopened = new AnnouncementsService(harness.core);
+  cleanups.push(() => reopened.close());
+  expect(await reopened.translate(NIGHTLY, 'fr')).toEqual(fr);
+  expect(requests).toHaveLength(2);
+  expect(reopened.state().versions).toEqual([{ ...note, current: true }]);
+});
+
+test('a bundled note works offline, survives news refreshes and becomes history on upgrade', async () => {
+  const { core: host } = await core();
+  const file = serveFile({ version: 1, items: [item('notice')] });
+  const note = { version: NIGHTLY, at: '2026-12-04', text: {
+    en: [{ heading: 'Activity', changes: ['Dismiss messages.'] }],
+  } };
+  const open = (version: string) => {
+    const service = new AnnouncementsService(host, { url: file.url, build: { version, kind: 'nightly' }, note: { ...note, version } });
+    cleanups.push(() => service.close());
+    return service;
+  };
+  const service = open(NIGHTLY);
+  const id = `version:${NIGHTLY}`;
+  expect(service.state().versions).toEqual([{ ...note, current: true, read: false }]);
+  expect(file.requests).toBe(0);
+  await service.refresh();
+  service.markRead([id, 'notice']);
+  await service.refresh();
+  service.close();
+  const reopened = open(NIGHTLY);
+  expect(reopened.state().versions?.[0]?.read).toBe(true);
+  const restored = reopened.markRead([id, 'notice'], true);
+  expect(restored.versions?.[0]?.read).toBe(false);
+  expect(restored.items[0]?.read).toBe(true);
+  reopened.close();
+  const next = open('2.1.0-nightly.20261205.1');
+  expect(next.state().versions?.map(v => [v.current, v.read])).toEqual([[true, false], [false, true]]);
+});
 
 test('the validator drops a bad item alone and names its field and the value expected', () => {
   const file = {

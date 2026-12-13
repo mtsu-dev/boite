@@ -86,6 +86,10 @@ These are in Settings, Memory and processes, Resource limits.
 - Memory reserved for other apps, MB: 0 uses 10% of RAM, at least 3072 MB.
   Below 12288 MB of RAM it uses 25%.
 
+The values beside the memory fields show the limits in GB. The bar shows
+one conversation's cap within the agents' budget and the memory reserved
+for other apps at the other end.
+
 When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, with the reason and a Memory settings
 button, whichever page or conversation is open. Close it with its X. Only the

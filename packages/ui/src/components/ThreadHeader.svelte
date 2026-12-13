@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { experimentOn } from '../lib/experiments.svelte';
+  import { workEntry } from '../lib/work-entry';
+  import Deferred from './Deferred.svelte';
   import { openResident, residentOfThread } from '../lib/resident';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { tick } from 'svelte';
@@ -155,12 +158,13 @@
   /**
    * One menu on a desktop and a phone: find, then the frequent actions, then
    * the named group, which opens in place (`Menu.svelte`): its bot, its title,
-   * its folder, its pull request first. A phone's has no path.
+   * its folder, its pull request first. A phone's has no path. Mark done,
+   * Archive and Delete each say where the thread goes (`destinations`).
    */
-  let menuShown = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, phone: mobile.current }) : []);
+  let menuShown = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, phone: mobile.current, destinations: true }) : []);
   /** The right-click's two levels, which the shared context menu swaps through the picks. */
   let toolItems = $derived(thread ? threadToolItems(store, thread, { lead: identity, place: where }) : []);
-  let desktopItems = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true }) : []);
+  let desktopItems = $derived(thread ? threadMenuItems(store, thread, { tools, lead: identity, place: where, showDone: true, exportConversation: true, destinations: true }) : []);
   /** Every row in view on a desktop: the first level and its group stay short, but a long bot name still wants the room. */
   const MENU_CAP = 560;
   function titleAction(action: string) {
@@ -306,6 +310,11 @@
             <GitPullRequest size={13} strokeWidth={1.75} /><span class="ui-label">{watches.map((watch) => `#${watch.number}`).join(' ')}</span>
           </Menu>
         </span>
+      {/if}
+      {#if thread && workEntry && experimentOn('work-details')}
+        {#key thread.id}
+          <Deferred part={workEntry} quiet>{#snippet children(ThreadWork)}<ThreadWork {store} {thread} />{/snippet}</Deferred>
+        {/key}
       {/if}
       <!-- The door to the side panel, on a phone too; with a panel open it names it and switches it. -->
       {#if thread && store === workspace.primary}<PluginSlotButtons slot="thread-header" threadId={thread.id} />{/if}

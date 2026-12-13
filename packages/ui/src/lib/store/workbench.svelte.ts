@@ -115,9 +115,21 @@ export class Workbench {
    * project's, so every thread of it shows the same one.
    */
   todos = $state<Record<ProjectId, Todo[]>>({});
-  /** The thread `trace` belongs to, and whether the trace surface is on screen to read it. */
   tracedThreadId: ThreadId | null = null;
-  traceWatched = false;
+  // Trace and Work details can both be visible. Closing either leaves the other subscribed.
+  private traceReaders = new Map<symbol, ThreadId>();
+  get traceWatched() { return this.traceReaders.size > 0; }
+
+  watchTrace(): () => void {
+    const reader = Symbol();
+    const id = this.ctx.store.openThread?.id;
+    if (!id) return () => {};
+    const first = ![...this.traceReaders.values()].includes(id);
+    this.traceReaders.set(reader, id);
+    if (first) untrack(() => void this.refreshTrace());
+    return () => { this.traceReaders.delete(reader); };
+  }
+
   private traceRead = 0;
 
   constructor(private readonly ctx: StoreContext) {}
@@ -274,10 +286,13 @@ export class Workbench {
     return this.ctx.command('threads.unwatchPullRequest', { threadId, url });
   }
 
-  async addTodo(threadId: ThreadId, text: string): Promise<void> {
+  /** The card the core added, for a caller that acts on it next (the Tasks panel's undo). */
+  async addTodo(threadId: ThreadId, text: string): Promise<Todo | undefined> {
     const trimmed = text.trim();
-    if (!this.#mayTodos() || !trimmed) return;
-    return this.ctx.command('todos.add', { threadId, text: trimmed });
+    if (!this.#mayTodos() || !trimmed) return undefined;
+    let added: Todo | undefined;
+    await this.ctx.command('todos.add', { threadId, text: trimmed }, (todo) => { added = todo; });
+    return added;
   }
 
   async updateTodo(
@@ -289,9 +304,11 @@ export class Workbench {
     return this.ctx.command('todos.update', { threadId, todoId, ...patch });
   }
 
-  async removeTodo(threadId: ThreadId, todoId: string): Promise<void> {
-    if (!this.#mayTodos()) return;
-    return this.ctx.command('todos.remove', { threadId, todoId });
+  async removeTodo(threadId: ThreadId, todoId: string): Promise<boolean> {
+    if (!this.#mayTodos()) return false;
+    let removed = false;
+    await this.ctx.command('todos.remove', { threadId, todoId }, () => { removed = true; });
+    return removed;
   }
 
   /**

@@ -3,7 +3,7 @@
   import VoiceNoteChip from './VoiceNoteChip.svelte';
   import { noteLength } from '../lib/voice-note-length';
   import { CornerDownLeft, Download, FileText, Puzzle } from '@lucide/svelte';
-  import type { Message, Turn } from '@boite/contracts';
+  import { uploadedFile, type Message, type Turn } from '@boite/contracts';
   import { bytes, count } from '../lib/format';
   import { decodedBytes } from '../lib/attachments';
   import { browserDownload, decodeBase64, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
@@ -157,6 +157,11 @@
         : claudeKeywords(store.providerOf(store.openThread?.providerId ?? '')?.protocol, store.openThread?.model)}
       <p class="user-text" data-testid="text-part">{#if part.previewReferences?.length}<PreviewReferences text={prompt} references={part.previewReferences} {store} threadId={message.threadId} {keywords} />{:else}{#each promptSegments(prompt, promptCommand(prompt), keywords) as segment, at (at)}{#if segment.kind === 'command'}<span class="command">{segment.text}</span>{:else if segment.kind === 'plain'}{segment.text}{:else}<span class="keyword-{segment.kind}" data-testid="keyword-highlight">{segment.text}</span>{/if}{/each}{/if}</p>
       {#if part.omitted}<p class="text-omitted" data-testid="text-omitted">{fill(strings.chat.textOmitted, { count: count(part.omitted) })}</p>{/if}
+    {:else if part.type === 'file' && uploadedFile(part.data)}
+      <span class="file-attachment" data-testid="file-part">
+        <FileText size={20} strokeWidth={1.5} />
+        <span><span>{part.name}</span><small>{bytes(uploadedFile(part.data)!.bytes)}</small></span>
+      </span>
     {:else if part.type === 'file' && noteLength(part) !== null}
       <div class="sent-note" data-testid="file-part">
         {#key part}

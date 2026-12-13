@@ -29,6 +29,14 @@ such as a compaction or a memory update; its time, tokens and buttons come when
 you point at the reply, move the keyboard into any part of it or, on a phone,
 tap it. On a phone the last reply's line shows its time and buttons, and the
 "i" at its end holds when it finished and the tokens.
+If an update wakes the agent, the line shows the total time spent on your
+request. The time beside "this reply" covers just that reply. Tap the "i"
+on a phone to see it.
+An event that woke the conversation, such as a pull request update or an
+agent delegation, is a short line with where it came from, what happened and
+its time. Select it to unfold what the agent was told, in place. The line
+across the column belongs to the day it opens.
+
 A finished reasoning step in a reply shows as one folded line, its title.
 Opening a long one shows its first words and Loading the rest of the
 reasoning until the rest arrives, on desktop and phone. A step still being
@@ -40,6 +48,26 @@ background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
+
+### Follow work as it happens
+
+In Nightly or Dev, turn on **Work details** in Settings > Experiments.
+The switch starts off. Turn it off to close the panel and hide the activity
+buttons. See [how devices share experiments](experiments.md#how-the-switches-work).
+
+Point at the pulse icon on an active conversation or focus it with Tab to
+preview the current step, elapsed time and any known reason for a wait.
+Click or tap the icon to open that conversation with Work details pinned.
+You can also open Work details from the conversation header.
+
+The details follow the agent's task list and background work when available.
+Under Steps and logs, open a tool call to see its input and output. Captures
+and results holds files the agent shared in that turn. These sections use the
+messages already loaded in the conversation. The owner's preview and details
+show CPU and memory when the machine reports them. Trace opens the process list. Press Escape, use Close or tap outside to dismiss
+the details.
+
+### Interrupted work
 
 If an agent process exits unexpectedly, the conversation names the background
 jobs it last reported as unfinished. An idle conversation gives the agent one
@@ -139,6 +167,10 @@ permissions stay, and so does the button's number. On a phone, or without a
 middle button, Mark all as read at the top of Activity does the same and clears
 failures and News from Boite too.
 
+When an agent shares a verification, the result and what remains unchecked
+appear together. Choose **Show command** to inspect or copy the exact command
+that produced the result. **Hide command** folds it back up.
+
 ## Find conversations and messages
 
 Press Ctrl+K (Cmd+K on Mac). On a phone, tap the magnifying glass in the
@@ -197,7 +229,10 @@ keeps its name. The header shows the branch.
   checks the branch out there again with all its commits. Changes that were never committed are gone with
   the folder. When that cannot work (the branch is gone, the project folder
   was moved or deleted, or Remove settled worktrees took the folder), the
-  conversation stops sending and shows a card in place of the message box:
+  conversation stops sending. A card in place of the message box shows
+  the last folder. Files saved only there will be missing from a fresh
+  worktree. Restore the folder and choose Check again to use them.
+
   - Check again looks for the folder once more and, when it is back, resumes
     the message that failed.
   - Choose another folder continues in a project you pick, with the
@@ -225,6 +260,11 @@ keeps its name. The header shows the branch.
   The agent moves it to Done or keeps it open when it still has something to
   say, or when its last answer waits on you: a build to try, a question, a
   choice or an offer. Nothing goes to Done by itself.
+
+On desktop, open Display options in the sidebar and choose After work to
+change Ask to finish after merge and Remove settled worktrees. Check the
+project name above the switches. The back arrow or Escape takes you back to
+Display options.
 
 ## Titles
 
@@ -270,7 +310,8 @@ System Settings > Notifications > Boite.
 ## Done, archived and deleted
 
 - Mark done moves a thread to the Done group. Archive puts it aside to pick up
-  later; the toast offers Undo, or press Ctrl+Z.
+  later; the toast offers Undo, or press Ctrl+Z. The header menu explains
+  where each action sends the thread. Delete asks for confirmation.
 - A project's archived threads open under its card from the archive count in
   its heading, beside the Done count, on desktop and phone, ten rows at a time.
   Select a row to read the conversation.

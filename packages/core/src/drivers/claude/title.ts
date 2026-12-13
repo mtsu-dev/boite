@@ -2,7 +2,7 @@ import type { SDKUserMessage, SpawnOptions as SdkSpawnOptions } from '@anthropic
 import { unavailable } from '../../errors.ts';
 import type { SpawnedChild } from '../../procs.ts';
 import { profileFor, resolveExecutable } from '../../providers/resolve.ts';
-import { titleRequest } from '../../titles.ts';
+import { titleInput } from '../../titles.ts';
 import type { TitleContext } from '../types.ts';
 import { childEnv, ONE_SHOT_TITLE, STDERR_MAX } from './query.ts';
 import { fitImages } from './images.ts';
@@ -43,7 +43,7 @@ export async function titleQuery(deps: ClaudeDeps, ctx: TitleContext): Promise<s
     yield {
       type: 'user',
       message: { role: 'user', content: [
-        { type: 'text', text: titleRequest(ctx.prompt, ctx.answer, ctx.initial, ctx.nameBranch) },
+        { type: 'text', text: titleInput(ctx) },
         ...images.map((attachment) => ({
           type: 'image' as const,
           source: { type: 'base64' as const, media_type: attachment.mimeType, data: attachment.data },

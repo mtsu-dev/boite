@@ -50,8 +50,9 @@ test("a mochi's composer chips change its settings, and its next turn runs on th
     await page.click('[data-testid=composer-picker-menu] [data-model="echo-2"]');
     await waitFor(() => profile().selection.model === 'echo-2', 10_000);
 
-    // Effort: its slider.
-    await page.click(chip('composer-effort'));
+    // The core saves the profile before the composer receives the new model's effort scale.
+    await page.click(`${chip('composer-effort')}:enabled`);
+    expect(await page.text(chip('composer-picker'))).toContain('Echo Two');
     await page.waitFor(`document.querySelector('[data-testid=composer-effort-menu] [data-dot=low]')`);
     await page.settleAnimations();
     await page.screenshot(shot('effort-desktop'));
