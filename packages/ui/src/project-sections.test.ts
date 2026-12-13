@@ -252,3 +252,66 @@ test('the rows of a card hold their order while the mouse is over the list, then
   await waitFor(() => rows().join() === [newer.id, older.id].join());
 });
 
+
+const point = (target: Element) => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+const rowIds = (projectId: string) => [...card('[data-testid=sidebar]', projectId)?.querySelectorAll<HTMLElement>('[data-window-key]') ?? []].map(row => JSON.parse(row.dataset['windowKey']!)[1]);
+
+test('a project keeps its place while the archive of its newest conversation is on its way', async () => {
+  await mountOnFake();
+  const a = await project('a');
+  const b = await project('b');
+  await thread(a.id, 'a1');
+  await thread(b.id, 'b1');
+  const newest = await thread(a.id, 'a2');
+  const order = () => cards().filter(id => id === a.id || id === b.id).join();
+  await waitFor(() => order() === [a.id, b.id].join());
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let answer!: () => void;
+  vi.spyOn(client, 'call').mockImplementation(((name: string, params: unknown) => name === 'threads.archive'
+    ? new Promise(resolve => { answer = () => resolve(call(name as never, params as never)); })
+    : call(name as never, params as never)) as typeof client.call);
+  const archiving = store.archive(newest.id, true);
+  await pause();
+  expect(order()).toEqual([a.id, b.id].join());
+  answer();
+  await archiving;
+  await pause();
+  expect(order()).toEqual([a.id, b.id].join());
+});
+
+test('with working grouping on, a conversation whose turn ends under the pointer stays out of the card until it leaves', async () => {
+  await mountOnFake();
+  recentPreferences.setGroupWorking(true);
+  const mixed = await project('mixed');
+  const ending = await thread(mixed.id, 'Ending');
+  const reading = await thread(mixed.id, 'Reading');
+  setThread(ending.id, { status: 'running', unread: false });
+  setThread(reading.id, { status: 'idle', unread: true });
+  await waitFor(() => rowIds(mixed.id).join() === reading.id);
+  point(card('[data-testid=sidebar]', mixed.id)!);
+  await pause();
+  setThread(ending.id, { status: 'idle', unread: true });
+  await pause();
+  expect(rowIds(mixed.id)).toEqual([reading.id]);
+  point(document.body);
+  await waitFor(() => rowIds(mixed.id).length === 2);
+});
+
+test('a folded quiet conversation that starts working under the pointer leaves the fold closed until it leaves', async () => {
+  await mountOnFake();
+  const quiet = await project('quiet');
+  const ids: string[] = [];
+  for (let index = 0; index < 5; index++) ids.push((await thread(quiet.id, `Q${index}`)).id);
+  ids.forEach((id, index) => setThread(id, { status: 'idle', unread: false, lastUserMessageAt: 1000 - index }));
+  await waitFor(() => rowIds(quiet.id).length === 3);
+  const drawn = rowIds(quiet.id);
+  point(card('[data-testid=sidebar]', quiet.id)!);
+  await pause();
+  setThread(ids[4]!, { status: 'running' });
+  await pause();
+  expect(rowIds(quiet.id)).toEqual(drawn);
+  point(document.body);
+  await waitFor(() => rowIds(quiet.id).includes(ids[4]!));
+});

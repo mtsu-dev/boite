@@ -58,14 +58,47 @@ export class ProjectHold {
     return held;
   }
 
-  /** The rows a card showed above its quiet fold when last drawn without the hold, or null when not held. */
-  #shown = new Map<string, Set<string>>();
-  shown(list: string): ReadonlySet<string> | null {
-    return this.held ? this.#shown.get(list) ?? null : null;
+  /** Which of a card's lists (working, the rest) each row was last drawn in without the hold, by list name. */
+  #groups = new Map<string, { shape: string; lists: Record<string, ReadonlySet<string>> }>();
+
+  /**
+   * A card's lists, each row in the one it was drawn in while held: a turn that ends or starts moves a row between the
+   * working rows and the others, and that move waits for the pointer to leave too. A row new to the card goes where it
+   * lives; a change of `shape` (the pins, the working grouping) applies at once.
+   */
+  groups<K extends string, T>(list: string, rows: readonly T[], live: Record<K, T[]>, keyOf: (row: T) => string, shape = ''): Record<K, T[]> {
+    const drawn = this.#groups.get(list);
+    const names = Object.keys(live) as K[];
+    if (!this.held || drawn?.shape !== shape) {
+      this.#groups.set(list, { shape, lists: Object.fromEntries(names.map(name => [name, new Set(live[name].map(keyOf))])) });
+      return live;
+    }
+    const known = new Set(names.flatMap(name => [...drawn.lists[name] ?? []]));
+    return Object.fromEntries(names.map(name => {
+      const was = drawn.lists[name] ?? new Set<string>();
+      const now = new Set(live[name].map(keyOf));
+      return [name, rows.filter(row => known.has(keyOf(row)) ? was.has(keyOf(row)) : now.has(keyOf(row)))];
+    })) as Record<K, T[]>;
   }
-  /** Records the rows shown above the fold, unless held: the held set is the one `shown` keeps answering. */
-  drew(list: string, keys: string[]): void {
-    if (!this.held) this.#shown.set(list, new Set(keys));
+
+  /** The rows a card showed above its quiet fold and all the rows it had, as last drawn without the hold. */
+  #folds = new Map<string, { shown: ReadonlySet<string>; known: ReadonlySet<string> }>();
+
+  /**
+   * A card's quiet fold as `live` folds it, or, while held, exactly the rows drawn above it then: a quiet row that
+   * starts working, or one read by a click, stays where it is, and the fold neither opens nor grows. A row new to the
+   * card shows.
+   */
+  fold<T>(list: string, rows: readonly T[], keyOf: (row: T) => string, live: () => { shown: T[]; folded: T[] }): { shown: T[]; folded: T[] } {
+    const drawn = this.#folds.get(list);
+    if (!this.held || !drawn) {
+      const fold = live();
+      this.#folds.set(list, { shown: new Set(fold.shown.map(keyOf)), known: new Set(rows.map(keyOf)) });
+      return fold;
+    }
+    const shown: T[] = [], folded: T[] = [];
+    for (const row of rows) (drawn.shown.has(keyOf(row)) || !drawn.known.has(keyOf(row)) ? shown : folded).push(row);
+    return { shown, folded };
   }
 
   /**

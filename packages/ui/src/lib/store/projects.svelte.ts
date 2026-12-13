@@ -494,6 +494,16 @@ export class Projects {
     this.ctx.connection.startup.heard('projects', project.id);
   }
 
+  /**
+   * A conversation leaving the list for the archive keeps its activity in its project (`archivedActivityAt`) before
+   * the core says so, so the project does not drop down the recent order and come back while the archive is sent.
+   */
+  keepActivity(projectId: ProjectId, at: number): void {
+    const index = this.projects.findIndex((p) => p.id === projectId);
+    const project = this.projects[index];
+    if (project && (project.archivedActivityAt ?? 0) < at) this.projects[index] = { ...project, archivedActivityAt: at };
+  }
+
   /** Whether a thread's project is put away, so the landing never picks it. */
   #inArchivedProject(projectId: ProjectId | null): boolean {
     return projectId !== null && this.projects.some((p) => p.id === projectId && p.archived === true);

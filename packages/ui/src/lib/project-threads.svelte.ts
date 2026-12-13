@@ -97,13 +97,15 @@ function projectThreadLists(entry: ProjectEntry, threads: ThreadSummary[], worki
 } {
   const store = entry.machine.store;
   const ranked = threads.slice().sort(threadOrder(thread => rowAsks(store, thread.id)));
-  const sorted = hold ? hold.order(projectKey(entry), ranked, thread => thread.id, ranked.filter(thread => thread.pinned).map(thread => thread.id).join()) : ranked;
-  return {
+  const pins = ranked.filter(thread => thread.pinned).map(thread => thread.id).join();
+  const sorted = hold ? hold.order(projectKey(entry), ranked, thread => thread.id, pins) : ranked;
+  const lists = {
     working: sorted.filter(thread => workingThread(entry.machine.store, thread)),
     attention: recentPreferences.groupWorking
       ? sorted.filter(thread => workingOpen ? !workingThread(entry.machine.store, thread) : !groupWorkingThread(entry.machine.store, thread))
       : sorted
   };
+  return hold ? hold.groups(projectKey(entry), sorted, lists, thread => thread.id, JSON.stringify([pins, recentPreferences.groupWorking, workingOpen])) : lists;
 }
 
 type ThreadLists = ReturnType<typeof projectThreadLists>;

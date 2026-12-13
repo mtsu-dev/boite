@@ -177,12 +177,9 @@
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
   function cardRows(entry: ProjectEntry, attention: ThreadSummary[]): { shown: ThreadSummary[]; folded: ThreadSummary[]; open: boolean } {
     const owner = entry.machine.store;
-    // Held, a row read or left by a click keeps its place above the fold until the pointer leaves.
-    const list = projectKey(entry);
-    const drawn = hold.shown(list);
-    const fold = foldQuiet(attention, thread => thread.pinned === true || threadState(thread, rowAsks(owner, thread.id)) !== null
-      || (owner === workspace.active && owner.openThread?.id === thread.id) || drawn?.has(thread.id) === true);
-    hold.drew(list, fold.shown.map(thread => thread.id));
+    // Held, the rows above the fold stay those drawn until the pointer leaves.
+    const fold = hold.fold(projectKey(entry), attention, thread => thread.id, () => foldQuiet(attention, thread => thread.pinned === true
+      || threadState(thread, rowAsks(owner, thread.id)) !== null || (owner === workspace.active && owner.openThread?.id === thread.id)));
     const open = projectGroupOpen(entry, 'quiet') && fold.folded.length > 0;
     return open ? { shown: attention, folded: fold.folded, open } : { ...fold, open };
   }

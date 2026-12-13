@@ -22,6 +22,7 @@ import { rewindNotice, rewoundFilesError, rewoundFilesNotice } from './rewound-f
 import { onBotsPage } from '../experiments.svelte';
 import { ThreadTimelineRows } from '../timeline-rows.svelte';
 import { archiveWhile, keepArchived, pinWhile } from './optimistic';
+import { lastActivity } from '../thread-order';
 
 /** What a rewind hands back to the composer: the removed message's content, and how the agent forgets it. */
 export type RewoundMessage = Omit<ThreadRewind, 'thread'>;
@@ -769,6 +770,8 @@ export class Threads {
     const clientGeneration = this.ctx.clientGeneration;
     if (!client) return;
     const navigationGeneration = this.openGeneration;
+    const row = this.threads.find((t) => t.id === threadId);
+    if (row?.projectId && !row.archived && !row.incognito) this.ctx.projects.keepActivity(row.projectId, lastActivity(row));
     try {
       const archived = await archiveWhile(() => this.threads, threadId, client.call('threads.archive', { threadId, archived: true, ...(onlyIfIdle ? { onlyIfIdle: true } : {}) }));
       if (!this.ctx.currentClient(client, clientGeneration)) return;

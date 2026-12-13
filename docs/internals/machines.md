@@ -432,11 +432,14 @@ appear by recent user activity, using the latest accepted user message among
 their threads, or creation time when no message exists. Archived and done
 threads count through the project's `archivedActivityAt`, so finishing or
 archiving the newest conversation leaves the project where it was; only a
-deleted thread stops counting. Assistant output and title changes leave that
-order alone. While the mouse is over the list, or over a menu opened from it,
-the cards keep their places (`lib/project-hold.svelte.ts`): a turn ending, a
-new conversation or the last one archived moves its project once the pointer
-leaves. Changing the order, a grouping or the machine filter, or moving a
+deleted thread stops counting; an archive on its way raises that value on the
+client first (`ProjectsStore.keepActivity`), so the project does not dip while
+the core answers. Assistant output and title changes leave that order alone.
+While the mouse is over the list, or over a menu opened from it, the cards keep
+their places (`lib/project-hold.svelte.ts`): a turn ending, a new conversation
+or the last one archived moves its project once the pointer leaves. Inside a
+card the rows keep their order, their working or other group and the rows above
+the quiet fold the same way; a row new to the card shows at once. Changing the order, a grouping or the machine filter, or moving a
 project by hand, applies at once; a touch holds nothing. The panel's Project order
 choice switches to Custom; then drag project headers to rearrange them,
 with the mouse or, on a phone, after holding a header still for a moment; a
