@@ -116,12 +116,17 @@ export class DraftStartup {
     return JSON.stringify([draft.id, projectId, draft.worktree, draft.incognito, project?.path, choiceKey(choice)]);
   }
 
-  finish(draft: Draft | null): void { if (this.#claiming === draft) this.#claiming = null; }
+  finish(draft: Draft | null): void {
+    if (!draft || this.#claiming !== draft) return;
+    this.#claiming = null;
+    this.#folder = null;
+  }
 
   release(): void {
     const held = this.#prepared;
     this.#prepared = null;
-    this.#folder = null;
+    // The box empties on Send, but image checks still need the claimed folder.
+    if (!this.#claiming) this.#folder = null;
     this.#clearExpiry();
     if (held && !held.claimed) void held.client.call('drafts.release', { preparationId: held.id }).catch(() => undefined);
   }

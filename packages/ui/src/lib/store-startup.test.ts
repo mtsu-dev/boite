@@ -29,7 +29,14 @@ test('typing prepares without publishing or sending and Send claims the same wor
   const prepared = await client.call('drafts.prepare', params);
   expect(store.threads.some(row => row.id === prepared.threadId)).toBe(false);
   expect(callsOf(spy, 'turns.start')).toHaveLength(0);
-  expect(await store.submit('First prompt', choice)).toBe(true);
+  const original = store.draft;
+  await vi.waitFor(() => expect(store.preparedFolder(original)).toBe(params.preparationId));
+  const sending = store.submit('First prompt', choice, [image]);
+  flushSync();
+  const duringSend = store.preparedFolder(original);
+  expect(await sending).toBe(true);
+  expect(duringSend).toBe(params.preparationId);
+  expect(store.preparedFolder(original)).toBeNull();
   expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId: params.preparationId, subscribe: true });
   expect(store.openThread?.id).toBe(prepared.threadId);
 });
