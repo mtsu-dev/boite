@@ -22,6 +22,7 @@
   import { projectMenu } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
+  import { ProjectHold } from '../lib/project-hold.svelte';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { projectDrag, startProjectDrag } from '../lib/project-drag.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
@@ -103,8 +104,14 @@
   const homonyms = $derived(projectHomonyms(all));
   /** An archived project leaves the list for the fold under it; its threads keep running. */
   let groups = $derived(projectView.sorted(all.filter(({ project }) => project.archived !== true)));
+  /** Holds the cards in place while the mouse is over the list (lib/project-hold.svelte.ts). */
+  const hold = new ProjectHold();
+  $effect(() => scrollRoot ? hold.follow(scrollRoot) : undefined);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold. Each stays a card when its grouping is off. */
-  let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  let sections = $derived(hold.apply(
+    projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking),
+    JSON.stringify([projectView.order, projectView.keys, recentPreferences.groupOtherProjects, recentPreferences.groupWorking, shownFilter])
+  ));
   /** The cards in drawn order, the folded sections included: Alt+digit skips the rows a folded section hides. */
   let activeGroups = $derived([...sections.working, ...sections.open, ...sections.paused]);
   /** The first card drawn, and the first open one: a prompt can lead either, the Working section sitting above the open cards. */

@@ -200,3 +200,35 @@ test('an unsent new draft keeps its project among the open ones; without a group
   expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'archived', 'quiet'], paused: [], idle: [] });
   expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
 });
+
+test('the cards hold their places while the mouse is over the list or its menu, and settle once it leaves', async () => {
+  await mountOnFake();
+  const finishing = await project('finishing');
+  const waking = await project('waking');
+  const last = await thread(finishing.id, 'Last one');
+  await waitFor(() => card('[data-testid=sidebar]', finishing.id) !== null);
+  const before = cards();
+  const point = (target: Element, pointerType = 'mouse') => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType }));
+
+  // A touch holds nothing; the mouse over a card does.
+  point(card('[data-testid=sidebar]', finishing.id)!, 'touch');
+  point(card('[data-testid=sidebar]', finishing.id)!);
+  // Its last conversation archived, the project would leave for the No threads fold; a new one in the idle project would
+  // bring it up among the cards. Neither moves under the pointer: the card stays, the idle project waits in its fold.
+  await store.archive(last.id);
+  await thread(waking.id, 'Wake up');
+  await waitFor(() => store.projects.find(p => p.id === finishing.id)?.archivedThreads === 1 && store.threadsOf(waking.id).length === 1);
+  expect(cards()).toEqual(before);
+  // A menu drawn outside the list keeps the hold: the pointer is acting on the list.
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.body.appendChild(menu);
+  point(menu);
+  await Promise.resolve();
+  expect(cards()).toEqual(before);
+
+  // Out of the list, it settles.
+  point(document.body);
+  await waitFor(() => card('[data-testid=sidebar]', finishing.id) === null && card('[data-testid=sidebar]', waking.id) !== null);
+  menu.remove();
+});

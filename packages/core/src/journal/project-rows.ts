@@ -14,13 +14,18 @@ export function listProjects(db: Database, removed: boolean): Project[] {
   return (db.query(sql).all() as ProjectRow[]).map(toProject);
 }
 
-/** Archived project threads, including work delegated by a bot, and how many are done. */
-export function archivedThreadCounts(db: Database): Map<string, { archived: number; done: number }> {
+/**
+ * Archived project threads, including work delegated by a bot, how many are done, and the latest user activity among
+ * them (the last user message, else creation), incognito ones left out: the recent order keeps a project's place with it.
+ */
+export function archivedThreadCounts(db: Database): Map<string, { archived: number; done: number; activity: number | null }> {
   const rows = db
-    .query(`SELECT project_id, COUNT(*) AS count, COUNT(done_at) AS done FROM threads WHERE archived = 1
+    .query(`SELECT project_id, COUNT(*) AS count, COUNT(done_at) AS done,
+      MAX(CASE WHEN incognito = 0 THEN COALESCE((SELECT MAX(created_at) FROM messages WHERE thread_id = threads.id AND role = 'user'), created_at) END) AS activity
+      FROM threads WHERE archived = 1
       AND (parent_thread_id IS NULL OR EXISTS (SELECT 1 FROM threads parent WHERE parent.id = threads.parent_thread_id AND parent.agent_session_id IS NOT NULL))
-      AND project_id IS NOT NULL AND id NOT IN (SELECT thread_id FROM thread_deletions) GROUP BY project_id`).all() as { project_id: string; count: number; done: number }[];
-  return new Map(rows.map(row => [row.project_id, { archived: row.count, done: row.done }]));
+      AND project_id IS NOT NULL AND id NOT IN (SELECT thread_id FROM thread_deletions) GROUP BY project_id`).all() as { project_id: string; count: number; done: number; activity: number | null }[];
+  return new Map(rows.map(row => [row.project_id, { archived: row.count, done: row.done, activity: row.activity }]));
 }
 
 export interface ProjectIconImage {
