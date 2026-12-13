@@ -21,6 +21,8 @@
    */
   let resources = $state<string | null>(null);
   function saveResources(): void {
+    // Before this thread's settings arrive, what is shown is a fallback: saving it would overwrite the saved ones.
+    if (!view) return;
     if (resources !== null && resources !== config.resources) configure({ resources });
     resources = null;
   }
@@ -33,7 +35,7 @@
   }
 
   function configure(patch: Partial<CoordinationConfig>): void {
-    if (!store.owner) return;
+    if (!store.owner || !view) return;
     void store.configureCoordination({ ...config, ...patch });
   }
 

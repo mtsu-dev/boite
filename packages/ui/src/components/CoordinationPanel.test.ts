@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
@@ -104,4 +104,22 @@ test('the summary follows Across projects and machines, and typed resources surv
   component = undefined;
   await settle();
   expect(active.coordination?.config.resources).toBe('Owns the release notes and the changelog');
+});
+
+test('resources left before the settings arrive save nothing, so the saved mode and reach stay as they are', async () => {
+  store = new Store();
+  store.attach(new FakeClient({ delayMs: 0, principal: 'owner', coreId: 'core-owner' }));
+  await store.connect();
+  await store.open('t-trace');
+  const configure = vi.spyOn(store, 'configureCoordination');
+  component = mount(CoordinationPanel, { target: document.body, props: { store, threadId: 't-trace' } });
+  flushSync();
+  expect(store.coordination?.self.threadId).not.toBe('t-trace');
+  document.querySelector<HTMLDetailsElement>('details.options')!.open = true;
+  const resources = document.querySelector<HTMLTextAreaElement>('[data-testid="coordination-resources"]')!;
+  resources.value = 'Owns the UI';
+  resources.dispatchEvent(new Event('input', { bubbles: true }));
+  resources.dispatchEvent(new Event('blur'));
+  await settle();
+  expect(configure).not.toHaveBeenCalled();
 });
