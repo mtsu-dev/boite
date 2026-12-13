@@ -51,7 +51,7 @@ test('a delta inside a paragraph returns the same blocks, so nothing downstream 
 
 test('a numbered list continues after an indented fence in an item', () => {
   const source = '4. Run:\n   ~~~sh\n   bun run check\n   ~~~\n\n1. Next\n\n';
-  const expected = '<ol start="4"><li>Run: ~~~sh bun run check ~~~</li><li>Next</li></ol>';
+  const expected = '<ol start="4"><li>Run:<pre data-language="sh"><code>bun run check</code></pre></li><li>Next</li></ol>';
   expect(renderMarkdown(source)).toBe(expected);
   for (const live of [true, false]) {
     expect(paragraphBlocks(source, live).map(block => renderMarkdown(block)).join('')).toBe(expected);

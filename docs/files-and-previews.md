@@ -79,6 +79,9 @@ file is not there loses its underline.
 
 - Markdown links, bare web addresses, absolute paths, `file:///` links and
   paths written in inline code become links.
+- A Steam link that starts a game or opens its store page, such as
+  `steam://run/480`, opens Steam, with the setting on or off. Other app links,
+  and Steam links that pass launch options, stay text.
 - A click on a file of the conversation's folder opens it in the side panel,
   at its line. A picture or a video opens in the viewer.
 - A path on your computer, such as a mapped drive `N:\dev\game.exe` named by

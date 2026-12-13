@@ -26,7 +26,8 @@ function escape(text: string): string {
 }
 
 
-export const HEADING = /^(#{1,6})\s+(.+)$/;
+// A closing run of `#` after a space is not part of the title.
+export const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
 
 /** The anchor a heading titled `title` gets: what a `#fragment` link to it names. */
 function headingId(title: string): string {
@@ -92,6 +93,8 @@ export function blockText(text: string): string {
 
 interface ListItem extends ListLine {
   task: 'open' | 'done' | null;
+  /** Fenced blocks written under the item, drawn after its text. */
+  blocks: (() => string)[];
   children: ListItem[];
 }
 
@@ -108,7 +111,7 @@ function renderItems(items: ListItem[], rich = false): string {
       html.push(`<${tag}${start}>`);
     }
     const nested = item.children.length > 0 ? renderItems(item.children, rich) : '';
-    const content = inline(item.text, rich);
+    const content = inline(item.text, rich) + item.blocks.map(block => block()).join('');
     if (item.task === null) html.push(`<li>${content}${nested}</li>`);
     else {
       const checked = item.task === 'done' ? ' checked' : '';
@@ -326,9 +329,15 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
     if (blank && !(root && item && continuesOrderedList(root, item))) flushList();
     blank = false;
 
-    // An indented line under an open item belongs to the item, a fence included, as it always has.
+    // An indented line under an open item belongs to the item, a fence included: there it
+    // stays code, never a drawing, so streaming has nothing to hold back (`DrawingScan`).
     const followsItem = root !== null && LIST_CONT.test(line);
-    const fence = followsItem ? null : readFence(lines, index, rich, copyLabel);
+    const fence = readFence(lines, index, rich, copyLabel, !followsItem);
+    if (fence && followsItem) {
+      list?.appendBlock(fence.html);
+      index = fence.end;
+      continue;
+    }
     if (fence) {
       flushAll();
       html?.push(fence.html());
@@ -408,19 +417,19 @@ function walkMarkdown(source: string, rich: boolean, html: string[] | null, prev
 interface Block { html: () => string; end: number }
 
 /** A fenced block under the grammar of `lib/fences.ts`, its code shifted left by the opening line's indent. */
-function readFence(lines: string[], start: number, rich: boolean, copyLabel?: string): Block | null {
+function readFence(lines: string[], start: number, rich: boolean, copyLabel?: string, drawn = true): Block | null {
   const fence = openFence(lines[start] ?? '');
   if (!fence) return null;
   let end = start + 1;
   while (end < lines.length && !closesFence(lines[end] ?? '', fence)) end++;
-  return { html: () => renderFence(lines, start, end, fence, rich, copyLabel), end };
+  return { html: () => renderFence(lines, start, end, fence, rich, copyLabel, drawn), end };
 }
 
-function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean, copyLabel?: string): string {
+function renderFence(lines: string[], start: number, end: number, fence: Fence, rich: boolean, copyLabel?: string, drawn = true): string {
   const outdent = new RegExp(`^ {0,${fence.indent}}`);
   const source = lines.slice(start + 1, end).map(line => line.replace(outdent, '')).join('\n');
   // Only a closed block is drawn: one still being written stays code.
-  const closed = end < lines.length;
+  const closed = drawn && end < lines.length;
   const name = fenceLanguage(fence);
   const kind = name.toLowerCase();
   if (closed && kind === 'math' && source.trim()) {
@@ -499,6 +508,7 @@ class MarkdownList {
       ...item,
       text: task ? task[2]! : item.text,
       task: task ? (task[1] === ' ' ? 'open' : 'done') : null,
+      blocks: [],
       children: [],
     };
     while (this.stack.length && this.stack[this.stack.length - 1]!.indent >= entry.indent) this.stack.pop();
@@ -506,6 +516,10 @@ class MarkdownList {
     if (parent) parent.children.push(entry);
     else this.items.push(entry);
     this.stack.push(entry);
+  }
+
+  appendBlock(html: () => string): void {
+    this.stack[this.stack.length - 1]!.blocks.push(html);
   }
 
   appendText(line: string): void {

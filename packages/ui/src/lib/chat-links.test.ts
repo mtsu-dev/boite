@@ -68,6 +68,11 @@ test('markup, executable schemes and remote file shares cannot turn into active 
   expect(renderMarkdown('```\n[local](file.txt)\n```', true)).not.toContain('<a');
 });
 
+test('a Steam link opens a game or its page by id and passes no launch arguments', () => {
+  for (const value of ['steam://run/480', 'steam://rungameid/480', 'steam://store/480', 'steam://install/480']) expect(chatLink(value)).toEqual({ kind: 'app', target: value });
+  for (const value of ['steam://run/480//-console', 'steam://run/480 -x', 'steam://open/console', 'steam://retailinstall/x', 'ms-msdt:/id']) expect(chatLink(value)).toBeNull();
+});
+
 test('path detection handles long slash sequences without repeated backtracking', () => {
   expect(fileLike(`-/${'!/'.repeat(10000)} `)).toBe(false);
   expect(fileLike('src/nested/file.ts:12')).toBe(true);

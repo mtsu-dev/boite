@@ -2,7 +2,25 @@ import { escapeHtml, fileLinkHtml } from './file-links';
 
 export { escapeHtml };
 
-export type ChatLink = { kind: 'web' | 'file' | 'anchor' | 'email'; target: string; line?: number };
+export type ChatLink = { kind: 'web' | 'file' | 'anchor' | 'email' | 'app'; target: string; line?: number };
+
+/**
+ * App links an answer may hand to the system beside the web and mail. Each is
+ * pinned to a shape that carries an id and no launch arguments:
+ * `steam://run/<id>//-arg` once passed options to a game. Keep this list and
+ * the shell's opener scope (`apps/shell/src-tauri/capabilities/default.json`)
+ * in step.
+ */
+const APP_LINKS = [/^steam:\/\/(?:run|rungameid|store|install)\/\d+\/?$/i];
+
+export function appLink(target: string): boolean {
+  return APP_LINKS.some((pattern) => pattern.test(target));
+}
+
+/** An `href` that leaves the app: the system browser, the mail client or a registered app. */
+export function externalHref(href: string): boolean {
+  return /^https?:\/\//i.test(href) || /^mailto:/i.test(href) || appLink(href);
+}
 
 /**
  * A bare local address with its port, `192.168.1.117:7337` or `localhost:3000/admin`:
@@ -21,6 +39,7 @@ export function chatLink(raw: string): ChatLink | null {
     try { return { kind: 'web', target: new URL(target).href }; } catch { return null; }
   }
   if (/^mailto:[^\s]+$/i.test(target)) return { kind: 'email', target };
+  if (appLink(target)) return { kind: 'app', target };
   if (target.startsWith('#')) return { kind: 'anchor', target };
   if (/^file:\/\//i.test(target)) {
     try {
@@ -114,7 +133,7 @@ const RELATIVE_PATH = String.raw`((?:[\w@.-]+[\\/])+[\w@.-]+\.[\w.-]+(?::\d+)?)`
  * absolute path, which would otherwise take `/thr_x` out of `machine/thr_x`,
  * and is no thread where a path goes on around it (`thr_x.ts`, `src\thr_x`).
  */
-const OTHER_TOKENS = String.raw`<((?:https?:\/\/|mailto:)[^>\s]+)>|https?:\/\/[^\s<>]+|` + `${RELATIVE_PATH}|(${THREAD_TOKEN})(?![\\w/\\\\-]|\\.\\w)|${ABSOLUTE_PATH}`;
+const OTHER_TOKENS = String.raw`<((?:https?:\/\/|mailto:|steam:\/\/)[^>\s]+)>|(?:https?|steam):\/\/[^\s<>]+|` + `${RELATIVE_PATH}|(${THREAD_TOKEN})(?![\\w/\\\\-]|\\.\\w)|${ABSOLUTE_PATH}`;
 
 const SPACE = /\s/;
 
@@ -271,7 +290,7 @@ export function* linkTokens(text: string): Generator<LinkToken> {
       }
       const before = match.index === 0 ? '' : text[match.index - 1]!;
       // An absolute path starts a word: `image/png`, `cwd/project` and `` `a`/`b` `` name no root.
-      const rooted = match[1] === undefined && match[2] === undefined && !/^https?:/i.test(match[0]);
+      const rooted = match[1] === undefined && match[2] === undefined && !/^(?:https?|steam):/i.test(match[0]);
       if (rooted && /[\w`.)\]}-]/.test(before)) { tokens.lastIndex = match.index + 1; continue; }
       if (match[2] === undefined || !before || !/[\w:]/.test(before)) return { index: match.index, text: match[0], auto: match[1] };
       absoluteAt.lastIndex = match.index;

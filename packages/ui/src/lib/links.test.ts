@@ -1,0 +1,42 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { installExternalLinks } from './links';
+
+afterEach(() => {
+  document.body.innerHTML = '';
+  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+});
+
+function click(href: string): void {
+  document.body.innerHTML = `<main><a href="${href}">go</a></main>`;
+  const root = document.querySelector('main')!;
+  const uninstall = installExternalLinks(root);
+  // jsdom cannot navigate: the document stops the default after the listener under test ran.
+  const stop = (event: Event) => event.preventDefault();
+  document.addEventListener('click', stop);
+  root.querySelector('a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+  document.removeEventListener('click', stop);
+  uninstall();
+}
+
+test('the app hands web, mail and Steam game links to the system, nothing else', async () => {
+  const invoke = vi.fn(async () => {});
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+  for (const href of ['https://example.test/', 'mailto:a@example.test', 'steam://run/480']) {
+    click(href);
+    await vi.waitFor(() => expect(invoke).toHaveBeenLastCalledWith('plugin:opener|open_url', expect.objectContaining({ url: href }), undefined));
+  }
+  invoke.mockClear();
+  click('steam://run/480//-dev');
+  click('ms-msdt:/id');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+test('a browser opens a Steam link itself instead of in a blank tab', () => {
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  click('steam://run/480');
+  expect(open).not.toHaveBeenCalled();
+  click('https://example.test/');
+  expect(open).toHaveBeenCalledWith('https://example.test/', '_blank', 'noopener,noreferrer');
+  open.mockRestore();
+});

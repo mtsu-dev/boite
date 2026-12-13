@@ -10,6 +10,7 @@
  * link in place of the app.
  */
 
+import { appLink, externalHref } from './chat-links';
 import { desktopShell, tauriApp } from './shell-platform';
 
 
@@ -63,7 +64,9 @@ export function installExternalLinks(root: HTMLElement): () => void {
     if (!(anchor instanceof HTMLAnchorElement)) return;
 
     const href = anchor.getAttribute('href') ?? '';
-    if (!/^https?:\/\//i.test(href) && !/^mailto:/i.test(href)) return;
+    if (!externalHref(href)) return;
+    // A browser hands an app link (`steam://`) to the system itself; a new tab would stay blank.
+    if (appLink(href) && !tauriApp()) return;
     let origin: string;
     try {
       origin = new URL(href).origin;
