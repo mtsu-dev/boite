@@ -5,6 +5,9 @@ import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import { announcements, MOVED_ID } from '../lib/announcements.svelte';
 import { appUpdater, type UpdateSnapshot } from '../lib/app-update.svelte';
+import { inbox } from '../lib/inbox.svelte';
+import { activityReturn } from '../lib/activity-return.svelte';
+import { strings } from '../lib/strings';
 import ActivityList from './ActivityList.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -101,4 +104,88 @@ test('with nothing but the news in Activity, its heading carries Mark all as rea
   document.querySelector<HTMLButtonElement>('[data-testid=activity-news] [data-testid=activity-mark-all-read]')!.click();
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
   expect(call).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
+});
+
+/** The seed over the fake core: t-scheduler asks a question, t-bench a permission, t-trace failed, t-descriptors finished by its agent. */
+async function seeded(): Promise<void> {
+  client = new FakeClient({ delayMs: 0 });
+  store = new Store(); store.attach(client); await store.connect();
+  store.threads = store.threads.map(thread =>
+    thread.id === 't-trace' ? { ...thread, status: 'error', unread: true }
+      : thread.id === 't-descriptors' ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null }
+        : thread);
+  workspace.machines = [{ id: 'local', label: 'Local', store }];
+}
+const listed = () => [...document.querySelectorAll<HTMLElement>('[data-thread-id]')].map(row => row.dataset.threadId);
+
+test('requests filter by type with their numbers; the way back from a thread keeps the filter, and a type answered gives the whole list back', async () => {
+  await seeded();
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  const filters = () => [...document.querySelectorAll<HTMLElement>('[data-testid=activity-filter]')]
+    .map(button => [button.dataset.kind, button.querySelector('.ui-label')!.textContent, button.querySelector('.n')!.textContent, button.getAttribute('aria-pressed')]);
+  expect(filters()).toEqual([
+    ['all', strings.activity.filter.all, '3', 'true'],
+    ['question', strings.activity.filter.question, '1', 'false'],
+    ['permission', strings.activity.filter.permission, '1', 'false'],
+    ['failed', strings.activity.filter.failed, '1', 'false']
+  ]);
+  const pick = (kind: string) => document.querySelector<HTMLButtonElement>(`[data-testid=activity-filter][data-kind=${kind}]`)!.click();
+  pick('question');
+  await settle();
+  // The questions alone: no permission, no failure, no update under them.
+  expect(listed()).toEqual(['t-scheduler']);
+  expect(document.querySelector('[data-testid=activity-updates]')).toBeNull();
+  // Out to the thread an answer opened, then back by the way back: the same filter.
+  await unmount(mounted!);
+  activityReturn.back = { scroll: 0, index: 0 };
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  expect(filters().find(([kind]) => kind === 'question')?.[3]).toBe('true');
+  expect(listed()).toEqual(['t-scheduler']);
+  // The question answered, its type empties: every request again.
+  const question = store.pendingQuestions.find(entry => entry.threadId === 't-scheduler')!;
+  await store.skipQuestion('t-scheduler', question.id);
+  await vi.waitFor(async () => { await settle(); expect(filters().map(([kind, , , pressed]) => [kind, pressed])).toEqual([['all', 'true'], ['permission', 'false'], ['failed', 'false']]); });
+  expect(listed()).toEqual(expect.arrayContaining(['t-bench', 't-trace', 't-descriptors']));
+  // A visit by hand starts on every request.
+  pick('failed');
+  await settle();
+  await unmount(mounted!);
+  activityReturn.back = null;
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  expect([inbox.kind, filters()[0]![3]]).toEqual(['all', 'true']);
+});
+
+test("the finished threads' title carries the middle click as a button with its number: read, not archived", async () => {
+  await seeded();
+  const call = vi.spyOn(client, 'call');
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
+  expect(button.closest('.updates-head')?.querySelector('[data-testid=activity-updates]')).not.toBeNull();
+  expect(button.textContent).toBe('Mark 1 as read');
+  expect(button.title).toBe(strings.activity.markFinishedHint);
+  button.click();
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-mark-finished]')).toBeNull(); });
+  const marked = call.mock.calls.filter(([method]) => method === 'threads.markRead').map(([, params]) => (params as { threadId: string }).threadId);
+  expect(marked).toEqual(['t-descriptors']);
+  // Nothing archived, and the failure and the requests stay.
+  expect(call.mock.calls.some(([method]) => method === 'threads.archive' || method === 'threads.remove')).toBe(false);
+  expect(listed()).toEqual(expect.arrayContaining(['t-trace', 't-scheduler', 't-bench']));
+});
+
+test('the failure filter counts the sub-agent when its parent is idle', async () => {
+  await seeded();
+  const parent = { ...store.threads.find(t => t.id === 't-trace')!, id: 'idle-parent', status: 'idle' as const, unread: false };
+  store.threads = [...store.threads, parent, { ...parent, id: 'failed-child', status: 'error', unread: true, parentThreadId: parent.id }];
+  mounted = mount(ActivityList, { target: document.body, props: { store } });
+  await settle();
+  const failed = document.querySelector<HTMLButtonElement>('[data-testid=activity-filter][data-kind=failed]')!;
+  expect(failed.querySelector('.n')!.textContent).toBe('2');
+  failed.click();
+  await settle();
+  expect(listed()).toEqual(expect.arrayContaining(['t-trace', parent.id, 'failed-child']));
+  expect(listed()).not.toContain('t-scheduler');
 });

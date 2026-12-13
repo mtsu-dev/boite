@@ -15,6 +15,7 @@ import HomePage from './HomePage.svelte';
 import SidebarContacts from './SidebarContacts.svelte';
 import SidebarFoot from '../SidebarFoot.svelte';
 import ContactRequestNotice from './ContactRequestNotice.svelte';
+import ContactInboxRows from './ContactInboxRows.svelte';
 
 let components: ReturnType<typeof mount>[] = [];
 let opened: Store | undefined;
@@ -673,4 +674,26 @@ test('the Operator card links the mochi, lists the threads in touch with an End 
   // The link opens the bot on the Bots page, which Contacts never goes without.
   one<HTMLButtonElement>('home-bot-open')!.click();
   expect(store.page).toBe('agents');
+});
+
+test('a request Activity shows loses its bubble and lights its row instead; leaving Activity brings the bubble back', async () => {
+  const store = await connect();
+  store.page = 'settings';
+  desktop(store);
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
+  // Activity draws the same request: one alert, on its row.
+  const rows = mount(ContactInboxRows, { target: document.body, props: { store } });
+  await vi.waitFor(() => { flushSync(); expect(one('activity-contact')).not.toBeNull(); });
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).toBeNull(); });
+  expect(one('activity-contact')!.dataset.flash).toBe('true');
+  expect(inbox.flash).toBe('home:creq-pending');
+  // A phone keeps Activity mounted, covered by the conversation.
+  await unmount(rows);
+  const hidden = mount(ContactInboxRows, { target: document.body, props: { store, visible: false } });
+  await vi.waitFor(() => { flushSync(); expect(one('activity-contact')).not.toBeNull(); });
+  expect(inbox.listed.size).toBe(0);
+  // Elsewhere the bubble alerts again.
+  await unmount(hidden);
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
+  expect(inbox.flash).toBeNull();
 });

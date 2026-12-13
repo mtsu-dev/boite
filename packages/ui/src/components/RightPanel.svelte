@@ -78,7 +78,6 @@
   });
 
   let tabs = $state<HTMLDivElement | undefined>(undefined);
-  let tabsWidth = $state(0);
   let root = $state<HTMLElement | undefined>(undefined);
   let overflowing = $state(false);
   let dragging = $state(false);
@@ -157,24 +156,17 @@
     if (!node) return;
     // The strip is remeasured when its width or its content changes: the showing tab carries its name.
     void surfaces.length;
-    void panel.activeSurfaceId;
-    return observeStripOverflow(node, (width, overflows) => {
-      tabsWidth = width;
+    const id = panel.activeSurfaceId;
+    return observeStripOverflow(node, (overflows) => {
       overflowing = overflows;
+      // A quick drag out and back can leave the width unchanged but clamp
+      // scrollLeft. Reveal on each measurement, never on a manual scroll.
+      if (id) {
+        const tab = node.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
+        tab?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'instant' });
+      }
       readEdges();
     });
-  });
-
-  // Reveal the selection when the strip narrows, including a resize that keeps
-  // both chevrons. Scrolling the strip by hand does not change its width.
-  $effect(() => {
-    const id = panel.activeSurfaceId;
-    void tabsWidth;
-    if (!id || !tabs) return;
-    const tab = tabs.querySelector<HTMLElement>(`[data-surface-id="${CSS.escape(id)}"]`);
-    // The chevrons can resize the strip again before a smooth scroll reaches the tab.
-    // Keep the selection in view immediately. The chevron buttons still scroll smoothly.
-    tab?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'instant' });
   });
 
   /** The X shuts the panel and hands the keys to the header's door that opens it again; clicked, it left them on the page. */

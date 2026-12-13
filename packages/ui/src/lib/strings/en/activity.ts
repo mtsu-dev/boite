@@ -89,6 +89,11 @@ export const strings = {
     completed: 'Completed',
     /** The first line of each Activity card: what kind of decision it is, so its verbs are expected, or what happened (an update). */
     kind: { permission: 'Permission', question: 'Question', request: 'Contact request', mail: 'Held message', failed: 'Failed', stopped: 'Stopped', done: 'Done', news: 'News' },
+    /** Activity's filter over what needs the user, each type with its number; All lists every request. */
+    filter: { label: 'Show requests by type', all: 'All', question: 'Questions', permission: 'Permissions', failed: 'Failures', contacts: 'Contacts' },
+    /** Beside "Done by their agent": the list foot's middle click on Activity as a button, with how many it reads. */
+    markFinished: 'Mark {count} as read',
+    markFinishedHint: 'Marks the threads their agent finished as read: they leave Activity and go to Done. Nothing is archived. A middle click on Activity does the same.',
     /** Under a text cut at four lines in Activity: it unfolds in place, then folds back. */
     textAll: 'Show all',
     textLess: 'Show less'

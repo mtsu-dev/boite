@@ -43,7 +43,7 @@ test('an unreachable remembered machine appears as a problem without counting as
   await page.waitFor(`!!document.querySelector('[data-testid=status-connection] [data-testid=machine-offline]')`, 15_000);
   expect(await page.evaluate(`!!document.querySelector('[data-testid=status-connection] [data-testid=machine-online]')`)).toBe(false);
   // The rail draws one icon and no words; its label counts the machine in trouble.
-  expect(await page.evaluate(`document.querySelector('[data-testid=machine-status]').getAttribute('aria-label')`)).toContain('1 need attention');
+  expect(await page.evaluate(`document.querySelector('[data-testid=machine-status]').getAttribute('aria-label')`)).toContain('1 needs attention');
   await page.click('[data-testid=machine-status]');
   await page.waitFor(`document.querySelector('[data-testid=status-connection]')?.textContent.includes('Build server')`);
   await capture('polish-machine-problem.png');

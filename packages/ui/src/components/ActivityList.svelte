@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Store } from '../lib/store.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { activityFeed, feedGroups } from '../lib/activity-feed';
+  import { activityFeed, feedGroups, feedTarget } from '../lib/activity-feed';
   import { contactsShownAnywhere } from '../lib/contacts-anywhere';
   import { contactsParts } from '../lib/contacts-entry';
   import { feedPlace, feedThread, inbox } from '../lib/inbox.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { strings } from '../lib/strings';
+  import ActivityFilters from './ActivityFilters.svelte';
+  import ActivityUpdates from './ActivityUpdates.svelte';
   import { count } from '../lib/format';
   import ActivityRow from './ActivityRow.svelte';
   import MarkAllRead from './MarkAllRead.svelte';
@@ -33,6 +35,9 @@
   const updates = $derived(feedGroups(rows.filter(row => row.section === 'updates')));
   /** The section's number, the rail's badge's: its rows (a sub-agent counts on its parent) and what contacts ask. */
   const needsCount = $derived(needs.length + inbox.contacts);
+
+  const kind = $derived(inbox.kind);
+  const shownNeeds = $derived(kind === 'all' ? needs : needs.filter(({ row, helpers }) => feedTarget(row, helpers).kind === kind));
   const now = $derived(minuteClock.now);
 
   let ContactInboxRows = $state<typeof import('./home/ContactInboxRows.svelte').default>();
@@ -72,13 +77,16 @@
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-      <MarkAllRead {rows} />
+      {#if kind === 'all'}<MarkAllRead {rows} />{/if}
     </div>{/if}
-    {#if ContactInboxRows && contactsShownAnywhere(store)}<ContactInboxRows {store} />{/if}
-    {#each needs as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
-    {#if updates.length > 0}<h2 class="section-label" data-testid="activity-updates">{strings.mobile.feed.updates}</h2>{/if}
-    {#each updates as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
-    {#if rows.length === 0 && inbox.contacts === 0}
+    <ActivityFilters {needs} contacts={inbox.contacts} />
+    {#if ContactInboxRows && contactsShownAnywhere(store) && (kind === 'all' || kind === 'contacts')}<ContactInboxRows {store} />{/if}
+    {#each shownNeeds as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
+    {#if kind === 'all'}
+      {#if updates.length > 0}<ActivityUpdates {rows} />{/if}
+      {#each updates as { row, helpers } (`${row.machine.id}:${row.thread.id}`)}<ActivityRow {row} {helpers} {now} />{/each}
+    {/if}
+    {#if kind === 'all' && rows.length === 0 && inbox.contacts === 0}
       <!-- Nothing waits: the app's one empty view, small, with the one thing left to do. -->
       <EmptyState line={strings.mobile.emptyActivity} testid="activity-empty" robot={null} small>
         {#snippet action()}<button type="button" class="primary" data-testid="activity-new-thread" onclick={newThread}>{strings.sidebar.newThread}</button>{/snippet}
@@ -86,7 +94,7 @@
     {/if}
     <!-- The Boite team's news after it all, under the updates: read, not answered, so outside Needs you, and dismissed
          as the updates are (ActivityNews.svelte). -->
-    <Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={needsCount === 0 && rows.length === 0} />{/snippet}</Deferred>
+    {#if kind === 'all'}<Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={needsCount === 0 && rows.length === 0} />{/snippet}</Deferred>{/if}
   </div>
 </section>
 
@@ -116,7 +124,6 @@
   /* A section's name over its rows, from the rows' text edge; the next section stands off the last row. */
   /* From the rows' tile edge (ThreadCard's compact 10 px). */
   h2 { margin: 0 0 var(--space-2) 10px; }
-  .feed-head ~ h2 { margin-top: var(--space-6); }
   /* The first line and Mark all as read on its right edge, centred on the line's words. */
   .feed-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: var(--control-sm); margin-bottom: var(--space-2); }
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }

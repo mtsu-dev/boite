@@ -80,6 +80,9 @@ export const fr: Translation = {
     in_progress: 'En cours',
     completed: 'Terminée',
     kind: { permission: 'Permission', question: 'Question', request: 'Demande de contact', mail: 'Message retenu', failed: 'Échec', stopped: 'Arrêtée', done: 'Terminé', news: 'Nouvelle' },
+    filter: { label: 'Afficher les demandes par type', all: 'Toutes', question: 'Questions', permission: 'Permissions', failed: 'Échecs', contacts: 'Contacts' },
+    markFinished: 'Marquer {count} comme lus',
+    markFinishedHint: "Marque comme lus les fils que leur agent a finis : ils quittent Activité et vont dans Terminés. Rien n'est archivé. Un clic molette sur Activité fait de même.",
     textAll: 'Tout afficher',
     textLess: 'Afficher moins'
   }
