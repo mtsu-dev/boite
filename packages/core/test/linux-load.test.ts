@@ -593,6 +593,73 @@ describe('a thread load on Linux', () => {
   });
 });
 
+describe('an agent BoiteOS runs in its thread sandbox', () => {
+  const SLICES = '/sys/fs/cgroup/agents.slice';
+  const argv = ['/home/u/.local/bin/claude', '--model', 'opus'];
+
+  /** `os agent exec` as the core spawns it: its own memory is a relay's. */
+  function shim(proc: FakeProc, pid: number, birth: number, cwd: string): void {
+    proc.files.set(`/proc/${pid}/stat`, stat(pid, 1, 0, 'os', 1, birth));
+    proc.files.set(`/proc/${pid}/status`, status(240));
+    proc.files.set(`/proc/${pid}/cmdline`, ['/usr/bin/os', 'agent', 'exec', '--', ...argv, ''].join('\0'));
+    proc.files.set(`/proc/${pid}/cwd`, cwd);
+    proc.files.set(`/proc/${pid}/task/${pid}/children`, '');
+  }
+
+  /** osd's `thread-enter` at the root of an agent scope, its agent and that agent's tool. */
+  function scope(proc: FakeProc, thread: string, id: number, enter: number, birth: number, cwd: string, agentKb: number): void {
+    const dir = `${SLICES}/agents-${thread}.slice`;
+    proc.files.set(SLICES, [...new Set([...(proc.files.get(SLICES) ?? '').split('\n').filter(Boolean), `agents-${thread}.slice`, 'cgroup.procs'])].join('\n'));
+    proc.files.set(dir, [...(proc.files.get(dir) ?? 'cgroup.procs').split('\n'), `boiteos-agent-${thread}-${id}.scope`].join('\n'));
+    proc.files.set(`${dir}/boiteos-agent-${thread}-${id}.scope/cgroup.procs`, `${enter}\n${enter + 1}\n`);
+    proc.files.set(`/proc/${enter}/stat`, stat(enter, 0, 0, 'osd', 1, birth));
+    proc.files.set(`/proc/${enter}/status`, status(800));
+    proc.files.set(`/proc/${enter}/cmdline`, ['osd', 'thread-enter', thread, '--agent', '--exit-file', `/run/boiteos/agents/a${id}.exit`, '--cwd', cwd, '--', ...argv, ''].join('\0'));
+    proc.files.set(`/proc/${enter}/task/${enter}/children`, `${enter + 1}`);
+    proc.files.set(`/proc/${enter + 1}/stat`, stat(enter + 1, 50, 0, 'claude', enter, birth + 1));
+    proc.files.set(`/proc/${enter + 1}/status`, status(agentKb));
+    proc.files.set(`/proc/${enter + 1}/task/${enter + 1}/children`, `${enter + 2}`);
+    // Its Bash tool sits in another cgroup (work-<t>.slice) but keeps the agent as its parent.
+    proc.files.set(`/proc/${enter + 2}/stat`, stat(enter + 2, 5, 0, 'bash', enter + 1, birth + 2));
+    proc.files.set(`/proc/${enter + 2}/status`, status(4000));
+    proc.files.set(`/proc/${enter + 2}/task/${enter + 2}/children`, '');
+  }
+
+  test('a thread counts the agent the shim started in the sandbox and its tools, not only the shim', () => {
+    const proc = new FakeProc();
+    shim(proc, 100, 1000, '/w/a');
+    // An older agent of the same checkout, another checkout's agent, then this shim's own.
+    scope(proc, 'ta', 1, 300, 900, '/w/a', 70_000);
+    scope(proc, 'tb', 2, 400, 1005, '/w/b', 90_000);
+    scope(proc, 'ta', 3, 500, 1002, '/w/a', 50_000);
+    const load = new LinuxLoad(2, proc.read, proc.now);
+    load.add('thr', 100);
+
+    const first = load.sample('thr');
+    expect(first).toMatchObject({ processes: 4, memoryBytes: (240 + 800 + 50_000 + 4000) * 1024 });
+    // The core cannot signal them; the memory guard leaves them to osd.
+    expect(first?.workingSets?.filter(set => set.sandboxed).map(set => set.pid)).toEqual([500, 501, 502]);
+    proc.at += 1000;
+    proc.files.set('/proc/501/stat', stat(501, 150, 0, 'claude', 500, 1003));
+    // 100 ticks of the agent in 1 s, on 2 CPUs.
+    expect(load.sample('thr')?.cpuPercent).toBe(50);
+  });
+
+  test('two shims of one checkout with the same command each get their own agent', () => {
+    const proc = new FakeProc();
+    shim(proc, 100, 1000, '/w/a');
+    shim(proc, 200, 1010, '/w/a');
+    scope(proc, 'ta', 1, 300, 1001, '/w/a', 10_000);
+    scope(proc, 'ta', 2, 400, 1011, '/w/a', 20_000);
+    const load = new LinuxLoad(2, proc.read, proc.now);
+    load.add('second', 200);
+    load.add('first', 100);
+
+    expect(load.sample('second')).toMatchObject({ processes: 4, memoryBytes: (240 + 800 + 20_000 + 4000) * 1024 });
+    expect(load.sample('first')).toMatchObject({ processes: 4, memoryBytes: (240 + 800 + 10_000 + 4000) * 1024 });
+  });
+});
+
 describe('the registry on the Linux backend', () => {
   let directory: string;
   let previousDataDir: string | undefined;

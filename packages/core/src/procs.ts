@@ -844,7 +844,7 @@ export class ProcRegistry {
     for (const measured of sample.workingSets ?? []) {
       const entry = this.#live.get(threadId)?.get(measured.pid);
       if (entry !== undefined) memory?.push({ threadId, pid: measured.pid, exe: entry.record.exe, bytes: measured.committedBytes ?? measured.bytes, root: entry.root });
-      else if (!this.platform.memoryVictimsMustBeRegistered) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
+      else if (!this.platform.memoryVictimsMustBeRegistered && !measured.sandboxed) memory?.push({ threadId, pid: measured.pid, exe: measured.exe ?? 'process', bytes: measured.bytes, root: false });
     }
     return { processes, cpuPercent: sample.cpuPercent, memoryBytes: sample.memoryBytes };
   }
