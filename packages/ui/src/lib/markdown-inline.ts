@@ -36,6 +36,10 @@ function protectPaths(md: MarkdownParser): void {
         if (opening && token.text.endsWith(opening) && token.text.length > opening.length * 2) {
           return { ...token, index: token.index + opening.length, text: token.text.slice(opening.length, -opening.length) };
         }
+        // `__src/a.ts:3__`: the line number ends the path, so the closing run sits after it.
+        if (opening && token.text.length > opening.length && state.src.startsWith(opening, token.index + token.text.length)) {
+          return { ...token, index: token.index + opening.length, text: token.text.slice(opening.length) };
+        }
         return token;
       }).filter(token => fileLike(token.text) && chatLink(token.text)?.kind === 'file');
       paths.set(state, tokens);
@@ -66,7 +70,8 @@ function protectPaths(md: MarkdownParser): void {
 
 /** CommonMark parses the structure before Boite adds automatic file and thread links. */
 function parser(rich: boolean): MarkdownParser {
-  const md = new MarkdownIt({ html: false, linkify: rich });
+  // Plain prose links bare web addresses too, so a `*` or `_` inside one is never emphasis.
+  const md = new MarkdownIt({ html: false, linkify: true });
   md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
   const label = md.helpers.parseLinkLabel;
   const lastBracket = new WeakMap<StateInline, number>();
@@ -99,7 +104,7 @@ function parser(rich: boolean): MarkdownParser {
   md.normalizeLink = value => value;
   md.validateLink = value => {
     const link = chatLink(value);
-    return link !== null && (rich || link.kind === 'web' || link.kind === 'email');
+    return link !== null && (rich || link.kind === 'web' || link.kind === 'email' || link.kind === 'app');
   };
   md.renderer.rules.text = (tokens, index, _options, env) => {
     const text = tokens[index]!.content;
@@ -129,6 +134,15 @@ function parser(rich: boolean): MarkdownParser {
   md.renderer.rules.image = (tokens, index, _options, env) => env?.inLink
     ? escapeHtml(tokens[index]!.content)
     : linkHtml(tokens[index]!.content, String(tokens[index]!.attrGet('src') ?? ''));
+  // Raw HTML stays text, but agents break table cells with `<br>`: that one tag is a line break.
+  md.inline.ruler.before('autolink', 'boite_br', (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 60) return false;
+    const tag = /^<br\s*\/?>/i.exec(state.src.slice(state.pos, state.pos + 8));
+    if (!tag) return false;
+    if (!silent) state.push('hardbreak', 'br', 0);
+    state.pos += tag[0].length;
+    return true;
+  });
   // Prose preserves whitespace, so a newline after <br> would add a second break.
   md.renderer.rules.hardbreak = () => '<br>';
   md.renderer.rules.s_open = () => '<del>';

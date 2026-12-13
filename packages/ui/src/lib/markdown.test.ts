@@ -27,7 +27,34 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('[https://example.test/ `src/a.ts`](https://example.test/page)', true)).toBe('<p><a href="https://example.test/page" target="_blank" rel="noopener noreferrer">https://example.test/ <code>src/a.ts</code></a></p>');
   });
 
+  test('a Steam game link opens in both renderings, bold, autolinked or bare', () => {
+    const steam = (label: string) => `<a href="steam://run/480">${label}</a>`;
+    for (const rich of [false, true]) {
+      expect(renderMarkdown('**[Launch the demo](steam://run/480)**', rich)).toBe(`<p><strong>${steam('Launch the demo')}</strong></p>`);
+      // A path in the label stays the label: one link, never a file link nested in it.
+      expect(renderMarkdown('[`src/main.ts`](steam://run/480)', rich)).toBe(`<p>${steam('<code>src/main.ts</code>')}</p>`);
+      expect(renderMarkdown('<steam://run/480>', rich)).toBe(`<p>${steam('steam://run/480')}</p>`);
+      // Launch arguments are refused: the markdown stays text.
+      expect(renderMarkdown('[x](steam://run/480//-dev)', rich)).toBe('<p>[x](steam://run/480//-dev)</p>');
+    }
+    expect(renderMarkdown('Play: steam://run/480 now', true)).toBe(`<p>Play: ${steam('steam://run/480')} now</p>`);
+  });
+
+  test('plain prose links bare web addresses, so their marks are never emphasis', () => {
+    expect(renderMarkdown('see https://example.test/a_b*c*d.')).toBe('<p>see <a href="https://example.test/a_b*c*d" target="_blank" rel="noopener noreferrer">https://example.test/a_b*c*d</a>.</p>');
+  });
+
+  test('a <br> breaks a line, in a table cell too, while other tags stay text', () => {
+    expect(renderMarkdown('| a |\n|---|\n| 1<br>2<br/>3 <BR /> 4 |')).toContain('<td>1<br>2<br>3 <br> 4</td>');
+    expect(renderMarkdown('<b>x</b> <br onclick=x>')).toBe('<p>&lt;b&gt;x&lt;/b&gt; &lt;br onclick=x&gt;</p>');
+  });
+
+  test('a heading drops its closing hashes', () => {
+    expect(renderMarkdown('## Title ##\n# C#', true)).toBe('<h4 id="title">Title</h4><h3 id="c">C#</h3>');
+  });
+
   test('automatic file paths keep underscores literal inside emphasis and outside code', () => {
+    expect(renderMarkdown('__src/a.ts:3__', true)).toBe(`<p><strong>${fileLinkHtml('src/a.ts:3', 'src/a.ts:3', 'src/a.ts', 3)}</strong></p>`);
     for (const path of ['src/__tests__/a.test.ts', 'src/_generated_/a.ts', '/project/__tests__/a.test.ts']) {
       const link = fileLinkHtml(path, path, path, undefined);
       expect(renderMarkdown(path, true)).toBe(`<p>${link}</p>`);
@@ -90,8 +117,15 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('  ```py title="a.py"\n  x = 1\n   y = 2\n  ```')).toBe('<pre data-language="py"><code>x = 1\n y = 2</code></pre>');
     // A backtick fence's info string has no backtick: that line is inline code.
     expect(renderMarkdown('```a``` b')).toBe('<p><code>a</code> b</p>');
-    // An indented line under an open item stays the item's, as before.
-    expect(renderMarkdown('- step\n  ```sh')).toBe('<ul><li>step ```sh</li></ul>');
+    // An indented fence under an open item is a code block inside that item.
+    expect(renderMarkdown('- step\n  ```sh')).toBe('<ul><li>step<pre data-language="sh"><code></code></pre></li></ul>');
+    expect(renderMarkdown('- item\n  ```ts\n  const x = 1;\n    nested\n  ```\n- next')).toBe(
+      '<ul><li>item<pre data-language="ts"><code>const x = 1;\n  nested</code></pre></li><li>next</li></ul>'
+    );
+    // Text written after the block stays after it.
+    expect(renderMarkdown('- Run:\n  ```sh\n  bun run build\n  ```\n  Then start\n  the app.\n- Next')).toBe(
+      '<ul><li>Run:<pre data-language="sh"><code>bun run build</code></pre>Then start the app.</li><li>Next</li></ul>'
+    );
   });
 
   test('lists nest by indentation, switch kind, and carry task boxes', () => {

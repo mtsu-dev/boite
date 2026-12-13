@@ -51,7 +51,7 @@ test('a delta inside a paragraph returns the same blocks, so nothing downstream 
 
 test('a numbered list continues after an indented fence in an item', () => {
   const source = '4. Run:\n   ~~~sh\n   bun run check\n   ~~~\n\n1. Next\n\n';
-  const expected = '<ol start="4"><li>Run: ~~~sh bun run check ~~~</li><li>Next</li></ol>';
+  const expected = '<ol start="4"><li>Run:<pre data-language="sh"><code>bun run check</code></pre></li><li>Next</li></ol>';
   expect(renderMarkdown(source)).toBe(expected);
   for (const live of [true, false]) {
     expect(paragraphBlocks(source, live).map(block => renderMarkdown(block)).join('')).toBe(expected);
@@ -87,6 +87,10 @@ test('a paragraph being written stops where a diagram, a formula or a view opens
   expect(pendingDrawing('So \\[x')).toEqual({ text: 'So \\[x', drawing: false });
   // A fence shown as code stays code until a matching closing line.
   expect(pendingDrawing('```html\n<p>Hi</p>')).toEqual({ text: '```html\n<p>Hi</p>', drawing: false });
+  // A fence under a list item is code: what it holds never opens a drawing, and its end is seen.
+  const sql = "- SQL\n  ```sql\n  DO $$\n  BEGIN\n  END\n  $$;\n  ```";
+  expect(pendingDrawing(sql)).toEqual({ text: sql, drawing: false });
+  expect(pendingDrawing('- Run:\n  ```sh\n  echo A\n\n  echo B\n  ```\n```mermaid\ngraph LR')).toEqual({ text: '- Run:\n  ```sh\n  echo A\n\n  echo B\n  ```', drawing: true });
   expect(pendingDrawing('```md\nquoted\n```view\n<p>')).toEqual({ text: '```md\nquoted\n```view\n<p>', drawing: false });
   expect(pendingDrawing('```md\nquoted\n```\n```view\n<p>')).toEqual({ text: '```md\nquoted\n```', drawing: true });
   // The shared fence grammar accepts up to three spaces, tilde fences and longer runs.
