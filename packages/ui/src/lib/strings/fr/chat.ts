@@ -350,6 +350,7 @@ export const fr: Translation = {
     },
     editMessage: 'Modifier et renvoyer depuis ici',
     retry: 'Relancer cette réponse',
+    resumeNow: 'Reprendre maintenant',
     fork: 'Bifurquer depuis ici',
     forkHere: 'Bifurquer dans un nouveau fil',
     forkWorktree: 'Bifurquer dans un nouveau worktree',

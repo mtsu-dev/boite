@@ -4,7 +4,7 @@ import { RpcFailure } from '../client';
 import type { StoreContext } from './context';
 
 /**
- * Activity's "Mark all as read": each thread leaves the feed at once, then the
+ * With Move to Done, each finished thread leaves the feed at once, then the
  * core records it, so every client of this machine drops the same rows. A
  * thread the core no longer knows is skipped; one it refused comes back unread
  * and the refusal shows.

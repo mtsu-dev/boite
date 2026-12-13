@@ -2,7 +2,7 @@ import { gatewayPoolHasRoom, LIMIT_SWITCH_NO_QUOTA, limitQuotaRoute, limitWindow
 import { gatewayQuotas, isOpenCodeProvider, quotas } from './accounts';
 import type { FakeContext, FakeMethods } from './context';
 import { delegationConfig } from './delegation';
-import { interruptedInput } from './recovery';
+import { failLastTurn, interruptedInput } from './recovery';
 
 const MINUTE = 60_000;
 
@@ -27,6 +27,11 @@ export function seedRetry(ctx: FakeContext): void {
       ? { kind, turnId: turn.id, at: now + MINUTE, attempt: 1, attempts: 2, resetsAt: null }
       : kind === 'usage-unknown' ? null
         : { kind: 'usage-limit', turnId: turn.id, at: kind === 'usage-switch' ? now : now + 95 * MINUTE, attempt: 1, attempts: 1, resetsAt: kind === 'usage-switch' ? null : now + 94 * MINUTE };
+  // As the core plans it: after a failure, which the answer's card draws, and with the turn offered for a manual resume.
+  if (retry?.kind === 'auto-continue') {
+    failLastTurn(ctx, thread.id, 'API Error: 502 Bad Gateway');
+    thread.recovery = { kind: 'interrupted', turnId: turn.id };
+  }
   thread.retry = retry;
   if (retry === null || retry.kind === 'usage-limit') {
     thread.status = 'error';

@@ -143,7 +143,7 @@ test('filing finished threads leaves failures and decisions; a read failure stay
   expect(after.map(row => [row.thread.id, row.kind]).sort()).toEqual([['asks', 'question'], ['push', 'permission']]);
 });
 
-test('a parent brought in by its failed sub-agent is that failure\'s row: Mark all as read leaves its own finished turn unread', () => {
+test('Move to Done leaves a parent listed for its failed sub-agent unread', () => {
   const threads = [
     thread('parent', { unread: true, updatedAt: NOW - 1_000 }),
     thread('child', { status: 'error', unread: true, parentThreadId: 'parent' as ThreadSummary['parentThreadId'] })

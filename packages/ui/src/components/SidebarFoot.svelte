@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { flushSync } from 'svelte';
+  import { flushSync, type Snippet } from 'svelte';
   import PrivateText from './PrivateText.svelte';
   import { Bot, Inbox, Settings, UsersRound } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
@@ -15,7 +15,7 @@
   import { activityFeed, readableThreads } from '../lib/activity-feed';
   import { subagentsAtWork, threadsAndMochisAtWork, workCountLabel } from '../lib/work-counts';
   import { experimentOn } from '../lib/experiments.svelte';
-  import MachineStatus, { type MachineLine } from './MachineStatus.svelte';
+  import MachineStatus from './MachineStatus.svelte';
   import { whipEntry } from '../lib/whip-entry.svelte';
   import Deferred from './Deferred.svelte';
   import LimitsButton from './LimitsButton.svelte';
@@ -26,7 +26,8 @@
    * what runs on every machine (the conversations and mochis, then their subagents), then machines, updates, limits and Settings on the right. The mochis are
    * at the list's head (SidebarMochis.svelte). Every button opens its own tooltip card above
    * it so nothing clips past the window's left edge, and every popover opens
-   * beside the sidebar column.
+   * beside the sidebar column. One card at a time (`tip`): the last gesture, a pointer over a button or the
+   * keyboard landing on one, picks it; Escape puts away a card the keyboard brought.
    */
   let { store }: { store: Store } = $props();
 
@@ -79,6 +80,35 @@
     return () => cancelAnimationFrame(frame);
   });
 
+  /** The one name card showing: its slot, and whether a pointer (after the tooltip delay) or the keyboard (at once) asked. */
+  let tip = $state<{ slot: string; by: 'pointer' | 'key' } | null>(null);
+  const tipOf = (slot: string) => tip?.slot === slot ? tip.by : undefined;
+  const slotOf = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('[data-slot]')?.dataset['slot'] ?? null : null;
+  /** A finger has no hover: a tap opens the button's own surface, never its card. */
+  function pointerOver(event: PointerEvent) {
+    if (event.pointerType === 'touch') return;
+    const slot = slotOf(event.target);
+    if (slot) { if (tip?.slot !== slot || tip.by !== 'pointer') tip = { slot, by: 'pointer' }; }
+    else if (tip?.by === 'pointer') tip = null;
+  }
+  function pointerLeave() { if (tip?.by === 'pointer') tip = null; }
+  function focusIn(event: FocusEvent) {
+    const slot = slotOf(event.target);
+    let keyed = false;
+    try { keyed = event.target instanceof Element && event.target.matches(':focus-visible'); } catch { /* An engine without the selector shows no card. */ }
+    if (slot && keyed) tip = { slot, by: 'key' };
+  }
+  function focusOut(event: FocusEvent) {
+    if (tip?.by === 'key' && slotOf(event.relatedTarget) !== tip.slot) tip = null;
+  }
+  function footKey(event: KeyboardEvent) {
+    // An open menu takes its own Escape first (Menu.svelte stops it there): this one only meets a card alone.
+    if (event.key !== 'Escape' || !tip) return;
+    tip = null;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   const onActivity = $derived(store.page === 'chat' && inbox.open);
   const onContacts = $derived(store.page === 'home');
   const settingsKey = $derived(store.keyLabel('settings'));
@@ -127,16 +157,17 @@
 {#snippet limitsName(label: string, lines: string[])}
   <span class="rail-name tooltip-surface stack-name" aria-hidden="true" data-testid="limits-card"><span class="ui-label"><PrivateText text={label} /></span>{#each lines as line, index (index)}<span class="ui-label note"><PrivateText text={line} /></span>{/each}</span>
 {/snippet}
-{#snippet machinesName(label: string, hint: string | null, note: string | null, lines: MachineLine[])}
-  <span class="rail-name tooltip-surface machines-name" aria-hidden="true" data-testid="machine-status-card">
-    <span class="title"><span class="ui-label">{label}</span>{#if hint}<span class="ui-label note">· {hint}</span>{/if}</span>{#if note}<span class="ui-label note">{note}</span>{/if}
-    {#each lines as line (line.id)}<span class="machine-line" data-tone={line.tone}><span class="state-dot" aria-hidden="true"></span><span class="ui-label">{line.name}</span><span class="ui-label note">{line.state}</span></span>{/each}
-  </span>
+<!-- The machines' card is their menu's own surface, inert (MachineStatus.svelte): one place, one width, one order. -->
+{#snippet machinesName(body: Snippet)}
+  <span class="rail-name machines-name" aria-hidden="true" data-testid="machine-status-card">{@render body()}</span>
 {/snippet}
 
-<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} class:t5={tight >= 5} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot">
+<!-- The rail listens only to choose which name card shows, one at a time; its buttons keep their own handlers. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<nav class="sidebar-foot" class:t1={tight >= 1} class:t2={tight >= 2} class:t3={tight >= 3} class:t4={tight >= 4} class:t5={tight >= 5} bind:this={foot} aria-label={strings.app.rail.label} data-testid="sidebar-foot"
+  onpointerover={pointerOver} onpointerleave={pointerLeave} onfocusin={focusIn} onfocusout={focusOut} onkeydown={footKey}>
   <div class="group">
-    <div class="slot" class:selected={onActivity}>
+    <div class="slot" class:selected={onActivity} data-slot="activity" data-tip={tipOf('activity')}>
       <button type="button" class="ghost icon foot-btn" class:on={onActivity} class:counted={waiting > 0} aria-current={onActivity ? 'page' : undefined}
         aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
         data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onauxclick={clearFinished}>
@@ -148,7 +179,7 @@
       {@render railName(strings.mobile.activity, null, [waiting ? waitingLabel : null, strings.app.rail.middleClickFinished].filter(Boolean).join(' · '))}
     </div>
     {#if contactsOn}
-      <div class="slot" class:selected={onContacts}>
+      <div class="slot" class:selected={onContacts} data-slot="contacts" data-tip={tipOf('contacts')}>
         <button type="button" class="ghost icon foot-btn" class:on={onContacts} aria-current={onContacts ? 'page' : undefined}
           aria-label={strings.contacts.heading} data-testid="rail-contacts" data-preload-view="home" onclick={toggleContacts}>
           <UsersRound size={17} strokeWidth={1.75} />
@@ -158,7 +189,7 @@
     {/if}
     {#if busyLabel}
       <!-- What runs right now: the working rows' ring, then the bot their sub-agent chip wears. -->
-      <div class="slot work-slot">
+      <div class="slot work-slot" data-slot="work" data-tip={tipOf('work')}>
         <span class="work" role="img" aria-label={busyLabel} data-testid="foot-work"
           >{#if working}<span class="part"><span class="work-ring" aria-hidden="true"></span><span data-testid="foot-work-threads">{tally(working)}</span></span>{/if}{#if helpers}<span class="part helpers"><Bot size={14} strokeWidth={2} aria-hidden="true" /><span data-testid="foot-work-subagents">{tally(helpers)}</span></span>{/if}</span
         >
@@ -170,18 +201,18 @@
   <span class="grow"></span>
 
   <div class="group">
-    <div class="slot status" class:selected={machineFilter.shown(machines) !== null}>
+    <div class="slot status" class:selected={machineFilter.shown(machines) !== null} data-slot="machines" data-tip={tipOf('machines')}>
       <MachineStatus {store} filter={machineFilter.shown(machines)} onfilter={pickMachine} card={machinesName} />
     </div>
-    <div class="slot extra">
+    <div class="slot extra" data-slot="updates" data-tip={tipOf('updates')}>
       <Deferred part={parts.UpdatesNotice} quiet>{#snippet children(UpdatesNotice)}<UpdatesNotice name={statusName} />{/snippet}</Deferred>
     </div>
     {#if whipOn && whipEntry.feature}
       {@const WhipButton = whipEntry.feature.WhipButton}
-      <div class="slot extra"><WhipButton name={statusName} /></div>
+      <div class="slot extra" data-slot="whip" data-tip={tipOf('whip')}><WhipButton name={statusName} /></div>
     {/if}
-    <div class="slot extra limits-slot"><LimitsButton {store} name={limitsName} /></div>
-    <div class="slot" class:selected={store.page === 'settings'}>
+    <div class="slot extra limits-slot" data-slot="limits" data-tip={tipOf('limits')}><LimitsButton {store} name={limitsName} /></div>
+    <div class="slot" class:selected={store.page === 'settings'} data-slot="settings" data-tip={tipOf('settings')}>
       <button type="button" class="ghost icon foot-btn" class:on={store.page === 'settings'} aria-current={store.page === 'settings' ? 'page' : undefined}
         aria-label={strings.sidebar.settings} aria-describedby={settingsKey ? 'rail-settings-key' : undefined}
         data-testid="nav-settings" data-preload-view="settings" onclick={() => store.showSettings()}>
@@ -293,27 +324,20 @@
   }
   .rail-name .note { color: var(--color-muted-foreground); font-weight: 400; }
   .rail-name.stack-name { flex-direction: column; align-items: flex-start; gap: 6px; padding: 7px 10px; }
+  /* The machines' menu surface itself (MachineStatus.svelte), drawn as the menu's overlay card draws it (Menu.svelte). */
   .rail-name.machines-name {
-    width: max-content;
-    display: grid;
-    grid-template-columns: 7px auto auto;
-    grid-auto-rows: 20px;
-    align-items: center;
-    gap: 4px 8px;
-    padding: 8px 12px;
-    line-height: 20px;
+    display: block;
+    padding: 0;
+    overflow: hidden;
+    background: var(--overlay-surface);
+    border: 1px solid var(--overlay-edge);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-overlay);
   }
-  .machines-name > :is(.title, .ui-label) { grid-column: 1 / -1; margin-bottom: 2px; }
-  .machines-name > .title { display: flex; align-items: center; gap: 4px; }
-  .machine-line { display: contents; font-weight: 400; }
-  .machine-line .ui-label { font-weight: 400; }
-  .machine-line .note { padding-left: 12px; }
-  .state-dot { width: 7px; height: 7px; border-radius: var(--radius-full); background: var(--color-live); }
-  .machine-line[data-tone='success'] .state-dot { background: var(--color-success); }
-  .machine-line[data-tone='offline'] .state-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--color-muted-foreground); }
 
-  .slot:hover .rail-name { opacity: 1; transform: translateY(0); transition-delay: var(--tip-delay) !important; }
-  .slot:has(:global(:focus-visible)) .rail-name { opacity: 1; transform: translateY(0); }
+  /* One card for the whole foot, the last gesture's (`tip`): a pointer's after the tooltip delay, the keyboard's at once. */
+  .slot[data-tip] .rail-name { opacity: 1; transform: translateY(0); }
+  .slot[data-tip='pointer'] .rail-name { transition-delay: var(--tip-delay) !important; }
   .slot:has(:global([aria-expanded='true'])) .rail-name { opacity: 0; transition-delay: 0ms !important; }
 
   /* Narrow, the gap between the two ends would read as a stray hole: every button gets the same share of the room. */

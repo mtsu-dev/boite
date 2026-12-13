@@ -29,6 +29,10 @@ export const strings = {
     filter: 'Filter machines', all: 'All machines',
     /** The rail's machine card, after its title (`heading`): what a click on the button does. */
     filterHint: 'click to filter',
+    /** The rail's machine menu: the filter in use, on its row. */
+    selected: 'Selected',
+    /** The page's two tabs: the machines and their group first, the updates beside them. */
+    tabs: { label: 'Machines and updates', machines: 'Machines', updates: 'Updates', pending: '{count} to install', byMachine: 'On each machine' },
     /** The rail's machine button names each machine and its state in its card. */
     state: '{name}: {state}',
     main: 'Main machine', mainLast: 'Last one used',

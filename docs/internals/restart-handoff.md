@@ -245,6 +245,13 @@ thread's current task list. The same input is used after a compaction or a
 manual resume of interrupted work. When automatic recovery is exhausted or
 blocked, the thread shows the reason and offers Resume.
 
+A failed turn's error card offers Resume too: `turns.resume` carries on in the
+same session with the continuation above; the prompt is never sent again.
+The core accepts it for the thread's latest turn when that turn failed, even
+when no recovery was offered (a refusal such as capacity, a delegated agent's
+turn). While an automatic resume is planned the card reads Resume now, which
+replaces the plan, beside its countdown and Do not resume.
+
 When a crash paused the conversation's subagent team or workflow runs, the prompt
 asks the agent to check them and run `boite delegate resume`; a parent that had
 no turn running gets a resume for that alone.
@@ -266,8 +273,8 @@ held prompts stay held for an owner decision. If the provider acknowledged the
 first prompt or emitted its first native response, the running turn and
 conversation already record the resumable session ID.
 
-Nothing resumes for a turn that answered, a turn the user stopped, a refusal
-at capacity or at a usage limit, which retries on its own
+Automatic recovery skips a turn that answered, a turn the user stopped,
+a refusal at capacity or at a usage limit, which retries on its own
 ([usage](usage.md#when-a-provider-refuses-a-turn)), a turn whose folder is gone
 (`cwdGone`), a Claude turn the CLI ended on "Autocompact is thrashing"
 (`contextFull`, `drivers/claude/context-full.ts`: its error names the

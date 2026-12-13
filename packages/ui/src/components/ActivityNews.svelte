@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { activeLocale } from '../lib/i18n.svelte';
-  import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink, History, Languages, Moon, Tag, X } from '@lucide/svelte';
+  import { ArrowLeft, CheckCheck, ChevronDown, ChevronRight, ExternalLink, History, Languages, Moon, Tag, X } from '@lucide/svelte';
   import { announcements, MOVED_ID, type ShownAnnouncement, type ShownVersion } from '../lib/announcements.svelte';
   import { minuteClock } from '../lib/clock.svelte';
   import { ago, longDay } from '../lib/format';
@@ -10,7 +10,6 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import ActivityKind from './ActivityKind.svelte';
-  import MarkAllRead from './MarkAllRead.svelte';
 
   /**
    * Activity's last section: the Boite team's messages (docs/announcements.md),
@@ -21,7 +20,7 @@
    * card: the whole text, its line breaks kept, and Read more when it has a
    * link. A card stays until it is dismissed, as an update stays until it is
    * read: its own Dismiss at the kind line's end, where the other cards keep
-   * their menu, or Mark news as read (MarkAllRead.svelte). Dismissing marks it
+   * their menu, or Mark news as read. Dismissing marks it
    * read on the core, so it leaves every device; the move to Release is marked
    * through the app's updater (lib/announcements.svelte.ts). Nothing here adds
    * to the Needs you count. Marking news as read leaves finished threads
@@ -35,7 +34,7 @@
    * the list of notes in place, and a note for its whole text; reading one
    * there marks nothing. Back returns one step.
    */
-  let { store, markAll = false }: { store: Store; markAll?: boolean } = $props();
+  let { store }: { store: Store } = $props();
   $effect(() => { announcements.follow(store.client, store.connection === 'ready', store.returns); });
 
   const uid = $props.id();
@@ -210,7 +209,10 @@
       <h2 class="section-label" id="{uid}-heading">{heading}</h2>
       <div class="head-actions">
         {#if at.page === 'news'}
-          {#if markAll}<MarkAllRead rows={[]} />{/if}
+          {#if announcements.unread > 0}
+            <button type="button" class="ghost small step" data-testid="activity-mark-all-read"
+              onclick={() => void announcements.dismissAll()}><CheckCheck size={14} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.mobile.feed.markAllRead}</span></button>
+          {/if}
           {#if versions.length > 0}
             <button type="button" class="ghost small step" data-testid="version-history"
               onclick={() => void go({ page: 'list' }, '[data-testid=version-row]')}><History size={14} strokeWidth={1.75} aria-hidden="true" /><span class="ui-label">{strings.announcements.versions.history}</span></button>

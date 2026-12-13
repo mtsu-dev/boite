@@ -430,7 +430,8 @@ test('Move to Done under a search clears the finished threads it lists and leave
     const field = document.querySelector<HTMLInputElement>('[data-testid=mobile-search]')!;
     field.value = done.title; field.dispatchEvent(new Event('input')); await settle();
     expect(document.querySelector('[data-testid=activity-news]')).toBeNull();
-    document.querySelector<HTMLElement>('[data-testid=activity-mark-all-read]')!.click();
+    expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();
+    document.querySelector<HTMLElement>('[data-testid=activity-mark-finished]')!.click();
     await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('threads.markRead', expect.objectContaining({ threadId: done.id })));
     await settle();
     expect(calls.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
@@ -661,4 +662,36 @@ test('the Mochis search lent to the header carries no thread display options, th
     expect(document.querySelector('[data-testid=mobile-search]')).not.toBeNull();
     expect(document.querySelector('[data-testid=mobile-grouping-options]')).toBeNull();
   } finally { release(); store.page = 'chat'; }
+});
+
+test('Activity on a phone filters requests and offers to read just the finished threads', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  store.threads = store.threads.map(thread => thread.id === 't-descriptors'
+    ? { ...thread, status: 'idle', unread: true, agentDoneAt: 1, backgroundWork: null, backgroundWait: null } : thread);
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const pick = (kind: string) => document.querySelector<HTMLButtonElement>(`[data-testid=activity-filter][data-kind=${kind}]`)!.click();
+  const finished = () => document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]');
+  pick('question');
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual(['t-scheduler']);
+  expect(finished()).toBeNull();
+  pick('all');
+  await settle();
+  expect(finished()?.textContent).toBe('Move to Done (1)');
+});
+
+test('the phone failure filter includes an idle parent with a failed sub-agent', async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  const parent = { ...store.threads.find(t => t.id === 't-trace')!, id: 'idle-parent', status: 'idle' as const, unread: false };
+  store.threads = [...store.threads, parent, { ...parent, id: 'failed-child', status: 'error', unread: true, parentThreadId: parent.id }];
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  await settle();
+  const failed = document.querySelector<HTMLButtonElement>('[data-testid=activity-filter][data-kind=failed]');
+  expect(failed?.querySelector('.n')?.textContent).toBe('1');
+  failed!.click();
+  await settle();
+  expect([...document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]')].map(row => row.dataset.threadId)).toEqual([parent.id]);
 });

@@ -42,7 +42,13 @@
     const live = new Set(waiting.map(row => row.key));
     if (seen.some(id => !live.has(id))) seen = seen.filter(id => live.has(id));
   });
-  const next = $derived(pending.find(row => !seen.includes(row.key)));
+  // An ask Activity is drawing has its row there: no bubble over the page for it, its row lit instead (inbox.flash).
+  const next = $derived(pending.find(row => !seen.includes(row.key) && !inbox.listed.has(row.key)));
+  const covered = $derived(pending.find(row => !seen.includes(row.key) && inbox.listed.has(row.key)));
+  $effect(() => {
+    inbox.flash = covered?.key ?? null;
+    return () => { inbox.flash = null; };
+  });
   let displayed = $state<Row>();
   let failed = $state('');
   const toast = new Closing();

@@ -10,7 +10,8 @@ export const fr: Translation = {
     searchFailed: 'Messages et pièces jointes non recherchés sur {machines}.',
     speakers: { user: 'Vous :', assistant: 'Agent :' },
     matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Fil parent :' },
-    groups: { running: 'En cours', finished: 'Finis', done: 'Terminés', archived: 'Archivés' },
+    groups: { needs: 'Vous attend', running: 'En cours', finished: 'Finis', done: 'Terminés', archived: 'Archivés' },
+    asks: { question: 'Répondre à sa question', permission: 'Autoriser ou refuser sa demande', questionWhat: 'Répondre : {what}', permissionWhat: 'Autoriser ou refuser : {what}' },
     projects: 'Projets',
     /** Extra words a project row answers to: picking one starts a thread there. */
     newThreadWords: 'nouveau fil nouvelle conversation démarrer brouillon new thread',

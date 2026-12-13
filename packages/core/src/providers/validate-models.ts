@@ -9,6 +9,7 @@ const CAPABILITY_KEYS: readonly (keyof ProviderCapabilities)[] = [
   'images',
   'planMode',
   'resume',
+  'toolSearch',
 ];
 
 /** Reasoning effort: a non-empty scale of uniquely named levels, one of them the default. */
@@ -98,6 +99,7 @@ export function checkCapabilities(value: unknown, file: string): ProviderCapabil
     images: asBoolean(obj['images'], file, 'capabilities.images'),
     planMode: asBoolean(obj['planMode'], file, 'capabilities.planMode'),
     resume: asBoolean(obj['resume'], file, 'capabilities.resume'),
+    ...(obj['toolSearch'] === undefined ? {} : { toolSearch: asBoolean(obj['toolSearch'], file, 'capabilities.toolSearch') }),
   };
 }
 

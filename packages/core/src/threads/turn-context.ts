@@ -470,7 +470,8 @@ export class TurnContexts {
     const bySummary = kind === 'compact' && resumePrompt === undefined && this.#threads.summaryCompaction.bySummary(thread);
     const input = resumePrompt !== undefined ? { prompt: resumePrompt, attachments: [] }
       : bySummary ? { prompt: this.#threads.summaryCompaction.prompt(effectiveCompaction(this.#core.settings.get(), thread).compactionSummary ?? null), attachments: [] }
-        : lastUserInput(this.#core, threadId, turn.id);
+        // A voice note sent alone is the request: said before any history or stopped prompt wraps it.
+        : lastUserInput(this.#core, threadId, turn.id, nativeMediaOf(this.#core, provider, preparedAccount.id, turn.execution?.effectiveModel ?? thread.model));
     // A resume's attachments were copied from the interrupted turn. A fresh
     // session gets them from that history, including after a failed native load.
     const carryInput = kind === 'resume' ? { ...input, attachments: [] } : input;
@@ -767,7 +768,7 @@ export class TurnContexts {
 
   /** The thread's MCP servers through the core, unless `BOITE_LAZY_MCP=0` turned that off. A mochi's thread and its subagents' follow its own switches. */
   #lazyMcpFor(thread: ThreadSummary): NonNullable<SessionContext['lazyMcp']> {
-    return (env, servers) => {
+    return (env, servers, options) => {
       if (thread.contextMode?.mcp === false) return null;
       let managed: ReturnType<Core['mcp']['resolve']>;
       try { managed = this.#core.mcp.resolve(thread.projectId, this.#core.workforce.resident.ownerOf(thread.id)); }
@@ -778,7 +779,7 @@ export class TurnContexts {
       }
       const legacy = LazyMcp.enabled() ? servers : new Map();
       if (legacy.size === 0 && managed.size === 0) return null;
-      const { id, entries, authorization } = this.#core.lazyMcp.register(thread.id, thread.cwd, env, legacy, managed);
+      const { id, entries, authorization } = this.#core.lazyMcp.register(thread.id, thread.cwd, env, legacy, managed, options?.search === true);
       return { entries, authorization, release: () => this.#core.lazyMcp.release(id) };
     };
   }

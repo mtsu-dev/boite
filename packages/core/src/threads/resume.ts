@@ -270,8 +270,8 @@ export class ResumePlanner {
       if (conflict === 'effort') throw refused('this turn already resumed with another reasoning effort');
       return accepted;
     }
-    const recovery = this.recoveryOf(thread);
     const source = this.lastTurn(threadId);
+    const recovery = this.recoveryOf(thread) ?? failedRecovery(thread, source);
     if (recovery?.turnId !== turnId || source?.id !== turnId) throw refused('turnId must name the latest interrupted turn of this thread', { field: 'turnId', threadId, turnId });
     const provider = this.#core.providers.get(thread.providerId);
     const { model: requestedModel, effort: nextEffort, aliasEffort, changedModel, changed } =
@@ -771,6 +771,16 @@ function recoveryForPlan(plan: Plan): ThreadRecovery {
     : { kind: 'interrupted', turnId: plan.turnId };
 }
 
+
+/**
+ * A failed last turn no recovery was offered for (a refusal, a delegated
+ * agent's turn) still resumes by hand: its error card's Resume carries on
+ * in the same session rather than sending the prompt again.
+ */
+function failedRecovery(thread: ThreadSummary, source: Turn | null): ThreadRecovery | null {
+  if (thread.archived || source?.status !== 'error' || (thread.status !== 'error' && thread.status !== 'idle')) return null;
+  return { kind: 'interrupted', turnId: source.id };
+}
 
 function requestId(turnId: TurnId, limit: boolean): string {
   return `${limit ? LIMIT_RESUME_REQUEST : 'auto-continue_'}${turnId}`;

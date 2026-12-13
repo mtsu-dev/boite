@@ -93,7 +93,12 @@ test('the Machines page lists no agent and starts no agent check of its own', as
       ? { ...update, state: 'failed', failedPhase, message: 'Could not reach the registry' } : update);
     await settle();
     expect(document.querySelector('[data-testid="machine-updates-state"]')?.textContent).toBe(label);
+    // The row says it failed and opens the Updates tab, which says what failed under the machine's name.
+    document.querySelector<HTMLButtonElement>('[data-testid="machine-updates-state"]')!.click();
+    await settle();
     expect(document.querySelector('[data-testid="machine-update-failure"]')?.textContent).toContain('Claude Code · Could not reach the registry');
+    document.querySelector<HTMLButtonElement>('[data-testid="machines-tab-machines"]')!.click();
+    await settle();
   }
 });
 

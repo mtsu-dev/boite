@@ -67,8 +67,11 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 - The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
   The + for a new conversation sits in the thread list's header.
-- Move to Done in Activity shows how many finished conversations it will
-  file. Failures, stopped turns, questions and permissions stay in the list.
+- In Activity, tap a request type to see just those requests. All brings
+  back the full list.
+- Beside Done by their agent, Move to Done shows how many finished
+  conversations it will file. A search limits the action to the results.
+  Failures, stopped turns, questions and permissions stay in the list.
   Mark news as read applies only to News from Boite.
 - In a conversation the New messages line marks the first unread reply.
   Scroll to the bottom to clear it.

@@ -31,7 +31,7 @@ export const strings = {
     settingsLeave: 'Back',
     settingsBack: 'Back to settings',
     /** Activity's second line: why the thread is listed. `updates` heads what the user reads, under what needs them. */
-    feed: { run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', fileDone: 'Move to Done ({count})', markAllReadHint: 'Moves finished conversations to Done. Failures and decisions stay here.', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
+    feed: { run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
     navigation: 'Navigation', activity: 'Activity',
     waitingElsewhere: '{count} waiting for you',
     search: 'Find a conversation', noThreads: 'No matching conversations.'

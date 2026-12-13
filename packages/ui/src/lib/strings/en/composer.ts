@@ -165,6 +165,8 @@ export const strings = {
     attachLess: 'Show fewer',
     attachUnnamed: 'the attachment',
     attachFormat: '{name} is {type}, and an image must be one of {formats}.',
+    attachIncognito: '{name} exceeds the incognito limit of {max} per file and {total} per message. Drafts stay in memory.',
+    attachShared: '{name} exceeds the shared job limit of {max} per file and {total} per message. Boite checks these files for secrets.',
     attachTooLarge: '{name} is too big: a file may weigh {max} at most.',
     attachTooMany: 'A turn carries at most {max} files, so {name} was left out.',
     attachTotalOver: 'These files still weigh over {max} together, even with the pictures at their smallest: remove some before sending.',

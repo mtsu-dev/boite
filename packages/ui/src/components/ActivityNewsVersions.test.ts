@@ -203,7 +203,7 @@ test('the move to Release stays first, then the note, then the news; Mark news a
     if (method === 'announcements.list') return { ...listed, items: [news] } as never;
     return { ...listed, versions: listed.versions!.map(note => ({ ...note, read: true })), items: [{ ...news, read: true }] } as never;
   });
-  view = mount(ActivityNews, { target: document.body, props: { store, markAll: true } });
+  view = mount(ActivityNews, { target: document.body, props: { store } });
   await vi.waitFor(() => expect(one('version-note')).not.toBeNull());
   const order = [...one('activity-news')!.querySelectorAll<HTMLElement>('[data-testid=announcement], [data-testid=version-note]')]
     .map(item => item.dataset.id ?? item.dataset.version);

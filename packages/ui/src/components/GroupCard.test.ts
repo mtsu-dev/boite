@@ -401,3 +401,21 @@ test('back from Windows settings, a network now marked private is read again and
   expect(call).toHaveBeenCalledWith('firewall.status', {});
   expect(reach()!.textContent).toContain('192.168.1.20:8777');
 });
+
+test('Connect gathers both ways in under one title after the list, and the header keeps only the name', async () => {
+  await grouped();
+  const connect = one('group-connect')!;
+  expect(connect.querySelector('h3')!.textContent).toBe(strings.group.connect);
+  expect(connect.textContent).toContain(strings.group.connectAlone);
+  // Add a device and Join, side by side under Connect, never in the header.
+  expect([connect.contains(one('group-add-device')), connect.contains(one('group-join-input'))]).toEqual([true, true]);
+  expect(one('group-card')!.querySelector('header button.add')).toBeNull();
+  expect(one('group-member')!.compareDocumentPosition(connect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await joined();
+  // In a group of two, Join leaves; Add a device stays under Connect, its link opening there.
+  expect(one('group-join-input')).toBeNull();
+  expect(one('group-connect')!.textContent).toContain(strings.group.connectGroup);
+  one<HTMLButtonElement>('group-add-device')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('add-device')).not.toBeNull(); });
+  expect(one('group-connect')!.contains(one('add-device'))).toBe(true);
+});

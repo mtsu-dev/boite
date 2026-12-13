@@ -15,6 +15,10 @@ export const strings = {
     loopbackShort: 'Private to this machine',
     copied: 'Copied',
     addDevice: 'Add a device', adding: 'Preparing',
+    /** The block after the list that gathers both ways in: adding a device here, joining another group. */
+    connect: 'Connect',
+    connectGroup: 'Add a phone, a computer or a server to this group.',
+    connectAlone: 'Add a phone, a computer or a server here, or join another group with its link.',
     addOlder: 'Boite on {machine} is too old to add a device. Update it under Updates on this page, then come back.',
     scanTitle: 'Scan with your phone',
     addHint: 'Open Boite on the phone and tap Scan the code. On a computer, copy the link and paste it under Join.',

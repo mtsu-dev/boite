@@ -77,6 +77,11 @@ regular message you send to the agent. Stop holds automatic recovery until
 that message. Slash commands leave the notice waiting. If you retry the latest
 prompt that failed because the process exited, the retry carries its notice too.
 
+A reply that failed ends on an error card. Its Resume continues the work in the
+same session, from where it stopped, without sending your message again. When
+Boite plans to resume by itself, the card counts down to it and offers Resume
+now and Do not resume.
+
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached
 files did not reach it, or its instruction files are too long. The warning
@@ -152,7 +157,8 @@ for the threads at work, mochis at work included, then a bot for their
 subagents. They show only while something runs; point at them to read them in
 words. When the sidebar is too narrow for them, the foot drops the limits' time
 left first, then the subagents' number; both stay in the cards you see on
-hover.
+hover. The foot shows one card at a time: the button you last pointed at, or
+the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the threads their agent put in Done before you
@@ -162,11 +168,23 @@ finished is not listed: its row in the thread list shows it. A helper's failure
 belongs to the thread that started it, and leaves Activity once that thread is
 in Done.
 
-A middle click on the Activity button sends the threads under Done by their
-agent to Done on every machine, without opening it. Failures, questions and
-permissions stay, and so does the button's number. Move to Done at the top
-of Activity does the same on a phone or desktop. The heading of News from
-Boite has its own Mark news as read button.
+When a parent thread shows only a helper's summary, choose Answer or Allow
+once to open the helper's thread and read the full request before you decide.
+
+While two kinds of requests or more wait, buttons over the list show one kind
+at a time, each with its number: All, Questions, Permissions, Failures and
+Contacts. The choice holds when Activity comes back after you answered from a
+thread, and goes back to All once its last request is answered or when you
+open Activity again yourself.
+
+A contact request that Activity shows has no bubble in the corner: its row
+there lights up instead. On any other screen the bubble still alerts you.
+
+Beside Done by their agent, Move to Done shows how many finished threads
+it will file across your machines. It marks them as read without archiving
+them. A middle click on the Activity button does the same without opening it.
+Failures, stopped turns, questions and permissions stay in Activity.
+Mark news as read applies only to News from Boite.
 
 In a conversation the New messages line marks where unread replies start.
 It stays at the first one as more arrive. Scroll to the end or jump to the

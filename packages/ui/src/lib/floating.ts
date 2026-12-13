@@ -156,6 +156,10 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
   // A control arriving in the list's foot moves the trigger without resizing it or the rail.
   const layoutAnchor = options.layoutAnchor?.();
   if (layoutAnchor) observer.observe(layoutAnchor);
+  // A control arriving beside the trigger in a foot that keeps its size slides the trigger along it: a card
+  // opened on the trigger (Menu.svelte's anchored panel) follows it.
+  const arrivals = new MutationObserver(place);
+  if (layoutAnchor) arrivals.observe(layoutAnchor, { childList: true, subtree: true });
   anchor?.addEventListener('animationend', place);
   place();
   let frame: number | undefined;
@@ -174,6 +178,7 @@ export function floating(node: HTMLElement, options: { anchor: () => HTMLElement
     setSheet(false);
     observer.disconnect();
     content.disconnect();
+    arrivals.disconnect();
     anchor?.removeEventListener('animationend', place);
     window.removeEventListener('resize', schedule);
     window.removeEventListener('scroll', schedule, true);
