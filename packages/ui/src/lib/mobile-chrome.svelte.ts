@@ -135,7 +135,7 @@ export function keepPhonePlace(
       untrack(() => {
         if ('settings' in place) { store.automatic(() => store.showSettings(place.settings)); return; }
         if (!store.threads.some(thread => thread.id === place.thread)) return;
-        void store.automatic(() => store.open(place.thread)).then(() => { if (store.openThread?.id === place.thread) showChat(); });
+        void store.automatic(() => store.open(place.thread)).then(() => { if (store.openThread?.id === place.thread && store.userNavigation === 0) showChat(); });
       });
       return;
     }

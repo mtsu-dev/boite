@@ -58,10 +58,12 @@
     const owner = store, client = store.client;
     const timer = setTimeout(() => {
       asked = true;
+      // A read that fails or meets another core asks nothing: the next quiet stretch reads again.
       owner.telemetryState(false).then((state: TelemetryState) => {
+        if (owner.client !== client) { asked = false; return; }
         // Only a core that knows its owner has not picked asks; a build without a relay sends nothing anyway.
-        if (owner.client === client && state.undecided === true && state.configured) card.show();
-      }, () => undefined);
+        if (state.undecided === true && state.configured) card.show();
+      }, () => { asked = false; });
     }, calmMs);
     return () => clearTimeout(timer);
   });

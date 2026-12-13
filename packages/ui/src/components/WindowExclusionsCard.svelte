@@ -28,6 +28,7 @@
     busy = true;
     const ok = await store.saveSettings({ windowCaptureExclusions: next });
     busy = false;
+    if (ok) refusal = null;
     return ok;
   }
 

@@ -28,6 +28,7 @@
     if (!open || !part.outputDeferred) return;
     const held = untrack(() => store.acquireToolOutput(threadId, messageId, part.toolId));
     let current = true;
+    loadError = null;
     void held.ready.catch(reason => { if (current) loadError = errorText(reason); });
     return () => { current = false; held.release(); };
   });
