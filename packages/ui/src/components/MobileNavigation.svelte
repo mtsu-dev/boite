@@ -713,7 +713,7 @@
        row's top padding, never its text. */
     .project-heading::after { content: ''; position: absolute; inset: 100% 0 auto; height: var(--scroll-edge); background: linear-gradient(var(--color-surface), color-mix(in oklab, var(--color-surface) 45%, transparent) 50%, transparent); pointer-events: none; }
     /* The name, then its machine in quiet ink, on one line: the machine gives way first. */
-    .project-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; flex: 1; min-width: 0; font-size: var(--text-sm); }
+    .project-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); }
     /* The card's title at the title weight and ink, as the desktop card's name (Sidebar.svelte .name). */
     .project-heading .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-title); color: var(--color-foreground); }
     /* The machine as a place (MachinePlace.svelte): its name gives way before the project's, its state never. */
@@ -729,7 +729,8 @@
     .offline { padding: 0 12px 8px 40px; }
     .offline :global(.machine-offline) { font-size: var(--text-sm); }
     .project-heading .project-actions { flex: none; margin: -8px -8px -8px 0; color: var(--color-muted-foreground); }
-    .project-heading :global(.counters) { margin: -8px 0; }
+    /* The counters give way first, their words leaving whole (ProjectThreadCounters.svelte), as on the desktop's head. */
+    .project-heading :global(.counters) { flex: 0 1000 auto; min-width: min-content; margin: -8px 0; }
     /* The list's content box, the empty view a little above its centre, where the eye lands. */
     .activity-empty { display: grid; place-items: center; min-height: 100%; padding-bottom: 10%; }
     /* Under the Boite team's news, the line follows them as on the desktop page: the screen does not grow a scroll. */

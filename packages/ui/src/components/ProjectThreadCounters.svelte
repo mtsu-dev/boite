@@ -74,17 +74,17 @@
     {@render workingCounter(false)}
   {/if}
   {#if done > 0 && !doneFilter.shown}
-    <button type="button" class="ghost counter done" class:active={doneOpen} data-testid="project-done-toggle" data-count={done}
+    <button type="button" class="ghost counter done" class:worded class:active={doneOpen} data-testid="project-done-toggle" data-count={done}
       title={doneLabel} aria-label={doneLabel} aria-expanded={doneOpen} aria-controls="{controls}-done"
       onclick={() => toggleProjectGroup(entry, 'done', collapsed)}>
-      <CheckCheck size={14} aria-hidden="true" />{#if worded}<span class="ui-label word">{strings.sidebar.doneThreads}</span>{/if}<span class="ui-label">{formatCount(done)}</span>
+      {#if worded}<span class="mark-word"><CheckCheck size={14} aria-hidden="true" /><span class="ui-label word">{strings.sidebar.doneThreads}</span></span>{:else}<CheckCheck size={14} aria-hidden="true" />{/if}<span class="ui-label">{formatCount(done)}</span>
     </button>
   {/if}
   {#if archived > 0}
-    <button type="button" class="ghost counter archived" class:active={archivedOpen} data-testid="project-archived-toggle" data-count={archived}
+    <button type="button" class="ghost counter archived" class:worded class:active={archivedOpen} data-testid="project-archived-toggle" data-count={archived}
       title={archivedLabel} aria-label={archivedLabel} aria-expanded={archivedOpen} aria-controls="{controls}-archived"
       onclick={() => toggleProjectGroup(entry, 'archived', collapsed)}>
-      <Archive size={14} aria-hidden="true" />{#if worded}<span class="ui-label word">{strings.sidebar.archivedGroup}</span>{/if}<span class="ui-label">{formatCount(archived)}</span>
+      {#if worded}<span class="mark-word"><Archive size={14} aria-hidden="true" /><span class="ui-label word">{strings.sidebar.archivedGroup}</span></span>{:else}<Archive size={14} aria-hidden="true" />{/if}<span class="ui-label">{formatCount(archived)}</span>
     </button>
   {/if}
 </div>{/if}
@@ -113,6 +113,11 @@
   .mark-word { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-width: 12px; height: 32px; overflow: hidden; }
   .mark-word::before { content: ''; width: 0; height: 32px; }
   .waiting .word { margin: 0 2px 0 4px; }
+  /* A phone's Done and Archived write their word the same way: it leaves whole before the project's name shrinks. */
+  /* Its fixed floor keeps the word out of the count's min-content, so the head can take that room back. */
+  .counter.worded { display: inline-grid; grid-template-columns: minmax(14px, max-content) auto; gap: 5px; }
+  .worded .mark-word { min-width: 14px; }
+  .worded .word { margin: 0 0 0 5px; }
   .spare { display: none; }
   /* Working keeps its word whole and cannot fold it under a strut as above: pressed, its ground would stay as wide as
      the word. So the word leaves at the widths where the rows drop theirs, and the project's name keeps its room. */
