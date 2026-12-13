@@ -83,6 +83,13 @@ test('the account default saves the effort encoded by the picked old model ID', 
   flushSync();
   document.querySelector<HTMLButtonElement>('[data-model="gemini-4-neon"]')!.click();
   await vi.waitFor(() => expect(store.modelDefaults['antigravity']).toEqual({ model: model.id, effort: 'xhigh' }));
+
+  // A level chip under the current model sends only its effort: the default keeps its model and takes the level.
+  flushSync();
+  if (!document.querySelector('[data-testid=model-levels]')) document.querySelector<HTMLButtonElement>('[data-testid=model-default] [data-testid=composer-picker]')!.click();
+  const chip = await vi.waitFor(() => document.querySelector<HTMLButtonElement>('[data-testid=model-levels] [data-level=low]')!);
+  chip.click();
+  await vi.waitFor(() => expect(store.modelDefaults['antigravity']).toEqual({ model: model.id, effort: 'low' }));
 });
 
 

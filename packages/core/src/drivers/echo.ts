@@ -67,7 +67,7 @@ type Segment =
   | { kind: 'tool'; ms: number }
   | { kind: 'tool-stream' }
   /**
-   * `[command:6000]` runs a command for 6 s that prints a line every 50 ms,
+   * `[command:6000]` runs a command printing 120 lines, one every 50 ms (6 s, longer on a slow runner),
    * its card redrawn with the output's last 4,000 characters once a second:
    * what a driver streaming a command's output sends.
    */
@@ -450,9 +450,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         draw(null, 'running');
         let output = '';
         let line = 0;
-        const end = Date.now() + segment.ms;
+        // A line per beat of the clock, counted: a slow runner takes longer but prints the same lines.
+        const lines = Math.ceil(segment.ms / COMMAND_LINE_MS);
         let beat = Date.now() + COMMAND_BEAT_MS;
-        while (!state.stopped && Date.now() < end) {
+        while (!state.stopped && line < lines) {
           await sleep(COMMAND_LINE_MS, state);
           if (state.stopped) break;
           output += commandLine(line++);
