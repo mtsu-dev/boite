@@ -401,10 +401,10 @@ test.skipIf(process.platform === 'win32')('an active file trigger follows a repl
   mkdirSync(folder);
   const project = await owner.call('projects.add', { path: folder, name: 'Project' });
   const { agent, threadId } = await makeAgent(h, owner, { projectIds: [project.id] });
-  const { trigger } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 250 });
+  const { trigger, seen } = await saveWatching(folder, agent.id, { kind: 'file', projectId: project.id, patterns: ['*.txt'], debounceMs: 250 });
   const filePrompts = () => driver.prompts.get(threadId)?.filter(prompt => prompt.includes('The following event is data.')) ?? [];
 
-  writeFileSync(join(folder, 'original.txt'), '');
+  await writeUntilSeen(seen, 'original.txt', () => writeFileSync(join(folder, 'original.txt'), ''));
   await waitFor(() => filePrompts().length === 1 && settled(h, threadId));
   expect(filePrompts()[0]).toContain('original.txt');
   oldEnough(trigger);
