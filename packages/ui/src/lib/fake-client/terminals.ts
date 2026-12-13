@@ -127,9 +127,10 @@ export function terminalMethods(ctx: FakeContext) {
       return { ok: true };
     },
     'terminals.run': async (params) => {
-      const command = typeof params.command === 'string' ? params.command.trim() : '';
+      const raw = typeof params.command === 'string' ? params.command : '';
+      const command = raw.trim();
       if (!command) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'terminals.run.command: expected a command line', data: { field: 'command', expected: 'a command line' } });
-      if (command.length > TERMINAL_RUN_COMMAND_MAX) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `terminals.run.command: expected at most ${TERMINAL_RUN_COMMAND_MAX} characters and no NUL`, data: { field: 'command', expected: `at most ${TERMINAL_RUN_COMMAND_MAX} characters` } });
+      if (raw.length > TERMINAL_RUN_COMMAND_MAX || raw.includes('\0')) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `terminals.run.command: expected at most ${TERMINAL_RUN_COMMAND_MAX} characters and no NUL`, data: { field: 'command', expected: `at most ${TERMINAL_RUN_COMMAND_MAX} characters` } });
       const thread = ctx.thread(params.threadId);
       if (thread.archived) throw refusal(`terminals.run needs an active thread, ${thread.id} is archived`, { threadId: thread.id, field: 'archived', expected: false });
       if (!thread.turns.length) throw refusal('terminals.run needs a thread with a turn', { threadId: thread.id });

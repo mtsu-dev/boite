@@ -118,7 +118,7 @@ export class TerminalRuns {
       for await (const chunk of stream) tail.push(decoder.decode(chunk, { stream: true }));
       tail.push(decoder.decode());
     };
-    const timer = setTimeout(() => { run.stopped = 'timeout'; this.core.procs.killTree(procId); }, TERMINAL_RUN_TIMEOUT_MS);
+    const timer = setTimeout(() => { run.stopped ??= 'timeout'; this.core.procs.killTree(procId); }, TERMINAL_RUN_TIMEOUT_MS);
     timer.unref?.();
     run.done = Promise.all([spawned.exited, read(spawned.proc.stdout), read(spawned.proc.stderr)])
       .then(([code]) => this.#finish(run, messageId, line, plainOutput(tail.text()), tail.dropped, code, startedAt))
