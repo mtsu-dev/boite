@@ -37,41 +37,35 @@ yours only.
 
 ## Linking two owners
 
-By default Tailscale carries the link, with each owner keeping their own tailnet. The
-inviter shares one machine with the invitee through Tailscale's machine
-sharing; the invitee's tailnet sees that machine and nothing else of the
-inviter's. Only the inviter's machine is shared. The invitee's core dials it
-and keeps one link open, and the inviter's requests to the invitee travel on
-that link: Tailscale quarantines a shared machine, which answers connections
-but opens none, and the invitee exposes nothing.
+The [invitation guide](../contacts.md#link-with-someone) recommends an
+existing tailnet connection first. Only the inviter needs to be reachable.
+Between two tailscale.com tailnets the inviter can share one machine.
+Tailscale quarantines the shared machine, so the invitee opens the link
+and the inviter sends requests back over it.
 
-A share only reaches another tailscale.com tailnet. A Headscale tailnet, or a
-machine without Tailscale, never meets the inviter's coordination server:
-it can neither resolve nor reach the inviter's tailnet name. For such an
-invitee the inviter opens Boite's contact routes to the internet through
-Tailscale Funnel instead (below). Only the inviter must be reachable, so
-between a Headscale owner and a tailscale.com owner, the tailscale.com owner
-invites. A Headscale inviter can only invite someone on its own tailnet.
-
-1. The inviter's **Invite a contact** (`contacts.invite`) makes a one-time link
-   valid 24 hours: `boite://contact#` then the inviter's core id, signing
+1. **Invite** (`contacts.invite`) makes a one-time link valid for 24 hours.
+   It contains `boite://contact#` followed by the inviter's core id, signing
    key, sealing key, machine name (the group's name once the group has a
-   Mochis host, [below](#group-to-group)), tailnet URL, a one-time token and the
-   Tailscale share link. With a Tailscale API key stored
-   (`contacts.tailscaleKey`), the core creates the share itself
-   (`POST /api/v2/device/{id}/device-invites`, single use); without one the
-   invitation says so and the owner shares the machine from the Tailscale
-   admin console. The page offers three buttons: **On another Tailscale**
-   does the above, **Already on my Tailscale** (`contacts.invite` with
-   `share: false`) is for an invitee on the same tailnet, or one this
-   machine is already shared with: no share is made or asked for, the link
-   carries none and the invitee's Join card offers no share to accept.
-   **Elsewhere** (`internet: true`) is for an invitee on another network:
-   the link names `https://<machine>.<tailnet>.ts.net:8443`, Boite's contact
-   routes on Tailscale Funnel, and carries no share. On a tailnet whose names
-   are not under `ts.net` (Headscale) **On another Tailscale** and
-   **Elsewhere** are off, a line says the other owner invites, and the core
-   refuses both with that reason.
+   Mochis host, [below](#group-to-group)), URL, token and optional share.
+
+   - **Already on my Tailscale** sets `share: false`. There is no share to
+     create or accept. **On the same Wi-Fi or wired network** uses a private
+     address with `lan: true` and a version 2 invitation.
+   - **Elsewhere**, **We both do** asks for confirmation before sharing the
+     machine. With a Tailscale API key stored (`contacts.tailscaleKey`), the
+     core creates a single-use share (`POST /api/v2/device/{id}/device-invites`).
+     Without one the owner shares from the Tailscale admin console.
+   - **Elsewhere**, **Only me** asks for confirmation before using Funnel
+     (`internet: true`). The URL names `https://<machine>.<tailnet>.ts.net:8443`
+     and carries no share. A Headscale inviter can use the same tailnet or
+     LAN. For a remote contact on tailscale.com, that contact invites instead.
+
+   Concurrent opens share a lookup. With an API key the core reads devices
+   and policy in parallel. A failed policy read leaves the policy unknown.
+   The machine name and device id can be reused for 60 seconds on the same
+   tailnet IP. Changing the API key invalidates both. A missing device (404)
+   allows one new share attempt if a fresh lookup finds a different id.
+
    While invitations are open the page counts them beside **Cancel them**
    (`contacts.cancelInvites`), which spends every one unused: a link sent
    too widely, or one that leaked, creates no contact any more, and the
@@ -120,10 +114,10 @@ only: the inviter keeps no address for it). Two things keep it current
 (`contacts/origin.ts`):
 
 - Every `contact.sync` the inviter sends carries
-  `origin: { url?, internet? }`: its tailnet origin from the source an
-  invitation uses (`selfUrl(false)`, Tailscale read at most once a minute)
-  and its Funnel origin while the mounts are up. The invitee takes the one on
-  its own road (an `https` origin takes `internet`, any other `url`), checked
+  `origin: { url?, internet?, lan? }`. The first sync can proceed while
+  Tailscale looks up the name. The host sends another sync when it learns
+  the address. It only announces a local address to a LAN guest. The
+  invitee selects the address for its current transport, checked
   like an invitation's origin, only from the core it is the guest of, after
   the desk checked the signature and seal. The link it holds stays; the next
   dial goes to the new origin. An origin it would not dial is ignored and the
@@ -153,8 +147,8 @@ link, so the invitee sends them there (`{ t: 'req' }`, answered by `{ t:
 the same signature, seal, date and nonce checks. Before that, each request of
 the invitee opened a connection of its own, which through Funnel is a DNS
 lookup, a TCP and a TLS handshake through Tailscale's relay every time. An
-inviter from before this says no `caps` and is asked by POST as before, and an
-older invitee ignores the frame. A request the link does not carry (no answer
+older inviter sends no `caps`. The first flush waits up to 25 ms for the
+frame before falling back to POST. Older invitees ignore the frame. A request the link does not carry (no answer
 in 5 seconds, or the link closed) is asked once more at the inviter's address.
 
 The invitee keeps the link alive. Every 10 seconds it sends a WebSocket ping,
@@ -165,9 +159,9 @@ nothing told the invitee before and its contact stayed "connected" on a dead
 link until a restart. The inviter drops, after 50 seconds of silence, a guest
 that sends those pings; an older guest that sends none is left alone.
 
-A link that was carrying and is lost is dialed again at once, once in 5
-seconds; a dial that fails waits 2 seconds, then twice as long each time up to
-a minute.
+After a disconnect, the guest retries immediately at most once every 5
+seconds. Further transport failures start at 25 ms and explicit HTTP 403
+refusals at 500 ms. Each subsequent wait doubles up to one minute.
 
 ### Clocks
 
@@ -260,8 +254,8 @@ them down. Once no contact is hosted and no invitation is out, `serve
 record is cleared after every removal succeeded, else the next release or
 start tries again. A core that comes back on another port moves the mounts a
 hosted contact still dials to its new port, on the same public origin, and
-removes old ones left anywhere else, or all of them when nothing needs them. A client shows **Elsewhere**
-only when `contacts.get` answers `internet: true`: an older core reads only
+removes old ones left anywhere else, or all of them when nothing needs them. A client enables Funnel only
+when `contacts.get` answers `internet: true`. An older core reads only
 `share` and would share the machine instead.
 
 While the mounts are up, the core checks them from the internet
@@ -271,15 +265,15 @@ MagicDNS answers it with the tailnet address. So the core asks the name of
 the servers that hold the `ts.net` zone (`contacts/public-dns.ts`), or over
 DNS-over-HTTPS (`dns.google`, then `cloudflare-dns.com`) on a network that
 lets no DNS out, then posts to
-`/contacts/join` at one of the public addresses, TLS still named after the
-Funnel name. The join route's own refusal of a request naming no peer proves
+`/contacts/join` at up to two public addresses concurrently, using the
+Funnel name for TLS. The first matching response stops both probes. The join route's own refusal of a request naming no peer proves
 the request went through Funnel to this core; any other answer is
 `unreachable`. Tailscale usually publishes the name within minutes of turning
 Funnel on, and sometimes not until it is turned off and on again: still
 unpublished after 10 minutes, the core removes its mounts and puts them back
 once, then checks again; a repair that could not put them back is not counted
-and is tried again 10 minutes later. Checks run every 5 seconds for the first
-5 minutes after the mounts came up, then every 30 seconds, until one goes
+and is tried again 10 minutes later. After the initial check the delay starts at 50 ms and doubles
+up to 5 seconds. After 5 minutes checks run every 30 seconds until one goes
 through, for an hour at most. `contacts.get` gives the result as `funnel` (`checking`,
 `ready`, `unpublished`, `unreachable` or `unknown`, and `repaired`), null once
 the mounts are down. Under an Elsewhere link, the page says when the link is
@@ -892,6 +886,12 @@ owner-only for administration; `contacts.sendHuman` also permits paired devices.
 Agents call `collaboration.contacts` and `collaboration.ask`; the Contacts
 mochi's thread alone calls `contacts.bot.*`.
 `packages/core/test/contacts.test.ts` links two cores over loopback, and
+Run `bun run bench/contacts-connect.ts --runs 5 --api-rtt-ms 40` for the
+contact connection benchmark. It uses isolated cores on loopback with a
+simulated API, silent MagicDNS, fake Funnel CLI and controlled link delays.
+The detection lag starts when the fixture publishes its name 30 ms after
+watching starts. It does not measure public DNS propagation.
+
 `contacts-parts.test.ts` covers the pieces, the Tailscale client against a
 stubbed `fetch`. `contacts-group.test.ts` links a contact to one machine of a two-machine
 group and opens it a project of the other. `contacts-group-link.test.ts`

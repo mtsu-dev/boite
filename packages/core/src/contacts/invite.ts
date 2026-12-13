@@ -4,6 +4,7 @@
  * alone the inviting core keeps, so it travels like a password.
  */
 import { createHash, createPublicKey } from 'node:crypto';
+import type { ContactCapabilities } from '@boite/contracts';
 import { invalidParams, unavailable } from '../errors.ts';
 import { isTailnetAddress, isTailnetV6 } from '../group/addresses.ts';
 import { checkBox } from '../group/seal.ts';
@@ -165,4 +166,23 @@ export function decodeInvite(link: unknown, now = Date.now()): Invitation {
   if (lan && share !== null) throw invalidParams('link.share: expected null in a local network invitation', { field: 'link.share' });
   if (lan) return { ...card, url: lanOrigin(wire.u, 'link.url'), token: wire.t, share, expiresAt: wire.e!, lan: true };
   return { ...card, url: contactUrl(wire.u, 'link.url'), token: wire.t, share, expiresAt: wire.e! };
+}
+
+export const CONTACT_CAPABILITIES = {
+  sharedProjects: 1,
+  humanLetters: 1,
+  directMessages: 1,
+  contactsBot: 1,
+  groupLink: 1,
+  guestSeat: 1,
+} as const satisfies ContactCapabilities;
+
+/** Validated capability flags from a signed `contact.sync` payload. */
+export function parseContactCapabilities(raw: unknown): ContactCapabilities {
+  if (!raw || typeof raw !== 'object') return {};
+  const caps: ContactCapabilities = {};
+  for (const name of Object.keys(CONTACT_CAPABILITIES) as (keyof typeof CONTACT_CAPABILITIES)[]) {
+    if ((raw as Record<string, unknown>)[name] === CONTACT_CAPABILITIES[name]) caps[name] = CONTACT_CAPABILITIES[name];
+  }
+  return caps;
 }

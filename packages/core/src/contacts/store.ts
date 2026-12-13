@@ -22,7 +22,6 @@ import { text } from '../coordination-letter.ts';
 import { PeerRefusal, ROUTE } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { tailnetAddress } from '../group/addresses.ts';
 import { seal, type Sealing } from '../group/seal.ts';
 import { contactsBot, connectByOwner, runPlan } from './bot.ts';
 import { ContactFlags } from './flags.ts';
@@ -31,10 +30,11 @@ import { ContactMembers, type LinkedContacts } from './members.ts';
 import { ContactMessages } from './messages.ts';
 import { ContactRelations } from './relations.ts';
 import { ContactRequests } from './requests.ts';
-import { checkMachine, type ContactCard } from './invite.ts';
+import { checkMachine, CONTACT_CAPABILITIES, parseContactCapabilities, type ContactCard } from './invite.ts';
 import { createInvite, INVITES, liveInvites, tailnetOrigin, type OpenInvite } from './invitations.ts';
 import { CONTACT_JOIN_ROUTE, joinContact, joinRequest } from './join.ts';
 import { TailscaleClient } from './tailscale.ts';
+import { TailscaleStateCache } from './tailscale-cache.ts';
 import { ContactReach } from './reach.ts';
 import { checkTier } from './tier.ts';
 import { announcedOrigin, dialsThisCore, hostOrigin, OriginsTold, repairedOrigin } from './origin.ts';
@@ -58,7 +58,6 @@ const SKEW_MS = 60_000;
 const TICK_MS = 1000;
 /** Every this many ticks, what waits to be told to a contact is offered again. */
 const FLUSH_TICKS = 30;
-const TAILSCALE_CACHE_MS = 60_000;
 
 /** A contact as this core keeps it: the public fields, its keys, and whether its offers are behind. */
 export interface StoredContact extends Omit<Contact, 'link'> {
@@ -92,8 +91,8 @@ export class ContactStore implements LinkedContacts {
   /** The contacts the other members hold, by name for every thread here (`held.ts`). */
   readonly held: ContactHeld;
   readonly maxContacts = MAX_CONTACTS;
-  /** The origin an invitation gives: this machine's tailnet name; `fresh` false reads a minute-old answer. Tests point it at loopback. */
-  selfUrl: (share: boolean, fresh?: boolean) => Promise<string> = (share, fresh = true) => tailnetOrigin(this, this.#core, share, fresh);
+  /** An invite needs a name now. A sync can announce it later. Tests use loopback. */
+  selfUrl = (share: boolean, inviting = true) => tailnetOrigin(this, this.#core, share, inviting);
   /** The origin an invitation for another network gives: the contact routes on Tailscale Funnel. Tests point it at loopback. */
   internetUrl: () => Promise<string> = () => this.funnel.open();
   /** This core's Funnel origin while its mounts are up already, else null: nothing is mounted to answer. */
@@ -110,7 +109,7 @@ export class ContactStore implements LinkedContacts {
   #peerCache: CoordinationPeer[] | null = null;
   /** The peers `peers()` lists for contacts another member holds: reached through it, never answered directly. */
   #relayPeers = new WeakSet<CoordinationPeer>();
-  #tailscaleCache: { at: number; value: ContactTailscale } | null = null;
+  readonly #tailscaleCache: TailscaleStateCache;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** What `wantsTailnet` last told the group's listener. */
   #listening: boolean | null = null;
@@ -133,6 +132,12 @@ export class ContactStore implements LinkedContacts {
     this.#core = core;
     // The policy's refusal first, then the owner's switch: neither lets a stored API key reach Tailscale.
     this.tailscale = new TailscaleClient(core.dataDir, (input, init) => { assertContacts(core, 'the Tailscale API'); return fetch(input, init); });
+    this.#tailscaleCache = new TailscaleStateCache(this.tailscale, {
+      port: () => core.boundEndpoint().port, closed: () => this.#closed,
+      warn: message => core.log('warn', message, { source: 'contacts' }),
+      changed: () => this.changed(),
+      onFqdnChanged: () => this.#background(this.#retellOrigin(this.list())),
+    });
     this.requests = new ContactRequests(core, this);
     this.messages = new ContactMessages(core);
     this.relations = new ContactRelations(core);
@@ -161,6 +166,7 @@ export class ContactStore implements LinkedContacts {
 
   #switched(off: boolean): void {
     if (this.#closed || !this.#started) return;
+    this.#tailscaleCache.invalidate();
     if (off) this.links.close();
     else {
       this.arm();
@@ -430,18 +436,13 @@ export class ContactStore implements LinkedContacts {
     return { cancelled };
   }
 
-  async tailscaleState(fresh = false): Promise<ContactTailscale> {
-    const now = Date.now();
-    if (!fresh && this.#tailscaleCache !== null && now - this.#tailscaleCache.at < TAILSCALE_CACHE_MS) return this.#tailscaleCache.value;
-    const value = await this.tailscale.state(tailnetAddress(), this.#core.boundEndpoint().port, message => this.#core.log('warn', message, { source: 'contacts' }));
-    this.#tailscaleCache = { at: now, value };
-    return value;
-  }
+  tailnetName(inviting: boolean): Promise<string | null> { return this.#tailscaleCache.name(inviting); }
+  tailscaleState(fresh = false): Promise<ContactTailscale> { return this.#tailscaleCache.get(fresh); }
 
   async setTailscaleKey(key: string | null): Promise<ContactTailscale> {
     if (key !== null && typeof key !== 'string') throw invalidParams('key: expected a Tailscale API key or null', { field: 'key' });
+    this.#tailscaleCache.invalidate();
     this.tailscale.setKey(key);
-    this.#tailscaleCache = null;
     this.changed();
     return this.tailscaleState(true);
   }
@@ -678,20 +679,21 @@ export class ContactStore implements LinkedContacts {
   synced(coreId: string, payload: unknown): { ok: true } {
     const checked = checkedContactOffers(coreId, payload);
     const contact = this.find(coreId);
-    const raw = payload as { capabilities?: { sharedProjects?: unknown; humanLetters?: unknown; directMessages?: unknown; contactsBot?: unknown; groupLink?: unknown; guestSeat?: unknown }; bot?: { threadId?: unknown; title?: unknown } | null; group?: unknown };
-    const rawCaps = raw.capabilities;
-    const capabilities = { ...(rawCaps?.directMessages === 1 ? { directMessages: 1 as const } : {}), ...(rawCaps?.sharedProjects === 1 ? { sharedProjects: 1 as const } : {}), ...(rawCaps?.humanLetters === 1 ? { humanLetters: 1 as const } : {}), ...(rawCaps?.contactsBot === 1 ? { contactsBot: 1 as const } : {}), ...(rawCaps?.groupLink === 1 ? { groupLink: 1 as const } : {}), ...(rawCaps?.guestSeat === 1 ? { guestSeat: 1 as const } : {}) };
+    const raw = payload as { capabilities?: unknown; bot?: { threadId?: unknown; title?: unknown } | null; group?: unknown };
+    const capabilities = parseContactCapabilities(raw.capabilities);
     // A group with a Bots host names itself after the group: the contact shows that name, never a machine's.
     const group = raw.group === undefined || raw.group === null ? undefined : checkMachine(raw.group, 'sync.group');
     const bot = raw.bot === undefined || raw.bot === null ? undefined : { threadId: text(raw.bot.threadId, 'bot.threadId', 128), title: text(raw.bot.title, 'bot.title', 200) };
+    const prevDirect = contact?.capabilities?.directMessages === 1;
     if (contact && (JSON.stringify(contact.offers) !== JSON.stringify(checked) || JSON.stringify(contact.capabilities) !== JSON.stringify(capabilities) || JSON.stringify(contact.bot) !== JSON.stringify(bot) || contact.group !== group)) {
       this.#mutate(coreId, entry => {
         entry.offers = checked; entry.capabilities = capabilities; if (bot) entry.bot = bot; else delete entry.bot;
         if (group !== undefined) { if (entry.name === entry.machine) entry.name = group; entry.machine = group; entry.group = group; } else delete entry.group;
       });
       this.members.mark(this.members.holdersOf(coreId));
-      if (capabilities.groupLink === 1) this.groupLink.sweep(true);
     }
+    if (contact && capabilities.groupLink === 1) this.groupLink.sweep(true);
+    if (contact && !prevDirect && capabilities.directMessages === 1) this.flush(coreId);
     // Only this core's host says where it answers: the link it keeps holds, the next dial goes there.
     // An origin it announced already is no news: the owner may have repaired it since.
     const announced = contact?.role === 'guest' ? announcedOrigin(contact.url, (payload as { origin?: unknown }).origin, contact.lan === true) : undefined;
@@ -716,11 +718,7 @@ export class ContactStore implements LinkedContacts {
     }
   }
 
-  /**
-   * A host whose origins changed with no other news (a new tailnet name, Funnel
-   * up or down) tells each linked guest that heard others: read from the
-   * minute-old tailnet answer, at the flush's pace.
-   */
+  /** Notify linked guests when the host changes names or listeners between syncs. */
   async #retellOrigin(contacts: StoredContact[]): Promise<void> {
     for (const coreId of await this.#originTold.stale(this, contacts.filter(contact => contact.role === 'host' && this.linked(contact.coreId)))) {
       if (!this.find(coreId)) continue;
@@ -730,7 +728,7 @@ export class ContactStore implements LinkedContacts {
   }
 
   flush(coreId: string): void {
-    if (this.#closed || !this.#started || !this.linked(coreId)) return;
+    if (this.#closed || !this.#started || !this.linked(coreId) || this.links.awaitingCaps(coreId)) return;
     if (this.#flushing.has(coreId)) { this.#flushing.set(coreId, true); return; }
     this.#flushing.set(coreId, false);
     this.#background(this.#tell(coreId).finally(() => { const again = this.#flushing.get(coreId); this.#flushing.delete(coreId); if (again) this.flush(coreId); }));
@@ -752,8 +750,11 @@ export class ContactStore implements LinkedContacts {
       // A host tells its guest where it answers now (`origin.ts`): a guest dials the URL of its invitation otherwise.
       const origin = contact.role === 'host' ? { origin: await hostOrigin(this, contact.lan === true) } : {};
       try {
-        await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: { sharedProjects: 1, humanLetters: 1, directMessages: 1, contactsBot: 1, groupLink: 1, guestSeat: 1 }, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) });
-        if (origin.origin) this.#originTold.told(coreId, origin.origin);
+        await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: CONTACT_CAPABILITIES, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) });
+        if (origin.origin) {
+          this.#originTold.told(coreId, origin.origin);
+          if (!origin.origin.url && this.#tailscaleCache.hasFreshFqdn()) this.#background(this.#retellOrigin([contact]));
+        }
       } catch (error) { if (!(error instanceof PeerRefusal)) throw error; }
       if (this.find(coreId)?.syncPending === version) this.#mutate(coreId, entry => { delete entry.syncPending; });
     }
