@@ -5,8 +5,8 @@
   import { clockTime, exactTime } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import { promptText } from '../lib/message-display';
-  import ErrorCard from './ErrorCard.svelte';
-  import { failedCall } from '../lib/one-status';
+  import TurnErrorCard from './TurnErrorCard.svelte';
+  import { cardResume, failedCall } from '../lib/one-status';
   import Prose from './Prose.svelte';
   import TurnSummary from './TurnSummary.svelte';
   import MessageActions from './MessageActions.svelte';
@@ -23,12 +23,15 @@
   const first = $derived(turns.find(turn => turn.id === attempts[0]?.turnId));
   const last = $derived(turns.find(turn => turn.id === attempts.at(-1)?.turnId));
   const account = $derived(store.owner ? signedOut : null);
+  /** The run's last attempt is the thread's failed last turn: its card resumes it, as a lone failure's does (`cardResume`). */
+  const resumable = $derived(store.openThread?.id === threadId ? cardResume(store) : null);
   function reconnect() { if (account) store.openConnect(account.providerId, account.id); }
   $effect(() => { if (reveal && messages.some(message => message.id === reveal.id)) expanded = true; });
 </script>
 
 <div data-testid="failed-attempts">
-  <ErrorCard message={errors(attempts.at(-1)!)} call={failedCall(attempts.at(-1)!)} reconnect={account ? reconnect : undefined}>
+  <TurnErrorCard {store} message={errors(attempts.at(-1)!)} call={failedCall(attempts.at(-1)!)} reconnect={account ? reconnect : undefined}
+    resume={!account && resumable?.turnId === attempts.at(-1)?.turnId ? resumable : null}>
     {#snippet history()}
       <details bind:open={expanded} data-testid="failed-attempts-history" ontoggle={event => { if (!event.currentTarget.open) oninspect(false); }}>
         <summary data-testid="failed-attempts-toggle" onclick={() => { if (!expanded) oninspect(true); }}>
@@ -56,7 +59,7 @@
         {/if}
       </details>
     {/snippet}
-  </ErrorCard>
+  </TurnErrorCard>
 </div>
 
 <style>

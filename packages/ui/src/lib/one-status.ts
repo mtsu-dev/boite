@@ -1,4 +1,4 @@
-import { threadBusy, type DelegatedAgent, type Message, type MessagePart, type Turn } from '@boite/contracts';
+import { threadBusy, type DelegatedAgent, type Message, type MessagePart, type ThreadRetry, type Turn } from '@boite/contracts';
 import { upkeepOf } from './agent-upkeep';
 import type { Store } from './store.svelte';
 
@@ -60,4 +60,37 @@ export function cardedCall(turn: Turn | undefined, messages: readonly Message[],
   if (!turn || !failureCarded(turn, messages) || !failedCall(message)) return null;
   const call = message.parts.findLast((part) => part.type === 'tool');
   return call?.type === 'tool' ? call.toolId : null;
+}
+
+/**
+ * The thread's account is signed out and no other account of its agent can
+ * take the next turn: an error card carries the way back in (Reconnect)
+ * rather than a Resume.
+ */
+export function signedOutAccount(store: Store, threadId: string) {
+  const thread = store.openThread;
+  if (!thread || thread.id !== threadId || !store.owner) return null;
+  const account = store.accountOf(thread.accountId);
+  return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+}
+
+/**
+ * The open thread's last turn failed and its error card resumes it: the same
+ * session carries on (`turns.resume`), the prompt is not sent again. Its
+ * automatic resume, when one is planned, counts down on that card with its
+ * Do not resume, and the docked notices leave both to it: one notice for
+ * one stop. A usage limit keeps its own notice (its reset, another model),
+ * as does a signed-out account (Reconnect), and a thread not at rest
+ * resumes nothing.
+ */
+export function cardResume(store: Store): { turnId: string; planned: ThreadRetry | null } | null {
+  const thread = store.openThread;
+  const last = thread?.turns.findLast(turn => turn.execution?.operation !== 'keepalive');
+  if (!thread || !last || thread.archived || store.busy || !failureCarded(last, thread.messages)) return null;
+  const composer = store.composerStates[thread.id];
+  if (composer?.sending || (composer?.queued.length ?? 0) > 0 || signedOutAccount(store, thread.id)) return null;
+  const planned = thread.retry?.turnId === last.id ? thread.retry : null;
+  if (planned && planned.kind !== 'auto-continue') return null;
+  if (thread.recovery?.turnId === last.id && thread.recovery.kind === 'usage-limit') return null;
+  return { turnId: last.id, planned };
 }

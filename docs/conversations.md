@@ -77,6 +77,11 @@ regular message you send to the agent. Stop holds automatic recovery until
 that message. Slash commands leave the notice waiting. If you retry the latest
 prompt that failed because the process exited, the retry carries its notice too.
 
+A reply that failed ends on an error card. Its Resume continues the work in the
+same session, from where it stopped, without sending your message again. When
+Boite plans to resume by itself, the card counts down to it and offers Resume
+now and Do not resume.
+
 An agent can warn that something went wrong beside its work while it carries
 on: the disk was full and part of the conversation was not saved, attached
 files did not reach it, or its instruction files are too long. The warning
