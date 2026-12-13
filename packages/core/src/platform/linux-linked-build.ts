@@ -22,7 +22,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 cpus=$(awk '/^Cpus_allowed_list:/ {
   split($2, ranges, ","); split(ranges[1], cpu, "-")
   print cpu[1] (cpu[2] > cpu[1] ? "-" (cpu[1]+1) : "")
-}' /proc/self/status)
+}' /proc/self/status) || exit 75
 taskset -pc "$cpus" "$$" >/dev/null || exit 75
 df -Pk /var/tmp | awk 'NR == 2 && $4 >= 16777216 { ok=1 } END { exit !ok }' || exit 72
 work=$(mktemp -d /var/tmp/boite-build.XXXXXXXX) || exit 72

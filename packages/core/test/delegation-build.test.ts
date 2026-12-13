@@ -214,7 +214,7 @@ test.skipIf(process.platform !== 'linux')('BoiteOS launcher has no host fallback
   expect(linuxLinkedBuild(sha, {})).toBeNull();
 });
 
-test.skipIf(process.platform !== 'linux')('job checks HEAD and disk before compiling the committed snapshot only', async () => {
+test.skipIf(process.platform !== 'linux')('job checks HEAD, CPU affinity and disk before compiling the committed snapshot only', async () => {
   const core = await startTestCore();
   cores.push(core);
   const cwd = core.dataDir, sha = fixture(cwd);
@@ -227,6 +227,10 @@ nice() { cat Cargo.toml src/lib.rs; echo " $*"; }
 ${CARGO_BUILD}`, 'build', revision], cwd: root, env: { HOME: cwd, PATH: '/usr/bin:/bin' },
   });
   expect(run('2'.repeat(40), 20000000).exitCode).toBe(71);
+  const missingAwk = Bun.spawnSync({
+    cmd: ['/bin/bash', '-c', `awk() { return 127; }\n${CARGO_BUILD}`, 'build', sha], cwd,
+  });
+  expect(missingAwk.exitCode).toBe(75);
   expect(run(sha, 1).exitCode).toBe(72);
   const built = run(sha, 20000000);
   expect(built.stderr.toString()).toBe('');
