@@ -78,7 +78,16 @@ async function setup(roots = [''], broken = false) {
     await member.call('projects.add', { path, name: 'Test' });
     return path;
   };
-  const completed = () => waitFor(() => !remote.core.procs.liveThreads().some(id => id.startsWith('system:linked-build-received:')), 15000);
+  // On Windows a process can leave the registry before its exit code reaches the receipt.
+  const completed = async (target = 'status') => {
+    const deadline = Date.now() + 15000;
+    let reply = await cli(target, 'one', ['--json']);
+    while (reply.code === 3 && Date.now() < deadline) {
+      await Bun.sleep(20);
+      reply = await cli('status', 'one', ['--json']);
+    }
+    return reply;
+  };
   return { local, remote, owner, member, peer, threadId, machine, sha, cli, add, launches, completed };
 }
 
@@ -109,8 +118,7 @@ test('delegate build via a real group link reserves once, shows contention and r
   expect((await cli('a'.repeat(40))).err).toContain('already bound');
   expect((await cli('status', 'never')).err).toContain('no such build');
   writeFileSync(join(path, 'finish'), 'ok');
-  await completed();
-  const done = await cli('status', 'one', ['--json']);
+  const done = await completed();
   expect(done).toMatchObject({ code: 0, err: '' });
   expect(JSON.parse(done.out)).toMatchObject({ revision: sha, state: 'succeeded', exitCode: 0 });
   expect(done.out).not.toContain('compiler-private-text');
@@ -135,9 +143,10 @@ test('a lost reply and a repeated submit only read the original receipt', async 
   };
   expect((await cli(sha)).err).toContain('may already be running');
   writeFileSync(join(path, 'finish'), 'ok');
-  await completed();
-  expect((await cli(sha)).out).toContain('succeeded');
-  expect(sent).toMatchObject([{ start: true }, { start: false }]);
+  expect((await completed(sha)).out).toContain('succeeded');
+  expect(sent.length).toBeGreaterThan(1);
+  expect(sent[0]).toMatchObject({ start: true });
+  for (const read of sent.slice(1)) expect(read).toEqual({ ...sent[0] as object, start: false });
   expect(Object.keys(sent[0] as object).sort()).toEqual(['id', 'project', 'revision', 'start']);
   expect(launches).toEqual([sha]);
 }, 15000);
@@ -247,8 +256,7 @@ for (const broken of [false, true]) {
           env: { PATH: '/usr/bin:/bin', BOITEOS_THREAD: process.env.BOITEOS_THREAD, BOITEOS_SOCKET: process.env.BOITEOS_SOCKET },
         });
         expect((await cli(sha)).code).toBe(3);
-        await completed();
-        const done = await cli('status', 'one', ['--json']);
+        const done = await completed();
         expect(JSON.parse(done.out)).toMatchObject({ state: broken ? 'failed' : 'succeeded', exitCode: broken ? 101 : 0 });
         expect(done.code).toBe(broken ? 1 : 0);
         expect(done.out).not.toContain('private build error');

@@ -185,6 +185,17 @@ async function unavailable(env: ContractEnv): Promise<{ provider: ProviderSummar
 }
 
 export const SCENARIOS: Record<string, Scenario> = {
+  'delegation.build refuses an unknown machine for both submissions and receipts': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    const agent = await env.peer({ agentThreadId: threadId });
+    const request = { threadId, machine: 'absent-builder', requestId: 'build-1' };
+    try {
+      for (const params of [{ ...request, revision: 'a'.repeat(40) }, request]) {
+        const data = await refusedWith(agent.call('delegation.build', params), RpcErrorCode.Refused, ['field']);
+        same(data['field'], 'machine', 'the unknown build target');
+      }
+    } finally { agent.disconnect(); }
+  },
   'an agent proposes a machine move and only the owner can choose or dismiss it': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     const agent = await env.peer({ agentThreadId: threadId });

@@ -405,7 +405,8 @@ function waitDelegation(ctx: FakeContext, params: RpcParams<'delegation.wait'>):
 export function delegationMethods(ctx: FakeContext) {
   return {
     'delegation.wait': async params => waitDelegation(ctx, params),
-    'delegation.build': async () => {
+    'delegation.build': async params => {
+      fakeMember(ctx, params.machine, 'delegation.build');
       throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'A linked build requires a BoiteOS job sandbox.' });
     },
     'delegation.result': async params => {
