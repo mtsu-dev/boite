@@ -67,7 +67,11 @@
       cancelLabel: strings.common.cancel,
       danger: true
     });
-    if (ok) await call('tailscale.disable');
+    if (!ok) return;
+    const served = status?.url;
+    await call('tailscale.disable');
+    // A link shown through the address that just closed leads nowhere, and Add a device keeps a shown link: close it.
+    if (served && status?.state === 'off' && store.deviceInvite?.url.startsWith(served)) store.cancelDeviceInvite();
   }
 
   /** A phone's link through the new address, shown with its QR code in the group card on Machines, where the window goes. */
