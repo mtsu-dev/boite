@@ -571,7 +571,7 @@ of a few hundred kB: osd starts the real agent with `thread-enter` in a
 `boiteos-agent-<thread>-<id>.scope` of `/sys/fs/cgroup/agents.slice`, outside
 the core's tree. A registered root named `os` with that command line is matched
 to the scope whose `thread-enter` carries the same `--cwd` and argv and started
-after it, the earliest no other shim holds, retried with a backoff from 1 s to
+after it, the earliest no other shim holds, retried with a backoff from 2 s to
 30 s until found. That process and its descendants, the agent's tool shells
 included (osd moves them to the work slice but they keep their parent), count
 in the thread's load. They are flagged `sandboxed`: the core cannot signal
