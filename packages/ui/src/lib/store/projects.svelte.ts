@@ -567,7 +567,7 @@ export class Projects {
   setDraftProject(projectId: ProjectId | null): void {
     const draft = this.draft;
     const target = projectId ?? this.ctx.store.draftsProject?.id ?? null;
-    if (!draft || draft.projectId === target) return;
+    if (!draft || this.ctx.composer.composerStates.draft?.starting || draft.projectId === target) return;
     if (target !== null && !this.projects.some((p) => p.id === target)) return;
     const project = target === null ? null : this.projects.find((p) => p.id === target);
     // The drafts folder is no repository: the worktree switch does not follow the draft there.
@@ -587,7 +587,7 @@ export class Projects {
   /** The draft's incognito switch, offered in the drafts only. */
   setDraftIncognito(incognito: boolean): void {
     const draft = this.draft;
-    if (!draft || !!draft.incognito === incognito || (incognito && !this.draftInDrafts)) return;
+    if (!draft || this.ctx.composer.composerStates.draft?.starting || !!draft.incognito === incognito || (incognito && !this.draftInDrafts)) return;
     if (!this.ctx.sync.admitPrivacyChange(draftKey(draft))) return;
     this.draft = this.#withPrivacy(draft, incognito);
     this.ctx.drafts.persist();
@@ -608,7 +608,7 @@ export class Projects {
   /** The draft's worktree switch: on, the first send asks the core for a branch and a worktree. */
   setDraftWorktree(worktree: boolean): void {
     const draft = this.draft;
-    if (!draft) return;
+    if (!draft || this.ctx.composer.composerStates.draft?.starting) return;
     this.draft = { ...draft, worktree, worktreeExplicit: true };
   }
 }

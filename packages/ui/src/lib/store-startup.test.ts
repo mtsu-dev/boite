@@ -242,12 +242,13 @@ test('pending preparation and uploads never hold Send', async ({ ready }) => {
   flushSync();
   await vi.waitFor(() => { expect(callsOf(spy, 'drafts.prepare')).toHaveLength(1); expect(callsOf(spy, 'attachments.upload')).toHaveLength(1); });
   expect(await store.submit('Send now', choice, [image])).toBe(true);
-  expect(callsOf(spy, 'threads.create')[0]![1]).not.toHaveProperty('preparationId');
   expect(callsOf(spy, 'turns.start')[0]![1]).toMatchObject({ attachments: [image] });
   const { preparationId } = callsOf(spy, 'drafts.prepare')[0]![1] as RpcParams<'drafts.prepare'>;
+  expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId });
   resolvePrepare({ preparationId, threadId: 'unused' });
   resolveUpload({ id: 'unused-upload' });
   await vi.waitFor(() => expect(callsOf(spy, 'attachments.release')).toContainEqual(['attachments.release', { ids: ['unused-upload'] }]));
+  expect(callsOf(spy, 'drafts.release')).not.toContainEqual(['drafts.release', { preparationId }]);
 });
 
 test('submitAndDraft preserves the new draft when creation hydration completes late', async ({ ready }) => {

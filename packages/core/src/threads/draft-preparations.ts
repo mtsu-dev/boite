@@ -143,7 +143,10 @@ export class DraftPreparations {
         ? this.#core.journal.getThread(receipt.threadId) : null;
     }
     if (entry.key !== creationKey(params)) throw refused('draft preparation does not match this conversation selection', { reason: 'draft-preparation-mismatch' });
-    const thread = await entry.planned;
+    // Send can arrive before prepare answers. A failed plan owns its cleanup
+    // and has published nothing, so ordinary creation is still safe here.
+    const thread = await entry.planned.catch(() => null);
+    if (!thread) return null;
     if (entry.adopted) return this.#core.journal.getThread(thread.id);
     if (entry.cancelled || this.#closed || this.#entries.get(connectionId) !== entry) return null;
     this.#core.threads.creation.validate(params);

@@ -171,8 +171,7 @@
       (reply !== null || choice !== null) &&
       !copy && (store.connection === 'ready' || (offline && !reply)) &&
       !picking && !dictating && !loadingThread &&
-      // A prompt on its way holds back an edit, an answer and a draft's second prompt; on a thread the next one queues.
-      !(composer?.sending && (composer.editing || reply !== null || !thread))
+      !(composer?.sending && (composer.editing || reply !== null || (!thread && !composer.starting)))
   );
   let canSend = $derived(sendable && !loadingFiles);
   $effect(() => {
@@ -489,6 +488,7 @@
     if (accepted) recall = null;
     requestAnimationFrame(grow);
     state.sending = false;
+    delete state.starting;
   }
 
   // -- attachments -----------------------------------------------------------------

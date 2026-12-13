@@ -9,14 +9,16 @@ import { AttachmentUploads } from './attachment-uploads';
 import { readyAttachments } from '../draft-attachments';
 
 type Prepared = { client: Client; generation: number; draft: Draft; key: string; id: string;
-  source: Choice; choice: Choice | null; input: RpcParams<'drafts.prepare'> | null; ready: boolean; claimed: boolean };
+  source: Choice; choice: Choice | null; input: RpcParams<'drafts.prepare'> | null; claimed: boolean };
 const choiceKey = (choice: Choice) => JSON.stringify([choice.providerId, choice.accountId, choice.model, choice.effort, choice.speed ?? null, choice.permissionMode]);
 
 /** Speculation belongs to the visible draft and never carries a prompt. */
 export class DraftStartup {
   readonly uploads: AttachmentUploads;
   #prepared: Prepared | null = null;
-  #sendingDraft: Draft | null = null;
+  // The core has one reservation per connection. Preparing another draft
+  // while creation claims it would cancel the workspace underneath Send.
+  #claiming = $state.raw<Draft | null>(null);
   #hidden = $state(false);
   /** The preparation whose folder exists now: a draft that starts in a new folder has its images read there. */
   #folder = $state<{ id: string; draft: Draft } | null>(null);
@@ -37,7 +39,7 @@ export class DraftStartup {
         const input = s.composerStates[s.openThread?.id ?? DRAFT_STASH_KEY];
         const active = s.visible && !this.#hidden && s.page === 'chat' && s.connection === 'ready';
         const files = active ? readyAttachments(input?.attachments ?? []) : [];
-        const choice = active && draft && !s.openThread && (input?.text.trim() || files.length) ? s.defaultChoice() : null;
+        const choice = active && draft && !s.openThread && !this.#claiming && !input?.sending && (input?.text.trim() || files.length) ? s.defaultChoice() : null;
         const key = draft && choice ? this.#key(draft, choice) : null;
         const client = this.ctx.client;
         const generation = this.ctx.clientGeneration;
@@ -45,12 +47,10 @@ export class DraftStartup {
         untrack(() => {
           this.uploads.select(files, active && s.core?.features?.attachmentUploads === true);
           if (!supports || !key || !client || !draft || !choice) { this.release(); return; }
-          if (this.#sendingDraft === draft) return;
-          this.#sendingDraft = null;
           const held = this.#prepared;
           if (held?.key === key && held.client === client && held.generation === generation && held.draft === draft) return;
           this.release();
-          const made: Prepared = { client, generation, draft, key, id: secureId(), source: { ...choice }, choice: null, input: null, ready: false, claimed: false };
+          const made: Prepared = { client, generation, draft, key, id: secureId(), source: { ...choice }, choice: null, input: null, claimed: false };
           this.#prepared = made;
           void this.#prepare(made, choice);
         });
@@ -74,22 +74,23 @@ export class DraftStartup {
       // The core's lifetime starts when it accepts the request, after this.
       const asked = Date.now();
       await made.client.call('drafts.prepare', made.input);
+      if (made.claimed) return;
       if (this.#prepared !== made || !this.ctx.currentClient(made.client, made.generation)) {
         await made.client.call('drafts.release', { preparationId: made.id }).catch(() => undefined);
         return;
       }
-      made.ready = true;
       this.#folder = { id: made.id, draft: made.draft };
       this.#expiry = setTimeout(() => { if (this.#prepared === made) this.release(); }, Math.max(0, asked + DRAFT_PREPARATION_LIFETIME_MS - Date.now()));
-    } catch { /* Send validates and creates normally when speculation fails. */ }
+    } catch {
+      if (this.#prepared === made) this.release();
+    }
   }
 
-  /** Pending work is never awaited by Send. Only the exact resolved choice can be claimed. */
+  /** Pass the id as soon as prepare is on the wire. The core can join its plan without another round trip. */
   take(draft: Draft, choice: Choice): { preparationId: string; choice: Choice; projectId: string } | null {
     const held = this.#prepared;
     const s = this.ctx.store;
-    this.#sendingDraft = draft;
-    if (!held?.ready || !held.choice || !held.input || held.draft !== draft || held.claimed ||
+    if (!held?.choice || !held.input || held.draft !== draft || held.claimed ||
       !s.visible || this.#hidden || s.connection !== 'ready' || !this.ctx.currentClient(held.client, held.generation)) return null;
     // A built-in default can have moved to the catalog's final choice in the background.
     const current = s.defaultChoice();
@@ -97,6 +98,7 @@ export class DraftStartup {
       (choiceKey(choice) !== choiceKey(held.source) && choiceKey(choice) !== choiceKey(held.choice))) return null;
     if (held.key !== this.#key(draft, held.source)) return null;
     held.claimed = true;
+    this.#claiming = draft;
     this.#prepared = null;
     this.#clearExpiry();
     return { preparationId: held.id, choice: held.choice, projectId: held.input.projectId };
@@ -114,7 +116,7 @@ export class DraftStartup {
     return JSON.stringify([draft.id, projectId, draft.worktree, draft.incognito, project?.path, choiceKey(choice)]);
   }
 
-  finish(draft: Draft | null): void { if (this.#sendingDraft === draft) this.#sendingDraft = null; }
+  finish(draft: Draft | null): void { if (this.#claiming === draft) this.#claiming = null; }
 
   release(): void {
     const held = this.#prepared;
@@ -124,5 +126,5 @@ export class DraftStartup {
     if (held && !held.claimed) void held.client.call('drafts.release', { preparationId: held.id }).catch(() => undefined);
   }
   #clearExpiry(): void { if (this.#expiry !== null) clearTimeout(this.#expiry); this.#expiry = null; }
-  reset(): void { this.#sendingDraft = null; this.release(); this.uploads.reset(); }
+  reset(): void { this.#claiming = null; this.release(); this.uploads.reset(); }
 }

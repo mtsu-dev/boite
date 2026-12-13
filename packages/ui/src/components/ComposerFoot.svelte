@@ -3,6 +3,8 @@
   import type { Store } from '../lib/store.svelte';
   import AgentDock from './AgentDock.svelte';
   import ComposerQueue from './ComposerQueue.svelte';
+  import Spinner from './Spinner.svelte';
+  import { fill, strings } from '../lib/strings';
   import Deferred from './Deferred.svelte';
   import { permissionCard } from '../lib/idle-parts';
 
@@ -52,7 +54,13 @@
 </script>
 
 <div class="strip-lines" data-testid="composer-strip-lines">
-  {#if thread}<AgentDock {store} threadId={thread.id} turn={stopsTurn} {open} ontoggle={() => (open = !open)} />{/if}
+  {#if thread}
+    <AgentDock {store} threadId={thread.id} turn={stopsTurn} {open} ontoggle={() => (open = !open)} />
+  {:else if composer?.starting}
+    <div class="foot-row" role="status" data-testid="draft-starting">
+      <Spinner size={12} /><span class="ui-label">{fill(strings.sidebar.draftStarting, { machine })}</span>
+    </div>
+  {/if}
 </div>
 {#if answers || queued}
   <div class="held" data-testid="composer-held">
