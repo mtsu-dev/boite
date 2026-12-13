@@ -188,7 +188,7 @@ test('pinned mochis lead in a small zone of their own, each once; what asks some
   expect(Number(document.querySelector<HTMLElement>('[data-testid=sidebar-mochis-asks]')!.dataset['count'])).toBe(asks);
 });
 
-test('a mochi at rest is one line with its wake time at the right end; one that asks keeps two lines, its mark on its picture', async () => {
+test('a mochi at rest keeps its line under its name with its wake time at the right end; one that asks shows its request whole, its mark on its picture', async () => {
   const { store, card } = await demo();
   const selection = { providerId: 'echo', accountId: 'a-echo', model: 'echo-1', effort: 'low', permissionMode: 'bypassPermissions' as const };
   const scout = await store.client!.call('agents.profile.save', { value: { name: 'Juniper', domain: '', instructions: '', avatar: '', selection, status: 'active' } });
@@ -197,13 +197,14 @@ test('a mochi at rest is one line with its wake time at the right end; one that 
   const thread = (await store.client!.call('agents.snapshot', {})).status.find(row => row.agentId === scout.id)!.threadId!;
   await store.client!.call('threads.markRead', { threadId: thread });
   agentDirectory(store).reload();
-  await vi.waitFor(() => expect(card('Juniper')?.classList.contains('one-line')).toBe(true));
+  await vi.waitFor(() => expect(card('Juniper')?.querySelector('[data-testid=sidebar-mochi-wake]')).toBeTruthy());
   const scoutCard = card('Juniper')!;
   const snapshotWake = (await store.client!.call('agents.snapshot', {})).status.find(row => row.agentId === scout.id)!.nextWake!.label;
-  expect(scoutCard.classList.contains('one-line')).toBe(true);
-  expect(scoutCard.querySelector('.live')).toBeNull();
-  // The routine sits by the name, the time owns the right end, the whole date is in reach on focus and in the name read out.
-  expect(scoutCard.querySelector('[data-testid=sidebar-mochi-live]')?.textContent).toBe(snapshotWake);
+  // The routine sits on its own line under the name, the time owns the right end, the whole date is in reach on focus and in the name read out.
+  const live = scoutCard.querySelector('[data-testid=sidebar-mochi-live]')!;
+  expect(live.classList.contains('live')).toBe(true);
+  expect(live.textContent).toBe(snapshotWake);
+  expect(scoutCard.querySelector('.name-line')!.contains(live)).toBe(false);
   const wake = scoutCard.querySelector<HTMLTimeElement>('[data-testid=sidebar-mochi-wake]')!;
   const head = scoutCard.querySelector<HTMLElement>('[data-testid=sidebar-mochi]')!;
   expect(head.lastElementChild === wake || wake.nextElementSibling?.matches('[data-testid=sidebar-mochi-unread]')).toBe(true);
@@ -211,11 +212,8 @@ test('a mochi at rest is one line with its wake time at the right end; one that 
   expect(wake.title).toBe(full);
   expect(head.getAttribute('aria-label')).toContain(full);
   expect(full.length).toBeGreaterThan(wake.textContent!.length);
-  // Iris asks something: two lines, the reason whole on its own, the amber mark on the picture's corner.
+  // Iris asks something: the reason whole on its own line, the amber mark on the picture's corner.
   const iris = card('Iris')!;
-  expect(iris.classList.contains('one-line')).toBe(false);
   expect(iris.querySelector('.face [data-testid=sidebar-mochi-mark]')?.getAttribute('data-state')).toBe('waiting');
   expect(iris.querySelector('[data-testid=sidebar-mochi-live]')?.getAttribute('title')).toBe(iris.querySelector('.live-text')?.textContent);
-  // Mira has a reply to read: two lines though at rest.
-  expect(card('Mira')!.classList.contains('one-line')).toBe(false);
 });
