@@ -52,7 +52,7 @@
   import TimelineGap from './TimelineGap.svelte';
   import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
-  import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
+  import { BottomEdge, BottomGlide, PointerHold, keysUp, liftPrompt, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
   import { editWhole, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
   import { ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
@@ -183,11 +183,9 @@
   let failureTarget = $state<{ id: string } | null>(null);
   let promptTarget = $state<string | null>(savedReading?.followPrompt ?? null);
   let reservePrompt = $state<string | null>(savedReading?.reservePrompt ?? null);
-  let lifting = $state(false);
-  let liftFrame = 0;
-  let liftFrom = 0;
+  let lifting = $state.raw<ReturnType<typeof liftPrompt> | null>(null);
   let handledFocus = untrack(() => store.promptFocus);
-  function stopLift() { cancelAnimationFrame(liftFrame); liftFrame = 0; lifting = false; }
+  function stopLift() { lifting?.stop(); lifting = null; }
   function releaseNavigation(event?: KeyboardEvent) {
     clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null;
     if (promptTarget) pinned = false;
@@ -315,22 +313,10 @@
     unread.replyId = undefined;
     leftBottom = false;
     reservePrompt = promptTarget = id;
-    lifting = true;
-    liftFrom = viewport!.scrollTop;
-    const style = getComputedStyle(viewport!);
-    const token = style.getPropertyValue('--dur-3').trim();
-    const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
-    let started: number | undefined;
-    const step = (now: number) => {
-      if (!viewport || !promptTarget) return;
-      started ??= now;
-      const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
-      viewport.scrollTop = liftFrom + (promptTop(promptTarget) - liftFrom) * (1 - (1 - progress) ** 5);
-      scrollTop = viewport.scrollTop;
-      if (progress < 1) liftFrame = requestAnimationFrame(step);
-      else { liftFrame = 0; lifting = false; }
-    };
-    liftFrame = requestAnimationFrame(step);
+    lifting = liftPrompt(viewport!, () => promptTop(promptTarget!), (top, finished) => {
+      scrollTop = top;
+      if (finished) lifting = null;
+    });
   }
 
   $effect(() => {
@@ -424,7 +410,7 @@
     if (box && shift !== 0 && !pinned) {
       box.scrollTop += shift;
       scrollTop = box.scrollTop;
-      if (lifting) liftFrom += shift;
+      lifting?.shift(shift);
     }
     return { moved: true, restore: needsAnchor, boxResized, anchor };
   }

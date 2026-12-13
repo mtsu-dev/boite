@@ -146,10 +146,16 @@ for (const phone of [false, true]) {
         if (method === 'turns.start') await delivery;
         return call(method, params);
       };
-      const positions = [box.scrollTop], start = performance.now();
+      // Rebuilding the window can move the text even when scrollTop stays still.
+      const previous = [...box.querySelectorAll('article.user')].at(-1).dataset.mid;
+      const offset = () => {
+        const row = box.querySelector('[data-mid="' + previous + '"]');
+        return row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : box.clientHeight;
+      };
+      const positions = [offset()], start = performance.now();
       document.querySelector('[data-testid=composer-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       const frame = () => {
-        positions.push(box.scrollTop);
+        positions.push(offset());
         if (performance.now() - start < 600) requestAnimationFrame(frame);
         else resolve(positions);
       };
@@ -161,7 +167,7 @@ for (const phone of [false, true]) {
     await page.waitFor(`!document.querySelector('[data-mid^="local:"]') && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
     await settled();
     const delivered = await page.evaluate<number[]>(geometry);
-    expect(positions.every((top, i) => !i || top >= positions[i - 1]! - 1)).toBe(true);
+    expect(positions.every((top, i) => !i || top <= positions[i - 1]! + 1)).toBe(true);
     expect(Math.abs(pending[0]! - 20)).toBeLessThan(2);
     // The browser snaps scrolling to whole pixels.
     expect(pending[1]).toBeLessThan(1);
