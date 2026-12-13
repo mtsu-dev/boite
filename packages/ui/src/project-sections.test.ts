@@ -232,3 +232,23 @@ test('the cards hold their places while the mouse is over the list or its menu, 
   await waitFor(() => card('[data-testid=sidebar]', finishing.id) === null && card('[data-testid=sidebar]', waking.id) !== null);
   menu.remove();
 });
+
+test('the rows of a card hold their order while the mouse is over the list, then take their rank', async () => {
+  await mountOnFake();
+  const busy = await project('rows');
+  const older = await thread(busy.id, 'Older');
+  const newer = await thread(busy.id, 'Newer');
+  setThread(older.id, { status: 'waiting', lastUserMessageAt: 1000 });
+  setThread(newer.id, { unread: false, lastUserMessageAt: 2000 });
+  const rows = () => [...card('[data-testid=sidebar]', busy.id)?.querySelectorAll<HTMLElement>('[data-window-key]') ?? []].map(row => JSON.parse(row.dataset['windowKey']!)[1]);
+  // A question for the user ranks first.
+  await waitFor(() => rows().join() === [older.id, newer.id].join());
+  card('[data-testid=sidebar]', busy.id)!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  // Answered by a click, it would drop under the newer one; under the pointer it stays.
+  setThread(older.id, { status: 'idle' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(rows()).toEqual([older.id, newer.id]);
+  document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  await waitFor(() => rows().join() === [newer.id, older.id].join());
+});
+

@@ -6,6 +6,7 @@ import { threadOrder } from './thread-order';
 import { rowAsks } from './status-order';
 import { threadState } from './thread-state';
 import { hasUnsentDraft } from './composer-queue';
+import type { ProjectHold } from './project-hold.svelte';
 
 import { projectThreadView, type ProjectSection, type ProjectThreadKind } from './project-thread-view.svelte';
 export { projectThreadView, type ProjectSection } from './project-thread-view.svelte';
@@ -91,11 +92,12 @@ export function projectSections(entries: readonly ProjectEntry[], groupInactive:
 }
 
 /** Protected working rows stay visible while folded and appear only once when unfolded. */
-function projectThreadLists(entry: ProjectEntry, threads: ThreadSummary[], workingOpen: boolean): {
+function projectThreadLists(entry: ProjectEntry, threads: ThreadSummary[], workingOpen: boolean, hold?: ProjectHold): {
   working: ThreadSummary[]; attention: ThreadSummary[];
 } {
   const store = entry.machine.store;
-  const sorted = threads.slice().sort(threadOrder(thread => rowAsks(store, thread.id)));
+  const ranked = threads.slice().sort(threadOrder(thread => rowAsks(store, thread.id)));
+  const sorted = hold ? hold.order(projectKey(entry), ranked, thread => thread.id, ranked.filter(thread => thread.pinned).map(thread => thread.id).join()) : ranked;
   return {
     working: sorted.filter(thread => workingThread(entry.machine.store, thread)),
     attention: recentPreferences.groupWorking
@@ -109,22 +111,24 @@ type ThreadLists = ReturnType<typeof projectThreadLists>;
 /** One project's drawn lists, sorted once for its rows and for Alt+digit; it reads only its own project's threads. */
 export class ProjectLists {
   readonly entry: ProjectEntry;
-  readonly lists: ThreadLists = $derived.by(() => projectThreadLists(this.entry, this.entry.machine.store.threadsOf(this.entry.project.id), projectGroupOpen(this.entry, 'working')));
-  constructor(entry: ProjectEntry) { this.entry = entry; }
+  readonly #hold: ProjectHold | undefined;
+  readonly lists: ThreadLists = $derived.by(() => projectThreadLists(this.entry, this.entry.machine.store.threadsOf(this.entry.project.id), projectGroupOpen(this.entry, 'working'), this.#hold));
+  constructor(entry: ProjectEntry, hold?: ProjectHold) { this.entry = entry; this.#hold = hold; }
 }
 
 /**
  * Maps each listed project to its lists. A project whose entry is the same object
  * keeps its lists, so a change in one project's threads sorts that project alone.
+ * With a `hold`, the rows keep their drawn order while it holds.
  */
-export function projectListMap(): (entries: readonly ProjectEntry[]) => Map<string, ProjectLists> {
+export function projectListMap(hold?: ProjectHold): (entries: readonly ProjectEntry[]) => Map<string, ProjectLists> {
   let previous = new Map<string, ProjectLists>();
   return entries => {
     const next = new Map<string, ProjectLists>();
     for (const entry of entries) {
       const key = projectKey(entry);
       const known = previous.get(key);
-      next.set(key, known?.entry === entry ? known : new ProjectLists(entry));
+      next.set(key, known?.entry === entry ? known : new ProjectLists(entry, hold));
     }
     previous = next;
     return next;

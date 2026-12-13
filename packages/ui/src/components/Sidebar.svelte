@@ -23,6 +23,7 @@
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
   import { ProjectHold } from '../lib/project-hold.svelte';
+  import { ListFlip } from '../lib/list-flip';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { projectDrag, startProjectDrag } from '../lib/project-drag.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
@@ -171,13 +172,17 @@
   }
   let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
   let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
-  const listsFor = projectListMap();
+  const listsFor = projectListMap(hold);
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
   function cardRows(entry: ProjectEntry, attention: ThreadSummary[]): { shown: ThreadSummary[]; folded: ThreadSummary[]; open: boolean } {
     const owner = entry.machine.store;
+    // Held, a row read or left by a click keeps its place above the fold until the pointer leaves.
+    const list = projectKey(entry);
+    const drawn = hold.shown(list);
     const fold = foldQuiet(attention, thread => thread.pinned === true || threadState(thread, rowAsks(owner, thread.id)) !== null
-      || (owner === workspace.active && owner.openThread?.id === thread.id));
+      || (owner === workspace.active && owner.openThread?.id === thread.id) || drawn?.has(thread.id) === true);
+    hold.drew(list, fold.shown.map(thread => thread.id));
     const open = projectGroupOpen(entry, 'quiet') && fold.folded.length > 0;
     return open ? { shown: attention, folded: fold.folded, open } : { ...fold, open };
   }
@@ -185,6 +190,14 @@
   const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectGroupOpen(entry, 'done');
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
+  /** What the list draws, in order: a change slides the cards and rows from their old places (lib/list-flip.ts). */
+  const layout = $derived(workspace.view === 'recent'
+    ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
+    : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
+      activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; untrack(() => flip.measure(scrollRoot)); });
+  $effect(() => { void layout; untrack(() => flip.play(scrollRoot)); });
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
   function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];

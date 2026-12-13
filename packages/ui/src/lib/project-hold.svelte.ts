@@ -37,6 +37,37 @@ export class ProjectHold {
     return held;
   }
 
+  /** Each list of rows as last drawn without the hold, by list name. */
+  #rows = new Map<string, { shape: string; keys: string[] }>();
+
+  /**
+   * A card's rows in the order last drawn, while held: a click that reads or opens a conversation changes its rank,
+   * and the row stays put until the pointer leaves. A row that left the list goes; a new one takes its live index.
+   * A change of `shape` (the pins) is the user's own and applies at once.
+   */
+  order<T>(list: string, live: T[], keyOf: (row: T) => string, shape = ''): T[] {
+    const drawn = this.#rows.get(list);
+    if (!this.held || drawn?.shape !== shape) {
+      this.#rows.set(list, { shape, keys: live.map(keyOf) });
+      return live;
+    }
+    const rows = new Map(live.map(row => [keyOf(row), row] as const));
+    const known = new Set(drawn.keys);
+    const held: T[] = drawn.keys.flatMap(key => rows.has(key) ? [rows.get(key) as T] : []);
+    live.forEach((row, index) => { if (!known.has(keyOf(row))) held.splice(Math.min(index, held.length), 0, row); });
+    return held;
+  }
+
+  /** The rows a card showed above its quiet fold when last drawn without the hold, or null when not held. */
+  #shown = new Map<string, Set<string>>();
+  shown(list: string): ReadonlySet<string> | null {
+    return this.held ? this.#shown.get(list) ?? null : null;
+  }
+  /** Records the rows shown above the fold, unless held: the held set is the one `shown` keeps answering. */
+  drew(list: string, keys: string[]): void {
+    if (!this.held) this.#shown.set(list, new Set(keys));
+  }
+
   /**
    * Holds while the mouse is over `list` or over a menu, opened from a card or its rows to archive, finish or start a
    * conversation and drawn outside the list. Leaving the window or its focus lets go. Returns the cleanup.
