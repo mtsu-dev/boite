@@ -528,6 +528,14 @@ export const SCENARIOS: Record<string, Scenario> = {
     same(messages[0]!.parts.filter(part => part.type === 'file'), [{ type: 'file', mimeType: file.mimeType, data: file.data, name: file.name }], 'initial file');
     same(messages[1]!.parts.filter(part => part.type === 'image' || part.type === 'file'), [], 'uploads on the next iteration');
   },
+  'drafts.media reports no formats for echo and rejects missing or mismatched accounts': async env => {
+    const setup = await echo(env);
+    const params = { providerId: setup.provider.id, accountId: setup.account.id, model: setup.model };
+    same(await env.call('drafts.media', params), {}, 'echo media formats');
+    await refusedWith(env.call('drafts.media', { ...params, accountId: 'missing-draft-account' }), RpcErrorCode.NotFound);
+    const { account } = await unavailable(env);
+    await refusedWith(env.call('drafts.media', { ...params, accountId: account.id }), RpcErrorCode.InvalidParams);
+  },
   'drafts.images answers from the draft provider and refuses a missing account or one of another provider': async env => {
     const setup = await echo(env);
     const params = { projectId: setup.projectId, providerId: setup.provider.id, accountId: setup.account.id, model: setup.model };

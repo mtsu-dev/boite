@@ -24,7 +24,7 @@ export function resetStartup(ctx: FakeContext): void {
 }
 
 /** The fake leases use the connection lifecycle and never appear in thread lists. */
-export function startupMethods(ctx: FakeContext, threads: Pick<FakeMethods, 'threads.create' | 'turns.start'>): Pick<FakeMethods, 'drafts.prepare' | 'drafts.release' | 'attachments.upload' | 'attachments.release' | 'threads.create' | 'turns.start'> {
+export function startupMethods(ctx: FakeContext, threads: Pick<FakeMethods, 'threads.create' | 'turns.start'>): Pick<FakeMethods, 'drafts.prepare' | 'drafts.release' | 'attachments.begin' | 'attachments.append' | 'attachments.cancel' | 'attachments.upload' | 'attachments.release' | 'threads.create' | 'turns.start'> {
   const state: State = { reservations: new Map(), canceled: new Set(), epoch: 0, pending: new Map(), uploads: new FakeAttachmentUploads(ctx) };
   states.set(ctx, state);
   return {

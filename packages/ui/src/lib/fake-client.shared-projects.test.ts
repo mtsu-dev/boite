@@ -133,6 +133,13 @@ test('compute uses the selected host profile, refuses unsafe execution, scopes j
   const models=await a.call('sharedCompute.models',{...as,host:remote});expect(models[0]).toMatchObject({protocol:'echo',protection:{supported:true,boundary:'no-tools'}});
   const input={...as,requestId:'compute',host:remote,profileId:CONVERSATION_PROFILE_ID,task:'Work on this repository',baseCommit:base};
   const job=await a.call('sharedCompute.start',input);expect(job.worker?.project.coreId).toBe(bid);expect(job.source.project.coreId).toBe(aid);
+  const meta = { name: 'sample.bin', mimeType: 'application/octet-stream', bytes: 1 };
+  const threadId = job.worker!.threadId;
+  const { id } = await b.call('attachments.begin', { ...meta, threadId: parent.id });
+  const { file } = await b.call('attachments.append', { id, offset: 0, data: 'YQ==' });
+  const inlineOnly = { code: RpcErrorCode.Refused, data: { inlineOnly: 'shared' } };
+  await expect.soft(b.call('attachments.begin', { ...meta, threadId })).rejects.toMatchObject(inlineOnly);
+  await expect(b.call('turns.start', { threadId, prompt: 'Check', attachments: [file!] })).rejects.toMatchObject(inlineOnly);
   await b.call('files.write',{threadId:bs.threadId,path:'.env',text:'password=compute-fixture'});
   expect((await b.call('files.read',{threadId:bs.threadId,path:'.env'})).kind).toBe('text');
   expect(await b.call('files.read',{threadId:job.worker!.threadId,path:'.env'}).catch(e=>e)).toMatchObject({code:RpcErrorCode.Refused});

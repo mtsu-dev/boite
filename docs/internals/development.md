@@ -1504,8 +1504,24 @@ browsers keep their native shortcut behavior.
 
 ### File attachments
 
-Desktop and paired devices can pick, paste or drop files. A turn accepts fifty
-attachments, at most 5 MB each and 10 MB together. On a core advertising
+Desktop and paired devices can pick, paste or drop files. With
+`features.chunkedUploads`, large files use `attachments.begin` and ordered
+`attachments.append` calls over the same authenticated connection. Each
+acknowledged slice holds at most 1 MiB. The receiving core reserves space
+against other pending uploads and keeps 64 MiB free. Disconnect, timeout,
+shutdown and `attachments.cancel` discard partial files. A final append
+publishes the copy on that machine and returns an opaque `upload:<uuid>:<bytes>`
+body, which the draft and journal retain. Only the core resolves it to a
+path, checking the original name, MIME type and size. Completed copies stay
+local when a thread moves. History falls back to a file-unavailable line.
+Cancel can also remove an unreferenced completed file. The cleanup timer
+reclaims copies older than ten minutes unless a message, answer, draft or
+queue still references them. There is no cross-connection resume.
+
+A turn accepts fifty attachments. Inline files weigh at most 5 MB each and
+10 MB together. Incognito drafts and shared workers stay inline. Existing
+threads pass their ID at the start of a transfer, and admission checks the
+thread again before allowing a reference. On a core advertising
 `features.attachmentUploads`, selected files upload before Send through
 `attachments.upload`. Finished uploads replace the corresponding
 `turns.start` attachment bytes with empty data and an `attachmentIds` entry;

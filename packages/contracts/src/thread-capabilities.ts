@@ -1,7 +1,9 @@
-import type { AccountId, ProjectId, Protocol, ProviderCapabilities, ProviderDescriptor, ProviderId, ProviderSummary, ThreadCapabilities, ThreadCapability, ThreadCapabilityReason, ThreadId } from './index.ts';
+import type { AccountId, MediaInput, ProjectId, Protocol, ProviderCapabilities, ProviderDescriptor, ProviderId, ProviderSummary, ThreadCapabilities, ThreadCapability, ThreadCapabilityReason, ThreadId } from './index.ts';
 import { supportsSideQuestions } from './providers.ts';
 
 export interface ThreadControlsRpcMethods {
+  /** Native media formats of this choice, from the catalog and driver used to send the prompt. Starts nothing. */
+  'drafts.media': { params: { providerId: ProviderId; accountId: AccountId; model: string | null }; result: Partial<Record<MediaInput, readonly string[]>> };
   /** Supported operations and their current availability for this thread. */
   'threads.capabilities': { params: { threadId: ThreadId }; result: ThreadCapabilities };
   /**

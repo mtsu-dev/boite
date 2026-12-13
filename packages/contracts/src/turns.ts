@@ -337,7 +337,7 @@ export interface TurnsRpcMethods {
   'turns.stop': { params: { threadId: ThreadId; expectedTurnId?: TurnId }; result: { stopped: boolean; pending?: number } };
   /** Resume or discard exactly one unsent prompt held after restart, retaining its execution selection. */
   'turns.recover': { params: { threadId: ThreadId; turnId: TurnId; action: 'resume' | 'discard' }; result: Turn };
-  /** Resume the latest interrupted turn, optionally with another model of the selected account. */
+  /** Resume the latest interrupted or failed turn in its session, optionally with another model of the selected account after a usage limit. */
   'turns.resume': { params: { threadId: ThreadId; turnId: TurnId; model?: string | null; effort?: string | null; expectedSelectionVersion?: number }; result: Turn };
   /**
    * Cancels the retry the core planned for the thread (`ThreadSummary.retry`).

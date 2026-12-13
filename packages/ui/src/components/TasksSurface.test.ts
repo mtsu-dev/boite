@@ -174,3 +174,116 @@ test('the board\'s head counts the project todos by state and follows a todo tha
     store.detach(); client.close(); document.body.innerHTML = ''; window.localStorage.clear();
   }
 });
+
+test('a todo awaiting you has a Confirm button apart from removal, which waits in its menu and can be undone', async () => {
+  const { contextMenu } = await import('../lib/context-menu.svelte');
+  const { undo } = await import('../lib/undo.svelte');
+  const client = new FakeClient({ delayMs: 0 });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const component = mount(TasksSurface, { target: document.body, props: { store } });
+  const projectId = () => store.openThread!.projectId!;
+  const rowOf = (text: string) => [...document.querySelectorAll<HTMLElement>('[data-testid=todo-row]')].find(row => row.textContent?.includes(text));
+  try {
+    await settle();
+    await store.addTodo('t-trace', 'Ship the strip');
+    await settle();
+    const todo = store.todos[projectId()]!.find(item => item.text === 'Ship the strip')!;
+    await store.updateTodo('t-trace', todo.id, { status: 'claimed' });
+    await settle();
+    const row = rowOf('Ship the strip')!;
+    // No cross on the row: the only way to remove is the row's menu.
+    expect(row.querySelector('[data-testid=todo-remove]')).toBeNull();
+    // The confirmation is a named button, and the way back to open stays beside it.
+    const confirm = row.querySelector<HTMLButtonElement>('[data-testid=todo-done]')!;
+    expect(confirm.textContent?.trim()).toBe('Confirm');
+    expect(row.querySelector('[data-testid=todo-open]')).not.toBeNull();
+    // A refused removal must not offer to create a duplicate.
+    const refused = vi.spyOn(client, 'call').mockRejectedValueOnce(new Error('Offline'));
+    row.querySelector<HTMLButtonElement>('[data-testid=todo-menu]')!.click();
+    contextMenu.current!.onpick('remove');
+    contextMenu.close();
+    await settle();
+    expect(refused).toHaveBeenCalledWith('todos.remove', { threadId: 't-trace', todoId: todo.id });
+    refused.mockRestore();
+    expect(rowOf('Ship the strip')).not.toBeUndefined();
+    expect(undo.current).toBeNull();
+    // The menu removes, and the undo offer brings the todo back with its state.
+    row.querySelector<HTMLButtonElement>('[data-testid=todo-menu]')!.click();
+    expect(contextMenu.current?.items.map(item => item.id)).toContain('remove');
+    expect(contextMenu.current?.items.find(item => item.id === 'remove')?.danger).toBe(true);
+    contextMenu.current!.onpick('remove');
+    contextMenu.close();
+    await settle();
+    expect(rowOf('Ship the strip')).toBeUndefined();
+    expect(undo.current?.message).toContain('Ship the strip');
+    await undo.take();
+    await settle();
+    const back = store.todos[projectId()]!.find(item => item.text === 'Ship the strip');
+    expect(back?.status).toBe('claimed');
+    expect(rowOf('Ship the strip')).not.toBeUndefined();
+    // A right click opens the same menu.
+    rowOf('Ship the strip')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(contextMenu.current?.items.map(item => item.id)).toContain('remove');
+    contextMenu.close();
+    // Confirmed, it is done.
+    rowOf('Ship the strip')!.querySelector<HTMLButtonElement>('[data-testid=todo-done]')!.click();
+    await settle();
+    expect(store.todos[projectId()]!.find(item => item.text === 'Ship the strip')?.status).toBe('done');
+  } finally {
+    undo.dismiss();
+    await unmount(component);
+    store.detach(); client.close(); document.body.innerHTML = ''; window.localStorage.clear();
+  }
+});
+
+test('confirming, reopening, removing and undoing a shared todo stay on its board', async () => {
+  const { sharedFlow } = await import('../test/shared-flow');
+  const { contextMenu } = await import('../lib/context-menu.svelte');
+  const { undo } = await import('../lib/undo.svelte');
+  const pair = await sharedFlow();
+  const { a, local, localScope } = pair;
+  const store = new Store();
+  store.attach(a);
+  await store.connect();
+  await store.open(local.id);
+  await a.call('sharedProjects.configure', { sharedProjectId: localScope.sharedProjectId, board: true });
+  await pair.b.call('sharedProjects.configure', { sharedProjectId: pair.bs.sharedProjectId, board: true });
+  const localCard = await store.addTodo(local.id, 'Local only');
+  const cardId = localCard!.id;
+  await a.call('sharedBoard.apply', { ...localScope, command: { kind: 'add', cardId, text: 'Shared only', requestId: 'add-card' } });
+  await a.call('todos.update', { ...localScope, todoId: cardId, status: 'claimed' });
+  const component = mount(TasksSurface, { target: document.body, props: { store } });
+  const row = () => [...document.querySelectorAll<HTMLElement>('[data-testid=todo-row]')].find(item => item.textContent?.includes('Shared only'));
+  const cards = () => a.call('todos.list', { threadId: local.id });
+  const sharedCard = async () => (await cards()).find(card => card.shared?.sharedProjectId === localScope.sharedProjectId && card.text === 'Shared only');
+  try {
+    await settle();
+    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-done]')!.click();
+    await settle();
+    expect((await sharedCard())?.status).toBe('done');
+    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-open]')!.click();
+    await settle();
+    expect((await sharedCard())?.status).toBe('open');
+    await a.call('todos.update', { ...localScope, todoId: cardId, status: 'claimed' });
+    await settle();
+    row()!.querySelector<HTMLButtonElement>('[data-testid=todo-menu]')!.click();
+    contextMenu.current!.onpick('remove');
+    contextMenu.close();
+    await settle();
+    expect(await sharedCard()).toBeUndefined();
+    expect(undo.current?.message).toContain('Shared only');
+    await undo.take(error => { throw error; });
+    await settle();
+    expect((await sharedCard())?.status).toBe('claimed');
+    const localCards = (await cards()).filter(card => !card.shared);
+    expect(localCards.find(card => card.id === cardId)).toMatchObject({ text: 'Local only', status: 'open' });
+    expect(localCards.some(card => card.text === 'Shared only')).toBe(false);
+  } finally {
+    undo.dismiss(); contextMenu.close();
+    await unmount(component);
+    store.detach(); pair.close(); document.body.innerHTML = ''; window.localStorage.clear();
+  }
+});

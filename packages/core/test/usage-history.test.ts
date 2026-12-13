@@ -83,6 +83,23 @@ test('projectless usage keeps a null project identity', async () => {
   expect(harness.core.journal.usageByThread(D0, D0 + DAY)[0]?.project_id).toBeNull();
 });
 
+test('usage.history reads the committed journal on a separate connection', async () => {
+  const { echo } = await threads();
+  const journal = harness.core.journal;
+  journal.putTurn(turn(echo, D0, usage(1, 2)));
+  const client = await harness.connect();
+  // Only the writer sees these empty shadows. Both scans must use the reader.
+  journal.db.exec('CREATE TEMP TABLE turns AS SELECT * FROM main.turns WHERE 0');
+  journal.db.exec('CREATE TEMP TABLE usage_slots AS SELECT * FROM main.usage_slots WHERE 0');
+  try {
+    const history = await client.call('usage.history', { edges: EDGES });
+    expect(history.rows.map(row => row.turns)).toEqual([1]);
+    expect(history.threads.map(row => row.threadId)).toEqual([echo.id]);
+  } finally {
+    journal.db.exec('DROP TABLE temp.turns; DROP TABLE temp.usage_slots');
+  }
+});
+
 test('usage.history puts a turn finished on an edge in the later bucket and drops turns outside the range', async () => {
   const { echo } = await threads();
   const journal = harness.core.journal;
