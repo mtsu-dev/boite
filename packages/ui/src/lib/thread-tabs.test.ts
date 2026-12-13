@@ -123,4 +123,14 @@ describe('thread tabs', () => {
     expect(ids(tabs)).toContain('local/t0');
     expect(ids(tabs)).toContain('local/extra');
   });
+
+  test('threads started from new drafts never grow the strip past its cap', () => {
+    const tabs = new ThreadTabs();
+    tabs.follow(at('t0'));
+    for (let index = 1; index < THREAD_TABS_MAX; index++) tabs.openBeside(at('t0'), at(`t${index}`));
+    for (const id of ['n1', 'n2']) { tabs.follow(null); tabs.follow(at(id)); }
+
+    expect(tabs.tabs).toHaveLength(THREAD_TABS_MAX);
+    expect(ids(tabs)).toContain('local/n2');
+  });
 });

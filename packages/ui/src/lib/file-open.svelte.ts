@@ -305,14 +305,17 @@ function joinSpacedPath(link: HTMLElement, cwd: string | undefined): void {
   if (!text.startsWith(cwd)) return;
   const rest = /\s/.exec(text.slice(cwd.length));
   const path = text.slice(0, rest ? cwd.length + rest.index : text.length).replace(/[.,;!?]+$/, '');
+  // Only text is split: a link the path ends inside leaves the message as written, before anything moved.
+  let end = written.length;
+  for (const piece of pieces) {
+    if (end >= path.length) break;
+    if (end + piece.text.length > path.length && piece.node.nodeType !== Node.TEXT_NODE) return;
+    end += piece.text.length;
+  }
   let at = written.length;
   for (const piece of pieces) {
     if (at >= path.length) break;
-    if (at + piece.text.length > path.length) {
-      // A link cut from the path ends on its last character, so only text is split.
-      if (piece.node.nodeType !== Node.TEXT_NODE) return;
-      (piece.node as Text).splitText(path.length - at);
-    }
+    if (at + piece.text.length > path.length) (piece.node as Text).splitText(path.length - at);
     at += piece.text.length;
     piece.node.remove();
   }

@@ -81,6 +81,7 @@ export class ThreadTabs {
       if (at < 0) this.tabs = [...this.tabs, tab];
       else if (away) this.tabs = [...this.tabs.slice(0, at + 1), tab, ...this.tabs.slice(at + 1)];
       else this.tabs = this.tabs.map((entry, index) => index === at ? tab : entry);
+      if (this.tabs.length > THREAD_TABS_MAX) this.tabs = this.#trim(this.tabs, from, tab);
     }
     this.#save();
   }
