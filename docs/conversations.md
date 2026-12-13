@@ -15,6 +15,11 @@ draft folder when you have no project yet.
    branch instead of the project folder.
 4. Type your request and send it.
 
+While Boite creates the thread, Starting on shows which machine is setting it
+up. You can send another message or switch conversations. The second message
+waits behind the first, even if you leave the thread. If the machine refuses
+to create the thread, press Send now above the box to retry both in order.
+
 The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
 Numbered lists in replies keep counting across blank lines between items and
