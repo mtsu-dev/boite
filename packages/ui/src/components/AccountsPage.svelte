@@ -260,7 +260,9 @@
     event.preventDefault();
     if (saving || !label.trim()) return;
     saving = true;
-    try { if (await store.renameAccount(accountId, label)) editing = null; }
+    // The field shows the stored "Default" in the app's language: kept unchanged, it stays "Default".
+    const next = label.trim() === strings.accounts.defaultLabel ? 'Default' : label;
+    try { if (await store.renameAccount(accountId, next)) editing = null; }
     finally { saving = false; }
   }
 

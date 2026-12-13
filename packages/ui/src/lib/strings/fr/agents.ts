@@ -192,7 +192,7 @@ export const fr: Translation = {
       checksOs: '{source} est sous {here} et {machine} sous {there}.',
       /** The systems a machine runs, by `Os`. */
       os: { windows: 'Windows', linux: 'Linux', macos: 'macOS' },
-      merged: 'Après le déplacement, vous ne pourrez plus défaire le regroupement de {names}. Les mochis d\'origine restent archivées sur {source}.',
+      merged: 'Après le déplacement, vous ne pourrez plus défaire le regroupement de {names}. Les mochis d\'origine restent archivés sur {source}.',
       recall: 'Ses anciennes conversations restent archivées sur {source}. Depuis {machine}, {name} ne peut pas y faire de recherche.',
       brainProblem: '{name} ne peut pas être déplacé : {problem}',
       brainOlder: 'Mettez à jour Boite sur {machine} pour y déplacer {name} : son cerveau contient plus que sa mémoire et ses règles.'
@@ -266,7 +266,7 @@ export const fr: Translation = {
       back: 'Revenir au regroupement',
       blocked: {
         builtin: 'Boite le fournit : un mochi intégré ne se regroupe jamais.',
-        busy: 'Il travaille. Attendez que son tour et les conversations qu\'il a lancées soient finies.',
+        busy: 'Il travaille. Attendez que son tour et les conversations qu\'il a lancées soient finis.',
         waiting: 'Une question, une décision ou une permission vous attend chez lui. Répondez d\'abord.',
         moving: 'Il part sur une autre machine.',
         'team-elsewhere': 'Il est dans une équipe tenue par une autre machine. Retirez-le de cette équipe sur cette machine ou regroupez-le avant de le déplacer. Un mochi regroupé reste dans ses équipes quand il change de machine.',

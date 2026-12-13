@@ -829,7 +829,7 @@ export class TerminalSession {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     let data: string | null = null;
     if (event.key === 'Enter') data = '\r';
-    else if (event.key === 'Tab') data = '\t';
+    else if (event.key === 'Tab') data = event.shiftKey ? '\x1b[Z' : '\t';
     else if (event.key === 'Backspace') {
       event.preventDefault();
       this.#typed = [...this.#typed].slice(0, -1).join('');

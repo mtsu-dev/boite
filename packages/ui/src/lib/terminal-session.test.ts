@@ -131,9 +131,11 @@ test('keys typed before the screen has loaded reach the shell once it attaches',
     for (const key of ['e', 'c', 'h', 'o', 'x', 'Backspace', ' ', 'O', 'K']) {
       setup.session.element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     }
+    // Shift+Tab goes back through completions: it reaches the shell as its own sequence, not as Tab.
+    setup.session.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(setup.start).toHaveBeenCalledOnce());
     setup.resolve({ id: 'term', cwd: '/workspace', output: '' });
-    await vi.waitFor(() => expect(setup.written).toContain('echo OK'));
+    await vi.waitFor(() => expect(setup.written).toContain('echo OK\x1b[Z'));
   } finally {
     setup.cleanup();
   }
