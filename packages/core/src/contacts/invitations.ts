@@ -6,7 +6,8 @@
  * tailscale.com tailnet once a share reaches it, the invitee dials this
  * machine's tailnet name. Anywhere else (a Headscale tailnet, no Tailscale),
  * no share can reach it: the link names the contact routes on Tailscale
- * Funnel (`funnel.ts`).
+ * Funnel (`funnel.ts`). On the same private network, when the owner asks for
+ * it, the link names this machine's private address instead (`lan.ts`).
  */
 import type { ContactInvite } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -20,21 +21,27 @@ import type { ContactStore } from './store.ts';
 export const INVITES = 'contacts:invites';
 const MAX_INVITES = 16;
 
+/** An open invitation: `lan` for a local network one, which keeps the local network listener open. */
+export interface OpenInvite { expiresAt: number; lan?: true }
+
 /** The invitations neither spent nor expired, by token hash. */
-export function liveInvites(core: Core): [string, { expiresAt: number }][] {
+export function liveInvites(core: Core): [string, OpenInvite][] {
   const now = Date.now();
-  return Object.entries((core.journal.getSetting(INVITES) as Record<string, { expiresAt: number }> | undefined) ?? {}).filter(([, invite]) => invite.expiresAt > now);
+  return Object.entries((core.journal.getSetting(INVITES) as Record<string, OpenInvite> | undefined) ?? {}).filter(([, invite]) => invite.expiresAt > now);
 }
 
 /**
  * `share` false: the invitee already reaches this machine on Tailscale, so
  * no share is made or asked for. `internet`: the invitee is on another
  * network, so the link names the contact routes on Tailscale Funnel and no
- * share either.
+ * share either. `lan`: the invitee is on this machine's private network, so
+ * the link names its private address, opened to the contact routes alone.
  */
-export async function createInvite(store: ContactStore, core: Core, share: unknown, internet: unknown): Promise<ContactInvite> {
+export async function createInvite(store: ContactStore, core: Core, share: unknown, internet: unknown, lan: unknown = false): Promise<ContactInvite> {
   if (typeof share !== 'boolean') throw invalidParams('share: expected true or false', { field: 'share' });
   if (typeof internet !== 'boolean') throw invalidParams('internet: expected true or false', { field: 'internet' });
+  if (typeof lan !== 'boolean') throw invalidParams('lan: expected true or false', { field: 'lan' });
+  if (lan && internet) throw invalidParams('lan: expected false with internet; an invitation reaches one network', { field: 'lan' });
   const room = (): void => {
     // Read again after the awaits too: contacts switched off meanwhile save no invitation.
     assertContacts(core);
@@ -43,12 +50,14 @@ export async function createInvite(store: ContactStore, core: Core, share: unkno
   };
   room();
   // An invitation for another network holds the Funnel mounts until its token is saved, or until it gives up.
-  const unhold = internet ? store.funnel.hold() : null;
+  // A local network one holds the private listener the same way: it opens before the link names it.
+  const unhold = internet ? store.funnel.hold() : lan ? store.holdLan() : null;
   let saved = false;
   try {
     let url: string;
     let shared: ContactInvite['share'] = { status: 'none' };
     if (internet) url = await store.funnel.mount(() => store.internetUrl());
+    else if (lan) url = await store.lanUrl();
     else {
       url = await store.selfUrl(share);
       if (share) shared = await store.tailscale.shareFor(tailnetAddress());
@@ -57,20 +66,20 @@ export async function createInvite(store: ContactStore, core: Core, share: unkno
     room();
     const token = newToken();
     const expiresAt = Date.now() + INVITE_TTL_MS;
-    core.journal.setSetting(INVITES, Object.fromEntries([...liveInvites(core), [tokenHash(token), { expiresAt }]]));
+    core.journal.setSetting(INVITES, Object.fromEntries([...liveInvites(core), [tokenHash(token), { expiresAt, ...(lan ? { lan: true } : {}) }]]));
     saved = true;
     // Dialled from now on: the tailnet listener opens before the link leaves this machine.
     store.relisten();
     store.arm();
-    const link = encodeInvite({ ...store.card(), url, token, share: shared.status === 'created' ? shared.url : null, expiresAt });
+    const link = encodeInvite({ ...store.card(), url, token, share: shared.status === 'created' ? shared.url : null, expiresAt, ...(lan ? { lan: true } : {}) });
     // The owner sees whether the internet reaches the link's origin before sending it.
     if (internet) store.funnel.watch(url);
     store.changed();
-    return { link, expiresAt, share: shared, via: internet ? 'internet' : 'tailnet' };
+    return { link, expiresAt, share: shared, via: internet ? 'internet' : lan ? 'lan' : 'tailnet' };
   } finally {
     unhold?.();
-    // Mounts made for an invitation never saved leave with the rest when nothing else needs them.
-    if (internet && !saved) store.relisten();
+    // Mounts made for an invitation never saved leave with the rest when nothing else needs them; a local network listener too.
+    if ((internet || lan) && !saved) store.relisten();
   }
 }
 

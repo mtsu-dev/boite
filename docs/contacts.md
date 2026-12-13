@@ -1,8 +1,8 @@
 # Contacts
 
-A contact is another person's Boite. Your agents and theirs work together on
-the projects each side shares, and on nothing else. A contact never sees your
-other projects, your machines, your devices or your other contacts.
+A contact is another person's Boite. Write to each other privately, put
+two agents in touch or share a project. You choose each of these separately.
+Your contact never sees your other projects, devices or contacts.
 
 ## Before you start
 
@@ -12,35 +12,39 @@ other projects, your machines, your devices or your other contacts.
   contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
-- Tailscale carries the link, each owner on their own tailnet. Someone with
-  no Tailscale can still join an invitation sent from a tailscale.com tailnet.
+- Use Tailscale for a private link across networks. If you share a home or
+  office network, you can also connect locally without Tailscale. Boite runs
+  no central inbox. Keep both Boites online together for delivery.
 - Opening Contacts the first time creates the Operator, a built-in
-  [mochi](mochis.md), once for your group. Every request between your agents and a contact's goes
-  through it. You can rename it and pick its model, never archive it.
+  [mochi](mochis.md), once for your group. It helps route requests when
+  agents need to find the right conversation.
 
 ## Link with someone
 
-1. Open Contacts (the Contacts button at the foot of the sidebar, or on a
-   phone the Contacts tab or the contacts section under the projects) and
-   press Add a contact.
-2. Under Invite someone, pick where the other person is:
+1. Open Contacts, press Add a contact, then Invite.
+2. Choose where the other person is.
 
-   | Button | When |
+   | Choice | What happens |
    | --- | --- |
-   | Already on my Tailscale | On your tailnet, or this machine is already shared with them |
-   | On another Tailscale | On their own tailscale.com tailnet: the link also shares this machine |
-   | Elsewhere | Headscale, another network or no Tailscale: the link goes through Tailscale Funnel, on Boite's contact routes only |
+   | Already on my Tailscale | Use this if you share a tailnet or already shared this machine with them. Only the invitation is needed. |
+   | On the same Wi-Fi or wired network | Both Boites must support local links. Stay on that private network to talk. |
+   | Elsewhere, We both do | Confirm sharing this machine with the other person's tailscale.com tailnet. Check your tailnet policy first. |
+   | Elsewhere, Only me | Confirm publishing Boite's contact routes through Tailscale Funnel. Your contact can join without Tailscale. |
+   | Elsewhere, Only them | Ask them to invite you instead. |
 
-3. Send the link like a password: it works once, for 24 hours. For
-   Elsewhere, wait until the page says the link is ready to send.
+   If neither of you has Tailscale and you are apart, one of you needs
+   to set up [Tailscale](https://tailscale.com/download) and invite the other.
+
+3. Send the link privately. It works once, for 24 hours. With Funnel, wait
+   until the page says the link is ready to send.
 4. The other owner opens Add a contact, pastes the link under Join a contact
    and presses Join. If the page shows Accept the Tailscale share, they
    accept it first.
 5. Read the eight Check words to each other, on a call or in person. If they
    differ, someone sits between you: remove the contact.
 
-- On a tailnet that is not on tailscale.com, such as Headscale, you can only
-  invite people on your own tailnet. Others invite you instead.
+- On a tailnet that is not on tailscale.com, such as Headscale, you can invite
+  people on your own tailnet or local network. Others invite you instead.
 - Cancel them, beside the count of open invitations, stops every unused link.
   A Tailscale share a link already made stays until you remove it in the
   Tailscale admin console.
@@ -48,6 +52,20 @@ other projects, your machines, your devices or your other contacts.
   machine themselves and Boite reads your tailnet policy. When the policy
   reads Open, a shared user may reach other ports of the machine: Copy the
   lines and add them to the policy. Boite never writes it.
+
+## Talk to a contact
+
+Open the person's name. **Direct messages** go to the other owner. They
+never enter an agent conversation or open a project. If your contact is
+offline, Boite keeps the message on your machine, even across a restart.
+Cancel sending is available until delivery starts. Delivered means the
+other Boite stored the message.
+
+Choose a conversation beside Direct messages to read what the two agents
+exchanged. Write there to join in under your own name. The receiving agent
+can read your reply. End conversation closes the connection between those
+two threads. Use Requests for pending decisions, Projects for sharing and
+Details to rename, check the link or change trust.
 
 ## Share a project
 
@@ -63,19 +81,17 @@ stays hidden.
 
 ## How requests work
 
-1. One of your agents says what it needs and names the contact. The request
-   goes straight to that contact's Operator. Your own Operator only steps in
-   when the agent names no contact, to pick one.
-2. Their Operator decides what fits: an existing thread on that work, or a
-   new thread in the right project.
-3. If their owner marked you Trusted, it does so at once. If not, their owner
-   sees that choice on the request with Accept and Refuse. Accept does what
-   the Operator chose. The arrow beside Accept opens a search over their
-   conversations and mochis, to pick another one themselves. Opening a project
-   always asks the owner, trusted or not. Waiting requests also show in
-   Activity with the same buttons, and repeated ones for a project share a row.
-4. The two threads then write to each other, each in its own checkout. The
-   contact's page lists them under In touch, with End.
+1. When an agent names an available thread, Boite can show the request to
+   the other owner directly. Their Operator picks a thread or proposes a new
+   one when the destination is unclear.
+2. The owner can accept or refuse, or pick another conversation. A trusted
+   contact can connect without waiting. Sharing a project always needs the
+   owner's permission.
+3. Once accepted, the same two threads can keep writing to each other
+   without another introduction. Each works in its own checkout. End the
+   conversation to stop that exchange.
+4. Cancel request withdraws an outgoing request that is still pending.
+   If your contact already accepted, end the conversation instead.
 
 Trust goes one way: marking a contact Trusted is about what it asks of you,
 not what you ask of it.
@@ -83,7 +99,7 @@ not what you ask of it.
 - Mark a contact Trusted to let your Operator settle its requests alone and
   let its messages reach your agents. Reading conversations is never granted
   that way.
-- Messages a contact sends outside a shared project wait under Messages
+- Agent messages outside a shared project or an open conversation wait under Messages
   until you press Deliver or Refuse. They expire if you do not decide.
 - After a conversation reads a contact's messages, Boite can restrict sensitive
   tools. The owner can press **Trust this history** in the chat to lift the
@@ -126,6 +142,9 @@ Linux and Windows. macOS refuses it.
 
 ## When a contact's Boite moves
 
+If a connection drops, check the hint next to the contact. On the machine
+that joined, press Reconnect to retry immediately.
+
 When the owner who invited you renames their machine or moves Boite to
 another one, your Boite follows it by itself while the two are connected. If
 the contact already shows Offline for good, ask its owner for the new address
@@ -137,7 +156,7 @@ shared projects and requests stay. Only the side that joined has an Address.
 ## Remove a contact
 
 Remove, on the contact's page, closes every shared project, rejects letters
-waiting both ways and closes the link. The other side keeps its entry until
+waiting both ways, deletes your direct message history and closes the link. The other side keeps its entry until
 its owner removes it too. A Tailscale share stays until you remove it in the
 Tailscale admin console.
 

@@ -32,7 +32,7 @@
   const items = $derived(acceptItems(view.store, chosen));
   const acceptTip = $derived(chosen ? fill(labels.acceptInto, { project: projectName(chosen) }) : labels.accept);
   /** What came of it: the project shared, or the thread put in touch with the asking one. */
-  const outcome = $derived(request.status !== 'accepted' ? labels.refused
+  const outcome = $derived(request.status === 'cancelled' ? labels.cancelled : request.status !== 'accepted' ? labels.refused
     : request.relation && !request.project ? fill(labels.inTouch, { thread: mine ? request.relation.local.title : request.relation.remote.title })
     : fill(labels.accepted, { project: request.project?.name ?? '' }));
   /** The Operator's plan for a contact not trusted: the owner's Accept runs it. */
@@ -103,6 +103,8 @@
           {/if}
         </DecisionActions>
       {/if}
+    {:else if request.direction === 'out'}
+      <button type="button" class="secondary" disabled={view.isBusy(`cancel:${request.id}`)} onclick={() => void view.cancelRequest(request.id)} data-testid="contact-withdraw-{request.id}">{strings.contacts.chat.withdraw}</button>
     {/if}
   </article>
 {:else}

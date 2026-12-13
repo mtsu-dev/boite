@@ -35,9 +35,13 @@ test('a Mochis host takes a member\'s contact: the contact follows it with its g
   expect(c.core.contacts.letterTtl(aId)).toBeUndefined();
   expect(a.core.contacts.letterTtl(cId)).toBeUndefined();
 
+  await aClient.call('contacts.message', { coreId: cId, requestId: 'owner-chat', text: 'Ready to move' });
+  await waitFor(() => a.core.contacts.messages.history({coreId: cId}).messages[0]?.status === 'delivered');
   await botsHome(a, aClient, x, xId);
   await waitFor(() => c.core.contacts.find(xId) !== undefined && !a.core.contacts.has(cId), 20000);
 
+  expect(x.core.contacts.messages.history({ coreId: cId }).messages).toMatchObject([{ direction: 'out', text: 'Ready to move' }]);
+  expect((await cClient.call('contacts.history', {coreId: xId})).messages).toMatchObject([{ direction: 'in', text: 'Ready to move' }]);
   // (a) C names X now, A holds nothing, and X has C's link, grants and request.
   expect(c.core.contacts.find(aId)).toBeUndefined();
   expect(c.core.contacts.find(xId)).toMatchObject({ name: 'Team', machine: 'Team', role: 'guest', url: x.url, grants: [expect.objectContaining({ projectId: mine.id })] });
@@ -248,6 +252,11 @@ test('a relation made before the move carries letters both ways after it, throug
   await waitFor(() => letters(a, aThread).some(letter => letter.id === after.id), 10000);
   await a.core.coordination.send({ threadId: aThread, to: { coreId: cId, threadId: cThread }, text: 'Back from alpha', requestId: crypto.randomUUID() });
   await waitFor(() => letters(c, cThread).some(letter => letter.text === 'Back from alpha'), 10000);
+  const topic = { threadId: aThread, coreId: cId, remoteThreadId: cThread };
+  const page = await aClient.call('contacts.topicHistory', topic);
+  expect(page.messages.map(row => row.letter.text)).toEqual(['Before the move', 'After the move', 'Back from alpha']);
+  const earlier = await aClient.call('contacts.topicHistory', { ...topic, before: page.messages[1]!.seq });
+  expect(earlier.messages.map(row => row.letter.id)).toEqual([before.id]);
   expect(letters(c, cThread).find(letter => letter.text === 'Back from alpha')!.from).toMatchObject({ coreId: xId, threadId: memberThreadId(aId, aThread) });
 }, 90000);
 

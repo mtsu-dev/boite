@@ -174,7 +174,8 @@ export class ContactGroupLink {
     if (!host || !this.#bot.ready(host, force)) return;
     const now = Date.now();
     for (const contact of this.#store.list()) {
-      if (contact.capabilities?.groupLink !== 1) continue;
+      // A private LAN route belongs to this member's network. Keep it here and relay as for an unreachable host.
+      if (contact.lan || contact.capabilities?.groupLink !== 1) continue;
       if (this.#busy.has(contact.coreId)) { if (force) this.#again.add(contact.coreId); continue; }
       if (!force && (this.#next.get(contact.coreId) ?? 0) > now) continue;
       // A forced sweep (a roster change) does not cut a contact's wait for the same host it could not reach.
@@ -217,8 +218,10 @@ export class ContactGroupLink {
     // This member dials the contact: a contact that takes it lets the Bots host have that seat, and dial it here.
     const guest = contact.role === 'guest' && contact.url !== undefined;
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
-    const answer = await this.#core.coordination.request(host, 'contact.hand', { action: 'hand', contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) }) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown } | null;
-    if (answer?.held === true && answer.linked === true) { this.release(contact.coreId, host.coreId); return; }
+    const answer = await this.#core.coordination.request(host, 'contact.hand', { action: 'hand', contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) }) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string } | null;
+    if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
+    const release = () => this.#transferInbox(contact, host, answer?.inbox);
+    if (answer?.held === true && answer.linked === true) return release();
     const raw = answer?.card as Partial<MoveCard> | undefined;
     const card: MoveCard = { ...checkCard(raw, 'hand.card'), url: contactUrl(raw?.url, 'hand.card.url'), ...(raw?.internet === undefined ? {} : { internet: contactUrl(raw.internet, 'hand.card.internet') }), ...(raw?.proof === 1 ? { proof: 1 as const } : {}) };
     if (card.coreId !== host.coreId) throw invalidParams('hand.card.coreId: expected the Mochis host');
@@ -242,7 +245,23 @@ export class ContactGroupLink {
         throw error;
       }
     }
-    this.release(contact.coreId, host.coreId);
+    await release();
+  }
+
+  /** Keep the source until the destination acknowledged every batch, including new arrivals during the move. */
+  async #transferInbox(contact: StoredContact, host: CoordinationPeer, inbox?: string): Promise<void> {
+    let after = 0;
+    while (!this.#closed && this.#store.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
+      const messages = this.#store.messages.batch(contact.coreId, after);
+      if (!messages.length) {
+        this.#store.messages.forget(contact.coreId);
+        this.release(contact.coreId, host.coreId);
+        return;
+      }
+      const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
+      if (ack?.ok !== true) throw refused('contact.hand: waiting for the host to store private messages');
+      after = messages.at(-1)!.seq;
+    }
   }
 
   #unreachable(coreId: string, host: string, reason: string): void {
@@ -396,6 +415,11 @@ export class ContactGroupLink {
     if (action === 'bot') return this.#bot.coming(peer);
     if (action === 'holds') return this.#bot.holds();
     if (action === 'reoffer') return this.#bot.reoffered(peer, text((payload as { id?: unknown } | null)?.id, 'hand.id', 100));
+    if (action === 'messages') {
+      const batch = payload as { contact?: unknown; inbox?: unknown; messages?: unknown };
+      if (this.#core.group.roleOf('botsHome') !== this.#self()) throw refused('hand.messages: expected the Mochis host');
+      return this.#store.messages.adopt(peer.coreId, text(batch.contact, 'hand.contact', 100), batch.inbox, batch.messages);
+    }
     if (action === 'dial') return this.#take(peer, payload);
     if (action === 'cancel') return this.#cancel(peer, payload);
     // A Bots host asks before it dials a seat again: this member still holds the contact at the admission it handed.
@@ -405,7 +429,7 @@ export class ContactGroupLink {
       if (!Number.isSafeInteger(raw.admission)) throw invalidParams('hand.admission: expected the addedAt of the handed contact');
       return { handing: this.#store.find(coreId)?.addedAt === raw.admission };
     }
-    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
+    if (action !== 'hand') throw invalidParams('hand.action: expected hand, messages, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
     const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
@@ -435,6 +459,7 @@ export class ContactGroupLink {
     const internet = this.#store.publicUrl();
     const card: MoveCard = { coreId: self, publicKey, box: this.#core.group.boxPublic(), url: await this.#store.selfUrl(false), machine: contactFace(this.#core), ...(internet ? { internet } : {}), proof: 1 };
     return {
+      inbox: this.#store.messages.beginMove(peer.coreId, contact.coreId, held?.addedAt ?? contact.addedAt),
       card, signature: this.#core.coordination.signature(moveInput(peer.coreId, self, contact.coreId)).toString('base64'), held: held !== undefined,
       linked: held !== undefined && this.#store.linkOf(contact.coreId) === 'connected', ...(seat && !held ? { seat: 'guest' } : {}),
     };
@@ -825,6 +850,7 @@ export class ContactGroupLink {
       ...(request.target && request.direction === 'out' ? { target: { ...request.target, threadId: thread(request.target.threadId) } } : {}),
       ...(request.relation ? { relation: { ...request.relation, coreId: to, contact: name, remote: address(request.relation.remote) } } : {}),
     }));
+    this.#store.messages.rekey(from, to);
     this.#store.relations.rekey(from, to, name, address);
     this.#store.flags.rekey(from, to, name);
     this.#store.reach.rekey(from, to);

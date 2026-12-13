@@ -43,7 +43,9 @@
     if (seen.some(id => !live.has(id))) seen = seen.filter(id => live.has(id));
   });
   // An ask Activity is drawing has its row there: no bubble over the page for it, its row lit instead (inbox.flash).
-  const next = $derived(pending.find(row => !seen.includes(row.key) && !inbox.listed.has(row.key)));
+  // The contact page already presents this decision, including on narrow screens.
+  const next = $derived(pending.find(row => !seen.includes(row.key) && !inbox.listed.has(row.key)
+    && !(row.machine.store === store && store.page === 'home' && (row.view.inviting || store.contact === (row.request ?? row.letter).coreId))));
   const covered = $derived(pending.find(row => !seen.includes(row.key) && inbox.listed.has(row.key)));
   $effect(() => {
     inbox.flash = covered?.key ?? null;

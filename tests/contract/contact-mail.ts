@@ -15,6 +15,29 @@ async function until(test: () => Promise<boolean>, reason: string) {
 }
 
 export const CONTACT_MAIL_SCENARIOS: Record<string, Scenario> = {
+  'private contact messages reach the owner exactly once without an agent conversation': async env => {
+    const peer = await env.newContact();
+    const host = await peer.call('contacts.join', { link: (await env.call('contacts.invite', { share: false })).link });
+    const coreId = (await peer.call('collaboration.identity', {})).coreId;
+    const remote = async () => (await env.call('contacts.get', {})).contacts.find(entry => entry.coreId === coreId);
+    await until(async () => (await remote())?.capabilities?.directMessages === 1, 'private messages were not negotiated');
+    const request = { coreId, text: 'Ready to talk?', requestId: 'private-note' };
+    const first = await env.call('contacts.message', request);
+    check((await env.call('contacts.message', request)).seq === first.seq, 'repeating a send duplicated it');
+    const inbox = async () => (await peer.call('contacts.history', { coreId: host.coreId })).messages;
+    await until(async () => (await inbox()).length > 0, 'private message did not arrive');
+    const messages = await inbox();
+    check(messages.length === 1 && messages[0]?.text === request.text && messages[0].direction === 'in', 'incorrect private history');
+    const unread = async () => (await peer.call('contacts.get', {})).contacts.find(entry => entry.coreId === host.coreId)?.latest?.unread;
+    check(await unread() === 1, 'expected one unread message');
+    await peer.call('contacts.read', { coreId: host.coreId, through: messages[0].seq });
+    check(await unread() === 0, 'reading did not clear the badge');
+    check(!(await env.call('contacts.cancelMessage', request)).cancelled, 'a delivered message was cancelled');
+    await refused(env.call('contacts.topicHistory', { coreId, threadId: 'no-thread', remoteThreadId: 'no-target' }), RpcErrorCode.Refused);
+    await env.call('contacts.remove', { coreId });
+    await refused(env.call('contacts.history', { coreId }), RpcErrorCode.InvalidParams);
+  },
+
   'a contact\'s answer outside a shared project waits for the owner, who alone delivers or refuses it': async (env: ContractEnv) => {
     const contact = await env.newContact();
     await contact.call('contacts.join', { link: (await env.call('contacts.invite', { share: false })).link });

@@ -37,7 +37,7 @@ yours only.
 
 ## Linking two owners
 
-Tailscale carries the link, with each owner keeping their own tailnet. The
+By default Tailscale carries the link, with each owner keeping their own tailnet. The
 inviter shares one machine with the invitee through Tailscale's machine
 sharing; the invitee's tailnet sees that machine and nothing else of the
 inviter's. Only the inviter's machine is shared. The invitee's core dials it
@@ -203,6 +203,35 @@ every port of the shared machine. The Contacts page reads the policy with the
 API key and says `restricted`, `open` or `unknown`; when `open`, it gives the
 lines that limit `autogroup:shared` to Boite's port. Boite never writes the
 policy.
+
+## Private local network invitations
+
+The inviter explicitly chooses a local link. A v2 invitation names a
+private IPv4 address and port. Earlier clients reject the version. The
+private listener in `contacts/lan.ts` serves only contact join, link and
+message routes while a local invitation or hosting contact needs it.
+Both network policies, the owner's switch and the listening address apply.
+The guest checks the destination against a directly attached private
+network. There is no discovery broadcast. The ordinary contact signatures
+and sealing still apply. The local network can see addresses and timing.
+A local contact stays on the member with access to that network.
+
+## Direct messages
+
+The owners exchange `contact.message` after both ends advertise
+`directMessages: 1`. The owner methods in `contacts/rpc.ts` never wake
+a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
+Peer, direction and request id identify one message. A pending send may
+be cancelled until transmission starts. An interrupted send retains its
+id on reconnect. A receipt acknowledges storage, independently of reading.
+Removing the contact forgets the local history. During a group move the old
+holder waits for the Mochis host to acknowledge each batch before release.
+The other owner keeps their history under the new contact identity.
+
+Agent conversations use the existing coordination journal. The owning core
+pages letters for the exact local thread and remote address through
+`contacts.topicHistory`. A group alias selects its member's client. Replies
+use `contacts.sendHuman` with the usual contact and project checks.
 
 ## Funnel, for another network
 
@@ -610,8 +639,11 @@ Opening Contacts the first time, the page or the column, creates a built-in
 and Standardiste in French (`agents.builtin.ensure { kind: 'contacts' }`,
 from `operatorOnOpen` in `lib/operator.ts`), once for the group: on the
 Mochis machine, or with no Mochis role on the Settings machine, else on the
-window's machine ([machines](machines.md)). It is the switchboard: the
-one thread that sends, receives and settles requests. Its domain and
+window's machine ([machines](machines.md)). An exact target can go to an owner decision
+without a model turn. A follow-up to the same pair of connected threads
+uses ordinary mail. The Operator handles ambiguous requests. An owner
+can withdraw a pending request through `contacts.cancelRequest`. The
+other core receives the cancellation on the contact link. Its domain and
 instructions are Boite's; the owner renames it, picks its robot, model,
 effort and permission mode, pauses it or resets it. The group's own is never
 archived; a copy on another member is a spare the owner may archive
@@ -764,6 +796,10 @@ for this owner unless the contact is trusted here
 ([Human letters and file boundaries](#human-letters-and-file-boundaries)).
 
 ## What an agent knows
+
+The agent command `boite threads contacts` includes the destinations
+already open to the calling thread. Naming only a contact never silently
+selects a conversation.
 
 Every turn of a thread that may reach a contact carries a short guide
 (`coordinationGuide` in `coordination-letter.ts`). With a Contacts mochi on

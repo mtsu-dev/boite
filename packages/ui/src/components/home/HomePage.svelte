@@ -48,7 +48,7 @@
       <p class="hint">{view.loadError ? labels.loadFailed : strings.app.loading}</p>
       {#if view.loadError}<p class="hint">{view.loadError}</p><button type="button" onclick={() => void view.refresh()}>{labels.retry}</button>{/if}
     {:else if contact}
-      {#key contact.coreId}<ContactPage {view} {contact} {now} />{/key}
+      {#key view}{#key contact.coreId}<ContactPage {view} {contact} {now} />{/key}{/key}
     {:else}
       <header>
         <div>
@@ -56,6 +56,11 @@
           <p>{labels.intro}</p>
         </div>
       </header>
+
+      <section class="card" data-testid="home-add">
+        <h2>{labels.add}</h2>
+        <AddContact {view} />
+      </section>
 
       <OperatorCard {view} {now} />
 
@@ -78,11 +83,6 @@
           {/if}
         </section>
       {/if}
-
-      <section class="card" data-testid="home-add">
-        <h2>{labels.add}</h2>
-        <AddContact {view} />
-      </section>
 
       <section class="card" data-testid="home-settings">
         <h2>{labels.settings.title}</h2>

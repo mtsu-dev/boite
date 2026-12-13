@@ -31,7 +31,7 @@
 
   const title = $derived(ask.role === 'asked' ? bot.name : request.from.title);
   const kicker = $derived(labels[ask.role]);
-  const tone = $derived(ask.state === 'answered' ? 'done' : ask.state === 'refused' ? 'refused' : 'waiting');
+  const tone = $derived(ask.state === 'answered' ? 'done' : ask.state === 'refused' || ask.state === 'cancelled' ? 'refused' : 'waiting');
   const status = $derived.by(() => {
     switch (ask.state) {
       case 'host': return machine ? fill(labels.host, { machine }) : labels.hostUnnamed;
@@ -39,6 +39,7 @@
       case 'owner': return labels.owner;
       case 'sent': return request.contact ? fill(labels.sent, { contact: request.contact }) : labels.sentUnnamed;
       case 'refused': return request.reason ? fill(labels.refused, { reason: request.reason }) : labels.refusedPlain;
+      case 'cancelled': return labels.cancelled;
       case 'answered':
         if (ask.role === 'settled') return request.relation ? fill(labels.linked, { thread: request.relation.local.title }) : request.project ? fill(labels.shared, { project: request.project.name }) : labels.answered;
         if (address) return labels.touch;

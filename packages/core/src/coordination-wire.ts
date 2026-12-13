@@ -11,7 +11,7 @@ import { CLOCK_ERROR, ClockRefusal } from './peer-clock.ts';
 import { funnelFetch } from './contacts/public-dns.ts';
 
 /** What one core asks another. */
-export type Operation = 'directory' | 'deliver' | 'receipt' | 'search' | 'read' | 'group.sync' | 'group.push' | 'contact.sync' | 'contact.ask' | 'contact.answer' | 'contact.relation' | 'contact.project' | 'contact.route'
+export type Operation = 'directory' | 'deliver' | 'receipt' | 'search' | 'read' | 'group.sync' | 'group.push' | 'contact.sync' | 'contact.message' | 'contact.ask' | 'contact.answer' | 'contact.relation' | 'contact.cancel' | 'contact.project' | 'contact.route'
   /** `contact.hand`: between members, a contact's link handed to the group's Bots host; `contact.move`: the old member tells the contact (`contacts/group-link.ts`). */
   | 'contact.hand' | 'contact.move'
   /** Between members of a group, for a contact one of them is linked to (`contacts/members.ts`). */

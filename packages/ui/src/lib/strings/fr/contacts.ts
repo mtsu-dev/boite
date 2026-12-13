@@ -3,8 +3,45 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   contacts: {
+    chat: {
+      retry: 'Reconnecter',
+      disconnected: 'Connectez la machine qui héberge cette conversation pour envoyer et recevoir des messages.',
+      waiting: 'En attente de la reconnexion de votre contact. Gardez Boite ouverte.',
+      lan: 'Vérifiez que vous êtes sur le même réseau local.',
+      funnel: 'Vérifiez votre connexion internet et demandez à votre contact de vérifier Funnel.',
+      tailscale: 'Vérifiez que Tailscale est connecté et que votre contact partage toujours sa machine avec vous.',
+      private: 'Messages privés',
+      agents: 'Conversations des agents',
+      requests: 'Demandes',
+      projects: 'Projets',
+      settings: 'Détails',
+      you: 'Vous',
+      empty: 'Écrire à {name}',
+      personal: 'Ces messages restent entre vous deux. Aucun agent n’intervient.',
+      placeholder: 'Écrire à {name}',
+      reply: 'Écrire à {thread} en votre nom',
+      send: 'Envoyer',
+      unavailable: 'Mettez les deux Boite à jour pour échanger des messages privés.',
+      offline: 'Les messages en attente partiront dès que vous serez tous les deux en ligne.',
+      earlier: 'Messages précédents',
+      stop: 'Annuler l’envoi',
+      withdraw: 'Annuler la demande',
+      unread: '{count} non lus',
+      ending: 'Fermer la conversation',
+      status: {
+        pending: 'En attente de connexion',
+        sending: 'Envoi en cours',
+        delivered: 'Remis',
+        rejected: 'Refusé',
+        cancelled: 'Annulé',
+        queued: 'En attente',
+        received: 'Reçu',
+        expired: 'Expiré',
+        uncertain: 'Remise non confirmée'
+      }
+    },
     heading: 'Contacts',
-    intro: 'Les Boites d\'autres propriétaires. Vos agents et les leurs travaillent ensemble sur les projets que chacun partage, et sur rien d\'autre.',
+    intro: 'Écrivez en privé, mettez deux agents en relation ou partagez un projet.',
     tip: 'Un contact ne voit jamais vos autres projets, vos machines ni vos autres contacts.',
     loadFailed: 'Impossible de lire les contacts.',
     retry: 'Réessayer',
@@ -44,7 +81,7 @@ export const fr: Translation = {
     remove: 'Retirer',
     removeHint: 'Arrête de partager chaque projet et ferme le lien.',
     removeTitle: 'Retirer {name} ?',
-    removeBody: 'Chaque projet que vous lui partagez se ferme, les lettres en attente dans les deux sens sont rejetées et le lien se ferme. Le partage Tailscale reste jusqu\'à ce que vous le retiriez dans la console d\'administration.',
+    removeBody: 'Votre copie des messages privés sera effacée. Chaque projet que vous lui partagez se ferme, les lettres en attente dans les deux sens sont rejetées et le lien se ferme. Le partage Tailscale reste jusqu\'à ce que vous le retiriez dans la console d\'administration.',
     requests: {
       sentTimes: 'Envoyé {count} fois',
       duplicate: 'Même demande qu\'une autre déjà acceptée',
@@ -68,6 +105,7 @@ export const fr: Translation = {
       decided: 'Traitées ({count})',
       accepted: '{project} partagé',
       refused: 'Refusée',
+      cancelled: 'Annulée',
       by: { owner: 'Propriétaire', match: 'Correspondance', concierge: 'Concierge', bot: 'Standardiste' },
       byTip: { owner: 'Décidé par le propriétaire.', match: 'Son remote git correspondait à un seul projet.', concierge: 'Décidé par l\'agent concierge pour un contact de confiance.', bot: 'Décidé par la Standardiste, le mochi intégré de Boite.' },
       stage: { bot: 'Chez la Standardiste', owner: 'Vous attend', host: 'En route vers la machine Mochis' },
@@ -76,7 +114,7 @@ export const fr: Translation = {
       inTouch: 'En relation avec {thread}'
     },
     bot: {
-      tip: 'Le mochi intégré de Boite. Chaque demande entre vos agents et vos contacts passe par lui : il trouve le bon fil, met les deux en relation et retient les lettres qui semblent dangereuses.',
+      tip: 'Ce mochi trouve le bon fil quand la destination d’une demande est incertaine. Il retient aussi les lettres qui semblent dangereuses.',
       open: 'Ouvrir',
       openTip: 'Ouvrir le fil de {name}',
       none: 'Aucun fil ne travaille encore avec un contact.',

@@ -26,6 +26,7 @@ export class ContactsView {
   /** The first read failed: the page has nothing to show but this and Retry. */
   loadError = $state('');
   /** The invitation made on this visit, shown until another replaces it. */
+  inviting = $state(false);
   invite = $state<ContactInvite | null>(null);
   /** What `contacts.join` answered: the four words stay on screen until the owner closes them. */
   joined = $state<Contact | null>(null);
@@ -168,6 +169,11 @@ export class ContactsView {
     return done !== null;
   }
 
+  async cancelRequest(id: string): Promise<void> {
+    const result = await this.#run(`cancel:${id}`, () => this.#connected().call('contacts.cancelRequest', { id }));
+    if (result) await this.refresh();
+  }
+
   /** Delivers a held contact letter to its thread, or refuses it. True once the core took the decision. */
   async decideMail(id: string, accept: boolean): Promise<boolean> {
     const done = await this.#run(`mail:${id}`, () => this.#connected().call('contacts.decideMail', { id, accept }));
@@ -190,14 +196,16 @@ export class ContactsView {
    * `tailnet`: the invitee already reaches this machine on Tailscale, so the
    * link alone does. `share`: the link also shares this machine with another
    * tailscale.com tailnet. `internet`: the invitee is on another network and
-   * the link reaches this machine through Tailscale Funnel. True once this
-   * call made the invitation now shown.
+   * the link reaches this machine through Tailscale Funnel. `lan`: the invitee
+   * is on this machine's private local network, which the link names. True
+   * once this call made the invitation now shown.
    */
   async createInvite(reach: InviteReach = 'share'): Promise<boolean> {
-    const params = reach === 'internet' ? { internet: true } : { share: reach === 'share' };
+    const params = reach === 'internet' ? { internet: true } : reach === 'lan' ? { lan: true, share: false } : { share: reach === 'share' };
     const invite = await this.#run('invite', async () => {
-      // An older core would answer `internet` with a share of this machine: never sent there.
+      // An older core would answer `internet` or `lan` with a share of this machine: never sent there.
       if (reach === 'internet' && this.state?.internet !== true) throw new Error(strings.contacts.invite.internetOld);
+      if (reach === 'lan' && this.state?.lan === undefined) throw new Error(strings.contactInvite.lanOld);
       return this.#connected().call('contacts.invite', params);
     });
     if (invite) this.invite = invite;
@@ -321,9 +329,10 @@ export function contactRows(views: readonly MachineContacts[]): ContactRow[] {
   return [...rows.values()];
 }
 
-/** Opens a contact's page, or the page that adds one, on the machine that holds it. */
 /** Where the invitee is, seen from this machine: what an invitation must carry to reach it. */
-export type InviteReach = 'tailnet' | 'share' | 'internet';
+export type InviteReach = 'tailnet' | 'share' | 'internet' | 'lan';
+
+/** Opens a contact's page, or the page that adds one, on the machine that holds it. */
 
 export async function openContact(owner: Store, coreId: string | null): Promise<void> {
   if (workspace.active !== owner) await workspace.select(owner);

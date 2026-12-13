@@ -90,7 +90,10 @@ test('an invitation link round-trips, and every bad field is refused by name', (
   const cases: [unknown, string][] = [
     ['https://example.com', 'link: expected an invitation starting with boite://contact#'],
     [`${INVITE_PREFIX}not json!`, 'link: expected base64url JSON'],
-    [wire({ ...raw, v: 2 }), 'link.v: expected 1'],
+    [wire({ ...raw, v: 3 }), 'link.v: expected 1 or 2; this invitation needs a newer Boite'],
+    // Version 2 is the local network link alone: a tailnet one never takes it, nor its marker.
+    [wire({ ...raw, v: 2 }), "link.n: expected 'lan' in a version 2 invitation only"],
+    [wire({ ...raw, n: 'lan' }), "link.n: expected 'lan' in a version 2 invitation only"],
     [wire({ ...raw, c: '0'.repeat(64) }), 'link.coreId: expected the SHA-256 of its public key'],
     [wire({ ...raw, k: 'not a key' }), 'link.publicKey: expected an Ed25519 public key'],
     [wire({ ...raw, x: 'short' }), 'link.box: expected an X25519 public key'],

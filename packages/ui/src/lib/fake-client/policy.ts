@@ -200,6 +200,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'contacts.join': net('contacts'),
   'contacts.grant': net('contacts'),
   'contacts.sendHuman': net('contacts'),
+  'contacts.message': net('contacts'),
   'contacts.decide': when('network.contacts', (values, params) => params.accept === true && values.network?.contacts === false),
   'contacts.decideMail': when('network.contacts', (values, params) => params.accept === true && values.network?.contacts === false),
   'contacts.tailscaleKey': when('network.contacts', (values, params) => params.key !== null && values.network?.contacts === false),

@@ -98,6 +98,27 @@ export class ContactRelations {
     return { ok: true };
   }
 
+  /** The contact made relation `id` for a request this owner had cancelled: it never starts here, and the contact hears it ended. */
+  withdrawn(coreId: string, id: string): void {
+    const queue = this.#ended();
+    queue[coreId] = [...new Set([...(queue[coreId] ?? []), id])].slice(-MAX_RELATIONS);
+    this.#core.journal.setSetting(ENDED, queue);
+    this.#core.contacts.flush(coreId);
+  }
+
+  /**
+   * What `boite threads contacts` shows a thread: beside each contact, the
+   * threads of it this one is in relation with, at the address it writes to now.
+   */
+  destinations<T extends { name: string; coreId: string }>(threadId: string, contacts: T[]): (T & { relations?: { address: string; title: string }[] })[] {
+    const mine = this.list().filter(relation => relation.local.threadId === threadId);
+    return contacts.map(contact => {
+      const relations = mine.filter(relation => relation.coreId === contact.coreId)
+        .map(relation => ({ address: `${contact.name.replace(/\s+/g, '-')}/${relation.remote.threadId}`, title: relation.remote.title }));
+      return relations.length ? { ...contact, relations } : contact;
+    });
+  }
+
   #ended(): Record<string, string[]> { return (this.#core.journal.getSetting(ENDED) as Record<string, string[]> | undefined) ?? {}; }
   /** What the contact must still hear: relation ids ended here. */
   untold(coreId: string): string[] { return this.#ended()[coreId] ?? []; }

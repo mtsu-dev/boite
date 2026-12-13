@@ -1,0 +1,85 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
+
+const cores: TestCore[] = [];
+afterEach(async () => { for (const core of cores.splice(0).reverse()) await core.stop(); });
+
+async function pair(dataDir?: string) {
+  const a = await startTestCore(), b = await startTestCore(dataDir ? { dataDir } : {});
+  cores.push(a, b);
+  const ac = await a.connect(), bc = await b.connect();
+  a.core.contacts.selfUrl = async () => a.url;
+  const aid = a.core.coordination.card().coreId, bid = b.core.coordination.card().coreId;
+  await bc.call('contacts.join', { link: (await ac.call('contacts.invite', {})).link });
+  await waitFor(() => a.core.contacts.linked(bid));
+  return { a, b, ac, bc, aid, bid };
+}
+
+test('two owners can talk without any thread, model or project grant', async () => {
+  const { a, ac, bc, aid, bid } = await pair();
+  const msg = { coreId: bid, requestId: 'owner-1', text: 'Are you there?' };
+  await waitFor(() => a.core.contacts.find(bid)?.capabilities?.directMessages === 1);
+  const sent = await ac.call('contacts.message', msg);
+  expect((await ac.call('contacts.message', msg)).seq).toBe(sent.seq);
+  expect(await thrown(ac.call('contacts.message', { ...msg, text: 'changed' }))).toThrow('requestId');
+  await waitFor(() => a.core.contacts.messages.history({ coreId: bid }).messages[0]?.status === 'delivered');
+  const received = await bc.call('contacts.history', { coreId: aid });
+  expect(received.messages).toHaveLength(1);
+  expect(received.messages[0]).toMatchObject({ direction: 'in', text: msg.text, status: 'delivered' });
+  expect((await bc.call('contacts.get', {})).contacts[0]?.latest?.unread).toBe(1);
+  await bc.call('contacts.read', { coreId: aid, through: received.messages[0]!.seq });
+  expect((await bc.call('contacts.get', {})).contacts[0]?.latest?.unread).toBe(0);
+  expect((await ac.call('contacts.cancelMessage', msg)).cancelled).toBe(false);
+  await bc.call('contacts.remove', { coreId: aid });
+  expect(await thrown(bc.call('contacts.history', { coreId: aid }))).toThrow('coreId');
+});
+
+test('offline messages survive a restart and cancelled mail never leaves its sender', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'boite-inbox-'));
+  try {
+    const { b, ac, bc, aid, bid } = await pair(dataDir);
+    await waitFor(() => b.core.contacts.find(aid)?.capabilities?.directMessages === 1);
+    await ac.call('settings.set', { contacts: false });
+    await waitFor(() => b.core.contacts.view(b.core.contacts.find(aid)!).link !== 'connected');
+    const msg = { coreId: aid, text: 'Follow up tomorrow', requestId: 'offline' };
+    expect((await bc.call('contacts.message', msg)).status).toBe('pending');
+    const cancel = { coreId: aid, requestId: 'withdraw' };
+    await bc.call('contacts.message', { ...cancel, text: 'No longer needed' });
+    expect((await bc.call('contacts.cancelMessage', cancel)).cancelled).toBe(true);
+    await b.stop();
+    const restarted = await startTestCore({ dataDir });
+    cores.push(restarted);
+    const client = await restarted.connect();
+    expect((await client.call('contacts.history', { coreId: aid })).messages.map(row => row.status)).toEqual(['pending', 'cancelled']);
+    await ac.call('settings.set', { contacts: true });
+    await waitFor(() => restarted.core.contacts.messages.history({ coreId: aid }).messages[0]?.status === 'delivered', 10000);
+    expect((await ac.call('contacts.history', { coreId: bid })).messages.map(row => row.text)).toEqual([msg.text]);
+  } finally {
+    for (const core of cores.splice(0).reverse()) await core.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}, 15000);
+
+test('paging, duplicate receipts and a late read keep newer messages unread', async () => {
+  const { a, ac, bid } = await pair();
+  const receive = (i: number) => a.core.contacts.messages.receive(bid, { id: `msg-${i}`, text: `Note ${i}` });
+  for (let i = 1; i <= 42; i++) receive(i);
+  const recent = await ac.call('contacts.history', { coreId: bid });
+  expect(recent.more).toBe(true);
+  expect(recent.messages).toHaveLength(40);
+  expect(recent.messages[0]?.id).toBe('msg-3');
+  const older = await ac.call('contacts.history', { coreId: bid, before: recent.messages[0]!.seq });
+  expect(older.messages.map(row => row.text)).toEqual(['Note 1', 'Note 2']);
+  expect(older.more).toBe(false);
+  receive(42);
+  receive(43);
+  await ac.call('contacts.read', { coreId: bid, through: recent.messages.at(-1)!.seq });
+  expect(a.core.contacts.messages.preview(bid)).toMatchObject({ text: 'Note 43', unread: 1 });
+  expect(() => a.core.contacts.messages.adopt('another-machine', bid, 'obsolete', [])).toThrow('handover');
+  await ac.call('contacts.remove', { coreId: bid });
+  expect(a.core.contacts.messages.preview(bid)).toBeUndefined();
+});

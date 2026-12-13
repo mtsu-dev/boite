@@ -57,10 +57,10 @@ Windows registry policies are not read yet; the file is the only source.
 | `agentBrowser` | `false`, or `{ "searchUrl": "https://...{query}..." }` | `false` refuses every agent browser command, from an agent, the CLI or the panel. `searchUrl` is the address used for text typed in the browser's address bar that is not a URL; it must be https and contain `{query}`. |
 | `mcp` | `false` | Blocks tests and revokes access to [Boite-managed MCP servers](mcp.md). No OAuth sign-in starts, and no token renewal or revocation goes out. It applies to the registry, not a provider's own configuration. |
 | `agentDesktop` | `false` | Refuses the agents' [virtual desktop](desktop.md): starting one, running a program on it and the agent-desktop download. Its status and stop stay open. |
-| `network.lan` | `false` | The core listens on loopback only, whatever the setting or `--lan`/`--host` say, and a grouped core opens no listener on its private LAN addresses. An explicit loopback `--host` is kept. |
+| `network.lan` | `false` | The core listens on loopback only, whatever the setting or `--lan`/`--host` say, and group and contact listeners stay off private LAN addresses. Local contact invitations are disabled. An explicit loopback `--host` is kept. |
 | `network.tailscaleServe` | `false` | Serving the core over Tailscale HTTPS is refused. |
 | `network.groups` | `false` | Creating, joining and inviting to groups is refused, group exchanges with other machines stop, the extra tailnet and LAN listeners close, and the group settings are off. Adding a device of the user's own (the pairing link of Settings > Devices) stays available. |
-| `network.contacts` | `false` | Contact joins, invitations, exchanges over kept links, contact relays through groups and the Tailscale API are refused. Kept links are not dialed, and Funnel routes close at startup. |
+| `network.contacts` | `false` | Contact joins, invitations, direct messages, exchanges over kept links, contact relays through groups and the Tailscale API are refused. Kept links are not dialed, and Funnel routes close at startup. |
 | `network.push` | `false` | Web Push subscriptions are refused and nothing is sent to subscriptions kept from before. |
 | `pullRequests` | `false` | Boite runs no `gh` command: pull request discovery, linking, watching and the merged-PR question stop. |
 | `modelPrices` | `false` | The core never fetches public model prices from models.dev. The usage page prices with the rates the core already has: the last fetched table, else the one shipped with the build. |

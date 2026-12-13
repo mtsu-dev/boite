@@ -2,7 +2,7 @@
   import { markFeature } from '@boite/contracts';
   import { lockedBy } from '../../lib/policy';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { Check, Copy, ExternalLink, Globe, Link2, Share2, TriangleAlert } from '@lucide/svelte';
+  import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Globe, Link2, Share2, TriangleAlert, UserPlus, Wifi } from '@lucide/svelte';
   import { inviteShare, readInvite } from '../../lib/contact-link';
   import { type ContactsView, type InviteReach } from '../../lib/contacts.svelte';
   import { copyText } from '../../lib/clipboard';
@@ -13,23 +13,29 @@
   import FingerprintWords from './FingerprintWords.svelte';
 
   /**
-   * The two ways a contact starts, as two Settings rows. Invite makes a
-   * one-time link and copies it at once, for someone already on the owner's
-   * Tailscale (the link alone), on another tailscale.com tailnet (the link and
-   * a share of this machine) or elsewhere (the link names this machine's
-   * contact routes on Tailscale Funnel); its expiry and how the share went
-   * show under the row, and for Funnel whether the internet reaches this
-   * machine yet. A tailnet outside tailscale.com (Headscale) can do
-   * neither of the last two: they stay off and a line says who invites whom. Join takes the link another owner sent and
-   * then shows the eight words to compare with them. A link that shares the
-   * inviter through Tailscale, pasted where no API key can accept it, first
-   * offers the share to accept by hand.
+   * The two ways a contact starts, as two Settings rows. Invite is one button
+   * that opens a guide under the row: where the person is. Already on the
+   * owner's Tailscale comes first and is recommended (the link alone, private);
+   * on the same Wi-Fi or wired network makes a local network link (private,
+   * no Tailscale, offered by a core that knows it); Elsewhere asks who has
+   * Tailscale. Both: the link also shares this machine with their tailscale.com
+   * tailnet. Only the owner: the link names this machine's contact routes on
+   * Tailscale Funnel. Only them, or a tailnet outside tailscale.com
+   * (Headscale): they invite. A share or Funnel waits for the owner's explicit
+   * yes, never made by a choice alone. The link is copied once made; its
+   * expiry and how the share went show under the row, and for Funnel whether
+   * the internet reaches this machine yet. Join takes the link another owner
+   * sent and then shows the eight words to compare with them. A link that
+   * shares the inviter through Tailscale, pasted where no API key can accept
+   * it, first offers the share to accept by hand.
    */
   let { view }: { view: ContactsView } = $props();
   /** The admin policy turns contacts off: no invitation and no joining from this machine. */
   const locked = $derived(lockedBy(view.store.policy, 'network.contacts') !== null);
   const labels = $derived(strings.contacts);
+  const guided = $derived(strings.contactInvite);
   const ADMIN = 'https://login.tailscale.com/admin/machines';
+  const TAILSCALE_DOWNLOAD = 'https://tailscale.com/download';
 
   let linkField = $state<HTMLInputElement>();
   let copied = $state(false);
@@ -41,12 +47,34 @@
     clearTimeout(timer);
     timer = setTimeout(() => { copied = false; }, 1500);
   }
+  /** The guide under Invite: closed, where the person is, or who has Tailscale when they are elsewhere. */
+  let guide = $state<'where' | 'elsewhere' | null>(null);
+  $effect(() => {
+    const current = view;
+    current.inviting = guide !== null;
+    return () => { current.inviting = false; };
+  });
+  /** Who has Tailscale, for someone elsewhere: the one who has it invites. */
+  let who = $state<'both' | 'me' | 'them' | null>(null);
+  /** The owner's explicit yes to a share of this machine or to Funnel: a choice alone never makes either. */
+  let agreed = $state(false);
+  function step(next: typeof guide) {
+    guide = next;
+    who = null;
+    agreed = false;
+  }
   async function invite(reach: InviteReach) {
     // A failed call leaves the last link shown, made for another kind of invitee: never copied in its place.
     if (!(await view.createInvite(reach))) return;
+    step(null);
     await tick();
     await copy();
   }
+  const busy = $derived(view.isBusy('invite') || locked);
+  // Off any tailnet, this machine can neither be reached on one nor share or publish itself through Tailscale.
+  const onTailnet = $derived(typeof view.state?.tailscale.fqdn === 'string');
+  // A core that knows local network invitations says where one would lead, or why none can be made.
+  const lan = $derived(view.state?.lan);
   // A new invitation is not the one just copied.
   $effect(() => { void view.invite; untrack(() => { copied = false; }); });
 
@@ -75,8 +103,7 @@
 <div class="switch-row invite-row">
   <span class="text">
     <span class="ui-label-box"><span class="ui-label">{labels.invite.title}</span><InfoTip topic={labels.invite.title} text={labels.invite.tip} /><PolicyLock store={view.store} keys={['network.contacts']} /></span>
-    <span class="hint">{labels.invite.pick}</span>
-    {#if selfHosted}<span class="hint" data-testid="contact-invite-self-hosted">{labels.invite.selfHosted}</span>{/if}
+    <span class="hint">{guided.startTip}</span>
     {#if (view.state?.invitations ?? 0) > 0}
       <span class="open hint" data-testid="contact-invites-open">
         {fill(labels.invite.open, { count: String(view.state?.invitations) })}
@@ -85,21 +112,79 @@
       </span>
     {/if}
   </span>
-  <span class="invite-actions">
-    <button type="button" disabled={view.isBusy('invite') || locked} title={labels.invite.tailnetTip} onclick={() => void invite('tailnet')} data-testid="contact-invite-tailnet">
-      <Link2 size={14} /><span class="ui-label">{labels.invite.tailnet}</span>
-    </button>
-    <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.createTip} onclick={() => void invite('share')} data-testid="contact-invite-create">
-      <Share2 size={14} /><span class="ui-label">{labels.invite.create}</span>
-    </button>
-    <!-- An older core reads only `share` and would share the machine instead. -->
-    {#if view.state?.internet === true}
-      <button type="button" disabled={view.isBusy('invite') || selfHosted || locked} title={labels.invite.internetTip} onclick={() => void invite('internet')} data-testid="contact-invite-internet">
-        <Globe size={14} /><span class="ui-label">{labels.invite.internet}</span>
-      </button>
-    {/if}
-  </span>
+  <button type="button" class="primary start" aria-expanded={guide !== null} aria-controls="contact-invite-guide" disabled={locked}
+    onclick={() => step(guide === null ? 'where' : null)} data-testid="contact-invite-start">
+    <UserPlus size={14} /><span class="ui-label">{guided.start}</span>
+  </button>
 </div>
+{#if guide !== null}
+  <div class="under guide" id="contact-invite-guide" data-testid="contact-invite-guide" data-step={guide}>
+    {#if guide === 'where'}
+      <p class="question">{guided.where}</p>
+      <div class="options" role="group" aria-label={guided.where}>
+        <button type="button" class="option" disabled={busy || !onTailnet} onclick={() => void invite('tailnet')} data-testid="contact-invite-tailnet">
+          <Link2 size={16} />
+          <span class="text"><span class="name">{guided.tailnet}<span class="tag">{guided.recommended}</span></span>
+          <span class="hint">{onTailnet ? guided.tailnetDetail : guided.noTailnet}</span></span>
+        </button>
+        <!-- An older core would ignore `lan` and share this machine instead: offered only where the core says it knows it. -->
+        {#if lan !== undefined}
+          <button type="button" class="option" disabled={busy || lan.blocked !== null} onclick={() => void invite('lan')} data-testid="contact-invite-lan" data-blocked={lan.blocked ?? undefined}>
+            <Wifi size={16} />
+            <span class="text"><span class="name">{guided.lan}</span>
+            <span class="hint">{lan.blocked === null ? guided.lanDetail : guided.lanBlocked[lan.blocked]}</span></span>
+          </button>
+        {/if}
+        <button type="button" class="option" disabled={locked} onclick={() => step('elsewhere')} data-testid="contact-invite-elsewhere">
+          <Globe size={16} />
+          <span class="text"><span class="name">{guided.other}</span><span class="hint">{guided.otherDetail}</span></span>
+          <ChevronRight size={16} class="next" />
+        </button>
+      </div>
+    {:else}
+      <div class="head">
+        <button type="button" class="ghost small" onclick={() => step('where')} data-testid="contact-invite-back"><ChevronLeft size={14} /><span class="ui-label">{guided.back}</span></button>
+        <p class="question">{guided.who}</p>
+      </div>
+      <div class="options" role="radiogroup" aria-label={guided.who}>
+        {#each [['both', guided.both, guided.bothDetail], ['me', guided.me, guided.meDetail], ['them', guided.them, guided.themDetail]] as const as [id, name, detail] (id)}
+          <button type="button" role="radio" class="option" aria-checked={who === id} disabled={id !== 'them' && !onTailnet}
+            onclick={() => { who = id; agreed = false; }} data-testid="contact-invite-who-{id}">
+            <span class="radio" aria-hidden="true"></span>
+            <span class="text"><span class="name">{name}</span><span class="hint">{id !== 'them' && !onTailnet ? guided.noTailnet : detail}</span></span>
+          </button>
+        {/each}
+      </div>
+      {#if who === 'them'}
+        <p class="note" data-testid="contact-invite-they-invite">{guided.theyInvite}</p>
+      {:else if who !== null && selfHosted}
+        <p class="note" data-testid="contact-invite-self-hosted">{labels.invite.selfHosted}</p>
+      {:else if who === 'me' && view.state?.internet !== true}
+        <!-- An older core reads only `share` and would share the machine instead of opening Funnel. -->
+        <p class="note" data-testid="contact-invite-old">{labels.invite.internetOld}</p>
+      {:else if who !== null}
+        <label class="consent">
+          <input type="checkbox" bind:checked={agreed} disabled={busy} data-testid="contact-invite-consent" />
+          <span>{who === 'both' ? guided.shareOptIn : guided.funnelOptIn}</span>
+        </label>
+        {#if who === 'both'}
+          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.createTip} onclick={() => void invite('share')} data-testid="contact-invite-create">
+            <Share2 size={14} /><span class="ui-label">{guided.shareMake}</span>
+          </button>
+        {:else}
+          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.internetTip} onclick={() => void invite('internet')} data-testid="contact-invite-internet">
+            <Globe size={14} /><span class="ui-label">{guided.funnelMake}</span>
+          </button>
+        {/if}
+      {:else}
+        <p class="hint neither" data-testid="contact-invite-neither">{guided.neither}
+          <!-- Without Tailscale here, where to get it: never installed or started by Boite. -->
+          {#if !onTailnet}<a href={TAILSCALE_DOWNLOAD} target="_blank" rel="noreferrer" data-testid="contact-invite-download">{guided.download}<ExternalLink size={12} /></a>{/if}
+        </p>
+      {/if}
+    {/if}
+  </div>
+{/if}
 {#if view.invite}
   {@const made = view.invite}
   <div class="under" data-testid="contact-invite">
@@ -116,6 +201,8 @@
         · <a class="share ok" href={made.share.url} target="_blank" rel="noreferrer" data-testid="contact-invite-share" data-status="created"><Check size={12} strokeWidth={2.25} />{labels.invite.shared}</a>
       {:else if made.via === 'internet'}
         · <span data-testid="contact-invite-share" data-status="funnel">{labels.invite.funnel}</span>
+      {:else if made.via === 'lan'}
+        · <span data-testid="contact-invite-share" data-status="lan">{guided.lanMade}</span>
       {:else if made.share.status === 'none'}
         · <span data-testid="contact-invite-share" data-status="none">{labels.invite.noShare}</span>
       {/if}
@@ -186,9 +273,26 @@
   /* What a row made sits under it, before the next row's rule. */
   .under { display: grid; gap: 8px; padding-bottom: 16px; min-width: 0; animation: rise var(--dur-3) var(--ease-out-quint); }
   .join-row { border-top: 1px solid var(--color-border); }
-  /* Three answers to "where is the person?": under the question, never squeezing it. */
-  :global(.settings .page) .invite-row { flex-direction: column; align-items: stretch; gap: 12px; }
-  .invite-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; }
+  .start { flex: none; }
+  /* The guide: one question at a time, each answer a row with what it means under its name. */
+  .guide { gap: 10px; }
+  .question { margin: 0; font-weight: 600; }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .options { display: grid; gap: 6px; }
+  .option { justify-content: flex-start; align-items: flex-start; gap: 10px; height: auto; min-height: var(--row); padding: 10px 12px; text-align: left; white-space: normal; }
+  .option > :global(svg) { flex: none; margin-top: 2px; color: var(--color-muted-foreground); }
+  .option > :global(svg.next) { margin-left: auto; align-self: center; }
+  .option .text { display: grid; gap: 2px; min-width: 0; }
+  .option .name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .option[aria-checked='true'] { border-color: var(--color-foreground); }
+  .tag { padding: 1px 6px; border-radius: var(--radius-full); background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: var(--text-xs); }
+  .radio { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--color-edge); transition: border-color var(--dur-2) var(--ease-out-quint), border-width var(--dur-2) var(--ease-out-quint); }
+  .option[aria-checked='true'] .radio { border: 5px solid var(--color-foreground); }
+  .consent { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-sm); }
+  .consent input { flex: none; margin-top: 2px; }
+  .neither a { display: inline-flex; align-items: center; gap: 4px; color: var(--color-foreground); }
+  .note { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .make { justify-self: start; }
   .line { display: flex; gap: 8px; min-width: 0; }
   .link { flex: 1; min-width: 0; font-size: var(--text-xs); }
   .hint { margin: 0; }
@@ -210,7 +314,8 @@
   :global(html[data-motion='reduced']) .under { animation: none; }
   @media (max-width: 720px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
-    .join, .invite-actions { flex: none; flex-direction: column; }
-    .invite-actions button, .join button, .join input, .line button, .waiting button { min-height: var(--touch-target); }
+    .join { flex: none; flex-direction: column; }
+    .make { justify-self: stretch; }
+    .start, .option, .make, .head button, .join button, .join input, .line button, .waiting button { min-height: var(--touch-target); }
   }
 </style>

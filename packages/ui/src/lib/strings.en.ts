@@ -104,6 +104,7 @@ import { strings as parts } from './strings/en/parts';
 import { strings as common } from './strings/en/common';
 import { strings as onboarding } from './strings/en/onboarding';
 import { strings as contacts } from './strings/en/contacts';
+import { strings as contactInvite } from './strings/en/contactInvite';
 import { strings as shared } from './strings/en/shared';
 import { strings as windows } from './strings/en/windows';
 import { strings as policy } from './strings/en/policy';
@@ -213,6 +214,7 @@ export const strings = {
   ...common,
   ...onboarding,
   ...contacts,
+  ...contactInvite,
   ...shared,
   ...windows,
   ...policy,

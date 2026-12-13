@@ -54,6 +54,24 @@ async function draw(contact: string | null = null): Promise<Store> {
 }
 
 const one = <T extends HTMLElement>(testid: string) => document.querySelector<T>(`[data-testid="${testid}"]`);
+
+/** Opens Invite's guide once the core answered; `who` picks who has Tailscale for someone elsewhere, and `agree` gives the yes a share or Funnel waits for. */
+async function guide(who?: 'both' | 'me' | 'them', agree = true) {
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLButtonElement>('contact-invite-start')?.disabled).toBe(false); });
+  if (one('contact-invite-guide') === null) one<HTMLButtonElement>('contact-invite-start')!.click();
+  flushSync();
+  if (one('contact-invite-guide')!.dataset.step !== 'where') one<HTMLButtonElement>('contact-invite-back')!.click();
+  // The core answered: this machine's tailnet name came with it.
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLButtonElement>('contact-invite-tailnet')?.disabled).toBe(false); });
+  if (!who) return;
+  one<HTMLButtonElement>('contact-invite-elsewhere')!.click();
+  flushSync();
+  one<HTMLButtonElement>(`contact-invite-who-${who}`)!.click();
+  flushSync();
+  const consent = one<HTMLInputElement>('contact-invite-consent');
+  if (agree && consent) { consent.click(); flushSync(); }
+}
+
 const contacts = async (store: Store) => store.client!.call('contacts.get', {});
 
 /** What a desktop draws around its list: the contact notice (App.svelte) and the list foot with Activity's count. */
@@ -176,6 +194,17 @@ test('a message from a contact outside a shared project pops up to be read: Deli
   } finally {
     sam.close();
   }
+});
+
+test('the invitation guide clears the floating notice without discarding the pending decision', async () => {
+  const store = await draw();
+  desktop(store);
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
+  await guide();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).toBeNull(); });
+  expect(inbox.contacts).toBe(1);
+  one<HTMLButtonElement>('contact-invite-start')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-request-notice')).not.toBeNull(); });
 });
 
 test('a thread request the Operator settles waits on it, not on the owner: no notice, and Accept lets the Operator connect it instead of opening a project', async () => {
@@ -421,6 +450,7 @@ test('accept shares the project picked in the row menu; refuse waits for a reaso
 
 test('Elsewhere makes a link to this machine on Funnel, without a share; a tailnet outside tailscale.com invites only someone already on it', async () => {
   await draw();
+  await guide('me');
   expect(one('contact-invite-self-hosted')).toBeNull();
   one<HTMLButtonElement>('contact-invite-internet')!.click();
   await vi.waitFor(() => { flushSync(); expect(one('contact-invite-share')?.dataset.status).toBe('funnel'); });
@@ -445,7 +475,7 @@ test('Elsewhere makes a link to this machine on Funnel, without a share; a tailn
     : waitingCall(method as never, params as never)) as typeof waitingCall);
   waiting.showHome(null);
   components.push(mount(HomePage, { target: document.body, props: { store: waiting } }));
-  await vi.waitFor(() => { flushSync(); expect(one('contact-invite-internet')).not.toBeNull(); });
+  await guide('me');
   one<HTMLButtonElement>('contact-invite-internet')!.click();
   await vi.waitFor(() => { flushSync(); expect(one('contact-invite-reach')?.dataset.status).toBe('unpublished'); });
   expect(one('contact-invite-reach')!.textContent).toContain(strings.contacts.invite.reach.unpublished);
@@ -468,24 +498,115 @@ test('Elsewhere makes a link to this machine on Funnel, without a share; a tailn
     : call(method as never, params as never)) as typeof call);
   store.showHome(null);
   components.push(mount(HomePage, { target: document.body, props: { store } }));
-  await vi.waitFor(() => { flushSync(); expect(one('contact-invite-self-hosted')?.textContent).toBe(strings.contacts.invite.selfHosted); });
-  expect(['contact-invite-tailnet', 'contact-invite-create', 'contact-invite-internet'].map(id => one<HTMLButtonElement>(id)!.disabled)).toEqual([false, true, true]);
+  await guide('both');
+  expect([one('contact-invite-self-hosted')?.textContent, one('contact-invite-create')]).toEqual([strings.contacts.invite.selfHosted, null]);
+  one<HTMLButtonElement>('contact-invite-who-me')!.click();
+  flushSync();
+  expect([one('contact-invite-self-hosted')?.textContent, one('contact-invite-internet')]).toEqual([strings.contacts.invite.selfHosted, null]);
+  // Someone already on that tailnet is still invited from here.
+  await guide();
+  expect(one<HTMLButtonElement>('contact-invite-tailnet')!.disabled).toBe(false);
   for (const component of components.splice(0)) unmount(component);
   document.body.innerHTML = '';
 
-  // An older core reads only `share` and would share the machine: Elsewhere is not offered there.
+  // An older core reads only `share` and would share the machine: neither Funnel nor the local network is offered there.
   const older = await connect();
   const olderCall = older.client!.call.bind(older.client!);
   const sent: unknown[] = [];
   vi.spyOn(older.client!, 'call').mockImplementation(((method: string, params: unknown) => {
     if (method === 'contacts.invite') sent.push(params);
-    return method === 'contacts.get' ? olderCall('contacts.get', {}).then(({ internet: _internet, ...state }) => state) : olderCall(method as never, params as never);
+    return method === 'contacts.get' ? olderCall('contacts.get', {}).then(({ internet: _internet, lan: _lan, ...state }) => state) : olderCall(method as never, params as never);
   }) as typeof olderCall);
   older.showHome(null);
   components.push(mount(HomePage, { target: document.body, props: { store: older } }));
-  await vi.waitFor(() => { flushSync(); expect(one('contact-invite-create')).not.toBeNull(); });
-  expect(one('contact-invite-internet')).toBeNull();
+  await guide('both');
+  expect(one('contact-invite-create')).not.toBeNull();
+  one<HTMLButtonElement>('contact-invite-who-me')!.click();
+  flushSync();
+  expect([one('contact-invite-internet'), one('contact-invite-old')?.textContent]).toEqual([null, strings.contacts.invite.internetOld]);
+  await guide();
+  expect(one('contact-invite-lan')).toBeNull();
   expect(sent).toEqual([]);
+});
+
+test('Invite asks where the person is: Tailscale first, a local network link without it, and a share or Funnel only after an explicit yes', async () => {
+  const store = await draw();
+  const call = store.client!.call.bind(store.client!);
+  const sent: unknown[] = [];
+  vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) => {
+    if (method === 'contacts.invite') sent.push(params);
+    return call(method as never, params as never);
+  }) as typeof call);
+  // One entry: nothing to pick until Invite opens the guide.
+  expect([one('contact-invite-guide'), one('contact-invite-tailnet')]).toEqual([null, null]);
+  await guide();
+  const first = one('contact-invite-guide')!.querySelector<HTMLButtonElement>('button.option')!;
+  expect([first.dataset.testid, first.textContent]).toEqual(['contact-invite-tailnet', expect.stringContaining(strings.contactInvite.recommended)]);
+
+  // Elsewhere: whoever has Tailscale invites, and a share or Funnel waits for the yes.
+  await guide('both', false);
+  expect(one<HTMLButtonElement>('contact-invite-create')!.disabled).toBe(true);
+  one<HTMLButtonElement>('contact-invite-create')!.click();
+  one<HTMLButtonElement>('contact-invite-who-me')!.click();
+  flushSync();
+  expect([one<HTMLInputElement>('contact-invite-consent')!.checked, one<HTMLButtonElement>('contact-invite-internet')!.disabled]).toEqual([false, true]);
+  one<HTMLInputElement>('contact-invite-consent')!.click();
+  flushSync();
+  expect(one<HTMLButtonElement>('contact-invite-internet')!.disabled).toBe(false);
+  // Another answer takes the yes back.
+  one<HTMLButtonElement>('contact-invite-who-both')!.click();
+  flushSync();
+  expect([one<HTMLInputElement>('contact-invite-consent')!.checked, one<HTMLButtonElement>('contact-invite-create')!.disabled]).toEqual([false, true]);
+  one<HTMLButtonElement>('contact-invite-who-them')!.click();
+  flushSync();
+  expect([one('contact-invite-they-invite')?.textContent, one('contact-invite-create'), one('contact-invite-internet')]).toEqual([strings.contactInvite.theyInvite, null, null]);
+  expect(sent).toEqual([]);
+
+  // The same Wi-Fi: a version 2 link naming this machine's private address, no share and no Funnel.
+  await guide();
+  one<HTMLButtonElement>('contact-invite-lan')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one('contact-invite-share')?.dataset.status).toBe('lan'); });
+  const link = readInvite(one<HTMLInputElement>('contact-invite-link')!.value)!;
+  expect([link.v, link.n, link.u, link.s]).toEqual([2, 'lan', 'http://192.168.1.42:8777', null]);
+  expect(sent).toEqual([{ lan: true, share: false }]);
+  expect([one('contact-invite-guide'), (await contacts(store)).funnel]).toEqual([null, null]);
+  for (const component of components.splice(0)) unmount(component);
+  document.body.innerHTML = '';
+
+  // Windows keeps the local network closed: the answer stays, off, with what to change.
+  const closed = await connect();
+  const closedCall = closed.client!.call.bind(closed.client!);
+  vi.spyOn(closed.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'contacts.get'
+    ? closedCall('contacts.get', {}).then(state => ({ ...state, lan: { url: null, blocked: 'firewall' } }))
+    : closedCall(method as never, params as never)) as typeof closedCall);
+  closed.showHome(null);
+  components.push(mount(HomePage, { target: document.body, props: { store: closed } }));
+  await guide();
+  expect([one<HTMLButtonElement>('contact-invite-lan')!.disabled, one('contact-invite-lan')!.textContent]).toEqual([true, expect.stringContaining(strings.contactInvite.lanBlocked.firewall)]);
+  // On Tailscale here: Elsewhere offers no download.
+  one<HTMLButtonElement>('contact-invite-elsewhere')!.click();
+  flushSync();
+  expect([one('contact-invite-neither')?.textContent, one('contact-invite-download')]).toEqual([expect.stringContaining(strings.contactInvite.neither), null]);
+  for (const component of components.splice(0)) unmount(component);
+  document.body.innerHTML = '';
+
+  // No Tailscale on this machine: only they can invite, or the local network, and Elsewhere says where to get Tailscale.
+  const off = await connect();
+  const offCall = off.client!.call.bind(off.client!);
+  vi.spyOn(off.client!, 'call').mockImplementation(((method: string, params: unknown) => method === 'contacts.get'
+    ? offCall('contacts.get', {}).then(state => ({ ...state, tailscale: { ...state.tailscale, fqdn: null } }))
+    : offCall(method as never, params as never)) as typeof offCall);
+  off.showHome(null);
+  components.push(mount(HomePage, { target: document.body, props: { store: off } }));
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLButtonElement>('contact-invite-start')?.disabled).toBe(false); });
+  one<HTMLButtonElement>('contact-invite-start')!.click();
+  await vi.waitFor(() => { flushSync(); expect(one<HTMLButtonElement>('contact-invite-lan')?.disabled).toBe(false); });
+  expect(one<HTMLButtonElement>('contact-invite-tailnet')!.disabled).toBe(true);
+  one<HTMLButtonElement>('contact-invite-elsewhere')!.click();
+  flushSync();
+  expect(['both', 'me', 'them'].map(id => one<HTMLButtonElement>(`contact-invite-who-${id}`)!.disabled)).toEqual([true, true, false]);
+  const download = one<HTMLAnchorElement>('contact-invite-download')!;
+  expect([download.href, download.target, download.textContent]).toEqual(['https://tailscale.com/download', '_blank', strings.contactInvite.download]);
 });
 
 test('a join retries an unpublished address despite a concurrent submission, and Stop ends it', async () => {
@@ -532,6 +653,7 @@ test('a join retries an unpublished address despite a concurrent submission, and
 
 test('Invite makes a link with its share; a joined link shows the eight words; Configure unfolds the key, the policy and the tier', async () => {
   const store = await draw();
+  await guide('both');
   one<HTMLButtonElement>('contact-invite-create')!.click();
   await vi.waitFor(() => { flushSync(); expect(one('contact-invite')).not.toBeNull(); });
   const link = one<HTMLInputElement>('contact-invite-link')!.value;
@@ -540,6 +662,7 @@ test('Invite makes a link with its share; a joined link shows the eight words; C
   expect(inviteShare(link)).not.toBeNull();
 
   // Someone already on this Tailscale: the link alone, no share made or asked for.
+  await guide();
   one<HTMLButtonElement>('contact-invite-tailnet')!.click();
   await vi.waitFor(() => { flushSync(); expect(one('contact-invite-share')!.dataset.status).toBe('none'); });
   const alone = one<HTMLInputElement>('contact-invite-link')!.value;
@@ -549,12 +672,14 @@ test('Invite makes a link with its share; a joined link shows the eight words; C
   // A refused invitation copies nothing: the link on screen was made for someone else.
   const writeText = vi.fn(async (_text: string) => {});
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  await guide('both');
   one<HTMLButtonElement>('contact-invite-create')!.click();
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
   const shown = one<HTMLInputElement>('contact-invite-link')!.value;
   const call = store.client!.call.bind(store.client!);
   const refused = vi.spyOn(store.client!, 'call').mockImplementation(((method: string, params: unknown) =>
     method === 'contacts.invite' ? Promise.reject(new Error('at most 16 open invitations')) : call(method as never, params as never)) as typeof call);
+  await guide();
   one<HTMLButtonElement>('contact-invite-tailnet')!.click();
   await vi.waitFor(() => { flushSync(); expect(one('home-error')?.textContent).toContain('at most 16 open invitations'); });
   expect(writeText).toHaveBeenCalledTimes(1);

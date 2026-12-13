@@ -237,6 +237,9 @@ export class ContactMailboxes {
    */
   async ask(params: RpcParams<'collaboration.ask'>): Promise<ContactRequest> {
     if (this.#core.contacts.hostAsks.relays()) return this.#core.contacts.hostAsks.ask(params);
+    // A thread already in relation with the one it names writes to it, with no second request (`requests.ts`).
+    const followed = await this.#core.contacts.requests.followUp(params);
+    if (followed) return followed;
     try { return this.#core.contacts.ask(params); }
     catch (error) {
       // `boite threads contacts` lists what the members offer: a contact named there is never called unknown here.

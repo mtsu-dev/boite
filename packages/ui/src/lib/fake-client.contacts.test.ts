@@ -327,6 +327,22 @@ test('a cancelled invitation joins no other core, and a joined one counts no mor
   expect((await guest.call('contacts.get', {})).contacts.map(contact => contact.coreId)).toEqual(['core-chris']);
 });
 
+test('a local network invitation is a version 2 link to the private address, without share or Funnel, and both sides keep the contact as a local network one', async () => {
+  const host = new FakeClient({ delayMs: 0, coreId: 'core-host', coreName: 'host-pc' });
+  const guest = new FakeClient({ delayMs: 0, coreId: 'core-guest', coreName: 'guest-pc' });
+  clients.push(host, guest);
+  await Promise.all([host.connect(), guest.connect()]);
+  expect((await host.call('contacts.get', {})).lan).toEqual({ url: 'http://192.168.1.42:8777', blocked: null });
+  expect(await refusal(host.call('contacts.invite', { lan: 'yes' as never }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'lan' });
+  expect(await refusal(host.call('contacts.invite', { lan: true, internet: true }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'lan' });
+  const invite = await host.call('contacts.invite', { lan: true, share: false });
+  expect([invite.via, invite.share]).toEqual(['lan', { status: 'none' }]);
+  expect(readInvite(invite.link)).toMatchObject({ v: 2, n: 'lan', u: 'http://192.168.1.42:8777', s: null });
+  expect((await host.call('contacts.get', {})).funnel).toBeNull();
+  expect(await guest.call('contacts.join', { link: invite.link })).toMatchObject({ coreId: 'core-host', role: 'guest', url: 'http://192.168.1.42:8777', lan: true });
+  expect((await host.call('contacts.get', {})).contacts.find(contact => contact.coreId === 'core-guest')).toMatchObject({ role: 'host', lan: true });
+});
+
 test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what each opened, unless its thread stays on this machine', async () => {
   const { client } = await fake();
   // `t-trace` runs echo, tier 2: the seeded minimum of 1 refuses it.
@@ -334,7 +350,8 @@ test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what e
   expect(await client.call('contacts.settings', { settings: { minTier: 3 } })).toEqual({ minTier: 3 });
   expect(await refusal(client.call('contacts.settings', { settings: { minTier: 4 as never } }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'settings.minTier' });
   // An ordinary thread reads the names; what each opened is the Operator's to read.
-  expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([{ name: 'Chris', coreId: 'core-chris', projects: [], link: 'connected' }]);
+  // It also reads the threads it is already in touch with there, at the address it writes to.
+  expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([{ name: 'Chris', coreId: 'core-chris', projects: [], link: 'connected', relations: [{ address: 'Chris/chris-thread-embed', title: 'Embed Boite in the website' }] }]);
   await client.call('agents.builtin.ensure', { kind: 'contacts' });
   const operator = (await client.call('contacts.get', {})).bot!.threadId;
   expect((await client.call('collaboration.contacts', { threadId: operator }))[0]!.projects).toEqual(['website']);

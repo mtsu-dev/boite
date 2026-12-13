@@ -94,6 +94,8 @@ export class GroupStore {
   #onTailnet = false;
   /** The private LAN addresses a listener answers on, published after the tailnet ones. */
   #onLan: string[] = [];
+  /** The private LAN addresses a contact dials this core on (`contacts/lan.ts`): never published to the group. */
+  #onContactsLan: string[] = [];
   #timer: ReturnType<typeof setInterval> | null = null;
   #ticks = 0;
   #ticking = false;
@@ -282,12 +284,22 @@ export class GroupStore {
     this.tailnet = await probeTailnet(this.tailnet, stale);
   }
 
-  /** A member answers on its tailnet address and its private LAN ones; a core a contact dials, on its tailnet address; any other core opens nothing. */
+  /**
+   * A member answers on its tailnet address and its private LAN ones; a core a contact dials, on its tailnet address,
+   * and on its private LAN ones for a local network contact (contact routes only); any other core opens nothing.
+   */
   #listen(member: boolean): void {
     const wanted = member || this.core.contacts?.wantsTailnet() === true;
-    const lan = this.lan.addresses(member && this.core.network.lanAllowed());
-    ({ tailnet: this.#onTailnet, lan: this.#onLan } = this.core.network.also({ tailnet: wanted && this.tailnet !== null ? this.tailnet.ip : null, lan }));
+    const memberLan = member && this.core.network.lanAllowed();
+    const contactsLan = this.core.contacts?.wantsLan() === true && this.core.network.contactsLanAllowed?.() === true;
+    const lan = this.lan.addresses(memberLan || contactsLan);
+    const reach = this.core.network.also({ tailnet: wanted && this.tailnet !== null ? this.tailnet.ip : null, lan: memberLan ? lan : [], contacts: contactsLan ? lan : [] });
+    ({ tailnet: this.#onTailnet, lan: this.#onLan } = reach);
+    this.#onContactsLan = reach.contacts ?? [];
   }
+
+  /** The private LAN addresses a local network contact reaches this core on now. */
+  contactsLan(): string[] { return [...this.#onContactsLan]; }
 
   /** Contacts changed: the tailnet listener follows. The network changed (`probe`): the addresses, the firewall and the published entry too, now rather than at the next tick. */
   relisten(probe = false): void { if (this.#closed || !this.#live) return; if (probe) { this.lan.stale(); this.#listen(this.roster !== null); this.#background(this.#refresh().then(() => this.syncPending())); } else this.#listen(this.roster !== null); }

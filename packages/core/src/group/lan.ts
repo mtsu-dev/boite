@@ -85,6 +85,22 @@ export class LanGate {
     return this.#adapters === undefined ? [] : privateLanAddresses(this.interfaces(), this.#adapters, this.sys);
   }
 
+  /**
+   * What `addresses` would answer, without watching or reading anything: `closed` when the machine has private
+   * addresses that the firewall does not let the core through on yet (Windows).
+   */
+  peek(): { addresses: string[]; closed: boolean } {
+    const all = privateLanAddresses(this.interfaces(), null, this.sys);
+    if (this.#adapters === null) return { addresses: all, closed: false };
+    const open = this.#adapters === undefined ? [] : privateLanAddresses(this.interfaces(), this.#adapters, this.sys);
+    return { addresses: open, closed: all.length > 0 && open.length === 0 };
+  }
+
+  /** Once the firewall reading in flight, if any, ended. */
+  settled(): Promise<void> {
+    return this.#reading ?? Promise.resolve();
+  }
+
   /** The network changed: closed at once, until a reading says which networks are private now. */
   stale(): void {
     if (this.#adapters === null) return;

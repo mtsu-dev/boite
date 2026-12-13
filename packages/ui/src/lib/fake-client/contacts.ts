@@ -1,20 +1,14 @@
 /** Contacts: another owner's Boite, linked for agent work on the projects each side opens. Seeded with Chris. */
-import { CONTACT_REQUEST_WANTS, CONTACTS_OFF_MESSAGE, CONTACTS_OFF_REASON, contactFlagNeedsOwner, contactsOn, RpcErrorCode, type Contact, type ContactFlag, type ContactInvite, type ContactRelation, type ContactRequest, type ContactRequestWant, type ContactsState, type ContactTailscale, type ModelTier, type Thread } from '@boite/contracts';
+import { CONTACT_REQUEST_WANTS, CONTACTS_OFF_MESSAGE, CONTACTS_OFF_REASON, contactFlagNeedsOwner, contactsOn, RpcErrorCode, type Contact, type ContactMessage, type ContactInvite, type ContactRelation, type ContactRequest, type ContactRequestWant, type ContactsState, type ModelTier, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { encodeInvite, INVITE_PREFIX, inviteShare, readInvite } from '../contact-link';
 import type { FakeContext, FakeMethods } from './context';
 import { createFakeThread, publishFakeThread } from './create-thread';
-import { T0 } from './shared';
+import { seed, tailscale } from './contact-seed';
 import { checkContactTier, contactSender, coordinationConfig, decideFakeMail, deliverContactAnswer, fakeContactRoutes, fakeCore, fakeHeldMail, fakeRequestsChanged, recordFakeContactStart, registerContactState, releaseFakeMail, trusts } from './coordination';
 
 const DAY = 24 * 60 * 60_000;
 const WORDS = ['amber', 'orbit', 'lantern', 'meadow', 'falcon', 'cobalt', 'harbor', 'velvet', 'thistle', 'glacier', 'ember', 'quartz'];
-/** The core's fix (`contacts/tailscale.ts`): an `acls` rule naming this machine's address and Boite's port. */
-const POLICY_FIX = [
-  '// Add to "acls": shared users reach Boite on this machine only.',
-  JSON.stringify({ action: 'accept', src: ['autogroup:shared'], dst: ['100.101.102.103:8777'] }),
-  '// Then remove "*" and "autogroup:shared" from the "src" of every other rule that reaches this machine.'
-].join('\n');
 const MAX_PENDING = 32;
 /** The core's `INVITE_TTL_MS`: an invitation lasts a day. */
 const INVITE_TTL = DAY;
@@ -91,117 +85,6 @@ function tokensOf(ctx: FakeContext): Set<string> {
     tokens.set(ctx, live);
   }
   return live;
-}
-
-function tailscale(apiKey: boolean): ContactTailscale {
-  return apiKey
-    ? { fqdn: 'boite-pc.tail4f2a.ts.net', apiKey: true, policy: 'open', policyFix: POLICY_FIX }
-    : { fqdn: 'boite-pc.tail4f2a.ts.net', apiKey: false, policy: 'unknown' };
-}
-
-/**
- * `?asks=1`: the boot thread asked the Contacts bot four times, so its
- * timeline shows a request in each state: with the bot, sent to Chris,
- * answered with the thread to write to, refused.
- */
-function askedSeed(ctx: FakeContext, chris: Contact, from: Omit<ContactRequest['from'], 'threadId' | 'title'>): ContactRequest[] {
-  const thread = ctx.threads.get('t-descriptors');
-  if (!thread) return [];
-  const asker = { ...from, coreId: ctx.identity.coreId, machine: ctx.identity.name, threadId: thread.id, title: thread.title, project: 'notes', agent: 'echo echo-1' };
-  const base = { direction: 'out' as const, from: asker, want: 'talk' as const };
-  const at = T0 + 330_000;
-  return [
-    { ...base, id: 'creq-ask-touch', coreId: chris.coreId, contact: chris.name, text: 'Someone who knows how the website loads its descriptors: ours refuse a roots entry outside the directory, does theirs?', createdAt: at, status: 'accepted', decidedBy: 'bot', decidedAt: at + 40_000,
-      relation: { id: 'crel-ask-touch', coreId: chris.coreId, contact: chris.name, local: { threadId: thread.id, title: thread.title }, remote: { ...from, threadId: 'chris-thread-loader', title: 'Harden the descriptor loader', project: 'website', agent: 'claude claude-opus-5-5' }, requestId: 'creq-ask-touch', createdAt: at + 40_000 } },
-    { ...base, id: 'creq-ask-refused', coreId: chris.coreId, contact: chris.name, text: 'Read access to the website repository to compare both loaders line by line.', want: 'share', createdAt: at + 60_000, status: 'refused', reason: 'Chris shares no repository with read access; ask its agent instead', decidedBy: 'bot', decidedAt: at + 75_000 },
-    { ...base, id: 'creq-ask-sent', coreId: chris.coreId, contact: chris.name, text: 'An agent that ran the descriptor fuzzer on Windows paths, to compare the cases it found.', createdAt: at + 90_000, forwardedAt: at + 95_000, status: 'pending' },
-    { ...base, id: 'creq-ask-bot', coreId: '', contact: '', text: 'Anyone who has a loader test for symlinked roots.', want: 'thread', createdAt: at + 120_000, status: 'pending', stage: 'bot' }
-  ];
-}
-
-/** Chris, connected, with one project each way, one request waiting and one this core made earlier. */
-function seed(ctx: FakeContext): ContactsState {
-  const at = ctx.now();
-  const mine = ctx.projects.find(project => !project.archived) ?? ctx.projects[0];
-  const chris: Contact = {
-    coreId: 'core-chris',
-    name: 'Chris',
-    machine: 'chris-desktop',
-    fingerprint: 'amber orbit lantern meadow falcon cobalt harbor velvet',
-    role: 'host',
-    trusted: false,
-    grants: mine ? [{ projectId: mine.id, readThreads: false, grantedAt: at - 3 * DAY }] : [],
-    offers: [{ projectId: 'chris-website', name: 'website' }],
-    capabilities: { sharedProjects: 1, humanLetters: 1, contactsBot: 1 },
-    bot: { threadId: 'chris-operator', title: 'Operator' },
-    link: 'connected',
-    lastSeenAt: at,
-    addedAt: at - 5 * DAY
-  };
-  const from = { coreId: chris.coreId, machine: chris.machine, resources: '', status: 'running' as const, mode: 'team' as const };
-  const requests: ContactRequest[] = [
-    {
-      id: 'creq-pending',
-      direction: 'in',
-      coreId: chris.coreId,
-      contact: chris.name,
-      from: { ...from, threadId: 'chris-thread-login', title: 'Fix the login redirect', project: 'website', agent: 'claude claude-opus-5-5', branch: 'fix/login-redirect' },
-      text: 'An agent on a project like the Boite pairing flow: our site embeds it and the redirect loops after login.',
-      gitRemote: 'https://github.com/chris/website.git',
-      createdAt: at - 12 * 60_000,
-      // `?contactNotice=0`: already refused, so a page measured for something else shows no contact notice.
-      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('contactNotice') === '0'
-        ? { status: 'refused' as const, reason: 'Not now', decidedBy: 'owner' as const, decidedAt: at - 11 * 60_000 }
-        : { status: 'pending' as const })
-    },
-    {
-      id: 'creq-done',
-      direction: 'out',
-      coreId: chris.coreId,
-      contact: chris.name,
-      from: { ...from, coreId: ctx.identity.coreId, machine: ctx.identity.name, threadId: 'thread-docs', title: 'Document the website embed', project: mine?.name ?? 'boite', agent: 'claude claude-opus-5-5' },
-      text: 'An agent on the website that embeds Boite, to check the docs against its code.',
-      createdAt: at - 2 * DAY,
-      status: 'accepted',
-      project: { id: 'chris-website', name: 'website' },
-      decidedBy: 'match',
-      decidedAt: at - 2 * DAY + 4_000
-    }
-  ];
-  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('asks') === '1') requests.push(...askedSeed(ctx, chris, from));
-  // `?plan=1`: the Operator shows what it will do with a request of Chris, not trusted here; Accept runs it.
-  // Like every staged request, it reads so once the Operator exists (`agents.builtin.ensure`).
-  const planned = [...ctx.threads.values()].find(thread => !thread.archived && !thread.agentSessionId && !thread.parentThreadId && thread.projectId !== null);
-  if (planned && typeof location !== 'undefined' && new URLSearchParams(location.search).get('plan') === '1') requests.unshift({
-    id: 'creq-plan', direction: 'in', coreId: chris.coreId, contact: chris.name, want: 'talk', stage: 'owner', approved: false,
-    from: { ...from, threadId: 'chris-thread-trace', title: 'Embed the trace viewer', project: 'website', agent: 'claude claude-opus-5-5' },
-    text: 'The agent that builds the trace tab: we embed it and need to know which events it expects.',
-    plan: { kind: 'connect', thread: { threadId: planned.id, title: planned.title }, ...(ctx.projects.find(project => project.id === planned.projectId) ? { project: ctx.projects.find(project => project.id === planned.projectId)!.name } : {}) },
-    createdAt: at - 4 * 60_000, status: 'pending'
-  });
-  // One thread here already works with one of Chris's, and one of Chris's letters there waits for the bot.
-  const local = [...ctx.threads.values()].find(thread => !thread.archived && !thread.agentSessionId && !thread.parentThreadId && thread.projectId !== null);
-  const relations: ContactRelation[] = local ? [{
-    id: 'crel-seed', coreId: chris.coreId, contact: chris.name, local: { threadId: local.id, title: local.title },
-    remote: { ...from, threadId: 'chris-thread-embed', title: 'Embed Boite in the website', project: 'website', agent: 'claude claude-opus-5-5' },
-    requestId: 'creq-done', createdAt: at - 2 * DAY + 4_000
-  }] : [];
-  const flags: ContactFlag[] = local ? [{
-    id: 'cflag-seed', coreId: chris.coreId, contact: chris.name, kind: 'secret', reason: 'The letter asks for the .env file of this thread\'s project.',
-    threadId: local.id, relationId: 'crel-seed', at: at - 40 * 60_000, status: 'open'
-  }] : [];
-  return {
-    self: { coreId: ctx.identity.coreId, machine: ctx.identity.name },
-    contacts: [chris],
-    relations,
-    flags,
-    requests,
-    settings: { minTier: 1 },
-    tailscale: tailscale(true),
-    invitations: 0,
-    internet: true,
-    funnel: null
-  };
 }
 
 export function contactState(ctx: FakeContext): ContactsState {
@@ -309,6 +192,24 @@ function endRelation(ctx: FakeContext, relation: ContactRelation): void {
     other.relations = (other.relations ?? []).filter(entry => entry.id !== relation.id);
     remote.emit('contacts.updated', {});
   }
+}
+
+const inboxes = new WeakMap<FakeContext, Map<string, ContactMessage[]>>();
+
+function inbox(ctx: FakeContext, coreId: string): ContactMessage[] {
+  contactOf(contactState(ctx), coreId);
+  let all = inboxes.get(ctx);
+  if (!all) inboxes.set(ctx, all = new Map());
+  let rows = all.get(coreId);
+  if (!rows) all.set(coreId, rows = []);
+  return rows;
+}
+
+function appendMessage(ctx: FakeContext, contact: Contact, message: ContactMessage) {
+  const rows = inbox(ctx, contact.coreId);
+  rows.push({ ...message, seq: rows.length + 1 });
+  contact.latest = { text: message.text.slice(0, 100), at: message.at, unread: (contact.latest?.unread ?? 0) + Number(message.direction === 'in') };
+  ctx.emit('contacts.updated', {});
 }
 
 export function contactMethods(ctx: FakeContext) {
@@ -459,6 +360,48 @@ export function contactMethods(ctx: FakeContext) {
   };
   const switchedOn = () => assertFakeContacts(ctx);
   return {
+    'contacts.topicHistory': async ({ threadId, coreId, remoteThreadId, before }) => {
+      const active = contactState(ctx).relations?.some(topic => topic.coreId === coreId &&
+        topic.local.threadId === threadId && topic.remote.threadId === remoteThreadId);
+      if (!active) throw refuse('threadId: expected an open contact conversation');
+      const rows = (ctx.letters.get(threadId) ?? []).map((letter, index) => ({ seq: index + 1, letter }))
+        .filter(({ seq, letter }) => (before === undefined || seq < before) &&
+          [letter.from, letter.to].some(end => end.coreId === coreId && end.threadId === remoteThreadId));
+      return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
+    },
+    'contacts.history': async ({ coreId, before }) => {
+      const rows = inbox(ctx, coreId).filter(row => before === undefined || row.seq < before);
+      return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
+    },
+    'contacts.message': async ({ coreId, text: body, requestId }) => {
+      switchedOn();
+      const contact = contactOf(contactState(ctx), coreId);
+      if (contact.capabilities?.directMessages !== 1) throw refuse('coreId: expected directMessages version 1');
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(requestId)) throw invalid('requestId: expected a message id');
+      const rows = inbox(ctx, coreId);
+      const old = rows.find(row => row.direction === 'out' && row.id === requestId);
+      if (old && old.text !== body) throw invalid('requestId: already used for a different message');
+      if (old) return structuredClone(old);
+      const remote = fakeCore(coreId);
+      const peer = remote && contactState(remote).contacts.find(c => c.coreId === ctx.identity.coreId);
+      const message: ContactMessage = { seq: rows.length + 1, id: requestId, at: ctx.now(), direction: 'out', text: text(body, 'text', 4000), status: contact.link === 'connected' ? 'delivered' : 'pending' };
+      appendMessage(ctx, contact, message);
+      if (peer && remote && message.status === 'delivered') appendMessage(remote, peer, { ...message, direction: 'in' });
+      return structuredClone(message);
+    },
+    'contacts.read': async ({ coreId, through }) => {
+      const contact = contactOf(contactState(ctx), coreId);
+      if (contact.latest?.unread) {
+        const unseen = inbox(ctx, coreId).filter(row => row.direction === 'in' && row.seq > through).length;
+        if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); }
+      }
+      return { ok: true };
+    },
+    'contacts.cancelMessage': async ({ coreId, requestId }) => {
+      const pending = inbox(ctx, coreId).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
+      if (pending) { pending.status = 'cancelled'; changed(); }
+      return { cancelled: !!pending };
+    },
     'contacts.get': async () => {
       const state = structuredClone({ ...contactState(ctx), bot: botOf(ctx), mail: fakeHeldMail(ctx) });
       if (state.bot === null) for (const request of state.requests) {
@@ -470,29 +413,37 @@ export function contactMethods(ctx: FakeContext) {
       switchedOn();
       if (params?.share !== undefined && typeof params.share !== 'boolean') throw invalid('share: expected true or false', 'share');
       if (params?.internet !== undefined && typeof params.internet !== 'boolean') throw invalid('internet: expected true or false', 'internet');
+      if (params?.lan !== undefined && typeof params.lan !== 'boolean') throw invalid('lan: expected true or false', 'lan');
+      if (params?.lan === true && params.internet === true) throw invalid('lan: a local network invitation never goes through Funnel; pick one', 'lan');
       const state = contactState(ctx);
+      const lan = params?.lan === true;
+      // Like the core: the reason `lan` gives (policy, bound, firewall, none) refuses a local network invitation.
+      if (lan && state.lan?.url == null) {
+        throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `contacts.invite: no local network invitation from this machine now (${state.lan?.blocked ?? 'none'})` });
+      }
       const fqdn = state.tailscale.fqdn ?? 'boite-pc';
       // Like the core: only a tailscale.com tailnet shares a machine or opens Funnel.
-      if ((params?.share !== false || params?.internet === true) && !fqdn.endsWith('.ts.net')) {
+      if (!lan && (params?.share !== false || params?.internet === true) && !fqdn.endsWith('.ts.net')) {
         throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `contacts.invite: ${fqdn} is on a tailnet that cannot share a machine with another one (Headscale); for someone on another network, ask them to invite you, or add them to your tailnet and invite them as already on it` });
       }
       const token = `fake-contact-${++ctx.seq}`;
       const internet = params?.internet === true;
       // Like the core: an invitee already on Tailscale, or reached through Funnel, gets the link alone.
-      const share: ContactInvite['share'] = params?.share === false || internet ? { status: 'none' }
+      const share: ContactInvite['share'] = params?.share === false || internet || lan ? { status: 'none' }
         : state.tailscale.apiKey ? { status: 'created', url: `https://login.tailscale.com/admin/invite/${token}` }
         : { status: 'manual', reason: 'No Tailscale API key is stored: share this machine from the admin console.' };
-      const url = internet ? `https://${fqdn}:8443` : `http://${fqdn}:8777`;
+      const url = lan ? state.lan!.url! : internet ? `https://${fqdn}:8443` : `http://${fqdn}:8777`;
       tokensOf(ctx).add(token);
       state.invitations = tokensOf(ctx).size;
       // Like the core once its check went through: the internet reaches the routes.
       if (internet) state.funnel = { url, status: 'ready', checkedAt: ctx.now(), repaired: false };
       changed();
       return {
-        link: encodeInvite({ v: 1, c: state.self.coreId, m: state.self.machine, u: url, t: token, e: ctx.now() + INVITE_TTL, s: share.status === 'created' ? share.url : null }),
+        // Like the core: a local network link is version 2, which an older Boite refuses.
+        link: encodeInvite({ v: lan ? 2 : 1, ...(lan ? { n: 'lan' } : {}), c: state.self.coreId, m: state.self.machine, u: url, t: token, e: ctx.now() + INVITE_TTL, s: share.status === 'created' ? share.url : null }),
         expiresAt: ctx.now() + DAY,
         share,
-        via: internet ? 'internet' : 'tailnet'
+        via: lan ? 'lan' : internet ? 'internet' : 'tailnet'
       };
     },
     'contacts.cancelInvites': async () => {
@@ -543,8 +494,8 @@ export function contactMethods(ctx: FakeContext) {
       for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${machine} ${n}`;
       const contact: Contact = {
         coreId, name, machine, fingerprint: words(seq), role: 'guest',
-        url: typeof card.u === 'string' ? card.u : `http://${machine}.tail4f2a.ts.net:8777`, trusted: false, grants: [], offers: [],
-        capabilities: {sharedProjects:1,humanLetters:1,contactsBot:1}, link: 'connected', lastSeenAt: ctx.now(), addedAt: ctx.now()
+        url: typeof card.u === 'string' ? card.u : `http://${machine}.tail4f2a.ts.net:8777`, ...(card.n === 'lan' ? { lan: true as const } : {}), trusted: false, grants: [], offers: [],
+        capabilities: {sharedProjects:1,humanLetters:1,directMessages:1,contactsBot:1}, link: 'connected', lastSeenAt: ctx.now(), addedAt: ctx.now()
       };
       state.contacts.push(contact);
       if (inviter) {
@@ -616,6 +567,7 @@ export function contactMethods(ctx: FakeContext) {
       const state = contactState(ctx);
       const contact = contactOf(state, params?.coreId);
       state.contacts = state.contacts.filter(entry => entry !== contact);
+      inboxes.get(ctx)?.delete(params.coreId);
       forgetReplies(ctx, params.coreId);
       // Like the core: its requests, both ways, go with it.
       state.requests = state.requests.filter(request => request.coreId !== contact.coreId);
@@ -707,7 +659,12 @@ export function contactMethods(ctx: FakeContext) {
       if (config.mode === 'off' || !config.remote || !contactsOn(ctx.settingsInForce())) return [];
       // As the core: an ordinary thread reads names only; requests go through the Contacts bot, which reads the rest.
       const bot = params.threadId === ctx.agents.builtinThread('contacts');
-      return fakeContactRoutes(ctx).map(({ contact }) => ({ name: contact.name, coreId: contact.coreId, projects: bot ? contact.offers.map(offer => offer.name) : [], link: contact.link }));
+      // As the core: the threads of each contact this thread is in relation with, at the address it writes to now.
+      const mine = (contactState(ctx).relations ?? []).filter(relation => relation.local.threadId === params.threadId);
+      return fakeContactRoutes(ctx).map(({ contact }) => {
+        const relations = mine.filter(relation => relation.coreId === contact.coreId).map(relation => ({ address: `${contact.name.replace(/\s+/g, '-')}/${relation.remote.threadId}`, title: relation.remote.title }));
+        return { name: contact.name, coreId: contact.coreId, projects: bot ? contact.offers.map(offer => offer.name) : [], link: contact.link, ...(relations.length ? { relations } : {}) };
+      });
     },
     'collaboration.ask': async (params) => {
       switchedOn();
@@ -753,6 +710,26 @@ export function contactMethods(ctx: FakeContext) {
       send(request, thread, contact, gateway);
       changed();
       return structuredClone(request);
+    },
+    'contacts.cancelRequest': async (params) => {
+      const state = contactState(ctx);
+      const request = state.requests.find(entry => entry.id === params?.id && entry.direction === 'out');
+      if (!request) throw invalid('id: expected an outgoing request of this machine; see the Contacts page', 'id');
+      if (request.status !== 'pending') return { cancelled: false };
+      Object.assign(request, { status: 'cancelled' as const, decidedAt: ctx.now() });
+      delete request.stage;
+      // As the core: the contact's copy ends too, and with it the owner's Accept there.
+      const remote = request.coreId ? fakeCore(request.coreId) : undefined;
+      const copy = remote && contactState(remote).requests.find(entry => entry.direction === 'in' && requests.get(entry)?.request === request);
+      if (remote && copy?.status === 'pending') {
+        Object.assign(copy, { status: 'cancelled' as const, decidedAt: ctx.now() });
+        delete copy.stage;
+        delete copy.plan;
+        remote.emit('contacts.updated', {});
+        fakeRequestsChanged(remote);
+      }
+      changed();
+      return { cancelled: true };
     },
     'contacts.cutRelation': async (params) => {
       const relation = (contactState(ctx).relations ?? []).find(entry => entry.id === params?.id);

@@ -2,8 +2,45 @@ export const strings = {
 
   /** Contacts: the column on the right, one contact's page, and the page that adds one with Tailscale and the settings. */
   contacts: {
+    chat: {
+      retry: 'Reconnect',
+      disconnected: 'Connect the machine that owns this conversation to send and receive messages.',
+      waiting: 'Waiting for the other person to reconnect. Keep Boite open.',
+      lan: 'Check that you are both on the same local network.',
+      funnel: 'Check your internet connection and ask the other person to check Funnel.',
+      tailscale: 'Check that Tailscale is connected and the other machine is still shared with you.',
+      private: 'Direct messages',
+      agents: 'Agent conversations',
+      requests: 'Requests',
+      projects: 'Projects',
+      settings: 'Details',
+      you: 'You',
+      empty: 'Start a conversation with {name}',
+      personal: 'Only the two of you can read these messages. No agent is involved.',
+      placeholder: 'Message {name}',
+      reply: 'Write to {thread} as yourself',
+      send: 'Send',
+      unavailable: 'Update both Boites to exchange direct messages.',
+      offline: 'Queued messages will go out when you are both online.',
+      earlier: 'Earlier messages',
+      stop: 'Cancel sending',
+      withdraw: 'Cancel request',
+      unread: '{count} unread',
+      ending: 'End conversation',
+      status: {
+        pending: 'Waiting for connection',
+        sending: 'Sending',
+        delivered: 'Delivered',
+        rejected: 'Refused',
+        cancelled: 'Cancelled',
+        queued: 'Queued',
+        received: 'Received',
+        expired: 'Expired',
+        uncertain: 'Delivery unconfirmed'
+      }
+    },
     heading: 'Contacts',
-    intro: 'Other owners\' Boites. Your agents and theirs work together on the projects each side shares, and on nothing else.',
+    intro: 'Message someone privately, put two agents in touch or share a project.',
     tip: 'A contact never sees your other projects, your machines or your other contacts.',
     loadFailed: 'Could not read the contacts.',
     retry: 'Retry',
@@ -46,7 +83,7 @@ export const strings = {
     remove: 'Remove',
     removeHint: 'Stops sharing every project and closes the link.',
     removeTitle: 'Remove {name}?',
-    removeBody: 'Every project you share with it closes, letters waiting both ways are rejected and the link closes. The Tailscale share stays until you remove it in the admin console.',
+    removeBody: 'This deletes your copy of the direct messages. Every project you share with it closes, letters waiting both ways are rejected and the link closes. The Tailscale share stays until you remove it in the admin console.',
     requests: {
       /** The same ask received more than once, merged into one Activity row: how many times, then the reason the
           copies get once one is accepted. */
@@ -78,6 +115,7 @@ export const strings = {
       decided: 'Decided ({count})',
       accepted: 'Shared {project}',
       refused: 'Refused',
+      cancelled: 'Cancelled',
       by: { owner: 'Owner', match: 'Match', concierge: 'Concierge', bot: 'Operator' },
       byTip: { owner: 'Decided by the owner.', match: 'Its git remote matched exactly one project.', concierge: 'Decided by the concierge agent for a trusted contact.', bot: 'Decided by the Operator, Boite\'s built-in mochi.' },
       /** Where a pending request stands: with the Operator, or waiting on the owner's answer to its card. */
@@ -91,7 +129,7 @@ export const strings = {
     },
     /** The Contacts mochi's card: the threads it put in touch and what it flagged. */
     bot: {
-      tip: 'Boite\'s built-in mochi. Every request between your agents and your contacts goes through it: it finds the right thread, puts the two in touch and holds letters that look dangerous.',
+      tip: 'The built-in mochi finds the right thread when a request has no clear destination. It also holds letters that look dangerous.',
       open: 'Open',
       openTip: 'Open {name}\'s conversation',
       none: 'No thread works with a contact yet.',
