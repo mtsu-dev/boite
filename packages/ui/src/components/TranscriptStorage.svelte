@@ -70,6 +70,7 @@
 
   function pick(mode: TranscriptMode): void {
     chosen = mode;
+    refused = null;
     if (mode === 'custom') open = true;
   }
 
@@ -103,7 +104,7 @@
     try {
       // A preset keeps the custom delays saved before: picking Custom again finds them.
       const kept = saved?.custom === undefined ? {} : { custom: saved.custom };
-      if (await store.saveSettings({ transcriptStorage: picked === 'custom' ? { mode: 'custom', custom } : { mode: picked, ...kept } })) { chosen = null; edited = null; }
+      if (await store.saveSettings({ transcriptStorage: picked === 'custom' ? { mode: 'custom', custom } : { mode: picked, ...kept } })) { chosen = null; edited = null; refused = null; }
     } finally { saving = false; }
   }
 

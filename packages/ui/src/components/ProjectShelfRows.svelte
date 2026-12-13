@@ -178,6 +178,7 @@
               type="button"
               class="ghost small icon"
               data-testid="{kind}-project-menu"
+              disabled={busy !== null}
               title={strings.sidebar.projectMenu}
               aria-label={`${strings.sidebar.projectMenu}: ${projectName(project)}`}
               onclick={(event) => projectMenu(event, machine.store, project, undefined, onopen)}><Ellipsis size={13} /></button
