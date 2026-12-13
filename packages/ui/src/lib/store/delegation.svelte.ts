@@ -358,6 +358,7 @@ export class Delegation {
     const client = this.ctx.client;
     const threadId = this.#delegationRootId();
     if (!client || !threadId || !s.owner || this.delegationSaving) return;
+    const epoch = ++this.delegationConfigureEpoch;
     this.delegationSaving = true;
     this.delegationError = null;
     try {
@@ -366,7 +367,7 @@ export class Delegation {
     } catch (error) {
       if (client === this.ctx.client && this.delegation?.rootThreadId === threadId) this.delegationError = this.ctx.reason(error);
     } finally {
-      if (client === this.ctx.client) this.delegationSaving = false;
+      if (client === this.ctx.client && epoch === this.delegationConfigureEpoch) this.delegationSaving = false;
     }
   }
 
