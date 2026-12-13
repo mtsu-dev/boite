@@ -74,7 +74,7 @@
   {#if empty && agent !== null}
     <div class="agent-rights-empty">
       <p class="hint" data-testid="agent-rights-empty">{labels.empty}</p>
-      {#if owner}<button type="button" class="small" disabled={busy} onclick={() => void save(proposedRights())} data-testid="agent-rights-propose"><span class="ui-label">{labels.propose}</span></button>{/if}
+      {#if owner}<button type="button" class="small" disabled={busy} onclick={async () => { if (await save(proposedRights())) problems = {}; }} data-testid="agent-rights-propose"><span class="ui-label">{labels.propose}</span></button>{/if}
     </div>
   {/if}
   <div class="agent-rights-lists">

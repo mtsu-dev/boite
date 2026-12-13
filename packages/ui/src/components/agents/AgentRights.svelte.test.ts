@@ -61,8 +61,12 @@ test('a mochi made before the lists shows none and starts from the proposed ones
   expect(document.querySelector('[data-testid="agent-rights-empty"]')).not.toBeNull();
   expect(field('alone').value).toBe('');
   expect(call).not.toHaveBeenCalled();
+  // A list refused before the owner asks: the proposed lists replace it, and its reason goes with it.
+  await write('never', Array.from({ length: 9 }, (_, i) => `rule ${i}`).join('\n'));
+  expect(document.querySelector('[data-testid="agent-rights-never-problem"]')).not.toBeNull();
   document.querySelector<HTMLButtonElement>('[data-testid="agent-rights-propose"]')!.click();
   await settle();
+  expect(document.querySelector('[data-testid="agent-rights-never-problem"]')).toBeNull();
   expect(call).toHaveBeenCalledOnce();
   expect(call.mock.calls[0]![0]).toBe('agents.profile.save');
   expect(call.mock.calls[0]![1]).toMatchObject({ id: profile.id, expectedRevision: 3, value: { name: 'Mira', rights: AGENT_RIGHTS_PROPOSED } });
