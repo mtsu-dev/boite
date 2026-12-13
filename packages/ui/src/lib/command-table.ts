@@ -31,7 +31,7 @@ export function drawerCommandAvailable(store: Store): boolean {
 
 function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): void {
   store.showChat();
-  store.composerRequest = { command, serial: store.composerRequest.serial + 1 };
+  store.composerRequest = { command, pending: true };
 }
 
 // Labels are read when requested so a language change reaches keyboard settings.

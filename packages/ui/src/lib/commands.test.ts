@@ -127,11 +127,10 @@ test('the composer chords are palette rows that ask the open composer, once per 
   const rows = appCommands(store, false);
   expect(rows.find(row => row.id === 'stash')).toMatchObject({ label: 'Stash the composer text, or take it back', hint: 'Ctrl+Shift+S' });
   expect(rows.find(row => row.id === 'send-and-draft')).toMatchObject({ label: 'Send the message', hint: 'Ctrl+Enter' });
-  const before = store.composerRequest.serial;
   runCommand(store, 'stash', false);
-  expect(store.composerRequest).toEqual({ command: 'stash', serial: before + 1 });
+  expect(store.composerRequest).toEqual({ command: 'stash', pending: true });
   runCommand(store, 'send-and-draft', false);
-  expect(store.composerRequest).toEqual({ command: 'send-and-draft', serial: before + 2 });
+  expect(store.composerRequest).toEqual({ command: 'send-and-draft', pending: true });
 });
 
 test('a French query finds commands by their French words, accents or not', async ({ store }) => {
