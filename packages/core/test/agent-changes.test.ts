@@ -71,6 +71,8 @@ describe('reading what the calls did, in the hard cases', () => {
   test('a removed line that reads as a header stays in its hunk when the hunk counts its lines', () => {
     expect(hunkEdits('--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,2 @@\n a\n--- old note\n c\n'))
       .toEqual([{ kind: 'edit', oldText: 'a\n-- old note\nc', newText: 'a\nc', all: false }]);
+    expect(hunkEdits('--- a/q.sql\n+++ b/q.sql\n@@ -1,1 +1,2 @@\n a\n+++ new note\n'))
+      .toEqual([{ kind: 'edit', oldText: 'a', newText: 'a\n++ new note', all: false }]);
   });
 
   test('an edit whose new text shows more than once cannot be undone, rather than undo the wrong one', () => {

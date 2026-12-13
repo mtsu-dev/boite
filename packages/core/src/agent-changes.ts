@@ -45,18 +45,20 @@ export function hunkEdits(diff: string): FileOp[] {
   };
   const lines = diff.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
-  // Removed lines a counted header (`@@ -1,3 +1,2 @@`) still owes: a removed `-- note` then reads `--- note`, no header.
+  // Lines a counted header (`@@ -1,3 +1,2 @@`) still owes: a removed `-- note` then reads `--- note`, no header.
   let owed = 0;
+  let owedNew = 0;
   for (const line of lines) {
     if (line.startsWith('@@')) {
       close();
       old = [];
-      const counts = /^@@ -\d+(?:,(\d+))? \+/.exec(line);
+      const counts = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
       owed = counts ? Number(counts[1] ?? 1) : 0;
+      owedNew = counts ? Number(counts[2] ?? 1) : 0;
       continue;
     }
     if (old === null) continue;
-    if (owed <= 0 && (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ '))) { close(); continue; }
+    if (owed <= 0 && owedNew <= 0 && (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ '))) { close(); continue; }
     if (line.startsWith('\\')) continue;
     const mark = line[0];
     const body = line.slice(1);
@@ -64,6 +66,7 @@ export function hunkEdits(diff: string): FileOp[] {
     else if (mark === '+') next.push(body);
     else if (mark === ' ' || line === '') { old.push(body); next.push(body); }
     if (mark !== '+') owed -= 1;
+    if (mark !== '-') owedNew -= 1;
   }
   close();
   return ops;

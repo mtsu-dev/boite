@@ -161,7 +161,8 @@ export async function openSalonBeside(store: Store, councilId: string): Promise<
   const client = store.client;
   if (!client) return false;
   const council = await client.call('council.get', { councilId }).then(read => read.council, () => null);
-  if (!council) return false;
+  // The user left the salon while it was read: where they went stays in view.
+  if (!council || store.openThread?.councilId !== councilId) return false;
   rightPanel.for(store.threadKey(council.parentThreadId)).openCouncil(council.id, council.request);
   await store.open(council.parentThreadId);
   return store.openThread?.id === council.parentThreadId;
