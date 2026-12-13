@@ -428,7 +428,7 @@
     const state = stateForInput();
     if (side.submit(inputStore, inputKey, prompt)) { requestAnimationFrame(grow); return; }
     if (runs.submit(inputStore, inputKey, prompt)) { if (!state.text) resetHistory(state); recall = null; requestAnimationFrame(grow); return; }
-    const own = ownSlashCommand(prompt, images.length, agentItems); if (own) { put(''); runCommand(inputStore, own, inShell); return; }
+    const own = ownSlashCommand(prompt, images.length, agentItems); if (own) { state.editing = null; put(''); runCommand(inputStore, own, inShell); return; }
     const editedThread = state.editing ? inputStore.openThread : null;
     const edited = state.editing ? await rewindComposerEdit(inputStore, inputKey, state, prompt, images, references) : null; if (edited === false) return;
     // The queue keeps this prompt behind earlier entries; sending resumes a paused queue.

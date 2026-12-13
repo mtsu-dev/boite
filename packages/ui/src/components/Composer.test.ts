@@ -294,6 +294,20 @@ test.for([false, true])('editing replaces the sent message and later turns witho
   expect(store.draft).toBeNull();
 });
 
+test('a /redo sent instead of an edit drops the edit: the next prompt is a fresh send', async ({ app: _app }) => {
+  await store.open('t-trace');
+  await send('original request');
+  const row = Array.from(document.querySelectorAll('[data-testid=message][data-role=user]')).find(row => row.querySelector('[data-testid=text-part]')?.textContent === 'original request')!;
+  row.querySelector<HTMLButtonElement>('[data-testid=message-edit]')!.click();
+  await waitFor(() => input().value === 'original request');
+  await type('/redo');
+  input().focus();
+  press('Enter');
+  await waitFor(() => input().value === '');
+  expect(store.composerStates['t-trace']?.editing ?? null).toBeNull();
+  expect(document.querySelector('[data-testid=composer-editing]')).toBeNull();
+});
+
 test('a turn that starts during editing does not silently turn the edit into a queued resend', async ({ app: _app }) => {
   await store.open('t-trace');
   await send('original request');
