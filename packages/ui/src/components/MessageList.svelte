@@ -252,12 +252,8 @@
   /** The window was opened around a reading position and stops short of the thread's last message. */
   const cutBelow = $derived((store.messagesAfter ?? null) !== null);
   function totals(list: TimelineRow[]): number[] { return slots.totals(list, timelineOrder); }
-  const promptInset = $derived(Math.min(96, Math.max(48, viewHeight * 0.12)));
-  const promptLead = $derived.by(() => {
-    void measured;
-    const before = reservePrompt ? totals(rows)[rows.findIndex(row => row.id === reservePrompt)] ?? 0 : Infinity;
-    return Math.max(0, promptInset - 20 - before);
-  });
+  // One inter-message gap leaves the previous row entirely above the header.
+  const promptInset = GAP;
   // Keep the remaining screen below the sent prompt. Real response height replaces the
   // reserved space, including in a virtualized conversation, without moving it. A question
   // at the composer's top gives it back: the last message then sits right over the question.
@@ -279,41 +275,63 @@
       return box.scrollTop + node.getBoundingClientRect().top - box.getBoundingClientRect().top - promptInset;
     }
     const top = totals(rows)[rows.findIndex(row => row.id === id)];
-    return top === undefined ? box.scrollTop : top + 20 + promptLead - promptInset;
+    return top ?? box.scrollTop;
   }
 
-  $effect(() => {
+  // Start before the bottom follower sees the local row. Acknowledgement can arrive
+  // on either side of message.started, including after the reader stopped the lift.
+  let sentFrom: string | undefined;
+  $effect.pre(() => {
+    if (!viewport) return;
+    const last = messages.at(-1);
+    if (last && isSending(last) && last.id !== sentFrom) {
+      if (cutBelow) { untrack(() => void store.loadLatest()); return; }
+      sentFrom = last.id;
+      untrack(() => lift(last.id));
+    }
+    const local = reservePrompt;
+    if (local && local === sentFrom && last?.id !== local) {
+      const landed = messages.findLast(message => message.role === 'user' && store.landedFrom(message.id) === local);
+      reservePrompt = landed?.id ?? null;
+      if (promptTarget === local) {
+        if (landed) promptTarget = landed.id;
+        else untrack(() => releaseNavigation());
+      }
+    }
     const request = store.promptFocus;
     if (!request || request === handledFocus || request.threadId !== threadId) return;
     const message = messages.findLast(message => message.role === 'user' && message.turnId === request.turnId && message.id !== request.after);
-    if (!message || !viewport) return;
+    if (!message) return;
     handledFocus = request;
-    untrack(() => {
-      releaseNavigation();
-      pinned = false;
-      behind = false;
-      // A prompt sent brings the reader back to the live end, whatever the wheel did before.
-      unread.replyId = undefined;
-      leftBottom = false;
-      reservePrompt = promptTarget = message.id;
-      lifting = true;
-      liftFrom = viewport!.scrollTop;
-      const style = getComputedStyle(viewport!);
-      const token = style.getPropertyValue('--dur-3').trim();
-      const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
-      let started: number | undefined;
-      const step = (now: number) => {
-        if (!viewport || promptTarget !== message.id) return;
-        started ??= now;
-        const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
-        viewport.scrollTop = liftFrom + (promptTop(message.id) - liftFrom) * (1 - (1 - progress) ** 5);
-        scrollTop = viewport.scrollTop;
-        if (progress < 1) liftFrame = requestAnimationFrame(step);
-        else { liftFrame = 0; lifting = false; }
-      };
-      liftFrame = requestAnimationFrame(step);
-    });
+    if (sentFrom && (message.id === sentFrom || store.landedFrom(message.id) === sentFrom)) return;
+    untrack(() => lift(message.id));
   });
+
+  function lift(id: string) {
+    releaseNavigation();
+    pinned = false;
+    behind = false;
+    // A prompt sent brings the reader back to the live end, whatever the wheel did before.
+    unread.replyId = undefined;
+    leftBottom = false;
+    reservePrompt = promptTarget = id;
+    lifting = true;
+    liftFrom = viewport!.scrollTop;
+    const style = getComputedStyle(viewport!);
+    const token = style.getPropertyValue('--dur-3').trim();
+    const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
+    let started: number | undefined;
+    const step = (now: number) => {
+      if (!viewport || !promptTarget) return;
+      started ??= now;
+      const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
+      viewport.scrollTop = liftFrom + (promptTop(promptTarget) - liftFrom) * (1 - (1 - progress) ** 5);
+      scrollTop = viewport.scrollTop;
+      if (progress < 1) liftFrame = requestAnimationFrame(step);
+      else { liftFrame = 0; lifting = false; }
+    };
+    liftFrame = requestAnimationFrame(step);
+  }
 
   $effect(() => {
     const id = promptTarget;
@@ -583,15 +601,6 @@
   // A list too short to scroll asks for the pages beside it, again after each lands (`fillShort`).
   $effect(() => { void rows.length; void viewHeight; fillShort(viewport, store.openThread?.id === threadId, () => !!(navigationTarget || promptTarget), LOAD_AT, box => { loadAbove(box); pullNewer(store, box, LOAD_AT); }); });
 
-  // The reader's own prompt takes the bottom, wherever the history was scrolled to.
-  let jumpedFor = '';
-  $effect(() => {
-    const last = messages.at(-1);
-    if (!last || !isSending(last) || last.id === jumpedFor) return;
-    jumpedFor = last.id;
-    untrack(jump);
-  });
-
   function jump() {
     releaseNavigation();
     const box = viewport;
@@ -719,9 +728,8 @@
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
   <!-- Input releases restored and navigation anchors; programmatic corrections keep them. A tap on a phone shows a message's buttons. -->
-  <!-- The top fade is sticky inside the padding: it is told the padding a sent prompt's lead adds, or it would hang that far under the header, a dark band across the prompt's lines. -->
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{20 + promptLead}px" style:--scroll-edge-top="{20 + promptLead}px" style:overflow-anchor={timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
+  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={promptTarget || timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
     <div class="column" bind:this={column}>
       <!-- paging: the one line the top of the list shows while a page is in flight. -->
       {#if store.loadingOlder}<p class="loading-older" data-testid="loading-older">{strings.chat.loadingOlder}</p>{/if}
