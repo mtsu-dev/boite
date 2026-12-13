@@ -4,6 +4,7 @@ import { setExperiment } from '../lib/experiments';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
+import { strings } from '../lib/strings';
 import ThreadHeader from './ThreadHeader.svelte';
 import ThreadCard from './ThreadCard.svelte';
 import MobileThreadRow from './MobileThreadRow.svelte';
@@ -186,6 +187,25 @@ test('a paired reader still gets the log without requesting a process trace', as
   expect(details().querySelector('[data-testid=work-trace]')).toBeNull();
   expect(call.mock.calls.some(([method]) => method === 'trace.get')).toBe(false);
   expect(store.traceWatched).toBe(false);
+});
+
+test('waiting on subagents adds up their time, here and on another machine, not the oldest clock', async () => {
+  const store = await start();
+  const now = Date.now();
+  const parent = { ...store.openThread!, status: 'idle' as const, progress: null, runningSince: null, openQuestions: 0, backgroundWait: null, backgroundWork: null, pullRequestWatches: [],
+    remoteSubagents: { count: 1, since: now - 120_000, asking: 0, blocked: 0, timed: 1, startSum: now - 120_000 } };
+  store.openThread = parent;
+  store.threads = [...store.threads.filter(row => row.id !== parent.id), parent,
+    ...[60_000, 180_000].map((ago, i) => ({ ...parent, id: `child-${i}`, parentThreadId: parent.id, remoteSubagents: null, status: 'running' as const, runningSince: now - ago }))];
+  mounted.push(mount(ThreadHeader, { target: document.body, props: { store } }));
+  flushSync();
+  await vi.waitFor(() => expect(button()).toBeTruthy());
+  button().dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+  flushSync();
+  const tip = document.querySelector('[role=tooltip]')!;
+  expect(tip.textContent).toContain(strings.app.rail.subagentsMany.replace('{count}', '3'));
+  // 1 + 3 + 2 minutes, where the oldest alone said 3.
+  expect(tip.querySelector('.time')?.textContent).toMatch(/^6m 0\ds in total$/);
 });
 
 test('a later turn needs its own hover or focus', async () => {

@@ -57,6 +57,7 @@ buttons. See [how devices share experiments](experiments.md#how-the-switches-wor
 
 Point at the pulse icon on an active conversation or focus it with Tab to
 preview the current step, elapsed time and any known reason for a wait.
+While several subagents work, the time is their working time added up.
 Click or tap the icon to open that conversation with Work details pinned.
 You can also open Work details from the conversation header.
 
