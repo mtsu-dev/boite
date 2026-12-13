@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowUp, LoaderCircle, Mic, MicOff, Square } from '@lucide/svelte';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
+  import { chipChoice } from '../lib/composer-choice';
   import { effectiveCompaction, type AgentSelection, type PermissionMode, type PermissionRequest, type ProviderSummary, type QuestionRequest } from '@boite/contracts';
   import { formatTokens, providerName } from '../lib/format';
   import { confirm } from '../lib/confirm.svelte';
@@ -203,61 +204,100 @@
     };
   }
 
+  // Preview only on the chip. Send keeps the confirmed choice and waits for
+  // the last save. While a write is in flight a newer model replaces the
+  // waiting one, but it still gets its own switch checks and version.
+  let pending = $state.raw<{ target: Choice; current: () => boolean } | null>(null);
+  const preview = $derived(pending?.current() ? pending.target : null);
+  let mounted = true;
+  onDestroy(() => { mounted = false; });
+
+  /** The row already ticked changes nothing: the effort and speed picked for it stay. */
+  function modelChanged(from: Choice, patch: PickPatch): boolean {
+    return (patch.providerId !== undefined && patch.providerId !== from.providerId)
+      || (patch.accountId !== undefined && patch.accountId !== from.accountId)
+      || (patch.model !== undefined && patch.model !== from.model);
+  }
+
+  function pickTarget(from: Choice, patch: PickPatch): Choice {
+    const changed = modelChanged(from, patch);
+    return {
+      ...from, ...patch,
+      effort: patch.effort !== undefined ? patch.effort : changed ? null : from.effort,
+      speed: patch.speed !== undefined ? patch.speed : changed ? null : from.speed ?? null,
+    };
+  }
+
   /** On a thread only the model and the effort change and they are saved at once; on a draft the whole choice is remembered. */
   async function pick(patch: PickPatch) {
-    if (!choice || picking) return;
-    const thread = store.openThread;
-    // The row already ticked changes nothing: the effort and speed picked for it stay.
-    const changedModel = (patch.providerId !== undefined && patch.providerId !== choice.providerId)
-      || (patch.accountId !== undefined && patch.accountId !== choice.accountId)
-      || (patch.model !== undefined && patch.model !== choice.model);
-
-    if (thread) {
+    if (!choice) return;
+    if (picking) {
+      if (pending?.current() && patch.model !== undefined) pending = { ...pending, target: pickTarget(pending.target, patch) };
+      return;
+    }
+    const changedModel = modelChanged(choice, patch);
+    const owner = store, threadId = owner.openThread?.id;
+    if (threadId) {
       if (!changedModel && patch.effort === undefined && patch.speed === undefined) return;
-      const target = { ...choice, ...patch, effort: patch.effort !== undefined ? patch.effort : changedModel ? null : choice.effort, speed: patch.speed !== undefined ? patch.speed : changedModel ? null : choice.speed ?? null };
-      const expectedSelectionVersion = thread.selectionVersion ?? 0;
+      const generation = owner.clientGeneration, navigation = owner.navigationGeneration;
+      const current = () => mounted && store === owner && owner.clientGeneration === generation
+        && owner.navigationGeneration === navigation && owner.openThread?.id === threadId;
+      let from = choice;
+      let target = pickTarget(from, patch);
       picking = true;
       try {
-        const historyAtRisk = switchDropsHistory(thread, target.accountId);
-        const preview = historyAtRisk && !botRoute ? await store.previewAccountSwitch(thread.id, target.accountId) : null;
-        const resumes = preview?.session === 'resume';
-        if (historyAtRisk && !resumes) {
-          chip?.close();
-          slider?.close();
-          const from = providerName(store, thread.providerId);
-          const to = providerName(store, target.providerId);
-          const go = await confirm.ask({
-            title: fill(strings.composer.switchTitle, { provider: to }),
-            body: fill(strings.composer.switchBody, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
-            confirmLabel: strings.composer.switchConfirm,
-            cancelLabel: fill(strings.composer.switchCancel, { provider: from }),
+        while (current() && owner.openThread) {
+          const thread = owner.openThread;
+          const expectedSelectionVersion = thread.selectionVersion ?? 0;
+          const historyAtRisk = switchDropsHistory(thread, target.accountId);
+          const accountSwitch = historyAtRisk && !botRoute ? await store.previewAccountSwitch(thread.id, target.accountId) : null;
+          const resumes = accountSwitch?.session === 'resume';
+          if (!current()) return;
+          if (historyAtRisk && !resumes) {
+            chip?.close();
+            slider?.close();
+            const from = providerName(store, thread.providerId);
+            const to = providerName(store, target.providerId);
+            const go = await confirm.ask({
+              title: fill(strings.composer.switchTitle, { provider: to }),
+              body: fill(strings.composer.switchBody, { tokens: formatTokens(thread.context?.tokens ?? 0), provider: to }),
+              confirmLabel: strings.composer.switchConfirm,
+              cancelLabel: fill(strings.composer.switchCancel, { provider: from }),
+            });
+            if (!go) return;
+          } else if (switchResetsCache(thread, cacheKey(from), cacheKey(target))) {
+            // A phone draws the slider as a sheet over everything: it leaves before the question.
+            slider?.close();
+            const go = await confirm.ask({
+              title: fill(strings.composer.cacheTitle, { tokens: formatTokens(thread.context?.tokens ?? 0) }),
+              body: strings.composer.cacheBody,
+              confirmLabel: strings.composer.cacheConfirm,
+              cancelLabel: strings.composer.cacheCancel,
+            });
+            if (!go) return;
+          }
+          if (!current()) return;
+          if (botRoute) {
+            // The bot's settings take the pick, as its page would: another model starts at its own default level.
+            const { speed: _speed, ...route } = patch;
+            await saveBot(changedModel ? { effort: null, ...route } : route);
+            return;
+          }
+          pending = { target, current };
+          const accepted = await owner.update(threadId, {
+            accountId: target.accountId, model: target.model, effort: target.effort, speed: target.speed,
+            expectedSelectionVersion,
+            ...(resumes ? { requireSavedSession: true } : {}),
           });
-          if (!go) return;
-        } else if (switchResetsCache(thread, cacheKey(choice), cacheKey(target))) {
-          // A phone draws the slider as a sheet over everything: it leaves before the question.
-          slider?.close();
-          const go = await confirm.ask({
-            title: fill(strings.composer.cacheTitle, { tokens: formatTokens(thread.context?.tokens ?? 0) }),
-            body: strings.composer.cacheBody,
-            confirmLabel: strings.composer.cacheConfirm,
-            cancelLabel: strings.composer.cacheCancel,
-          });
-          if (!go) return;
+          if (!accepted || !current()) return;
+          owner.remember(target);
+          if (pending.target === target) return;
+          from = chipChoice(owner, owner.openThread) ?? target;
+          target = pending.target;
+          pending = null;
         }
-        if (botRoute) {
-          // The bot's settings take the pick, as its page would: another model starts at its own default level.
-          const { speed: _speed, ...route } = patch;
-          await saveBot(changedModel ? { effort: null, ...route } : route);
-          return;
-        }
-        const accepted = await store.update(thread.id, {
-          accountId: target.accountId, model: target.model, effort: target.effort, speed: target.speed,
-          expectedSelectionVersion,
-          ...(resumes ? { requireSavedSession: true } : {}),
-        });
-        if (accepted) store.remember(target);
-      } catch (error) { store.error = errorText(error); }
-      finally { picking = false; }
+      } catch (error) { if (current()) owner.error = errorText(error); }
+      finally { pending = null; picking = false; }
       return;
     }
 
@@ -326,7 +366,7 @@
   <div class="chips" {@attach fitChipWords}>
     <div class="line runs">
     <!-- A bot's model is its own setting: a pick saves it there, as its settings page does. -->
-    <ModelPicker bind:this={chip} {store} {choice} disabled={picking} readonly={botLocked} hint={botHint} onpick={pick} />
+    <ModelPicker bind:this={chip} {store} choice={preview ?? choice} disabled={picking && !preview} readonly={botLocked} hint={botHint} onpick={pick} />
     <!-- What keeps the model from running sits on its line: a narrow box never sends it to the next row alone. -->
     {#if signedOut && store.owner}
       <button type="button" class="ui-chip signed-out" data-testid="composer-reconnect" data-preload-view="connect" title={fill(strings.connect.signedOut, { provider: provider?.name ?? '' })} onclick={() => store.openConnect(signedOut.providerId, signedOut.id)}><span class="ui-label">{strings.connect.reconnect}</span></button>
@@ -342,7 +382,7 @@
     {/if}
     {#if choice && (effortLevels.length > 0 || speeds.length > 0)}
       <!-- The effort is a slider of its own, read at rest: its level, the bolt while fast is on. -->
-      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking} hint={botHint} />
+      <EffortSlider bind:this={slider} levels={effortLevels} active={activeEffort} onpick={pickEffort} ondefault={agentDefault ? () => pickEffort(null) : undefined} {speeds} speed={speedOptions.speed} onspeed={(id) => void pick(speedOptions.pick(id))} readonly={botLocked} disabled={waking || picking} hint={botHint} />
     {/if}
     </div>
     <div class="line how">
@@ -387,9 +427,10 @@
   <div class="tools" data-count={voice.current.enabled ? 2 : 1} data-worded={answering ? 'answer' : declines ? 'decline' : undefined}>
   {#if voice.current.enabled}
   {#key store}
+    <!-- Not keyed on the model or a question: Dictation asks again when its choice changes, and a remount would drop a note being recorded. -->
     {#key `${key}:${store.draft?.projectId ?? ''}`}
       <Deferred part={parts.Dictation}>
-        {#snippet children(Dictation)}<Dictation {store} onbusy={(busy) => dictating = busy} {onpreview} ontext={ontranscript} />{/snippet}
+        {#snippet children(Dictation)}<Dictation {store} choice={answering ? null : choice} {onfiles} onbusy={(busy) => dictating = busy} {onpreview} ontext={ontranscript} />{/snippet}
         <!-- The microphone's idle face until its chunk lands (App starts it with the app): same box, same glyph, nothing to press yet. -->
         {#snippet pending()}<span class="dictation-stand-in"><button type="button" class="icon-button" title={strings.speech.start} aria-label={strings.speech.start} disabled><Mic size={16} strokeWidth={1.75} /></button></span>{/snippet}
         <!-- A chunk that failed: the same button says so and asks again. -->
@@ -458,6 +499,11 @@
     padding: var(--composer-bar-padding, 4px 8px 8px 10px);
   }
 
+  /* The recording takes the input row. Keep the mounted field and its selection for when it ends. */
+  :global(.composer:has(.record-note) > .input-wrap) { display: none; }
+  .bar:has(:global(.record-note)) { flex-wrap: wrap; }
+  .tools:has(:global(.record-note)) { order: -1; flex: 0 0 100%; position: static; min-width: 0; }
+  .tools:has(:global(.record-note)) > button { display: none; }
   .tools { display: flex; align-items: center; flex: none; gap: 8px; }
 
   .chips {
@@ -653,7 +699,10 @@
     .chips { gap: 8px 4px; }
     .bar .chips :global(:is(.picker, .effort, .permission) > .trigger) { padding: 0 7px; gap: 4px; }
     .bar :global(.options .opener) { margin-inline: -2px; }
-    /* The bolt says effort: its word goes so the model's name stays whole. */
+  }
+  /* Leave room for the context ring on the same row. Its arrival otherwise
+     lifts the composer and moves a newly sent prompt by a full line. */
+  @media (max-width: 409px) {
     .chips :global(.effort > .trigger .name) { display: none; }
   }
 </style>

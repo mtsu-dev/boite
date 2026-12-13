@@ -224,6 +224,7 @@ for (const phone of [true, false]) test(`the thread menu opens its pull request 
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
   await store.open('t-trace');
+  store.openThread!.worktreeStart = { commit: 'abc123456789', fallback: 'main', diverged: true };
   const pr = { number: 214, url: 'https://github.com/example/repo/pull/214', state: 'OPEN' as const };
   const original = client.call.bind(client);
   vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => method === 'threads.pullRequest' ? pr : original(method as never, params as never)) as typeof client.call);
@@ -234,6 +235,9 @@ for (const phone of [true, false]) test(`the thread menu opens its pull request 
   // The folder group, beside the move.
   document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=more]')!.click(); await settle();
   const row = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=thread-pr]')!;
+  const base = document.querySelector<HTMLElement>('[data-value=thread-base]')!;
+  expect(base.textContent).toContain('main');
+  expect(base.textContent).toContain('abc12345');
   expect(row.textContent).toContain('#214');
   row.click(); await settle();
   expect(opened).toHaveBeenCalledWith(pr.url, '_blank', 'noopener,noreferrer');
@@ -507,4 +511,44 @@ test('the Incognito switch on a draft reads on at a glance, in a fill unlike the
   } finally {
     style.remove();
   }
+});
+
+test("the header's Mark done, Archive and Delete say where the thread goes before the click; Delete still asks, Done still restores", async () => {
+  await start();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  const menu = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu]')!;
+  const hint = (id: string) => menu.querySelector(`[data-value="${id}"] .hint`)?.textContent?.trim();
+  expect(hint('done')).toBe(strings.sidebar.goesTo.done);
+  expect(hint('archive')).toBe(strings.sidebar.goesTo.archive);
+  expect(hint('delete')).toBe(strings.sidebar.goesTo.delete);
+  // Three different places, and Delete alone in red, after its own rule.
+  expect(new Set([hint('done'), hint('archive'), hint('delete')]).size).toBe(3);
+  expect(menu.querySelector('[data-value="delete"]')!.previousElementSibling?.getAttribute('role')).toBe('separator');
+
+  // Delete keeps its dialog: nothing leaves before the answer.
+  const { confirm } = await import('../lib/confirm.svelte');
+  const asked = vi.spyOn(confirm, 'choose').mockResolvedValue('cancel');
+  const removed = vi.spyOn(store, 'removeThread');
+  menu.querySelector<HTMLElement>('[data-value="delete"]')!.click(); await settle();
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce());
+  expect(removed).not.toHaveBeenCalled();
+
+  // The right-click menu on the title carries the same words.
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-title]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  await settle();
+  const items = contextMenu.current?.items ?? [];
+  expect(items.find(item => item.id === 'archive')?.hint).toBe(strings.sidebar.goesTo.archive);
+  expect(items.find(item => item.id === 'done')?.hint).toBe(strings.sidebar.goesTo.done);
+  contextMenu.close();
+});
+
+test('a done thread opened from its list can still be reopened: Mark done lands in Done, and restoring brings it back', async () => {
+  await start();
+  const id = store.openThread!.id;
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-menu-trigger]')!.click(); await settle();
+  document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value="done"]')!.click();
+  await vi.waitFor(() => expect(store.threads.find(thread => thread.id === id)?.archived).toBe(true));
+  const { restoreThread } = await import('../lib/archive');
+  await restoreThread(store, id);
+  await vi.waitFor(() => expect(store.threads.find(thread => thread.id === id)?.archived).toBeFalsy());
 });

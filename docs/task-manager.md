@@ -108,6 +108,10 @@ saved when you leave the field, after a short pause, or when the window
 closes. With protection off, the Memory table shows the agents' use and the
 available memory without a budget or a reserve.
 
+The values beside the memory fields show the limits in GB. The bar shows
+one conversation's cap within the agents' budget and the memory reserved
+for other apps at the other end.
+
 When Boite stops a process, a card "A process was stopped to free memory"
 appears in the notification corner, whichever page or conversation is open.
 It names the process, its size and the limit it crossed, with a Memory

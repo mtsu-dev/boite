@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { AgentWatch } from '@boite/contracts';
 import { strings } from './strings';
-import { asksCount, atRest, deskInHand, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, RESTING_SHOWN } from './sidebar-mochis';
+import { asksCount, atRest, deskInHand, mochiGroup, mochiLine, moveInGroup, orderMochis, restingLabel, RESTING_SHOWN, wakeFull, wakeShort } from './sidebar-mochis';
 
 test('the cards that need you come first, then the ones at work, then the rest, each group in the order it was given', () => {
   const entries = [
@@ -73,4 +73,44 @@ test('the keyboard moves a mochi past its visible neighbour, never past one draw
   expect(moveInGroup(order, ['nova', 'broken'], 'nova', 'last')).toEqual(['team', 'sleepy', 'broken', 'nova', 'quiet']);
   expect(moveInGroup(order, resting, 'team', 'back')).toBeNull();
   expect(moveInGroup(order, resting, 'nova', 'ahead')).toBeNull();
+});
+
+test('pinned cards make a zone of their own ahead of the groups, each once, never folded among the resting', () => {
+  const entries = [
+    { id: 'asks', state: 'waiting' as const, pin: false },
+    { id: 'fav-rest', state: 'idle' as const, pin: true },
+    { id: 'work', state: 'working' as const, pin: false },
+    { id: 'fav-asks', state: 'waiting' as const, pin: true },
+    ...Array.from({ length: RESTING_SHOWN + 2 }, (_, at) => ({ id: `rest-${at}`, state: 'idle' as const, pin: false })),
+  ];
+  const { pinned, shown, folded } = orderMochis(entries, entry => entry.state, () => true, entry => entry.pin);
+  // The favourites keep their own order, whatever they do; the rest sorts as before.
+  expect(pinned.map(entry => entry.id)).toEqual(['fav-rest', 'fav-asks']);
+  expect(shown.slice(0, 2).map(entry => entry.id)).toEqual(['asks', 'work']);
+  const all = [...pinned, ...shown, ...folded].map(entry => entry.id);
+  expect(all.length).toBe(entries.length);
+  expect(new Set(all).size).toBe(entries.length);
+  expect(folded.length).toBe(2);
+  expect(mochiGroup('waiting', true)).toBe('pinned');
+  // The header's count of what asks still sees every card, the pinned one too.
+  expect(asksCount(entries.map(entry => entry.state))).toBe(2);
+});
+
+test('a wake reads short on the card, whole in focus, with the zone when the mochi lives on another machine', () => {
+  const now = new Date(2026, 8, 5, 9, 0).getTime();
+  const tonight = new Date(2026, 8, 5, 20, 0).getTime();
+  const friday = new Date(2026, 8, 11, 8, 0).getTime();
+  const later = new Date(2026, 9, 20, 8, 0).getTime();
+  expect(wakeShort(tonight, now)).toBe(new Date(tonight).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }));
+  expect(wakeShort(friday, now)).toMatch(/^Fri /);
+  expect(wakeShort(later, now)).toBe('Oct 20');
+  expect(wakeFull(tonight, null)).toBe(new Date(tonight).toLocaleString('en', { dateStyle: 'full', timeStyle: 'short' }));
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = here === 'Asia/Tokyo' ? 'America/New_York' : 'Asia/Tokyo';
+  const remote = wakeFull(tonight, { zone });
+  expect(remote).toContain(new Date(tonight).toLocaleString('en', { dateStyle: 'full', timeStyle: 'long' }));
+  expect(remote).toContain(`in ${zone}`);
+  expect(remote).toContain(new Date(tonight).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit', timeZone: zone }));
+  // Same zone as here: the date and its zone suffice.
+  expect(wakeFull(tonight, { zone: here })).toBe(new Date(tonight).toLocaleString('en', { dateStyle: 'full', timeStyle: 'long' }));
 });

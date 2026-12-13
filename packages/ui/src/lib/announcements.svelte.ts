@@ -194,7 +194,7 @@ export class AnnouncementsFeed {
     return this.shown.length + (this.#unreadNote ? 1 : 0);
   }
 
-  /** Dismisses every item Activity lists and the version's card, as its Mark all as read clears the updates. */
+  /** Mark news as read dismisses the announcements and the current version's card. */
   dismissAll(): Promise<void> {
     const note = this.#unreadNote;
     return this.markRead(this.shown, note ? [versionNoteId(note.version)] : []);

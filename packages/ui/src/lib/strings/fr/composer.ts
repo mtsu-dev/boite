@@ -165,6 +165,8 @@ export const fr: Translation = {
     attachLess: 'Afficher moins',
     attachUnnamed: "l'image collée",
     attachFormat: '{name} est en {type}, or une image doit être de type {formats}.',
+    attachIncognito: '{name} dépasse la limite du mode incognito de {max} par fichier et {total} par message. Les brouillons restent en mémoire.',
+    attachShared: '{name} dépasse la limite des tâches partagées de {max} par fichier et {total} par message. Boite vérifie que ces fichiers ne contiennent pas de secrets.',
     attachTooLarge: 'Impossible de joindre {name} : un fichier pèse {max} au maximum.',
     attachTooMany: 'Un tour porte {max} fichiers au maximum, donc {name} a été laissé de côté.',
     attachTotalOver: "Ces fichiers pèsent encore plus de {max} à eux tous, même avec les images au plus petit : retirez-en avant d'envoyer.",

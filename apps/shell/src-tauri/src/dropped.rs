@@ -4,6 +4,7 @@
 //!
 //! Only the paths of the drag in progress or the last drop can be read: the UI
 //! cannot use these commands to read any other file on the computer.
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use serde::Serialize;
@@ -108,16 +109,33 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     if found.size > MAX_BYTES {
         return Err(format!("path {}: expected at most {MAX_BYTES} bytes, got {}", path.display(), found.size));
     }
-    std::fs::read(path).map_err(|error| format!("path {}: {error}", path.display()))
+    slice(path, 0, found.size, found.size)
+}
+
+fn slice(path: &Path, offset: u64, length: u64, size: u64) -> Result<Vec<u8>, String> {
+    let fail = |error: std::io::Error| format!("path {}: {error}", path.display());
+    let mut file = std::fs::File::open(path).map_err(fail)?;
+    let meta = file.metadata().map_err(fail)?;
+    if !meta.is_file() || meta.len() != size || length > MAX_BYTES || offset > size || length > size - offset {
+        return Err(format!("path {}: expected an unchanged file and a valid range of at most {MAX_BYTES} bytes", path.display()));
+    }
+    file.seek(SeekFrom::Start(offset)).map_err(fail)?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes).map_err(fail)?;
+    Ok(bytes)
 }
 
 /// The bytes of one dropped file, up to the attachment cap. Async, so the read
 /// stays off the main thread.
 #[tauri::command]
-pub async fn dropped_file(webview: Webview, dropped: State<'_, Dropped>, path: String) -> Result<Response, String> {
+pub async fn dropped_file(webview: Webview, dropped: State<'_, Dropped>, path: String, offset: Option<u64>, length: Option<u64>, size: Option<u64>) -> Result<Response, String> {
     crate::browser::only_main(&webview)?;
     let path = known(&dropped, &path)?;
-    read(&path).map(Response::new)
+    match (offset, length, size) {
+        (None, None, None) => read(&path),
+        (Some(start), Some(count), Some(total)) => slice(&path, start, count, total),
+        _ => Err("expected offset, length and size together".to_string()),
+    }.map(Response::new)
 }
 
 #[cfg(test)]
@@ -161,6 +179,10 @@ mod tests {
         std::fs::File::create(&big).unwrap().set_len(MAX_BYTES + 1).unwrap();
 
         assert_eq!(read(&small).unwrap(), b"hello");
+        assert_eq!(slice(&small, 1, 3, 5).unwrap(), b"ell");
+        assert!(slice(&small, 4, 2, 5).is_err());
+        assert!(slice(&small, 0, 3, 6).is_err());
+        assert_eq!(slice(&big, MAX_BYTES, 1, MAX_BYTES + 1).unwrap(), vec![0]);
         assert!(read(&root).unwrap_err().contains("got a folder"));
         assert!(read(&big).unwrap_err().contains("at most"));
         let folder = entry(&root).unwrap();

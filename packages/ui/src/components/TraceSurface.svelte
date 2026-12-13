@@ -17,17 +17,8 @@
   /** A macOS core reads no CPU per thread: its 0 is unknown, as the Task manager says. */
   const cpuUnknown = $derived(store.core?.os === 'macos');
 
-  // The surface reads the trace the moment it is the one showing, whichever
-  // way it got there: the chat header, the launcher, a tab, a restored panel.
   $effect(() => {
-    const id = store.openThread?.id;
-    if (id) void store.refreshTrace();
-  });
-
-  // `Store.open` no longer reads a trace nobody is looking at; this says somebody is.
-  $effect(() => {
-    store.traceWatched = true;
-    return () => { store.traceWatched = false; };
+    if (store.openThread?.id && store.owner && store.connection === 'ready') return store.watchTrace();
   });
 </script>
 

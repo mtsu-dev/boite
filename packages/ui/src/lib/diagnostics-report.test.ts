@@ -118,6 +118,25 @@ test('a batch still in flight when the reporter stops is not queued again and ar
   expect(reporter.queued).toHaveLength(0);
 });
 
+test('a resize loop groups only on the same screen and reports no page text or dynamic identifiers', async () => {
+  const client = new StubClient();
+  const stop = startDiagnosticsReport(client as never, timers());
+  const node = document.createElement('main');
+  node.textContent = 'Private draft';
+  document.body.append(node);
+  try {
+    for (const screen of ['timeline', 'timeline', 'project-board', 'private-folder']) {
+      node.dataset.testid = screen;
+      window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+    }
+    await vi.advanceTimersByTimeAsync(REPORT_INTERVAL_MS);
+    const rows = client.sent.flat();
+    expect(rows.map(row => row.data?.screen)).toEqual(['timeline', 'project-board', 'other']);
+    expect(rows[0]?.data?.repeats).toBe(2);
+    expect(JSON.stringify(rows)).not.toMatch(/Private draft|private-folder/);
+  } finally { node.remove(); stop(); }
+});
+
 test('a reconnection reports the time offline, and a core without the method turns reporting off', async () => {
   const client = new StubClient();
   client.state = 'connecting';
@@ -133,6 +152,7 @@ test('a reconnection reports the time offline, and a core without the method tur
   expect(client.sent).toHaveLength(0);
   client.become('ready');
   expect(reporter.queued.map(record => record.event)).toEqual(['ui.disconnected', 'ui.reconnected']);
+  expect(reporter.queued[0]?.data?.visibility).toBe(document.visibilityState);
   expect(reporter.queued[1]).toMatchObject({ durationMs: 12_400, message: 'The connection to the core came back after 12.4 s offline' });
   // The client kept how its attempts failed: the record says it, the reason a phone stays off for minutes.
   client.become('connecting');

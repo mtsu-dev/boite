@@ -18,7 +18,7 @@ test('the divider of a turn resumed after a restart reads in the reader\'s langu
     parts: [{ type: 'text', text: 'Resumed after a restart' }] } as Message;
   running = mount(WakeMarker, { target: document.body, props: { message, kind: 'resume' } });
   flushSync();
-  const label = document.querySelector('[data-testid=wake-marker] .text')!.textContent;
+  const label = document.querySelector('[data-testid=wake-marker]')!.textContent;
   expect(label).not.toContain('Resumed after a restart');
-  expect(label).toBe('Reprise après un redémarrage');
+  expect(document.querySelector('[data-testid=wake-origin]')!.textContent).toBe('Reprise après un redémarrage');
 });

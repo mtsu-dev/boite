@@ -39,8 +39,9 @@ test('project and recent cards show both hosts, PRs and user-message ordering on
   expect(await page.evaluate(`document.querySelector('[data-testid=machine-filter]') === null`)).toBe(true);
   await page.click(id('machine-status'));
   await page.waitFor(`document.querySelector('[data-testid=machine-status-menu]')`);
-  expect(await page.evaluate(`document.querySelectorAll('[data-testid=machine-status-menu] .status-dot[data-tone=success]').length`)).toBe(2);
-  expect(await page.evaluate(`document.querySelector('[data-testid=machine-status-menu]').innerText.includes('Connected')`)).toBe(false);
+  expect(await page.evaluate(`document.querySelectorAll('[data-testid=machine-status-menu] [data-testid=machine-line][data-tone=success]').length`)).toBe(2);
+  // Each line says its own state, the same lines the button's hover card shows.
+  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=machine-status-menu] [data-testid=machine-line-state]')].map(state => state.textContent.trim())`)).toEqual(['Connected', 'Connected']);
   await press('End', 35);
   expect(await page.evaluate('document.activeElement.textContent.trim()')).toBe('Manage machines');
   await press('ArrowDown', 40);

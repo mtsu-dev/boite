@@ -244,6 +244,8 @@ export class ActivityStore {
     if (params.goal !== undefined) {
       if (params.goal !== null && (typeof params.goal.objective !== 'string' || !params.goal.objective.trim())) throw invalidParams('goal.objective must be non-empty text');
       if (params.goal && params.goal.review !== undefined && typeof params.goal.review !== 'boolean') throw invalidParams('goal.review must be a boolean');
+      if (params.goal?.onlyIfMissing !== undefined && typeof params.goal.onlyIfMissing !== 'boolean') throw invalidParams('goal.onlyIfMissing must be a boolean');
+      if (params.goal?.onlyIfMissing && state.goal) throw refused('This conversation already has a goal. Open it to review the goal.');
       if (params.goal?.review && thread.parentThreadId) throw refused('a reviewed goal starts reviewer conversations; start it in a top-level thread');
       this.#stopReview(params.threadId);
       this.#bounced.delete(params.threadId);

@@ -33,8 +33,8 @@ export interface AgentRunner {
   gatherConnectors?: (agentId: string, from: readonly string[]) => void;
   /** The route a new thread takes on this core: a built-in bot created with none named runs there. */
   defaultRoute?: () => AgentSelection | null;
-  /** Another member of this core's group named by core id, a prefix of it or its name, as `agents.move` finds it. */
-  member?: (machine: string) => FakeMember | { refused: string };
+  /** Resolve a group member or report the calling method's machine field. */
+  member?: (machine: string, method: 'agents.move' | 'agents.watch') => FakeMember;
   /** This core's name in its group, as a moved bot's note says where it came from. */
   selfName?: () => string;
   /** Why this live built-in bot may not be archived, or null: a copy the group does not use goes (the core's `ContactBotHome.retire`). */
@@ -42,6 +42,29 @@ export interface AgentRunner {
   /** Why the agent's route cannot run on this core (its provider is turned off), as the core's status says it; null when it can. */
   problem?: (agent: AgentProfile, thread: Thread | undefined) => string | null;
   project?: (projectId: string) => boolean;
+}
+
+/** Read local watches from this runner and leave another machine's last report intact. */
+export function fakeWatch(runner: AgentRunner | undefined, watch: AgentWatch): AgentWatch | null {
+  if (watch.coreId !== undefined || !runner?.thread) return structuredClone(watch);
+  const thread = runner.thread(watch.threadId);
+  if (!thread) return null;
+  const question = runner.question?.(watch.threadId) ?? null;
+  const working = thread.status === 'running' || thread.status === 'waiting';
+  const state: AgentWatch['state'] = thread.archived ? (thread.doneAt != null ? 'done' : 'archived')
+    : question || runner.waiting?.(watch.threadId) ? 'needs-you'
+    : working ? 'working' : thread.status === 'queued' ? 'queued' : thread.status === 'error' ? 'failed' : 'idle';
+  // A stall holds while the turn runs; the core clears it when the turn speaks again or ends.
+  const stalledSince = working ? watch.stalledSince : null;
+  return { ...structuredClone(watch), title: thread.title, projectId: thread.projectId, createdAt: thread.createdAt, state, question, stalledSince, lastActivityAt: thread.updatedAt ?? watch.lastActivityAt };
+}
+
+/** Take the initial report from the owning runner before marking a remote watch as a snapshot. */
+export function followedWatch(runner: AgentRunner | undefined, agentId: string, threadId: string, peer?: FakeMember): AgentWatch | null {
+  if (!runner?.thread) return null;
+  const since = Date.now();
+  const report = fakeWatch(runner, { agentId, threadId, title: '', projectId: null, origin: 'followed', since, state: 'idle', stalledSince: null, lastActivityAt: since, pullRequest: null, question: null });
+  return report && peer ? { ...report, coreId: peer.coreId, machine: peer.name } : report;
 }
 
 /** A member of the group as a move sees it: its name, whether it takes bots, and its agents. */

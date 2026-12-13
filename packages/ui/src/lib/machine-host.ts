@@ -1,3 +1,5 @@
+import { projectName } from './format';
+import type { ProjectEntry } from './project-view.svelte';
 import { fill, strings } from './i18n.svelte';
 
 export type Host = { id: string; label: string; store?: { connection: string } };
@@ -32,4 +34,16 @@ export function hostName(machine: Host, machines: readonly Host[], home?: string
 /** Whether a machine mark tells rows apart: only once two of the listed machines are connected. */
 export function severalConnected(machines: readonly Host[]): boolean {
   return machines.filter(entry => (entry.store?.connection ?? 'ready') === 'ready').length > 1;
+}
+
+/** Only homonyms on different machines need a written host on both cards. */
+export function projectHomonyms(entries: readonly ProjectEntry[]): Set<string> {
+  const owners = new Map<string, string>();
+  const names = new Set<string>();
+  for (const { machine, project } of entries) {
+    const name = projectName(project);
+    if (owners.has(name) && owners.get(name) !== machine.id) names.add(name);
+    else owners.set(name, machine.id);
+  }
+  return names;
 }

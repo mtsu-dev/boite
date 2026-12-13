@@ -7,7 +7,6 @@
  * changes machine or project.
  */
 import { ATTACHMENT_MAX_BYTES } from '@boite/contracts';
-import { bytes } from './format';
 import { fill, strings } from './strings';
 
 export type DroppedEntry = { path: string; name: string; directory: boolean; size: number };
@@ -57,7 +56,23 @@ export function dropKind(entries: DroppedEntry[]): DropKind | null {
   return entries.some((entry) => entry.directory) ? 'project' : 'attach';
 }
 
+// Keep paths off the draft and the wire. The shell checks each slice against the last drop.
+const nativeFiles = new WeakMap<File, DroppedEntry>();
+export function isNativeFile(file: File) { return nativeFiles.has(file); }
+
+export async function droppedSlice(file: File, offset: number, end: number): Promise<Blob> {
+  const entry = nativeFiles.get(file);
+  if (!entry) return file.slice(offset, end);
+  return new Blob([await invoke<ArrayBuffer>('dropped_file', { path: entry.path, offset, length: end - offset, size: entry.size })]);
+}
+
 async function readDropped(entry: DroppedEntry): Promise<File> {
+  if (entry.size > ATTACHMENT_MAX_BYTES) {
+    const file = new File([], entry.name, { type: mimeFor(entry.name) });
+    Object.defineProperty(file, 'size', { value: entry.size });
+    nativeFiles.set(file, entry);
+    return file;
+  }
   const body = await invoke<ArrayBuffer>('dropped_file', { path: entry.path });
   return new File([body], entry.name, { type: mimeFor(entry.name) });
 }
@@ -86,10 +101,6 @@ export async function routeDrop(paths: string[], actions: DropActions): Promise<
     else {
       const read: File[] = [];
       for (const file of files) {
-        if (file.size > ATTACHMENT_MAX_BYTES) {
-          actions.fail(fill(strings.composer.attachTooLarge, { name: file.name, max: bytes(ATTACHMENT_MAX_BYTES) }));
-          continue;
-        }
         try {
           read.push(await readDropped(file));
         } catch {

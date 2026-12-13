@@ -18,16 +18,25 @@ that runs it.
    with the pointer or the keyboard in the panel, that letter opens it: B the
    Browser, D the Device panel, M Messages.
 3. Press **+** in the tab strip to open another surface beside the first.
-4. Drag the panel's left edge to resize it. A double click on the edge
-   restores the default width (420 px), and Escape cancels a drag. From the
-   keyboard, Tab to the edge: the arrows resize it and Home restores the
-   default width.
+   The active tab shows its name and a close button. The other
+   tabs show their icon, named when you point at them. A middle click closes
+   any tab.
+4. Drag the panel's left edge to resize it. The active tab stays in view
+   even if you reverse the drag. Escape cancels a drag.
+   Double-click the edge to reset the width to 420 px. Repeat to restore
+   your previous width, even after reloading the page. From the keyboard,
+   Tab to the edge: the arrows resize it and Home resets or restores the
+   width the same way.
+5. Hide the panel at the right end of the strip. Its tabs stay for the next
+   time you open it.
 
 The conversation list stays open beside the panel. In a narrow window, where
 the list and the panel would leave the conversation too little room, the panel
 lies over the conversation instead and stops above the message box, so the
 text, the mode and Send stay in reach; click outside it to hide it. Maximized
-there, it covers the whole conversation.
+there, it covers the whole conversation. When the window gets wider, the
+conversation gets the added room and the panel keeps the width it showed;
+double-click the edge to reset or restore the saved width.
 
 Tabs are kept per conversation. The width is shared by every conversation on
 this device. Settings, Keyboard lists the shortcuts that open the panel and
@@ -38,7 +47,7 @@ each surface.
 | Surface | What it shows |
 | --- | --- |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
-| Files | The working directory as a tree, with a Filter field that searches the open folders (Escape clears it). It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
+| Files | The working directory as a tree, with a Loaded rows filter field that searches the open folders (Escape clears it). If nothing matches, Search the whole project checks names in the working directory. It skips `.git`, `.boite` and `node_modules`. Choose Continue search after each 400 folders or Cancel to stop. It reads the folders again when a turn ends, so files the agent wrote appear; Refresh does it at any time. Press the folder name, Drafts for a draft, to read its whole path. |
 | File | One file: a text editor, an image viewer, or a video or sound player. |
 | Goal and todos | Goal and loop, Pull request watches, Agent tasks, Project todos. |
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
@@ -107,9 +116,12 @@ The Goal and todos tab has four sections:
   and first failure separately.
 - Agent tasks: the agent's own task list.
 - Project todos: the project's list. Type in Add a todo to add one, up to
-  2,000 characters; a longer one stays in the field with a line saying so. A card
-  marked Awaiting you waits for your confirmation: Confirm it is done, or
-  Move back to open. Only you can remove a todo or mark it done.
+  2,000 characters; a longer one stays in the field with a line saying so. A
+  card marked Awaiting you waits for your confirmation: press Confirm, or Move
+  back to open. To remove a todo, open its More actions menu (or right-click
+  or long-press it) and choose Remove this todo. Undo creates a card on the
+  same board with the same text and status. On a shared board, assign the new
+  card again if needed. Only you can remove a todo or mark it done.
 
 ## Point the agent at a page element
 

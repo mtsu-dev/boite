@@ -165,7 +165,7 @@ function textPieces(message: Message, scans: WeakMap<MessagePart, TextCutScan>, 
   if (message.role !== 'assistant') return [];
   const pieces: { part: number; slices: TextSlice[] }[] = [];
   message.parts.forEach((part, index) => {
-    if (part.type !== 'text' || anchored?.has(index)) return;
+    if (part.type !== 'text' || part.proof || anchored?.has(index)) return;
     const text = part.text;
     if (text.length < SPLIT_FROM) return;
     const shown = visibleAnswer(text);

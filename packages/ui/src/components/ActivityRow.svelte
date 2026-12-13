@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Machine } from '../lib/workspace.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
+  import { feedAllow, feedOperation, feedQuestion, feedSecondary, feedTarget, feedVerbLabel, type FeedRow, type FeedVerb } from '../lib/activity-feed';
   import { feedAsk, feedWhere } from '../lib/feed-row';
   import { leaveForAct } from '../lib/activity-return.svelte';
   import { ago, exactTime } from '../lib/format';
@@ -32,12 +32,13 @@
   const where = $derived(feedWhere(row, workspace.machines.length > 1));
   const long = $derived(!!operation && (operation.split('\n').length > 6 || operation.length > 480));
   /** The row's action is its own, else the first sub-agent's that asks, which opens that sub-agent. */
-  const target = $derived(row.verb ? row : helpers.find(helper => helper.verb) ?? null);
-  const kind = $derived((target ?? row).kind);
+  const target = $derived(feedTarget(row, helpers));
+  const kind = $derived(target.kind);
   /** Allow once approves here; a permission this machine's list does not hold, or one too long to read, is reviewed in its thread. */
-  const verb = $derived<FeedVerb | null>(target?.verb === 'allow' && (long || !feedAllow(target.machine.store, target.thread.id, 'allow')) ? 'review' : target?.verb ?? null);
-  const secondary = $derived(target ? feedSecondary(target.machine.store, target.thread.id, verb) : null);
-  const allow = $derived(target ? feedAllow(target.machine.store, target.thread.id, verb) : null);
+  const verb = $derived<FeedVerb | null>(target.verb === 'allow' && (long || !feedAllow(target.machine.store, target.thread.id, 'allow')) ? 'review' : target.verb ?? null);
+  // A parent shows only the helper's summary. Open the helper before deciding.
+  const secondary = $derived(target === row ? feedSecondary(row.machine.store, row.thread.id, verb) : null);
+  const allow = $derived(target === row ? feedAllow(row.machine.store, row.thread.id, verb) : null);
   let settling = $state(false);
   async function settle(run = secondary?.run) {
     if (!run || settling) return;
@@ -58,7 +59,7 @@
     {/each}
   {/snippet}
   {#snippet action()}
-    {#if target && verb}
+    {#if verb}
       <DecisionActions>
         {#if secondary}<button type="button" class="secondary" data-testid="thread-verb-secondary" data-verb={secondary.kind} disabled={settling} onclick={() => void settle()}>{feedVerbLabel(secondary.kind)}</button>{/if}
         {#if allow}<button type="button" class="secondary" data-testid="thread-verb-always" title={strings.chat.alwaysAllowKey} disabled={settling} onclick={() => void settle(() => allow(true))}>{strings.chat.alwaysAllow}</button>{/if}

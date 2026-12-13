@@ -1052,6 +1052,98 @@ test('a window opened around the reader pages down as they reach its bottom, and
   expect(thread.messages.some((message) => message.id === 'm-long-100')).toBe(false);
 });
 
+test('opening an unread thread beyond the last page loads the first unread reply', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  await live.open('t-trace');
+  live.threads = live.threads.map(row => row.id === 't-long' ? { ...row, unread: true, firstUnreadMessageId: 'm-long-101' } : row);
+  await live.open('t-long');
+  expect(live.openThread!.messages.some(message => message.id === 'm-long-101')).toBe(true);
+  expect(live.messagesAfter).not.toBeNull();
+  const messages = live.openThread!.messages;
+  stubLayout((messages.length + 81) * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  await settle();
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  box.dispatchEvent(new Event('scroll'));
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid).toBe('m-long-101'));
+  expect(document.querySelector('[data-testid=jump-to-latest]')?.textContent?.trim()).toBe(strings.chat.jumpToLatest);
+});
+
+test('opening an unread thread marks the first reply, not the prompt or the last reply', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  const reply = { ...thread(1)[0]!, id: 'm-first', turnId: 'reply' };
+  live.threads = live.threads.map(row => row.id === 't-long' ? { ...row, unread: true, firstUnreadMessageId: reply.id } : row);
+  await live.open('t-long');
+  const messages = [...thread(8), { ...reply, id: 'prompt', role: 'user' as const }, reply, { ...reply, id: 'next', turnId: 'later' }];
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  await settle();
+  const marker = document.querySelector('[data-testid=unread-divider]');
+  expect(marker?.closest('article')?.dataset.mid).toBe(reply.id);
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  box.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })); await settle();
+  expect(document.querySelector('[data-testid=unread-divider]')).toBeNull();
+});
+
+test('a pinned visit does not restore an already visible unread reply or count it on a followed arrival', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  live.openThread!.messages = thread(10);
+  live.openThread!.messagesBefore = null;
+  const messages = live.openThread!.messages;
+  stubLayout(messages.length * ESTIMATE);
+  const show = () => mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  const divider = () => document.querySelector('[data-testid=unread-divider]');
+  for (const follow of [false, true]) {
+    live.readingPositions.set('t-long', { top: 0, pinned: true, heights: new Map(), firstUnreadMessageId: 'm-8' });
+    running = show(); await settle();
+    expect(divider()).not.toBeNull();
+    if (follow) {
+      messages.push({ ...thread(1)[0]!, id: 'm-next', turnId: 'next' });
+      scrollHeight += ESTIMATE; await settle();
+      expect(divider()).toBeNull();
+    }
+    await unmount(running); running = null;
+    expect(live.readingPositions.get('t-long')?.firstUnreadMessageId).toBeUndefined();
+    running = show(); await settle();
+    expect(divider()).toBeNull();
+    await unmount(running); running = null;
+  }
+});
+
+test('the first new message keeps one divider until the reader reaches the end, even after reopening', async ({ ready }) => {
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  live.openThread!.messages = thread(10);
+  live.openThread!.messagesBefore = null;
+  const messages = live.openThread!.messages;
+  stubLayout(messages.length * ESTIMATE);
+  const show = () => mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  running = show(); await settle();
+  const scroll = async (distance: number) => {
+    const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+    box.scrollTop = scrollHeight - VIEW_HEIGHT - distance;
+    box.dispatchEvent(new Event('scroll')); await settle();
+  };
+  await scroll(180);
+  const add = async (id: string) => {
+    messages.push({ ...JSON.parse(JSON.stringify(messages.at(-1)!)), id });
+    scrollHeight += ESTIMATE; await settle();
+  };
+  await add('first-new'); await add('second-new');
+  const marked = () => [...document.querySelectorAll('[data-testid=unread-divider]')].map(d => d.closest('article')?.dataset.mid);
+  expect(marked()).toEqual(['first-new']);
+  await unmount(running); running = show(); await settle();
+  expect(marked()).toEqual(['first-new']);
+  await scroll(35);
+  expect(marked()).toEqual(['first-new']);
+  await scroll(0);
+  expect(marked()).toEqual([]);
+  await scroll(180); await add('third-new');
+  expect(marked()).toEqual(['third-new']);
+});
+
 test('what arrives while the reader is scrolled up is counted on the way back, and the count clears at the bottom', async ({ ready }) => {
   window.localStorage.clear();
   const { store: live } = await ready({ delayMs: 0, long: true });
@@ -1202,6 +1294,80 @@ test('Ctrl+F counts matches in messages the window has not drawn, walks to them,
   await settle();
   expect(live.findOpen).toBe(false);
   expect(document.querySelector('[data-testid=find-bar]')).toBeNull();
+});
+
+async function openFind(live: Store, messages: Message[]): Promise<HTMLInputElement> {
+  live.findOpen = true;
+  running = mount(MessageList, { target: document.body, props: { store: live, threadId: 't-long', messages } });
+  const input = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLInputElement>('[data-testid=find-input]');
+    if (!found) throw new Error('the find bar is not drawn yet');
+    return found;
+  }, { timeout: 8_000 });
+  await settle();
+  return input;
+}
+
+function typeFind(input: HTMLInputElement, text: string) {
+  input.value = text;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+test('the find count opens every match by day, time and author; a pick goes there and closing keeps it', async ({ ready }) => {
+  window.localStorage.clear();
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect(0, 0, 0, 0);
+  const { store: live } = await ready({ delayMs: 0, long: true });
+  await live.open('t-long');
+  const messages = live.openThread?.messages ?? [];
+  stubLayout(messages.length * ESTIMATE);
+  const input = await openFind(live, messages);
+  const first = messages[0]!;
+  const word = first.parts.flatMap((part) => (part.type === 'text' ? part.text.split(/\s+/) : [])).find((w) => /^[a-z]{6,}$/i.test(w))!;
+  const hits = findHits(messages, word);
+  typeFind(input, word);
+  await settle();
+  const count = document.querySelector<HTMLButtonElement>('[data-testid=find-count]')!;
+  expect(count.tagName).toBe('BUTTON');
+  expect(count.getAttribute('aria-expanded')).toBe('false');
+
+  // The count opens the list: one row a match (up to its cap), each with its time, its author and its words, the match marked.
+  count.click();
+  await settle();
+  expect(count.getAttribute('aria-expanded')).toBe('true');
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=find-result]')];
+  expect(rows).toHaveLength(Math.min(hits.length, 200));
+  expect(document.querySelectorAll('[data-testid=find-result-day]').length).toBeGreaterThan(0);
+  expect(rows[0]!.querySelector('time')?.textContent).toBeTruthy();
+  expect(rows[0]!.querySelector('[data-testid=find-result-author]')?.textContent).toBe(strings.chat.findAuthor[first.role]);
+  expect(rows[0]!.querySelector('mark')?.textContent?.toLowerCase()).toBe(word.toLowerCase());
+  // The newest is the one the bar stands on.
+  expect(rows.at(-1)!.getAttribute('aria-current')).toBe('true');
+
+  // From the keyboard: Down from the field lands on the current row, Up walks the list, Escape closes the list only.
+  count.click(); await settle();
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  await settle();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-current')).toBe('true'));
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(document.querySelector('[data-testid=find-result]'));
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await settle();
+  expect(document.querySelector('[data-testid=find-results]')).toBeNull();
+  expect(document.querySelector('[data-testid=find-bar]')).not.toBeNull();
+  expect(document.activeElement).toBe(input);
+
+  // A pick goes straight to the oldest match, which the window then draws.
+  count.click(); await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=find-result]')!.click();
+  await settle();
+  expect(count.textContent?.trim()).toBe(`1 of ${hits.length}`);
+  expect(document.querySelector('[data-testid=find-results]')).toBeNull();
+  expect(document.querySelector(`[data-mid="${hits[0]!.messageId}"]`)).not.toBeNull();
+  // The reader chose that passage: closing leaves them on it.
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await settle();
+  expect(live.findOpen).toBe(false);
+  expect(document.querySelector(`[data-mid="${hits[0]!.messageId}"]`)).not.toBeNull();
 });
 
 test('a short thread renders whole, with no spacer at all', async () => {
@@ -2145,8 +2311,21 @@ test('a thread over several days reads by day, its wakes on a line each, its com
   // Two days ago, yesterday, today: a divider where the day changes, the first message's day included.
   expect(all('day-divider').slice(1)).toEqual(['Yesterday', 'Today']);
   expect(all('day-divider')).toHaveLength(3);
-  // The pull request's watch and the delegation open on a divider of their own, not a message.
-  expect([...document.querySelectorAll('[data-testid="wake-marker"] .text')].map(node => node.textContent)).toEqual(['Pull request update, #904: new comments', 'Pull request update, #904: checks passed', 'Agent delegation']);
+  // The pull request's watch and the delegation open on a short line of their own, not a message: where it came from, what happened, its time.
+  const wakes = [...document.querySelectorAll<HTMLElement>('[data-testid="wake-marker"]')];
+  expect(wakes.map(wake => [wake.querySelector('[data-testid="wake-origin"]')?.textContent, wake.querySelector('[data-testid="wake-result"]')?.textContent ?? ''])).toEqual([['Pull request #904', 'new comments'], ['Pull request #904', 'checks passed'], ['Agent delegation', '']]);
+  expect(wakes.every(wake => wake.querySelector('time')?.textContent)).toBe(true);
+  // The rule across the column is the date's alone.
+  expect(document.querySelectorAll('[data-testid="wake-marker"] .rule')).toHaveLength(0);
+  expect(document.querySelectorAll('[data-testid="day-divider"] .rule')).toHaveLength(6);
+  // What the agent read unfolds in place, from the line itself.
+  const unfold = wakes[1]!.querySelector('button')!;
+  expect(unfold.getAttribute('aria-expanded')).toBe('false');
+  unfold.click();
+  flushSync();
+  expect(unfold.getAttribute('aria-expanded')).toBe('true');
+  expect(wakes[1]!.nextElementSibling?.classList.contains('open')).toBe(true);
+  expect(wakes[1]!.nextElementSibling?.querySelector('[data-testid="wake-prompt"]')?.textContent).toContain('Boite is watching this pull request');
   expect(document.querySelector('[data-testid="message-system"]')).toBeNull();
   // Neither compaction takes a row: the mid-turn one rides on its run, the automatic one on the line of the turn before.
   expect(document.querySelector('[data-testid="compaction-part"]')).toBeNull();
@@ -2156,7 +2335,9 @@ test('a thread over several days reads by day, its wakes on a line each, its com
   expect(all('narration')).toContain('Tests pass. Sol reviews it before I open the pull request.');
   // The wakes fold their steps. The request's time adds each turn's own and the hour the delegated review ran, never the night the watch waited.
   expect(all('turn-steps').length).toBe(3);
-  expect(all('turn-elapsed')).toEqual(['Worked for 22m 00s', 'Worked for 29m 00s', 'Worked for 30m 00s', 'Worked for 1h 38m', 'Worked for 1m 00s']);
+  // A wake's line names that sum as the total; the reply's own share stands beside it.
+  expect(all('turn-elapsed')).toEqual(['Worked for 22m 00s', 'Worked for 29m 00s in total', 'Worked for 30m 00s in total', 'Worked for 1h 38m in total', 'Worked for 1m 00s']);
+  expect(all('turn-own-time')).toHaveLength(3);
 });
 
 test('a failed turn whose card holds Retry keeps its line\'s copy and fork, without a second Retry', async ({ ready }) => {
@@ -2183,6 +2364,18 @@ test('a failed turn whose card holds Retry keeps its line\'s copy and fork, with
   expect(line.querySelector('.lucide-circle-alert')).toBeNull();
   expect(line.querySelector('.spinner')).toBeNull();
   expect(line.textContent).toContain(strings.chat.failedAt.split('{')[0]!.trim());
+});
+
+test('a palette match inside a proof reveals the recorded command', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  await store.open('t-trace');
+  const messages = store.openThread!.messages;
+  const proof = messages.at(-1)!;
+  proof.parts = [{ type: 'text', proof: true, text: '```\necho samplecommand\nok\n```\n\nWindows pending.' }];
+  store.messageSearchJump = { threadId: 't-trace', messageId: proof.id, query: 'samplecommand' };
+  stubLayout(messages.length * ESTIMATE);
+  running = mount(MessageList, { target: document.body, props: { store, threadId: 't-trace', messages } });
+  await vi.waitFor(() => expect(document.querySelector('.proof pre')?.textContent).toBe('echo samplecommand'));
 });
 
 test('mounting a thread with a pending messageSearchJump lands on the target message and highlights it without snapping to bottom', async ({ ready }) => {

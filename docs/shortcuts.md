@@ -11,7 +11,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+N | Start a new conversation in the open project |
 | Ctrl+Enter | Send the message, then open a fresh draft with the same choices; Open conversation on the toast goes to the message |
 | Ctrl+Shift+S | Stash the composer text, or take it back |
-| Ctrl+F | Find in this conversation; Enter and Shift+Enter walk the matches |
+| Ctrl+F | Find in this conversation. Enter and Shift+Enter move through matches. Click the count or press Down for the first 200 by day and author. Escape closes the list, then returns to where you were reading unless you picked a match |
 | Ctrl+Alt+C | Copy the last answer |
 | Ctrl+Shift+M | Open the model menu of the message box |
 | Ctrl+Shift+T | Reopen the conversation archived last |
@@ -46,7 +46,10 @@ effort, permissions and Attach files of the message box have no default
 shortcut; you can give them one. The + menu and the / menu of the message box
 print a shortcut at the end of each row that has one. Alt+1 to Alt+9 follow the
 physical key, so they work on keyboard layouts where the top row types other
-characters. In a plain browser tab, the browser keeps Ctrl+W, Ctrl+Shift+T,
+characters. Hold Alt to see numbers on the first nine rows. Each number stays
+with its conversation until you release Alt, even when a new conversation
+appears above it. If a row disappears, its number does nothing until you
+release Alt. In a plain browser tab, the browser keeps Ctrl+W, Ctrl+Shift+T,
 Ctrl+Shift+J and Ctrl+Shift+C for itself: give those commands other keys there,
 or use the desktop app.
 
@@ -133,11 +136,13 @@ everywhere.
 
 `mod` is Ctrl on Windows and Linux and Cmd on macOS. Each command's id shows
 on the Keyboard page. Boite applies a save at once, without a restart. Lines
-it cannot read appear under Refused on the Keyboard page, and the others still
-apply. An entry on keys another command already has where it would work appears
-there too: that command keeps the keys, and the refused one keeps its other
-shortcuts, or its default when it has none left. A file that is
-not valid JSON applies nothing until you fix it.
+it cannot read appear under Shortcuts not applied. Each entry explains what
+went wrong. An entry on keys another command already has where it would work
+appears there too: that command keeps the keys, and the refused one keeps its
+other shortcuts, or its default when it has none left. For a known command,
+choose Record another shortcut to try a different combination. Opening the
+page leaves the file alone. Other valid lines still apply. If the file
+contains invalid JSON, fix that first.
 
 ## What you cannot change
 

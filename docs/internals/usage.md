@@ -304,8 +304,14 @@ The UI sends the day boundaries and the core sums the finished turns between
 them in SQLite:
 
 ```ts
-'usage.history': { params: { edges: Timestamp[]; providerId?: ProviderId }; result: UsageHistory };
+'usage.history': { params: { edges: Timestamp[]; providerId?: ProviderId; projectId?: ProjectId | null }; result: UsageHistory };
 ```
+
+For file-backed journals a worker runs the queries on a read-only connection
+in one transaction. History requests run one at a time. Disconnecting cancels
+the request, including while it waits. Project filtering happens before the
+ranking query decodes usage. The project selector still has totals for all
+projects.
 
 - `edges` are 2 to 367 strictly ascending timestamps in milliseconds. The UI
   sends the client's local midnights, so a day is the user's day whatever time
@@ -646,12 +652,16 @@ whose prompt asks the agent to continue without repeating work.
 
 Any other failure resumes by itself as an automatic resume
 ([restart handoff](restart-handoff.md#turns-that-stop-before-their-answer)),
-shown as `retry` with `kind: 'auto-continue'`.
+shown as `retry` with `kind: 'auto-continue'`. When the failed turn's answer
+draws an error card, that card counts the resume down with Resume now and Do
+not resume, and no docked notice repeats it (`cardResume` in
+`lib/one-status.ts`).
 
 `turns.cancelRetry` and `turns.stop` cancel every kind; a paired phone may
 call both, since cancelling spends nothing. `?fake=1&retry=capacity`,
 `?fake=1&retry=usage-limit`, `?fake=1&retry=usage-switch`, `?fake=1&retry=usage-unknown` and
-`?fake=1&retry=auto-continue` put each banner on a fake thread.
+`?fake=1&retry=auto-continue` put each banner on a fake thread, the last one
+on the failed turn's error card.
 
 ## Paired devices
 

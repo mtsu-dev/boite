@@ -22,7 +22,7 @@ the feature is for.
 - [Context](context.md): context usage, compaction, queued prompts and loops.
 - [Goals and the board](goals.md): long tasks an agent finishes alone, and the project board.
 - [Usage](usage.md): tokens, cost, subscription limits and alerts.
-- [Voice dictation](voice.md): speak a prompt.
+- Use [voice notes and dictation](voice.md) to attach a recording or dictate a prompt.
 - [Secrets](secrets.md): give an agent a key without pasting it in chat.
 - [Keyboard shortcuts](shortcuts.md): the defaults and how to change them.
 

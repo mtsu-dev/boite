@@ -78,7 +78,7 @@ test('an old default alias uses the configured target without changing an explic
   const { store } = await ready({ delayMs: 0 });
   const account = store.accountsOf('codex')[0]!;
   const alias = { providerId: 'codex', accountId: account.id, model: 'default', effort: null, permissionMode: 'default' as const };
-  expect(store.composerChoice(alias)).toMatchObject({ model: 'gpt-6.1-sol', effort: 'medium' });
+  expect(store.composerChoice(alias)).toMatchObject({ model: 'gpt-6.3-astra', effort: 'medium' });
   const explicit = { ...alias, model: 'codex-demo', effort: 'low' };
   expect(store.composerChoice(explicit)).toEqual(explicit);
   store.setModelDefault('codex', account.id, 'default', null);

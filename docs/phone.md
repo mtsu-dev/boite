@@ -70,11 +70,18 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - The bottom bar holds Conversations, Activity, Contacts when it is on, and Mochis.
   New, in the conversation list's header, starts a conversation or adds a project.
 - Turned sideways, the phone keeps this layout.
-- Mark all as read, above Activity's list, clears failures and News from
-  Boite and sends the conversations their agent finished to Done. Questions and
-  permissions stay until you answer them.
+- In Activity, tap a request type to see just those requests. All brings
+  back the full list.
+- Beside Done by their agent, Move to Done shows how many finished
+  conversations it will file. A search limits the action to the results.
+  Failures, stopped turns, questions and permissions stay in the list.
+  Mark news as read applies only to News from Boite.
+- In a conversation the New messages line marks the first unread reply.
+  Scroll to the bottom to clear it.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
+- On a narrow phone, the status and time appear below the title. Tap the
+  branch icon on the right to show or hide the branch name.
 - Slide a row left for Pin and Archive. In a conversation, tap the three dots
   to pin, rename, find, archive or delete; Search all there opens the search
   over every conversation and command. Tap Panels to open the side panel.

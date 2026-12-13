@@ -3,13 +3,15 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   palette: {
-    placeholder: 'Cherchez une conversation, un message, un projet ou une commande',
+    placeholder: 'Cherchez une conversation, un message, un projet, un fichier ou une commande',
     searchAll: 'Tout chercher',
     mentions: 'Mentions dans les messages',
-    searchFailed: 'La recherche a échoué sur une partie des messages.',
+    searching: 'Recherche dans les messages et pièces jointes',
+    searchFailed: 'Messages et pièces jointes non recherchés sur {machines}.',
     speakers: { user: 'Vous :', assistant: 'Agent :' },
     matchFields: { project: 'Projet :', model: 'Modèle :', branch: 'Branche :', pr: 'Pull request :', machine: 'Machine :', parent: 'Conversation parente :' },
-    groups: { running: 'En cours', finished: 'Récents', done: 'Terminés', archived: 'Archivés' },
+    groups: { needs: 'Vous attend', running: 'En cours', finished: 'Récents', done: 'Terminés', archived: 'Archivés' },
+    asks: { question: 'Répondre à sa question', permission: 'Autoriser ou refuser sa demande', questionWhat: 'Répondre : {what}', permissionWhat: 'Autoriser ou refuser : {what}' },
     moreOne: '1 de plus',
     more: '{count} de plus',
     moreHint: 'Tapez un nom pour trouver les autres',

@@ -65,6 +65,14 @@ export const strings = {
     none: 'No conversation open',
     noneBody: 'Pick one on the left, or start a new one.',
     trace: 'Trace',
+    work: 'Work details',
+    workOf: 'Work details for {title}',
+    workHint: 'Open steps, logs and results',
+    workWait: 'Wait time {time}',
+    workEnded: 'No active work',
+    workLog: 'Steps and logs',
+    workResults: 'Captures and results',
+    workMore: 'Show earlier steps',
     /** The header's button: it shows or hides the panel, whatever surface is in it. */
     panel: 'Panel',
     /** The closed door's tooltip: what a panel is, before its key. */
@@ -106,6 +114,9 @@ export const strings = {
     searchProjects: 'Search projects',
     noProjectMatch: 'No project matches "{query}"',
     /** The header badge of a thread working in its own worktree; the title says where. */
+    copyBase: 'Copy starting commit · {commit}',
+    offlineBase: 'Remote unavailable at creation. Started from {ref}.',
+    divergedBase: 'Branches diverged. Kept local {ref}.',
     branchHint: 'Working on this branch in its own folder',
   }
 } as const;

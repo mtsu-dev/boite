@@ -476,7 +476,7 @@ Muse versions and other ACP implementations remain refused. No permission fallba
 ```sh
 boite delegate models
 boite delegate spawn "List the parser's entry points. Do not edit files."
-boite delegate spawn "Review the parser changes. Do not edit files." --model codex/gpt-5.5 --effort high
+boite delegate spawn "Review the parser changes. Do not edit files." --model codex/gpt-6.3-astra --effort high
 boite delegate spawn "Play the build and report what breaks." --model codex/gpt-6-luna --effort max --speed fast
 boite delegate spawn "Review the parser changes." --profile reviewer
 boite delegate spawn "Fix the parser bug and commit it." --worktree
@@ -663,8 +663,9 @@ by name.
 
 An independent conversation and a move to another repository use the target
 repository's default branch. Boite asks its configured remote for the current
-commit with a short timeout. Offline, Boite uses the corresponding local
-branch if available, then its cached remote-tracking ref. For a local
+commit with a short timeout. Offline, Boite uses the cached remote-tracking
+ref if the local branch is missing or strictly behind. It keeps the local
+branch when the tips diverge. For a local
 repository, Boite uses `init.defaultBranch`, `main`, `master`, or the only
 remaining local branch. Set `init.defaultBranch` if the default is ambiguous.
 A fork in its own worktree starts from the source conversation's commit.

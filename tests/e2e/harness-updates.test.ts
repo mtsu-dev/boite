@@ -28,6 +28,11 @@ async function machines() {
   await settings('machines');
   await page.waitFor(`document.querySelectorAll('${id('machine-updates-state')}').length === 2`);
 }
+/** Machines opens on its list; the release card stands in the Updates tab beside it. */
+async function updatesTab() {
+  await page.click(id('machines-tab-updates'));
+  await page.waitFor(`document.querySelector('${id('machines-panel-updates')}')`);
+}
 async function providers() {
   await settings('accounts');
   await page.waitFor(`document.querySelector('${card}') && document.querySelector('${row('claude')}')`);
@@ -60,6 +65,7 @@ test('agent updates live on Providers and Update and Skip target the machine its
   // Each machine's row says a release is waiting; the agents themselves are listed in the updates card, not under the rows.
   await page.waitFor(`document.querySelectorAll('${id('machine-updates-state')}[data-state="available"]').length === 2`);
   expect(await page.evaluate(`document.querySelector('${id('machines-page')} ${card}, ${id('machines-page')} ${id('machine-agent-update')}') === null`)).toBe(true);
+  await updatesTab();
   await page.waitFor(`document.querySelectorAll('${id('updates-other')}[data-part="codex"]').length === 2`);
   expect(await page.evaluate(`document.querySelectorAll('${id('updates-other')}[data-part="claude"]').length`)).toBe(2);
   await capture('harness-updates-machines');
@@ -99,7 +105,9 @@ test('agent updates live on Providers and Update and Skip target the machine its
   if (await page.evaluate<boolean>(`!document.querySelector('${id('machines-page')}') && !document.querySelector('${id('mobile-settings-connection')}')`)) await page.click(id('mobile-settings-back'));
   await page.waitFor(`document.querySelector('${id('mobile-settings-connection')}') || document.querySelector('${id('machines-page')}')`);
   if (!await page.evaluate<boolean>(`document.querySelector('${id('machines-page')}') !== null`)) await page.click(id('mobile-settings-connection'));
-  await page.waitFor(`document.querySelector('${id('machines-page')}') && document.querySelector('${id('updates-others')}')`);
+  await page.waitFor(`document.querySelector('${id('machines-page')}')`);
+  if (!await page.evaluate<boolean>(`document.querySelector('${id('machines-panel-updates')}') !== null`)) await updatesTab();
+  await page.waitFor(`document.querySelector('${id('updates-others')}')`);
   expect((await page.text('[data-testid=mobile-settings-header] h1')).trim()).toBe('Machines and updates');
   // Builder's codex is done and this PC's Claude is skipped: neither is offered again.
   expect(await page.evaluate(`document.querySelectorAll('${id('updates-other')}[data-part="codex"]').length`)).toBe(1);

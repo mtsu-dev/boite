@@ -1,6 +1,8 @@
 export const strings = {
   mobile: {
     clearSearch: 'Clear search',
+    /** A narrow phone row's branch mark, which unfolds the branch's name under the row. */
+    showBranch: 'Show branch {branch}', hideBranch: 'Hide branch {branch}',
     /** Recent's filter: the conversations whose agent or sub-agents are still at work. */
     atWork: '{count} at work', atWorkFilter: 'Show only the conversations at work',
     draftTitle: 'What would you like to do?', draftHint: 'Start a task, ask a question, or pick up your work.',
@@ -29,7 +31,7 @@ export const strings = {
     settingsLeave: 'Back',
     settingsBack: 'Back to settings',
     /** Activity's second line: why the thread is listed. `updates` heads what the user reads, under what needs them. */
-    feed: { needs: 'Needs you', run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark all as read', markAllReadHint: 'Clears failures and news, and sends the conversations their agent finished to Done. Questions and permissions stay.', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
+    feed: { needs: 'Needs you', run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
     navigation: 'Navigation', activity: 'Activity',
     waitingElsewhere: '{count} waiting for you',
     search: 'Find a conversation', noThreads: 'No matching conversations.'

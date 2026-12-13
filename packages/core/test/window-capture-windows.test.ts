@@ -3,10 +3,9 @@ import type { NativeWindow, WindowCapture, WindowPixels } from '../src/platform/
 import { WindowCaptureError } from '../src/platform/window-pixels.ts';
 
 /**
- * Test windows this file owns: a WinForms form in its own powershell.exe,
- * which never takes focus (`ShowWithoutActivation`, `WS_EX_NOACTIVATE`) so the
- * person working on this machine keeps theirs. `minimized` minimizes it from
- * inside its own process with `SW_SHOWMINNOACTIVE`.
+ * One PowerShell process compiles the fixture once and runs all three forms
+ * on the same message loop. None takes focus (ShowWithoutActivation,
+ * WS_EX_NOACTIVATE). The minimized form uses SW_SHOWMINNOACTIVE.
  */
 const FORM = `
 using System;
@@ -18,17 +17,25 @@ public class BoiteTestWindow : Form {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
   bool topMost;
-  public BoiteTestWindow(string title, int color, int x, int y, bool topMost, bool minimized) {
+  BoiteTestWindow(string title, Color color, int offset, bool topMost, bool minimized) {
     this.topMost = topMost;
     Text = title;
-    BackColor = Color.FromArgb(color);
+    BackColor = color;
     StartPosition = FormStartPosition.Manual;
-    Location = new Point(x, y);
+    Location = new Point(offset, offset);
     Size = new Size(360, 260);
     Shown += delegate {
       if (minimized) ShowWindow(Handle, 7);
-      Console.WriteLine("Shown: hwnd=" + Handle + ", visible=" + IsWindowVisible(Handle) + ", minimized=" + IsIconic(Handle));
+      Console.WriteLine("Shown: " + Text + ", hwnd=" + Handle + ", visible=" + IsWindowVisible(Handle) + ", minimized=" + IsIconic(Handle));
     };
+  }
+  public static void Run(string tag) {
+    var red = new BoiteTestWindow(tag + "-red", Color.Red, 40, false, false);
+    red.Shown += delegate {
+      new BoiteTestWindow(tag + "-blue", Color.Blue, 60, true, false).Show();
+      new BoiteTestWindow(tag + "-minimized", Color.Red, 80, false, true).Show();
+    };
+    Application.Run(red);
   }
   protected override bool ShowWithoutActivation { get { return true; } }
   protected override CreateParams CreateParams {
@@ -42,16 +49,16 @@ public class BoiteTestWindow : Form {
 }
 `;
 
-const RED = 0xff0000;
-const BLUE = 0x0000ff;
+const STARTUP_MS = 60_000;
+const DISCOVERY_MS = 30_000;
 
-function openWindow(title: string, color: number, x: number, y: number, topMost: boolean, minimized: boolean) {
+function openWindows(tag: string) {
   const script = [
     "$ErrorActionPreference = 'Stop'",
     '[Console]::WriteLine("Compiling the WinForms fixture (session " + [Diagnostics.Process]::GetCurrentProcess().SessionId + ")")',
     `Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @'\n${FORM}\n'@`,
     '[Console]::WriteLine("Starting the WinForms message loop")',
-    `[System.Windows.Forms.Application]::Run((New-Object BoiteTestWindow -ArgumentList '${title}', ${color | 0xff000000 | 0}, ${x}, ${y}, $${topMost}, $${minimized}))`,
+    `[BoiteTestWindow]::Run('${tag}')`,
   ].join('\n');
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   const proc = Bun.spawn(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
@@ -59,12 +66,19 @@ function openWindow(title: string, color: number, x: number, y: number, topMost:
     stderr: 'pipe',
     windowsHide: true,
   });
-  const read = (stream: ReadableStream) => new Response(stream).text().catch(error => String(error));
-  const output = Promise.all([read(proc.stdout), read(proc.stderr)]);
-  return { proc, title, minimized, output };
+  // Keep diagnostics available even if a compiler still holds a pipe open at teardown.
+  const host = { proc, stdout: '', stderr: '' };
+  async function collect(key: 'stdout' | 'stderr') {
+    try {
+      for await (const chunk of proc[key]) host[key] += Buffer.from(chunk).toString();
+    } catch (error) {
+      host[key] += String(error);
+    }
+  }
+  void collect('stdout');
+  void collect('stderr');
+  return host;
 }
-
-type TestWindow = ReturnType<typeof openWindow>;
 
 /** Share of the sampled pixels close to the colour `[r, g, b]`. */
 function share(pixels: WindowPixels, [r, g, b]: [number, number, number]): number {
@@ -92,23 +106,29 @@ async function failure(run: () => Promise<unknown>): Promise<WindowCaptureError>
 
 describe.skipIf(process.platform !== 'win32')('window capture on Windows', () => {
   const tag = `boite-capture-${process.pid}-${Date.now()}`;
-  const windows: TestWindow[] = [];
+  let host: ReturnType<typeof openWindows> | undefined;
   let capture: WindowCapture;
   let red: NativeWindow;
   let minimized: NativeWindow;
 
   async function closeWindows() {
-    for (const { proc } of windows) if (proc.exitCode === null) proc.kill();
-    await Promise.all(windows.map(({ proc }) => proc.exited));
+    if (!host) return;
+    if (host.proc.exitCode === null) host.proc.kill();
+    await host.proc.exited;
   }
 
-  async function findWindows() {
-    const deadline = Date.now() + 30_000;
-    let missing = windows;
-    while (Date.now() < deadline) {
+  async function findWindows(fixture: ReturnType<typeof openWindows>) {
+    const { proc } = fixture;
+    // Cold PowerShell and Add-Type can take longer than the window discovery budget.
+    const startup = Date.now() + STARTUP_MS;
+    while (!fixture.stdout.includes('Shown:') && proc.exitCode === null && Date.now() < startup) await Bun.sleep(100);
+    const deadline = Date.now() + DISCOVERY_MS;
+    const titles = [`${tag}-red`, `${tag}-blue`, `${tag}-minimized`];
+    let missing = titles;
+    while (fixture.stdout.includes('Shown:') && proc.exitCode === null && Date.now() < deadline) {
       const listed = await capture.list();
-      const matches = windows.map(({ proc, title, minimized }) => listed.find(
-        window => window.pid === proc.pid && window.title === title && window.minimized === minimized,
+      const matches = titles.map(title => listed.find(
+        window => window.pid === proc.pid && window.title === title && window.minimized === (title === `${tag}-minimized`),
       ));
       const [redWindow, blueWindow, minimizedWindow] = matches;
       if (redWindow && blueWindow && minimizedWindow) {
@@ -116,17 +136,12 @@ describe.skipIf(process.platform !== 'win32')('window capture on Windows', () =>
         minimized = minimizedWindow;
         return;
       }
-      missing = windows.filter((_, index) => matches[index] === undefined);
-      if (missing.some(({ proc }) => proc.exitCode !== null)) break;
+      missing = titles.filter((_, index) => matches[index] === undefined);
       await Bun.sleep(100);
     }
-    const reasons = missing.map(({ proc }) => proc.exitCode === null ? 'never showed' : `exited with code ${proc.exitCode}`);
+    const reason = proc.exitCode === null ? 'timed out' : `exited with code ${proc.exitCode}`;
     await closeWindows();
-    const diagnostics = await Promise.all(missing.map(async ({ proc, title, output }, index) => {
-      const [stdout, stderr] = await output;
-      return `test window "${title}" (pid ${proc.pid}) ${reasons[index]}; stdout: ${stdout.trim() || '(empty)'}; stderr: ${stderr.trim() || '(empty)'}`;
-    }));
-    throw new Error(diagnostics.join('\n'));
+    throw new Error(`WinForms (pid ${proc.pid}) ${reason}, missing ${missing.join(', ')}; stdout: ${fixture.stdout.trim() || '(empty)'}; stderr: ${fixture.stderr.trim() || '(empty)'}`);
   }
 
   beforeAll(async () => {
@@ -134,11 +149,9 @@ describe.skipIf(process.platform !== 'win32')('window capture on Windows', () =>
     const loaded = await loadWindowCapture();
     if ('unavailable' in loaded) throw new Error(loaded.unavailable);
     capture = loaded;
-    windows.push(openWindow(`${tag}-red`, RED, 40, 40, false, false));
-    windows.push(openWindow(`${tag}-blue`, BLUE, 60, 60, true, false));
-    windows.push(openWindow(`${tag}-minimized`, RED, 80, 80, false, true));
-    await findWindows();
-  }, 45_000);
+    host = openWindows(tag);
+    await findWindows(host);
+  }, STARTUP_MS + DISCOVERY_MS + 15_000);
 
   afterAll(closeWindows);
 

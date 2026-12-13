@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Activity, Bot, FishingHook, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
+  import ProofOutput from './ProofOutput.svelte';
   import { showDecision } from '../lib/decision-tail.svelte';
   import { replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
   import type { Account, Message } from '@boite/contracts';
@@ -21,6 +22,8 @@
   import DecisionCard from './DecisionCard.svelte';
   import MailAccessCard from './MailAccessCard.svelte';
   import Prose from './Prose.svelte';
+  import CommandProof from './CommandProof.svelte';
+  import { readProof } from '../lib/message-display';
   import ChatFile from './ChatFile.svelte';
   import InlineView from './InlineView.svelte';
   import ToolGroup from './ToolGroup.svelte';
@@ -31,15 +34,14 @@
   import { viewAt } from '../lib/inline-view';
   import { headingAt } from '../lib/markdown';
   import KeepaliveMarker from './KeepaliveMarker.svelte';
-  import ErrorCard from './ErrorCard.svelte';
+  import TurnErrorCard from './TurnErrorCard.svelte';
   import AgentNoticeLine from './AgentNoticeLine.svelte';
-  import { retryTurn } from '../lib/composer-edit';
   import WindowCard from './WindowCardLoader.svelte';
   import { keepaliveRun } from '../lib/message-order';
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import AgentAvatar from './agents/AgentAvatar.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
-  import { asksDocked, cardedCall, failedCall, questionDocked } from '../lib/one-status';
+  import { asksDocked, cardResume, cardedCall, failedCall, questionDocked } from '../lib/one-status';
   import { machineAway } from '../lib/machine-away';
   import { textRevision } from '../lib/text-revisions';
 
@@ -139,10 +141,10 @@
   const writtenPlan = (text: string) => message.role === 'assistant' && isWrittenPlan(text);
   /**
    * An error that ended the thread's last turn, at rest, can be answered in
-   * place: the same prompt sent again (`retryTurn`, the turn's own Retry).
+   * place: the turn resumes in its own session (`cardResume`), its prompt is
+   * not sent again.
    */
-  const retryable = $derived(store.openThread?.id === threadId && !store.openThread.archived && !store.busy && store.openThread.turns.at(-1)?.id === message.turnId
-    && !store.composerStates[threadId]?.sending && (store.composerStates[threadId]?.queued.length ?? 0) === 0);
+  const resumable = $derived(store.openThread?.id === threadId ? cardResume(store) : null);
   const end = $derived(to ?? message.parts.length);
   /**
    * A running turn whose machine is out of reach: what it said is its last known
@@ -226,11 +228,15 @@
     <!-- Narration is a class, not another branch: the paragraphs already drawn stay the same nodes when a step arrives after them. -->
     <div class="part" class:narration={narrated} data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
       {#if part.type === 'text'}
+        {@const proof = part.proof && !sliced ? readProof(shownText) : null}
+        {#if part.proof && !sliced?.start}<ProofOutput {store} {threadId} source={part.proofSource} />{/if}
         {#if message.role === 'system'}
           <div class="system-event" data-testid="message-system" role="note" aria-label={strings.chat.system}>
             <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
             <div class="system-copy"><Prose text={shownText} {store} {threadId} /></div>
           </div>
+        {:else if proof}
+          <CommandProof {proof} {store} {threadId} {views} />
         {:else if !sliced && writtenPlan(shownText) && !(index === caretAt && part.complete !== true)}
           {@render plan(shownText)}
         {:else}
@@ -358,9 +364,8 @@
         <WindowCard {store} threadId={message.threadId} agent={agentName ?? (execution ? providerName(store, execution.providerId) : strings.windows.consent.anAgent)} {part} />
       {:else if part.type === 'error'}
         {@const account = store.owner ? signedOut : null}
-        {@const prompt = !account && retryable ? store.openThread?.messages.find(entry => entry.turnId === message.turnId && entry.role === 'user') : undefined}
-        <ErrorCard message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
-          retry={prompt ? () => void retryTurn(store, threadId, prompt) : undefined} />
+        <TurnErrorCard {store} message={part.message} call={failedCall(message)} reconnect={account ? () => store.openConnect(account.providerId, account.id) : undefined}
+          resume={!account && resumable?.turnId === message.turnId ? resumable : null} />
       {/if}
     </div>
     {/if}

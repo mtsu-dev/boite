@@ -119,6 +119,21 @@ test('missing agents offer desktop setup while phone settings show providers', a
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 }, 30_000);
 
+test('the first screen reaches another machine on a short desktop', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 1, mobile: false });
+  try {
+    await page.navigate(`${uiUrl}/?fake=1&uninstalled=1`);
+    const other = id('first-run-other-machine');
+    await page.waitFor(`document.querySelector('${other}')`);
+    await settled();
+    await page.evaluate(`document.querySelector('${other}').scrollIntoView({ block: 'nearest' })`);
+    await page.click(other);
+    await page.waitFor(`document.querySelector('${id('machines-page')}')`);
+  } finally {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
+  }
+}, 30_000);
+
 test('installing a missing agent goes on to its sign-in without a second click or a terminal', async () => {
   await page.navigate(`${uiUrl}/?fake=1&open=recent&uninstalled=1`);
   await page.waitFor(`document.querySelector('${id('nav-settings')}')`);

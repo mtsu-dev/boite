@@ -162,7 +162,7 @@ export class Diagnostics {
   }
 
   async #summarize(records: readonly CoreLogRecord[], since: number, anonymizer: LogAnonymizer, family: Set<string> | null): Promise<DiagnosticSummary> {
-    const { counts, problems, perThread, mentioned } = summarizeDiagnosticRecords(records);
+    const { counts, problems, turnProblems, perThread, mentioned } = summarizeDiagnosticRecords(records);
     const all = this.#core.journal.listThreads();
     const projectPaths = new Map(this.#core.projects.list().map(project => [project.id, project.path]));
     const threads: DiagnosticThread[] = all.filter(thread => (family === null || family.has(thread.id)) && (mentioned.has(thread.id) || (!thread.archived && thread.updatedAt >= since))).map(thread => {
@@ -176,7 +176,7 @@ export class Diagnostics {
     });
     return {
       generatedAt: Date.now(), environment: this.#anonymizeEnvironment(this.environment(), anonymizer),
-      problems,
+      problems, turnProblems,
       threads, logFiles: await this.#core.logs.files(), counts, since,
     };
   }

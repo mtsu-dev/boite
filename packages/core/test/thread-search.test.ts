@@ -97,6 +97,48 @@ test('upgrading a schema 53 journal indexes old visible messages and tracks repl
   }
 });
 
+test('attachment names survive a text-only index upgrade and disappear on replacement or deletion', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-search-files-'));
+  const file = join(dir, 'journal.db');
+  let journal = new Journal(file);
+  try {
+    journal.db.exec(`INSERT INTO threads (id, title, provider_id, account_id, cwd, permission_mode, status, unread, archived, created_at, updated_at, incognito)
+      VALUES ('visible', 'Visible', 'echo', 'echo', '.', 'default', 'idle', 0, 0, 1, 1, 0)`);
+    const pdf: Message = { ...message('old-pdf', 'visible', ''), role: 'assistant', parts: [
+      { type: 'artifact', id: 'hiddenid', mimeType: 'application/pdf', bytes: 42, name: 'C:\\privatefolder\\Résumé.pdf', source: 'confidential/Résumé.pdf' }
+    ] };
+    journal.putMessage(pdf);
+    backfill(journal);
+    // Simulate the old, fully populated text index. Its key is already present.
+    refreshStreamMessageSearch(journal.db, pdf.id, '');
+    journal.deleteSetting('message-search:attachments');
+    journal.close();
+    journal = new Journal(file);
+    backfill(journal);
+    const search = (query: string) => searchThreadMessages(journal.db, query);
+    expect(search('resume.pdf')).toMatchObject([{ messageId: pdf.id, snippet: 'Résumé.pdf' }]);
+    for (const word of ['privatefolder', 'confidential', 'hiddenid']) {
+      expect(journal.db.query('SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?').all(word)).toEqual([]);
+    }
+    journal.putMessage({ ...pdf, parts: [{ type: 'file', name: '/privatefolder/Report.pdf', mimeType: 'application/pdf', data: 'hiddenbytes' }] });
+    expect(search('resume')).toEqual([]);
+    expect(search('report')).toMatchObject([{ messageId: pdf.id, snippet: 'Report.pdf' }]);
+    expect(search('hiddenbytes')).toEqual([]);
+    journal.db.query('DELETE FROM messages WHERE id = ?').run(pdf.id);
+    expect(search('report')).toEqual([]);
+    journal.putMessage({ ...message('live', 'visible', 'Look'), role: 'assistant', state: 'streaming' });
+    journal.stream.setMessagePart('live', 1, { type: 'image', mimeType: 'image/png', data: '', alt: 'privatefolder/photo.png' });
+    journal.persistMessages();
+    expect(search('look photo')).toMatchObject([{ messageId: 'live', snippet: 'Look photo.png' }]);
+    journal.stream.setMessagePart('live', 1, { type: 'thinking', text: 'hidden' });
+    journal.persistMessages();
+    expect(journal.db.query("SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'photo'").all()).toEqual([]);
+  } finally {
+    journal.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('threads.search ranks the best message per thread and respects archive and removal through the RPC', async () => {
   core = await startTestCore();
   const client = await core.connect();
@@ -104,6 +146,10 @@ test('threads.search ranks the best message per thread and respects archive and 
   const { threadId: second } = await echoThread(core, client, 'Second');
   const { threadId: third } = await echoThread(core, client, 'Third');
   const journal = core.core.journal;
+  journal.putMessage({ ...message('published', first, ''), role: 'assistant', parts: [
+    { type: 'artifact', id: 'snapshot', mimeType: 'application/pdf', bytes: 42, name: 'Invoice.pdf', source: 'internal/Invoice.pdf' }
+  ] });
+  expect((await client.call('threads.search', { query: 'invoice.pdf' })).matches).toMatchObject([{ messageId: 'published', snippet: 'Invoice.pdf' }]);
   journal.putMessage(message('first', first, 'Opus Arasoft is the rollout name'));
   journal.putMessage(message('first-later', first, 'Opus launched at Arasoft', 30));
   journal.putMessage(message('second', second, 'Arasoft uses Opus', 20));

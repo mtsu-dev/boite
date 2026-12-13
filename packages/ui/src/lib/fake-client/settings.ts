@@ -74,7 +74,8 @@ export function settingsMethods(ctx: FakeContext) {
       }
       const parsed = parseKeybindingEntry(command, chord);
       if (!parsed.ok) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `chord: ${parsed.reason}` });
-      ctx.keybindings = { ...ctx.keybindings, bindings: { ...ctx.keybindings.bindings, [command]: parsed.entry } };
+      // The core rewrites the file and reads it back: the line it had refused for this command is gone.
+      ctx.keybindings = { ...ctx.keybindings, bindings: { ...ctx.keybindings.bindings, [command]: parsed.entry }, errors: ctx.keybindings.errors.filter((error) => !error.startsWith(`keybindings.json: "${command}"`)) };
       ctx.emit('keybindings.updated', structuredClone(ctx.keybindings));
       return structuredClone(ctx.keybindings);
     },
@@ -83,7 +84,8 @@ export function settingsMethods(ctx: FakeContext) {
       const bindings = { ...ctx.keybindings.bindings };
       if (command === undefined) for (const id of KEYBINDING_COMMANDS) delete bindings[id];
       else delete bindings[command];
-      ctx.keybindings = { ...ctx.keybindings, bindings };
+      const errors = ctx.keybindings.errors.filter((error) => command !== undefined && !error.startsWith(`keybindings.json: "${command}"`));
+      ctx.keybindings = { ...ctx.keybindings, bindings, errors };
       ctx.emit('keybindings.updated', structuredClone(ctx.keybindings));
       return structuredClone(ctx.keybindings);
     },

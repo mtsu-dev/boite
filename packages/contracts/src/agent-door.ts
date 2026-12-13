@@ -43,6 +43,7 @@ export interface AgentWhere {
   cwd: string;
   branch: string | null;
   worktree: boolean;
+  worktreeStart?: ThreadSummary['worktreeStart'];
   providerId: ProviderId;
   model: string;
 }

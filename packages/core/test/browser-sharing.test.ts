@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { connect } from '../src/client.ts';
 import { Cdp } from '../src/browser/cdp.ts';
 import { gpuArgs, renderScale, waitForEndpoint } from '../src/browser/chromium.ts';
+import { TabSleep, type Sleeper } from '../src/browser/sleep.ts';
 import { createBrowserFixture, jpegSize, picture } from './browser/fixture.ts';
 import { waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -54,15 +55,18 @@ real('a frame asked for before a profile change cannot reopen the retired screen
   harness.core.browser.sleepAfterMs = 40;
   await evaluate("document.title = 'Old profile'", tabId);
   await waitFor(() => harness.core.browser.asleep(tabId), 5000);
-  const waking = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
-  const send = Cdp.prototype.send;
-  const relay = spyOn(Cdp.prototype, 'send').mockImplementation(async function <T>(this: Cdp, method: string, params: Record<string, unknown> = {}, session?: string, timeoutMs?: number): Promise<T> {
-    if (method === 'Page.setWebLifecycleState' && params.state === 'active') { waking.resolve(); await resume.promise; }
-    return send.call(this, method, params, session, timeoutMs) as Promise<T>;
+  const awake = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const wake = TabSleep.prototype.wake;
+  // Hold the frame after the real wake, outside the deadline for each DevTools call.
+  // Starting the other profile can take longer than that deadline.
+  const relay = spyOn(TabSleep.prototype, 'wake').mockImplementationOnce(async function (this: TabSleep<Sleeper>, tab) {
+    await wake.call(this, tab);
+    awake.resolve();
+    await resume.promise;
   });
   try {
     const pending = thrown(owner.call('browser.remoteFrame', { threadId, tabId }));
-    await waking.promise;
+    await Promise.race([awake.promise, pending.then(rethrow => rethrow())]);
     await owner.call('browser.command', { threadId, tabId, action: { kind: 'profile-switch', profile: 'private' } });
     resume.resolve();
     expect(await pending).toThrow('browser tab changed profiles');

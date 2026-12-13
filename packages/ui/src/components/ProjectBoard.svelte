@@ -6,11 +6,12 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { MessagesSquare, Play, Plus, Puzzle } from '@lucide/svelte';
-  import { TODO_TEXT_MAX, type SharedBoardCommand, type SharedProjectThread, type ThreadId, type Todo } from '@boite/contracts';
+  import { CONVERSATION_PROFILE_ID, TODO_TEXT_MAX, threadBusy, type SharedBoardCommand, type SharedProjectThread, type ThreadId, type Todo } from '@boite/contracts';
+  import { confirm } from '../lib/confirm.svelte';
   import { BOARD_COLUMNS, cardColumn, type BoardColumn } from '../lib/board';
   import { separator, type MenuItem } from '../lib/menu';
   import { fill, strings } from '../lib/strings';
-  import { count as countText } from '../lib/format';
+  import { count as countText, titleFrom } from '../lib/format';
   import { errorText } from '../lib/errors';
   import { secureId } from '../lib/secure-id';
   import { sameSharedProject, sharedTodo } from '../lib/shared-ui';
@@ -89,8 +90,53 @@
   }
 
   async function resume(todo: Todo): Promise<void> {
+    error = '';
     if (scope && todo.shared?.card.assignment && localWorker(todo)) await store.shared.call('sharedBoard.start', {...scope, threadId: todo.shared.card.assignment.worker.threadId, cardId: todo.id, claimId: todo.shared.card.assignment.claimId});
-    else if (!scope) await store.resumeCardGoal(threadId, todo);
+    else if (!scope && await approveStart(todo)) await store.resumeCardGoal(threadId, todo);
+  }
+
+  /** A new card inherits the open thread's model, but not its delegation
+   * profiles. An existing conversation may have a separate reviewer. */
+  async function approveStart(todo: Todo): Promise<boolean> {
+    const client = store.client;
+    const origin = threadId;
+    if (!client) return false;
+    const linked = todo.goalThreadId;
+    const readThread = () => linked
+      ? client.call('threads.get', { threadId: linked, limit: 1, compactToolParts: true })
+      : store.openThread;
+    const from = await readThread();
+    if (!from || from.id !== (linked ?? origin)) return false;
+    const { providerId, accountId, model: selectedModel } = from;
+    const models = store.providerOf(providerId)?.models ?? [];
+    const fallback = linked ? null : models.find(model => model.default)?.id ?? models[0]?.id;
+    const model = selectedModel ?? fallback ?? fill(strings.board.defaultModel, { provider: providerId });
+    const profiles = linked ? (await client.call('delegation.get', { threadId: linked })).config.profiles : [];
+    const reviewer = profiles.find(p => p.id.toLowerCase() === 'reviewer' || p.name.trim().toLowerCase() === 'reviewer')
+      ?? profiles.find(p => p.id === CONVERSATION_PROFILE_ID);
+    const current = (hasGoal = false) => {
+      if (store.client !== client || threadId !== origin || scope) return false;
+      const card = todos.find(card => card.id === todo.id && card.goalThreadId === linked && card.text === todo.text);
+      if (!card) return false;
+      if (card.goal || (linked && hasGoal)) { error = strings.board.goalPresent; return false; }
+      return true;
+    };
+    if (!current(!!from.activity?.goal)) return false;
+    const accepted = await confirm.ask({
+      title: strings.board.startTitle,
+      body: fill(strings.board.startBody, { card: titleFrom(todo.text, 100), model, reviewer: reviewer?.model ?? model }),
+      confirmLabel: strings.board.start,
+      cancelLabel: strings.common.cancel
+    });
+    if (!accepted || !current()) return false;
+    // Plain goals do not appear on cards. Recheck the thread even on older cores.
+    const latest = await readThread();
+    if (!current(!!latest?.activity?.goal)) return false;
+    if (!latest || latest.id !== from.id || latest.model !== selectedModel || latest.accountId !== accountId || latest.providerId !== providerId) {
+      error = strings.board.modelChanged;
+      return false;
+    }
+    return true;
   }
 
   function columnOf(todo: Todo): Column {
@@ -113,8 +159,8 @@
   async function move(todo: Todo, to: Column): Promise<void> {
     // A card whose conversation is being made waits for it: a second move would race the link the start writes.
     if (columnOf(todo) === to || starting.includes(todo.id)) return;
-    if (pager) goTo(COLUMNS.indexOf(to));
     if (scope && todo.shared) {
+      if (pager) goTo(COLUMNS.indexOf(to));
       error = '';
       starting = [...starting, todo.id];
       try {
@@ -126,21 +172,48 @@
       finally { starting = starting.filter(id => id !== todo.id); }
       return;
     }
+    if (scope || todo.shared) return;
+    error = '';
     if (to === 'doing' && !todo.goalThreadId) {
-      starting = [...starting, todo.id];
-      try { await store.startCardGoal(threadId, todo); }
+      try {
+        if (!await approveStart(todo)) return;
+        starting = [...starting, todo.id];
+        if (pager) goTo(COLUMNS.indexOf(to));
+        await store.startCardGoal(threadId, todo);
+      } catch (e) { error = errorText(e); }
       finally { starting = starting.filter((id) => id !== todo.id); }
       return;
     }
+    const linked = todo.goalThreadId;
+    let detach: { threadId: ThreadId; stop: boolean } | undefined;
+    if (to === 'todo' && linked) {
+      const thread = store.threads.find(thread => thread.id === linked);
+      const active = todo.goal?.status === 'active' || thread && threadBusy(thread);
+      const origin = threadId;
+      const client = store.client;
+      const choice = active ? await confirm.choose({
+        title: strings.board.returnTitle,
+        body: fill(strings.board.returnBody, { card: titleFrom(todo.text, 100) }),
+        cancelLabel: strings.common.cancel,
+        altLabel: strings.board.detach,
+        confirmLabel: strings.board.stop,
+        danger: true
+      }) : 'alt';
+      if (choice === 'cancel' || threadId !== origin || client !== store.client || scope) return;
+      detach = { threadId: linked, stop: choice === 'confirm' };
+    }
     moving = { ...moving, [todo.id]: to };
+    let moved = false;
     try {
-      if (to === 'todo') await store.updateTodo(threadId, todo.id, { status: 'open', ...(todo.goalThreadId ? { goalThreadId: null } : {}) });
-      else await store.updateTodo(threadId, todo.id, { status: to === 'doing' ? 'open' : to === 'review' ? 'claimed' : 'done' });
+      moved = detach
+        ? await store.updateTodo(threadId, todo.id, { status: 'open', goalThreadId: null }, detach)
+        : await store.updateTodo(threadId, todo.id, { status: to === 'done' ? 'done' : to === 'review' ? 'claimed' : 'open' });
     } finally {
       // The answer brought the list that places it; a refusal puts it back, its reason in the error.
       const { [todo.id]: _done, ...rest } = moving;
       moving = rest;
     }
+    if (moved && pager) goTo(COLUMNS.indexOf(to));
   }
 
   /**

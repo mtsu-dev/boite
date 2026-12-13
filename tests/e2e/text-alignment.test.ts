@@ -85,14 +85,19 @@ test('text and icons share a vertical centre across reading fonts, menus and pho
     await page.click('[data-testid="subscription-proxy-enabled"]');
     await page.waitFor(`document.querySelector('[data-testid="subscription-proxy-off"]')`);
     await page.evaluate(`__boiteTest.workspace.active.showSettings('machines')`);
-    await page.waitFor(`document.querySelector('[data-testid="updates-check-all"] .ui-label') && document.querySelector('[data-testid="updates-run-all"] .ui-label') && document.querySelector('[data-testid="group-add-device"] .ui-label')`);
+    await page.waitFor(`document.querySelector('[data-testid="group-add-device"] .ui-label')`);
     // The settings bar carries the page's title and its "i"; the page's own heading steps aside.
     expect((await page.text('[data-testid="settings"] h1 .ui-label')).trim()).toBe('Machines and updates');
     for (const result of await labelOffsets(page, [
       ['[data-testid="settings"] h1 .info-tip', '[data-testid="settings"] h1 .ui-label'],
+      ['[data-testid="group-add-device"] svg', '[data-testid="group-add-device"] .ui-label'],
+    ])) expect(Math.abs(result.offset), `${font}: machine list`).toBeLessThanOrEqual(0.8);
+    // The release card stands in the Updates tab beside the list.
+    await page.click('[data-testid="machines-tab-updates"]');
+    await page.waitFor(`document.querySelector('[data-testid="updates-check-all"] .ui-label') && document.querySelector('[data-testid="updates-run-all"] .ui-label')`);
+    for (const result of await labelOffsets(page, [
       ['[data-testid="updates-check-all"] svg', '[data-testid="updates-check-all"] .ui-label'],
       ['[data-testid="updates-run-all"] svg', '[data-testid="updates-run-all"] .ui-label'],
-      ['[data-testid="group-add-device"] svg', '[data-testid="group-add-device"] .ui-label'],
     ])) expect(Math.abs(result.offset), `${font}: machine updates`).toBeLessThanOrEqual(0.8);
     // The agents and their versions are on Providers, under a title of the page's own level.
     await page.evaluate(`__boiteTest.workspace.active.showSettings('accounts')`);

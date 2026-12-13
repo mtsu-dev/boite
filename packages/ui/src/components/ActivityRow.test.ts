@@ -5,6 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { activityFeed, feedGroups } from '../lib/activity-feed';
+import { activityReturn } from '../lib/activity-return.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import ActivityRow from './ActivityRow.svelte';
 import ContactInboxRows from './home/ContactInboxRows.svelte';
@@ -16,6 +17,8 @@ const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolv
 afterEach(async () => {
   if (mounted) await unmount(mounted);
   mounted = undefined;
+  activityReturn.away = null;
+  vi.restoreAllMocks();
   store?.detach(); client?.close();
   document.body.innerHTML = ''; localStorage.clear();
 });
@@ -97,6 +100,28 @@ test('a permission reads whole under its row and Allow once approves it there; i
   skip.click(); await settle();
   expect(answer).toHaveBeenCalledWith(child.id, 'q');
   expect(store.openThread?.id).toBe(opened);
+});
+
+test.each(['question', 'permission'])("a parent opens its helper's %s without offering to settle it from a summary", async kind => {
+  const { parent, child } = await rows('bun test');
+  // The pending request can reach Activity before the summaries report a waiting thread.
+  const threads = [parent, child].map(thread => ({ ...thread, status: 'idle' as const, openQuestions: 0, unread: false }));
+  store.threads = threads;
+  if (kind === 'question') store.pendingPermissions = [];
+  else {
+    store.pendingQuestions = [];
+    store.pendingPermissions = [{ ...store.pendingPermissions[0]!, threadId: child.id }];
+  }
+  const machine = { id: 'local', label: 'Local', store };
+  const [group] = feedGroups(activityFeed(threads.map(thread => ({ machine, thread, project: undefined }))));
+  expect(group?.row.thread.id).toBe(parent.id);
+  expect(group?.helpers[0]?.thread.id).toBe(child.id);
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue(undefined);
+  mounted = mount(ActivityRow, { target: document.body, props: { ...group!, now: Date.now() } });
+  await settle();
+  expect(document.querySelector('[data-testid=thread-verb-secondary]')).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=thread-verb]')!.click();
+  expect(select).toHaveBeenCalledWith(store, child.id);
 });
 
 test('Deny settles the permission in place, with the request the row shows', async () => {

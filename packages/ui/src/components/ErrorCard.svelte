@@ -10,9 +10,14 @@
    * cause in one sentence under it, then one action (Retry, or Reconnect) and
    * the technical details folded beside it: the agent's full message, and the
    * exit code and log of the command it stopped on (`call`). Nothing else in
-   * the turn says it again. `retry` sends the turn's prompt again.
+   * the turn says it again. `retry` resumes the turn (`TurnErrorCard`),
+   * under `retryLabel`; `planned` is the line of the resume the core will
+   * send by itself and `more` the way to give it up.
    */
-  let { message, reconnect, retry, call = null, history }: { message: string; reconnect?: () => void; retry?: () => void; call?: FailedCall | null; history?: Snippet } = $props();
+  let { message, reconnect, retry, retryLabel = strings.chat.retry, retryDisabled = false, planned, more, call = null, history }: {
+    message: string; reconnect?: () => void; retry?: () => void; retryLabel?: string; retryDisabled?: boolean;
+    planned?: Snippet; more?: Snippet; call?: FailedCall | null; history?: Snippet;
+  } = $props();
 
   // Prefer the specific refusal over the provider's generic server-error prefix.
   const code = /\b(?:API Error|HTTP(?: status)?|status)[\s:]+([45]\d{2})\b/i;
@@ -31,12 +36,14 @@
   {#if reconnect}
     <button type="button" class="small" data-testid="error-reconnect" onclick={reconnect}><span class="ui-label">{strings.connect.reconnect}</span></button>
   {:else if retry}
-    <button type="button" class="small" data-testid="error-retry" onclick={retry}><RotateCcw /><span class="ui-label">{strings.chat.retry}</span></button>
+    <button type="button" class="small" data-testid="error-retry" disabled={retryDisabled} onclick={retry}><RotateCcw /><span class="ui-label">{retryLabel}</span></button>
+    {#if more}{@render more()}{/if}
   {/if}
 {/snippet}
 
 <!-- The one notice form (Notice.svelte): the danger mark, what it means, the cause, one action; the technical part folded under them. -->
 <Notice icon={CircleAlert} tone="danger" testid="error-part" {title} meta={status} detail={description} ids={{ title: 'error-title', meta: 'error-code', detail: 'error-description' }} actions={reconnect || retry ? act : undefined}>
+  {#if planned}<span class="planned">{@render planned()}</span>{/if}
   {#if history}
     <span class="fold">{@render history()}</span>
   {:else if detailed}
@@ -48,7 +55,7 @@
 </Notice>
 
 <style>
-  .fold { display: block; min-width: 0; margin-top: 2px; }
+  .fold, .planned { display: block; min-width: 0; margin-top: 2px; }
   summary { display: flex; align-items: center; gap: 5px; width: fit-content; min-height: var(--control-sm); color: var(--color-muted-foreground); font-size: var(--text-xs); cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
   summary::-webkit-details-marker { display: none; }
   summary:hover { color: var(--color-foreground); }

@@ -108,7 +108,10 @@
   const ownLabel = $derived(own !== null && spent! - own >= 1000 ? fill(strings.chat.turnOwnTime, { time: elapsed(own) }) : undefined);
   /** A compaction inside a turn counts from when its phase began, which an older core does not send. */
   const compactionSpent = $derived(compactOperation ? spent : observed?.since == null ? null : Math.max(0, now - observed.since));
-  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed : running ? strings.chat.workingFor : turn.status === 'stopped' ? strings.chat.stoppedAfter : strings.chat.workedFor);
+  /** The line names which duration it reads: a request carried over several turns says "in total", this reply's share beside it. */
+  const elapsedLabel = $derived(compactOperation ? turn.status === 'done' ? strings.chat.compactedFor : strings.chat.compactionElapsed
+    : running ? ownLabel ? strings.chat.workingForTotal : strings.chat.workingFor
+    : turn.status === 'stopped' ? strings.chat.stoppedAfter : ownLabel ? strings.chat.workedForTotal : strings.chat.workedFor);
   const usage = $derived(turn.usage);
   const total = $derived(usage === null ? 0 : totalTokens(usage));
   const breakdown = $derived(usage === null ? '' : [
@@ -142,7 +145,7 @@
   const finishedLabel = $derived(turn.finishedAt === null ? '' : saidStopped ? clockTime(turn.finishedAt) : fill(turn.status === 'error' ? strings.chat.failedAt : turn.status === 'stopped' ? strings.chat.stoppedAt : strings.chat.finishedAt, { time: clockTime(turn.finishedAt) }));
   const tokensLabel = $derived(`${formatTokens(total)} ${total === 1 ? strings.units.tokenOne : strings.units.tokens}`);
   /** Where there is no pointer, a settled line says how long it worked at rest; when it ended and what it spent wait behind one "i". */
-  const details = $derived([finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));
+  const details = $derived([ownLabel ?? '', finishedLabel, total > 0 ? tokensLabel : ''].filter(Boolean).join(' · '));
 </script>
 
 {#snippet metric(id: string, text: string | null, title?: string, quiet = false, meta = false)}
@@ -169,6 +172,10 @@
     {/if}
     {#if wait >= 1000 && !held && !stale && !compactOperation}
       {@render metric('turn-waited', fill(strings.chat.waitedForYou, { time: elapsed(wait) }))}
+    {/if}
+    {#if ownLabel && own !== null && !stale && !starting && !held}
+      <!-- This reply's own share, beside the total it is part of; where there is no pointer, the "i" says it too. -->
+      {@render metric('turn-own-time', fill(strings.chat.turnOwnShare, { time: elapsed(own) }), ownLabel, false, true)}
     {/if}
     {#if compactOperation && (turn.status === 'error' || turn.status === 'stopped')}
       {@render metric('compaction-result', label)}

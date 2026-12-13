@@ -74,6 +74,18 @@
   let pickPending = $state(false);
   /** Shared by every machine; each is resolved to an account of this one (`lib/model-favorites.svelte.ts`). */
   const favorites = $derived(store.favorites);
+  // The account label disambiguates two logins, never two efforts of the same login.
+  const favoriteKey = (entry: ResolvedFavorite) => JSON.stringify([entry.providerId, entry.model.id]);
+  const multipleAccounts = $derived.by(() => {
+    const first = new Map<string, string>();
+    const repeated = new Set<string>();
+    for (const entry of favorites) {
+      const key = favoriteKey(entry);
+      if (!first.has(key)) first.set(key, entry.accountId);
+      else if (first.get(key) !== entry.accountId) repeated.add(key);
+    }
+    return repeated;
+  });
   const favoriteSet = $derived.by(() => favoriteIds(favorites.filter(entry => entry.effort === undefined ||
     entry.effort === entry.model.effort?.default), shown?.id, shownAccountId));
   function favorite(model: ModelInfo): boolean {
@@ -227,16 +239,28 @@
     const rail = menu.querySelector<HTMLElement>('[data-testid=picker-rail-tiles]');
     const tile = rail?.querySelector<HTMLElement>(`[data-provider="${current}"]`);
     if (!rail || !tile) return;
-    const railBox = rail.getBoundingClientRect();
-    const tileBox = tile.getBoundingClientRect();
-    if (!window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
-      if (tileBox.bottom > railBox.bottom) rail.scrollTop += tileBox.bottom - railBox.bottom;
-      else if (tileBox.top < railBox.top) rail.scrollTop -= railBox.top - tileBox.top;
-      return;
-    }
-    const visibleRight = railBox.right - (parseFloat(getComputedStyle(rail).paddingRight) || 0);
-    if (tileBox.right > visibleRight) rail.scrollLeft += tileBox.right - visibleRight;
-    else if (tileBox.left < railBox.left) rail.scrollLeft -= railBox.left - tileBox.left;
+    const frame = requestAnimationFrame(() => {
+      const railBox = rail.getBoundingClientRect();
+      const tileBox = tile.getBoundingClientRect();
+      if (!window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
+        if (tileBox.bottom > railBox.bottom) rail.scrollTop += tileBox.bottom - railBox.bottom;
+        else if (tileBox.top < railBox.top) rail.scrollTop -= railBox.top - tileBox.top;
+        return;
+      }
+      const visibleRight = railBox.right - (parseFloat(getComputedStyle(rail).paddingRight) || 0);
+      if (tileBox.right > visibleRight) rail.scrollLeft += tileBox.right - visibleRight;
+      else if (tileBox.left < railBox.left) rail.scrollLeft -= railBox.left - tileBox.left;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // Keep the list and any shared model rows across account changes, but
+  // start at the top of each catalogue as a fresh list would.
+  let list = $state<HTMLDivElement>();
+  $effect(() => {
+    void shown?.id;
+    void shownAccountId;
+    if (list) list.scrollTop = 0;
   });
 
   let currentModels = $derived(shownModels.filter((m) => !m.legacy));
@@ -482,7 +506,7 @@
       {#each favorites as entry (`${entry.providerId}:${entry.accountId}:${entry.model.id}:${entry.effort ?? ''}`)}
         <div class="model-entry">
           <button type="button" class="row model favorite-row" role="menuitem" data-row data-testid="favorite-model" title={entry.items[0]?.model.id ?? entry.model.id} disabled={disabled || pickPending || !store.providerOf(entry.providerId)?.available} onclick={() => void pickFavorite(entry)}>
-            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if favorites.some(other => other.providerId === entry.providerId && other.model.id === entry.model.id && other.accountId !== entry.accountId)}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
+            <ProviderLogo providerId={entry.providerId} size={16} /><span class="name">{entry.model.name}{#if entry.effort}<span class="account-label">{entry.model.effort?.levels.find(level => level.id === entry.effort)?.label ?? entry.effort}</span>{/if}{#if modelSource(entry.model)}<span class="account-label">{modelSource(entry.model)}</span>{/if}{#if multipleAccounts.has(favoriteKey(entry))}<span class="account-label">{store.accountOf(entry.accountId)?.label}</span>{/if}</span>
           </button>
           {#if store.owner}
             <button type="button" class="favorite-button" aria-label={strings.composer.unfavorite} title={strings.composer.unfavorite} onclick={() => store.removeFavorite(entry)}><Star size={14} fill="currentColor" /></button>
@@ -498,8 +522,7 @@
       <!-- The search shares the name's line, so the list keeps that row for models. -->
       {#if !needsInstall && !pending}<div class="head-search"><ModelSearch bind:value={modelQuery} bind:input={searchBox} /></div>{/if}
     </div>
-    {#key `${shown?.id}:${shownAccountId}`}
-    <div class="model-list">
+    <div class="model-list" bind:this={list}>
     {#if locked && seats.length > 1}
       <span class="locked-note">{strings.composer.lockedHint}</span>
     {/if}
@@ -570,7 +593,6 @@
       {/if}
     {/if}
     </div>
-    {/key}
     {/if}
   </div>
 </div>
@@ -720,11 +742,7 @@
     white-space: nowrap;
   }
 
-  .locked-note {
-    padding: 0 4px 6px;
-    font-size: var(--text-sm);
-    color: var(--color-muted-foreground);
-  }
+  .locked-note { padding: 0 4px 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
 
   .to-settings {
     align-self: flex-start;

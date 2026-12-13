@@ -188,6 +188,14 @@ test('each row says where its updates stand and one button checks every machine'
   flushSync();
   expect([version('source'), version('target')]).toEqual([null, '0.9.0']);
 
+  // The page opens on the machines; the tab beside counts what it would install, and a state with something to do opens it.
+  expect(query('[data-testid="machines-tab-machines"]').getAttribute('aria-selected')).toBe('true');
+  expect(query('[data-testid="machines-tab-pending"]').textContent).toContain(fill(strings.machines.tabs.pending, { count: '1' }));
+  expect(document.querySelector('[data-testid="app-updates-card"]')).toBeNull();
+  query<HTMLButtonElement>('[data-machine-id="target"] [data-testid="machine-updates-state"]').click();
+  flushSync();
+  expect(query('[data-testid="machines-tab-updates"]').getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelector('[data-testid="machine-card"]')).toBeNull();
   const checks = [source, target].map(machine => vi.spyOn(machine.store, 'loadHarnessUpdates').mockResolvedValue());
   const server = vi.spyOn(target.store.serverUpdater, 'load').mockResolvedValue();
   query<HTMLButtonElement>('[data-testid="updates-check-all"]').click();
@@ -198,6 +206,8 @@ test('each row says where its updates stand and one button checks every machine'
 
 test('a managed server\'s row chooses its channel as the app\'s card does: Release at once, Nightly only once the dialog is confirmed', async () => {
   const { target } = await setup();
+  query<HTMLButtonElement>('[data-testid="machines-tab-updates"]').click();
+  flushSync();
   const row = `[data-machine-id="${target.id}"]`;
   const button = (channel: 'stable' | 'nightly') => document.querySelector<HTMLButtonElement>(`${row} [data-testid="machine-server-channel-${channel}"]`);
   await vi.waitFor(() => { flushSync(); expect(button('stable')?.getAttribute('aria-pressed')).toBe('true'); });
@@ -441,4 +451,46 @@ test('an emptied machine name says why until the field is left or Escape restore
   name().dispatchEvent(new FocusEvent('blur'));
   flushSync();
   expect(document.querySelector('[data-machine-id="source"] [data-testid="machine-rename-full"]')).toBeNull();
+});
+
+test('the page opens on the machines, the updates in the tab beside them: arrows walk the tabs, and a link to the updates card opens its tab', async () => {
+  await setup();
+  const tab = (id: string) => query<HTMLButtonElement>(`[data-testid="machines-tab-${id}"]`);
+  const selected = () => ['machines', 'updates'].filter((id) => tab(id).getAttribute('aria-selected') === 'true');
+  expect([query('[data-testid="machines-tabs"]').getAttribute('role'), selected()]).toEqual(['tablist', ['machines']]);
+  // The machines first, their group and its ways to connect, no updates card above them.
+  expect(document.querySelectorAll('[data-testid="machine-card"]')).toHaveLength(2);
+  expect(query('[data-testid="group-connect"]')).toBeTruthy();
+  expect(document.querySelector('[data-testid="app-updates-card"]')).toBeNull();
+  const press = (key: string) => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  tab('machines').focus();
+  press('ArrowRight');
+  await vi.waitFor(() => { flushSync(); expect(document.activeElement).toBe(tab('updates')); });
+  expect([selected(), tab('updates').tabIndex, tab('machines').tabIndex]).toEqual([['updates'], 0, -1]);
+  expect(query('[data-testid="app-updates-card"]').closest('[role=tabpanel]')!.getAttribute('aria-labelledby')).toBe(tab('updates').id);
+  expect(document.querySelector('[data-testid="machine-card"]')).toBeNull();
+  press('Home');
+  await vi.waitFor(() => { flushSync(); expect(document.activeElement).toBe(tab('machines')); });
+  expect(selected()).toEqual(['machines']);
+  // A link to the updates card (the tray's update, the settings search) opens its tab; one to the group, the machines'.
+  primary.showSettings('machines', 'updates');
+  flushSync();
+  expect(selected()).toEqual(['updates']);
+  primary.showSettings('machines', 'group');
+  flushSync();
+  expect(selected()).toEqual(['machines']);
+  // The window crossing the phone width draws the page again: the tab picked since stays, the link is not followed twice.
+  tab('updates').click();
+  flushSync();
+  const remount = async () => {
+    await unmount(mounted!);
+    mounted = mount(MachinesPage, { target: document.body, props: { mobile: false } });
+    flushSync();
+  };
+  await remount();
+  expect(selected()).toEqual(['updates']);
+  // Settings left: the next visit opens on the machines again.
+  primary.showSettings('home');
+  await remount();
+  expect(selected()).toEqual(['machines']);
 });

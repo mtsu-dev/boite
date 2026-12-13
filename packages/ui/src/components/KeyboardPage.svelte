@@ -12,6 +12,7 @@
   import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordParts, isDefaultKeys, isMac, keyHolder, pressReaches } from '../lib/keybindings';
   import { recordingWheel } from '../lib/zoom';
   import { experimentOn } from '../lib/experiments.svelte';
+  import { explainKeybindingError } from '../lib/keybinding-problems';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -89,6 +90,9 @@
       .map((group) => ({ id: group.id, rows: group.rows.filter((row) => row.words.some((word) => word.includes(needle))) }))
       .filter((group) => group.rows.length > 0);
   });
+  /** The lines the core left out, each told as a command, the keys it asked for and why, in the app's language. */
+  let refused = $derived((store.keybindings?.errors ?? []).map((raw) => explainKeybindingError(raw, mac)));
+  let page = $state<HTMLElement>();
   let customCount = $derived(Object.keys(store.keybindings?.bindings ?? {}).length);
   let anyCustom = $derived(customCount > 0);
   /** File keys on keys another command holds: refused here, since only one of the two could run. */
@@ -123,6 +127,21 @@
     if ((event.key !== 'Enter' && event.key !== ' ') || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     if (!event.repeat) start(id, index);
+  }
+
+  /**
+   * From a refused line to its row, listening: the filter clears so the row is
+   * there, and the focus moves into it so the recording outlives the move. The
+   * chord pressed then goes through `save`, conflicts included; the file only
+   * changes once the user has pressed one.
+   */
+  async function recordFor(id: KeybindingCommand) {
+    filter = '';
+    start(id, 0);
+    await tick();
+    const row = page?.querySelector<HTMLElement>(`[data-testid=keybinding-row][data-command="${id}"]`);
+    row?.scrollIntoView({ block: 'center' });
+    row?.querySelector<HTMLButtonElement>('.keys button')?.focus({ preventScroll: true });
   }
 
   function stop() {
@@ -347,7 +366,7 @@
   <button class="quiet small" onclick={stop}><span class="ui-label">{strings.common.cancel}</span></button>
 {/snippet}
 
-<div class="page" data-testid="keyboard-page">
+<div class="page" data-testid="keyboard-page" bind:this={page}>
   <!-- Reset all shares the filter's line: coming or going, it never moves the rows under the pointer. -->
   <div class="bar">
     {#if anyCustom && confirmingReset}
@@ -369,12 +388,28 @@
     {/if}
   </div>
 
-  {#if store.keybindings && (store.keybindings.errors.length > 0 || duplicates.length > 0)}
+  {#if refused.length > 0 || duplicates.length > 0}
     <SettingsSection class="problems" title={strings.keyboard.problems} testid="keybinding-problems">
       <p class="intro">{strings.keyboard.problemsHint}</p>
       <ul class="problem-list">
-        {#each store.keybindings.errors as error (error)}
-          <li class="mono" data-testid="keybinding-error">{error}</li>
+        {#each refused as line (line.raw)}
+          <li class="problem" data-testid="keybinding-error" data-kind={line.kind} data-command={line.command ?? undefined} title={line.raw}>
+            <div class="problem-text">
+              <span class="problem-head">
+                <span class="ui-label" data-testid="keybinding-error-command">{line.command ? fill(strings.keyboard.refusedFor, { command: commandLabel(line.command) }) : strings.keyboard.wholeFile}</span>
+                {#if line.keys}
+                  <span class="caps" role="img" aria-label="{strings.keyboard.refusedKeys}: {line.keys.join('+')}" data-testid="keybinding-error-keys">
+                    {#each line.keys as part, index (index)}{#if index > 0}<span class="plus ui-label">+</span>{/if}<kbd class="kbd refused">{part}</kbd>{/each}
+                  </span>
+                {/if}
+              </span>
+              <span class="problem-reason" data-testid="keybinding-error-reason">{line.reason}</span>
+            </div>
+            {#if line.command}
+              {@const id = line.command}
+              <button class="small" data-testid="keybinding-error-record" disabled={busy || recording?.id === id} onclick={() => void recordFor(id)}><span class="ui-label">{strings.keyboard.recordOther}</span></button>
+            {/if}
+          </li>
         {/each}
         {#each duplicates as duplicate (duplicate.id)}
           <li data-testid="keybinding-error" data-command={duplicate.id}>{duplicate.text}</li>
@@ -666,13 +701,46 @@
     border-color: var(--color-danger);
   }
   .problem-list {
-    margin: 8px 0 0;
-    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
   }
-  .problem-list li {
+  .problem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    padding: var(--space-2) 0;
+    border-top: 1px solid var(--color-border);
+  }
+  .problem-text {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 16rem;
+  }
+  .problem-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
     font-size: var(--text-sm);
-    margin-bottom: 4px;
   }
+  .problem-reason {
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--color-muted-foreground);
+  }
+  .kbd.refused {
+    text-decoration: line-through;
+    text-decoration-color: var(--color-danger);
+  }
+  .problem button { flex: none; }
 
   .file {
     display: flex;

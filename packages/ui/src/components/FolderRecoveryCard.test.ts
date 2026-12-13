@@ -145,3 +145,23 @@ test('the buttons wait for the connection', async ({ ready }) => {
   flushSync();
   expect([button('check'), button('choose'), button('worktree')].every((b) => b.disabled)).toBe(true);
 });
+
+test('the card shows the last location and what each way out gives, and says files of the missing folder do not come back by themselves', async ({ ready }) => {
+  const { store } = await opened({}, ready);
+  const thread = store.openThread!;
+  const path = thread.folderGone!.path;
+  // In sight, not only behind the "i": a phone has no hover.
+  const where = document.querySelector<HTMLElement>('[data-testid=folder-recovery-path]')!;
+  expect(where.textContent).toBe(`Last location: ${path}`);
+  expect(where.querySelector('code')?.getAttribute('title')).toBe(path);
+  const means = (name: string) => document.querySelector(`[data-testid=folder-recovery-means-${name}]`)?.textContent;
+  expect(means('choose')).toBe('Choose another folder: works in a project folder that exists, with the files already there.');
+  expect(means('worktree')).toBe(thread.branch
+    ? `Continue in a fresh worktree: a new copy of ${thread.branch} from git; only committed work comes back.`
+    : 'Continue in a fresh worktree: a new copy of the project\'s default branch from git; only committed work comes back.');
+  expect(document.querySelector('[data-testid=folder-recovery-not-back]')?.textContent)
+    .toBe('Files that only lived in the missing folder do not come back by themselves: put the folder back, then Check again.');
+  // The same words on each button's tooltip, for a mouse.
+  expect(button('choose').title).toBe('works in a project folder that exists, with the files already there.');
+  expect(button('worktree').title).toContain('only committed work comes back');
+});

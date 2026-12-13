@@ -186,7 +186,7 @@ test('a turn that carries on after monitoring counts from the user request, its 
   running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
   flushSync();
   const shown = document.querySelector('[data-testid=turn-elapsed]');
-  expect(shown?.textContent).toBe('Worked for 34m 41s');
+  expect(shown?.textContent).toBe('Worked for 34m 41s in total');
   expect(shown?.getAttribute('title')).toBe('This reply alone: 4m 41s');
 });
 
@@ -207,7 +207,8 @@ test('a turn resumed after a restart counts none of the wait the stopped turn be
   const message = { id: 'answer', role: 'assistant', turnId: 'resumed', parts: [] } as unknown as Message;
   running = mount(MessageTurnSummary, { target: document.body, props: { store, threadId: 't-1', turn: resumed, turns: [stopped, resumed], message, messages: [message] } });
   flushSync();
-  expect(text('turn-elapsed')).toBe('Worked for 25s');
+  // The resumed request's own 20s stand apart from the 25s of work in all.
+  expect(text('turn-elapsed')).toBe('Worked for 25s in total');
   expect(document.querySelector('[data-testid=turn-waited]')).toBeNull();
 });
 
@@ -223,6 +224,31 @@ test('a running turn the user answered counts its work from its thread\'s closed
   expect(text('turn-waited')).toBe('waited 3m 00s for you');
 });
 
+test('a request that spans turns names its total, says this reply\'s share beside it, and keeps both under a finger', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn(), workedBefore: 1_800_000 } });
+  flushSync();
+  // The line says which duration it reads: the request's, in total; this reply's own follows it.
+  expect(text('turn-elapsed')).toBe('Worked for 34m 41s in total');
+  expect(text('turn-own-time')).toBe('this reply 4m 41s');
+  // No hover on a phone: the "i" that a finger opens says this reply's share too.
+  expect(document.querySelector('[data-testid=turn-details]')?.getAttribute('data-tip-text')).toMatch(/^This reply alone: 4m 41s · done /);
+});
+
+test('a turn that is its whole request reads one plain duration, with no share and no total', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn() } });
+  flushSync();
+  expect(text('turn-elapsed')).toBe('Worked for 4m 41s');
+  expect(document.querySelector('[data-testid=turn-own-time]')).toBeNull();
+  expect(document.querySelector('[data-testid=turn-details]')?.getAttribute('data-tip-text')).not.toMatch(/This reply/);
+});
+
+test('a running turn that carries a request on says it works in total', () => {
+  running = mount(TurnSummary, { target: document.body, props: { turn: turn({ status: 'running', finishedAt: null }), workedBefore: 1_800_000 } });
+  flushSync();
+  expect(text('turn-elapsed')).toMatch(/^Working for .+ in total$/);
+  expect(text('turn-own-time')).toMatch(/^this reply /);
+});
+
 test('a wake on a watched pull request the next day counts the work, not the night between', () => {
   // The user's turn worked 20 minutes; a cache ping went out while a reviewer worked; the pull request's watch woke the agent 18 hours later for 6 more.
   const execution = (operation: 'pull-request' | 'delegation' | 'keepalive') => ({ ...compactExecution, operation, automatic: undefined });
@@ -235,8 +261,9 @@ test('a wake on a watched pull request the next day counts the work, not the nig
   running = mount(MessageTurnSummary, { target: document.body, props: { store, threadId: 't-1', turn: wake, turns: [user, ping, review, wake], message, messages: [message] } });
   flushSync();
   // 20 min, the 10 min the review ran in the background (the ping does not cut it), its 5 min turn, then the wake's own 6 min.
-  expect(text('turn-elapsed')).toBe('Worked for 41m 00s');
+  expect(text('turn-elapsed')).toBe('Worked for 41m 00s in total');
   expect(document.querySelector('[data-testid=turn-elapsed]')?.getAttribute('title')).toBe('This reply alone: 6m 00s');
+  expect(text('turn-own-time')).toBe('this reply 6m 00s');
 });
 
 test('another agent writing to a thread at rest the next day counts that turn alone', () => {

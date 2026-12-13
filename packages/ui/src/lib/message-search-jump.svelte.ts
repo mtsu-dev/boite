@@ -1,6 +1,6 @@
 import { messageSearchTerms, type Message } from '@boite/contracts';
 import { tick, untrack } from 'svelte';
-import { clearMessageSearch, messageSearchPosition, paintMessageSearch } from './find';
+import { clearMessageSearch, messageSearchPosition, paintMessageSearch, revealProof } from './find';
 import type { Store } from './store.svelte';
 
 /** How long a row's late drawing (a long message's markdown, its rest of blocks) is still marked again. */
@@ -42,12 +42,17 @@ export function useMessageSearchJump(
         if (words) reveal(words);
         return true;
       };
-      const begin = (retry: boolean): void => {
+      const begin = async (retry: boolean): Promise<void> => {
         if (targetRow() !== row) return;
-        if (!paint()) {
-          if (retry && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => begin(false));
+        const first = nodeOf(row);
+        if (!first?.isConnected) {
+          if (retry && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => void begin(false));
           return;
         }
+        // A hit in a proof's command opens the command first, so its words are there to mark.
+        const proof = hit?.command && first.querySelector<HTMLElement>('.proof');
+        if (proof) await revealProof.get(proof)?.();
+        if (!paint()) return;
         // A long message draws in steps after the jump: its words are marked and found again as they land.
         const node = nodeOf(row);
         if (!node || typeof MutationObserver === 'undefined') return;
@@ -55,7 +60,7 @@ export function useMessageSearchJump(
         watch.observe(node, { childList: true, subtree: true, characterData: true });
         stop = setTimeout(settle, SETTLE_MS);
       };
-      void tick().then(() => begin(true));
+      void tick().then(() => void begin(true));
     });
   });
   $effect(() => () => { settle(); clearMessageSearch(); });

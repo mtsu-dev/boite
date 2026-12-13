@@ -22,6 +22,19 @@ test('opening a search hit in a short archived thread keeps the anchor when the 
   expect(following.messages.map(message => message.id)).toEqual(['manual1']);
 });
 
+test('the first unseen turn survives another reply and is cleared by opening the thread', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const first = await (await startTurn(client, threadId, 'first')).finished;
+  await (await startTurn(client, threadId, 'second')).finished;
+  const reply = [...harness.core.journal.walkTurnMessages(threadId, first.id)].find(message => message.role === 'assistant')!;
+  expect(harness.core.journal.getThread(threadId)).toMatchObject({ unread: true, firstUnreadMessageId: reply.id });
+  const page = await client.call('threads.get', { threadId, around: reply.id, limit: 1, open: { markRead: true } });
+  expect(page.messages[0]?.id).toBe(reply.id);
+  expect(page.firstUnreadMessageId).toBeUndefined();
+  expect(harness.core.journal.getThread(threadId)?.firstUnreadMessageId).toBeUndefined();
+});
+
 test('opening subscribes, replaces the previous thread and restores pending cards in one snapshot', async () => {
   const client = await harness.connect();
   const previous = await echoThread(harness, client, 'Previous');
