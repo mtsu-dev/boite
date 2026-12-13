@@ -249,3 +249,23 @@ test('a typed limit is sent when the window hides, before the typing pause ends'
   await settle();
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ agentMemoryBudgetPercent: 70 }));
 });
+
+test('letters typed in the conversation cap save nothing during the pause, never Auto', async () => {
+  await setup();
+  const field = document.querySelector<HTMLInputElement>('[data-testid=memory-cap]')!;
+  field.value = '4096';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(store!.settings?.threadMemoryCapMb).toBe(4096);
+  const save = vi.spyOn(store!, 'saveSettings');
+  // A number field holding `12e` reads empty, with the browser's flag for input it cannot read.
+  Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true });
+  field.value = '';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  await settle();
+  expect(save.mock.calls.some(([patch]) => 'threadMemoryCapMb' in patch)).toBe(false);
+  expect(store!.settings?.threadMemoryCapMb).toBe(4096);
+});
