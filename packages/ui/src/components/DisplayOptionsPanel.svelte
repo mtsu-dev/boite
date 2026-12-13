@@ -162,7 +162,7 @@
   aria-label={strings.sidebar.groupingOptions}
   data-testid={`${prefix}grouping-options-menu`}
   {onkeydown}
-  onfocusout={event => { if (popover.open && event.relatedTarget instanceof Node && !panel?.contains(event.relatedTarget)) onclose(); }}
+  onfocusout={event => { if (popover.open && event.relatedTarget instanceof Node && !panel?.contains(event.relatedTarget) && !anchor()?.contains(event.relatedTarget)) onclose(); }}
   {@attach moreBelow}
   use:popover.attach
   use:floating={{ anchor, placement: 'bottom', align: 'end', cap: 640, dismiss: () => onclose() }}
