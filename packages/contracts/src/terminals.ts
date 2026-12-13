@@ -28,7 +28,7 @@ export function isThreadTerminal(threadId: ThreadId, id: string): boolean {
  * stops it, how much of its output its message keeps and how many run at once.
  */
 export const TERMINAL_RUN_TIMEOUT_MS = 10 * 60_000;
-/** The characters of a run's output its message keeps: its start and its end, the middle left out. */
+/** The characters of a run's output its message keeps: its end only; the start it drops is counted as omitted. */
 export const TERMINAL_RUN_OUTPUT_MAX = 64 * 1024;
 /** The longest command line `terminals.run` takes. */
 export const TERMINAL_RUN_COMMAND_MAX = 8 * 1024;

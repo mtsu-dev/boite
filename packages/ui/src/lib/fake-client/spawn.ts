@@ -74,7 +74,8 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
         let added: ReturnType<typeof addFakeProject>;
         // A folder already registered there answers as it is, archived or not, as the member's core does.
         const held = there.projects.find(p => pathKey(p.path) === pathKey(path));
-        try { added = held ? { project: held, added: false } : addFakeProject(there, folderToAdd({ path, name: params.name }, 'project.add')); }
+        // As the core: the folder and its name are checked before an added one is found.
+        try { const folder = folderToAdd({ path, name: params.name }, 'project.add'); added = held ? { project: held, added: false } : addFakeProject(there, folder); }
         catch (error) { throw error instanceof RpcFailure ? refuse(`${machine.name}: ${error.message}`, { field: 'machine' }) : error; }
         const { project } = added;
         if (added.added) systemLine(`The agent added the project ${project.name} (${project.path}) on ${machine.name}.`);

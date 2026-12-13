@@ -701,8 +701,8 @@ export class Models {
    * still exist, else the first available agent that can answer now (an
    * account signed in, or free models that need none) before the built-in
    * test agent, else an available one with an account that may still run.
-   * An account nobody signed in to is never picked for a new prompt: with
-   * nothing else the chip reads Connect an AI.
+   * An account nobody signed in to is picked only on the remembered agent, to
+   * sign in again; with nothing else the chip reads Connect an AI.
    */
   defaultChoice(): Choice | null {
     const s = this.ctx.store;
