@@ -346,8 +346,11 @@ test('the parent learns dynamic workflows and coordination within a compact prom
   // after an audit thread put itself in Done before the user read its report (5655 measured on Linux 2026-12-08).
   // Then 131 for when `--context light` fits: a parent that never hears of it starts every read-only child with the
   // user's whole setup (5786 measured on Linux 2026-12-08).
+  // Then 156 for the boite-design skill entry (name, one-line description and path; body stays on disk until read,
+  // omitted for mochis and read-only council members; 5938 measured on Linux 2026-12-13).
   expect(prompt).toContain(OWN_DONE);
-  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5787 : 5753);
+  expect(prompt).toContain('boite-design: ');
+  expect(Buffer.byteLength(prompt.replaceAll(h.dataDir, '<data>'))).toBeLessThan(process.platform === 'linux' ? 5939 : 5905);
   runs.get(threadId)!.finish();
   await waitFor(() => h.core.threads.require(threadId).status === 'idle');
   await owner.call('turns.start', { threadId, prompt: 'Continue' });

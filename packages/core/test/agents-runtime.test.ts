@@ -74,6 +74,7 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
   const first = (driver.prompts.get(threadId) ?? [])[0]!;
   // The guide says it once, the block not again.
   expect(first).toContain('boite mochi remember');
+  expect(first).not.toContain('boite-design');
   expect(first.split('# Mochi\n').length - 1).toBe(1);
   expect(first).toContain(BLOCK);
   expect(agentContext(h.core, agent).text).not.toContain(BOT_GUIDE);
