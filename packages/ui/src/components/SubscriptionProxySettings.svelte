@@ -80,6 +80,8 @@
     // A dashboard address typed by hand stays; only the one the form derived follows the gateway.
     const derived = !config.dashboardUrl || config.dashboardUrl === dashboardOf(config.baseUrl, config.kind);
     config = { ...config, kind, baseUrl, dashboardUrl: derived ? dashboardOf(baseUrl, kind) : config.dashboardUrl };
+    // The address the form just derived is a valid one: its old error goes with it.
+    if (derived && badField === 'dashboardUrl') badField = null;
     result = '';
   }
 

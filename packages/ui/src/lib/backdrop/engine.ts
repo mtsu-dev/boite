@@ -270,7 +270,8 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
   /** The scene's heart, in CSS pixels from the canvas's top left corner. */
   const core = { x: 0, y: 0 };
   const atRest = () => document.documentElement.hasAttribute('data-at-rest');
-  const staticVisible = () => !document.hidden && (still.matches || atRest());
+  // Asleep, the frozen frame is drawn again when a resize or a restyle clears it.
+  const staticVisible = () => !document.hidden && (asleep || still.matches || atRest());
   const syncBox = () => {
     const box = canvas.getBoundingClientRect();
     boxLeft = box.left;
