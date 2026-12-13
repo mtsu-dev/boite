@@ -7,7 +7,7 @@ import type { Core } from './core.ts';
 import { folderGone, messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
 import { logGit } from './git/git-log.ts';
-import { sharedGitConfig } from './contacts/compute-git.ts';
+import { sharedGitArgs } from './contacts/compute-git.ts';
 import { gitCommonDirOf } from './contacts/git-remote.ts';
 
 // Linked checkouts and separate Core instances share one registration directory.
@@ -661,7 +661,7 @@ export class Worktrees {
   }
 
   async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
-    if (this.#core.sharedCompute?.journal.worker(threadId)) args = [...await sharedGitConfig(this.#core, threadId, cwd), ...args];
+    if (this.#core.sharedCompute?.journal.worker(threadId)) args = await sharedGitArgs(this.#core, threadId, cwd, args);
     this.#core.sharedCompute?.assertGit(threadId);
     let spawned;
     const options = { cwd, env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile } };
