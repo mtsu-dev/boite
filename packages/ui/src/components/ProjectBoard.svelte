@@ -56,7 +56,8 @@
   let unfolded = $state<string[]>([]);
   let dragged = $state<string | null>(null);
   let over = $state<Column | null>(null);
-  let draftKey = $derived(projectId ?? '');
+  // Project IDs collide across machines: the machine is part of the key, as for threads.
+  let draftKey = $derived(projectId ? store.threadKey(projectId) : '');
   let draft = $derived(drafts.get(draftKey) ?? '');
   let adding = $derived(Boolean(drafts.get(draftKey)));
   $effect(() => { if (draftKey) drafts.set(draftKey, draft); });
@@ -223,7 +224,8 @@
    */
   function remove(todo: Todo): void {
     const captured = scope;
-    store.removeTodoLater(todo, () => captured ? apply(todo, {kind: 'remove'}, captured).catch(e => { error = errorText(e); }) : store.removeTodo(threadId, todo.id));
+    const from = threadId;
+    store.removeTodoLater(todo, () => captured ? apply(todo, {kind: 'remove'}, captured).catch(e => { error = errorText(e); }) : store.removeTodo(from, todo.id));
   }
 
   function actions(todo: Todo): MenuItem[] {
@@ -261,6 +263,7 @@
 
   async function add(): Promise<void> {
     const text = draft.trim();
+    const key = draftKey;
     if (!text) { adding = false; return; }
     if (tooLong) return;
     error = '';
@@ -273,7 +276,9 @@
       } else await store.addTodo(threadId, text);
     } catch (e) {
       error = errorText(e);
-      if (!draft) draft = text;
+      // Back in the project it was written for, even when another one is open by now.
+      if (key !== draftKey) { if (!drafts.get(key)) drafts.set(key, text); }
+      else if (!draft) draft = text;
       return;
     }
     // The newest card leads To do: the column scrolls back to it, wherever it was read.

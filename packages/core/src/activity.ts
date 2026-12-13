@@ -317,18 +317,19 @@ export class ActivityStore {
       const generation = this.#generations.get(key) ?? 0;
       const target = this.#core.scheduler.stopTarget(params.threadId);
       const own = target === undefined ? undefined : this.#ownTurns.get(target);
+      // Bumped first: stopping can settle a queued turn at once, and its end must read as removed.
+      this.#generations.set(key, generation + 1);
       if (params.action === 'remove' && own?.kind === params.kind && own.generation === generation) {
         this.#core.threads.handoff.recordUserStop(target!);
         this.#core.scheduler.stop(params.threadId);
       }
-      this.#generations.set(key, generation + 1);
       const pending = this.#pendingAttachments(params.threadId);
       delete pending[params.kind];
       this.#saveAttachments(params.threadId, pending);
     }
     if (state.loop && state.loop.status !== 'active') state.loop.nextRunAt = null;
     if (params.kind === 'loop' && params.action === 'resume' && state.loop) state.loop.nextRunAt = Date.now();
-    this.#states.set(params.threadId, state);
+    this.#install(params.threadId, state);
     // A paused goal's checklist still follows the conversation; a removed or finished one stops, on the state just stored.
     if (params.kind === 'goal' && (params.action === 'remove' || params.action === 'complete')) { this.tracker.stop(params.threadId); this.#bounced.delete(params.threadId); }
     this.#save(params.threadId);
@@ -341,7 +342,7 @@ export class ActivityStore {
     const state = this.get(threadId);
     if (tasks.some(task => task.status !== 'completed' || !state.tasks.some(old => old.id === task.id && old.text === task.text))) state.tasksDismissed = false;
     state.tasks = tasks;
-    this.#states.set(threadId, state);
+    this.#install(threadId, state);
     this.#save(threadId);
   }
 
@@ -682,6 +683,13 @@ export class ActivityStore {
    * An undo that cuts a loop's last iterations takes them off the loop's count, so the bar and the
    * conversation agree; a finished loop it reopens waits paused. Putting the messages back brings them back.
    */
+  /** Installs a copy `get()` handed out: iterations an undo cut from the loop stay held for that loop. */
+  #install(threadId: string, state: ThreadActivity): void {
+    const held = this.#cutIterations.get(threadId);
+    if (held && held.loop === this.#states.get(threadId)?.loop && state.loop) held.loop = state.loop;
+    this.#states.set(threadId, state);
+  }
+
   #followRewind(threadId: string): void {
     const loop = this.#states.get(threadId)?.loop;
     if (!loop) return;

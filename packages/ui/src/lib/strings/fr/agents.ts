@@ -401,7 +401,7 @@ export const fr: Translation = {
     machineUnreachable: '{name} n’est pas connectée. Reconnectez-la, puis créez le mochi à nouveau.', whatItDoesHint: 'Ses instructions permanentes. Il les lit, met en place ses routines et vous annonce son plan juste après.',
     namePlaceholder: 'Mira, Scout, Pixel', whatItDoes: 'Ce qu’il fait', instructionsPlaceholder: 'Par exemple : chaque matin, lis les nouveaux tickets et résume-les en cinq lignes.',
     openAgent: 'Ouvrir {name}',
-    projects: 'Projets', projectsHint: 'Il suit leurs threads, en lance de nouveaux, répond à leurs questions et vous dit ce qui compte.', noProjects: 'Aucun projet pour l’instant : il peut travailler sans, et vous pourrez lui en confier plus tard.',
+    projects: 'Projets', projectsHint: 'Il suit leurs conversations, en lance de nouvelles, répond à leurs questions et vous dit ce qui compte.', noProjects: 'Aucun projet pour l’instant : il peut travailler sans, et vous pourrez lui en confier plus tard.',
     projectsFilter: 'Filtrer les projets', projectsCheckedOne: '1 projet coché', projectsCheckedMany: '{count} projets cochés',
     projectsCount: '{checked} / {total}', projectsCountLabel: '{checked} sur {total} cochés',
     projectsAll: 'Tout cocher', projectsNone: 'Aucun', projectsAllOn: 'Cocher les projets affichés sur {machine}', projectsNoneOn: 'Décocher les projets affichés sur {machine}',
