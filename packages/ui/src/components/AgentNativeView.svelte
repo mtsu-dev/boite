@@ -63,7 +63,7 @@
 </section>
 
 <style>
-  .native { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; }
+  .native { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; position: relative; overflow-x: clip; container: browser-view / inline-size; }
   .error { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--color-border); }
   .slot { position: relative; flex: 1; min-height: 0; background: var(--color-background); }
   .overlay-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
