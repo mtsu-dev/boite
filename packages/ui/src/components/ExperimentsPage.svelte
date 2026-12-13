@@ -167,7 +167,7 @@
   .tag.origin + .tag { margin-inline-start: var(--space-1); }
   .switch-row[data-origin] .ui-label-box { flex-wrap: wrap; row-gap: var(--space-1); }
   /* A phone has no room beside the switch: the way back takes the line under its name. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .switch-row:has(> .back) { flex-wrap: wrap; row-gap: 0; }
     .switch-row:has(> .back) > .text { flex: 1 1 calc(100% - 4rem); min-width: 0; }
     .switch-row:has(> .back) > input { order: 1; }

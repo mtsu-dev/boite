@@ -217,7 +217,7 @@
   .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .detail { margin-top: var(--space-1); }
   .hint { color: var(--color-muted-foreground); display: block; margin-top: var(--space-2); font-size: var(--text-xs); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .work, .work.row { width: var(--touch-target); height: var(--touch-target); padding: 0; }
     .work .ui-label { display: none; }
     .work-panel { border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: env(safe-area-inset-bottom); }

@@ -148,7 +148,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A finger's target: the line is the button that unfolds what the agent read. */
     .label { min-height: var(--touch-target); justify-content: flex-start; text-align: left; }
     /* No hover to read a cut result: it wraps under its origin instead. */
