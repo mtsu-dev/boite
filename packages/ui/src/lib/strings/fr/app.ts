@@ -24,6 +24,8 @@ export const fr: Translation = {
       threadsWorkingMany: '{count} fils au travail',
       mochisWorkingOne: '1 fil ou mochi au travail',
       mochisWorkingMany: '{count} fils et mochis au travail',
+      atWork: 'Au travail',
+      atWorkNone: 'Rien au travail',
       state: { waiting: 'a besoin de vous', failed: 'a échoué', working: 'travaille', paused: 'en pause' },
       unread: 'nouvelles réponses',
       unreadOne: '1 nouvelle réponse',

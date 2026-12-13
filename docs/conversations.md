@@ -155,10 +155,12 @@ machines. When subagents are at work too, a second, lighter number beside it
 counts them. On a desktop, the sidebar's foot shows them after Contacts: a ring
 for the threads at work, mochis at work included, then a bot for their
 subagents. They show only while something runs; point at them to read them in
-words. When the sidebar is too narrow for them, the foot drops the limits' time
-left first, then the subagents' number; both stay in the cards you see on
-hover. The foot shows one card at a time: the button you last pointed at, or
-the one the keyboard reached. Escape closes it.
+words, or click them to see those threads with their project, their machine and
+their subagents, and open one. When the sidebar is too narrow for them, the
+foot drops the limits' time left first, then the subagents' number; both stay
+in the cards you see on hover. At its narrowest, it hides the figures of the
+work at hand altogether. The foot shows one card at a time: the button you last
+pointed at, or the one the keyboard reached. Escape closes it.
 
 Activity lists four things: the questions and permissions that wait on you,
 failures you have not opened, the threads their agent put in Done before you
