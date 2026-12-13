@@ -148,6 +148,20 @@ test('the owner cancels a pending outgoing request: it ends here and at the cont
   expect(await thrown(hostClient.call('contacts.decide', { id: incoming.id, accept: true }))).toThrow('id');
   expect(await guestClient.call('contacts.cancelRequest', { id: asked.id })).toEqual({ cancelled: false });
 
+  // A group can be unreachable for days. Expiring a withdrawal is not a refusal.
+  const store = guest.core.contacts;
+  const withdrawn = store.requests.list().find(row => row.id === asked.id)!;
+  const ttl = spyOn(store, 'letterTtl').mockReturnValue(1000);
+  const notify = spyOn(store.requests, 'notify').mockImplementation(() => {});
+  spies.push(ttl, notify);
+  store.requests.save([{ ...withdrawn, createdAt: 1, decidedAt: 2000, pendingCancel: true }]);
+  store.requests.expire(2500);
+  expect(store.requests.list()[0]?.pendingCancel).toBe(true);
+  store.requests.expire(3001);
+  expect(store.requests.list()[0]?.pendingCancel).toBeUndefined();
+  expect(notify).not.toHaveBeenCalled();
+  expect(store.requests.list()[0]?.status).toBe('cancelled');
+
   // Naming no contact: the request waits for this mochi and never left.
   const local = await guestClient.call('collaboration.ask', { threadId: guestThread, text: 'Anyone keeping a changelog?' });
   expect(local.stage).toBe('bot');

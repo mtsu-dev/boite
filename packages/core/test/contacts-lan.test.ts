@@ -172,13 +172,18 @@ test('a local network invitation opens a contact-routes-only listener on the pri
   // Nothing listens before an invitation, and the page says what one would name.
   expect([...listening.keys()]).toEqual([]);
   expect((await client.call('contacts.get', {})).lan).toEqual({ url: `http://192.168.1.42:${port}`, blocked: null });
+  // A tailnet invitation opens no private listener of its own.
+  core.contacts.selfUrl = async () => harness.url;
+  expect((await client.call('contacts.invite', { share: false })).via).toBe('tailnet');
+  expect(core.contacts.wantsLan()).toBe(false);
+  expect([...listening.keys()]).toEqual([]);
+  expect(await client.call('contacts.cancelInvites', {})).toEqual({ cancelled: 1 });
   const invite = await client.call('contacts.invite', { lan: true });
   expect(invite.via).toBe('lan');
   expect(invite.share).toEqual({ status: 'none' });
   expect(fields(invite.link)).toMatchObject({ v: 2, n: 'lan', u: `http://192.168.1.42:${port}`, s: null });
   expect([...listening.keys()]).toEqual(['192.168.1.42']);
   expect(listening.get('192.168.1.42')!()).toBe(true);
-  // A tailnet invitation opens no private listener of its own.
   expect(core.contacts.wantsLan()).toBe(true);
   // The group wants the address too: the same listener serves it fully, and the contact routes on it stay.
   await core.group.create('Home');

@@ -86,8 +86,9 @@ stays hidden.
    the other owner directly. Their Operator picks a thread or proposes a new
    one when the destination is unclear.
 2. The owner can accept or refuse, or pick another conversation. A trusted
-   contact can connect without waiting. Sharing a project always needs the
-   owner's permission.
+   contact can connect without waiting when it names an available thread in
+   a project the owner has already shared with it. For other threads, the
+   owner decides. Sharing a project always needs the owner's permission.
 3. Once accepted, the same two threads can keep writing to each other
    without another introduction. Each works in its own checkout. End the
    conversation to stop that exchange.

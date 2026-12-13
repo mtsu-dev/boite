@@ -568,7 +568,8 @@ export class ContactRequests {
     const requests = this.list();
     const late = requests.filter(request => {
       const ttl = request.pendingSend || request.pendingCancel ? this.#store.letterTtl(request.coreId) : undefined;
-      return ttl !== undefined && now - (request.direction === 'out' ? request.createdAt : request.decidedAt ?? request.createdAt) > ttl;
+      const since = request.direction === 'out' && !request.pendingCancel ? request.createdAt : request.decidedAt ?? request.createdAt;
+      return ttl !== undefined && now - since > ttl;
     });
     if (late.length === 0) return;
     for (const request of late) {
@@ -578,7 +579,7 @@ export class ContactRequests {
     }
     this.save(requests);
     this.#store.changed();
-    for (const request of late) if (request.direction === 'out') this.notify(this.view(request), request.contact, []);
+    for (const request of late) if (request.direction === 'out' && request.status === 'refused') this.notify(this.view(request), request.contact, []);
   }
 
   /** What an accepted request opened: the project's threads the contact sees. */

@@ -1,9 +1,10 @@
 /** Contacts: another owner's Boite, linked for agent work on the projects each side opens. Seeded with Chris. */
-import { CONTACT_REQUEST_WANTS, CONTACTS_OFF_MESSAGE, CONTACTS_OFF_REASON, contactFlagNeedsOwner, contactsOn, RpcErrorCode, type Contact, type ContactMessage, type ContactInvite, type ContactRelation, type ContactRequest, type ContactRequestWant, type ContactsState, type ModelTier, type Thread } from '@boite/contracts';
+import { CONTACT_REQUEST_WANTS, CONTACTS_OFF_MESSAGE, CONTACTS_OFF_REASON, contactFlagNeedsOwner, contactsOn, RpcErrorCode, type Contact, type ContactInvite, type ContactRelation, type ContactRequest, type ContactRequestWant, type ContactsState, type ModelTier, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { encodeInvite, INVITE_PREFIX, inviteShare, readInvite } from '../contact-link';
 import type { FakeContext, FakeMethods } from './context';
 import { createFakeThread, publishFakeThread } from './create-thread';
+import { appendMessage, checkMessageCursor, checkMessageId, deliverMessages, inbox } from './contact-messages';
 import { seed, tailscale } from './contact-seed';
 import { checkContactTier, contactSender, coordinationConfig, decideFakeMail, deliverContactAnswer, fakeContactRoutes, fakeCore, fakeHeldMail, fakeRequestsChanged, recordFakeContactStart, registerContactState, releaseFakeMail, trusts } from './coordination';
 
@@ -194,22 +195,14 @@ function endRelation(ctx: FakeContext, relation: ContactRelation): void {
   }
 }
 
-const inboxes = new WeakMap<FakeContext, Map<string, ContactMessage[]>>();
-
-function inbox(ctx: FakeContext, coreId: string): ContactMessage[] {
-  contactOf(contactState(ctx), coreId);
-  let all = inboxes.get(ctx);
-  if (!all) inboxes.set(ctx, all = new Map());
-  let rows = all.get(coreId);
-  if (!rows) all.set(coreId, rows = []);
-  return rows;
-}
-
-function appendMessage(ctx: FakeContext, contact: Contact, message: ContactMessage) {
-  const rows = inbox(ctx, contact.coreId);
-  rows.push({ ...message, seq: rows.length + 1 });
-  contact.latest = { text: message.text.slice(0, 100), at: message.at, unread: (contact.latest?.unread ?? 0) + Number(message.direction === 'in') };
-  ctx.emit('contacts.updated', {});
+export function flushFakeMessages(ctx: FakeContext, contact: Contact): void {
+  if (contact.link !== 'connected' || !contactsOn(ctx.settingsInForce())) return;
+  const remote = fakeCore(contact.coreId);
+  if (!remote || !contactsOn(remote.settingsInForce())) return;
+  const peer = contactState(remote).contacts.find(entry => entry.coreId === ctx.identity.coreId);
+  if (peer?.link !== 'connected') return;
+  deliverMessages(ctx, contact, remote, peer);
+  deliverMessages(remote, peer, ctx, contact);
 }
 
 export function contactMethods(ctx: FakeContext) {
@@ -228,6 +221,9 @@ export function contactMethods(ctx: FakeContext) {
     });
   };
   registerContactState(ctx, () => contactState(ctx), checkTier);
+  ctx.bus.observe('settings.updated', () => {
+    for (const contact of contactState(ctx).contacts) flushFakeMessages(ctx, contact);
+  });
   const offers = (contact: Contact) => {
     const remote = fakeCore(contact.coreId);
     const reciprocal = remote && contactState(remote).contacts.find(entry => entry.coreId === ctx.identity.coreId);
@@ -364,41 +360,44 @@ export function contactMethods(ctx: FakeContext) {
       const active = contactState(ctx).relations?.some(topic => topic.coreId === coreId &&
         topic.local.threadId === threadId && topic.remote.threadId === remoteThreadId);
       if (!active) throw refuse('threadId: expected an open contact conversation');
+      if (before !== undefined) checkMessageCursor(before);
       const rows = (ctx.letters.get(threadId) ?? []).map((letter, index) => ({ seq: index + 1, letter }))
         .filter(({ seq, letter }) => (before === undefined || seq < before) &&
           [letter.from, letter.to].some(end => end.coreId === coreId && end.threadId === remoteThreadId));
       return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
     },
     'contacts.history': async ({ coreId, before }) => {
-      const rows = inbox(ctx, coreId).filter(row => before === undefined || row.seq < before);
+      const contact = contactOf(contactState(ctx), coreId);
+      if (before !== undefined) checkMessageCursor(before);
+      const rows = inbox(contact).filter(row => before === undefined || row.seq < before);
       return { messages: structuredClone(rows.slice(-40)), more: rows.length > 40 };
     },
     'contacts.message': async ({ coreId, text: body, requestId }) => {
       switchedOn();
       const contact = contactOf(contactState(ctx), coreId);
       if (contact.capabilities?.directMessages !== 1) throw refuse('coreId: expected directMessages version 1');
-      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(requestId)) throw invalid('requestId: expected a message id');
-      const rows = inbox(ctx, coreId);
-      const old = rows.find(row => row.direction === 'out' && row.id === requestId);
+      checkMessageId(requestId);
+      const old = inbox(contact).find(row => row.direction === 'out' && row.id === requestId);
       if (old && old.text !== body) throw invalid('requestId: already used for a different message');
-      if (old) return structuredClone(old);
-      const remote = fakeCore(coreId);
-      const peer = remote && contactState(remote).contacts.find(c => c.coreId === ctx.identity.coreId);
-      const message: ContactMessage = { seq: rows.length + 1, id: requestId, at: ctx.now(), direction: 'out', text: text(body, 'text', 4000), status: contact.link === 'connected' ? 'delivered' : 'pending' };
-      appendMessage(ctx, contact, message);
-      if (peer && remote && message.status === 'delivered') appendMessage(remote, peer, { ...message, direction: 'in' });
+      const message = old ?? appendMessage(ctx, contact, {
+        id: requestId, at: ctx.now(), direction: 'out', text: text(body, 'text', 4000), status: 'pending',
+      });
+      flushFakeMessages(ctx, contact);
       return structuredClone(message);
     },
     'contacts.read': async ({ coreId, through }) => {
       const contact = contactOf(contactState(ctx), coreId);
+      checkMessageCursor(through);
       if (contact.latest?.unread) {
-        const unseen = inbox(ctx, coreId).filter(row => row.direction === 'in' && row.seq > through).length;
+        const unseen = inbox(contact).filter(row => row.direction === 'in' && row.seq > through).length;
         if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); }
       }
       return { ok: true };
     },
     'contacts.cancelMessage': async ({ coreId, requestId }) => {
-      const pending = inbox(ctx, coreId).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
+      const contact = contactOf(contactState(ctx), coreId);
+      checkMessageId(requestId);
+      const pending = inbox(contact).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
       if (pending) { pending.status = 'cancelled'; changed(); }
       return { cancelled: !!pending };
     },
@@ -567,7 +566,6 @@ export function contactMethods(ctx: FakeContext) {
       const state = contactState(ctx);
       const contact = contactOf(state, params?.coreId);
       state.contacts = state.contacts.filter(entry => entry !== contact);
-      inboxes.get(ctx)?.delete(params.coreId);
       forgetReplies(ctx, params.coreId);
       // Like the core: its requests, both ways, go with it.
       state.requests = state.requests.filter(request => request.coreId !== contact.coreId);

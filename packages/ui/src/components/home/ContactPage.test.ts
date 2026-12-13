@@ -228,7 +228,7 @@ test('the owner can send privately and changing to an agent conversation never r
   button('[data-testid="contact-chat"] button[type="submit"]').click();
   await vi.waitFor(() => expect(document.querySelector('[data-testid="contact-chat"] [role="log"]')?.textContent).toContain('Private note'));
   const history = await client.call('contacts.history', { coreId: contact.coreId });
-  expect(history.messages).toMatchObject([{ text: 'Private note', direction: 'out', status: 'delivered' }]);
+  expect(history.messages).toMatchObject([{ text: 'Private note', direction: 'out', status: 'pending' }]);
   type('For your eyes only');
   button(`[data-testid="contact-topic-${topic.id}"]`).click();
   await settle();

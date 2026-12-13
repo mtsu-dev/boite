@@ -369,3 +369,30 @@ test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what e
   expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([]);
   expect(await refusal(client.call('collaboration.ask', { threadId: 't-trace', contact: 'Chris Brown', text: 'Docs' }))).toEqual({ code: RpcErrorCode.Refused, field: 'threadId' });
 });
+
+test('reconnecting flushes private messages once, skipping cancelled messages', async () => {
+  const { gateway, outside } = await routedClients();
+  const request = { coreId: 'core-outside', text: 'Ready?', requestId: 'first' };
+  const cancelled = { ...request, requestId: 'second' };
+  gateway.setContactConnected(request.coreId, false);
+  const first = await gateway.call('contacts.message', request);
+  expect(first.status).toBe('pending');
+  await gateway.call('contacts.message', cancelled);
+  expect(await gateway.call('contacts.cancelMessage', cancelled)).toEqual({ cancelled: true });
+  gateway.setContactConnected(request.coreId, true);
+  expect((await gateway.call('contacts.history', { coreId: request.coreId })).messages.map(row => row.status)).toEqual(['delivered', 'cancelled']);
+  expect(await gateway.call('contacts.message', request)).toMatchObject({ seq: first.seq, status: 'delivered' });
+  expect((await outside.call('contacts.history', { coreId: 'core-gateway' })).messages).toMatchObject([{ id: 'first', direction: 'in' }]);
+});
+
+test('invalid private message ids and history cursors fail before changing the inbox', async () => {
+  const { client } = await fake();
+  const topic = (await client.call('contacts.get', {})).relations![0]!;
+  const coreId = topic.coreId;
+  const bad = { coreId, requestId: null as unknown as string };
+  const invalid = { code: RpcErrorCode.InvalidParams };
+  await expect(client.call('contacts.message', { ...bad, text: 'invalid' })).rejects.toMatchObject(invalid);
+  await expect(client.call('contacts.cancelMessage', bad)).rejects.toMatchObject(invalid);
+  await expect(client.call('contacts.topicHistory', { coreId, threadId: topic.local.threadId, remoteThreadId: topic.remote.threadId, before: 0 })).rejects.toMatchObject(invalid);
+  expect((await client.call('contacts.history', { coreId })).messages).toEqual([]);
+});

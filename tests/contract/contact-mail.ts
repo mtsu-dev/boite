@@ -22,14 +22,30 @@ export const CONTACT_MAIL_SCENARIOS: Record<string, Scenario> = {
     const remote = async () => (await env.call('contacts.get', {})).contacts.find(entry => entry.coreId === coreId);
     await until(async () => (await remote())?.capabilities?.directMessages === 1, 'private messages were not negotiated');
     const request = { coreId, text: 'Ready to talk?', requestId: 'private-note' };
+    await peer.call('settings.set', { contacts: false });
     const first = await env.call('contacts.message', request);
+    check(first.status === 'pending', 'an unavailable contact was credited with receiving a message');
+    check(!(await peer.call('contacts.history', { coreId: host.coreId })).messages.length, 'a contact with Contacts off received a message');
+    await peer.call('settings.set', { contacts: true });
     check((await env.call('contacts.message', request)).seq === first.seq, 'repeating a send duplicated it');
     const inbox = async () => (await peer.call('contacts.history', { coreId: host.coreId })).messages;
     await until(async () => (await inbox()).length > 0, 'private message did not arrive');
+    await until(async () => (await env.call('contacts.history', { coreId })).messages[0]?.status === 'delivered', 'sender never received a receipt');
+    check((await env.call('contacts.message', request)).seq === first.seq, 'repeating after delivery created another message');
     const messages = await inbox();
     check(messages.length === 1 && messages[0]?.text === request.text && messages[0].direction === 'in', 'incorrect private history');
     const unread = async () => (await peer.call('contacts.get', {})).contacts.find(entry => entry.coreId === host.coreId)?.latest?.unread;
     check(await unread() === 1, 'expected one unread message');
+    for (const invalid of [undefined, null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+      await refused(peer.call('contacts.read', { coreId: host.coreId, through: invalid as number }), RpcErrorCode.InvalidParams);
+      if (invalid !== undefined) await refused(peer.call('contacts.history', { coreId: host.coreId, before: invalid as number }), RpcErrorCode.InvalidParams);
+    }
+    check(await unread() === 1, 'a malformed cursor cleared the unread badge');
+    for (const id of [undefined, null, 123, '', 'not valid']) {
+      const bad = { coreId, requestId: id as string };
+      await refused(env.call('contacts.message', { ...bad, text: 'invalid' }), RpcErrorCode.InvalidParams);
+      await refused(env.call('contacts.cancelMessage', bad), RpcErrorCode.InvalidParams);
+    }
     await peer.call('contacts.read', { coreId: host.coreId, through: messages[0].seq });
     check(await unread() === 0, 'reading did not clear the badge');
     check(!(await env.call('contacts.cancelMessage', request)).cancelled, 'a delivered message was cancelled');

@@ -59,7 +59,7 @@ import { agentSettingMethods } from './fake-client/agent-settings';
 import { agentMailMethods } from './fake-client/agent-mail';
 import type { AgentSettingMethod } from './fake-agents';
 import { groupMethods } from './fake-client/group';
-import { contactMethods, contactState } from './fake-client/contacts';
+import { contactMethods, contactState, flushFakeMessages } from './fake-client/contacts';
 import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
 import { pathKey } from './fake-client/checks';
@@ -526,6 +526,7 @@ export class FakeClient implements ObservableClient {
     const contact = sharedContact(this.#ctx, coreId);
     if (!contact) throw refusedShared('coreId: expected a contact');
     contact.link = connected ? 'connected' : 'offline';
+    if (connected) flushFakeMessages(this.#ctx, contact);
     reconcileShared(this.#ctx);
   }
 
