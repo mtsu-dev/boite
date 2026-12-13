@@ -349,8 +349,9 @@ export function clearRequestsOf(ctx: FakeContext, threadId: ThreadId): void {
   for (const [requestId, pending] of [...ctx.pendingPermissions]) {
     if (pending.request.threadId !== threadId) continue;
     ctx.pendingPermissions.delete(requestId);
-    ctx.emit('permission.resolved', { requestId, threadId, decision: 'deny' });
-    pending.resolve('deny');
+    // As the core on a stop: the card closes denied for the user, who never answered it.
+    ctx.emit('permission.resolved', { requestId, threadId, decision: 'deny', unanswered: true });
+    pending.resolve('deny', true);
   }
 }
 

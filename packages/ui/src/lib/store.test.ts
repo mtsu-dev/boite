@@ -2177,7 +2177,8 @@ describe('Store', () => {
     expect(part).toMatchObject({ requestId: 'req-seed-1', decision: null });
     client.clearRequestsOf('t-bench');
     expect(store.pendingPermissions.map((row) => row.id)).not.toContain('req-seed-1');
-    expect(part).toMatchObject({ decision: 'deny' });
+    // As on the core's stop: denied for the user, who never answered it.
+    expect(part).toMatchObject({ decision: 'deny', unanswered: true });
   });
 
   test('a public address pasted from the address bar saves without an error', async ({ store }) => {
