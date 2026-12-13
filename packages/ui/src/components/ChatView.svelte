@@ -78,7 +78,7 @@
    * turn the thread already holds has landed and is not drawn twice.
    */
   let sending = $derived.by(() => {
-    const local = store.staged[thread?.id ?? DRAFT_STASH_KEY];
+    const local = thread ? store.staged[thread.id] : store.composerStates[DRAFT_STASH_KEY]?.starting;
     if (!local || !thread) return local;
     for (let at = thread.messages.length - 1; at >= Math.max(0, thread.messages.length - 8); at--) {
       if (thread.messages[at]!.turnId === local.turnId) return undefined;

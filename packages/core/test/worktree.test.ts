@@ -61,6 +61,34 @@ async function echoAccount(): Promise<string> {
 }
 
 describe('a thread in its own worktree', () => {
+  test('concurrent starts share one remote refresh and the next start sees a new commit', async () => {
+    const project = await repoProject();
+    const remote = await repoProject('upstream');
+    git(project.path, 'remote', 'add', 'origin', remote.path);
+    git(remote.path, 'commit', '-q', '--allow-empty', '-m', 'upstream');
+    const tip = () => git(remote.path, 'rev-parse', 'HEAD').trim();
+    const worktrees = harness.core.worktrees;
+    const run = worktrees.git.bind(worktrees);
+    const both = Promise.withResolvers<void>();
+    let lookups = 0;
+    const spy = spyOn(worktrees, 'git').mockImplementation(async (...args) => {
+      const result = await run(...args);
+      if (args[2][0] === 'config' && args[2][2] === 'checkout.defaultRemote') {
+        if (++lookups === 2) both.resolve();
+        await both.promise;
+      }
+      return result;
+    });
+    try {
+      const bases = await Promise.all(['thr_one', 'thr_two'].map(id => worktrees.defaultBase(id, project.path)));
+      expect(bases).toEqual([tip(), tip()]);
+      expect(spy.mock.calls.filter(call => call[2][0] === 'ls-remote')).toHaveLength(1);
+      expect(spy.mock.calls.filter(call => call[2][0] === 'fetch')).toHaveLength(1);
+      git(remote.path, 'commit', '-q', '--allow-empty', '-m', 'next');
+      expect(await worktrees.defaultBase('thr_next', project.path)).toBe(tip());
+    } finally { spy.mockRestore(); }
+  });
+
   test('a timed out default uses the newer tracking tip without moving main, even with no origin/HEAD', async () => {
     const project = await repoProject();
     git(project.path, 'branch', '-M', 'main');
