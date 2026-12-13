@@ -1,8 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import { WsClient, type SocketLike } from '../client';
+import { runCommand } from '../command-table';
 import { FakeClient } from '../fake-client';
 import { onLinkRecovered, onNetworkChange } from '../network-change';
 import { Store } from '../store.svelte';
+import { pickThreadAction } from '../thread-menu';
 
 /** A real client whose sockets reach a fake core; the next `failing` of them close before they open. */
 async function wired() {
@@ -32,6 +34,39 @@ async function wired() {
   store.attach(client);
   return { client, store, sockets, state };
 }
+
+test.each(['menu', 'keyboard'])('a queued row cannot undo a local pin before the next %s toggle', async source => {
+  const { client, store, sockets, state } = await wired();
+  state.failing = 0;
+  try {
+    await store.connect();
+    await store.open('t-trace');
+    const row = store.threads.find(t => t.id === 't-trace')!;
+    const toggle = () => source === 'menu' ? pickThreadAction(store, row, 'pin', { rename() {} }) : runCommand(store, 'pin', false);
+    const socket = sockets[0]!, send = socket.send;
+    const pins: boolean[] = [];
+    let first = '';
+    socket.send = raw => {
+      const request = JSON.parse(raw);
+      if (request.method === 'threads.pin') {
+        pins.push(request.params.pinned);
+        if (pins.length === 1) { first = raw; return; }
+      }
+      send(raw);
+    };
+    socket.onmessage!({ data: JSON.stringify({ method: 'thread.updated', params: { ...row, title: 'Earlier update' } }) });
+    toggle();
+    // Another reply drains any queued changes while the pin request is still in flight.
+    await client.call('threads.list', {});
+    expect(row.title).toBe('Earlier update');
+    toggle();
+    send(first);
+    await vi.waitFor(() => expect(pins).toHaveLength(2));
+    expect(pins).toEqual([true, false]);
+    await vi.waitFor(() => expect(store.openThread?.pinned).toBe(false));
+    expect(row.pinned).toBe(false);
+  } finally { store.detach(); client.close(); }
+});
 
 test('a socket back by itself, at its first hello or after it was ready, is no network change; a core saying its network changed is', async () => {
   const { client, store, sockets, state } = await wired();

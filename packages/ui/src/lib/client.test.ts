@@ -1534,6 +1534,58 @@ describe('WsClient', () => {
     expect(seen).toEqual(['ready']);
   });
 
+  test('a burst of row changes renders together, in wire order, before a reply or disconnect', async () => {
+    const { client, sockets } = withSockets('https://core.test', 'session');
+    const socket = await handshake(client, sockets, 'session');
+    const seen: string[] = [], renders: string[][] = [];
+    let rendering = false;
+    client.on('thread.updated', row => {
+      seen.push(row.id);
+      if (!rendering) {
+        rendering = true;
+        queueMicrotask(() => { renders.push([...seen]); rendering = false; });
+      }
+    });
+    client.on('turn.started', turn => seen.push(turn.id));
+    const rows = client.call('threads.list', {}).then(() => seen.push('reply'));
+    socket.receive({ method: 'thread.updated', params: { id: 'one' } });
+    await Promise.resolve();
+    socket.receive({ method: 'turn.started', params: { id: 'turn' } });
+    await Promise.resolve();
+    socket.receive({ method: 'thread.updated', params: { id: 'two' } });
+    await Promise.resolve();
+    socket.receive({ id: socket.frame(1).id, result: [] });
+    await rows;
+    expect(renders).toEqual([['one', 'turn', 'two']]);
+    socket.receive({ method: 'thread.updated', params: { id: 'last' } });
+    client.onState(state => { if (state === 'closed') seen.push('closed'); });
+    client.close();
+    expect(seen).toEqual(['one', 'turn', 'two', 'reply', 'last', 'closed']);
+  });
+
+  test('a lone row reaches current listeners without another frame, even when background timers are suspended', async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = withSockets('https://core.test', 'session');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const socket = await handshake(client, sockets, 'session');
+      const seen: string[] = [];
+      const off = client.on('thread.updated', () => seen.push('removed'));
+      client.on('thread.updated', row => seen.push(row.id));
+      socket.receive({ method: 'thread.updated', params: { id: 'one' } });
+      off();
+      client.on('thread.updated', () => seen.push('new'));
+      await vi.advanceTimersByTimeAsync(16);
+      expect(seen).toEqual(['one']);
+      socket.receive({ method: 'thread.updated', params: { id: 'pending' } });
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(seen).toEqual(['one', 'pending', 'new']);
+      socket.receive({ method: 'thread.updated', params: { id: 'two' } });
+      expect(seen).toEqual(['one', 'pending', 'new', 'two', 'new']);
+    } finally { client.close(); visibility.mockRestore(); vi.useRealTimers(); }
+  });
+
   test('an error frame rejects with the code the core sent', async () => {
     const { client, socket } = connected();
     socket.open();
