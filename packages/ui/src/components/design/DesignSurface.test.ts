@@ -279,6 +279,36 @@ test('a slow save keeps the next edit and still observes a peer update immediate
   } finally { clock.mockRestore(); await ctx.cleanup(); }
 });
 
+test('a late save failure and its queued edit stay off the next design', async () => {
+  const ctx = await setup();
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.range-row input')).not.toBeNull());
+    const slider = document.querySelector<HTMLInputElement>('.range-row input')!;
+    let fail!: (cause: Error) => void;
+    const save = new Promise<never>((_, reject) => { fail = reject; });
+    const calls = vi.spyOn(ctx.client, 'call').mockReturnValueOnce(save);
+    for (const value of ['17', '24']) {
+      slider.value = value;
+      slider.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('design.save', expect.anything()));
+    document.querySelector<HTMLButtonElement>('[data-testid=design-new-btn]')!.click();
+    flushSync();
+    const title = document.querySelector<HTMLInputElement>('form.bar input[type=text]')!;
+    title.value = 'Checkout';
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+    title.form!.requestSubmit();
+    await vi.waitFor(() => expect(document.querySelector('.design-name')?.textContent).toBe('Checkout'));
+    fail(new Error('Previous design failed'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.querySelector('[role=alert]')).toBeNull();
+    expect(calls.mock.calls.filter(([method]) => method === 'design.save')).toHaveLength(1);
+    calls.mockRejectedValueOnce(new Error('Current design failed'));
+    document.querySelector<HTMLInputElement>('.range-row input')!.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toContain('Current design failed'));
+  } finally { await ctx.cleanup(); }
+});
+
 test('extraction announces the exact saved revision even when the clock stands still', async () => {
   const ctx = await setup();
   const target = { threadId: 't-trace', slug: 'onboarding-flow' };

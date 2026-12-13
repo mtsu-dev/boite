@@ -263,7 +263,7 @@
     cam.flyTo(cam.frame(doc.frames[idx]!, 1.0), instant);
   }
 
-  async function loadListAndOpen(preferSlug?: string, preferFrameId?: string): Promise<void> {
+  async function loadListAndOpen(preferSlug?: string, preferFrameId?: string, editError?: unknown): Promise<void> {
     const client = store.client;
     const tid = threadId;
     if (!client || !tid) { loading = false; return; }
@@ -291,6 +291,7 @@
       }
       const next = await client.call('design.get', { threadId: tid, slug });
       if (stale()) return;
+      if (editError !== undefined) showError(editError);
       const switched = bundle?.document.slug !== next.document.slug;
       bundle = next;
       srcdocHtml = { ...next.frames };
@@ -399,18 +400,18 @@
     const slug = bundle?.document.slug;
     const active = () => queue === edits && tid === threadId && client === store.client && slug === bundle?.document.slug;
     return queue.run(async () => {
-      if (!active() || !bundle) return showError(strings.design.editInterrupted);
+      if (!active() || !bundle) return;
       const before = bundle.document;
       try {
         const saved = await write(before);
-        if (!active() || !bundle || bundle.document.updatedAt !== before.updatedAt) return showError(strings.design.editInterrupted);
+        if (!active() || !bundle) return;
+        if (bundle.document.updatedAt !== before.updatedAt) return showError(strings.design.editInterrupted);
         const { frames, tweaks } = bundle.document;
         bundle.document = { ...saved, ...(frames !== before.frames && { frames }), ...(tweaks !== before.tweaks && { tweaks }) };
         onSaved?.();
         return saved.updatedAt;
       } catch (err) {
-        if (active()) await loadListAndOpen(before.slug);
-        showError(err);
+        if (active()) await loadListAndOpen(before.slug, undefined, err);
       }
     }, () => { if (active()) void loadListAndOpen(bundle?.document.slug); });
   }
