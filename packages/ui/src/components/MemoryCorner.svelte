@@ -36,6 +36,8 @@
   });
   /** Named by the run's first stop: one put away stays away while the same stops keep coming. */
   const key = $derived(thread && group.length ? `${thread.id}:${group[0]!.at}` : null);
+  /** Put away from this card (its first stop) or from the machine's (a later one of the same run). */
+  const hidden = $derived(thread !== null && group.some(event => dismissed.includes(`${thread.id}:${event.at}`)));
 
   /** The machine's last stop, kept until it is put away: on another page, or before the thread's history lands, only this card can say it. */
   const stop = $derived(store.memoryStop);
@@ -49,7 +51,7 @@
   const configure = (put: () => void): (() => void) | undefined => store.owner ? () => { put(); store.showSettings('resources', 'limits'); } : undefined;
 </script>
 
-{#if key !== null && !dismissed.includes(key)}
+{#if key !== null && !hidden}
   <div class="notify-corner memory-corner" use:notifyCorner data-testid="memory-corner">
     <MemoryRow event={group[0]!} events={group} ondismiss={dismiss} onconfigure={configure(dismiss)} />
   </div>

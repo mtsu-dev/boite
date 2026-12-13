@@ -195,6 +195,22 @@ test('a stop in the open thread stays on another page until it is put away', asy
   } finally { store.detach(); client.close(); }
 });
 
+test('the machine card put away on another page keeps the thread card of a run of the same stops away', async () => {
+  const { client, store, stop } = await openThreadStop([]);
+  try {
+    store.showSettings('home');
+    client.emitMemory(stop);
+    client.emitMemory({ ...stop, at: stop.at + 3000 });
+    flushSync();
+    // The machine's card carries the latest stop of the run; the thread's card is named by its first.
+    expect(cornerTitle()).toBe(strings.resources.killTitle);
+    document.querySelector<HTMLButtonElement>('[data-testid=memory-row-dismiss]')!.click();
+    flushSync();
+    store.showChat(); flushSync();
+    expect(cornerTitle()).toBeUndefined();
+  } finally { store.detach(); client.close(); }
+});
+
 test('a stop in the open thread before its history lands still reaches the corner', async () => {
   // Opened from the list: the thread's stops are not known yet, so its history cannot tell this one.
   const { client, store, stop } = await openThreadStop(undefined);
