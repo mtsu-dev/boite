@@ -50,7 +50,7 @@ test('mochi settings save local and remote projects separately on desktop and ph
 
   // Permission is the destination's and reacts while the form remains open.
   await page.evaluate(`window.__boiteTest.workspace.machines.find(m => m.store !== window.__boiteTest.workspace.primary).store.saveSettings({ groupBots: false })`);
-  await page.waitFor(`document.querySelector('${id('agent-project-machine-fake-builder')}')?.textContent.includes('Mochis from the other machines')`);
+  await page.waitFor(`document.querySelector('${id('agent-project-machine-fake-builder')}')?.textContent.includes('Mochis from other machines')`);
   expect(await page.evaluate(`document.querySelector('${remote}').checked && !document.querySelector('${remote}').disabled`)).toBe(true);
   await page.click(remote);
   await page.waitFor(`document.querySelector('${remote}')?.disabled`);

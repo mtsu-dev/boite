@@ -114,8 +114,12 @@ test('configure, inspect, synchronize and disconnect a brain at desktop and phon
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
-  // Unmounting the phone detail pops history asynchronously; let it land before the locale reload.
-  await page.waitFor(`document.querySelector('${id('settings-tab-brain')}') && (history.state?.boiteDepth ?? 0) === ${desktopDepth}`);
+  // Escape leaves Settings for the threads (lib/app-keys.ts). Unmounting the phone detail pops history asynchronously;
+  // let it land before coming back and the locale reload.
+  await page.waitFor(`!document.querySelector('${id('settings-tab-brain')}') && (history.state?.boiteDepth ?? 0) === ${desktopDepth}`);
+  await page.click(id('nav-settings'));
+  await page.click(id('settings-tab-brain'));
+  await page.waitFor(`document.querySelector('${id('brain-enabled')}') && document.querySelector('${id('brain-page')}')?.getAttribute('aria-busy') === 'false'`);
   await page.click(id('brain-enabled'));
   await page.waitFor(`document.querySelector('${id('brain-enabled')}')?.checked === true && document.querySelector('${id('brain-page')}')?.getAttribute('aria-busy') === 'false'`);
   expect(await page.evaluate(`document.querySelector('${id('brain-links')}').textContent`)).toContain('7/7');
@@ -146,8 +150,9 @@ test('configure, inspect, synchronize and disconnect a brain at desktop and phon
   expect(await page.evaluate(`document.querySelector('${id('brain-path')}').value`)).toBe('');
   await page.type(id('brain-path'), 'relative');
   await page.click(id('brain-save'));
-  await page.waitFor(`document.querySelector('${id('brain-error')}')`);
-  expect(await page.evaluate(`document.querySelector('${id('brain-error')}').textContent`)).toContain('absolute');
+  // The refusal sits under its field, in the page's language, French here (BrainPage.svelte `pathRefusal`).
+  await page.waitFor(`document.querySelector('${id('brain-path-error')}')`);
+  expect(await page.evaluate(`document.querySelector('${id('brain-path-error')}').textContent`)).toContain('chemin complet du dossier');
   await capture('brain-phone-error.png');
 }, 30_000);
 

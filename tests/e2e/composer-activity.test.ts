@@ -139,8 +139,14 @@ test('default models can be changed on each provider row in Providers', async ()
   await page.waitFor(`document.querySelector('${id('composer-picker-menu')} [data-model]')`);
   expect(await page.evaluate(`document.querySelector('${id('composer-picker-menu')} .rail') === null`)).toBe(true);
   expect(await page.evaluate(`[...document.querySelectorAll('${id('composer-picker-menu')} [data-model]')].every(entry => entry.dataset.model.startsWith('claude-'))`)).toBe(true);
-  // With no composer around it, the menu opens under its own button.
-  expect(await page.evaluate(`document.querySelector('${id('composer-picker-menu')}').getBoundingClientRect().top >= document.querySelector('${row} ${id('composer-picker')}').getBoundingClientRect().bottom`)).toBe(true);
+  // With no composer around it, the menu opens under its own button, or over it when the window has no room below (lib/floating.ts).
+  expect(await page.evaluate(`(() => {
+    const node = document.querySelector('${id('composer-picker-menu')}');
+    const menu = node.getBoundingClientRect();
+    const chip = document.querySelector('${row} ${id('composer-picker')}').getBoundingClientRect();
+    // Its 12 px window margin and its gap under the button.
+    return menu.top >= chip.bottom || (innerHeight - chip.bottom - 24 < node.scrollHeight && menu.bottom <= chip.top);
+  })()`)).toBe(true);
   await capture('model-default-single');
   await page.click(`${id('composer-picker-menu')} [data-model="claude-sonnet-5-5"]`);
   await page.waitFor(`document.querySelector('${row} ${id('composer-picker')}').textContent.includes('Sonnet 5.5')`);
