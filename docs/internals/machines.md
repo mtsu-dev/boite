@@ -274,13 +274,13 @@ since every phone's host name is `localhost`. **Add a device**, in the card's
 header, draws the QR code and offers the link ([groups](groups.md#using-it)).
 
 Once the group has two machines, each machine's row this window controls
-carries a **Threads from the other machines** switch (`groupThreads`), off by
+carries a **Conversations from other machines** switch (`groupThreads`), off by
 default: on, the agents of the other machines may start threads in its
 projects with `boite thread new --machine` ([CLI](cli.md#commands)), add its
 folders as projects with `boite projects add --machine`, and read the models
 such a thread can run on with `boite delegate models --machine`. The
 setting belongs to that machine and is saved there, so the PC with the printer
-can accept them while the server does not. Beside it, **Mochis from the other
+can accept them while the server does not. Beside it, **Mochis from other
 machines** (`groupBots`, off by default) lets a mochi of another machine look
 after the projects of this one its owner entrusted to it; off, it cuts them
 off at once ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)). A
@@ -331,7 +331,7 @@ The client copies (`SYNCED_SETTINGS` in the contracts):
 
 Resource limits, memory protection, process retention, automatic agent updates,
 worktree storage, network access, public URLs, browser origins and provider
-sign-ins stay on their own machine. So does **Threads from the other
+sign-ins stay on their own machine. So does **Conversations from other
 machines**: it says what one machine lets the others do, a choice made per
 machine, and a copy would open every follower as soon as the settings machine
 opened.

@@ -340,8 +340,7 @@ or the one `--project` names; a missing project is refused with that
 machine's project names. Its owner sees it in that machine's sidebar, where it
 belongs to no conversation of that machine.
 
-The machine that runs the child decides, through the same **Threads from the
-other machines** switch (`groupThreads`) as `thread new --machine`: while it is
+The machine that runs the child decides, through the same **Conversations from other machines** switch (`groupThreads`) as `thread new --machine`: while it is
 off the spawn is refused with the settings card to propose, and a letter from
 the parent is refused too. Stops, result pages and reports always pass. The
 parent's own gates apply first: subagents on and unpaused, the owner's
@@ -518,8 +517,8 @@ works.
 `machine`) prints the models of another machine of the group instead, read
 from it now, for the caller's provider and model, in the same format. They are
 the models a thread started there with `boite thread new --machine <name>
---model` can run on ([CLI](cli.md#commands)). That machine answers only while its **Threads
-from the other machines** switch (`groupThreads`) is on, and is refused with
+--model` can run on ([CLI](cli.md#commands)). That machine answers only while its **Conversations
+from other machines** switch (`groupThreads`) is on, and is refused with
 the settings hint otherwise; a machine whose Boite cannot list its models is
 reported too old.
 

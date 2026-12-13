@@ -61,13 +61,13 @@ export const strings = {
     syncStopped: 'The copy stopped at {stage}: {error}. What came before it stays copied.',
     syncStages: { settings: 'the settings', keybindings: 'the keybindings', brain: 'the brain switches' },
     threadFailed: 'A conversation failed here: {thread}',
-    groupThreads: 'Conversations from the other machines',
+    groupThreads: 'Conversations from other machines',
     /** A machine row's menu: the group switches it holds and its removal. */
     options: 'Options for {machine}',
     groupThreadsHint: 'Agents on the other machines of the group may start conversations on this machine, in its projects, on their own agent (boite thread new --machine), and add its folders as projects (boite projects add --machine). Off by default.',
     /** The line under each switch in a machine's menu; the request card an agent sends keeps the full hint. */
     groupThreadsBrief: 'Their agents may start conversations and add projects here.',
-    groupBots: 'Mochis from the other machines',
+    groupBots: 'Mochis from other machines',
     groupBotsBrief: 'Their mochis may run the projects entrusted to them here.',
     groupBotsHint: 'A mochi of another machine of the group may look after the projects of this machine its owner entrusted to it: list, read and steer their conversations and answer their questions. Never tool permissions, deleting conversations or this machine\'s settings. Turning it off cuts them off at once. Off by default.',
     /** A project card's head and a Machines row while the machine is out of reach, beside Reconnect. */

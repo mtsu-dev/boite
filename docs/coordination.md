@@ -99,10 +99,10 @@ connections stay open.
 
 - Reading a conversation on another machine needs a reading grant on that
   machine. Finding and messaging do not.
-- Conversations from the other machines, in that machine's Settings, Machines and
+- Conversations from other machines, in that machine's Settings, Machines and
   updates, lets agents of the other machines start conversations there. It is
   off by default.
-- Mochis from the other machines lets a mochi of another machine look after the
+- Mochis from other machines lets a mochi of another machine look after the
   projects of this one that you entrusted to it. It is off by default and
   cuts them off at once when you turn it off.
 - An offline machine keeps outgoing messages queued until it is back or they

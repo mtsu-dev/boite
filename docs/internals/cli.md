@@ -835,7 +835,7 @@ there. Without explicit model, effort or speed, this path does not require
 requires `groupThreads` too.
 
 The machine that would hold the thread decides whether it accepts them: its
-**Threads from the other machines** switch (`groupThreads`), on its row of the
+**Conversations from other machines** switch (`groupThreads`), on its row of the
 group card, is off by default. While it is off the CLI is refused with
 `<machine> does not let the other machines of its group start threads there;
 propose the switch to the user with boite settings request groupThreads true
@@ -896,7 +896,7 @@ given by its absolute path there (`/home/me/site` from a Windows machine): it
 is sent as written and that machine checks it, absolute and an existing
 directory, then adds it in its own sidebar. The output gains `machine:`, the
 line in the timeline names the machine, and `thread new <project> --machine
-<name>` then names the project. That machine's **Threads from the other
+<name>` then names the project. That machine's **Conversations from other
 machines** switch (`groupThreads`) decides as for `thread new --machine`: off,
 the CLI is refused with `<machine> does not let the other machines of its group
 add projects there; propose the switch to the user with boite settings request
