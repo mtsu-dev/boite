@@ -59,7 +59,8 @@ In the mochi's settings, open **Triggers**, then **Add trigger** and **Mail**:
 5. Fill in **What should the mochi do?** and **Wakes at most every
    (seconds)**, the least time between two wakes, then **Save**. Save waits until a mailbox
    is connected or waiting for its sign-in; **Escape** or **Cancel** drops
-   the form, asking first if you typed in it.
+   the form, asking first if you typed in **Name**, **What should the
+   mochi do?**, **Client ID** or **Client secret**.
 
 **Test** wakes the mochi with a sample mail and reads nothing from your
 mailbox.
