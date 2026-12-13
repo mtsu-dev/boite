@@ -323,7 +323,8 @@
 
   .chat.drafting {
     --composer-input-height: 80px;
-    --composer-input-padding: 18px 20px 0;
+    --composer-input-top: 18px;
+    --composer-input-inline: 20px;
     --composer-input-gap: 12px;
     --composer-bar-padding: 8px 16px 16px;
   }
@@ -408,7 +409,8 @@
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .chat.drafting {
       --composer-input-height: 64px;
-      --composer-input-padding: 16px 16px 0;
+      --composer-input-top: 16px;
+      --composer-input-inline: 16px;
       --composer-input-gap: 10px;
       --composer-bar-padding: 4px 12px 12px;
     }
