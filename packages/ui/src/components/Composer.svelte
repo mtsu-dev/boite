@@ -72,6 +72,7 @@
   $effect(() => { const left = key; if (left === DRAFT_STASH_KEY) void store.draft?.id; return () => closeDraftUndo(left); }); // A phone's Undo toast ends as the box moves to another draft, new conversations included.
   /** The thread this box sends to: none when it speaks to an agent, whatever thread is open behind it. */
   let thread = $derived(store.openThread);
+  $effect(() => runs.settle(thread?.id, thread?.messages ?? [])); // A run is done once its message came, even after a long thread lets that message go.
   let composer = $derived(store.composerStates[key]);
   /** How tall the strip above the box stands: the band of tasks floats above it, not over it. */
   let text = $derived(composer?.text ?? '');
@@ -280,6 +281,7 @@
 
   let grown = ''; // Last value measured.
   const keys = sendAfterKeys(); // A click on Send waits for the keys still landing.
+  $effect(() => { void key; return () => keys.cancel(); }); // Another box, or none: a click waiting for this one's keys sends nothing.
   let pointedAt = Number.NEGATIVE_INFINITY; // When the latest press of a pointer was made: the click on Send's own time.
   /** `added`, a literal true and not a frame's time: the edit only put text in, so a key the box still fits lays nothing out. */
   function grow(added?: unknown) {
@@ -405,6 +407,7 @@
   function setText(value: string) { store.editComposerText(key, value); }
 
   async function submit(nextDraft = false, asked = false) {
+    keys.cancel(); // Sent now, by Enter or the waited click itself: a click still waiting would send what is typed next.
     if (stopped || imageWarning !== null || coldBusy(store, key)) return;
     if (attachments.some(unresolvedAssetId)) { store.error = strings.errors.draftAttachment; return; }
     if (loadingFiles) { if (sendable) sendWhenLoaded = { store, key, state: stateForInput(), shape: sendShape(text, attachments), nextDraft, to: sendTarget(choice, thread ? null : store.draft) }; return; }

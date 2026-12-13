@@ -107,3 +107,19 @@ test('a click on Send seconds after a page behind the keyboard caught up does no
   vi.advanceTimersByTime(130);
   expect(send).toHaveBeenCalledOnce();
 });
+
+test('a click still waiting sends nothing once cancelled, and the next click waits afresh', () => {
+  vi.useFakeTimers();
+  const keys = sendAfterKeys();
+  const send = vi.fn();
+  keys.typed();
+  keys.send(send);
+  // Enter sent the message meanwhile, or the box went away.
+  keys.cancel();
+  vi.advanceTimersByTime(5000);
+  expect(send).not.toHaveBeenCalled();
+  keys.typed();
+  keys.send(send);
+  vi.advanceTimersByTime(300);
+  expect(send).toHaveBeenCalledOnce();
+});

@@ -32,6 +32,16 @@ export class ComposerRun {
     return this.pending.filter(run => run.threadId === threadId && !arrived.has(run.messageId));
   }
 
+  /**
+   * Lets go of the runs of this thread whose message came. Called as messages arrive, not when the list is read: a
+   * long thread later drops its oldest messages from memory, and a run whose message went with them is still done.
+   */
+  settle(threadId: string | undefined, messages: readonly Pick<Message, 'id'>[]): void {
+    if (!threadId || !this.pending.some(run => run.threadId === threadId)) return;
+    const arrived = new Set(messages.map(message => message.id));
+    if (this.pending.some(run => run.threadId === threadId && arrived.has(run.messageId))) this.pending = this.pending.filter(run => run.threadId !== threadId || !arrived.has(run.messageId));
+  }
+
   /** True means the text was a `!` command, including one refused here: it never reaches the agent. */
   submit(store: Store, key: string, prompt: string): boolean {
     const command = shellCommandOf(prompt);
@@ -47,10 +57,8 @@ export class ComposerRun {
     else if (store.connection !== 'ready' || !store.client) error = strings.terminal.run.offline;
     if (error) { store.error = error; return true; }
     const client = store.client!, threadId = thread!.id;
-    // The arrived ones go: what stays waits for its message.
-    this.pending = this.waiting(threadId, thread!.messages).concat(this.pending.filter(run => run.threadId !== threadId));
     // The core would refuse one more: it stays in the box, as any refusal here.
-    if (this.waiting(threadId, thread!.messages).length >= MAX_THREAD_RUNS) { store.error = busyText(); return true; }
+    if (this.pending.filter(run => run.threadId === threadId).length >= MAX_THREAD_RUNS) { store.error = busyText(); return true; }
     store.editComposerText(key, '');
     void client.call('terminals.run', { threadId, command }).then(({ runId, messageId }) => {
       if (store.client === client) this.pending = [...this.pending, { threadId, runId, messageId, command, stopping: false }];

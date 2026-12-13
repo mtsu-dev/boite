@@ -3386,6 +3386,10 @@ test('a ! command runs on the machine without a turn, shows its output in the co
   input().focus();
   press('ArrowUp');
   await waitFor(() => input().value === '!echo from the box');
+  // A long thread lets its oldest messages go, the run's own included: the run stays done.
+  store.openThread!.messages = store.openThread!.messages.filter(message => !message.parts.some(part => 'userRun' in part && part.userRun));
+  flushSync();
+  expect(document.querySelector('[data-testid=composer-run]')).toBeNull();
 });
 
 test('a ! command can be stopped from above the box, and a paired device keeps it in the box', async ({ app: _app }) => {

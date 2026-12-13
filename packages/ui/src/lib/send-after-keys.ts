@@ -33,6 +33,7 @@ export function sendAfterKeys(now: () => number = () => performance.now()) {
   let slowest = 0; // The longest the page took between two keys since it fell behind; 0 while it keeps up.
   let late = 0; // How long the latest key took from its press to the box.
   let waiting = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     /** A key, or any typed change, just landed in the box. */
     typed(): void { last = now(); },
@@ -57,9 +58,11 @@ export function sendAfterKeys(now: () => number = () => performance.now()) {
         const caughtUp = slowest === 0 || time - clicked >= after;
         if ((quiet >= need && caughtUp) || time - start >= longest) { waiting = false; run(); return; }
         waiting = true;
-        setTimeout(check, Math.max(1, Math.min(Math.max(need - quiet, after - (time - clicked)), longest - (time - start))));
+        timer = setTimeout(check, Math.max(1, Math.min(Math.max(need - quiet, after - (time - clicked)), longest - (time - start))));
       };
       check();
-    }
+    },
+    /** A click still waiting sends nothing: the message went another way, or the box is gone. */
+    cancel(): void { clearTimeout(timer); timer = undefined; waiting = false; }
   };
 }
