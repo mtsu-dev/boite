@@ -1010,12 +1010,11 @@ test('a level picked on a thread keeps the focus in the picker while it applies,
   other.focus();
   other.click();
   flushSync();
-  // The levels are disabled while the thread saves the pick: the frame holds the focus, not the page.
-  await waitFor(() => other.disabled);
-  const menu = query<HTMLElement>('[data-testid=composer-picker-menu]');
-  expect(document.activeElement).toBe(menu);
+  // The pick shows at once while the thread saves it: the level stays live and keeps the focus, never the page.
+  await waitFor(() => other.getAttribute('aria-pressed') === 'true');
+  expect([other.disabled, document.activeElement === other]).toEqual([false, true]);
   release();
-  await waitFor(() => store.openThread?.effort === other.dataset['level'] && !other.disabled);
+  await waitFor(() => store.openThread?.effort === other.dataset['level']);
   expect(store.openThread?.id).toBe(thread.id);
   expect(document.activeElement).toBe(other);
   key(other, 'Escape');

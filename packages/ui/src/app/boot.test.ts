@@ -68,7 +68,8 @@ test('Alt held numbers the first nine rows and freezes them until let go; a row 
   expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)));
   const [first, , gone] = drawn() as string[];
   // The third row leaves while Alt is still down: its number goes, the others keep theirs, nothing moves up.
-  await store.archive(gone as never, true);
+  // The third row may still be at work in this seed: it goes all the same, as Done by hand takes it.
+  await store.archive(gone as never);
   await waitFor(() => !drawn().includes(gone));
   expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)).filter(key => key !== '3'));
   await store.open(first as never);
