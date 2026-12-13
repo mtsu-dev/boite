@@ -60,6 +60,22 @@ test('a standalone thread write waits for the journal lock before reading usage'
   expect(journal.getThread('thr_new')?.title).toBe(thread.title);
 });
 
+test('a standalone turn write waits for the journal lock before reading usage', async () => {
+  harness = await startTestCore();
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const journal = harness.core.journal;
+  const signal = join(harness.dataDir, 'put-turn-entered');
+  const usage = { inputTokens: 7, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsdEquivalent: null };
+  const lock = await holdWriteLockUntil(journal.db.filename, signal, 300);
+  expect(lock.held()).toBe(true);
+  writeFileSync(signal, '');
+  journal.putTurn({ id: 'turn_new', threadId, status: 'done', queuedAt: 1, startedAt: 2, finishedAt: 3, usage, error: null });
+  expect(await lock.released).toBe(0);
+  expect(journal.getTurn('turn_new')?.usage).toEqual(usage);
+  expect(journal.db.query('SELECT turns, input_tokens, output_tokens FROM usage_slots').all()).toEqual([{ turns: 1, input_tokens: 7, output_tokens: 2 }]);
+});
+
 for (const target of ['project', 'thread'] as const) {
   test(`removing a ${target} waits for the journal lock before reading archive state`, async () => {
     harness = await startTestCore();
