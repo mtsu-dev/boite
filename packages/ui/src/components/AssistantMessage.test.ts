@@ -48,6 +48,7 @@ test('a proof keeps the result and note visible while its literal command opens 
   message.parts = [proof];
   expect(new TimelineRows().build([message])).toHaveLength(1);
   show(store, message);
+  expect(document.querySelector('[data-testid=proof-output] summary')?.textContent).toContain('Command completed');
   expect(document.body.textContent).toContain(line);
   expect(document.body.textContent).toContain('Windows command pending.');
   expect(findRanges(document.body, 'command').map(range => range.startContainer.textContent)).toEqual(['Windows command pending.']);

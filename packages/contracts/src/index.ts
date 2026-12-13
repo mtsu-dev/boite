@@ -17,6 +17,7 @@ export * from './mobile-devices';
 export * from './windows';
 export * from './desktop';
 export * from './agents';
+export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';
 export { nextAgentOccurrence } from './agent-schedule';
 export * from './agent-memory';

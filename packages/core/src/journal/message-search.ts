@@ -3,9 +3,24 @@ import { gradeMessage, messageSearchTerms, orderMessageMatches, type RpcParams, 
 import type { Journal } from '../journal.ts';
 import { REMOVED_PROJECTS } from './thread-rows.ts';
 
-/** Text parts stay inline. Only tool, file and image fields use part_blobs. */
-const TEXT = "(SELECT group_concat(coalesce(value->>'displayText', value->>'text'), char(10)) FROM json_each(CASE WHEN json_valid(@.parts) AND json_type(@.parts) = 'array' THEN @.parts ELSE '[]' END) WHERE value->>'type' = 'text')";
-const OVERLAY_TEXT = `(SELECT group_concat(coalesce(json->>'displayText', json->>'text'), char(10)) FROM (SELECT part_index, json FROM (SELECT CAST(je.key AS INTEGER) AS part_index, je.value AS json FROM json_each(CASE WHEN json_valid(@.parts) AND json_type(@.parts) = 'array' THEN @.parts ELSE '[]' END) je WHERE NOT EXISTS (SELECT 1 FROM streaming_parts sp WHERE sp.message_id = @.id AND sp.part_index = CAST(je.key AS INTEGER)) UNION ALL SELECT sp.part_index, sp.json FROM streaming_parts sp WHERE sp.message_id = @.id) ORDER BY part_index) WHERE json->>'type' = 'text')`;
+// Mirror searchableMessageText for both the index and its snippets. Names stay
+// inline even when the bytes live in part_blobs. Never index source or data.
+const partText = (part: string) => `CASE
+  WHEN ${part}->>'type' = 'text' THEN coalesce(${part}->>'displayText', ${part}->>'text')
+  WHEN ${part}->>'type' IN ('file', 'artifact', 'image') THEN (
+    WITH RECURSIVE basename(name) AS (
+      SELECT replace(CASE WHEN ${part}->>'type' = 'image' THEN ${part}->>'alt' ELSE ${part}->>'name' END, char(92), '/')
+      UNION ALL SELECT substr(name, instr(name, '/') + 1) FROM basename WHERE instr(name, '/') > 0
+    ) SELECT name FROM basename WHERE instr(name, '/') = 0
+  ) END`;
+const PARTS = "json_each(CASE WHEN json_valid(@.parts) AND json_type(@.parts) = 'array' THEN @.parts ELSE '[]' END)";
+const TEXT = `(SELECT group_concat(${partText('value')}, char(10)) FROM ${PARTS})`;
+const OVERLAY_TEXT = `(SELECT group_concat(${partText('json')}, char(10)) FROM (
+  SELECT CAST(je.key AS INTEGER) AS part_index, je.value AS json FROM ${PARTS} je
+    WHERE NOT EXISTS (SELECT 1 FROM streaming_parts sp WHERE sp.message_id = @.id AND sp.part_index = CAST(je.key AS INTEGER))
+  UNION ALL SELECT sp.part_index, sp.json FROM streaming_parts sp WHERE sp.message_id = @.id
+  ORDER BY part_index
+))`;
 const MERGED_TEXT = `CASE WHEN EXISTS (SELECT 1 FROM streaming_parts sp WHERE sp.message_id = @.id) THEN ${OVERLAY_TEXT} ELSE ${TEXT} END`;
 const VISIBLE = "@.role IN ('user', 'assistant') AND EXISTS (SELECT 1 FROM threads WHERE id = @.thread_id AND incognito = 0)";
 
@@ -14,6 +29,16 @@ const INFIX = "SELECT 1 FROM sqlite_schema WHERE name = 'messages_fts_infix'";
 export const SEARCH_BACKFILL = 'message-search:indexed-through';
 
 export function ensureMessageSearchTriggers(db: Database): void {
+  // Replace the text-only triggers once. Keep their index live while the
+  // existing background job revisits earlier attachments in bounded batches.
+  if (!db.query("SELECT 1 FROM settings WHERE key = 'message-search:attachments'").get()) {
+    db.transaction(() => {
+      db.exec(`DROP TRIGGER IF EXISTS message_search_insert;
+        DROP TRIGGER IF EXISTS message_search_update;
+        INSERT INTO settings (key, value) VALUES ('message-search:attachments', 'true')`);
+      db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(SEARCH_BACKFILL, JSON.stringify(''));
+    })();
+  }
   const infix = db.query(INFIX).get() !== null;
   const key = (row: string) => `(SELECT id FROM message_search_keys WHERE message_id = ${row}.id)`;
   const remove = (row: string) => `
@@ -91,7 +116,7 @@ export function createMessageSearch(db: Database): void {
 /**
  * Indexes up to `limit` messages whose id comes after `after`, in id order, and
  * returns the last id it looked at, or null once there is none left. A message
- * the triggers indexed already is left as it is. Ids, not rowids: a VACUUM can
+ * indexed without attachment names needs a refresh. Ids, not rowids: a VACUUM can
  * renumber `messages.rowid` between two batches.
  */
 export function indexMessagesOnce(db: Database, after: string, limit: number): string | null {
@@ -104,9 +129,18 @@ export function indexMessagesOnce(db: Database, after: string, limit: number): s
   const body = `SELECT ?1, ${MERGED_TEXT.replaceAll('@', 'm')} FROM messages m WHERE m.id = ?2`;
   const words = db.query(`INSERT INTO messages_fts(rowid, body) ${body}`);
   const infix = db.query(INFIX).get() !== null ? db.query(`INSERT INTO messages_fts_infix(rowid, body) ${body}`) : null;
+  const previous = db.query<{ body: string | null }, [string]>(`
+    SELECT ${MERGED_TEXT.replaceAll('@', 'm')} AS body FROM messages m
+    WHERE m.id = ? AND ${VISIBLE.replaceAll('@', 'm')}
+      AND (instr(m.parts, '"file"') OR instr(m.parts, '"artifact"') OR instr(m.parts, '"image"')
+        OR EXISTS (SELECT 1 FROM streaming_parts WHERE message_id = m.id))`);
   for (const { id } of ids) {
     const added = key.get(id);
-    if (added === null) continue;
+    if (added === null) {
+      const row = previous.get(id);
+      if (row) refreshStreamMessageSearch(db, id, row.body ?? '');
+      continue;
+    }
     words.run(added.id, id);
     infix?.run(added.id, id);
   }

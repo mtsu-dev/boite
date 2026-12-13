@@ -24,7 +24,7 @@ afterEach(async () => {
   document.body.innerHTML = ''; localStorage.clear();
 });
 
-test('Mark all as read empties Activity of failures, finished threads and the Boite team\'s news on the core, and leaves what asks the user', async () => {
+test('Filing finished threads leaves news, failures, permissions and questions to review', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -47,18 +47,25 @@ test('Mark all as read empties Activity of failures, finished threads and the Bo
   expect(news.compareDocumentPosition(document.querySelector('[data-testid=activity-updates]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   expect(news.nextElementSibling).toBeNull();
 
-  document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-all-read]')!.click();
+  const file = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
+  expect(file.textContent).toBe('Move to Done (1)');
+  expect(document.querySelectorAll('[data-testid=activity-mark-all-read]')).toHaveLength(1);
+  file.click();
+  await vi.waitFor(async () => { await settle(); expect(listed()).not.toContain(done.id); });
+  expect(call.mock.calls.some(([method]) => method === 'announcements.markRead')).toBe(false);
+  expect(document.querySelectorAll('[data-testid=announcement]')).toHaveLength(2);
+  news.querySelector<HTMLButtonElement>('[data-testid=activity-mark-all-read]')!.click();
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-news]')).toBeNull(); });
   expect(call).toHaveBeenCalledWith('announcements.markRead', { ids: ['seed-release', 'seed-warning'] });
-  // Only the question and the permission are left, and nothing else is left to clear.
-  expect(new Set(listed())).toEqual(new Set([asks.id, allow.id]));
+  // The failure also remains, and nothing else is left to clear.
+  expect(new Set(listed())).toEqual(new Set([failed.id, asks.id, allow.id]));
   expect(document.querySelector('[data-testid=activity-mark-all-read]')).toBeNull();
   // The core is told, thread by thread, so every client of the machine drops the same rows.
   const marked = call.mock.calls.filter(([method]) => method === 'threads.markRead').map(([, params]) => (params as { threadId: string }).threadId);
-  expect(marked.sort()).toEqual([failed.id, done.id].sort());
+  expect(marked).toEqual([done.id]);
 });
 
-test('with only questions waiting, Mark all as read still shows for the Boite team\'s news and dismisses every card, the move to Release included', async () => {
+test('with only questions waiting, Mark news as read dismisses every news card, the move to Release included', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   const moved = { at: '2026-12-04T09:00:00Z', from: '2.0.0-nightly.20261203.1', seen: false };
   const before = appUpdater.snapshot;
@@ -90,7 +97,7 @@ test('with only questions waiting, Mark all as read still shows for the Boite te
   }
 });
 
-test('with nothing but the news in Activity, its heading carries Mark all as read, beside the empty state, and the press dismisses every card', async () => {
+test('with nothing but the news in Activity, Mark news as read dismisses every card beside the empty state', async () => {
   history.replaceState(null, '', '/?announcements=seed');
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
@@ -165,7 +172,7 @@ test("the finished threads' title carries the middle click as a button with its 
   await settle();
   const button = document.querySelector<HTMLButtonElement>('[data-testid=activity-mark-finished]')!;
   expect(button.closest('.updates-head')?.querySelector('[data-testid=activity-updates]')).not.toBeNull();
-  expect(button.textContent).toBe('Mark 1 as read');
+  expect(button.textContent).toBe('Move to Done (1)');
   expect(button.title).toBe(strings.activity.markFinishedHint);
   button.click();
   await vi.waitFor(async () => { await settle(); expect(document.querySelector('[data-testid=activity-mark-finished]')).toBeNull(); });

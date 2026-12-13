@@ -120,6 +120,7 @@ function whereOf(core: Core, thread: ThreadSummary): AgentWhere {
     // A thread only carries a branch when the core placed it in a worktree of
     // its own; a thread working in the project directory has none.
     worktree: thread.branch !== null,
+    ...(thread.worktreeStart ? { worktreeStart: thread.worktreeStart } : {}),
     providerId: thread.providerId,
     model: thread.model ?? '',
   };

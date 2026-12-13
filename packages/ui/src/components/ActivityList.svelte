@@ -11,7 +11,6 @@
   import ActivityUpdates from './ActivityUpdates.svelte';
   import { count } from '../lib/format';
   import ActivityRow from './ActivityRow.svelte';
-  import MarkAllRead from './MarkAllRead.svelte';
   import EmptyState from './EmptyState.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
@@ -73,11 +72,9 @@
 <section class="activity-page" data-testid="activity-list" aria-label={strings.mobile.activity} tabindex="-1" bind:this={page}>
   <div class="column">
     <!-- The section names the mark its rows wear: the amber dot beside "Needs you", learned together. -->
-    <!-- The first line carries Mark all as read on its right, whichever line it is. -->
     {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
       {#if needsCount > 0}<h2 class="section-label" data-testid="activity-needs" data-count={needsCount}><span class="dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="count">{count(needsCount)}</span></h2>
       {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
-      {#if kind === 'all'}<MarkAllRead {rows} />{/if}
     </div>{/if}
     <ActivityFilters {needs} contacts={inbox.contacts} />
     {#if ContactInboxRows && contactsShownAnywhere(store) && (kind === 'all' || kind === 'contacts')}<ContactInboxRows {store} />{/if}
@@ -92,9 +89,7 @@
         {#snippet action()}<button type="button" class="primary" data-testid="activity-new-thread" onclick={newThread}>{strings.sidebar.newThread}</button>{/snippet}
       </EmptyState>
     {/if}
-    <!-- The Boite team's news after it all, under the updates: read, not answered, so outside Needs you, and dismissed
-         as the updates are (ActivityNews.svelte). -->
-    {#if kind === 'all'}<Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} markAll={needsCount === 0 && rows.length === 0} />{/snippet}</Deferred>{/if}
+    {#if kind === 'all'}<Deferred part={parts.ActivityNews} quiet>{#snippet children(ActivityNews)}<ActivityNews {store} />{/snippet}</Deferred>{/if}
   </div>
 </section>
 
@@ -124,8 +119,7 @@
   /* A section's name over its rows, from the rows' text edge; the next section stands off the last row. */
   /* From the rows' tile edge (ThreadCard's compact 10 px). */
   h2 { margin: 0 0 var(--space-2) 10px; }
-  /* The first line and Mark all as read on its right edge, centred on the line's words. */
-  .feed-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: var(--control-sm); margin-bottom: var(--space-2); }
+  .feed-head { display: flex; align-items: center; min-width: 0; min-height: var(--control-sm); margin-bottom: var(--space-2); }
   .feed-head > :is(h2, .all-done) { margin-bottom: 0; }
   .feed-head:has(> .all-done) { margin-bottom: var(--space-4); }
   /* The section's count, the rail badge's number: amber marks it, the word stays grey. */

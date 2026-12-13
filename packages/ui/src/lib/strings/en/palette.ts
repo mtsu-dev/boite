@@ -1,10 +1,11 @@
 export const strings = {
 
   palette: {
-    placeholder: 'Search threads, messages or commands',
+    placeholder: 'Search threads, messages, files or commands',
     searchAll: 'Search all',
     mentions: 'Mentions in messages',
-    searchFailed: 'Some messages could not be searched.',
+    searching: 'Searching messages and attachments',
+    searchFailed: 'Messages and attachments not searched on {machines}.',
     speakers: { user: 'You:', assistant: 'Agent:' },
     matchFields: { project: 'Project:', model: 'Model:', branch: 'Branch:', pr: 'Pull request:', machine: 'Machine:', parent: 'Parent thread:' },
     /** A heading over threads in one state: at work, a turn that ended, marked done, archived. */

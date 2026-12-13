@@ -434,8 +434,9 @@ reading them and asks you to move the mochi again in a moment.
 Its whole brain folder goes along, file for file: memory and rules, notebooks,
 skills, open list and any other file. Its routines and the end of its
 conversation go too. Before you confirm, the window counts what goes and what
-does not follow. A mochi at work moves once its turn and the threads it started
-are done.
+does not follow. It shows up to three thread titles from the mochi's desk and
+how many more stay behind. A mochi at work moves once its turn and the threads
+it started are done.
 
 What does not follow:
 

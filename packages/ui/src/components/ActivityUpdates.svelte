@@ -7,7 +7,7 @@
 
   let { rows }: { rows: readonly Pick<FeedRow<M>, 'machine' | 'thread' | 'kind'>[] } = $props();
   /** What the list foot's middle click on Activity reads (SidebarFoot.svelte): the threads their agent finished. */
-  const finished = $derived(readableThreads(rows, ['done']));
+  const finished = $derived(readableThreads(rows));
   const finishedCount = $derived([...finished.values()].reduce((sum, requests) => sum + requests.length, 0));
   function markFinished() {
     for (const [machine, requests] of finished) void machine.store.markRead(requests);
@@ -22,13 +22,13 @@
 </div>
 
 <style>
-  /* "Done by their agent" and what reads it, on one line as the first line carries Mark all as read. */
+  /* The action belongs to the finished threads, even when the heading wraps. */
   .updates-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: var(--control-sm); margin: var(--space-6) 0 var(--space-2); }
   .updates-head > h2 { margin: 0 0 0 10px; }
   .mark-finished { flex: none; gap: 6px; height: var(--control-sm); padding: 0 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .mark-finished:hover:not(:disabled) { color: var(--color-foreground); }
   @media (max-width: 720px) {
     .updates-head { flex-wrap: wrap; margin-block: 20px 4px; }
-    .mark-finished { min-height: 36px; }
+    .mark-finished { min-height: var(--touch-target); }
   }
 </style>

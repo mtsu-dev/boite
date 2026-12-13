@@ -146,8 +146,19 @@ async function summary(env: ContractEnv, threadId: string): Promise<ThreadSummar
 
 /** One echo turn, run to its end, so the thread has a turn to ask in. */
 async function finishedTurn(env: ContractEnv, threadId: string, prompt = 'hello'): Promise<void> {
-  await env.call('turns.start', { threadId, prompt });
-  await until('the turn to finish', async () => !['queued', 'running', 'waiting'].includes((await summary(env, threadId)).status));
+  // Listen before starting: a fast turn can finish before the reply. The test
+  // runner bounds the wait even on hosts where streaming takes over five seconds.
+  let off!: () => void;
+  const finished = new Promise<RpcEvents['turn.finished']>(resolve => {
+    off = env.on('turn.finished', turn => {
+      if (turn.threadId === threadId) resolve(turn);
+    });
+  });
+  try {
+    const started = await env.call('turns.start', { threadId, prompt });
+    const turn = await finished;
+    same([turn.id, turn.status], [started.id, 'done'], 'the completed echo turn');
+  } finally { off(); }
 }
 
 /** A thread with a two-option, single-choice card on it. */

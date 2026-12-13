@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Account, Project, ProviderDescriptor, RpcParams, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { messageOf, refused } from '../errors.ts';
+import { worktreeStart } from '../worktree.ts';
 import { newId } from '../ids.ts';
 import { checkContext } from '../context-mode.ts';
 import { checkCwd, draftFolderName, makeDraftFolder, titleOf } from './inputs.ts';
@@ -48,7 +49,10 @@ export class ThreadCreation {
         timeoutMs: beforeMutation ? DRAFT_CLEANUP_TIMEOUT_MS : undefined,
         runCheckoutHook: beforeMutation === undefined,
       });
-      const thread = this.create({ ...params, cwd: placed.path }, { id, branch: placed.branch, branchNamingPending: placed.namingPending }, publish);
+      const thread = this.create({ ...params, cwd: placed.path }, {
+        id, branch: placed.branch, branchNamingPending: placed.namingPending,
+        worktreeStart: worktreeStart(placed),
+      }, publish);
       if (!beforeMutation) {
         try { ledger.forget(id); }
         catch (error) { this.core.log('warn', `worktree ownership retained after publication: ${messageOf(error)}`, { threadId: id }); }
@@ -60,7 +64,7 @@ export class ThreadCreation {
     }
   }
 
-  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; parentThreadId?: ThreadId }, publish = true, beforeMutation?: BeforeDraftMutation): ThreadSummary {
+  create(params: CreateParams, placed?: { id: ThreadId; branch: string | null; branchNamingPending?: boolean; worktreeStart?: ThreadSummary['worktreeStart']; parentThreadId?: ThreadId }, publish = true, beforeMutation?: BeforeDraftMutation): ThreadSummary {
     const { project, provider, account } = this.check(params);
     const incognito = checkIncognito(params, project, placed !== undefined);
 
@@ -98,6 +102,7 @@ export class ThreadCreation {
       cwd,
       branch: placed?.branch ?? null,
       branchNamingPending: placed?.branchNamingPending ?? false,
+      ...(placed?.worktreeStart ? { worktreeStart: placed.worktreeStart } : {}),
       permissionMode: params.permissionMode ?? 'default',
       status: 'idle',
       unread: false,

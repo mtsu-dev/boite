@@ -328,6 +328,13 @@ export class Threads {
     // Paint a recent visit in this task. Its revalidation and subscription can
     // take a whole network round trip without holding the reader's text back.
     const row = this.rowOf(threadId);
+    // Opening acknowledges the sidebar dot before the page lands. Keep its
+    // boundary on this machine, including when a cached page paints first.
+    if (!options.match && row?.unread && row.firstUnreadMessageId) {
+      const place: ReadingPosition = this.readingPositions.get(threadId) ?? { pinned: true, top: 0, heights: new Map() };
+      place.firstUnreadMessageId ??= row.firstUnreadMessageId;
+      this.readingPositions.set(threadId, place);
+    }
     if (ready && preloaded) {
       const { opened: _opened, ...preview } = ready;
       const base = preloaded.base;

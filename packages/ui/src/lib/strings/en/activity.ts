@@ -92,7 +92,7 @@ export const strings = {
     /** Activity's filter over what needs the user, each type with its number; All lists every request. */
     filter: { label: 'Show requests by type', all: 'All', question: 'Questions', permission: 'Permissions', failed: 'Failures', contacts: 'Contacts' },
     /** Beside "Done by their agent": the list foot's middle click on Activity as a button, with how many it reads. */
-    markFinished: 'Mark {count} as read',
+    markFinished: 'Move to Done ({count})',
     markFinishedHint: 'Marks the threads their agent finished as read: they leave Activity and go to Done. Nothing is archived. A middle click on Activity does the same.',
     /** Under a text cut at four lines in Activity: it unfolds in place, then folds back. */
     textAll: 'Show all',

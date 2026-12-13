@@ -68,11 +68,13 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 - The bottom bar holds Threads, Activity, Contacts when it is on, and Mochis.
   The + for a new conversation sits in the thread list's header.
 - In Activity, tap a request type to see just those requests. All brings
-  back the full list. Mark N as read beside Done by their agent clears
-  only those finished threads.
-- Mark all as read, above Activity's list, clears failures and News from
-  Boite and sends the threads their agent finished to Done. Questions and
-  permissions stay until you answer them.
+  back the full list.
+- Beside Done by their agent, Move to Done shows how many finished
+  conversations it will file. A search limits the action to the results.
+  Failures, stopped turns, questions and permissions stay in the list.
+  Mark news as read applies only to News from Boite.
+- In a conversation the New messages line marks the first unread reply.
+  Scroll to the bottom to clear it.
 - The gear at the end of each list's header opens Settings; Back, or the
   system's back gesture, returns to the list.
 - On a narrow phone, the status and time appear below the title. Tap the

@@ -231,6 +231,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
     if (params.open.markRead) {
       const read = core.threads.markRead(params.threadId, unreadInterruptionAt(thread), true);
       thread.unread = read.unread;
+      delete thread.firstUnreadMessageId;
       thread.interruptionReadAt = read.interruptionReadAt ?? thread.interruptionReadAt;
     }
     return { ...thread, opened: params.open.requests === false ? {} : {

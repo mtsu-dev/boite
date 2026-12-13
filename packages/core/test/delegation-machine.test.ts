@@ -74,8 +74,21 @@ async function setup(allow = true) {
     expect(started.err).toBe('');
     return JSON.parse(started.out) as DelegatedAgent;
   };
+  const spawnResumingChild = async (held: ReturnType<typeof answering>['held'], prompts: ReturnType<typeof answering>['prompts']) => {
+    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
+    const agentId = child.thread.id;
+    await waitFor(() => held.has(agentId));
+    // The reset, parent confirmation and file checkpoint all precede dispatch to the driver.
+    const started = pcOwner.next('turn.started', turn => turn.threadId === agentId && turn.execution?.quotaResume === true, 10_000);
+    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
+    const cut = await started;
+    await waitFor(() => held.has(agentId));
+    expect(prompts.get(agentId)).toHaveLength(2);
+    expect(pc.core.journal.listTurns(agentId)[1]?.id).toBe(cut.id);
+    return { agentId, cut };
+  };
   const childrenOnPc = () => pc.core.journal.listThreads().filter(thread => thread.projectId === notes.id);
-  return { desk, pc, owner, pcOwner, threadId, notes, notesPath, pcId, deskId, machine: pcId.slice(0, 8), pcName: pc.core.coordination.identity().name, cli, spawn, childrenOnPc };
+  return { desk, pc, owner, pcOwner, threadId, notes, notesPath, pcId, deskId, machine: pcId.slice(0, 8), pcName: pc.core.coordination.identity().name, cli, spawn, spawnResumingChild, childrenOnPc };
 }
 
 const TWIN_MODELS: ModelInfo[] = [
@@ -350,17 +363,12 @@ test.each(['delivered', 'removed', 'archived after removal', 'rejoined'] as cons
 // the seat it ran on as on another. Before, it went at once, past a Stop the parent still had on its way.
 test.each(['stopped', 'approved'] as const)('a restart continues a remote child\'s cut quota resume only once its parent confirms it (%s)', async outcome => {
   const { held, prompts } = answering();
-  const { desk, pc, owner, threadId, spawn, pcId } = await setup();
+  const { desk, pc, owner, threadId, spawnResumingChild, pcId } = await setup();
   const { marginMs } = LIMIT_RESUME;
   const confirmation = Promise.withResolvers<void>();
   LIMIT_RESUME.marginMs = 0;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const agentId = child.thread.id;
-    await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    const { agentId, cut } = await spawnResumingChild(held, prompts);
     expect(pc.core.journal.turnRequest(agentId, `limit-resume_${pc.core.journal.listTurns(agentId)[0]!.id}`)?.turn_id).toBe(cut.id);
     if (outcome === 'stopped') {
       // The parent's Stop of the child waits in its outbox, not yet applied there.
@@ -405,17 +413,12 @@ test.each(['stopped', 'approved'] as const)('a restart continues a remote child\
 // Before, a targeted Stop of a remote child whose cut the general handoff carried ended that wait but never sent its parent the stopped turn.
 test('a targeted Stop of a remote child while its handoff continuation waits for the parent sends the stopped result once', async () => {
   const { held, prompts } = answering();
-  const { desk, pc, owner, threadId, spawn, pcId } = await setup();
+  const { desk, pc, owner, threadId, spawnResumingChild, pcId } = await setup();
   const { marginMs } = LIMIT_RESUME;
   const confirmation = Promise.withResolvers<void>();
   LIMIT_RESUME.marginMs = 0;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const agentId = child.thread.id;
-    await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    const { agentId, cut } = await spawnResumingChild(held, prompts);
     await pc.core.threads.handoff.begin(0);
     expect(pc.core.journal.getTurn(cut.id)?.status).toBe('stopped');
     const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
@@ -447,17 +450,12 @@ test('a targeted Stop of a remote child while its handoff continuation waits for
 // Before, the child machine's own Stop cleared the handoff first, so the stopped cut owed its parent nothing; with that clearing failing, nothing committed at all.
 test.each(['cleared', 'its handoff clearing fails'] as const)('a Stop on the child\'s own machine of a remote child whose cut the handoff carries commits its result first (%s)', async outcome => {
   const { held, prompts } = answering();
-  const { desk, pc, threadId, spawn } = await setup();
+  const { desk, pc, threadId, spawnResumingChild } = await setup();
   const { marginMs } = LIMIT_RESUME;
   const confirmation = Promise.withResolvers<void>();
   LIMIT_RESUME.marginMs = 0;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const agentId = child.thread.id;
-    await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    const { agentId, cut } = await spawnResumingChild(held, prompts);
     await pc.core.threads.handoff.begin(0);
     const peer = desk.core.delegation.remote.peer.bind(desk.core.delegation.remote);
     const confirmations = spyOn(desk.core.delegation.remote, 'peer').mockImplementation(async (member, operation, payload) => {
@@ -499,18 +497,13 @@ test.each(['cleared', 'its handoff clearing fails'] as const)('a Stop on the chi
 // Before, a Stop that committed on a queued continuation but failed before releasing it left that turn in the scheduler, which then ran it.
 test('a committed Stop of a queued remote continuation keeps it from running after its queue release failed', async () => {
   const { held, prompts } = answering();
-  const { desk, pc, threadId, spawn } = await setup();
+  const { desk, pc, threadId, spawnResumingChild } = await setup();
   const { marginMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = 0;
   let block = true;
   let blocked: ReturnType<typeof spyOn> | undefined;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const agentId = child.thread.id;
-    await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    const { agentId, cut } = await spawnResumingChild(held, prompts);
     await pc.core.threads.handoff.begin(0);
     const canRun = Delegation.prototype.canRun;
     blocked = spyOn(Delegation.prototype, 'canRun').mockImplementation(function (this: Delegation, id, ...rest) {
@@ -578,19 +571,14 @@ test('a Stop by exact ID of a remote child during the restart grace holds when i
 // Before, the parent confirmed a switched cut before its room read, so a Stop or a toggle during the read came too late; and a refusal of a remote cut sent its parent nothing.
 test.each(['the parent stops it', 'automatic resume is turned off', 'the new account has no room'] as const)('a remote child\'s cut quota resume on a switched account settles once when, during its room read, %s', async outcome => {
   const { held, prompts } = answering();
-  const { desk, pc, owner, pcOwner, threadId, spawn } = await setup();
+  const { desk, pc, owner, pcOwner, threadId, spawnResumingChild } = await setup();
   const { marginMs } = LIMIT_RESUME;
   const read = Promise.withResolvers<{ model?: string } | null>();
   const order: string[] = [];
   LIMIT_RESUME.marginMs = 0;
   let rooms: ReturnType<typeof spyOn> | undefined;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const agentId = child.thread.id;
-    await waitFor(() => held.has(agentId));
-    held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-    const cut = pc.core.journal.listTurns(agentId)[1]!;
+    const { agentId, cut } = await spawnResumingChild(held, prompts);
     await pc.core.threads.handoff.begin(0);
     const seat = pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
     await pcOwner.call('threads.update', { threadId: agentId, accountId: seat.id });
@@ -630,12 +618,7 @@ test.each(['the parent stops it', 'automatic resume is turned off', 'the new acc
 
 /** A remote child's usage limit resume, cut by a restart handoff on `pc`, then moved to another seat there: the next core reads that seat's room. */
 async function cutOnSwitchedSeat(s: Awaited<ReturnType<typeof setup>>, held: ReturnType<typeof answering>['held'], prompts: ReturnType<typeof answering>['prompts']) {
-  const child = await s.spawn('Review the index HOLD-ON', '--project', 'notes');
-  const agentId = child.thread.id;
-  await waitFor(() => held.has(agentId));
-  held.get(agentId)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-  await waitFor(() => prompts.get(agentId)?.length === 2 && held.has(agentId), 5_000);
-  const cut = s.pc.core.journal.listTurns(agentId)[1]!;
+  const { agentId, cut } = await s.spawnResumingChild(held, prompts);
   await s.pc.core.threads.handoff.begin(0);
   const seat = s.pc.core.accounts.add({ providerId: 'echo', label: 'Switched' });
   await s.pcOwner.call('threads.update', { threadId: agentId, accountId: seat.id });
@@ -1960,16 +1943,11 @@ test('an admitted quota resume held in the queue is checked again before it runs
 test('a remote child\'s cut quota resume ends when this machine stopped letting its group start work', async () => {
   const { held, prompts } = answering();
   const s = await setup();
-  const { pc, spawn } = s;
+  const { pc, spawnResumingChild } = s;
   const { marginMs } = LIMIT_RESUME;
   LIMIT_RESUME.marginMs = 0;
   try {
-    const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
-    const id = child.thread.id;
-    await waitFor(() => held.has(id));
-    held.get(id)!({ status: 'error', sessionId: null, usage: null, error: 'usage limit', refusal: { kind: 'usage-limit', resetsAt: Date.now() + REMOTE_QUOTA_RESET_MS } });
-    await waitFor(() => prompts.get(id)?.length === 2 && held.has(id), 5_000);
-    const cut = pc.core.journal.lastTurn(id)!;
+    const { agentId: id, cut } = await spawnResumingChild(held, prompts);
     await pc.core.threads.handoff.begin(0);
     await s.pcOwner.call('settings.set', { groupThreads: false });
     const next = await restartCore(pc);

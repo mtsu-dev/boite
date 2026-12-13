@@ -46,7 +46,12 @@ export function messageSearchTerms(query: string): MessageSearchTerm[] {
 }
 
 export function searchableMessageText(message: Pick<Message, 'parts'>): string {
-  return message.parts.flatMap(part => part?.type === 'text' ? [part.displayText ?? part.text] : []).join('\n');
+  return message.parts.flatMap(part => {
+    if (part?.type === 'text') return [part.displayText ?? part.text];
+    const name = part?.type === 'image' ? part.alt : part?.type === 'file' || part?.type === 'artifact' ? part.name : null;
+    // Keep only the display name, including for imports from another OS.
+    return typeof name === 'string' ? [name.split(/[\\/]/u).at(-1)!] : [];
+  }).join('\n');
 }
 
 interface Word extends SearchRange { value: string; raw: string }

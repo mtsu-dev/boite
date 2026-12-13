@@ -135,8 +135,9 @@ when the machine answers.
 If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
-Fold a project to hide its threads. Its heading shows the thread count just
-after the project name, on desktop and phone.
+When projects on different machines share a name, the machine name follows
+the project name. Fold a project to hide its threads and see the thread
+count in its heading, on desktop and phone.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no thread runs and nothing
@@ -179,12 +180,15 @@ open Activity again yourself.
 A contact request that Activity shows has no bubble in the corner: its row
 there lights up instead. On any other screen the bubble still alerts you.
 
-Mark N as read, beside Done by their agent, sends those threads to Done on
-every machine. It archives nothing. A middle click on the Activity button
-does the same without opening it. Failures, questions and permissions stay,
-and so does the button's number. On a phone, or without a
-middle button, Mark all as read at the top of Activity does the same and clears
-failures and News from Boite too.
+Beside Done by their agent, Move to Done shows how many finished threads
+it will file across your machines. It marks them as read without archiving
+them. A middle click on the Activity button does the same without opening it.
+Failures, stopped turns, questions and permissions stay in Activity.
+Mark news as read applies only to News from Boite.
+
+In a conversation the New messages line marks where unread replies start.
+It stays at the first one as more arrive. Scroll to the end or jump to the
+latest message to clear it.
 
 When an agent shares a verification, the result and what remains unchecked
 appear together. Choose **Show command** to inspect or copy the exact command
@@ -199,7 +203,8 @@ type `opus orchard` to find Orchard conversations that used Opus.
 
 Mentions in messages shows the best matching message in each conversation,
 including archives. Put a phrase in double quotes to find its words together.
-Choose a mention to open the conversation at that message.
+You can also search by attachment name. Choose a mention to open the
+conversation at that message. The palette names machines it could not search.
 
 ## Drafts without a project
 
@@ -231,8 +236,12 @@ folder, stay.
 ## Worktrees
 
 A new worktree conversation starts from the project's default branch. Boite
-checks the remote for its latest commit and uses the local default branch when
-offline. Boite renames the temporary branch after the conversation's title
+checks the remote for its latest commit. Offline, it uses the cached remote
+branch if it is ahead of the local one or the local branch is missing.
+If the branches have diverged it keeps the local commits. In the conversation
+menu you can copy the starting commit and see which branch Boite used offline.
+
+Boite renames the temporary branch after the conversation's title
 while the first turn runs. A branch you named yourself, or one with a remote,
 keeps its name. The header shows the branch.
 

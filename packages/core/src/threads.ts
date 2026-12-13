@@ -507,6 +507,7 @@ export class ThreadStore {
     if (messages && thread.agentDoneAt != null) this.agentDone.read(threadId);
     if (!acknowledge && !(messages && thread.unread)) return thread;
     return this.#save({ ...thread, unread: !messages && thread.unread,
+      ...(messages ? { firstUnreadMessageId: undefined } : {}),
       ...(acknowledge ? { interruptionReadAt: interruptionAt } : {}) }, 'thread.read');
   }
 

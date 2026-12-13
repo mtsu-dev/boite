@@ -528,6 +528,8 @@ export function migrate(db: Database, file: string): { from: number; to: number 
   if (!hasColumn('threads', 'interruption_read_at')) db.exec('ALTER TABLE threads ADD COLUMN interruption_read_at INTEGER');
   // The Done an agent asked for while its answer was unread (`ThreadSummary.agentDoneAt`).
   if (!hasColumn('threads', 'agent_done_at')) db.exec('ALTER TABLE threads ADD COLUMN agent_done_at INTEGER');
+  if (!hasColumn('threads', 'worktree_start')) db.exec('ALTER TABLE threads ADD COLUMN worktree_start TEXT');
+  if (!hasColumn('threads', 'first_unread_message_id')) db.exec('ALTER TABLE threads ADD COLUMN first_unread_message_id TEXT');
   // Removed turns of a lineage no one could vouch for (`keepRemovedTurnUsage`): every one an older core kept.
   if (!hasColumn('removed_turn_usage', 'unsure')) db.exec('ALTER TABLE removed_turn_usage ADD COLUMN unsure INTEGER NOT NULL DEFAULT 1');
   // The usage page's sums per 15 minutes, kept by the turn and thread writers and built once from every finished turn (`usage-slots.ts`).

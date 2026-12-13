@@ -292,10 +292,11 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   const card = (machine: string) => document.querySelector<HTMLElement>(`[data-testid=project][data-machine-id="${machine}"]`);
   const own = workspace.machines.find(machine => machine.store === store)!;
   await waitFor(() => card(own.id) !== null && card(remote.id) !== null);
-  // Each card's head carries its machine's icon, named for screen readers and in the tooltip, never in words.
+  // The same names on both machines need visible labels, including on the home machine.
   expect(card(own.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(own.label);
   expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.getAttribute('aria-label')).toBe(remote.label);
-  expect(card(remote.id)!.querySelector('[data-testid=project-host]')?.textContent).toBe('');
+  expect(card(remote.id)!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(remote.label);
+  expect(card(own.id)!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(own.label);
   // Out of reach, the head says it once in a line of its own with Reconnect on it, above the rows, and the button
   // goes once the machine answers.
   const line = () => card(remote.id)?.querySelector<HTMLElement>('[data-testid=project-offline]') ?? null;
@@ -317,6 +318,16 @@ test('a project card shows its machine\'s icon once two machines are listed', as
   if (firstRow) expect(line()!.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   reconnect()!.click();
   await waitFor(() => remote.store.connection === 'ready' && reconnect() === null);
+  // The other copy still needs a machine name after it moves under Archived.
+  const projectId = card(remote.id)!.dataset.projectId!;
+  remote.store.projects = remote.store.projects.map(project => project.id === projectId ? { ...project, archived: true } : project);
+  const toggle = () => document.querySelector<HTMLButtonElement>('[data-testid=archived-shelf-toggle]');
+  await waitFor(() => !!toggle());
+  if (toggle()!.getAttribute('aria-expanded') !== 'true') toggle()!.click();
+  const archived = () => document.querySelector(`[data-testid=archived-project][data-machine-id="${remote.id}"][data-project-id="${projectId}"]`);
+  await waitFor(() => !!archived());
+  expect(archived()!.querySelector('[data-testid=project-host-name]')?.textContent).toBe(remote.label);
+  toggle()!.click();
 });
 
 // Settings opened from a thread of another machine used to change that machine: they belong to the one the window runs on.

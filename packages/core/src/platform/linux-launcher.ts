@@ -289,19 +289,33 @@ export class NativeTie {
     }
   }
 
-  /** One message of `data`, with `fd` when given; the errno when it was not sent, or 0. */
-  #send(sock: number, data: Uint32Array | Int32Array, fd: number | null, flags: number): number {
+  /** Raw FFI pointers don't keep their targets alive. Share the msghdr's buffer so
+   * a collection during poll cannot free the iovec, ancillary data or payload. */
+  #packet(words: number, withControl: boolean) {
     const { ptr } = this.#ffi!;
-    const iov = new BigUint64Array([BigInt(ptr(data)), BigInt(data.byteLength)]);
-    const control = new BigUint64Array(3); // CMSG_SPACE(sizeof(int)) = 24: len, level and type, the fd
-    const message = new BigUint64Array(7); // struct msghdr: name, namelen, iov, iovlen, control, controllen, flags
+    const buffer = new ArrayBuffer(56 + 16 + 24 + words * 4);
+    const message = new BigUint64Array(buffer, 0, 7); // struct msghdr
+    const iov = new BigUint64Array(buffer, 56, 2);
+    const control = new BigUint64Array(buffer, 72, 3); // CMSG_SPACE(sizeof(int))
+    const payload = new Uint32Array(buffer, 96, words);
+    iov[0] = BigInt(ptr(payload));
+    iov[1] = BigInt(payload.byteLength);
     message[2] = BigInt(ptr(iov));
     message[3] = 1n;
+    if (withControl) {
+      message[4] = BigInt(ptr(control));
+      message[5] = BigInt(control.byteLength);
+    }
+    return { message, control, payload };
+  }
+
+  /** One message of `data`, with `fd` when given; the errno when it was not sent, or 0. */
+  #send(sock: number, data: Uint32Array | Int32Array, fd: number | null, flags: number): number {
+    const { message, control, payload } = this.#packet(data.length, fd !== null);
+    payload.set(data);
     if (fd !== null) {
       control[0] = 20n; // CMSG_LEN(sizeof(int))
-      new Int32Array(control.buffer, 8, 3).set([SOL_SOCKET, SCM_RIGHTS, fd]);
-      message[4] = BigInt(ptr(control));
-      message[5] = 24n;
+      new Int32Array(control.buffer, control.byteOffset + 8, 3).set([SOL_SOCKET, SCM_RIGHTS, fd]);
     }
     for (;;) {
       if (Number(this.#libc!.sendmsg(sock, message, flags | MSG_NOSIGNAL)) >= 0) return 0;
@@ -327,14 +341,7 @@ export class NativeTie {
 
   /** One message into `data`: its length (0 at end of input), the fd it carried, or the errno; STOPPED when one of `watched` stopped first. */
   #receive(sock: number, data: Int32Array, watched: number[] = []): { length: number; fd: number | null; truncated: boolean } | { errno: number } {
-    const { ptr } = this.#ffi!;
-    const iov = new BigUint64Array([BigInt(ptr(data)), BigInt(data.byteLength)]);
-    const control = new BigUint64Array(3);
-    const message = new BigUint64Array(7);
-    message[2] = BigInt(ptr(iov));
-    message[3] = 1n;
-    message[4] = BigInt(ptr(control));
-    message[5] = 24n;
+    const { message, control, payload } = this.#packet(data.length, true);
     for (;;) {
       if (!this.#waitForSocket(sock, POLLIN, watched)) return { errno: STOPPED };
       const length = Number(this.#libc!.recvmsg(sock, message, MSG_CMSG_CLOEXEC | MSG_DONTWAIT));
@@ -343,7 +350,8 @@ export class NativeTie {
         if (errno === EINTR || errno === EAGAIN) continue;
         return { errno };
       }
-      const [level, type, fd] = new Int32Array(control.buffer, 8, 3);
+      data.set(payload);
+      const [level, type, fd] = new Int32Array(control.buffer, control.byteOffset + 8, 3);
       const carried = Number(message[5]) >= 20 && control[0] === 20n && level === SOL_SOCKET && type === SCM_RIGHTS ? fd! : null;
       return { length, fd: carried, truncated: (Number(message[6]! & 0xffffffffn) & 0x8) !== 0 }; // MSG_CTRUNC
     }

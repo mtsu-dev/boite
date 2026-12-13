@@ -144,6 +144,7 @@ for (const phone of [true, false]) test(`the thread menu opens its pull request 
   client = new FakeClient({ delayMs: 0 });
   store = new Store(); store.attach(client); await store.connect();
   await store.open('t-trace');
+  store.openThread!.worktreeStart = { commit: 'abc123456789', fallback: 'main', diverged: true };
   const pr = { number: 214, url: 'https://github.com/example/repo/pull/214', state: 'OPEN' as const };
   const original = client.call.bind(client);
   vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => method === 'threads.pullRequest' ? pr : original(method as never, params as never)) as typeof client.call);
@@ -154,6 +155,9 @@ for (const phone of [true, false]) test(`the thread menu opens its pull request 
   // The folder group, beside the move.
   document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=more]')!.click(); await settle();
   const row = document.querySelector<HTMLElement>('[data-testid=thread-menu-trigger-menu] [data-value=thread-pr]')!;
+  const base = document.querySelector<HTMLElement>('[data-value=thread-base]')!;
+  expect(base.textContent).toContain('main');
+  expect(base.textContent).toContain('abc12345');
   expect(row.textContent).toContain('#214');
   row.click(); await settle();
   expect(opened).toHaveBeenCalledWith(pr.url, '_blank', 'noopener,noreferrer');

@@ -7,7 +7,7 @@ import { searchThreadMessages } from './journal/message-search.ts';
 import { historyRows, type HistoryRows } from './journal/usage-sums.ts';
 import { workerEntry } from './worker-entry.ts';
 
-export type JournalSearch = { kind: 'usage'; edges: number[] } | { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> } | { kind: 'recall'; scan: RecallScan };
+export type JournalSearch = { kind: 'usage'; edges: number[]; projectId: string | null | undefined } | { kind: 'chat'; search: ChatSearch } | { kind: 'messages'; params: RpcParams<'threads.search'> } | { kind: 'recall'; scan: RecallScan };
 export type JournalSearchRequest = JournalSearch & { path: string };
 export type ChatSearchReply = { hits: ChatHit[] } | { error: string };
 export type JournalSearchReply = ChatSearchReply | { hits: HistoryRows } | { hits: ThreadMessageMatch[] } | { hits: RecallRow[] };
@@ -18,8 +18,8 @@ const TIMEOUT_MS = 110_000;
 /** The searches run one at a time: ten agents searching at once cost one thread, not ten. */
 const last = { usage: Promise.resolve<unknown>(undefined), chat: Promise.resolve<unknown>(undefined), messages: Promise.resolve<unknown>(undefined), recall: Promise.resolve<unknown>(undefined) };
 
-export function assertSearchActive(signal?: AbortSignal): void {
-  if (signal?.aborted) throw unavailable('Conversation search cancelled');
+export function assertSearchActive(signal?: AbortSignal, label = 'Conversation search'): void {
+  if (signal?.aborted) throw unavailable(`${label} cancelled`);
 }
 
 /** Stop waiting for a remote answer if the connection leaves. */
@@ -59,15 +59,16 @@ export function searchJournalRecall(db: Database, scan: RecallScan, signal?: Abo
   return readSearch(db, { kind: 'recall', scan }, () => scanRecall(db, scan), 20_000, signal);
 }
 
-export function readUsageHistory(db: Database, edges: number[], signal?: AbortSignal): Promise<HistoryRows> {
-  return readSearch(db, { kind: 'usage', edges }, () => historyRows(db, edges), TIMEOUT_MS, signal);
+export function readUsageHistory(db: Database, edges: number[], projectId: string | null | undefined, signal?: AbortSignal): Promise<HistoryRows> {
+  return readSearch(db, { kind: 'usage', edges, projectId }, () => historyRows(db, edges, projectId), TIMEOUT_MS, signal);
 }
 
 async function readSearch<T>(db: Database, request: JournalSearch, inMemory: () => T, timeoutMs: number, signal: AbortSignal | undefined): Promise<T> {
-  assertSearchActive(signal);
+  const label = request.kind === 'usage' ? 'Usage history' : 'Conversation search';
+  assertSearchActive(signal, label);
   const path = db.filename;
   if (!path || path === ':memory:') return Promise.resolve().then(() => {
-    assertSearchActive(signal);
+    assertSearchActive(signal, label);
     return inMemory();
   });
   return new Promise((resolve, reject) => {
@@ -87,7 +88,6 @@ async function readSearch<T>(db: Database, request: JournalSearch, inMemory: () 
       if (worker) worker.terminate(); else release();
       if (hits) resolve(hits); else reject(error);
     };
-    const label = request.kind === 'usage' ? 'Usage history' : 'Conversation search';
     const timeout = setTimeout(() => finish(unavailable(`${label} timed out after ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
     timeout.unref();
     const abort = () => finish(unavailable(`${label} cancelled`));

@@ -57,13 +57,16 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   expect(await height()).toBeCloseTo(single, 1);
   // In Projects the header names the machine; a row repeating it would only take room from the title.
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('thread-row')}')).every(e => !e.querySelector('.machine'))`)).toBe(true);
-  // Every header carries its machine's icon, named in its tooltip and for screen readers, never in words.
+  // The icon stays compact. Both machines have projects of the same names, so their labels follow the titles.
   expect(await page.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('${id('project-row')}'));
     const builder = rows.filter(e => e.title.endsWith(' · Builder'));
     return builder.length > 0 && builder.length < rows.length && rows.every(e => {
       const host = e.querySelector('${id('project-host')}[title]');
-      return !!host && host.textContent.trim() === '' && (builder.includes(e) ? host.getAttribute('aria-label') === 'Builder' : host.getAttribute('aria-label') !== 'Builder');
+      const label = e.querySelector('${id('project-host-name')}');
+      return !!host && host.textContent.trim() === '' && !!label && label.textContent === host.getAttribute('aria-label')
+        && label.getBoundingClientRect().left >= e.querySelector('.name').getBoundingClientRect().right
+        && (builder.includes(e) ? label.textContent === 'Builder' : label.textContent !== 'Builder');
     });
   })()`)).toBe(true);
   // The project's tile leads its header, the machine after it; under the keyboard (or a mouse) the tile gives way to the fold chevron.
@@ -99,6 +102,24 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   await page.waitFor(`document.querySelector('${id('sidebar')}').getBoundingClientRect().width <= 210`);
   await capture('readability-thread-narrow');
   expect(await page.evaluate(`Array.from(document.querySelectorAll('${id('thread-row')} .headline')).every(e => e.scrollWidth <= e.clientWidth)`)).toBe(true);
+  // Both names must fit the sticky header even in browsers without text-box trimming.
+  await update(`workspace.machines[1].label = 'Remote build machine in the studio';`);
+  try {
+    expect(await page.evaluate(`(() => {
+      const row = document.querySelector('${id('project-row')}[title$="Remote build machine in the studio"]');
+      const host = row.querySelector('${id('project-host-name')}');
+      const names = host.parentElement;
+      for (const label of names.children) label.style.textBox = 'normal';
+      const box = names.getBoundingClientRect(), head = row.getBoundingClientRect();
+      for (const label of names.children) label.style.removeProperty('text-box');
+      return {
+        truncated: host.clientWidth > 0 && host.scrollWidth > host.clientWidth && getComputedStyle(host).textOverflow === 'ellipsis',
+        inside: box.top >= head.top && box.bottom <= head.bottom,
+      };
+    })()`)).toEqual({ truncated: true, inside: true });
+  } finally {
+    await update(`workspace.machines[1].label = 'Builder';`);
+  }
   await page.evaluate(`globalThis.__boiteTest.workspace.active.setSidebarWidth(280)`);
   await page.send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
   await mobileAction(page, 'mobile-conversations');

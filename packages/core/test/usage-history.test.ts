@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import type { ThreadSummary, Turn, Usage, WorkflowRun } from '@boite/contracts';
 import { echoThread, startTestCore } from './harness.ts';
 import type { TestCore } from './harness.ts';
-import { MAX_USAGE_EDGES, sessionUsage } from '../src/usage.ts';
+import { MAX_USAGE_EDGES, sessionUsage, usageHistory } from '../src/usage.ts';
 import { connect } from '../src/client.ts';
+import type { Connection } from '../src/router.ts';
 import { priceOf } from '../src/pricing/index.ts';
 import { workflowUsage } from '../src/workflows/usage.ts';
 import { rejection, thrown } from './settle.ts';
@@ -81,6 +82,43 @@ test('projectless usage keeps a null project identity', async () => {
   harness.core.journal.putThread({ ...echo, projectId: null });
   harness.core.journal.putTurn(turn(echo, D0, usage(1, 2)));
   expect(harness.core.journal.usageByThread(D0, D0 + DAY)[0]?.project_id).toBeNull();
+});
+
+test('usage.history skips decoding other projects for rankings but keeps their slot totals', async () => {
+  const { echo, codex } = await threads();
+  const journal = harness.core.journal;
+  journal.putThread({ ...codex, projectId: null });
+  journal.putTurn(turn(echo, D0, usage(1, 2)));
+  journal.putTurn(turn(codex, D0, usage(5, 6)));
+  // The slot already carries the sum. Even a damaged raw report outside the project must stay unread.
+  journal.db.query("UPDATE turns SET usage = '{' WHERE thread_id = ?").run(codex.id);
+  const client = await harness.connect();
+  const history = await client.call('usage.history', { edges: EDGES, projectId: echo.projectId });
+  expect(history.threads.map(row => row.threadId)).toEqual([echo.id]);
+  expect(history.projects?.find(row => row.projectId === null)?.usage.inputTokens).toBe(5);
+  expect(history.rows.map(row => row.usage.inputTokens)).toEqual([1]);
+});
+
+test('usage.history yields to a disconnect and abandons the read', async () => {
+  const { echo } = await threads();
+  const { journal, router } = harness.core;
+  journal.db.transaction(() => {
+    for (let i = 0; i < 1024; i++) journal.putTurn(turn(echo, D0 + i, usage(i, 2)));
+  })();
+  const connection: Connection = {
+    id: 'usage', subscriptions: new Set(), identity: { principal: 'owner', sessionId: null, threadId: null },
+    sendEvent() {}, close() {},
+  };
+  const active = new AbortController(), queued = new AbortController();
+  const read = (signal: AbortSignal) => thrown(Promise.resolve(router.dispatch('usage.history', { edges: EDGES }, { connection, signal })));
+  const first = read(active.signal), second = read(queued.signal);
+  queued.abort();
+  setImmediate(() => active.abort());
+  expect(await first).toThrow('Usage history cancelled');
+  expect(await second).toThrow('Usage history cancelled');
+  expect(await read(AbortSignal.abort())).toThrow('Usage history cancelled');
+  const client = await harness.connect();
+  expect((await client.call('usage.history', { edges: EDGES })).threads[0]?.turns).toBe(1024);
 });
 
 test('usage.history reads the committed journal on a separate connection', async () => {
@@ -293,7 +331,19 @@ test('usage.history keeps the top threads of each ranking', async () => {
   for (let index = 0; index < 14; index++) {
     const thread: ThreadSummary = { ...echo, id: `thr_many_${index}`, title: `Thread ${index}` };
     journal.putThread(thread);
+    journal.putTurn(turn(thread, D0 - index - 1, usage(1, 0)));
     for (let count = 0; count <= index; count++) journal.putTurn(turn(thread, D0 + index * 100 + count, usage(100, 0)));
+  }
+  // The previous day's ties must select the same ten threads regardless of SQLite's scan order.
+  const tied = (projectId?: string | null) => usageHistory(harness.core, [D0 - DAY, D0], undefined, projectId)
+    .threads.map(thread => thread.threadId).sort();
+  journal.db.exec('PRAGMA reverse_unordered_selects = ON');
+  try {
+    const all = tied();
+    expect(all).toHaveLength(10);
+    expect(all).toEqual(tied(echo.projectId));
+  } finally {
+    journal.db.exec('PRAGMA reverse_unordered_selects = OFF');
   }
   // The cheapest in tokens, but the only one priced.
   const priced: ThreadSummary = { ...echo, id: 'thr_priced', title: 'Priced' };

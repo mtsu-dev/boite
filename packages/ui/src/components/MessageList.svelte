@@ -50,7 +50,7 @@
   import { READING_CACHE_MESSAGES } from '../lib/reading-cache';
   import { GapRows, NO_GAPS, READ_AHEAD, RangeAsk, gapHeight, heldNear, loadKeepingReader, wantedRange } from '../lib/history-gaps';
   import TimelineGap from './TimelineGap.svelte';
-  import { latest } from '../lib/latest.svelte';
+  import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
   import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
@@ -126,16 +126,10 @@
   let viewport = $state<HTMLDivElement | undefined>(undefined);
   let pinned = $state(savedReading?.pinned ?? true);
   let behind = $state(false);
-  /** The newest message the reader was at the bottom for; what came after it is what the button counts. */
-  let seenLast = $state<string | null>(null);
-  let unseen = $derived.by(() => {
-    if (!behind || seenLast === null) return 0;
-    const at = timeline.findIndex((message) => message.id === seenLast);
-    return at < 0 ? 0 : timeline.length - 1 - at;
-  });
-  function markSeen() { seenLast = timeline.at(-1)?.id ?? null; }
+  const unread = new UnreadMessages(() => timeline, () => behind, savedReading);
+  function markSeen() { unread.seenLast = timeline.at(-1)?.id ?? null; }
   // The strip above the composer draws the way back (`JumpLatest.svelte`).
-  $effect(() => { latest.behind = behind; latest.unseen = unseen; });
+  $effect(() => { latest.behind = behind; latest.unseen = cutBelow ? 0 : unread.count; });
   onMount(() => { latest.jump = jump; return () => { if (latest.jump === jump) { latest.jump = null; latest.behind = false; latest.unseen = 0; } }; });
   let shown = savedReading ? untrack(() => threadId) : '';
 
@@ -172,24 +166,13 @@
     anchors.current = anchor;
   }
   function releaseAnchor() { anchors.restoring = false; anchors.held = false; }
-  onMount(() => {
-    // Capture the settled layout before a navigation click removes this list.
-    document.addEventListener('pointerdown', rememberBeforePointer, true);
-    document.addEventListener('click', rememberBeforeClick, true);
-    document.addEventListener('keydown', rememberBeforeKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', rememberBeforePointer, true);
-      document.removeEventListener('click', rememberBeforeClick, true);
-      document.removeEventListener('keydown', rememberBeforeKey, true);
-    };
-  });
   let restoredReading = false;
   onDestroy(() => {
     anchors.cancelPending();
     if (!viewport || !store.readingPositions) return;
     store.readingPositions.delete(threadId);
     const index = slots.save(READING_CACHE_MESSAGES);
-    store.readingPositions.set(threadId, { top: scrollTop, pinned, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, reservePrompt, followPrompt: promptTarget, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
+    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, reservePrompt, followPrompt: promptTarget, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
     while (store.readingPositions.size > 32) store.readingPositions.delete(store.readingPositions.keys().next().value!);
   });
   let viewHeight = $state(savedReading?.height ?? 0);
@@ -234,11 +217,14 @@
     scrollTop = box.scrollTop; return true;
   }
   useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row));
+  unread.reveal(() => pinned && !navigationTarget && !promptTarget ? viewport : undefined, () => cutBelow, id => anchors.nodes.get(id), jumpToMessage);
 
   function readingPoint() {
     if (pinned) return jump;
+    const target = navigationTarget, anchor = navigationAnchor;
     const restore = anchors.bookmark(viewport, id => totals(rows)[slots.indexOf(rows, id)]);
     return () => {
+      if (target && jumpToMessage(target, undefined, undefined, anchor ?? undefined)) return;
       releaseNavigation();
       if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); }
     };
@@ -307,6 +293,7 @@
       pinned = false;
       behind = false;
       // A prompt sent brings the reader back to the live end, whatever the wheel did before.
+      unread.replyId = undefined;
       leftBottom = false;
       reservePrompt = promptTarget = message.id;
       lifting = true;
@@ -469,8 +456,7 @@
       restoredReading = true;
       if (savedReading && !savedReading.pinned && !navigationTarget) {
         box.scrollTop = savedTop;
-        // What is loaded now is the baseline: the button counts what arrives after.
-        untrack(markSeen);
+        if (!savedReading.seenLast) untrack(markSeen);
       }
     }
     viewHeight = box.clientHeight;
@@ -537,7 +523,8 @@
     if (rose && pinned && distance > 1 && !shrank && !relaid) leftBottom = true;
     // Scrolled down into the tolerance, the reader is back: a streaming answer keeps moving the very bottom. Moved down
     // as far from it, by a row growing above after a small notch up, the list took it back and bounced each notch.
-    const nearBottom = distance < 80;
+    // A new reply keeps its divider until the reader actually reaches the end.
+    const nearBottom = unread.first ? distance <= 1 : distance < 80;
     if (descended && closer && nearBottom) leftBottom = false;
     // A card shrinking can clamp scrollTop before new output grows the list again; so can its own box growing and shrinking back (`relaid`).
     pinned = !cutBelow && !leftBottom && (nearBottom || (pinned && (resized || relaid) && !hold.held));
@@ -545,7 +532,10 @@
     if (!pinned) anchors.schedule(rememberAnchor);
     // Away from the bottom, the way back shows, whether or not anything new came in.
     behind = !pinned;
-    if (pinned) markSeen();
+    if (pinned) {
+      if (distance <= 1 && (descended || closer)) unread.replyId = undefined;
+      markSeen();
+    }
     loadAbove(box);
     pullNewer(store, box, LOAD_AT);
   }
@@ -555,6 +545,7 @@
   let leftBottom = false;
   function onwheel(event: WheelEvent) {
     releaseNavigation();
+    if (unread.replyId && pinned && viewport && event.deltaY > 0 && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) unread.replyId = undefined;
     // Away from the bottom already, a notch releases nothing: asking where it turns would read the list's box.
     if (!viewport || (leftBottom && !pinned) || !wheelsUp(event, viewport)) return;
     leftBottom = true;
@@ -567,7 +558,7 @@
   function press(event: PointerEvent | TouchEvent) { releaseNavigation(); hold.press(event); }
   function inspectFailures(opening: boolean) {
     if (opening) { releaseNavigation(); pinned = false; leftBottom = true; rememberAnchor(); }
-    else if (viewport && viewport.scrollHeight <= viewport.clientHeight + 1) { pinned = true; leftBottom = false; behind = false; }
+    else if (!cutBelow && viewport && viewport.scrollHeight <= viewport.clientHeight + 1) { pinned = true; leftBottom = false; behind = false; unread.replyId = undefined; markSeen(); }
   }
   /** The turns whose answer is under the pointer and holds the keyboard: the summary shows from any of its messages (`pointedTurn`). */
   let pointed = $state<string | null>(null);
@@ -609,7 +600,6 @@
     if (cutBelow) { void store.loadLatest().then(() => { if (!cutBelow) jump(); }); return; }
     reservePrompt = null;
     behind = false;
-    markSeen();
     leftBottom = false;
     // The room reserved under a lifted prompt leaves with this flush: the bottom is read after it.
     void tick().then(() => { if (box.isConnected) descend(box); });
@@ -620,6 +610,7 @@
     behind = false;
     if (glides() && box.scrollHeight - box.clientHeight - box.scrollTop > 1) { glide.start(box, () => endGlide(true)); return; }
     pinned = true;
+    unread.replyId = undefined; markSeen();
     edge.follow(box);
     scrollTop = box.scrollTop;
   }
@@ -636,7 +627,7 @@
     }
     pinned = arrived || atBottom(box);
     behind = !pinned;
-    if (pinned) markSeen();
+    if (pinned) { unread.replyId = undefined; markSeen(); }
   }
 
   $effect(() => () => { glide.stop(); hold.release(); });
@@ -659,6 +650,8 @@
         scrolledHeight = box.scrollHeight; edge.follow(box); scrollTop = box.scrollTop;
       }
       pinned = true; behind = false;
+      // Keep the opening divider through layout changes, until the live end advances.
+      if (!cutBelow && untrack(() => unread.seenLast && unread.seenLast !== timeline.at(-1)?.id)) unread.replyId = undefined;
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
@@ -716,6 +709,8 @@
   }
 </script>
 
+<!-- Capture the settled layout before a navigation click removes this list. -->
+<svelte:document onpointerdowncapture={rememberBeforePointer} onclickcapture={rememberBeforeClick} onkeydowncapture={rememberBeforeKey} />
 <div class="timeline-wrap">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
@@ -756,6 +751,9 @@
           data-role={group ? 'agent-mail' : message.role} data-turn={message.turnId} data-steered={isSteeringMessage(message, firstInTurn.get(message.turnId), (store.messagesBefore !== null && message.id === messages[0]?.id) || Boolean(placement?.gaps.has(message.id)), closes, turn) ? '' : undefined}
         >
           {#if row.first && days.has(message.id)}<DayDivider at={days.get(message.id)!} />{/if}
+          {#if row.first && message.id === unread.first}
+            <div class="unread-divider" data-testid="unread-divider" role="separator" aria-label={strings.chat.unreadDivider}>{strings.chat.unreadDivider}</div>
+          {/if}
           {#if row.first && turn?.switched && message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id}<SwitchMarker names={store} shown={turn.switched} />{/if}
           {#if row.failures}
             <FailedAttempts {store} {threadId} messages={row.failures} turns={shownTurns} {signedOut} canFork={!narrow.current && forkable && !store.openThread?.incognito} reveal={failureTarget} oninspect={inspectFailures} />
@@ -894,6 +892,8 @@
   .loading-older { flex: 0 0 auto; text-align: center; color: var(--color-muted-foreground); font-size: var(--text-sm); }
 
   .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint); }
+  .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
+  .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--color-accent); }
   .message.user { align-items: flex-end; }
   /* The rest of a cut message: the gap its first paragraph takes inside a message, and no rise of its own. */
   .message.rest { margin-top: calc(var(--chat-block-gap) - var(--chat-message-gap)); animation: none; }

@@ -36,7 +36,7 @@ scope.onmessage = ({ data }): void => {
       const rows = db.query(ARTIFACT_REFERENCES).all() as { id: string }[];
       scope.postMessage({ ids: rows.map(row => row.id) });
     } else if (data.kind === 'usage') {
-      scope.postMessage({ hits: historyRows(db, data.edges) });
+      scope.postMessage({ hits: historyRows(db, data.edges, data.projectId) });
     } else if (data.kind === 'chat') {
       scope.postMessage({ hits: searchChat(db, data.search) });
     } else if (data.kind === 'recall') {

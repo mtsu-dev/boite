@@ -1,11 +1,11 @@
 import { deviceBound, USAGE_THREAD_TURNS_MAX } from '@boite/contracts';
 import type { AgentTotals, ProjectId, ProviderId, ThreadId, Usage, UsageHistory, UsageHistoryProject, UsageHistoryRow, UsageHistoryThread, UsagePrice, UsageThreadDetail, UsageThreadTurn } from '@boite/contracts';
 import type { Core } from './core.ts';
-import { invalidParams, notFound } from './errors.ts';
+import { invalidParams, notFound, unavailable } from './errors.ts';
 import { readUsageHistory } from './journal-reads.ts';
 import { historyRows, type HistoryRows, turnRoute, turnSums, usageGroups, type UsageGroup, type UsageSumRow, type UsageSums, type UsageThreadRow } from './journal/usage-sums.ts';
 import { addSums } from './journal/usage-slots.ts';
-import { HIDDEN_THREADS, VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
+import { VISIBLE_THREAD_ROWS } from './journal/thread-rows.ts';
 import { priceUsage, pricingStatus } from './pricing/index.ts';
 
 /** A year of days plus the closing edge. */
@@ -294,7 +294,7 @@ function projectTotals(core: Core, sums: readonly UsageSumRow[]): UsageHistoryPr
   return [...totals.values()];
 }
 
-export function usageHistory(core: Core, edges: number[], providerId?: ProviderId, projectId?: ProjectId | null, visibleOnly = false, scan = historyRows(core.journal.db, edges)): UsageHistory {
+export function usageHistory(core: Core, edges: number[], providerId?: ProviderId, projectId?: ProjectId | null, visibleOnly = false, scan = historyRows(core.journal.db, edges, projectId)): UsageHistory {
   const sums = scan.buckets;
   const projects = projectTotals(core, sums).filter(project => !visibleOnly || !project.removed);
   const hiddenProject = visibleOnly && typeof projectId === 'string' && !core.journal.getProject(projectId);
@@ -334,7 +334,7 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
   const threadRows = hiddenProject ? [] : scan.threads;
   const visible = visibleOnly ? visibleUsageThreads(core, threadRows.map(row => row.thread_id)) : null;
   const eligible = visible === null ? threadRows : threadRows.filter(row => visible.has(row.thread_id));
-  const all = [...threadTotals(core, eligible, providerId).byThread.values()].filter((thread) => projectId === undefined || thread.projectId === projectId);
+  const all = [...threadTotals(core, eligible, providerId).byThread.values()];
   const rankings: ((thread: UsageHistoryThread) => number)[] = [
     (thread) => totalTokens(thread.usage),
     (thread) => thread.usage.costUsdEquivalent ?? 0,
@@ -345,24 +345,19 @@ export function usageHistory(core: Core, edges: number[], providerId?: ProviderI
     const order = all.filter((thread) => measure(thread) > 0).sort((a, b) => measure(b) - measure(a));
     for (const thread of order.slice(0, TOP_THREADS)) ranked.add(thread);
   }
-  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus(), incognito: hiddenProject ? emptyUsage() : incognitoUsage(core, threadRows, scan.removed, providerId, projectId) };
+  return { edges, rows: [...rows.values()], threads: [...ranked], projects, pricing: pricingStatus(), incognito: hiddenProject ? emptyUsage() : incognitoUsage(core, scan, providerId) };
 }
 
 /**
- * What `HIDDEN_THREADS` spent among `threadRows`, plus the removed turns kept
+ * What `HIDDEN_THREADS` spent in this snapshot, plus the removed turns kept
  * as `unsure` (no project), under the filters of `usage.history`.
  */
-function incognitoUsage(core: Core, threadRows: readonly UsageThreadRow[], removed: HistoryRows['removed'], providerId?: ProviderId, projectId?: ProjectId | null): Usage {
-  const db = core.journal.db;
-  const hidden = new Set((db.query(HIDDEN_THREADS).all() as { id: string }[]).map(row => row.id));
+function incognitoUsage(core: Core, scan: HistoryRows, providerId?: ProviderId): Usage {
+  const hidden = scan.threads.filter(row => scan.hidden.has(row.thread_id));
   const total = emptyUsage();
-  for (const thread of threadTotals(core, threadRows.filter(row => hidden.has(row.thread_id)), providerId).byThread.values()) {
-    if (projectId === undefined || thread.projectId === projectId) add(total, thread.usage);
-  }
-  if (projectId !== undefined && projectId !== null) return total;
-  for (const row of removed) {
-    if (row.usage === null || (providerId !== undefined && row.provider_id !== providerId)) continue;
-    add(total, priceGroup(core, { ...turnSums(JSON.parse(row.usage) as Record<string, unknown>), provider_id: row.provider_id, model: row.model }).usage);
+  for (const thread of threadTotals(core, hidden, providerId).byThread.values()) add(total, thread.usage);
+  for (const row of scan.removed) {
+    if (providerId === undefined || row.provider_id === providerId) add(total, priceGroup(core, row).usage);
   }
   return total;
 }
@@ -421,7 +416,8 @@ export function registerUsageMethods(core: Core): void {
     const edges = checkEdges(params?.edges);
     const provider = checkProvider(params.providerId);
     const project = checkProject(params.projectId);
-    const scan = await readUsageHistory(core.journal.db, edges, signal);
+    const scan = await readUsageHistory(core.journal.db, edges, project, signal);
+    if (signal?.aborted) throw unavailable('Usage history cancelled');
     // Recheck visibility on the live journal after the scan. Use the core's current rates.
     return usageHistory(core, edges, provider, project, deviceBound(connection.identity.principal), scan);
   });

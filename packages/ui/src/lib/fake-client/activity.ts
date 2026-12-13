@@ -175,6 +175,8 @@ function activityAttachments(ctx: FakeContext, thread: Thread, params: ActivityS
 function validateGoal(thread: Thread, goal: GoalInput): RpcFailure | null {
   if (goal !== null && !goal.objective?.trim()) return new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'goal.objective must be non-empty text' });
   if (goal && goal.review !== undefined && typeof goal.review !== 'boolean') return new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'goal.review must be a boolean' });
+  if (goal?.onlyIfMissing !== undefined && typeof goal.onlyIfMissing !== 'boolean') return new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'goal.onlyIfMissing must be a boolean' });
+  if (goal?.onlyIfMissing && thread.activity?.goal) return refusal('This conversation already has a goal. Open it to review the goal.');
   if (goal?.review && thread.parentThreadId) return refusal('a reviewed goal starts reviewer conversations; start it in a top-level thread');
   return null;
 }

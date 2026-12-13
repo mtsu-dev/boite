@@ -250,7 +250,13 @@ test('a worktree creation refusal survives cleanup failure and retains ownership
     }));
   } finally { failedCreate.mockRestore(); failedCleanup.mockRestore(); stopLogs(); }
   await new DraftPreparations(h.core).recover();
-  expect(ledger.list()).toEqual([]);
+  const remaining = ledger.list();
+  if (remaining.length) {
+    // The intent alone cannot say which ownership check or Git command retained it.
+    const warnings = await h.core.logs.query({ threadId: ownership!.threadId, minLevel: 'warn' });
+    console.error('Draft recovery warnings', warnings.map(entry => entry.message));
+  }
+  expect(remaining).toEqual([]);
   expect(existsSync(ownership!.path)).toBe(false);
   expect(git(repo.path, 'branch', '--list', ownership!.branch!).trim()).toBe('');
 });

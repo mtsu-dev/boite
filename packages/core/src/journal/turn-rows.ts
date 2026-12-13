@@ -10,7 +10,8 @@ export const STATED_TURN = "started_at IS NOT NULL AND COALESCE(json_extract(exe
 export function writeTurn(db: Database, turn: Turn): void {
   const usage = turn.usage === null ? null : JSON.stringify(turn.usage);
   const execution = turn.execution === undefined ? null : JSON.stringify(turn.execution);
-  // The usage page's slots move with the turn, in one transaction (`usage-slots.ts`).
+  // Like writeThread, take the write lock before reading the old usage.
+  // SQLite skips the busy timeout when upgrading a read transaction.
   db.transaction(() => {
     writeTurnUsage(db, { id: turn.id, thread_id: turn.threadId, finished_at: turn.finishedAt, usage, execution });
     // A Turn carries no Stop (`requestStop`): the row keeps the one it has, whatever Turn object is written over it.
@@ -33,7 +34,7 @@ export function writeTurn(db: Database, turn: Turn): void {
       turn.quiet ? 1 : 0,
       turn.switched ? JSON.stringify(turn.switched) : null,
     );
-  })();
+  }).immediate();
 }
 
 /**
