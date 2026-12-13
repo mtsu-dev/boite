@@ -15,7 +15,7 @@
     "core:window:allow-close",
     "core:webview:allow-set-webview-zoom",
     "dialog:allow-open",
-    { "identifier": "opener:allow-open-url", "allow": [{ "url": "http://*" }, { "url": "https://*" }] },
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "http://*" }, { "url": "https://*" }, { "url": "mailto:*" }, { "url": "steam://run/*" }, { "url": "steam://rungameid/*" }, { "url": "steam://store/*" }, { "url": "steam://install/*" }] },
     "opener:allow-reveal-item-in-dir",
     { "identifier": "opener:allow-open-path", "allow": [{ "path": "**/keybindings.json" }] }
   ]
