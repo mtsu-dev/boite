@@ -141,9 +141,11 @@
 
   $effect(() => () => clearFind());
 
+  let shown = 0;
   async function show(rowId: string, messageId: string, part: number, offset: number, nth: number, q: string) {
     const box = viewport;
     if (!box) return;
+    const call = ++shown;
     let article = box.querySelector<HTMLElement>(`[data-mid="${CSS.escape(rowId)}"]`);
     if (!article) {
       jump(messageId, part, offset);
@@ -155,9 +157,17 @@
     const target = mine[Math.min(nth, mine.length - 1)] ?? null;
     paintFind(findRanges(box, q), target);
     if (!target) return;
-    const rect = target.getBoundingClientRect();
-    const view = box.getBoundingClientRect();
-    if (rect.top < view.top + 40 || rect.bottom > view.bottom - 40) box.scrollTop += rect.top - view.top - view.height / 2;
+    const reveal = () => {
+      const rect = target.getBoundingClientRect();
+      const view = box.getBoundingClientRect();
+      if (rect.top < view.top + 40 || rect.bottom > view.bottom - 40) box.scrollTop += rect.top - view.top - view.height / 2;
+    };
+    reveal();
+    // A fold the jump opened (failed attempts, a folded history) is still growing, so the list could not scroll that far yet.
+    const growing = (box.getAnimations?.({ subtree: true }) ?? []).filter((animation) => typeof CSSTransition !== 'undefined' && animation instanceof CSSTransition);
+    if (growing.length === 0) return;
+    await Promise.all(growing.map((animation) => animation.finished.catch(() => undefined)));
+    if (call === shown) reveal();
   }
 
   function step(by: number) {
