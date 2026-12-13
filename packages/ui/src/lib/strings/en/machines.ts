@@ -62,9 +62,9 @@ export const strings = {
     groupThreads: 'Threads from the other machines',
     /** A machine row's menu: the group switches it holds and its removal. */
     options: 'Options for {machine}',
-    groupThreadsHint: 'Agents on the other machines of the group may start threads on this machine, in its projects, on their own agent (boite thread new --machine), and add its folders as projects (boite projects add --machine). Off by default.',
+    groupThreadsHint: 'Agents on other machines in the group can start threads here (boite thread new --machine) and add folders as projects (boite projects add --machine). On BoiteOS they can also run Cargo builds, including project build scripts, in a sandbox (boite delegate build). Off by default.',
     /** The line under each switch in a machine's menu; the request card an agent sends keeps the full hint. */
-    groupThreadsBrief: 'Their agents may start threads and add projects here.',
+    groupThreadsBrief: 'Their agents can start threads, add projects and run Cargo builds on BoiteOS.',
     groupBots: 'Mochis from the other machines',
     groupBotsBrief: 'Their mochis may run the projects entrusted to them here.',
     groupBotsHint: 'A mochi of another machine of the group may look after the projects of this machine its owner entrusted to it: list, read and steer their threads and answer their questions. Never tool permissions, deleting threads or this machine\'s settings. Turning it off cuts them off at once. Off by default.',

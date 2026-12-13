@@ -154,9 +154,9 @@ ${PLUGIN_HELP}
 ${BOT_HELP}
   team <command>                 a mochi's teams: post, read, propose (boite team help)
   --request-id <id>              reuse to retry threads send|reply or delegate spawn|send
-  delegate models                models, reasoning levels and speeds a subagent can use
-                                 (--refresh: read again; --machine <name>: another
-                                 machine's, for thread new or spawn --machine --model)
+  delegate models                models, reasoning levels and speeds (--refresh,
+                                 --machine <name> for thread new or spawn --machine)
+  delegate build <sha|status>    offline Cargo on BoiteOS (--machine <name> --request-id <id>)
   delegate spawn <brief>         give a subagent a bounded job and get its result
                                  (--model <provider/model>, --effort <level>,
                                  --speed <tier>, --title <title>, --profile <id>,
@@ -249,6 +249,10 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   const name = commandName(command);
   if (name === 'mochi' && action === 'mail') return (await families()).MAIL_HELP;
   const entries = usageEntries(name, commandName(action) || undefined);
+  if (name === 'delegate' && action === 'build') return `${entries.join('\n')}
+Both project HEADs must match the full commit SHA. Uncommitted edits stay local.
+Use status with the same machine and request ID to read the result without starting work.
+Exit 3 while waiting for admission or completion, 0 on success, 1 on refusal, failure or unknown outcome.`;
   return (entries.length ? entries : usageEntries(name)).join('\n\n') || 'usage: boite <command> [args] [--json]';
 }
 

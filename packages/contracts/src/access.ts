@@ -398,6 +398,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['delegation.wait', 'event-driven completion of its direct children; timeout/disconnect never stops their work'],
   ['delegation.get', 'its own team summaries, approved profiles and usage'],
   ['delegation.spawn', 'one direct child on its own model, a profile, or any installed model unless the owner turned that off'],
+  ['delegation.build', 'one fixed offline Cargo build of its project HEAD on an opted-in group member through BoiteOS job admission, or its receipt'],
   ['delegation.models', 'the installed models and reasoning levels a child may run on, without credentials'],
   ['delegation.send', 'messages only between this parent and its direct children'],
   ['delegation.stop', 'stop its own children or itself, never unrelated work'],

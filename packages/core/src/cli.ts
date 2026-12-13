@@ -317,7 +317,11 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     delegate: async () => {
       const { DELEGATE_ACTIONS, delegateCommand } = await families();
       if (rest[0] === undefined) throw new Usage(`delegate needs ${DELEGATE_ACTIONS}`);
-      await delegateCommand(client, threadId, rest, {
+      if (rest[0] === 'build' && Object.entries(parsed).some(([key, value]) => value !== undefined && value !== false
+        && !['positional', 'thread', 'dataDir', 'channel', 'core', 'json', 'machine', 'requestId'].includes(key))) {
+        throw new Usage('delegate build accepts only --machine and --request-id besides global flags');
+      }
+      return delegateCommand(client, threadId, rest, {
         ...(parsed.project === undefined ? {} : { project: parsed.project }),
         ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }),
         ...(parsed.title === undefined ? {} : { title: parsed.title }), ...(parsed.model === undefined ? {} : { model: parsed.model }),

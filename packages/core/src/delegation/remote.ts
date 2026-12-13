@@ -4,6 +4,7 @@ import { CONVERSATION_PROFILE_ID, delegationReply } from '@boite/contracts';
 import type { AgentLetter, CoordinationPeer, ContextPreset, ContextRequest, DelegatedAgent, DelegationConfig, DelegationResultPage, RpcParams, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
+import { LinkedBuilds } from './build.ts';
 import { assertDriverRunnable } from '../drivers/index.ts';
 import { invalidParams, messageOf, refused, requiredText as text, unavailable } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -15,6 +16,7 @@ import { Outbox, receiveOutboxBatch, risingClock } from './outbox.ts';
 import { restartContinues } from './restart-cut.ts';
 import { subagentRole } from './guide.ts';
 import { closeRemoteQuestions, remoteChildBusy, remoteMember } from './members.ts';
+import { matchingProject } from './projects.ts';
 import { resultPageOf, resultPageParams } from './results.ts';
 import { appliedStop, attachedStops, checkStart, readableState, stopSequence, stopsForLetter, trackWorkflowStop, workflowStopReceipt, type ChildState, type ParentLink, type RemoteChild, type Report, type Start, type Started, type Stop, type StopIntent, type WireRoute } from './remote-wire.ts';
 import { applyQuotaStopReceipts, flushQuotaStops, quotaResumeRequest, quotaStopReceipts, trackQuotaStops } from './quota-resume.ts';
@@ -74,10 +76,12 @@ export class RemoteDelegation {
 
   readonly #core: Core;
   readonly #host: RemoteHost;
+  readonly #builds: LinkedBuilds;
 
   constructor(core: Core, host: RemoteHost) {
     this.#core = core;
     this.#host = host;
+    this.#builds = new LinkedBuilds(core, host.available);
     this.#reports = new Outbox(core, REPORTS, (peer, reports) => core.coordination.request(peer, 'delegation.report', { reports }),
       (pending, report) => pending.letter?.owed === true && report.letter?.owed !== true ? { ...report, letter: pending.letter } : report);
     this.#stops = new Outbox(core, STOPS, async (peer, stops) => {
@@ -638,16 +642,19 @@ export class RemoteDelegation {
     return letter;
   }
 
+  build(params: RpcParams<'delegation.build'>) { return this.#builds.request(params); }
+
   /** A sealed `delegation.*` request of a member of the group. */
   async peer(peer: CoordinationPeer, operation: string, payload: unknown): Promise<unknown> {
     switch (operation) {
       case 'delegation.start': return this.#startFor(peer, payload);
+      case 'delegation.build': return this.#builds.receive(peer, payload);
       case 'delegation.report': return this.#received(peer, payload);
       case 'delegation.letter': return this.#letterFor(peer, payload);
       case 'delegation.read': return this.#readFor(peer, payload);
       case 'delegation.stop': return this.#stopFor(peer, payload);
       case 'delegation.resume': return this.#resumeFor(peer, payload);
-      default: throw invalidParams('operation: expected delegation.start, delegation.report, delegation.letter, delegation.read, delegation.stop or delegation.resume');
+      default: throw invalidParams('operation: expected delegation.start, delegation.build, delegation.report, delegation.letter, delegation.read, delegation.stop or delegation.resume');
     }
   }
 
@@ -694,7 +701,7 @@ export class RemoteDelegation {
 
   async #startChild(peer: CoordinationPeer, start: Start): Promise<Started> {
     const here = this.#core.coordination.identity().name;
-    const target = start.project !== undefined ? this.#core.projects.find(start.project, 'delegation.start', 'project') : this.#projectNamed(start.parent.project, here);
+    const target = start.project !== undefined ? this.#core.projects.find(start.project, 'delegation.start', 'project') : matchingProject(this.#core, start.parent.project, 'spawn');
     const route = await this.#routeHere(start.route, here);
     // The owner may have turned this off, or that machine left the group, while the models were read.
     if (this.#core.settings.get().groupThreads !== true) throw refused(GROUP_THREADS_OFF);
@@ -738,17 +745,6 @@ export class RemoteDelegation {
       source: 'delegation', event: 'delegation.spawned', threadId: id, data: { parent: start.parent.threadId, machine: peer.coreId, providerId: route.providerId, model: route.model, effort: route.effort, worktree: planned !== null, at },
     });
     return { childId: id, at: this.#reportAt(), state: this.#snapshot(id) };
-  }
-
-  /** Without `project`, the child works in the project of this machine named like its parent's. */
-  #projectNamed(name: string, here: string) {
-    const live = this.#core.projects.list().filter(project => !this.#core.projects.isDrafts(project));
-    const found = live.filter(project => project.name.trim().toLowerCase() === name.trim().toLowerCase());
-    if (found.length === 1) return found[0]!;
-    const names = live.map(project => project.name);
-    throw refused(found.length > 1
-      ? `delegation.start.project: ${found.length} projects are named ${name} on ${here}; name one with --project`
-      : `delegation.start.project: ${here} has no project named ${name || 'like the parent\'s'}; name one of its projects with --project: ${names.join(', ') || 'none'}`, { field: 'project', expected: names });
   }
 
   /**

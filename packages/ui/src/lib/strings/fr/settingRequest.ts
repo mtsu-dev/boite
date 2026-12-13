@@ -106,7 +106,7 @@ export const fr: Translation = {
       cacheKeepalive: 'Garder le cache du prompt au chaud',
       autoGoals: 'Objectifs automatiques',
       backgroundCompaction: 'Compaction en arrière-plan',
-      groupThreads: 'Laisser les autres machines lancer des fils et ajouter des projets ici',
+      groupThreads: 'Laisser les autres machines lancer des fils, ajouter des projets et compiler avec Cargo sur BoiteOS',
       groupBots: "Laisser les mochis des autres machines s'occuper des projets ici",
     },
     zero: {

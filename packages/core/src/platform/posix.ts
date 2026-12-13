@@ -9,6 +9,7 @@ import { androidServerUpdates } from './android-server-update.ts';
 import { findTailscaleCli } from './tailscale.ts';
 import { LinuxExecutionBoundary } from './linux-protected.ts';
 import { linuxSecretPipeRecipient } from './linux-secret-pipe.ts';
+import { linuxLinkedBuild } from './linux-linked-build.ts';
 import { linuxGpus, linuxOsLabel, linuxVolumes, macosOsLabel, macosVolumes } from './posix-machine.ts';
 import { GroupWatch } from './posix-group-watch.ts';
 import { NativeTie } from './linux-launcher.ts';
@@ -46,7 +47,7 @@ export function createPosixPlatform(
 ): ProcessPlatform {
   const cgroups = os === 'linux' ? new CgroupMemoryReader() : null;
   return {
-    ...(os === 'linux' ? { protectedExecution: new LinuxExecutionBoundary(), secretPipeRecipient: linuxSecretPipeRecipient } : {}),
+    ...(os === 'linux' ? { protectedExecution: new LinuxExecutionBoundary(), secretPipeRecipient: linuxSecretPipeRecipient, linkedBuild: linuxLinkedBuild } : {}),
     ...(os === 'linux' ? { serverUpdates: linuxServerUpdates(), androidServerUpdates: androidServerUpdates(), staleDataBinds: linuxStaleDataBinds } : {}),
     tailscaleCli: () => findTailscaleCli(os),
     keepAwake: onLost => posixKeepAwake(keepAwakeCommands(os), onLost),

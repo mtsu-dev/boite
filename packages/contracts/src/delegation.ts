@@ -211,7 +211,17 @@ export interface NativeAgent extends NativeAgentUpdate {
   finishedAt?: Timestamp;
 }
 
+/** Only this receipt crosses the group link. Compiler logs stay with the job. */
+export interface DelegatedBuild {
+  revision: string;
+  state: 'waiting' | 'succeeded' | 'failed' | 'refused' | 'unknown';
+  exitCode: number | null;
+  reason: string;
+}
+
 export interface DelegationRpcMethods {
+  /** Omit revision to read an existing receipt without starting work. */
+  'delegation.build': { params: { threadId: ThreadId; machine: string; requestId: string; revision?: string }; result: DelegatedBuild };
   'delegation.get': { params: { threadId: ThreadId }; result: DelegationView };
   'delegation.configure': { params: { threadId: ThreadId; config: DelegationConfig }; result: DelegationView };
   /**

@@ -27,6 +27,33 @@ signed-in one.
 Every child is an ordinary Boite conversation, with its own permissions and
 usage. It starts in the parent's project, folder and permission mode.
 
+## Build on a BoiteOS machine
+
+An agent in a regular top-level conversation with delegation and remote
+communication enabled can check a Cargo build on another machine in its
+group. Leave plan mode and turn on "Threads from the other machines" on
+the receiving machine. It needs a sandboxed BoiteOS
+project with the same name and Git HEAD. Use only trusted projects because
+Cargo can run their build scripts.
+
+```sh
+boite delegate build "$(git rev-parse HEAD)" --machine Builder --request-id check-1
+boite delegate build status --machine Builder --request-id check-1
+```
+
+Both commands accept `--json`. Exit 3 means the job awaits admission or
+completion, 0 means success and 1 means refusal, failure or unknown outcome.
+After a lost reply use `status` with the same machine and ID. Reusing the ID
+only reads the result. Check an unknown outcome on the member before using a
+new ID. Boite never switches machines or starts a second build automatically.
+
+The job extracts the commit into temporary storage. It uses the root Cargo
+project or, if absent, the only one directly below it. The selected tree
+needs a lockfile, cached dependencies and no symlinks or submodules.
+It runs `cargo build --locked --offline --jobs 2` with a 30-minute timeout,
+up to two CPUs, a 4 GiB memory request and at least 16 GiB free. One linked
+build runs per host. Local changes, logs and binaries stay off the link.
+
 ## Follow the children
 
 - The Subagents tab lists the conversation's workflow runs, then its

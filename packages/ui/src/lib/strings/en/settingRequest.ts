@@ -107,7 +107,7 @@ export const strings = {
       cacheKeepalive: 'Keep the prompt cache warm',
       autoGoals: 'Automatic goals',
       backgroundCompaction: 'Background compaction',
-      groupThreads: 'Let the other machines start threads and add projects here',
+      groupThreads: 'Let other machines start threads, add projects and run Cargo builds on BoiteOS',
       groupBots: 'Let the mochis of the other machines look after projects here',
     },
     /** What 0 means for the settings where it is not a number. */

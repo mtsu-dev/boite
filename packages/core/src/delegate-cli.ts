@@ -40,7 +40,7 @@ function councilCli(): Promise<typeof import('./council/cli.ts')> {
   return import('./council/cli.ts');
 }
 
-export const DELEGATE_ACTIONS = 'models, spawn, council, list, send, stop, resume, wait, result or profiles';
+export const DELEGATE_ACTIONS = 'models, build, spawn, council, list, send, stop, resume, wait, result or profiles';
 const PROFILE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** `42s`, `3m05s`, `1h02m`. */
@@ -138,7 +138,7 @@ export function choiceRow(choice: DelegationModelChoice): string {
   return `${choice.providerId}/${choice.model} ${JSON.stringify(choice.name)}${efforts}${speeds}${media}${choice.current ? ' [this conversation]' : ''}`;
 }
 
-export async function delegateCommand(client: CoreClient, threadId: string, rest: string[], options: DelegateOptions, print: Print): Promise<void> {
+export async function delegateCommand(client: CoreClient, threadId: string, rest: string[], options: DelegateOptions, print: Print): Promise<void | number> {
   const action = rest[0];
   const want = (index: number, what: string): string => {
     const value = rest[index];
@@ -147,6 +147,18 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
   };
   const requestId = options.requestId ?? crypto.randomUUID();
   switch (action) {
+    case 'build': {
+      const { machine, requestId } = options;
+      if (!machine || !requestId || rest.length !== 2) {
+        throw new Usage('delegate build needs a full commit SHA or status, --machine and --request-id only');
+      }
+      const result = await client.call('delegation.build', { threadId, machine, requestId, ...(rest[1] === 'status' ? {} : { revision: rest[1] }) });
+      print([`${result.state} ${result.revision} ${result.reason}`,
+        ...(result.exitCode === null ? [] : [`exit: ${result.exitCode}`]),
+        ...(result.state === 'waiting' ? ['Read with boite delegate build status and the same --machine and --request-id.'] : []),
+      ], result);
+      return result.state === 'succeeded' ? 0 : result.state === 'waiting' ? 3 : 1;
+    }
     case 'models': {
       const machine = options.machine;
       const models = await client.call('delegation.models', { threadId, ...(machine === undefined ? {} : { machine }), ...(options.refresh ? { refresh: true } : {}) });

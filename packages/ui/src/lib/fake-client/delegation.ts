@@ -405,6 +405,9 @@ function waitDelegation(ctx: FakeContext, params: RpcParams<'delegation.wait'>):
 export function delegationMethods(ctx: FakeContext) {
   return {
     'delegation.wait': async params => waitDelegation(ctx, params),
+    'delegation.build': async () => {
+      throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: 'A linked build requires a BoiteOS job sandbox.' });
+    },
     'delegation.result': async params => {
       const [row] = directChildren(ctx, params.threadId, params.agentId);
       if (typeof params.turnId !== 'string' || !params.turnId) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'turnId: expected a nonempty string' });

@@ -181,6 +181,8 @@ export interface CapturedProcessTree {
 export interface StaleDataBind { pid: number; unit: string | null; thread: string | null; mountPoint: string; source: string; live: string }
 
 export interface ProcessPlatform {
+  /** Fixed BoiteOS recipe. No caller-supplied command, environment or checkout. */
+  linkedBuild?(revision: string): { command: string; args: string[]; env: Record<string, string | undefined> } | null;
   /** Model tool execution only. Trusted account/control processes never gain authority from this descriptor. */
   protectedExecution?: NativeExecutionBoundary;
   /** Resolve a stdin-only recipient into the OS route of the core-owned thread checkout. */
