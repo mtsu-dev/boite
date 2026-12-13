@@ -9,7 +9,7 @@ export function stripOverflows(scrollWidth: number, clientWidth: number, chevron
 }
 
 /** Measure the tabs now and whenever the strip resizes, including when its chevrons appear. */
-export function observeStripOverflow(tabs: HTMLElement, update: (width: number, overflows: boolean) => void): (() => void) | void {
+export function observeStripOverflow(tabs: HTMLElement, update: (overflows: boolean) => void): (() => void) | void {
   function measure(): void {
     const width = tabs.clientWidth;
     // A phone sheet can start at zero width. The observer calls again once it has room.
@@ -18,7 +18,7 @@ export function observeStripOverflow(tabs: HTMLElement, update: (width: number, 
     const gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
     const chevrons = strip.querySelectorAll<HTMLElement>(':scope > .chev');
     const room = [...chevrons].reduce((sum, chevron) => sum + chevron.offsetWidth + gap, 0);
-    update(width, stripOverflows(tabs.scrollWidth, width, room, chevrons.length > 0));
+    update(stripOverflows(tabs.scrollWidth, width, room, chevrons.length > 0));
   }
 
   measure();

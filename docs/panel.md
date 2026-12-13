@@ -17,7 +17,7 @@ that runs it.
    tabs show their icon, named when you point at them. A middle click closes
    any tab.
 4. Drag the panel's left edge to resize it. The active tab stays in view
-   as the panel narrows. Escape cancels a drag.
+   even if you reverse the drag. Escape cancels a drag.
    Double-click the edge or press Home to reset the width to 420 px.
    Repeat to restore your previous width, even after reloading the page.
 5. Hide the panel at the right end of the strip. Its tabs stay for the next
