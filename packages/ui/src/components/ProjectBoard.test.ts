@@ -578,6 +578,32 @@ test('a board too narrow for four columns pages them like a phone instead of cut
   }
 });
 
+test('Add a card the core refuses keeps its text in the field', async () => {
+  const { store, client } = await ready();
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'todos.add') throw new Error('board offline');
+    return call(method, params);
+  });
+  const component = mount(ProjectBoard, { target: document.body, props: { store, threadId: 't-trace', narrow: false } });
+  const field = () => document.querySelector<HTMLInputElement>('[data-testid=board-add-input]')!;
+  try {
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid=board-add]')!.click();
+    await settle();
+    field().value = 'Card the core refuses';
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(store.error).toContain('board offline');
+    expect(field().value).toBe('Card the core refuses');
+  } finally {
+    unmount(component);
+    vi.restoreAllMocks();
+  }
+});
+
 test('the drawer names the drafts project in the app language', async () => {
   const { store } = await ready();
   const project = store.projects.find(entry => entry.id === store.openThread!.projectId)!;

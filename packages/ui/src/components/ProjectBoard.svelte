@@ -269,13 +269,18 @@
     error = '';
     // Emptied at once, ready for the next card: a slow answer never leaves Enter looking ignored, nor sends the card twice.
     draft = '';
+    // The store reports its own refusal and answers no card: the text comes back then too.
+    let added = false;
     try {
       if (scope) {
         const receipt = await store.shared.call('sharedBoard.apply', {...scope, command: {kind: 'add', text, cardId: secureId(), requestId: secureId()}});
         if (!['applied', 'queued'].includes(receipt.outcome)) throw new Error(strings.shared.conflict);
-      } else await store.addTodo(threadId, text);
+        added = true;
+      } else added = Boolean(await store.addTodo(threadId, text));
     } catch (e) {
       error = errorText(e);
+    }
+    if (!added) {
       // Back in the project it was written for, even when another one is open by now.
       if (key !== draftKey) { if (!drafts.get(key)) drafts.set(key, text); }
       else if (!draft) draft = text;
