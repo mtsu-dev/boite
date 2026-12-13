@@ -7,7 +7,7 @@
  * No native code: the reader and the clock are given, so
  * `test/linux-load.test.ts` runs every case on fake files, on any platform.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, readlinkSync } from 'node:fs';
 import type { ProcessPlatform, ProcessSample } from './types.ts';
 import { LinuxResources, type LinuxResourceProcess } from './linux-resources.ts';
 import { captureSignals } from './posix-kill.ts';
@@ -22,9 +22,18 @@ export const USER_HZ = 100;
 /** File text or newline-separated directory entries; null when gone or unreadable. */
 export type ProcRead = (path: string) => string | null;
 
+/**
+ * BoiteOS's agent tier: one `agents-<thread>.slice` per sandbox, one
+ * `boiteos-agent-<thread>-<id>.scope` per agent CLI in it.
+ */
+export const BOITEOS_AGENT_SLICES = '/sys/fs/cgroup/agents.slice';
+
 function readProc(path: string): string | null {
   try {
-    if (path === '/proc' || path.endsWith('/task') || path.endsWith('/fd')) return readdirSync(path).join('\n');
+    if (path === '/proc' || path.endsWith('/task') || path.endsWith('/fd') || path === BOITEOS_AGENT_SLICES || (path.startsWith(`${BOITEOS_AGENT_SLICES}/`) && path.endsWith('.slice'))) {
+      return readdirSync(path).join('\n');
+    }
+    if (path.endsWith('/cwd')) return readlinkSync(path);
     return readFileSync(path, 'utf8');
   } catch {
     return null;
@@ -177,11 +186,38 @@ function scanProc(read: ProcRead, known?: Map<number, number>): Omit<ProcSnapsho
  */
 export const BACKSTOP_SCAN_MS = 5000;
 
+/** An unmatched BoiteOS shim lists the agent slices again after this, doubling up to the cap. */
+const AGENT_RETRY_MS = 1000;
+const AGENT_RETRY_MAX_MS = 30_000;
+
+/** A registered root as a BoiteOS agent shim, and the sandboxed agent found for it. */
+interface AgentLink {
+  birth: number;
+  /** The program and arguments after `--`, NUL-joined; null when the root is no shim. */
+  command: string | null;
+  cwd: string | null;
+  enter: { pid: number; birth: number } | null;
+  retryAt: number;
+  wait: number;
+}
+
+function lines(text: string | null): string[] {
+  return (text ?? '').split('\n').filter(Boolean);
+}
+
+/** The arguments after the first `--` of a NUL-separated command line, and its position. */
+function afterDashes(args: string[]): { at: number; command: string } | null {
+  const at = args.indexOf('--');
+  return at < 0 ? null : { at, command: args.slice(at + 1).join('\0') };
+}
+
 export class LinuxLoad {
   readonly #pids = new Map<string, Set<number>>();
   /** Rebuilt in registry insertion order, so duplicate roots retain the same winner. */
   #owners: Map<number, string> | null = null;
   readonly #births = new Map<string, Map<number, number | null>>();
+  /** Per registered root named `os`: whether it is a BoiteOS agent shim, and its agent. */
+  readonly #agents = new Map<number, AgentLink>();
   /** The thread's CPU ticks at its previous sample, per pid, and when that was. */
   readonly #last = new Map<string, { ticks: Map<number, number>; births: Map<number, number | null>; at: number }>();
   /** One parent scan serves every thread sampled in the same tick. */
@@ -334,12 +370,73 @@ export class LinuxLoad {
     pids.delete(pid);
     this.#owners = null;
     this.#births.get(threadId)?.delete(pid);
+    this.#agents.delete(pid);
     if (pids.size > 0) return;
     this.#pids.delete(threadId);
     this.#births.delete(threadId);
     this.#last.delete(threadId);
     this.#names.delete(threadId);
     this.#resources.forget(threadId);
+  }
+
+  /**
+   * BoiteOS's agent shim (`/usr/lib/boiteos/agents/shim`) starts an agent CLI
+   * as `os agent exec -- <argv>`: that process hands the program to osd and
+   * stays as a relay of a few hundred kB. The agent runs under osd's
+   * `thread-enter`, in a scope of its sandbox's agent slice, and descends
+   * from osd, not from the core, so the thread's load would leave it out.
+   * The scope's `thread-enter` names the cwd and argv the shim passed and
+   * starts after it; the earliest such one no other shim holds is this
+   * shim's agent. Null when `pid` is no shim or its agent is not found yet.
+   */
+  #agentOf(pid: number, birth: number | null, comm: string): { pid: number; birth: number } | null {
+    if (comm !== 'os' || birth === null) return null;
+    let link = this.#agents.get(pid);
+    if (link === undefined || link.birth !== birth) {
+      const args = (this.read(`/proc/${pid}/cmdline`) ?? '').split('\0');
+      const rest = afterDashes(args);
+      const shim = rest !== null && rest.at === 3 && args[1] === 'agent' && args[2] === 'exec';
+      link = { birth, command: shim ? rest.command : null, cwd: shim ? this.read(`/proc/${pid}/cwd`) : null, enter: null, retryAt: 0, wait: AGENT_RETRY_MS };
+      this.#agents.set(pid, link);
+    }
+    if (link.command === null) return null;
+    if (link.enter !== null) {
+      const stat = this.read(`/proc/${link.enter.pid}/stat`);
+      if (stat !== null && statField(stat, 22) === link.enter.birth) return link.enter;
+      link.enter = null;
+    }
+    const now = this.now();
+    if (now < link.retryAt) return null;
+    link.enter = this.#findAgent(link);
+    link.wait = link.enter === null ? Math.min(link.wait * 2, AGENT_RETRY_MAX_MS) : AGENT_RETRY_MS;
+    link.retryAt = now + link.wait;
+    return link.enter;
+  }
+
+  #findAgent(link: AgentLink): { pid: number; birth: number } | null {
+    const held = new Set<number>();
+    for (const other of this.#agents.values()) if (other.enter !== null) held.add(other.enter.pid);
+    let found: { pid: number; birth: number } | null = null;
+    for (const slice of lines(this.read(BOITEOS_AGENT_SLICES))) {
+      if (!slice.startsWith('agents-') || !slice.endsWith('.slice')) continue;
+      const dir = `${BOITEOS_AGENT_SLICES}/${slice}`;
+      for (const scope of lines(this.read(dir))) {
+        if (!scope.startsWith('boiteos-agent-') || !scope.endsWith('.scope')) continue;
+        for (const pid of pidsIn(this.read(`${dir}/${scope}/cgroup.procs`) ?? '')) {
+          if (held.has(pid)) continue;
+          const args = (this.read(`/proc/${pid}/cmdline`) ?? '').split('\0');
+          const rest = afterDashes(args);
+          if (args[1] !== 'thread-enter' || rest === null || rest.command !== link.command) continue;
+          const cwd = args.indexOf('--cwd');
+          if (link.cwd !== null && (cwd < 0 || cwd > rest.at || args[cwd + 1] !== link.cwd)) continue;
+          const stat = this.read(`/proc/${pid}/stat`);
+          const birth = stat === null ? null : statField(stat, 22);
+          if (birth === null || birth < link.birth || (found !== null && birth >= found.birth)) continue;
+          found = { pid, birth };
+        }
+      }
+    }
+    return found;
   }
 
   /**
@@ -361,6 +458,8 @@ export class LinuxLoad {
     /** Descendants only the listing named: a parent it remembers may be stale, so their own stat line must name a counted parent. */
     const scanOnly = new Set<number>();
     const counted = new Set<number>();
+    /** A BoiteOS agent and what descends from it: osd's pressure loop, not the core, stops them. */
+    const sandboxed = new Set<number>();
     /** Pids skipped because only the listing named them under a parent that was not counted. */
     const staleEdge = new Set<number>();
     const at = this.now();
@@ -393,13 +492,17 @@ export class LinuxLoad {
       const named = names?.get(pid);
       const exe = named !== undefined && named.birth === birth && named.comm === comm ? named.exe : this.read(`/proc/${pid}/comm`)?.trim();
       sampledNames.set(pid, { birth, comm, exe });
-      if (bytes !== null) workingSets.push({ pid, bytes, ...(exe ? { exe } : {}) });
+      if (bytes !== null) workingSets.push({ pid, bytes, ...(exe ? { exe } : {}), ...(sandboxed.has(pid) ? { sandboxed: true } : {}) });
       memoryBytes += bytes ?? 0;
+      // A BoiteOS shim's agent and its tools run in a sandbox osd started, outside the shim's tree.
+      const agent = pids.has(pid) ? this.#agentOf(pid, birth, comm) : null;
+      if (agent !== null && !owners.has(agent.pid)) { pending.add(agent.pid); sandboxed.add(agent.pid); }
       // A separately registered agent owns its own subtree, even when nested.
       const listed = this.#taskChildren(pid);
       scan ??= listed === null ? this.#snapshot() : this.#listed();
       for (const child of [...listed ?? [], ...scan.children.get(pid) ?? []]) {
         if (owners.has(child) && owners.get(child) !== threadId) continue;
+        if (sandboxed.has(pid)) sandboxed.add(child);
         if (listed?.includes(child)) scanOnly.delete(child); else if (!pending.has(child)) scanOnly.add(child);
         // A pid already turned away for a stale listing edge is visited again,
         // once, now that a current children file confirms it.

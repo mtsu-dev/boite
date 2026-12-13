@@ -566,6 +566,17 @@ names counts only while its own stat line names a process already counted.
 Without those files, a scan of every stat line answers alone, reused for 500 ms.
 A stop by pid still scans the whole machine beside the children files before
 it signals anything.
+On BoiteOS the agent CLI the core spawns is `os agent exec -- <argv>`, a relay
+of a few hundred kB: osd starts the real agent with `thread-enter` in a
+`boiteos-agent-<thread>-<id>.scope` of `/sys/fs/cgroup/agents.slice`, outside
+the core's tree. A registered root named `os` with that command line is matched
+to the scope whose `thread-enter` carries the same `--cwd` and argv and started
+after it, the earliest no other shim holds, retried with a backoff from 1 s to
+30 s until found. That process and its descendants, the agent's tool shells
+included (osd moves them to the work slice but they keep their parent), count
+in the thread's load. They are flagged `sandboxed`: the core cannot signal
+another uid's processes and osd's pressure loop governs them, so the memory
+guard neither counts nor stops them.
 CPU uses `/proc/<pid>/stat`; memory uses `RssAnon + RssShmem`, falling back to
 `VmRSS` on older kernels. The latter includes shared library mappings and can
 overcount a parallel workload. A process name is read from `/proc/<pid>/comm`
