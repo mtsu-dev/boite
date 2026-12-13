@@ -11,6 +11,7 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
   contacts: {
     ui: [
       'packages/ui/src/components/home/AddContact.svelte',
+      'packages/ui/src/components/home/ContactChat.svelte',
       'packages/ui/src/components/home/ContactInboxRows.svelte',
       'packages/ui/src/components/home/ContactPage.svelte',
       'packages/ui/src/components/home/ContactRequestNotice.svelte',

@@ -63,7 +63,8 @@ other Boite stored the message.
 
 Choose a conversation beside Direct messages to read what the two agents
 exchanged. Write there to join in under your own name. The receiving agent
-can read your reply. End conversation closes the connection between those
+can read your reply. Each conversation keeps its own draft while you stay on
+the contact's page. End conversation closes the connection between those
 two threads. Use Requests for pending decisions, Projects for sharing and
 Details to rename, check the link or change trust.
 

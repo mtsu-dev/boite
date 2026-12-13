@@ -4,7 +4,7 @@
   import { Eye, Pencil, Plus, SquareKanban, Trash2, X } from '@lucide/svelte';
   import type { Contact, Project, ProjectId } from '@boite/contracts';
   import { BOARD_COLUMNS, columnCounts } from '../../lib/board';
-  import { grantKey, initialsOf, splitRequests, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
+  import { ContactDraft, grantKey, initialsOf, splitRequests, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { ago, projectName } from '../../lib/format';
   import type { Store } from '../../lib/store.svelte';
@@ -31,6 +31,15 @@
   let { view, contact, now }: { view: ContactsView; contact: Contact; now: number } = $props();
   const labels = $derived(strings.contacts);
   const uid = $props.id();
+  const drafts = new Map<string | undefined, ContactDraft>();
+  function draftFor(id?: string): ContactDraft {
+    let draft = drafts.get(id);
+    if (!draft) {
+      draft = new ContactDraft();
+      drafts.set(id, draft);
+    }
+    return draft;
+  }
   let topicId = $state('');
   const topics = $derived((view.state?.relations ?? []).filter(topic => topic.coreId === contact.coreId));
   const topic = $derived(topics.find(item => item.id === topicId));
@@ -232,7 +241,7 @@
 {#if !contact.heldBy && (contact.capabilities?.directMessages || topics.length)}
   <div class="discussions">
     <div class="topics" role="group" aria-label={labels.chat.agents}>
-      <button class="ghost" aria-pressed={!topic} onclick={() => topicId = ''}>{labels.chat.private}
+      <button class="ghost" data-testid="contact-private" aria-pressed={!topic} onclick={() => topicId = ''}>{labels.chat.private}
         {#if contact.latest?.unread}<b>{contact.latest.unread}</b>{/if}
       </button>
       {#each topics as item (item.id)}
@@ -242,7 +251,7 @@
       {/each}
     </div>
     {#key topic?.id}
-      <ContactChat {view} {contact} {now} relation={topic} />
+      <ContactChat {view} {contact} {now} relation={topic} draft={draftFor(topic?.id)} />
     {/key}
   </div>
 {/if}

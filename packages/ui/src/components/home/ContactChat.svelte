@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { markFeature } from '@boite/contracts';
   import type { AgentLetter, Contact, ContactMessage, ContactRelation } from '@boite/contracts';
   import { ArrowUp, CheckCheck, CircleAlert, Clock, MessageCircle, X } from '@lucide/svelte';
-  import { tick, untrack } from 'svelte';
-  import type { ContactsView } from '../../lib/contacts.svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import type { ContactDraft, ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { errorText } from '../../lib/errors';
   import { clockTime } from '../../lib/format';
@@ -11,7 +12,7 @@
   import { fill, strings } from '../../lib/strings';
 
   /** Keyed by store, contact and topic. A late reply can only change its own draft and scroll position. */
-  let { view, contact, relation, now }: { view: ContactsView; contact: Contact; relation?: ContactRelation; now: number } = $props();
+  let { view, contact, relation, now, draft }: { draft: ContactDraft; view: ContactsView; contact: Contact; relation?: ContactRelation; now: number } = $props();
   // A group host names a member's thread as threadId~machinePrefix.
   // Read and send only on the owning machine, even if a local thread has the same id.
   const owner = $derived.by(() => {
@@ -28,17 +29,19 @@
   const supported = $derived(relation ? contact.capabilities?.humanLetters === 1 : contact.capabilities?.directMessages === 1);
   type Row = Omit<ContactMessage, 'status'> & { status: ContactMessage['status'] | AgentLetter['status']; author?: string };
   let rows = $state.raw<Row[]>([]);
-  let draft = $state('');
-  let busy = $state(false);
   let more = $state(false);
   let error = $state('');
   let loading = $state(true);
   let log = $state<HTMLDivElement>();
   let field = $state<HTMLTextAreaElement>();
   let version = 0;
-  let attempt: { requestId: string; text: string } | undefined;
+  let readThrough = 0;
+  let closed = false;
+  onDestroy(() => { closed = true; version++; });
 
   async function load(older = false) {
+    // A send may complete after a topic switch. Never mark a hidden inbox read.
+    if (closed) return;
     const client = owner?.store.client;
     if (!client || owner?.store.connection !== 'ready') return;
     const read = ++version;
@@ -62,13 +65,18 @@
         page = await client.call('contacts.history', { coreId, ...cursor });
       }
       if (read !== version) return;
-      const next = page.messages[0]?.seq;
+      // A reconnect can skip more than a page. Only keep an older prefix if
+      // the new page overlaps it, otherwise restart paging from the new window.
+      const overlap = page.more ? rows.findIndex(row => row.seq === page.messages[0]?.seq) : -1;
       if (first) rows = [...page.messages, ...rows];
-      else rows = next ? [...rows.filter(row => row.seq < next), ...page.messages] : [];
-      if (first || rows.length === page.messages.length) more = page.more;
-      const through = rows.at(-1)?.seq;
-      if (!topic && through && !document.hidden && !older && page.messages.some(row => row.direction === 'in')) {
-        void client.call('contacts.read', { coreId, through }).catch(e => { error = errorText(e); });
+      else rows = overlap > 0 ? [...rows.slice(0, overlap), ...page.messages] : page.messages;
+      if (first || overlap <= 0) more = page.more;
+      const through = page.messages.findLast(row => row.direction === 'in')?.seq;
+      if (!topic && through && through > readThrough && !document.hidden && !older) {
+        readThrough = through;
+        void client.call('contacts.read', { coreId, through }).catch(e => {
+          if (readThrough === through) { readThrough = 0; error = errorText(e); }
+        });
       }
       const height = log?.scrollHeight ?? 0;
       const follow = loading || !log || height - log.clientHeight - log.scrollTop < 48;
@@ -96,25 +104,26 @@
 
   async function send() {
     const client = owner?.store.client;
-    const text = draft.trim();
-    if (!client || busy || !text || !supported || owner?.store.connection !== 'ready') return;
-    busy = true;
+    const current = draft;
+    const text = current.text.trim();
+    if (!client || current.busy || !text || !supported || owner?.store.connection !== 'ready') return;
+    current.busy = true;
     error = '';
-    if (attempt?.text !== text) attempt = { requestId: secureId(), text };
+    if (current.attempt?.text !== text) current.attempt = { requestId: secureId(), text };
     const coreId = contact.coreId;
     try {
       if (relation) {
         if (!owner.threadId) return;
-        await client.call('contacts.sendHuman', { ...attempt, threadId: owner.threadId, to: { coreId, threadId: relation.remote.threadId } });
+        await client.call('contacts.sendHuman', { ...current.attempt, threadId: owner.threadId, to: { coreId, threadId: relation.remote.threadId } });
       } else {
-        await client.call('contacts.message', { ...attempt, coreId });
+        await client.call('contacts.message', { ...current.attempt, coreId });
       }
-      attempt = undefined;
-      draft = '';
+      current.attempt = undefined;
+      current.text = '';
       await load();
       if (log) log.scrollTop = log.scrollHeight;
     } catch (e) { error = errorText(e); }
-    finally { busy = false; await tick(); field?.focus({ preventScroll: true }); }
+    finally { current.busy = false; await tick(); field?.focus({ preventScroll: true }); }
   }
 
   async function cancel(requestId: string) {
@@ -129,6 +138,7 @@
     const words = { thread: topic.local.title, contact: topic.contact, remote: topic.remote.title };
     if (await confirm.ask({ title: bot.endTitle, body: fill(bot.endBody, words), confirmLabel: bot.end, cancelLabel: strings.common.cancel, danger: true })) await view.cutRelation(topic.id);
   }
+  markFeature('boite-feature:contacts');
 </script>
 
 <div class="chat" data-testid="contact-chat">
@@ -171,13 +181,13 @@
     {:else if contact.link !== 'connected'}<p class="note">{labels.offline}</p>{/if}
     {#if error}<p class="note failed" role="alert">{error}</p>{/if}
     <form onsubmit={event => { event.preventDefault(); void send(); }}>
-      <textarea bind:this={field} bind:value={draft} aria-label={target} placeholder={target} rows="1" maxlength="4000" readonly={busy}
+      <textarea bind:this={field} bind:value={draft.text} aria-label={target} placeholder={target} rows="1" maxlength="4000" readonly={draft.busy}
         onkeydown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !matchMedia('(pointer: coarse)').matches) {
             event.preventDefault(); void send();
           }
         }}></textarea>
-      <button type="submit" class="primary icon" title={labels.send} aria-label={labels.send} disabled={!draft.trim() || busy || owner?.store.connection !== 'ready'}><ArrowUp size={18} /></button>
+      <button type="submit" class="primary icon" title={labels.send} aria-label={labels.send} disabled={!draft.text.trim() || draft.busy || owner?.store.connection !== 'ready'}><ArrowUp size={18} /></button>
     </form>
   {/if}
 </div>

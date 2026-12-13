@@ -19,14 +19,22 @@ export function grantKey(coreId: string, projectId: ProjectId, machine?: string)
   return machine ? `grant:${coreId}:${machine}:${projectId}` : `grant:${coreId}:${projectId}`;
 }
 
+// A draft lives only while its contact page is open. Keep the retry id with
+// the text, even when switching topics while a send is still in flight.
+export class ContactDraft {
+  text = $state('');
+  busy = $state(false);
+  attempt?: { requestId: string; text: string };
+}
+
 export class ContactsView {
   state = $state<ContactsState | null>(null);
   /** The last call that failed, in words; cleared by the next one that succeeds. */
   error = $state('');
   /** The first read failed: the page has nothing to show but this and Retry. */
   loadError = $state('');
-  /** The invitation made on this visit, shown until another replaces it. */
   inviting = $state(false);
+  /** The invitation made on this visit, shown until another replaces it. */
   invite = $state<ContactInvite | null>(null);
   /** What `contacts.join` answered: the four words stay on screen until the owner closes them. */
   joined = $state<Contact | null>(null);
