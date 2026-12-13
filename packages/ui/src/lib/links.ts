@@ -16,6 +16,8 @@ import { desktopShell, tauriApp } from './shell-platform';
 
 /** Opens a url where the user expects it: the system browser, never this window. */
 export async function openExternal(url: string): Promise<void> {
+  // The opener scope matches `steam://run/*` with a glob that cannot pin the id, so this is the gate.
+  if (/^steam:/i.test(url) && !appLink(url)) return;
   if (tauriApp()) {
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { installExternalLinks } from './links';
+import { installExternalLinks, openExternal } from './links';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -39,4 +39,14 @@ test('a browser opens a Steam link itself instead of in a blank tab', () => {
   click('https://example.test/');
   expect(open).toHaveBeenCalledWith('https://example.test/', '_blank', 'noopener,noreferrer');
   open.mockRestore();
+});
+
+test('a direct caller cannot pass launch arguments to Steam: the shell scope cannot pin them', async () => {
+  const invoke = vi.fn(async () => {});
+  (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+  await openExternal('steam://run/480//-console');
+  await openExternal('STEAM://open/console');
+  expect(invoke).not.toHaveBeenCalled();
+  await openExternal('steam://run/480');
+  expect(invoke).toHaveBeenCalledWith('plugin:opener|open_url', expect.objectContaining({ url: 'steam://run/480' }), undefined);
 });
