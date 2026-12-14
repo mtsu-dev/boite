@@ -313,6 +313,49 @@ test('an accepted request and the relation it creates between snapshot and move 
   expect(requestOn(x, id)?.status).toBe('accepted');
 }, 60000);
 
+test('a late refusal replaces the pending request already imported by the host during the inbox copy', async () => {
+  const { a, x, c, aClient, cId, ids: [id] } = await asked(['Can you share?', 'Still open']);
+  a.core.contacts.messages.receive(cId, { id: 'line', text: 'Ready' });
+  let imported = false;
+  intercept(a, 'messages', async send => {
+    const reply = await send();
+    imported = requestOn(x, id)?.status === 'pending';
+    a.core.contacts.requests.answered(cId, { id, status: 'refused', decidedBy: 'owner', reason: 'Private' }, []);
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(imported).toBe(true);
+  expect(requestOn(x, id)).toMatchObject({ status: 'refused', reason: 'Private' });
+}, 60000);
+
+test('a conversation ended during the inbox copy stays closed without affecting a new one on the host', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, cId } = await setup(cores);
+  const local = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha');
+  const other = await thread(xClient, (await project(x, xClient, 'xray')).id, 'Xray');
+  const mine = await project(c, cClient, 'mine');
+  const remote = await thread(cClient, mine.id, 'Guest');
+  const second = await thread(cClient, mine.id, 'Second');
+  const old = { id: 'crel_old', requestId: 'creq_old' };
+  a.core.contacts.relations.add({ ...old, coreId: cId, contact: 'C', local: { threadId: local, title: 'Alpha' }, remote: c.core.coordination.describe(remote) });
+  c.core.contacts.relations.add({ ...old, coreId: aId, contact: 'A', local: { threadId: remote, title: 'Guest' }, remote: a.core.coordination.describe(local) });
+  a.core.contacts.relations.add({ id: 'crel_second', requestId: 'creq_second', coreId: cId, contact: 'C', local: { threadId: local, title: 'Alpha' }, remote: c.core.coordination.describe(second) });
+  for (let i = 0; i < 6; i++) a.core.contacts.messages.receive(cId, { id: 'line-' + i, text: 'Ready' });
+  let batches = 0;
+  intercept(a, 'messages', async send => {
+    const reply = await send();
+    if (++batches === 1) {
+      x.core.contacts.relations.end(row => row.id === 'crel_second', 'Closed on the host');
+      x.core.contacts.relations.add({ id: 'crel_new', requestId: 'creq_new', coreId: cId, contact: 'C', local: { threadId: other, title: 'Xray' }, remote: c.core.coordination.describe(remote) });
+      a.core.contacts.relations.end(row => row.id === old.id, 'Closed during the move');
+    }
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(batches).toBe(2);
+  expect(x.core.contacts.relations.of(cId).map(row => row.id)).toEqual(['crel_new']);
+  await waitFor(() => !c.core.contacts.relations.find(old.id), 10000);
+}, 60000);
+
 test('a withdrawal received before the second host imports the snapshot wins', async () => {
   const { a, x, c, aClient, ids: [id], incoming } = await asked(['During the second move', 'Another question']);
   const y = await thirdMember(a, x);

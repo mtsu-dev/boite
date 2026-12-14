@@ -30,6 +30,7 @@
  * plain id, which the contact strips the host's own suffix down to.
  */
 import { verify } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentContact, AgentLetter, AgentProfile, ContactRelation, ContactRequest, CoordinationPeer } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
 import { checkRemoteContact } from '../coordination-lookup.ts';
@@ -94,7 +95,7 @@ interface Owned { member: string; threadId: string }
 /** `url`: the member was the contact's guest, and this Bots host dials it there (a guest seat). */
 interface Incoming { from: string; at: number; contact: StoredContact; requests: StoredRequest[]; relations?: HandedRelation[]; url?: string; dialed?: true }
 
-interface Handed { coreId: string; from: string; admission: number }
+interface Handed { coreId: string; from: string; admission: number; relationIds?: string[] }
 interface Cancel { coreId: string; admission: number; name: string; at: number; to: string[] }
 
 /** A hand still waiting for its contact, or a guest seat this host already dialed, which waits until it is resolved (`#resume`). */
@@ -204,13 +205,17 @@ export class ContactGroupLink {
     // This member's own projects become the host's relayed ones: it still answers for them.
     const grants = contact.grants.map(grant => grant.machine ? grant : { ...grant, machine: self, name: grant.name ?? this.#core.journal.getProject(grant.projectId)?.name.slice(0, 200) ?? grant.projectId });
     const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, announced: _announced, ...kept } = contact;
-    // A thread kept at a member's address here, as an earlier Bots host, goes as that member's own.
-    const requests = this.#store.requests.list().filter(request => request.coreId === contact.coreId).map(request => {
+    // Compare the journal snapshots before translating any member's thread addresses.
+    const snapshot = () => ({
+      requests: this.#store.requests.list().filter(row => row.coreId === contact.coreId),
+      relations: this.#store.relations.of(contact.coreId),
+    });
+    const before = snapshot();
+    const requests = before.requests.map(request => {
       const owned = request.relation && this.#owner(request.relation.local.threadId);
       return owned ? { ...request, relation: { ...request.relation!, local: { ...request.relation!.local, threadId: owned.threadId }, member: owned.member } } : request;
     });
-    const current = this.#store.relations.of(contact.coreId);
-    const relations = current.flatMap(({ id, local, remote, requestId }) => {
+    const relations = before.relations.flatMap(({ id, local, remote, requestId }) => {
       const owned = this.#owner(local.threadId);
       if (owned) return [{ id, member: owned.member, local: { ...local, threadId: owned.threadId }, remote, requestId }];
       this.#core.log('warn', `contacts: relation ${id} with ${contact.name} stays behind, its thread's machine left the group`, { source: 'contacts' });
@@ -225,7 +230,11 @@ export class ContactGroupLink {
     // copy between group members even while the outside contact is away.
     // The host may also hold a separate link: only release after proof of the move.
     // Reoffer before a stale card can open on the host. Check again before forgetting the source.
-    const changed = () => this.#reofferIfChanged(contact.coreId, requests, current);
+    const changed = () => {
+      if (isDeepStrictEqual(before, snapshot())) return false;
+      this.#again.add(contact.coreId);
+      return true;
+    };
     const release = () => { if (!changed()) this.#release(contact.coreId, host.coreId); };
     if (answer?.held === true) {
       await this.#store.messages.transfer(contact, host, answer.inbox, answer.linked === true ? release : undefined);
@@ -280,16 +289,6 @@ export class ContactGroupLink {
     if (!ALIASED.test(threadId)) return { member: this.#self(), threadId };
     const at = this.#store.members.aliasOf(threadId);
     return at ? { member: at.member.coreId, threadId: at.threadId } : null;
-  }
-
-  /** The old link can still receive an ask, a withdrawal or a decision while the host copies the inbox. */
-  #reofferIfChanged(coreId: string, snapshot: StoredRequest[], relations: ContactRelation[]): boolean {
-    const offered = new Map(snapshot.map(request => [request.id, request.status]));
-    const known = new Set(relations.map(relation => relation.id));
-    const changed = this.#store.requests.list().some(row => row.coreId === coreId && offered.get(row.id) !== row.status)
-      || this.#store.relations.of(coreId).some(row => !known.has(row.id));
-    if (changed) this.#again.add(coreId);
-    return changed;
   }
 
   /**
@@ -448,7 +447,7 @@ export class ContactGroupLink {
       .map(request => this.#placeRequest(request, peer.coreId));
     const relations = this.#checkRelations(raw.relations, contact, peer.coreId);
     const held = this.#store.find(contact.coreId);
-    if (held) this.#merge(contact, requests, relations);
+    if (held) this.#merge(peer.coreId, contact, requests, raw.relations === undefined ? undefined : relations);
     else {
       // A seat this host already dialed may have moved the contact: a new hand of it keeps the resume (`#resume`).
       const before = this.#incoming().find(entry => entry.contact.coreId === contact.coreId && entry.url === seat && entry.dialed === true);
@@ -625,7 +624,8 @@ export class ContactGroupLink {
     const entry = this.#incoming().find(item => item.contact.coreId === coreId && (dialed === undefined || (item.from === dialed.from && item.contact.addedAt === dialed.contact.addedAt)));
     if (!entry || this.#store.has(coreId)) return;
     this.#core.journal.setSetting(INCOMING, this.#incoming().filter(item => item !== entry && item.contact.coreId !== coreId));
-    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), { coreId, from: entry.from, admission: entry.contact.addedAt }].slice(-256));
+    const taken: Handed = { coreId, from: entry.from, admission: entry.contact.addedAt, relationIds: entry.relations?.map(row => row.id) };
+    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), taken].slice(-256));
     const record = this.#record(entry.contact, entry.url);
     this.#store.put(record);
     this.#adoptRequests(record, entry.requests);
@@ -637,13 +637,28 @@ export class ContactGroupLink {
   }
 
   /** The host already holds that contact: what the member had is added to it. */
-  #merge(contact: StoredContact, requests: StoredRequest[], relations: HandedRelation[]): void {
+  #merge(from: string, contact: StoredContact, requests: StoredRequest[], relations?: HandedRelation[]): void {
     const record = this.#store.find(contact.coreId)!;
     const grants = [...record.grants];
     for (const grant of contact.grants) if (!grants.some(kept => kept.projectId === grant.projectId && kept.machine === grant.machine)) grants.push(grant);
     this.#store.put({ ...record, grants, syncPending: (record.syncPending ?? 0) + 1 });
     this.#adoptRequests(record, requests);
-    this.#adoptRelations(record, relations);
+    if (relations) {
+      // Only a repeat of the same hand can close a conversation from its previous snapshot.
+      // A conversation opened or ended here while copying the inbox stays that way.
+      const handed = this.#handed();
+      const taken = record.addedAt === contact.addedAt && handed.find(item =>
+        item.coreId === contact.coreId && item.from === from && item.admission === contact.addedAt);
+      if (taken) {
+        const previous = new Set(taken.relationIds);
+        const current = new Set(relations.map(row => row.id));
+        const closed = new Set([...previous].filter(id => !current.has(id)));
+        this.#store.relations.end(row => row.coreId === contact.coreId && closed.has(row.id), 'Conversation ended during handover');
+        this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
+        taken.relationIds = [...current];
+        this.#core.journal.setSetting(HANDED, handed);
+      } else this.#adoptRelations(record, relations);
+    }
     this.#store.members.mark(this.#store.members.holdersOf(contact.coreId));
     this.#store.flush(contact.coreId);
   }

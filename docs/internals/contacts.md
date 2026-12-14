@@ -236,9 +236,12 @@ holder waits for the Mochis host to acknowledge each batch before release.
 If a transfer stalls, the two group members resume the copy even while
 the outside contact is offline. A retry with the same inbox token skips
 acknowledged batches. A new token starts over with duplicate suppression.
-The old holder reoffers requests and relations that arrived or settled
-during the copy, including withdrawals. It keeps its copy until the link
-has moved and the host has the latest decisions. The other owner keeps their
+The old holder compares requests and conversations with its original copy
+before moving the link and again before deleting local data. If anything
+changed, it sends a fresh copy. The host applies late decisions to pending
+requests. It remembers which conversations came from that member in this
+transfer, so a retry can close one the member ended without reopening one
+the host ended or closing one the host started. The other owner keeps their
 history under the new contact identity.
 
 Agent conversations use the existing coordination journal. The owning core
