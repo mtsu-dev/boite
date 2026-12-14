@@ -545,6 +545,7 @@ export function migrate(db: Database, file: string): { from: number; to: number 
       DELETE FROM settings WHERE substr(key, 1, 15) = 'turn-user-stop:';`);
     version = 55;
   }
+  ensureMessageUploads(db, objects.has('message_uploads'));
   if (!objects.has('messages_fts')) createMessageSearch(db);
   else ensureMessageSearchTriggers(db);
   createSharedProjects(db);
@@ -590,7 +591,42 @@ function bindLegacyTurnRequests(db: Database): void {
   }
 }
 
-/** Maintain lookup indexes in the same transaction as the schema they serve. */
+const UPLOAD_REFERENCE = `instr(parts, '"upload:') > 0`;
+
+/**
+ * The messages that may name a chunked upload (`large-uploads.ts`), kept by
+ * triggers so the upload sweep reads a handful of rows. A partial index on
+ * `messages` served this first, and building it read every message at the
+ * first start of the release: 199 s on a 25 GB journal, past the 30 s health
+ * check of a server update, which then rolled back every time. A row may
+ * outlive the reference it was written for; the sweep checks the message.
+ */
+function ensureMessageUploads(db: Database, exists: boolean): void {
+  db.transaction(() => {
+    if (!exists) {
+      db.exec('CREATE TABLE message_uploads (message_id TEXT PRIMARY KEY) WITHOUT ROWID');
+      // Uploads came with that index, which every core writing them built first: it lists them all.
+      if (db.query("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'messages_uploads'").get() !== null) {
+        db.exec(`INSERT OR IGNORE INTO message_uploads (message_id) SELECT id FROM messages INDEXED BY messages_uploads WHERE ${UPLOAD_REFERENCE}`);
+      }
+    }
+    db.exec(`DROP INDEX IF EXISTS messages_uploads;
+      CREATE TRIGGER IF NOT EXISTS message_uploads_insert AFTER INSERT ON messages WHEN ${UPLOAD_REFERENCE.replace('parts', 'new.parts')}
+        BEGIN INSERT OR IGNORE INTO message_uploads (message_id) VALUES (new.id); END;
+      CREATE TRIGGER IF NOT EXISTS message_uploads_update AFTER UPDATE OF parts ON messages WHEN ${UPLOAD_REFERENCE.replace('parts', 'new.parts')}
+        BEGIN INSERT OR IGNORE INTO message_uploads (message_id) VALUES (new.id); END;
+      CREATE TRIGGER IF NOT EXISTS message_uploads_delete AFTER DELETE ON messages
+        BEGIN DELETE FROM message_uploads WHERE message_id = old.id; END;`);
+  })();
+}
+
+/**
+ * Maintain lookup indexes in the same transaction as the schema they serve.
+ * A new index on `messages`, `part_blobs` or `events`, which grow with every
+ * turn, is built by reading the whole table at the first start of a release,
+ * before the core listens: keep a side table from triggers instead
+ * (`journal-read-cost.test.ts` lists the indexes these tables may have).
+ */
 export function ensureIndexes(db: Database): void {
   db.exec("CREATE INDEX IF NOT EXISTS agent_message_reading ON agent_entities (json_extract(data, '$.scope.kind'), json_extract(data, '$.scope.id'), created_at, id) WHERE kind = 'message'");
   db.exec('CREATE INDEX IF NOT EXISTS thread_deletions_by_date ON thread_deletions (deleted_at)');
@@ -618,7 +654,6 @@ export function ensureIndexes(db: Database): void {
   db.exec("CREATE INDEX IF NOT EXISTS events_questions_asked ON events (id) WHERE type = 'question.asked'");
   db.exec("CREATE INDEX IF NOT EXISTS events_questions_answered ON events (thread_id, id) WHERE type = 'question.answered'");
   db.exec("CREATE INDEX IF NOT EXISTS events_thread_memory ON events (thread_id, id) WHERE type = 'thread.memory'");
-  db.exec(`CREATE INDEX IF NOT EXISTS messages_uploads ON messages (id) WHERE instr(parts, '"upload:') > 0`);
   // The few rows artifact retention reads back (`artifact-references.ts`); built once, by a read of every message.
   db.exec(`CREATE INDEX IF NOT EXISTS messages_artifacts ON messages (thread_id) WHERE ${ARTIFACT_ROW}`);
 }

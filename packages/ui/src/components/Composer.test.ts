@@ -2093,10 +2093,104 @@ test('a draft shows its first prompt while the thread is still being created', a
   // Already the thread's composer, or it shrinks a second time when the thread opens.
   expect(document.querySelector('[data-testid=chat]')!.classList.contains('drafting')).toBe(false);
   expect(document.querySelector('.composer-wrap')!.classList.contains('centered')).toBe(false);
+  expect(document.querySelector('[data-testid=draft-starting]')).not.toBeNull();
+  await type('also check the docs');
+  press('Enter');
+  await waitFor(() => store.composerStates.draft!.queued.length === 1);
+  expect(input().value).toBe('');
   release();
   await waitFor(() => store.openThread !== null && !store.busy && Object.keys(store.staged).length === 0);
   expect(shown().length).toBe(1);
-  expect(store.openThread!.messages.filter(message => message.role === 'user').length).toBe(1);
+  await waitFor(() => store.openThread!.messages.filter(message => message.role === 'user').length === 2);
+  expect(store.openThread!.messages.filter(message => message.role === 'user').map(message => message.parts[0])).toEqual([
+    { type: 'text', text: 'first words of a new thread' }, { type: 'text', text: 'also check the docs' }
+  ]);
+});
+
+test('a refused creation holds the first prompt ahead of its follow-up without starting a second thread', async ({ queueApp: _app }) => {
+  store.startDraft('p-boite', { fresh: true });
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const spy = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.create') {
+      await gate;
+      throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'creation refused' });
+    }
+    return call(method, params);
+  });
+  await type('first prompt');
+  press('Enter');
+  await waitFor(() => spy.mock.calls.some(([method]) => method === 'threads.create'));
+  await type('follow up');
+  press('Enter');
+  await waitFor(() => store.composerStates.draft!.queued.length === 1);
+  release();
+  await waitFor(() => !store.composerStates.draft!.sending);
+  const held = store.composerStates.draft!;
+  expect(held.paused).toBe(true);
+  expect(held.queued.map(entry => entry.text)).toEqual(['first prompt', 'follow up']);
+  expect(store.openThread).toBeNull();
+  expect(queueCore.start).not.toHaveBeenCalled();
+  const resume = document.querySelector<HTMLButtonElement>('[data-testid=composer-send-now]');
+  expect(resume).not.toBeNull();
+  resume!.click();
+  await waitFor(() => !held.paused);
+  expect(held.queued.map(entry => entry.text)).toEqual(['first prompt', 'follow up']);
+});
+
+test('a follow-up cannot change the privacy or destination of a draft already starting', async ({ app: _app }) => {
+  store.startDraft(null, { fresh: true });
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const spy = vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.create') await gate;
+    return call(method, params);
+  });
+  await type('ordinary conversation');
+  press('Enter');
+  await waitFor(() => spy.mock.calls.some(([method]) => method === 'threads.create'));
+  try {
+    const draft = store.draft!;
+    expect(document.querySelector<HTMLButtonElement>('[data-testid=draft-incognito]')?.disabled).toBe(true);
+    store.setDraftIncognito(true);
+    store.setDraftProject('p-boite');
+    expect(store.draft).toBe(draft);
+    expect(store.draft?.incognito).toBeFalsy();
+  } finally { release(); }
+  await waitFor(() => store.openThread !== null && !store.busy);
+});
+
+test('a pending first send stays with its draft across navigation', async ({ app: _app }) => {
+  store.startDraft('p-boite', { fresh: true });
+  const first = store.draft!.id!;
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let started = false;
+  vi.spyOn(client, 'call').mockImplementation(async (method, params) => {
+    if (method === 'threads.create') { started = true; await gate; }
+    return call(method, params);
+  });
+  await type('one private draft');
+  press('Enter');
+  await waitFor(() => started);
+  try {
+    store.startDraft('p-notes', { fresh: true });
+    flushSync();
+    expect(document.querySelector('[data-testid=message]')).toBeNull();
+    expect(store.draftEntries.find(entry => entry.id === first)).toMatchObject({ queued: 'starting', text: 'one private draft' });
+    await type('another note');
+    store.startDraft('p-boite', { draftId: first });
+    await waitFor(() => !!document.querySelector('[data-testid=message]')?.textContent?.includes('one private draft'));
+  } finally { release(); }
+  await waitFor(() => store.openThread !== null && !store.busy);
+  expect(store.draftEntries.map(entry => entry.text)).toContain('another note');
+  expect(store.draftEntries.some(entry => entry.id === first)).toBe(false);
 });
 
 test.for([true, false])('a sent prompt leaves the box and shows in the timeline before the core answers, accepted=%s', async (accepted, { app: _app }) => {

@@ -1,6 +1,8 @@
 // Owns RPC reply and event decoding, including chunked answer assembly.
-import { RPC_CHUNK_MARK, RpcErrorCode, type RpcMethodName } from '@boite/contracts';
+import { RPC_CHUNK_MARK, RpcErrorCode, type RpcEventName, type RpcMethodName } from '@boite/contracts';
+import type { EventHandler } from './client';
 import { RpcFailure } from './rpc-error';
+import { pageHidden } from './ws-client-utils';
 
 export interface Pending {
   /** A `hello` sent on a ready socket is a liveness probe, not a caller's request. */
@@ -30,15 +32,71 @@ function chunkHeader(raw: string): { id: number; bytes: number; total: number; b
   }
 }
 
+/**
+ * Each socket message gets its own browser task. During a burst that meant sorting and
+ * rendering the sidebar between every two rows. Deliver adjacent row and turn changes
+ * together, retaining every transition in order. A reply or another event must see all
+ * preceding changes, even when it arrives before the timer gets a turn.
+ */
+export class ClientEvents {
+  #handlers = new Map<string, Set<(payload: unknown) => void>>();
+  #rows: (() => void)[] = [];
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #visibility = () => { if (pageHidden()) this.flush(); };
+
+  on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
+    let set = this.#handlers.get(event);
+    if (!set) this.#handlers.set(event, set = new Set());
+    const erased = handler as (payload: unknown) => void;
+    set.add(erased);
+    return () => { set.delete(erased); };
+  }
+
+  emit(method: string, payload: unknown): void {
+    const set = this.#handlers.get(method);
+    if (!set?.size) return;
+    const followsRow = this.#rows.length > 0 && (method === 'turn.started' || method === 'thread.commands'
+      || method === 'thread.progress' || method === 'turn.toolCompleted');
+    // A hidden page may have its timers suspended. Keep delivering there immediately.
+    if ((method === 'thread.updated' || followsRow) && !pageHidden()) {
+      const listeners = [...set];
+      this.#rows.push(() => { for (const listener of listeners) if (set.has(listener)) listener(payload); });
+      // Bound the work of one render even when the stream outpaces the timer.
+      if (this.#rows.length >= 64) this.flush();
+      else if (this.#timer === undefined) {
+        // The tab can go into the background before the timer gets its turn.
+        globalThis.document?.addEventListener('visibilitychange', this.#visibility);
+        // Half a frame at 60 Hz. A zero-delay timer can run between every pair of messages.
+        this.#timer = setTimeout(() => this.flush(), 8);
+      }
+      return;
+    }
+    this.flush();
+    for (const handler of [...set]) handler(payload);
+  }
+
+  flush(): void {
+    if (!this.#rows.length) return;
+    globalThis.document?.removeEventListener('visibilitychange', this.#visibility);
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    for (const deliver of this.#rows.splice(0)) {
+      // A throwing listener must not swallow later frames or the reply that drained them.
+      try { deliver(); } catch (error) { queueMicrotask(() => { throw error; }); }
+    }
+  }
+}
+
 export function receiveFrame(
   raw: unknown,
   pendingCalls: Map<number, Pending>,
-  handlers: Map<string, Set<(payload: unknown) => void>>,
+  events: ClientEvents | null,
   receiveWhole: (raw: string) => void
 ): void {
   if (typeof raw !== 'string') return;
   const chunk = chunkHeader(raw);
   if (chunk) {
+    events?.flush();
     receiveChunk(chunk, raw, pendingCalls, receiveWhole);
     return;
   }
@@ -52,6 +110,7 @@ export function receiveFrame(
   const record = frame as Record<string, unknown>;
 
   if (typeof record['id'] === 'number') {
+    events?.flush();
     const pending = pendingCalls.get(record['id']);
     if (!pending) return;
     pendingCalls.delete(record['id']);
@@ -73,9 +132,7 @@ export function receiveFrame(
 
   const method = record['method'];
   if (typeof method !== 'string') return;
-  const set = handlers.get(method);
-  if (!set) return;
-  for (const handler of [...set]) handler(record['params']);
+  events?.emit(method, record['params']);
 }
 
 /**

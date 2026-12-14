@@ -431,8 +431,11 @@ install leases; failure is logged and a later prompt can start normally.
 A visible draft with text or attachments reserves its final directory or
 worktree through `drafts.prepare`. Each connection holds one invisible workspace;
 the reservation expires after ten minutes. No prompt text, turn or conversation
-is published during preparation. `threads.create` adopts a matching reservation
-and can subscribe before answering, allowing the first turn to start while the
+is published during preparation. `threads.create` joins a matching preparation
+even before it answers. Concurrent worktrees in one checkout share a remote
+default branch refresh only while it runs. The client keeps follow-up prompts
+with their draft until the first send settles, so a queued prompt cannot start
+a separate conversation. The core can subscribe before answering, allowing the first turn to start while the
 UI hydrates its conversation. Late snapshots preserve newer streamed messages,
 turns and summary updates. Selection changes, abandonment and disconnect release
 the native session and reserved workspace. Older cores use ordinary creation.

@@ -87,6 +87,8 @@ export class Composer {
     mentionInsertion?: number;
     queued: QueuedPrompt[];
     sending: boolean;
+    /** Follows this box across navigation and adoption until the first send settles. */
+    starting?: Message;
     /** How many entries at the head of `queued` are going out now: they cannot be removed. */
     outgoing?: number;
     paused: boolean;
@@ -124,7 +126,16 @@ export class Composer {
     const s = this.ctx.store;
     const state = this.composerStates[threadId];
     const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
-    if (!state || !thread || state.sending || !state.queued.length || this.blocked(threadId) || thread.status === 'waiting' || thread.status === 'queued') return;
+    if (!state || state.sending || !state.queued.length) return;
+    if (threadId === DRAFT_STASH_KEY && s.draft) {
+      // A refused creation can have follow-ups. Resume the draft in order,
+      // including after the core has assigned its head a start request.
+      if (!state.paused || state.queued[0]?.request?.failed !== undefined || !this.ctx.sync.admitQueue()) return;
+      state.paused = false;
+      this.#queueChanged(threadId);
+      return;
+    }
+    if (!thread || this.blocked(threadId) || thread.status === 'waiting' || thread.status === 'queued') return;
     const head = state.queued[0]!.request;
     if (head?.failed !== undefined || (head && thread.status === 'running')) return;
     if (!this.ctx.sync.admitQueue()) return;
@@ -295,7 +306,7 @@ export class Composer {
   stage(key: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): Message | null {
     if (isComposerActivity(prompt)) return null;
     const id = `${SENDING_PREFIX}${secureId()}`;
-    this.staged[key] = {
+    const message: Message = {
       id, threadId: key, turnId: id, role: 'user', state: 'complete', createdAt: Date.now(),
       parts: [
         { type: 'text', text: prompt, ...(previewReferences.length ? { displayText: prompt, previewReferences: $state.snapshot(previewReferences) } : {}) },
@@ -304,6 +315,12 @@ export class Composer {
           : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name })
       ]
     };
+    if (key === DRAFT_STASH_KEY) {
+      const input = this.composerStates[key]!;
+      input.starting = message;
+      return input.starting;
+    }
+    this.staged[key] = message;
     return this.staged[key]!;
   }
 
@@ -316,8 +333,8 @@ export class Composer {
    * its conversation may not exist, and it waits for the user. Neither has an
    * edit whose rewind is under way, which waits as the edit it was (`editing`).
    */
-  inFlight(key: string): (QueuedPrompt & { editing?: MessageId }) | null {
-    const local = this.staged[key];
+  inFlight(key: string, draftMessage?: Message): (QueuedPrompt & { editing?: MessageId }) | null {
+    const local = key === DRAFT_STASH_KEY ? draftMessage : this.staged[key];
     if (!local || !local.turnId.startsWith(SENDING_PREFIX)) return null;
     const prompt = sentPrompt(local);
     const entry = { id: local.id.slice(SENDING_PREFIX.length), text: prompt.text, attachments: prompt.attachments, ...(prompt.previewReferences.length ? { previewReferences: prompt.previewReferences } : {}) };
@@ -332,15 +349,6 @@ export class Composer {
   /** The send failed or was held: its local row leaves, wherever the thread's creation moved it. */
   unstage(message: Message): void {
     for (const [key, held] of Object.entries(this.staged)) if (held.id === message.id) delete this.staged[key];
-  }
-
-  /** The draft became this thread: its local row follows as the thread takes the screen. */
-  private adopt(threadId: ThreadId): void {
-    const local = this.staged[DRAFT_STASH_KEY];
-    if (!local) return;
-    delete this.staged[DRAFT_STASH_KEY];
-    local.threadId = threadId;
-    this.staged[threadId] = local;
   }
 
   /**
@@ -378,9 +386,19 @@ export class Composer {
 
   private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
     const draft = this.ctx.store.draft;
+    const first = draft && this.composerStates[DRAFT_STASH_KEY]?.starting;
     const unpin = this.ctx.draftStartup.uploads.pin(attachments);
     try { return await this.submitCurrent(prompt, choice, attachments, previewReferences); }
-    finally { unpin(); this.ctx.draftStartup.finish(draft); }
+    finally {
+      unpin();
+      this.ctx.draftStartup.finish(draft);
+      // Sync waits while this box is starting. Otherwise a follow-up could
+      // launch a second conversation or reach the new thread before its first turn.
+      if (first && draft) {
+        this.ctx.sync.queued('drafts', draftKey(draft));
+        if (first.threadId !== DRAFT_STASH_KEY) this.ctx.sync.queued('inputs', first.threadId);
+      }
+    }
   }
 
   private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
@@ -473,14 +491,18 @@ export class Composer {
   /** Creation keeps its input even when navigation has moved to another draft. */
   private adoptCreated(created: ThreadSummary, draft: Draft, composer: Composer['composerStates'][string] | undefined, current: () => boolean): boolean {
     const s = this.ctx.store;
-    const originalDraft = current() && s.draft === draft && !s.openThread;
+    const returned = composer?.starting && s.draft && draftKey(s.draft) === draftKey(draft) && this.composerStates[DRAFT_STASH_KEY] === composer;
+    const originalDraft = !s.openThread && (current() && s.draft === draft || !!returned);
     // Only this draft is forgotten: the project's other drafts stay.
     if (!s.draft || draftKey(s.draft) !== draftKey(draft) || originalDraft) this.ctx.drafts.forget(draftKey(draft));
     if (composer) {
       this.composerStates[created.id] = composer;
+      if (composer.starting) {
+        composer.starting.threadId = created.id;
+        this.staged[created.id] = composer.starting;
+      }
       if (this.composerStates[DRAFT_STASH_KEY] === composer && (!s.draft || originalDraft)) delete this.composerStates[DRAFT_STASH_KEY];
     }
-    this.adopt(created.id);
     return originalDraft;
   }
 

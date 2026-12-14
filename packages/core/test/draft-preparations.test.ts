@@ -113,6 +113,28 @@ test('release removes only the reserved draft folder, and later Send takes the c
   expect(await exists(created.cwd)).toBe(true);
 });
 
+test('a send racing a failed speculative plan still creates one ordinary thread', async () => {
+  const gate = Promise.withResolvers<void>();
+  const planning = Promise.withResolvers<void>();
+  const original = h.core.projects.requireFolder.bind(h.core.projects);
+  const held = spyOn(h.core.projects, 'requireFolder').mockImplementationOnce(async () => {
+    planning.resolve();
+    await gate.promise;
+    throw new Error('speculative setup failed');
+  }).mockImplementation(original);
+  const pending = prepare().catch(error => error);
+  await planning.promise;
+  const claim = spyOn(h.core.drafts, 'claim');
+  try {
+    const sent = client.call('threads.create', { ...choice, preparationId: 'draft_ready_01' });
+    await waitFor(() => claim.mock.calls.length > 0);
+    gate.resolve();
+    expect(await pending).toBeInstanceOf(Error);
+    const created = await sent;
+    expect((await client.call('threads.list', {})).map(row => row.id)).toEqual([created.id]);
+  } finally { gate.resolve(); held.mockRestore(); claim.mockRestore(); }
+});
+
 test('a cancelled pending preparation cannot launch a session or leave a folder', async () => {
   const gate = Promise.withResolvers<void>();
   let planning = false;
