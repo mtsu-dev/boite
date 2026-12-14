@@ -90,11 +90,6 @@ export class ContactMessages {
 
   #append(coreId: string, direction: ContactMessage['direction'], id: string, body: string): ContactMessage {
     const incoming = direction === 'in';
-    // A replay after a lost receipt must succeed even if that message filled the inbox.
-    if (incoming && this.#unread(coreId) >= CONTACT_UNREAD_LIMIT &&
-        !this.#db.query("SELECT 1 FROM contact_messages WHERE peer=? AND direction='in' AND id=?").get(coreId, id)) {
-      throw refused('Too many unread messages from this contact');
-    }
     const result = this.#db.query(`INSERT INTO contact_messages(peer,direction,id,text,at,status,unread)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(peer,direction,id) DO NOTHING`)
       .run(coreId, direction, id, body, Date.now(), incoming ? 'delivered' : 'pending', incoming ? 1 : 0);
@@ -117,7 +112,13 @@ export class ContactMessages {
     this.#contact(coreId);
     const message = payload as { id?: unknown; text?: unknown } | null;
     const id = checkId(message?.id);
-    this.#append(coreId, 'in', id, text(message?.text, 'text', 4000));
+    const body = text(message?.text, 'text', 4000);
+    // A replay after a lost receipt must succeed even if that message filled the inbox.
+    if (this.#unread(coreId) >= CONTACT_UNREAD_LIMIT &&
+        !this.#db.query("SELECT 1 FROM contact_messages WHERE peer=? AND direction='in' AND id=?").get(coreId, id)) {
+      return { busy: true };
+    }
+    this.#append(coreId, 'in', id, body);
     return { id };
   }
 
@@ -143,14 +144,17 @@ export class ContactMessages {
       }
       let status = 'delivered';
       try {
-        const receipt = await this.#core.coordination.request(peer(), 'contact.message', { id: row.id, text: row.text }) as { id?: string } | null;
-        if (receipt?.id !== row.id) return;
+        const receipt = await this.#core.coordination.request(peer(), 'contact.message', { id: row.id, text: row.text }) as { id?: string; busy?: boolean } | null;
+        // Only a definite "not stored" allows cancellation again. Retry in order on the next flush.
+        if (receipt?.busy === true) status = 'pending';
+        else if (receipt?.id !== row.id) return;
       } catch (error) {
         if (!(error instanceof PeerRefusal) || contactsOffWord(error.message)) return;
         status = 'rejected';
       }
       if (store.isClosed) return;
       if (this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(status, row.seq).changes) store.changed();
+      if (status === 'pending') return;
     }
   }
 

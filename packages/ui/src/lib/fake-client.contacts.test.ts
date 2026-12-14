@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { defaultCoordinationConfig, RpcErrorCode } from '@boite/contracts';
 import { FakeClient } from './fake-client';
-import { FAKE_CONTACT_INVITE } from './fake-client/contacts';
+import { contactState, FAKE_CONTACT_INVITE } from './fake-client/contacts';
 import { deliverContactAnswer, fakeCore } from './fake-client/coordination';
 import { RpcFailure } from './client';
 import { encodeInvite, inviteShare, readInvite } from './contact-link';
@@ -17,12 +17,23 @@ afterEach(() => { for (const client of clients.splice(0)) client.close(); });
 
 test('a local invite names the LAN policy and file that blocked it', async () => {
   const { client } = await fake();
+  const link = encodeInvite({ ...readInvite(FAKE_CONTACT_INVITE), v: 2, n: 'lan', u: 'http://192.168.1.30:4317', s: null });
+  const guest = await client.call('contacts.join', { link });
   const file = 'admin-policy.json';
   client.changePolicy({ ...await client.call('policy.get', {}), present: true, file, values: { network: { lan: false } }, locked: ['network.lan'] });
   await expect(client.call('contacts.invite', { lan: true })).rejects.toMatchObject({
     code: RpcErrorCode.Refused, data: { policy: 'network.lan', file },
   });
   expect((await client.call('contacts.invite', { share: false })).via).toBe('tailnet');
+  const blocked = { code: RpcErrorCode.Refused, data: { policy: 'network.lan', file } };
+  await expect(client.call('contacts.update', { coreId: guest.coreId, url: 'http://192.168.1.31:4317' })).rejects.toMatchObject(blocked);
+  client.changePolicy({ ...await client.call('policy.get', {}), values: { network: { contacts: false } }, locked: ['network.contacts'] });
+  await expect(client.call('contacts.update', { coreId: guest.coreId, url: 'http://pc.tail1234.ts.net:3773' })).rejects.toMatchObject({
+    code: RpcErrorCode.Refused, data: { policy: 'network.contacts', file },
+  });
+  client.changePolicy({ ...await client.call('policy.get', {}), values: { network: { lan: false } }, locked: ['network.lan'] });
+  await client.call('contacts.remove', { coreId: guest.coreId });
+  await expect(client.call('contacts.join', { link })).rejects.toMatchObject(blocked);
 });
 
 test('a Release applies the Contacts switch hold to contact operations', async () => {
@@ -37,6 +48,7 @@ test('a Release applies the Contacts switch hold to contact operations', async (
   await expect(client.call('collaboration.ask', { threadId: 't-trace', contact: 'Chris', text: 'Read this project' })).rejects.toMatchObject(off);
   await expect(client.call('agents.builtin.ensure', { kind: 'contacts' })).rejects.toMatchObject(off);
   await expect(client.call('contacts.update', { coreId: 'core-chris', trusted: true })).rejects.toMatchObject(off);
+  await expect(client.call('contacts.update', { coreId: 'core-chris', url: 'http://pc.tail1234.ts.net:3773' })).rejects.toMatchObject(off);
 });
 
 async function fake(): Promise<{ client: FakeClient; events: () => number }> {
@@ -59,6 +71,32 @@ async function routedClients() {
   await outside!.call('contacts.grant', { coreId: 'core-gateway', projectId: 'p-boite', readThreads: true });
   return { source: source!, gateway: gateway!, outside: outside! };
 }
+
+test('a group conversation without a grant uses the same mailbox after owner approval', async () => {
+  const { source, outside } = await routedClients();
+  await outside.call('contacts.revoke', { coreId: 'core-gateway', projectId: 'p-boite' });
+  await outside.call('agents.builtin.ensure', { kind: 'contacts' });
+  const ask = { threadId: 't-trace', target: 'core-outside/t-trace', text: 'Can we talk?' };
+  const first = await source.call('collaboration.ask', ask);
+  await outside.call('contacts.decide', { id: first.id, accept: true });
+  const follow = await source.call('collaboration.ask', { ...ask, text: 'Which notes?' });
+  const incoming = (await outside.call('collaboration.get', { threadId: ask.threadId })).messages.at(-1);
+  expect(incoming).toMatchObject({ id: follow.followUp?.letterId, text: 'Which notes?', from: { coreId: 'core-gateway' } });
+  expect(incoming?.from.threadId).toMatch(/^cmb_/);
+});
+
+test('a trusted ask at the relation limit waits for the Operator', async () => {
+  const { gateway, outside } = await routedClients();
+  await outside.call('agents.builtin.ensure', { kind: 'contacts' });
+  await outside.call('contacts.update', { coreId: 'core-gateway', trusted: true });
+  const state = contactState(fakeCore('core-outside')!);
+  const template = state.relations![0]!;
+  state.relations = Array.from({ length: 64 }, (_, i) => ({ ...template, coreId: 'core-gateway', id: 'existing-' + i }));
+  const ask = await gateway.call('collaboration.ask', { threadId: 't-trace', target: 'core-outside/t-trace', text: 'Can we talk?' });
+  expect(ask.status).toBe('pending');
+  expect(state.requests.find(row => row.id === ask.id)).toMatchObject({ status: 'pending', stage: 'bot' });
+  expect(state.relations).toHaveLength(64);
+});
 
 test('updating a contact preserves both local and group project offers and notifies the recipient', async () => {
   const {gateway, outside} = await routedClients();

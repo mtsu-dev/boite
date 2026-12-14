@@ -112,9 +112,9 @@ export async function followUp(ctx: FakeContext, send: FakeMethods['collaboratio
   };
 }
 
-function canWrite(destination: FakeContext, gateway: FakeContext, target: Thread, source: Thread): boolean {
+function canWrite(destination: FakeContext, gateway: FakeContext, target: Thread, senderId: string): boolean {
   return openedTo(destination, gateway, target) || fakeContacts(destination)?.relations?.some(relation =>
-    relation.coreId === gateway.identity.coreId && relation.local.threadId === target.id && relation.remote.threadId === source.id) === true;
+    relation.coreId === gateway.identity.coreId && relation.local.threadId === target.id && relation.remote.threadId === senderId) === true;
 }
 
 interface Mailbox { id: string; gateway: FakeContext; source: FakeContext; threadId: string; contactId: string; contactAt: number; stamp: string }
@@ -508,11 +508,14 @@ export function coordinationMethods(ctx: FakeContext) {
       if (destination !== ctx && (!config.machine(params.to.coreId) || !coordinationConfig(destination!, target.id).remote || (!box && !route && (!trusts(ctx, params.to.coreId) || !trusts(destination!, ctx.identity.coreId))))) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'remote core is not trusted' });
       }
+      const sender = route && !box
+        ? contactSender(ctx, route.gateway, source.id, route.contact.coreId)
+        : fakeAgentContact(ctx, source, ctx.identity.coreId, ctx.identity.name);
       if (route || box) {
         checkContactTier(ctx, source);
         contactStates.get(box?.gateway ?? route!.gateway)?.check(source);
         contactStates.get(destination!)?.check(source);
-        if (!box && !canWrite(destination!, route!.gateway, target, source)) throw rejected('letter.to: not a thread of a project opened to you');
+        if (!box && !canWrite(destination!, route!.gateway, target, sender.threadId)) throw rejected('letter.to: not a thread of a project opened to you');
       }
       const at = Math.max(nextMailTime(ctx, source.id), nextMailTime(destination!, target.id));
       const letter: AgentLetter = {
@@ -538,10 +541,9 @@ export function coordinationMethods(ctx: FakeContext) {
       } else if (route) {
         const { gateway, contact } = route;
         const stamp = gateway === ctx ? null : groupStamp(ctx, gateway);
-        const address = gateway === ctx ? letter.from : { ...letter.from, coreId: gateway.identity.coreId, threadId: mailbox(ctx, gateway, source.id, contact.coreId).id };
         const name = fakeContacts(destination!)!.contacts.find(contact => contact.coreId === gateway.identity.coreId)!.name;
-        incoming = { ...letter, from: address, contact: { coreId: gateway.identity.coreId, name } };
-        allowed = () => (gateway === ctx || groupStamp(ctx, gateway) === stamp) && !!fakeContacts(gateway)?.contacts.some(entry => entry.coreId === contact.coreId && entry.addedAt === contact.addedAt) && canWrite(destination!, gateway, target, source);
+        incoming = { ...letter, from: sender, contact: { coreId: gateway.identity.coreId, name } };
+        allowed = () => (gateway === ctx || groupStamp(ctx, gateway) === stamp) && !!fakeContacts(gateway)?.contacts.some(entry => entry.coreId === contact.coreId && entry.addedAt === contact.addedAt) && canWrite(destination!, gateway, target, sender.threadId);
       }
       if (allowed) deliveredFrom.set(incoming, { source: ctx, thread: source, canonical: letter, allowed });
       ctx.letters.set(source.id, [...(ctx.letters.get(source.id) ?? []), letter]);

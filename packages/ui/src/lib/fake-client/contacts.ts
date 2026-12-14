@@ -6,6 +6,8 @@ import type { FakeContext, FakeMethods } from './context';
 import { createFakeThread, publishFakeThread } from './create-thread';
 import { appendMessage, checkMessageCursor, checkMessageId, deliverMessages, inbox } from './contact-messages';
 import { seed, tailscale } from './contact-seed';
+import { policyRefusal } from './policy';
+import { assertLocalContact, repairContactOrigin } from './contact-network';
 import { checkContactTier, contactSender, coordinationConfig, decideFakeMail, deliverContactAnswer, fakeContactRoutes, fakeCore, fakeHeldMail, fakeRequestsChanged, followUp, recordFakeContactStart, registerContactState, releaseFakeMail, trusts } from './coordination';
 
 const DAY = 24 * 60 * 60_000;
@@ -34,6 +36,7 @@ const invalid = (message: string, field?: string) =>
 
 /** As the core's switch, read the effective setting, including the build's hold. */
 export function assertFakeContacts(ctx: FakeContext): void {
+  if (ctx.policy.values.network?.contacts === false) throw policyRefusal(ctx, 'network.contacts');
   if (!contactsOn(ctx.settingsInForce())) throw new RpcFailure({ code: RpcErrorCode.Refused, message: CONTACTS_OFF_MESSAGE, data: { reason: CONTACTS_OFF_REASON } });
 }
 
@@ -196,11 +199,11 @@ function endRelation(ctx: FakeContext, relation: ContactRelation): void {
 }
 
 export function flushFakeMessages(ctx: FakeContext, contact: Contact): void {
-  if (contact.link !== 'connected' || !contactsOn(ctx.settingsInForce())) return;
+  if (contact.link !== 'connected' || !contactsOn(ctx.settingsInForce()) || (contact.lan && ctx.policy.values.network?.lan === false)) return;
   const remote = fakeCore(contact.coreId);
   if (!remote || !contactsOn(remote.settingsInForce())) return;
   const peer = contactState(remote).contacts.find(entry => entry.coreId === ctx.identity.coreId);
-  if (peer?.link !== 'connected') return;
+  if (peer?.link !== 'connected' || (peer.lan && remote.policy.values.network?.lan === false)) return;
   deliverMessages(ctx, contact, remote, peer);
   deliverMessages(remote, peer, ctx, contact);
 }
@@ -224,7 +227,8 @@ function routeTarget(ctx: FakeContext, request: ContactRequest, contact: Contact
   if (!thread || thread.archived || thread.teamId || thread.councilId || thread.id === ctx.agents.builtinThread('contacts')) return;
   const project = ctx.projects.find(entry => entry.id === thread.projectId);
   if (contact.trusted && project && contact.grants.some(grant => !grant.machine && grant.projectId === project.id)) {
-    relate(ctx, request, thread);
+    // A full contact stays with the Operator, who can end a relation or refuse the request.
+    if ((contactState(ctx).relations ?? []).filter(row => row.coreId === contact.coreId).length < MAX_RELATIONS) relate(ctx, request, thread);
     return;
   }
   request.stage = 'owner';
@@ -247,9 +251,9 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
     });
   };
   registerContactState(ctx, () => contactState(ctx), checkTier);
-  ctx.bus.observe('settings.updated', () => {
-    for (const contact of contactState(ctx).contacts) flushFakeMessages(ctx, contact);
-  });
+  const flushAll = () => { for (const contact of contactState(ctx).contacts) flushFakeMessages(ctx, contact); };
+  ctx.bus.observe('settings.updated', flushAll);
+  ctx.bus.observe('policy.changed', flushAll);
   const offers = (contact: Contact) => {
     const remote = fakeCore(contact.coreId);
     const reciprocal = remote && contactState(remote).contacts.find(entry => entry.coreId === ctx.identity.coreId);
@@ -405,7 +409,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       checkMessageCursor(through);
       if (contact.latest?.unread) {
         const unseen = inbox(contact).filter(row => row.direction === 'in' && row.seq > through).length;
-        if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); }
+        if (unseen < contact.latest.unread) { contact.latest.unread = unseen; changed(); flushFakeMessages(ctx, contact); }
       }
       return { ok: true };
     },
@@ -418,6 +422,10 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
     },
     'contacts.get': async () => {
       const state = structuredClone({ ...contactState(ctx), bot: botOf(ctx), mail: fakeHeldMail(ctx) });
+      if (ctx.policy.values.network?.lan === false) {
+        state.lan = { url: null, blocked: 'policy' };
+        for (const contact of state.contacts) if (contact.lan) contact.link = 'offline';
+      }
       if (state.bot === null) for (const request of state.requests) {
         if (request.direction === 'in' && request.status === 'pending' && (request.stage === 'bot' || request.stage === 'owner')) delete request.stage;
       }
@@ -475,6 +483,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       const link = typeof params?.link === 'string' ? params.link.trim() : '';
       if (!link.startsWith(INVITE_PREFIX)) throw invalid(`link: expected an invitation starting with ${INVITE_PREFIX}`, 'link');
       const card = readInvite(link);
+      if (card?.n === 'lan') assertLocalContact(ctx);
       if (!card || typeof card.c !== 'string' || !card.c) throw invalid('link: the invitation is damaged; ask for a new one', 'link');
       if (!Number.isSafeInteger(card.e)) throw invalid('link.expiresAt: expected a timestamp', 'link.expiresAt');
       if ((card.e as number) <= ctx.now()) throw invalid('link: this invitation expired; ask for a new one', 'link');
@@ -496,6 +505,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       const inviter = fakeCore(coreId);
       if (inviter) {
         // Like the core's join route: an inviter whose contacts are off answers 403 and keeps the token.
+        if (card.n === 'lan') assertLocalContact(inviter);
         if (!contactsOn(inviter.settingsInForce())) throw refuse(`${machine} refused the join (403: forbidden)`);
         if (!tokensOf(inviter).delete(String(card.t))) throw refuse('token: this invitation was already used, cancelled or expired; ask for a new one');
         contactState(inviter).invitations = tokensOf(inviter).size;
@@ -521,7 +531,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       return structuredClone(contact);
     },
     'contacts.update': async (params) => {
-      if (params?.trusted === true) switchedOn();
+      if (params?.trusted === true || params?.url !== undefined) switchedOn();
       const state = contactState(ctx);
       if (params?.trusted !== undefined && typeof params.trusted !== 'boolean') throw invalid('trusted: expected a boolean', 'trusted');
       const name = params?.name === undefined ? undefined : text(params.name, 'name', 100).trim();
@@ -529,11 +539,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
         throw invalid('name: expected a name no other contact has', 'name');
       }
       const contact = contactOf(state, params?.coreId);
-      // As the core's `repairedOrigin`, without the DNS check: only a contact this core dials has an origin to change.
-      if (params.url !== undefined && contact.role !== 'guest') throw refuse('url: this contact dials this core, which keeps no address for it; change it on the contact\'s side', 'url');
-      const url = params.url === undefined ? undefined : URL.canParse(params.url) ? new URL(params.url) : null;
-      if (url === null || (url && (!/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash || url.username))) throw invalid('url: expected an http or https origin', 'url');
-      if (url) contact.url = url.origin;
+      if (params.url !== undefined) repairContactOrigin(ctx, contact, params.url);
       if (name !== undefined) {
         contact.name = name;
         for (const request of state.requests) {

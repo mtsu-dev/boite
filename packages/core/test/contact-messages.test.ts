@@ -36,7 +36,7 @@ test('a linked contact follows a group rename and the return to a single machine
 }, 30000);
 
 test('the unread limit still acknowledges a retry and frees space on read', async () => {
-  const { b, aid, bc } = await pair();
+  const { a, b, aid, bid, ac, bc } = await pair();
   const messages = b.core.contacts.messages;
   const first = { id: 'first', text: 'Hello' };
   messages.receive(aid, first);
@@ -45,9 +45,19 @@ test('the unread limit still acknowledges a retry and frees space on read', asyn
     SELECT ?, 'in', i, 'test', i, 'delivered', 1 FROM n`).run(aid);
   expect(messages.receive(aid, first)).toEqual({ id: first.id });
   const next = { id: 'next', text: 'Later' };
-  expect(() => messages.receive(aid, next)).toThrow('unread');
+  await waitFor(() => a.core.contacts.find(bid)?.capabilities?.directMessages === 1);
+  // Drive each attempt separately so the status is observed after its receipt.
+  a.core.contacts.flush = () => {};
+  const send = () => a.core.contacts.messages.flush(bid, () => a.core.contacts.peers().find(peer => peer.coreId === bid)!);
+  const status = () => a.core.contacts.messages.history({ coreId: bid }).messages[0]?.status;
+  await ac.call('contacts.message', { coreId: bid, requestId: next.id, text: next.text });
+  await send();
+  expect(status()).toBe('pending');
+  expect(messages.preview(aid)?.unread).toBe(2000);
   const { messages: page } = await bc.call('contacts.history', { coreId: aid });
   await bc.call('contacts.read', { coreId: aid, through: page.at(-1)!.seq });
+  await send();
+  expect(status()).toBe('delivered');
   expect(messages.receive(aid, next)).toEqual({ id: next.id });
   expect(messages.preview(aid)?.unread).toBe(1);
 });
