@@ -21,6 +21,13 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'mochi', 'agent', 'agents',
 ]);
 
+/**
+ * First words agents guess that no built-in takes, and the command they mean.
+ * They stay free for a plugin; with none providing one, the error names the
+ * right command in one line.
+ */
+export const GUESSED_COMMANDS: Readonly<Record<string, string>> = { council: 'boite delegate council <request>' };
+
 /** How long a plugin's agent command may run (`plugins.command`); the CLI waits a minute longer for the answer. */
 export const PLUGIN_COMMAND_TIMEOUT_MS = 10 * 60_000;
 

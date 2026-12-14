@@ -492,7 +492,12 @@ export function chatPreviewSizeProblem(value: unknown): { field: 'previewMax'; e
     : { field: 'previewMax', expected: CHAT_PREVIEW_SIZES.join(', ') };
 }
 
-export interface ProofSource { threadId: ThreadId; messageId: MessageId; line: string; unchecked: string; path?: string }
+/**
+ * What `artifacts.prove` cites. Without `messageId` the core cites the newest
+ * message of the thread, the running turn included, holding a completed
+ * command whose output contains `line` (`proofMessage`).
+ */
+export interface ProofSource { threadId: ThreadId; messageId?: MessageId; line: string; unchecked: string; path?: string }
 
 export class ProofInputError extends Error {
   constructor(readonly field: keyof ProofSource, expected: string) {
@@ -507,28 +512,52 @@ function recordedCommand(tool: Extract<MessagePart, { type: 'tool' }>): string {
   return Array.isArray(command) && command.length > 0 && command.every(arg => typeof arg === 'string') ? JSON.stringify(command) : '';
 }
 
-/** Compose a journal-backed proof in the existing Markdown and attachment renderers. */
-export function proofPart(source: ProofSource, parts: readonly MessagePart[]): Extract<MessagePart, { type: 'text' }> {
-  if (typeof source.line !== 'string' || !source.line.trim() || source.line.length > 1000 || /[\r\n]/.test(source.line)) {
+/** The trimmed output line a proof quotes, or the reason it cannot be one. */
+function proofLine(line: unknown): string {
+  if (typeof line !== 'string' || !line.trim() || line.length > 1000 || /[\r\n]/.test(line)) {
     throw new ProofInputError('line', 'expected one output line of 1 to 1000 characters');
   }
+  return line.trim();
+}
+
+/** A completed command whose output contains the line, exactly: the parts a proof may cite. */
+function citedCommands(parts: readonly MessagePart[], line: string): { part: Extract<MessagePart, { type: 'tool' }>; command: string }[] {
+  return parts.flatMap(part => {
+    if (part.type !== 'tool' || (part.status !== 'done' && part.status !== 'error') || !part.output?.includes(line)) return [];
+    const command = recordedCommand(part);
+    return command ? [{ part, command }] : [];
+  });
+}
+
+/**
+ * The message a proof without a message ID cites: the first of `newestFirst`
+ * holding a completed command whose output contains the trimmed line.
+ */
+export function proofMessage<M extends Pick<Message, 'id' | 'parts'>>(line: string, newestFirst: Iterable<M>): M {
+  const wanted = proofLine(line);
+  for (const message of newestFirst) if (citedCommands(message.parts, wanted).length) return message;
+  throw new ProofInputError('line', `no tool output of this thread contains ${JSON.stringify(wanted)}; every completed command of its messages was searched, the running turn included`);
+}
+
+/**
+ * Compose a journal-backed proof in the existing Markdown and attachment
+ * renderers. With `latest`, the last matching command of the message wins
+ * (a proof found by its line); without it the line must name exactly one.
+ */
+export function proofPart(source: ProofSource & { messageId: MessageId }, parts: readonly MessagePart[], { latest = false } = {}): Extract<MessagePart, { type: 'text' }> {
+  const line = proofLine(source.line);
   if (typeof source.unchecked !== 'string' || !source.unchecked.trim() || source.unchecked.length > 1000) {
     throw new ProofInputError('unchecked', 'expected 1 to 1000 characters describing what remains unchecked');
   }
   if (source.path !== undefined && (typeof source.path !== 'string' || !source.path.trim())) {
     throw new ProofInputError('path', 'expected a capture path inside the checkout');
   }
-  const line = source.line.trim();
-  const commands = parts.flatMap(part => {
-    if (part.type !== 'tool' || (part.status !== 'done' && part.status !== 'error') || !part.output?.split(/\r?\n/).some(output => output.trim() === line)) return [];
-    const command = recordedCommand(part);
-    if (!command) return [];
-    const { toolId, exitCode } = part;
-    const status = part.status === 'error' || (exitCode != null && exitCode !== 0) ? 'error' as const : 'done' as const;
-    return [{ command, proofSource: { messageId: source.messageId, toolId, status, ...(exitCode == null ? {} : { exitCode }) } }];
-  });
-  if (commands.length !== 1) throw new ProofInputError('line', 'expected a line from exactly one completed command in this message');
-  const { command, proofSource } = commands[0]!;
+  const commands = citedCommands(parts, line);
+  if (commands.length === 0 || (commands.length > 1 && !latest)) throw new ProofInputError('line', 'expected a line from exactly one completed command in this message');
+  const { part, command } = commands.at(-1)!;
+  const { toolId, exitCode } = part;
+  const status = part.status === 'error' || (exitCode != null && exitCode !== 0) ? 'error' as const : 'done' as const;
+  const proofSource = { messageId: source.messageId, toolId, status, ...(exitCode == null ? {} : { exitCode }) };
   const evidence = `${command}\n${line}`;
   let fenceLength = 3;
   for (const run of evidence.matchAll(/`{3,}/g)) fenceLength = Math.max(fenceLength, run[0].length + 1);
@@ -539,7 +568,11 @@ export function proofPart(source: ProofSource, parts: readonly MessagePart[]): E
 export interface MessagesRpcMethods {
   /** Explicitly publish a bounded file snapshot from this thread's working directory. */
   'artifacts.publish': { params: { threadId: ThreadId; path: string }; result: Message };
-  /** Publish a line of a completed tool's output and optionally a snapshot from the thread's checkout. */
+  /**
+   * Publish a line of a completed tool's output and optionally a snapshot from
+   * the thread's checkout. Without `messageId`, the newest message of the
+   * thread whose command output contains the line is cited.
+   */
   'artifacts.prove': { params: ProofSource; result: Message };
   /**
    * `view: true` asks for the address a published view opens as a page at
