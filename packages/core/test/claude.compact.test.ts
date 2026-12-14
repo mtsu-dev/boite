@@ -243,10 +243,10 @@ const STEP_LIMIT = 200_000;
 function stepTurn(plan: {
   first: number; second: number; secondFinalUsage?: object; finalInSnapshot?: boolean; secondContent?: unknown[]; firstOutput?: string; anonymous?: boolean;
   secondOutput?: string; order?: 'result before delta' | 'result before snapshot' | 'delta before snapshot'; bareSnapshot?: boolean; perBlock?: boolean;
-  preCompact?: boolean; copyResult?: object; resumedResult?: object;
+  preCompact?: boolean; copyResult?: object; resumedResult?: object; window?: number;
 }) {
   const hooks: { event: string; output: unknown }[] = [];
-  scripted(() => undefined, (fake, prompt) => {
+  scripted(fake => { if (plan.window !== undefined) fake.modelWindow = plan.window; }, (fake, prompt) => {
     const { options } = calls[queries.indexOf(fake)]!;
     if (options.resumeSessionAt !== undefined) {
       fake.emit(init('sess-copy'));
@@ -615,6 +615,18 @@ test('a PreCompact well ahead of the limit is Claude Code precomputing: it runs,
     stepTurn({ first: 165_000, second: 170_000 });
     expect(await runTurn(client, next.threadId, 'work')).toBe('done');
     expect(calls.filter(call => call.options.resumeSessionAt !== undefined)).toEqual([]);
+  } finally { client.close(); }
+});
+
+test('a native threshold the CLI kept below the limit makes its PreCompact no precompute', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId } = await stepThread(client);
+    // A 200 000-token model window cannot hold a 200 000-token threshold: the CLI keeps its own, lower one.
+    stepTurn({ first: 150_000, second: 167_000, preCompact: true, window: 200_000 });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(queries.some(query => (query.compactionThreshold ?? STEP_LIMIT) < STEP_LIMIT)).toBe(true);
+    expect(claudePrecomputes()).toBe(false);
   } finally { client.close(); }
 });
 

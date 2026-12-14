@@ -20,6 +20,8 @@ export interface StepHost {
   head(): ClaudeTurn | null;
   /** Stops the CLI's loop where it is, keeping the turn (`ClaudeSession.#interrupt`). */
   interrupt(): void;
+  /** The native threshold the CLI confirmed at launch; null when it kept its own (`openWithCompaction`). */
+  threshold(): number | null;
 }
 
 /**
@@ -48,9 +50,11 @@ export function stepHooks(host: StepHost, summary: () => string | null): { PostT
     PreCompact: [{ timeout: STEP_HOOK_TIMEOUT_S, hooks: [async (input, toolUseId, options) => {
       const turn = input.hook_event_name === 'PreCompact' && input.agent_id === undefined ? host.head() : null;
       const limit = turn?.ctx.autoCompactTokens?.() ?? null;
-      if (turn !== null && input.hook_event_name === 'PreCompact' && isPrecompute(input.trigger, turn.contextEstimate, limit)) {
+      // Measured against the threshold the CLI applies: a native one it kept may lie below the limit.
+      const threshold = turn === null ? null : host.threshold();
+      if (turn !== null && input.hook_event_name === 'PreCompact' && isPrecompute(input.trigger, turn.contextEstimate, threshold)) {
         // Claude Code compacts in the background by itself: it runs, and the core stops its own copies.
-        if (notePrecompute()) turn.ctx.log('warn', `claude: Claude Code precomputes its compaction (trigger ${input.trigger}, context ${turn.contextEstimate ?? 'unknown'} of ${limit ?? 'no'} limit); Boite makes no background copy of its own until it restarts`);
+        if (notePrecompute()) turn.ctx.log('warn', `claude: Claude Code precomputes its compaction (trigger ${input.trigger}, context ${turn.contextEstimate ?? 'unknown'} of a ${threshold ?? 'native'} threshold); Boite makes no background copy of its own until it restarts`);
       } else if (turn !== null && input.hook_event_name === 'PreCompact' && input.trigger === 'auto') {
         // The CLI crossed its threshold, which is the limit: the context is at least that.
         const decision = await reach(turn, null, limit ?? 0);
