@@ -141,7 +141,8 @@ A step with `"checkpoint": true` that ends done holds every step that depends
 on it, directly or not, and the run's end: those steps stay waiting and the run
 stays running, even when the checkpoint is its last step. Steps that do not
 depend on it go on. In a run the agent started, the conversation then gets one
-turn per checkpoint (`checkpointsNoticed` records it), after any failure notice:
+turn for the checkpoints that came to hold since its last notice
+(`checkpointsNoticed` records each), after any failure notice:
 the step's output or result, the steps waiting behind it, the steps still
 running and the commands below. The owner's runs hold the same way and are
 continued from the panel.

@@ -62,6 +62,7 @@ test('a checkpoint wakes the agent with its result and holds what follows while 
     { id: 'fix', profile: 'fast', task: 'Fix {{scan.files}}.' },
     { id: 'lint', profile: 'fast', after: ['scan'], task: 'Lint.' },
     { id: 'report', profile: 'fast', after: ['fix', 'lint'], task: 'Report.' },
+    { id: 'notes', profile: 'fast', after: ['lint'], task: 'Notes.' },
   ] };
   const started = await cli('workflow', 'run', JSON.stringify(plan));
   expect(started.code).toBe(0);
@@ -71,7 +72,7 @@ test('a checkpoint wakes the agent with its result and holds what follows while 
   // The agent hears of the checkpoint once, with the result and what waits on it.
   await waitFor(() => prompts.some(p => p.threadId === threadId && p.prompt.startsWith('Boite workflow checkpoint: scan ended')));
   const notice = prompts.find(p => p.threadId === threadId && p.prompt.startsWith('Boite workflow checkpoint'))!.prompt;
-  expect(notice).toContain('"waiting":["fix","lint","report"]');
+  expect(notice).toContain('"waiting":["fix","lint","report","notes"]');
   expect(notice).toContain('a.ts');
   expect(notice).toContain(`boite workflow continue ${runId} scan`);
   // An independent step goes on; nothing after the checkpoint starts, and the run stays open.
@@ -92,8 +93,8 @@ test('a checkpoint wakes the agent with its result and holds what follows while 
   expect([ended.code, ended.out]).toEqual([1, expect.stringContaining('step scan is done; only a step that has not started changes')]);
   expect((await cli('workflow', 'skip', runId, 'lint')).code).toBe(0);
   expect(node(get(), 'lint')).toMatchObject({ status: 'skipped', error: 'Skipped on request' });
-  // Still held: the skip opened nothing after the checkpoint.
-  expect(node(get(), 'fix').instances).toHaveLength(0);
+  // Still held: the skip opened nothing after the checkpoint, even a step behind the skipped one.
+  expect([node(get(), 'fix').instances.length, node(get(), 'notes').instances.length]).toEqual([0, 0]);
 
   expect((await cli('workflow', 'continue', runId)).code).toBe(0);
   await waitFor(() => get().status === 'done', 3000);

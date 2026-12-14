@@ -19,9 +19,14 @@ export function workflowHeld(run: WorkflowRun, node: WorkflowNode): boolean {
   return node.status === 'done' && node.continued !== true && planStep(run, node.id)?.checkpoint === true;
 }
 
-/** Whether the steps that depend on `node` may open. */
+/**
+ * Whether the steps that depend on `node` may open. A skipped step passes only
+ * once its own dependencies have, so skipping cannot jump a checkpoint or a
+ * step still running.
+ */
 export function workflowPassed(run: WorkflowRun, node: WorkflowNode): boolean {
-  return node.status === 'skipped' || (node.status === 'done' && !workflowHeld(run, node));
+  if (node.status === 'skipped') return node.after.every(id => { const dep = run.nodes.find(entry => entry.id === id); return !dep || workflowPassed(run, dep); });
+  return node.status === 'done' && !workflowHeld(run, node);
 }
 
 /** Every step ended done or skipped and no checkpoint holds: the run is over. */

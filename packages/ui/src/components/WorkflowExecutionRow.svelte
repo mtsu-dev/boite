@@ -9,9 +9,10 @@
   import { workspace } from '../lib/workspace.svelte';
   import AgentExecutionRow from './AgentExecutionRow.svelte';
 
-  let { store, node, profiles, step, instance, compact = false, showOutcome = false, titleAside }: {
+  /** `held`: a checkpoint holding its live run, said on its card whatever else the card shows. */
+  let { store, node, profiles, step, instance, compact = false, showOutcome = false, held = false, titleAside }: {
     store: Store; node: WorkflowNode; profiles: DelegationProfile[]; step?: WorkflowStepPlan;
-    instance?: WorkflowInstance; compact?: boolean; showOutcome?: boolean; titleAside?: Snippet;
+    instance?: WorkflowInstance; compact?: boolean; showOutcome?: boolean; held?: boolean; titleAside?: Snippet;
   } = $props();
 
   const execution = $derived(instance ?? node.instances.find(entry => entry.providerId != null) ?? node.instances[0]);
@@ -24,8 +25,6 @@
   const context = $derived(requested ? resolveContext(step?.context) : execution?.contextMode);
   const timing = $derived(instance ? workedTiming([instance]) : nodeTiming(node));
   const status = $derived(instance?.status ?? node.status);
-  /** A checkpoint that ended and holds the steps after it, said on its card whatever else the card shows. */
-  const held = $derived(!instance && step?.checkpoint === true && node.status === 'done' && node.continued !== true);
   const measured = $derived(instance ? [instance] : node.instances);
   const prior = $derived(instance ? undefined : node.usage);
   const partial = $derived(!instance && node.usagePartial);

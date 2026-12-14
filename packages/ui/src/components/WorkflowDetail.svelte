@@ -55,7 +55,7 @@
   <header>
     <button type="button" class="ghost small icon" aria-label={strings.workflow.back} title={strings.workflow.back} data-testid="workflow-back" onclick={onback}><ArrowLeft size={15} strokeWidth={1.75} /></button>
     <div class="title" title={node.id}>
-      <WorkflowExecutionRow {store} {node} {profiles} {step} compact showOutcome />
+      <WorkflowExecutionRow {store} {node} {profiles} {step} compact held={heldSteps(run).includes(node)} showOutcome />
     </div>
     {#if canContinue}
       <button type="button" class="quiet small" data-testid="workflow-continue-step" onclick={() => void store.controlWorkflow(run, 'continue', node.id)}><Play size={13} strokeWidth={1.75} /><span class="ui-label">{strings.workflow.continue}</span></button>

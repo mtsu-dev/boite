@@ -119,7 +119,7 @@ function nodeRow(node: WorkflowNode, detailed = false, run?: WorkflowRun): strin
   const counts = `${node.forEach === null ? '' : ` ${node.instances.filter(i => i.status === 'done').length}/${node.instances.length}`}${node.round ? ` round=${node.round}` : ''}`;
   const inst = node.instances.find(i => i.model);
   const model = inst ? `${inst.providerId}/${inst.model}${inst.effort ? ` effort=${inst.effort}` : ''}` : '';
-  const held = run && workflowHeld(run, node) ? ' checkpoint: waiting for boite workflow continue' : '';
+  const held = run && (run.status === 'running' || run.status === 'paused') && workflowHeld(run, node) ? ' checkpoint: waiting for boite workflow continue' : '';
   return `${MARK[node.status]} ${node.id}${counts} ${node.status}${held}${model ? ` ${model}` : ''}${node.error ? ` error=${JSON.stringify(detailed ? node.error : shortError(node.error))}` : ''}`;
 }
 

@@ -4,7 +4,7 @@
   import type { DelegationProfile, WorkflowNode, WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { conditionLabel, edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
+  import { conditionLabel, edgesOf, fitsPhase, heldSteps, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /**
@@ -156,7 +156,7 @@
     title={node.error ? workflowError(node.error, run, node) : stepTitle(node)}
     onclick={() => onselect(node.id)}
   >
-    <WorkflowExecutionRow {store} {node} {profiles} {step} compact showOutcome={node.status === 'waiting' || node.status === 'stopped'}>
+    <WorkflowExecutionRow {store} {node} {profiles} {step} compact held={heldSteps(run).includes(node)} showOutcome={node.status === 'waiting' || node.status === 'stopped'}>
     {#snippet titleAside()}
       {#if node.forEach && progress.total > 0}<span class="count ui-label" data-testid="workflow-node-count">{progress.done}/{progress.total}</span>{/if}
       {#if loop}<span class="round {loop.state}" title={loopTitle(loop)} data-testid="workflow-round"><Repeat size={11} strokeWidth={2} />{roundLabel(loop)}</span>{/if}
