@@ -8,18 +8,25 @@ import { noFilterConfig } from '../git/filters.ts';
 
 /** Fixed argv only; caller data is restricted to full object ids or core-captured refs. */
 export async function computeGit(core: Core, threadId: string, cwd: string, args: string[]): Promise<string> {
-  return rawGit(core, threadId, cwd, [...await sharedGitConfig(core, threadId, cwd), ...args]);
+  return rawGit(core, threadId, cwd, await sharedGitArgs(core, threadId, cwd, args));
 }
 /** Git's own ignore rules, without parsing quoted filenames or staging unrelated files. */
 export async function computeChangedFiles(core: Core, threadId: string, cwd: string, paths: string[]): Promise<string[]> {
-  const output = await rawGit(core, threadId, cwd, [...await sharedGitConfig(core, threadId, cwd), '--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...paths], false);
+  const args = ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...paths];
+  const output = await rawGit(core, threadId, cwd, await sharedGitArgs(core, threadId, cwd, args), false);
   return [...new Set(output.split('\0').filter(Boolean))];
 }
 /** Git preparation/inspection is core work: host hooks, filters and fsmonitor must not execute outside the job boundary. */
-export async function sharedGitConfig(core: Core, threadId: string, cwd: string): Promise<string[]> {
+export async function sharedGitArgs(core: Core, threadId: string, cwd: string, args: readonly string[]): Promise<string[]> {
   const emptyHooks = join(core.dataDir, 'shared-compute-empty-hooks'); mkdirSync(emptyHooks, {recursive: true});
+  const config = ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false'];
+  // Ref and ancestry queries never convert file contents. Discover filters afresh
+  // for every other command, including status and checkout in each worktree.
+  const command = args[0];
+  if (command === 'rev-parse' || command === 'merge-base' || command === 'symbolic-ref' ||
+      (command === 'rev-list' && args[1] === '--count')) return [...config, ...args];
   const keys = await rawGit(core, threadId, cwd, ['config', '--null', '--name-only', '--list']);
-  return ['-c', `core.hooksPath=${emptyHooks}`, '-c', 'core.fsmonitor=false', ...noFilterConfig(keys.split('\0'))];
+  return [...config, ...noFilterConfig(keys.split('\0')), ...args];
 }
 async function rawGit(core: Core, threadId: string, cwd: string, args: string[], trim = true): Promise<string> {
   core.sharedCompute?.assertGit(threadId);
