@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, expect, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import { RpcErrorCode, type Contact, type ContactMessage, type RpcEventName } from '@boite/contracts';
+import { RpcErrorCode, type AgentLetter, type Contact, type ContactMessage, type RpcEventName } from '@boite/contracts';
 import { test } from '../../test/fake-client';
 import { RpcFailure } from '../../lib/client';
 import { ContactDraft, contactsOf } from '../../lib/contacts.svelte';
@@ -35,6 +35,14 @@ function inboxOf(client: FakeClient, messages: ContactMessage[]) {
     return call(method as never, params as never);
   }) as typeof client.call);
 }
+
+/** A core's paging: the 40 latest before `before`, oldest first. */
+function pageOf<T extends { seq: number }>(all: readonly T[], before?: number) {
+  const older = all.filter(row => before === undefined || row.seq < before);
+  return { messages: structuredClone(older.slice(-40)), more: older.length > 40 };
+}
+const stamps = () => [...chat().querySelectorAll('.letter')].map(letter => letter.querySelector('.stamp')!.textContent!.trim());
+const earlier = () => [...chat().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === strings.contacts.chat.earlier);
 
 const at = Date.now();
 const incoming: ContactMessage = { seq: 1, id: 'in-1', direction: 'in', text: 'Hello from Chris', at, status: 'delivered' };
@@ -169,4 +177,116 @@ test('a phone gives the chat\'s and the request\'s small buttons a full touch ta
   const add = phone('AddContact.svelte');
   expect(add).toMatch(/\.open button[^{]*\{[^}]*min-height: var\(--touch-target\)/);
   expect(add).toMatch(/\.done[^{]*\{[^}]*min-height: var\(--touch-target\)/);
+});
+
+test('after a reconnect, a waiting message on an older page loaded before reads its new status, with the scrollback kept', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected' };
+  const all: ContactMessage[] = Array.from({ length: 90 }, (_, index) => ({ seq: index + 1, id: `m-${index + 1}`, direction: 'out', text: `Note ${index + 1}`, at, status: 'delivered' }));
+  all[2]!.status = 'pending';
+  all[44]!.status = 'sending';
+  const call = client.call.bind(client);
+  const reads: (number | undefined)[] = [];
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { before?: number }) => {
+    if (method === 'contacts.history') { reads.push(params.before); return pageOf(all, params.before); }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft: new ContactDraft() } });
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  earlier()!.click();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(80); });
+  earlier()!.click();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(90); });
+  expect(stamps()[2]).toContain(strings.contacts.chat.status.pending);
+  expect(stamps()[44]).toContain(strings.contacts.chat.status.sending);
+  // While the link was down the two went out, and two more arrived.
+  client.drop();
+  all[2]!.status = 'delivered';
+  all[44]!.status = 'delivered';
+  all.push(...[91, 92].map((seq): ContactMessage => ({ seq, id: `m-${seq}`, direction: 'out', text: `Note ${seq}`, at, status: 'delivered' })));
+  reads.length = 0;
+  await client.restore();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(92); });
+  await settle();
+  expect(stamps()[2]).toContain(strings.contacts.chat.status.delivered);
+  expect(stamps()[44]).toContain(strings.contacts.chat.status.delivered);
+  expect(earlier(), 'the whole history is still loaded').toBeUndefined();
+  // The latest page, then one page ending at each waiting row: never the whole history again.
+  expect(reads).toEqual([undefined, 46, 4]);
+});
+
+test('an agent topic stays readable on this machine when the contact no longer offers human letters; only the composer is off', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected', capabilities: { sharedProjects: 1, directMessages: 1 } };
+  const relation = view.state!.relations![0]!;
+  const letter = (seq: number, status: AgentLetter['status']) => ({ seq, letter: {
+    id: `l-${seq}`, origin: 'agent', from: { coreId: 'core-self', threadId: relation.local.threadId }, to: { coreId: contact.coreId, threadId: relation.remote.threadId },
+    toTitle: relation.remote.title, text: `Letter ${seq}`, replyTo: null, createdAt: at, expiresAt: at + 60_000, status, error: null
+  } as unknown as AgentLetter });
+  const all = Array.from({ length: 50 }, (_, index) => letter(index + 1, index === 4 ? 'queued' : 'delivered'));
+  const call = client.call.bind(client);
+  const reads: (number | undefined)[] = [];
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { before?: number }) => {
+    if (method === 'contacts.topicHistory') { reads.push(params.before); return pageOf(all, params.before); }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, relation, now: at, draft: new ContactDraft() } });
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  expect(chat().textContent).toContain(strings.contacts.chat.unavailable);
+  expect(chat().querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(true);
+  earlier()!.click();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(50); });
+  expect(stamps()[4]).toContain(strings.contacts.chat.status.queued);
+  client.drop();
+  all[4] = letter(5, 'delivered');
+  reads.length = 0;
+  await client.restore();
+  await vi.waitFor(() => { flushSync(); expect(stamps()[4]).toContain(strings.contacts.chat.status.delivered); });
+  expect(chat().querySelectorAll('.letter')).toHaveLength(50);
+  expect(reads).toEqual([undefined, 6]);
+});
+
+test('an older local core without topic history shows the update note and no composer', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, capabilities: { sharedProjects: 1 } };
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    if (method === 'contacts.topicHistory') throw new RpcFailure({ code: RpcErrorCode.MethodNotFound, message: 'contacts.topicHistory' });
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, relation: view.state!.relations![0]!, now: at, draft: new ContactDraft() } });
+  await settle();
+  expect(chat().textContent).toContain(strings.contacts.chat.unavailable);
+  expect(chat().querySelector('textarea')).toBeNull();
+});
+
+test('Cancel sending too late says so and shows where the message went', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, link: 'connected' };
+  const row: ContactMessage = { ...waiting };
+  const call = client.call.bind(client);
+  const calls = vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    if (method === 'contacts.history') return { messages: [structuredClone(row)], more: false };
+    // It left between the click and the core's answer.
+    if (method === 'contacts.cancelMessage') { row.status = 'delivered'; return { cancelled: false }; }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft: new ContactDraft() } });
+  await vi.waitFor(() => { flushSync(); expect(stamps()[0]).toContain(strings.contacts.chat.status.pending); });
+  [...chat().querySelectorAll<HTMLButtonElement>('.stamp button')].find(button => button.textContent === strings.contacts.chat.stop)!.click();
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelector('[role="alert"]')?.textContent).toBe(strings.contacts.chat.tooLate); });
+  expect(calls).toHaveBeenCalledWith('contacts.cancelMessage', { coreId: contact.coreId, requestId: 'out-1' });
+  expect(stamps()[0]).toContain(strings.contacts.chat.status.delivered);
 });

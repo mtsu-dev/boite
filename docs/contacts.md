@@ -62,7 +62,7 @@ Cancel sending is available until delivery starts. Delivered means the
 other Boite stored the message. Delivery unconfirmed means Boite will
 check again when the connection returns. It may already have arrived.
 The number beside Contacts counts unread direct messages. Once you have
-2,000 unread messages from someone, Boite refuses new ones from that person
+2,000 unread messages from someone, new messages wait on their machine
 until you read some. You can still read your history if the other person
 switches to an older version of Boite.
 

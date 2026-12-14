@@ -340,7 +340,7 @@ test('the list under the projects shows Chris and what he asks; a row opens his 
   one<HTMLButtonElement>('sidebar-contacts-toggle')!.click();
   flushSync();
   expect(one('sidebar-contacts-toggle')!.getAttribute('aria-expanded')).toBe('false');
-  expect(one('sidebar-contacts-waiting')!.textContent).toBe('1');
+  expect(one('sidebar-contacts-waiting')!.textContent).toBe(fill(strings.contacts.waiting, { count: '1' }));
   expect(localStorage.getItem('boite.contacts-folded')).toBe('1');
 });
 

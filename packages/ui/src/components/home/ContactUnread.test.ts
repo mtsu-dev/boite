@@ -85,3 +85,25 @@ test('a phone\'s contact row says what is unread first, then what waits, then a 
   await store.client!.call('contacts.update', { coreId: 'core-chris', name: 'Chris' });
   await vi.waitFor(() => { flushSync(); expect(row().querySelector('[data-testid="sidebar-contact-preview"]')).toBeNull(); });
 });
+
+test('a folded phone Contacts section counts unread messages on its title and says so to a screen reader', async () => {
+  let preview: { text: string; at: number; unread: number } | undefined = { text: 'See you at noon', at: Date.now(), unread: 4 };
+  const store = await connect(() => preview);
+  localStorage.setItem('boite.contacts-folded', '1');
+  components.push(mount(SidebarContacts, { target: document.body, props: { store, machines: workspace.machines } }));
+  const toggle = () => one<HTMLButtonElement>('sidebar-contacts-toggle')!;
+  const unread = fill(strings.contacts.chat.unread, { count: '4' });
+  await vi.waitFor(() => { flushSync(); expect(one('sidebar-contacts-unread')?.textContent).toBe(unread); });
+  expect(one('sidebar-contacts-waiting')!.textContent).toBe(fill(strings.contacts.waiting, { count: '1' }));
+  expect(toggle().getAttribute('aria-label')).toContain(`${strings.contacts.heading}, ${unread}`);
+  // Open, the rows say it.
+  toggle().click();
+  flushSync();
+  expect(one('sidebar-contacts-unread')).toBeNull();
+  expect(toggle().getAttribute('aria-label')).toBe(strings.contacts.heading);
+  toggle().click();
+  preview = { ...preview, unread: 0 };
+  await store.client!.call('contacts.update', { coreId: 'core-chris', name: 'Chris' });
+  await vi.waitFor(() => { flushSync(); expect(one('sidebar-contacts-unread')).toBeNull(); });
+  expect(toggle().getAttribute('aria-label')).not.toContain(unread);
+});

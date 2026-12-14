@@ -24,6 +24,7 @@ export const strings = {
       offline: 'Queued messages will go out when you are both online.',
       earlier: 'Earlier messages',
       stop: 'Cancel sending',
+      tooLate: 'Too late to cancel: this message already left.',
       withdraw: 'Cancel request',
       unread: '{count} unread',
       ending: 'End conversation',

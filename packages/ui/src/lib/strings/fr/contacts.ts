@@ -25,6 +25,7 @@ export const fr: Translation = {
       offline: 'Les messages en attente partiront dès que vous serez tous les deux en ligne.',
       earlier: 'Messages précédents',
       stop: 'Annuler l’envoi',
+      tooLate: 'Trop tard pour annuler : ce message est déjà parti.',
       withdraw: 'Annuler la demande',
       unread: '{count} non lus',
       ending: 'Fermer la conversation',

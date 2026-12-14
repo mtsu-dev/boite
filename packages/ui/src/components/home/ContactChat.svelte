@@ -34,12 +34,17 @@
    * The history is this machine's own: it stays readable, and a waiting message
    * cancellable, after the contact's core stops offering private messages. A
    * preview (`latest`) comes only from a core that keeps a private inbox, so an
-   * older one is never asked for it.
+   * older one is never asked for it. An agent topic's letters are this thread's
+   * own, whatever the contact's core offers: an older local core answers it has
+   * no such history (`missingHistory`).
    */
-  const readable = $derived(supported || (!relation && contact.latest !== undefined));
+  const readable = $derived(supported || !!relation || contact.latest !== undefined);
   /** This machine's core answered it has no such history: an older core. */
   let missingHistory = $state(false);
   type Row = Omit<ContactMessage, 'status'> & { status: ContactMessage['status'] | AgentLetter['status']; author?: string };
+  type Page = { messages: Row[]; more: boolean };
+  /** A status the core can still change: a reconnect may have settled it on a page loaded before. */
+  const settling = (row: Row) => row.direction === 'out' && !['delivered', 'rejected', 'cancelled', 'expired'].includes(row.status);
   let rows = $state.raw<Row[]>([]);
   let more = $state(false);
   let error = $state('');
@@ -58,31 +63,32 @@
     if (!client || owner?.store.connection !== 'ready') return;
     const read = ++version;
     const coreId = contact.coreId;
+    const topic = relation;
+    const threadId = owner.threadId;
+    if (topic && !threadId) return;
+    const pageAt = async (before?: number): Promise<Page> => {
+      const cursor = before ? { before } : {};
+      if (!topic || !threadId) return client.call('contacts.history', { coreId, ...cursor });
+      const result = await client.call('contacts.topicHistory', { threadId, coreId, remoteThreadId: topic.remote.threadId, ...cursor });
+      const messages = result.messages.map(({ seq, letter: m }): Row => {
+        const incoming = m.from.coreId === coreId;
+        const author = m.origin === 'contact-human' ? (incoming ? contact.name : labels.you) : (incoming ? topic.remote.title : topic.local.title);
+        return { seq, id: m.id, text: m.text, direction: incoming ? 'in' : 'out', at: m.createdAt, status: m.status, author };
+      });
+      return { messages, more: result.more };
+    };
     try {
       const first = older ? rows[0]?.seq : undefined;
-      const topic = relation;
-      const cursor = first ? { before: first } : {};
-      let page: { messages: Row[]; more: boolean };
-      if (topic) {
-        const threadId = owner.threadId;
-        if (!threadId) return;
-        const result = await client.call('contacts.topicHistory', { threadId, coreId, remoteThreadId: topic.remote.threadId, ...cursor });
-        const messages = result.messages.map(({ seq, letter: m }): Row => {
-          const incoming = m.from.coreId === coreId;
-          const author = m.origin === 'contact-human' ? (incoming ? contact.name : labels.you) : (incoming ? topic.remote.title : topic.local.title);
-          return { seq, id: m.id, text: m.text, direction: incoming ? 'in' : 'out', at: m.createdAt, status: m.status, author };
-        });
-        page = { messages, more: result.more };
-      } else {
-        page = await client.call('contacts.history', { coreId, ...cursor });
-      }
+      const page = await pageAt(first);
       if (read !== version) return;
-      missingHistory = false;
       // A reconnect can skip more than a page. Only keep an older prefix if
       // the new page overlaps it, otherwise restart paging from the new window.
       const overlap = page.more ? rows.findIndex(row => row.seq === page.messages[0]?.seq) : -1;
+      const kept = overlap > 0 && !first ? await settled(rows.slice(0, overlap), pageAt) : [];
+      if (read !== version) return;
+      missingHistory = false;
       if (first) rows = [...page.messages, ...rows];
-      else rows = overlap > 0 ? [...rows.slice(0, overlap), ...page.messages] : page.messages;
+      else rows = overlap > 0 ? [...kept, ...page.messages] : page.messages;
       if (first || overlap <= 0) more = page.more;
       const through = page.messages.findLast(row => row.direction === 'in')?.seq;
       if (!topic && through && through > readThrough && !document.hidden && !older) {
@@ -104,6 +110,26 @@
       if (e instanceof RpcFailure && e.code === RpcErrorCode.MethodNotFound) missingHistory = true;
       else error = errorText(e);
     }
+  }
+
+  /**
+   * The older pages kept on a reload, with each status the core could have
+   * changed read again: one page ending at the newest such row, then the next
+   * one below what that page covered. Never more pages than the kept rows.
+   */
+  async function settled(kept: Row[], pageAt: (before: number) => Promise<Page>): Promise<Row[]> {
+    const fresh = new Map<number, Row>();
+    let below = Infinity;
+    for (let index = kept.length - 1; index >= 0; index--) {
+      const row = kept[index]!;
+      if (row.seq >= below || !settling(row)) continue;
+      const { messages } = await pageAt(row.seq + 1);
+      for (const message of messages) fresh.set(message.seq, message);
+      // A page that does not reach the row ends the walk: the core no longer pages that far.
+      if (!fresh.has(row.seq)) break;
+      below = messages[0]!.seq;
+    }
+    return fresh.size ? kept.map(row => fresh.get(row.seq) ?? row) : kept;
   }
 
   $effect(() => {
@@ -165,8 +191,13 @@
   }
 
   async function cancel(requestId: string) {
+    const client = owner?.store.client;
+    if (!client) return;
+    error = '';
     try {
-      await owner?.store.client?.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
+      const { cancelled } = await client.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
+      // The core had already handed it over: the reload shows where it went.
+      if (!cancelled) error = labels.tooLate;
       await load();
     } catch (e) { error = errorText(e); }
   }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { markFeature } from '@boite/contracts';
   import { ChevronRight, UserPlus, UsersRound } from '@lucide/svelte';
-  import { contactRows, initialsOf, openContact, watchContacts } from '../../lib/contacts.svelte';
+  import { contactRows, initialsOf, openContact, unreadOf, watchContacts } from '../../lib/contacts.svelte';
   import { count } from '../../lib/format';
   import { fill, strings } from '../../lib/strings';
   import type { Store } from '../../lib/store.svelte';
@@ -32,17 +32,26 @@
   const watched = watchContacts(() => machines.filter(machine => contactsShown(machine.store)));
   const rows = $derived(contactRows(watched()));
   const waiting = $derived(rows.reduce((sum, row) => sum + row.waiting, 0));
+  const unread = $derived(unreadOf(rows));
+  const unreadLabel = $derived(unread ? fill(labels.chat.unread, { count: count(unread) }) : '');
+  const waitingLabel = $derived(waiting ? fill(labels.waiting, { count: count(waiting) }) : '');
+  // Folded, the title alone says what is unread and what waits; open, the rows say it.
+  const said = $derived(open ? labels.heading : [labels.heading, unreadLabel, waitingLabel].filter(Boolean).join(', '));
   const show = (owner: Store, coreId: string | null) => void openContact(owner, coreId);
   markFeature('boite-feature:contacts');
 </script>
 
 <section class="contacts" data-testid="sidebar-contacts">
   <div class="head">
-    <button type="button" class="ghost toggle" aria-expanded={open} onclick={toggle} data-testid="sidebar-contacts-toggle">
+    <button type="button" class="ghost toggle" aria-expanded={open} aria-label={said} onclick={toggle} data-testid="sidebar-contacts-toggle">
       <span class="mark"><UsersRound size={16} strokeWidth={1.75} /><span class="fold-caret" class:open aria-hidden="true"><ChevronRight size={16} /></span></span>
       <span class="title ui-label">{labels.heading}</span>
-      <!-- Folded, the title alone says something waits; open, the rows say it. -->
-      {#if waiting && !open}<span class="waiting ui-label" data-testid="sidebar-contacts-waiting" title={fill(labels.waiting, { count: count(waiting) })}>{count(waiting)}</span>{/if}
+      {#if !open && (unread || waiting)}
+        <span class="counts">
+          {#if unread}<span class="waiting unread" data-testid="sidebar-contacts-unread">{unreadLabel}</span>{/if}
+          {#if waiting}<span class="waiting" data-testid="sidebar-contacts-waiting">{waitingLabel}</span>{/if}
+        </span>
+      {/if}
     </button>
     <button type="button" class="ghost small icon add" title={labels.add} aria-label={labels.add} onclick={() => show(store, null)} data-testid="sidebar-contacts-add"><UserPlus size={15} /></button>
   </div>
@@ -78,7 +87,7 @@
     background: var(--card-fill);
   }
   .head { display: flex; align-items: center; gap: 2px; }
-  .toggle { flex: 1; min-width: 0; height: var(--control-lg); padding: 0 4px; justify-content: flex-start; gap: 6px; }
+  .toggle { flex: 1; min-width: 0; min-height: var(--control-lg); height: auto; padding: 0 4px; justify-content: flex-start; gap: 6px; }
   .mark { display: grid; flex: none; place-items: center; width: 22px; color: var(--color-muted-foreground); }
   .mark > :global(*) { grid-area: 1 / 1; transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
   .mark .fold-caret { opacity: 0; }
@@ -89,7 +98,9 @@
   .toggle:focus-visible .mark > :global(svg) { opacity: 0; }
   .toggle:focus-visible .mark .fold-caret { opacity: 1; }
   .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; white-space: nowrap; font-weight: 600; color: var(--color-foreground); }
-  .waiting { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .counts { display: flex; flex-wrap: wrap; justify-content: flex-end; max-width: 62%; gap: 4px; }
+  .waiting { padding: 2px 6px; border-radius: var(--radius-full); background: var(--color-surface-3); color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; white-space: normal; }
+  .waiting.unread { background: var(--color-active); color: var(--color-foreground); }
   .add { flex: none; opacity: 0; }
   .head:hover .add, .head:focus-within .add { opacity: 1; }
   .row { --tone: var(--color-subtle); display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: var(--row); padding: 0 10px; border-radius: var(--radius-md); background: transparent; }
