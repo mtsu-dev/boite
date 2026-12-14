@@ -1792,6 +1792,16 @@ describe('codex driver', () => {
     expect(fakeLog().split('\n').filter(line => line === 'initialize')).toHaveLength(3);
   });
 
+  test('through the subscription proxy, Codex keeps its blocking compaction and the core its own copy', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    const provider = harness!.core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.env = { ...profile.env, BOITE_SUBSCRIPTION_PROXY_URL: 'http://127.0.0.1:9/v1' };
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(fakeLog()).toContain('boite_subscription_proxy');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('background-compaction'))).toEqual([]);
+    expect(fakeLog()).not.toContain('remote_compaction');
+  });
+
   test('native plan tools are enabled on new and resumed sessions and populate activity', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     for (let i = 0; i < 2; i++) {
