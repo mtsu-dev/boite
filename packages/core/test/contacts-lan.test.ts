@@ -19,7 +19,7 @@ import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
 import { policedRoutes } from '../src/coordination-group.ts';
 import { askContact, askMember } from '../src/coordination-bridge.ts';
-import { PeerHeld } from '../src/coordination-wire.ts';
+import { PeerBusy, PeerHeld } from '../src/coordination-wire.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -366,4 +366,7 @@ test('a handover hold keeps its type through the member routes and the owner app
   const overLink = (url: string | null) => { asked.push(url); return Promise.reject(url ? new Error('down') : new PeerHeld()); };
   expect(await thrown(askContact({ name: 'Host', url: 'http://h' }, true, true, overLink))).toThrow(PeerHeld);
   expect(asked).toEqual([null]);
+  const busy = (url: string | null) => { asked.push(url); return Promise.reject(url ? new Error('down') : new PeerBusy(1000)); };
+  expect(await thrown(askContact({ name: 'Host', url: 'http://h' }, true, true, busy))).toThrow(PeerBusy);
+  expect(asked).toEqual([null, null]);
 });

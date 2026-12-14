@@ -307,8 +307,9 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       // The host holds the contact's queue only for a while: a member that never commits stops holding it.
       expect(pendingHands(x.core, cId)).toHaveLength(1);
       // Letters and receipts re-keyed to the host wait for the member's grants and relations.
-      expect(heldLetter(x.core, cId, 'receipt')).toBe(true);
-      expect(heldLetter(x.core, cId, 'deliver')).toBe(true);
+      expect(heldLetter(x.core, cId, 'receipt', { id: 'l1', fromThreadId: 't1' })).toBe(true);
+      expect(heldLetter(x.core, cId, 'deliver', { to: { threadId: 'own-thread' } })).toBe(true);
+      expect(hands(x.core).find(hand => hand.coreId === cId)?.followed).toBeUndefined();
       // An older contact stops its whole queue on a hold: it is held only while the member keeps preparing.
       const age = (ms: number, last: boolean) => {
         const records = hands(x.core);
@@ -334,7 +335,7 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       expect(pendingHands(x.core, cId)).toEqual([]);
       await retry();
       expect(pendingHands(x.core, cId)).toEqual([]);
-      expect(heldLetter(x.core, cId, 'receipt')).toBe(false);
+      expect(heldLetter(x.core, cId, 'receipt', { id: 'l1', fromThreadId: 't1' })).toBe(false);
       // The member says why it keeps the contact instead of only logging it.
       await waitFor(() => a.core.contacts.groupLink.stuck(cId)?.includes('older Boite') === true, 10000);
       // An id from the prepared snapshot that arrives after the hold still proves the move, without a hold.
@@ -342,6 +343,12 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       records.find(hand => hand.coreId === cId)!.waiting!.answer.push('creq_late');
       saveHands(x.core, records);
       expect(awaitingImport(x.core, cId, 'contact.answer', { id: 'creq_late' })).toBe(false);
+      expect(hands(x.core).find(hand => hand.coreId === cId)?.followed).toBe(true);
+      // So does a letter to the member's thread at its address on the host.
+      const again = hands(x.core);
+      delete again.find(hand => hand.coreId === cId)!.followed;
+      saveHands(x.core, again);
+      expect(heldLetter(x.core, cId, 'deliver', { to: { threadId: memberThreadId(aId, 'alpha') } })).toBe(false);
       expect(hands(x.core).find(hand => hand.coreId === cId)?.followed).toBe(true);
       return;
     }
