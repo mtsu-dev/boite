@@ -433,7 +433,7 @@ their threads, or creation time when no message exists. Archived and done
 threads count through the project's `archivedActivityAt`, so finishing or
 archiving the newest conversation leaves the project where it was; only a
 deleted thread stops counting; an archive on its way raises that value on the
-client first (`ProjectsStore.keepActivity`), so the project does not dip while
+client first (`archiveWhile` hands the row to `Projects.keepActivity`), so the project does not dip while
 the core answers. Assistant output and title changes leave that order alone.
 While the mouse is over the list, or over a menu opened from it, the cards keep
 their places (`lib/project-hold.svelte.ts`): a turn ending, a new conversation
