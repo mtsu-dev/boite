@@ -124,6 +124,9 @@ export class MochiRoster {
     if (!same) this.#schedule(PUSH_MS);
   }
 
+  /** A mochi that moved to another machine sends the roster again, whatever its profile said. */
+  left(): void { this.#schedule(PUSH_MS); }
+
   #schedule(delay: number): void {
     if (this.#closed || this.#timer !== null) return;
     this.#timer = setTimeout(() => { this.#timer = null; void this.push(); }, delay);

@@ -788,8 +788,8 @@ mochi by its role, and a team post still wakes no mochi
 ([teams](teams.md#routing)). The mochi itself, archived mochis and mochis
 without a conversation are left out. The section stops at
 `ROSTER_TEXT_MAX` (3,000 characters), then counts the
-mochis it left out. A mochi alone has no section, so its block and hash stay
-as they were. Like every section, a change goes to a warm session as that
+mochis it left out. A mochi alone has no section, and the hash leaves it out
+while it is empty, so its block and hash stay as they were. Like every section, a change goes to a warm session as that
 section alone.
 
 This machine's mochis come first, by name, then each other machine of the
@@ -799,7 +799,8 @@ machines swap their lists with `bot.roster`
 and the answer the other's, so one exchange updates both. A machine sends
 its list two seconds after it starts, when a machine it never heard from
 joins the group, and two seconds after a save changes a mochi's name, role,
-status or projects, a burst of saves going as one exchange. Each keeps the
+status or projects, or after one moves to another machine, a burst of
+changes going as one exchange. Each keeps the
 last list every member sent (`group-bots:mochis:<core-id>`); a member away or
 too old to know `bot.roster` keeps the list it sent last, and one that left
 the group is no longer read. The exchange does not wait on `groupBots`: it

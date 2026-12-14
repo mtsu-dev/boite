@@ -588,3 +588,27 @@ test('the mochis of two machines of a group read each other in their blocks, wha
   expect(sent.code).toBe(0);
   await waitFor(() => pc.core.journal.db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND direction = 'in' AND data LIKE ?").get(bob.threadId, '%due Friday%') !== null, 10_000);
 });
+
+test('a mochi that moves to another machine leaves the roster of a third one, even with no project', async () => {
+  answering();
+  const { desk, pc, owner, pcId, deskId, self, agent } = await setup(false);
+  pc.core.workforce.setLimits({ paused: true });
+  // The two machines of the move swap rosters on their own; a third hears only what each sends it.
+  const third = await startTestCore();
+  cores.push(third);
+  await third.core.group.join((await desk.core.group.invite()).invite);
+  await waitFor(() => [desk, pc, third].every(h => h.core.group.peers().length === 2), 10_000);
+  const watcher = await makeAgent(third, await third.connect(), { name: 'Watcher' });
+  third.core.workforce.setLimits({ paused: true });
+  const seen = () => agentContext(third.core, third.core.workforce.records.get('profile', watcher.agent.id) as AgentProfile).text;
+  const old = `${deskId.slice(0, 8)}/${self}`;
+  await waitFor(() => seen().includes(`- Ada (${old}): Open source.`), 10_000);
+  expect(agent().projectIds ?? []).toEqual([]);
+
+  // Past the pushes the joins scheduled, so only the move can send desk's roster again.
+  await Bun.sleep(2_500);
+  const moved = await owner.call('agents.move', { agentId: agent().id, machine: pcId, requestId: 'roster-move' });
+  await waitFor(() => seen().includes(`- Ada (${pcId.slice(0, 8)}/${moved.threadId}): Open source.`), 10_000);
+  await waitFor(() => !seen().includes(old), 10_000);
+  expect(desk.core.workforce.roster.local()).toEqual([]);
+}, 30_000);

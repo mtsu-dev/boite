@@ -34,6 +34,8 @@ test('a mochi reads every other mochi in one line, its own block changes only in
   // Alone, the block says nothing of other mochis.
   expect(agentContext(h.core, profileOf(ada.agent.id)).text).not.toContain(HEAD);
   const before = agentContextIf(h.core, profileOf(ada.agent.id), null)!;
+  // Nor does its hash: a core that brings the roster leaves the block of a mochi alone as it was.
+  expect(Object.keys(before.fingerprints)).not.toContain('Mochis');
 
   const path = join(h.dataDir, 'papers');
   mkdirSync(path, { recursive: true });
@@ -67,7 +69,10 @@ test('a mochi reads every other mochi in one line, its own block changes only in
 
   await save(iris.agent, { status: 'archived' });
   expect(agentContext(h.core, profileOf(ada.agent.id)).text).not.toContain(HEAD);
-  expect(agentContextIf(h.core, profileOf(ada.agent.id), listed)!.text).toContain('Mochis:\n(none)');
+  const emptied = agentContextIf(h.core, profileOf(ada.agent.id), listed)!;
+  expect(emptied.text).toContain('Mochis:\n(none)');
+  // Said once: the next turn hears nothing more of it.
+  expect(agentContextIf(h.core, profileOf(ada.agent.id), emptied)).toBeNull();
 });
 
 test('the roster stops at its cap and counts the mochis it leaves out', async () => {
