@@ -48,15 +48,30 @@ test('the unread limit still acknowledges a retry and frees space on read', asyn
   await waitFor(() => a.core.contacts.find(bid)?.capabilities?.directMessages === 1);
   // Drive each attempt separately so the status is observed after its receipt.
   a.core.contacts.flush = () => {};
-  const send = () => a.core.contacts.messages.flush(bid, () => a.core.contacts.peers().find(peer => peer.coreId === bid)!);
+  const now = Date.now();
+  let attempts = 0;
+  const send = (elapsed: number) => a.core.contacts.messages.flush(bid, () => {
+    attempts++;
+    return a.core.contacts.peers().find(peer => peer.coreId === bid)!;
+  }, () => now + elapsed);
   const status = () => a.core.contacts.messages.history({ coreId: bid }).messages[0]?.status;
   await ac.call('contacts.message', { coreId: bid, requestId: next.id, text: next.text });
-  await send();
+  await send(0);
+  let elapsed = 0;
+  for (const delay of [30, 60, 120, 240, 300]) {
+    const before = attempts;
+    elapsed += delay * 1000;
+    await send(elapsed - 1);
+    expect(attempts).toBe(before);
+    await send(elapsed);
+    expect(attempts).toBe(before + 1);
+  }
   expect(status()).toBe('pending');
   expect(messages.preview(aid)?.unread).toBe(2000);
   const { messages: page } = await bc.call('contacts.history', { coreId: aid });
   await bc.call('contacts.read', { coreId: aid, through: page.at(-1)!.seq });
-  await send();
+  await send(elapsed + 300_000);
+  expect(attempts).toBe(7);
   expect(status()).toBe('delivered');
   expect(messages.receive(aid, next)).toEqual({ id: next.id });
   expect(messages.preview(aid)?.unread).toBe(1);

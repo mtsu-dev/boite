@@ -223,8 +223,10 @@ be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.
 At 2,000 unread incoming messages per contact, the inbox returns
 `{ busy: true }` for new ids. The sender puts the message back in the
-pending queue and retries in order on the next flush.
-It still acknowledges an identical retry of a stored message, including
+pending queue. It retries in order after 30 seconds, doubling the wait up
+to five minutes while the inbox stays full. The delay applies only to
+that message and resets on restart.
+The receiver still acknowledges an identical retry of a stored message, including
 the one that filled the inbox. Reading releases space without deleting mail.
 Removing the contact forgets the local history. During a group move the old
 holder waits for the Mochis host to acknowledge each batch before release.
@@ -658,7 +660,12 @@ A withdrawal arriving first prevents a late offer with that id from
 reopening the request. The holder sends `contact.cancel` to the contact.
 When a contact moves, the asking machine keeps its own threads' requests
 so the owner can still withdraw them there. It forwards withdrawals made
-while the move was in progress. The new holder retries even when
+while the move was in progress. An early withdrawal from the asking member
+also applies when the new host imports a request. If another request
+arrives during the move, the member keeps its copy and offers an updated
+snapshot before releasing the contact. Withdrawing a request ends only a
+conversation that request created. A late answer that reused a conversation
+marks it with `reusedRelation`. The new holder retries even when
 the previous holder never received a receipt for the original request.
 Group retries last up to seven days from withdrawal, including when a
 member needs an update to understand `withdraw`. Expiry stops retrying

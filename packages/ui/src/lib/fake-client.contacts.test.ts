@@ -418,6 +418,23 @@ test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what e
   expect(await refusal(client.call('collaboration.ask', { threadId: 't-trace', contact: 'Chris Brown', text: 'Docs' }))).toEqual({ code: RpcErrorCode.Refused, field: 'threadId' });
 });
 
+test.each(['sender', 'recipient'])('a queued message waits while the %s policy disables Contacts', async side => {
+  const { gateway, outside } = await routedClients();
+  const locked = side === 'sender' ? gateway : outside;
+  const policy = await locked.call('policy.get', {});
+  const coreId = 'core-outside';
+  gateway.setContactConnected(coreId, false);
+  await gateway.call('contacts.message', { coreId, text: 'Ready?', requestId: 'waiting' });
+  locked.changePolicy({ ...policy, present: true, file: 'policy.json', values: { network: { contacts: false } }, locked: ['network.contacts'] });
+  gateway.setContactConnected(coreId, true);
+  expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('pending');
+  expect((await outside.call('contacts.history', { coreId: 'core-gateway' })).messages).toHaveLength(0);
+  locked.changePolicy(policy);
+  gateway.setContactConnected(coreId, false);
+  gateway.setContactConnected(coreId, true);
+  expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('delivered');
+});
+
 test('reconnecting flushes private messages once, skipping cancelled messages', async () => {
   const { gateway, outside } = await routedClients();
   const request = { coreId: 'core-outside', text: 'Ready?', requestId: 'first' };

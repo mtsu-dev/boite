@@ -28,7 +28,7 @@ type Frame = { t: 'req'; id: string; body: string; signature: string } | { t: 'r
 
 export interface LinkSocket { send(data: string): unknown; close(code?: number, reason?: string): void; terminate?(): void }
 /** The guest's end of a link: `since` is when it opened, `pingedAt` when the host was last asked for a sign of life. */
-interface DialedLink { socket: TextSocket | null; state: 'connecting' | 'connected'; routeId: string; since: number; pingedAt: number; capsTimer: ReturnType<typeof setTimeout> | null }
+interface DialedLink { lan: boolean; socket: TextSocket | null; state: 'connecting' | 'connected'; routeId: string; since: number; pingedAt: number; capsTimer: ReturnType<typeof setTimeout> | null }
 /** A lost link is dialed again at once, once in this long: a host that takes the dial and drops it is not hammered. */
 const REDIAL_AT_ONCE_MS = 5_000;
 /**
@@ -65,7 +65,7 @@ export class ContactLinks {
   /** When each host was last dialed again at once. */
   readonly #redialed = new Map<string, number>();
   /** Host side: the link each guest keeps to this core, by the guest's id. */
-  readonly #hosted = new Map<string, { routeId: string; socket: LinkSocket; heardAt: number; beats: boolean }>();
+  readonly #hosted = new Map<string, { lan: boolean; routeId: string; socket: LinkSocket; heardAt: number; beats: boolean }>();
   /** Per-contact backoff state and exact retry timers so transient drops recover without 1s tick quantization. */
   readonly #waits = new Map<string, { failures: number; nextAt: number }>();
   readonly #retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -129,11 +129,11 @@ export class ContactLinks {
       this.#core.coordination.bridge.disconnect(previous.routeId);
       previous.socket.close(1000, 'replaced by a newer link');
     }
-    this.#hosted.set(data.coreId, { routeId: data.routeId, socket, heardAt: Date.now(), beats: false });
+    this.#hosted.set(data.coreId, { lan: !!contact.lan, routeId: data.routeId, socket, heardAt: Date.now(), beats: false });
     const route: BridgeRoute = {
       id: data.routeId,
       sendEvent: (_name, payload: RpcEvents['collaboration.bridge.request']) => {
-        assertContacts(this.#core);
+        assertContacts(this.#core, undefined, contact.lan);
         socket.send(JSON.stringify({ t: 'req', id: payload.requestId, body: payload.body, signature: payload.signature } satisfies Frame));
       },
     };
@@ -147,8 +147,10 @@ export class ContactLinks {
   frame(data: ContactSocketData['contact'], raw: string | Buffer): void {
     let frame: Partial<Extract<Frame, { t: 'res' }>> | Partial<Extract<Frame, { t: 'req' }>>;
     try { frame = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8')) as typeof frame; } catch { return; }
+    const hosted = this.#hosted.get(data.coreId);
+    if (hosted?.routeId !== data.routeId || contactsOff(this.#core, hosted.lan)) return;
     this.heard(data);
-    if (contactsOff(this.#core) || typeof frame?.id !== 'string' || typeof frame.body !== 'string' || typeof frame.signature !== 'string') return;
+    if (typeof frame?.id !== 'string' || typeof frame.body !== 'string' || typeof frame.signature !== 'string') return;
     if (frame.t === 'req') { this.#store.background(this.#answer(data, { id: frame.id, body: frame.body, signature: frame.signature })); return; }
     if (frame.t !== 'res' || typeof frame.status !== 'number') return;
     try { this.#core.coordination.bridge.reply(frame.id, { status: frame.status, body: frame.body, signature: frame.signature }, { id: data.routeId }); } catch { /* A late or unknown answer. */ }
@@ -186,7 +188,7 @@ export class ContactLinks {
     const headers = this.#store.helloHeaders(contact.coreId);
     const coreId = contact.coreId;
     this.#clearRetryTimer(coreId);
-    const link: DialedLink = { socket: null, state: 'connecting', routeId: `link:${randomUUID()}`, since: 0, pingedAt: 0, capsTimer: null };
+    const link: DialedLink = { lan: !!contact.lan, socket: null, state: 'connecting', routeId: `link:${randomUUID()}`, since: 0, pingedAt: 0, capsTimer: null };
     this.#dialed.set(coreId, link);
     const lost = (error?: unknown) => {
       if (this.#dialed.get(coreId) !== link) return;
@@ -242,14 +244,15 @@ export class ContactLinks {
    * this core. Its `caps` opens the link to this core's own requests, and its `res` answers one of them.
    */
   async #serve(hostId: string, link: DialedLink, socket: TextSocket, data: string): Promise<void> {
+    if (this.#dialed.get(hostId) !== link || contactsOff(this.#core, link.lan)) return;
     let frame: { t?: unknown; id?: unknown; body?: unknown; signature?: unknown; status?: unknown; duplex?: unknown };
     try { frame = JSON.parse(data) as typeof frame; } catch { return; }
     if (frame?.t === 'caps') {
-      if (frame.duplex !== 1 || this.#dialed.get(hostId) !== link || !socket.open) return;
+      if (frame.duplex !== 1 || !socket.open) return;
       this.#core.coordination.bridge.register(hostId, true, {
         id: link.routeId,
         sendEvent: (_name, payload: RpcEvents['collaboration.bridge.request']) => {
-          assertContacts(this.#core);
+          assertContacts(this.#core, undefined, link.lan);
           if (!socket.open) throw unavailable('the link to this contact closed');
           socket.send(JSON.stringify({ t: 'req', id: payload.requestId, body: payload.body, signature: payload.signature } satisfies Frame));
         },
@@ -269,7 +272,7 @@ export class ContactLinks {
     let response: CoordinationBridgeResponse;
     try { response = await this.#core.coordination.forward({ coreId: hostId, body: frame.body, signature: frame.signature }); }
     catch { response = { status: 400, body: '', signature: '' }; }
-    if (socket.open) socket.send(JSON.stringify({ t: 'res', id: frame.id, ...response } satisfies Frame));
+    if (socket.open && this.#dialed.get(hostId) === link && !contactsOff(this.#core, link.lan)) socket.send(JSON.stringify({ t: 'res', id: frame.id, ...response } satisfies Frame));
   }
 
   /** Closes this core's side of a contact's link. */

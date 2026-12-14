@@ -23,6 +23,8 @@ function cursor(value: number): number {
 export class ContactMessages {
   readonly #core: Core;
   #ready = false;
+  /** After an inbox-full receipt, repeated flushes must not immediately resend the same text. */
+  readonly #busy = new Map<string, { seq: number; delay: number; until: number }>();
   readonly #moves = new Map<string, { id: string; addedAt: number; until: number }>();
 
   constructor(core: Core) { this.#core = core; }
@@ -131,13 +133,15 @@ export class ContactMessages {
   }
 
   /** Serialized by ContactStore.flush. A transport failure leaves the same id for the next link. */
-  async flush(coreId: string, peer: () => CoordinationPeer) {
+  async flush(coreId: string, peer: () => CoordinationPeer, now = Date.now) {
     const store = this.#core.contacts;
     while (!store.isClosed) {
       const contact = store.find(coreId);
       if (contact?.capabilities?.directMessages !== 1 || store.linkOf(coreId) !== 'connected') return;
       const row = this.#db.query("SELECT seq,id,text,status FROM contact_messages WHERE peer=? AND status IN ('pending','sending') ORDER BY seq LIMIT 1").get(coreId) as ContactMessage | null;
-      if (!row) return;
+      if (!row) { this.#busy.delete(coreId); return; }
+      const busy = this.#busy.get(coreId);
+      if (busy?.seq === row.seq && now() < busy.until) return;
       if (row.status === 'pending') {
         this.#db.query("UPDATE contact_messages SET status='sending' WHERE seq=?").run(row.seq);
         store.changed();
@@ -154,7 +158,12 @@ export class ContactMessages {
       }
       if (store.isClosed) return;
       if (this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(status, row.seq).changes) store.changed();
-      if (status === 'pending') return;
+      if (status === 'pending') {
+        const delay = busy?.seq === row.seq ? Math.min(300_000, busy.delay * 2) : 30_000;
+        this.#busy.set(coreId, { seq: row.seq, delay, until: now() + delay });
+        return;
+      }
+      this.#busy.delete(coreId);
     }
   }
 
@@ -185,10 +194,7 @@ export class ContactMessages {
     while (!this.#core.contacts.isClosed && this.#core.contacts.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
       const messages = this.batch(contact.coreId, after);
       if (!messages.length) {
-        if (release) {
-          this.forget(contact.coreId);
-          release();
-        }
+        release?.();
         return after;
       }
       const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
@@ -229,6 +235,7 @@ export class ContactMessages {
   }
 
   forget(coreId: string) {
+    this.#busy.delete(coreId);
     for (const key of this.#moves.keys()) if (key.endsWith(`/${coreId}`)) this.#moves.delete(key);
     this.#db.query('DELETE FROM contact_messages WHERE peer=?').run(coreId);
   }

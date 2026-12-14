@@ -199,9 +199,9 @@ function endRelation(ctx: FakeContext, relation: ContactRelation): void {
 }
 
 export function flushFakeMessages(ctx: FakeContext, contact: Contact): void {
-  if (contact.link !== 'connected' || !contactsOn(ctx.settingsInForce()) || (contact.lan && ctx.policy.values.network?.lan === false)) return;
+  if (contact.link !== 'connected' || ctx.policy.values.network?.contacts === false || !contactsOn(ctx.settingsInForce()) || (contact.lan && ctx.policy.values.network?.lan === false)) return;
   const remote = fakeCore(contact.coreId);
-  if (!remote || !contactsOn(remote.settingsInForce())) return;
+  if (!remote || remote.policy.values.network?.contacts === false || !contactsOn(remote.settingsInForce())) return;
   const peer = contactState(remote).contacts.find(entry => entry.coreId === ctx.identity.coreId);
   if (peer?.link !== 'connected' || (peer.lan && remote.policy.values.network?.lan === false)) return;
   deliverMessages(ctx, contact, remote, peer);
