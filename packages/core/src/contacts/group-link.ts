@@ -223,7 +223,7 @@ export class ContactGroupLink {
     // A previous move may have lost the receipt for a batch. Resume the
     // copy between group members even while the outside contact is away.
     // The host may also hold a separate link: only release after proof of the move.
-    const release = () => this.release(contact.coreId, host.coreId);
+    const release = () => this.#release(contact.coreId, host.coreId, requests);
     let copied = 0;
     if (answer?.held === true) {
       copied = await this.#store.messages.transfer(contact, host, answer.inbox, 0, answer.linked === true ? release : undefined);
@@ -284,12 +284,19 @@ export class ContactGroupLink {
    * The contact follows the Bots host now: this member forgets its record, the
    * requests and the relations that moved, keeps its flags and replies, and is
    * reached through the host from now on; the host's copy of the contact names
-   * the relations of its threads. Its own threads' asks stay here as theirs,
-   * sent by the host now (`throughHost`): the owner cancels them here, as any
-   * ask through the host, and the answer comes back to them (`answerHere`).
+   * the relations of its threads. Its own threads keep a copy for cancellations
+   * and answers through the host (`throughHost`, `answerHere`).
    */
-  release(coreId: string, host: string): void {
+  #release(coreId: string, host: string, snapshot: StoredRequest[]): void {
     if (!this.#store.has(coreId)) return;
+    // Keep the source if new asks arrived during the move or inbox copy.
+    // Offer another snapshot immediately. The host merges by id.
+    const offered = new Set(snapshot.map(request => request.id));
+    if (this.#store.requests.list().some(row => row.coreId === coreId && !offered.has(row.id))) {
+      this.#again.add(coreId);
+      return;
+    }
+    this.#store.messages.forget(coreId);
     const holders = this.#store.members.holdersOf(coreId);
     this.#store.drop(coreId);
     this.#store.requests.handOver(coreId, host);
@@ -647,6 +654,7 @@ export class ContactGroupLink {
       return { ...rest, contact: contact.name };
     });
     if (added.length === 0 && !decided) return;
+    this.#store.hostAsks.applyWithdrawals(added);
     this.#store.requests.save([...requests, ...added]);
     this.#store.changed();
     if (decided) for (const request of decided) this.#store.requests.notify(this.#store.requests.view(request), contact.name, []);

@@ -522,12 +522,16 @@ export class ContactRequests {
 
   /** The contact decided a request of this core: the asking thread hears it as a letter, with the thread it may now write to. */
   answered(coreId: string, payload: unknown, threads: AgentContact[], relation?: { id: unknown; thread: AgentContact }): { ok: true } {
-    const answer = payload as { id?: unknown; status?: unknown; project?: { id?: unknown; name?: unknown }; reason?: unknown; decidedBy?: unknown; decidedAt?: unknown } | null;
+    const answer = payload as { id?: unknown; status?: unknown; reusedRelation?: unknown; project?: { id?: unknown; name?: unknown }; reason?: unknown; decidedBy?: unknown; decidedAt?: unknown } | null;
     const requests = this.list();
     const request = requests.find(entry => entry.id === answer?.id && entry.coreId === coreId && entry.direction === 'out');
     if (!request) throw invalidParams('answer.id: expected a request this core sent you');
     // Accepted after this owner cancelled it: the relation it made there ends, since no thread here takes it.
-    if (request.status === 'cancelled' && answer?.status === 'accepted' && typeof relation?.id === 'string' && RELATION_ID.test(relation.id)) this.#store.relations.withdrawn(coreId, relation.id);
+    if (request.status === 'cancelled' && answer?.status === 'accepted' && answer.reusedRelation !== true &&
+        typeof relation?.id === 'string' && RELATION_ID.test(relation.id) &&
+        !this.#store.relations.of(coreId).some(entry => entry.id === relation.id)) {
+      this.#store.relations.withdrawn(coreId, relation.id);
+    }
     if (request.status !== 'pending') return { ok: true };
     if (answer!.status !== 'accepted' && answer!.status !== 'refused') throw invalidParams('answer.status: expected accepted or refused');
     if (!['owner', 'bot', 'match', 'concierge'].includes(answer!.decidedBy as string)) throw invalidParams('answer.decidedBy: expected owner, bot, match or concierge');
@@ -657,6 +661,7 @@ export class ContactRequests {
             id: request.remoteId ?? request.id, status: request.status, decidedBy: request.decidedBy, decidedAt: request.decidedAt,
             ...(request.project ? { project: request.project } : {}), ...(request.reason ? { reason: request.reason } : {}), threads: this.#answerThreads(request),
             ...(request.relation ? { relation: { id: request.relation.id, thread: this.#local(request.relation) } } : {}),
+            ...(request.relation && request.relation.requestId !== request.id ? { reusedRelation: true } : {}),
           });
         }
       } catch (error) {

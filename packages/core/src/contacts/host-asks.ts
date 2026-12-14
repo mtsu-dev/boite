@@ -451,20 +451,35 @@ export class ContactHostAsks {
     const request = requests.find(entry => entry.id === id && entry.direction === 'out' && (entry.askedBy === undefined ? entry.from.coreId === peer.coreId : entry.askedBy === peer.coreId));
     if (!request) { this.#keepWithdrawn(peer.coreId, id); return { ok: true }; }
     if (request.status !== 'pending' && request.status !== 'accepted') return { ok: true };
-    const left = request.status === 'pending' && request.stage !== 'bot' && request.pendingHost === undefined;
     const relation = request.status === 'accepted' ? request.relation : undefined;
-    Object.assign(request, { status: 'cancelled', decidedAt: Date.now() });
-    for (const key of ['stage', 'plan', 'pendingHost', 'pendingSend', 'pendingHolder', 'pendingMember', 'relation'] as const) delete request[key];
     const holder = request.holder !== undefined && request.holder !== peer.coreId ? request.holder : undefined;
     const linked = request.holder === undefined && this.#store.has(request.coreId);
+    this.#cancel(request, Date.now(), linked);
     if (holder) request.cancelTo = [holder];
-    else if (left && linked) request.pendingCancel = true;
     this.#store.requests.save(requests);
     this.#store.changed();
     if (holder) this.withdraw(id);
     if (request.pendingCancel) this.#store.flush(request.coreId);
-    if (relation && linked) this.#store.relations.end(entry => entry.coreId === request.coreId && entry.id === relation.id, 'The request that made this relation was withdrawn');
+    if (relation && linked) this.#store.relations.end(entry => entry.coreId === request.coreId && entry.id === relation.id && entry.requestId === id, 'The request that made this relation was withdrawn');
     return { ok: true };
+  }
+
+  /** A member can withdraw through the group before a previous host hands us its snapshot. */
+  applyWithdrawals(added: StoredRequest[]): void {
+    const early = this.#withdrawnAsks();
+    for (const request of added) {
+      if (request.direction !== 'out' || (request.status !== 'pending' && request.status !== 'accepted')) continue;
+      const withdrawal = early.find(row => row.id === request.id && row.from === request.from.coreId);
+      if (!withdrawal) continue;
+      this.#cancel(request, withdrawal.at, true);
+    }
+  }
+
+  #cancel(request: StoredRequest, at: number, linked: boolean): void {
+    if (linked && request.status === 'pending' && request.stage !== 'bot' && !request.pendingHost) request.pendingCancel = true;
+    request.status = 'cancelled';
+    request.decidedAt = at;
+    for (const key of ['stage', 'plan', 'pendingHost', 'pendingSend', 'pendingHolder', 'pendingMember', 'relation'] as const) delete request[key];
   }
 
   #withdrawnAsks(): Withdrawn[] {

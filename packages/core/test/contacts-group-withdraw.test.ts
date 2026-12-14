@@ -218,8 +218,7 @@ test('a member\'s own ask sent before its contact moved to the Mochis host stays
   expect(incoming('Is alpha on 8080?')).toHaveLength(1);
 }, 90000);
 
-test('a member\'s own ask follows its contact through a second Mochis host and back home: cancelled from the member each time, sent once', async () => {
-  const { a, x, c, aClient, ids: [first, second], incoming } = await asked(['First move question', 'Back home question']);
+async function thirdMember(a: TestCore, x: TestCore): Promise<TestCore> {
   const y = await startTestCore();
   cores.push(y);
   named(y, 'pc-yankee');
@@ -228,6 +227,13 @@ test('a member\'s own ask follows its contact through a second Mochis host and b
   await y.core.group.join((await a.core.group.invite()).invite);
   const members = [a, x, y];
   await waitFor(() => members.every(side => side.core.group.peers().length === 2), 10000);
+  return y;
+}
+
+test('a member\'s own ask follows its contact through a second Mochis host and back home: cancelled from the member each time, sent once', async () => {
+  const { a, x, c, aClient, ids: [first, second], incoming } = await asked(['First move question', 'Back home question']);
+  const y = await thirdMember(a, x);
+  const members = [a, x, y];
   await moveTo(members, a, x, aClient, c);
   await moveTo(members, x, y, aClient, c);
   expect(requestOn(y, first)).toMatchObject({ status: 'pending' });
@@ -258,4 +264,71 @@ test('a cancellation between the handover snapshot and release reaches the new h
   expect(requestOn(a, id)?.status).toBe('cancelled');
   await waitFor(() => incoming('During the move')[0]?.status === 'cancelled', 10000);
   expect(requestOn(x, id)?.status).toBe('cancelled');
+}, 60000);
+
+test('a withdrawal received before the second host imports the snapshot wins', async () => {
+  const { a, x, c, aClient, ids: [id], incoming } = await asked(['During the second move', 'Another question']);
+  const y = await thirdMember(a, x);
+  const members = [a, x, y];
+  await moveTo(members, a, x, aClient, c);
+  const request = x.core.coordination.request.bind(x.core.coordination);
+  x.core.coordination.request = (peer, method, params) => method === 'contact.cancel'
+    ? Promise.reject(new Error('old link gone')) : request(peer, method, params);
+  intercept(x, 'hand', async send => {
+    await aClient.call('contacts.cancelRequest', { id });
+    await waitFor(() => requestOn(a, id)?.cancelTo === undefined, 10000);
+    return send();
+  });
+  await moveTo(members, x, y, aClient, c);
+  expect(requestOn(y, id)?.status).toBe('cancelled');
+  await waitFor(() => incoming('During the second move')[0]?.status === 'cancelled', 10000);
+}, 90000);
+
+test('an ask created after the snapshot moves to the host before release', async () => {
+  const { a, x, c, aClient, aThread, cId, incoming } = await asked(['Before move', 'Another request']);
+  let id = '';
+  intercept(a, 'hand', async send => {
+    const reply = await send();
+    if (!id) {
+      // The old link cannot deliver the ask. The new host must take it.
+      a.core.contacts.flush = () => {};
+      id = a.core.contacts.requests.ask({ threadId: aThread, contact: cId, text: 'After snapshot' }).id;
+    }
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(id).not.toBe('');
+  expect(requestOn(x, id)).toMatchObject({ status: 'pending' });
+  await waitFor(() => incoming('After snapshot').length === 1, 10000);
+  expect(await aClient.call('contacts.cancelRequest', { id })).toEqual({ cancelled: true });
+  await waitFor(() => incoming('After snapshot')[0]?.status === 'cancelled', 10000);
+}, 60000);
+
+test('withdrawing a second relayed ask preserves the original conversation before and after the answer', async () => {
+  const { a, x, c, aClient, aThread, cThread, cId, xId } = await group(true);
+  const ask = (text: string) => aClient.call('collaboration.ask', { threadId: aThread, target: `${cId}/${cThread}`, text });
+  const first = await ask('Open the conversation');
+  await waitFor(() => requestOn(a, first.id)?.status === 'accepted', 10000);
+  const original = x.core.contacts.relations.of(cId)[0]!;
+  expect(original.requestId).toBe(first.id);
+  intercept(x, 'answer', async () => { throw new Error('member offline'); });
+  const second = await ask('While the member is offline');
+  await waitFor(() => requestOn(x, second.id)?.status === 'accepted', 10000);
+  await aClient.call('contacts.cancelRequest', { id: second.id });
+  await waitFor(() => requestOn(x, second.id)?.status === 'cancelled', 10000);
+  expect(x.core.contacts.relations.of(cId)).toEqual([original]);
+  const send = c.core.coordination.request.bind(c.core.coordination);
+  let hold = true;
+  c.core.coordination.request = (peer, method, params) => hold && method === 'contact.answer'
+    ? Promise.reject(new Error('waiting for the host')) : send(peer, method, params);
+  const third = await ask('While the host is offline');
+  const copy = () => c.core.contacts.requests.list().find(row => row.remoteId === third.id);
+  await waitFor(() => copy()?.status === 'accepted', 10000);
+  await aClient.call('contacts.cancelRequest', { id: third.id });
+  await waitFor(() => requestOn(x, third.id)?.status === 'cancelled', 10000);
+  hold = false;
+  c.core.contacts.flush(xId);
+  await waitFor(() => !copy()?.pendingSend, 10000);
+  expect(x.core.contacts.relations.untold(cId)).toEqual([]);
+  expect(c.core.contacts.relations.of(xId).map(row => row.id)).toEqual([original.id]);
 }, 60000);
