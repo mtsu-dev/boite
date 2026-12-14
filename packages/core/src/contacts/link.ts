@@ -46,7 +46,7 @@ const REDIAL_MAX_MS = 60_000;
 export interface LinkOwner {
   readonly isClosed: boolean;
   readonly started: boolean;
-  find(coreId: string): { coreId: string; name: string; role: 'host' | 'guest'; url?: string; publicKey: string } | undefined;
+  find(coreId: string): { coreId: string; name: string; role: 'host' | 'guest'; url?: string; lan?: true; publicKey: string } | undefined;
   has(coreId: string): boolean;
   /** The contact was just heard from on a new link: its sync goes again. */
   seen(coreId: string): void;
@@ -120,7 +120,7 @@ export class ContactLinks {
   /** The guest's socket is open: it becomes the bridge route for that contact, replacing an older one. */
   attach(data: ContactSocketData['contact'], socket: LinkSocket): void {
     const contact = this.#store.find(data.coreId);
-    if (this.#store.isClosed || contactsOff(this.#core) || !contact || contact.role !== 'host') { socket.close(1008, 'not a contact'); return; }
+    if (this.#store.isClosed || contactsOff(this.#core, contact?.lan) || !contact || contact.role !== 'host') { socket.close(1008, 'not a contact'); return; }
     // A probe's only frame proves this core's key (`dialProven`), which hangs up on any other; a link is told it carries both ways.
     if (data.proof) socket.send(JSON.stringify({ t: 'proof', signature: data.proof }));
     else socket.send(JSON.stringify({ t: 'caps', duplex: 1 } satisfies Frame));
@@ -182,7 +182,7 @@ export class ContactLinks {
   // -- The link: the guest's side.
 
   dial(contact: NonNullable<ReturnType<LinkOwner['find']>>): void {
-    if (this.#store.isClosed || !this.#store.started || contact.role !== 'guest' || contact.url === undefined || this.#dialed.has(contact.coreId) || contactsOff(this.#core)) return;
+    if (this.#store.isClosed || !this.#store.started || contact.role !== 'guest' || contact.url === undefined || this.#dialed.has(contact.coreId) || contactsOff(this.#core, contact.lan)) return;
     const headers = this.#store.helloHeaders(contact.coreId);
     const coreId = contact.coreId;
     this.#clearRetryTimer(coreId);
@@ -215,8 +215,8 @@ export class ContactLinks {
     // The hello rides in the upgrade's headers. The name is checked again at each dial (its DNS answer may have left
     // the tailnet since the join), and the policy once the link opens: contacts turned off drop it, to be dialed later.
     const url = contact.url;
-    dialContact(this.#core, url, headers).then(socket => {
-      if (this.#store.isClosed || this.#dialed.get(coreId) !== link || (contactsOff(this.#core) && this.#dialed.delete(coreId))) { socket.close(1000); return; }
+    dialContact(this.#core, url, headers, contact.lan).then(socket => {
+      if (this.#store.isClosed || this.#dialed.get(coreId) !== link || (contactsOff(this.#core, contact.lan) && this.#dialed.delete(coreId))) { socket.close(1000); return; }
       link.socket = socket;
       link.state = 'connected';
       link.since = link.pingedAt = Date.now();

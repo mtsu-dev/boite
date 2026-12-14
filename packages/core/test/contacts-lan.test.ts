@@ -262,6 +262,50 @@ test('two owners link with a local network invitation: both keep it, the link ho
   expect(host.core.contacts.wantsLan()).toBe(false);
 }, 30000);
 
+test('LAN policy covers joining, repairs, active links and retries on both ends', async () => {
+  const host = await lanHost(), guest = await lanHost();
+  const hc = await host.harness.connect(), gc = await guest.harness.connect();
+  host.core.contacts.lanUrl = async () => host.harness.url;
+  const hostId = host.core.coordination.card().coreId;
+  const guestId = guest.core.coordination.card().coreId;
+  const invite = await hc.call('contacts.invite', { lan: true });
+  const allow = (side: typeof guest, lan: boolean) => {
+    writeFileSync(side.policyFile, JSON.stringify({ network: { lan } }));
+    side.core.policy.reload();
+  };
+  allow(guest, false);
+  const blocked = { rpc: { data: { policy: 'network.lan', file: guest.policyFile } } };
+  expect((await rejection(gc.call('contacts.join', { link: invite.link }))).reason).toMatchObject(blocked);
+  expect(host.core.contacts.liveInvites()).toHaveLength(1);
+  allow(guest, true);
+  // This fixture reaches the main listener even after the private listener stops.
+  allow(host, false);
+  expect(await thrown(gc.call('contacts.join', { link: invite.link }))).toThrow('network.lan');
+  expect(host.core.contacts.liveInvites()).toHaveLength(1);
+  allow(host, true);
+  await gc.call('contacts.join', { link: invite.link });
+  const connected = () => guest.core.contacts.linkOf(hostId) === 'connected' && host.core.contacts.linked(guestId);
+  await waitFor(connected);
+  allow(guest, false);
+  expect(guest.core.contacts.linked(hostId)).toBe(false);
+  guest.core.contacts.dial(guest.core.contacts.find(hostId)!);
+  expect(guest.core.contacts.linkOf(hostId)).toBe('offline');
+  expect(guest.core.contacts.links.dialing(hostId)).toBeUndefined();
+  const peer = guest.core.contacts.peers().find(entry => entry.coreId === hostId)!;
+  expect((await rejection(guest.core.coordination.request(peer, 'directory', {}))).reason).toMatchObject(blocked.rpc);
+  lanSeen.interfaces = () => HOME;
+  lanSeen.sys = null;
+  const repair = gc.call('contacts.update', { coreId: hostId, url: 'http://192.168.1.30:4317' });
+  expect((await rejection(repair)).reason).toMatchObject(blocked);
+  expect(guest.core.contacts.find(hostId)?.url).toBe(host.harness.url);
+  allow(guest, true);
+  await waitFor(connected);
+  allow(host, false);
+  expect(host.core.contacts.linked(guestId)).toBe(false);
+  allow(host, true);
+  await waitFor(connected);
+}, 30000);
+
 test('a local network link to a network this machine is not on is refused before any dial, and the invitation stays unspent', async () => {
   const { host, guestClient, hostClient } = await linkedOnLan();
   host.core.contacts.lanUrl = async () => `http://10.123.45.6:${host.server.port}`;

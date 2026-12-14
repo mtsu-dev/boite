@@ -47,8 +47,8 @@ function funnelFailure(error: unknown, invite: Invitation): { message: string; r
 
 /** The guest's side: spends the link's token on its host, then keeps the host as a contact and dials it. */
 export async function joinContact(store: ContactStore, core: Core, link: string): Promise<Contact> {
-  assertContacts(core);
   const invite = decodeInvite(link);
+  assertContacts(core, 'contacts.join', invite.lan);
   const self = store.card();
   if (invite.coreId === self.coreId) throw invalidParams('link: this invitation is this core\'s own', { field: 'link' });
   if (store.has(invite.coreId)) throw refused('link: already a contact; remove it first to link again');
@@ -72,7 +72,7 @@ async function spendInvite(store: ContactStore, core: Core, invite: Invitation, 
   type Reply = { nonce?: unknown; card?: unknown; error?: unknown; now?: unknown };
   // The clock retry and Funnel's DNS fallback can both send after contacts were switched off.
   const send = ((url, init) => {
-    assertContacts(core);
+    assertContacts(core, 'contacts.join', invite.lan);
     return fetch(url, init);
   }) as typeof fetch;
   /** One signed join, dated by what is known of the inviter's clock, and its signed answer. */
@@ -173,6 +173,7 @@ export async function joinRequest(store: ContactStore, core: Core, request: Requ
     if (!live) throw refused('token: this invitation was already used, cancelled or expired; ask for a new one');
     // A local network invitation: this core keeps its private listener open for the guest it brings.
     const lan = live[1].lan === true;
+    if (lan) core.policy.assert(core.policy.networkOff('lan'), 'network.lan', 'contacts.join');
     if (!verify(null, Buffer.from(`${JOIN_INPUT}${raw}`), card.publicKey, Buffer.from(signature, 'base64'))) throw invalidParams('signature: expected the card\'s key to sign the join');
     store.fresh(guest, nonce, body.at);
     // Spent before anything else changes: a second join with the same link finds nothing.

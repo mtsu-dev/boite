@@ -38,7 +38,7 @@ import { TailscaleStateCache } from './tailscale-cache.ts';
 import { ContactReach } from './reach.ts';
 import { checkTier } from './tier.ts';
 import { announcedOrigin, dialsThisCore, hostOrigin, OriginsTold, repairedOrigin } from './origin.ts';
-import { LanHolds, lanListening, lanOrigin, lanState } from './lan-listener.ts';
+import { LanHolds, lanListening, lanOrigin, lanState, refreshLanLinks } from './lan-listener.ts';
 import { fingerprintWords } from './words.ts';
 import { contactHello, CONTACT_LINK_ROUTE, HELLO_INPUT, type ContactSocketData } from './link-hello.ts';
 import { ContactLinks, type LinkSocket } from './link.ts';
@@ -158,9 +158,7 @@ export class ContactStore implements LinkedContacts {
       this.groupLink.sweep(true);
       this.hostAsks.retry();
     });
-    watchContacts(core, off => this.#switched(off), () => {
-      if (this.#started && !this.#closed) { this.relisten(true); this.changed(); }
-    });
+    watchContacts(core, off => this.#switched(off), () => refreshLanLinks(core, this));
   }
 
   #switched(off: boolean): void {
@@ -316,6 +314,7 @@ export class ContactStore implements LinkedContacts {
   /** The host side keeps no URL: it reaches a guest only while the guest's link is open. */
   linked(coreId: string): boolean {
     const contact = this.find(coreId);
+    if (contact?.lan && this.#core.policy.networkOff('lan')) return false;
     return contact?.role === 'guest' || this.links.hosts(coreId);
   }
 
@@ -349,6 +348,7 @@ export class ContactStore implements LinkedContacts {
     return contact ? this.#linkState(contact) : this.members.relayedOf(coreId).some(entry => entry.link === 'connected') ? 'connected' : 'offline';
   }
   #linkState(contact: StoredContact): Contact['link'] {
+    if (contact.lan && this.#core.policy.networkOff('lan')) return 'offline';
     if (contact.role === 'host') return this.links.hosts(contact.coreId) ? 'connected' : 'offline';
     return this.links.dialing(contact.coreId) ?? (this.#started && !this.#closed ? 'connecting' : 'offline');
   }
@@ -507,7 +507,7 @@ export class ContactStore implements LinkedContacts {
     const url = repaired?.url;
     if (url !== undefined) {
       // The origin's DNS check awaited: the owner may have switched contacts off, or another rename taken the name.
-      assertContacts(this.#core);
+      assertContacts(this.#core, 'contacts.update', repaired?.lan);
       if (taken()) throw invalidParams('name: expected a name no other contact has', { field: 'name' });
     }
     const contact = this.#mutate(params.coreId, entry => {

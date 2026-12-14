@@ -45,9 +45,10 @@ export function migrateGroupPeer(core: Core, peer: CoordinationPeer): void {
  */
 export function policedRoutes(core: Core, peer: CoordinationPeer, operation?: string): string[] | null {
   const routes = core.group.routes(peer.coreId);
-  const contact = core.contacts.isRelayPeer(peer) || (routes === null && core.contacts.has(peer.coreId));
+  const direct = routes === null ? core.contacts.find(peer.coreId) : undefined;
+  const contact = direct !== undefined || core.contacts.isRelayPeer(peer);
   const contactOperation = operation?.startsWith('contact.') || operation?.startsWith('relay.');
-  if (contact || contactOperation === true) assertContacts(core, peer.name);
+  if (contact || contactOperation === true) assertContacts(core, peer.name, direct?.lan);
   core.policy.assert(!contact && routes !== null && core.policy.networkOff('groups'), 'network.groups', peer.name);
   return routes;
 }

@@ -8,6 +8,19 @@ import type { ContactLanState } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { unavailable } from '../errors.ts';
 import { lanRefusal } from './lan.ts';
+import type { ContactStore } from './store.ts';
+
+/** A LAN-only policy change leaves Tailscale and Funnel links alone. */
+export function refreshLanLinks(core: Core, store: ContactStore): void {
+  if (!store.started || store.isClosed) return;
+  store.relisten(true);
+  for (const contact of store.list()) {
+    if (!contact.lan) continue;
+    if (core.policy.networkOff('lan')) store.unlink(contact.coreId);
+    else if (contact.role === 'guest') store.dial(contact);
+  }
+  store.changed();
+}
 
 /** What a local network invitation would name now, or why none can be made. */
 export function lanState(core: Core): ContactLanState {
