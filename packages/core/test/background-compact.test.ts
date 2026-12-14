@@ -679,6 +679,47 @@ describe('background compaction', () => {
     } finally { restore(); client.close(); }
   });
 
+  test('an agent that compacts in the background by itself still gets a copy with no limit to start its own', async () => {
+    let copies = 0;
+    const restore = setDriver('echo', { ...echoDriver, capabilities: { ownBackgroundCompaction: () => true }, startTurn(ctx) {
+      if (isCopy(ctx)) copies += 1;
+      return echoDriver.startTurn(ctx);
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['turn-end'] } });
+      await turn(client, threadId, 'short');
+      await waitFor(() => copies > 0 || h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact');
+      expect(copies).toBe(1);
+      expect(await compactions(client, threadId)).toHaveLength(0);
+    } finally { restore(); client.close(); }
+  });
+
+  test('a copy that no longer fits once the limit passed while it ran leaves the thread to compact anyway', async () => {
+    const gate = Promise.withResolvers<void>();
+    let copies = 0;
+    const restore = setDriver('echo', { ...echoDriver, capabilities: {}, startTurn(ctx) {
+      if (!isCopy(ctx)) return echoDriver.startTurn({ ...ctx, step: undefined });
+      copies += 1;
+      return { done: gate.promise.then(() => echoDriver.startTurn(ctx).done), stop: () => gate.resolve() };
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await turn(client, threadId, 'x'.repeat(760));
+      const generation = h.core.journal.getThread(threadId)!.sessionGeneration ?? 0;
+      await turn(client, threadId, 'z'.repeat(1300));
+      expect(copies).toBe(1);
+      // The limit's own moment passes first and finds the copy still running, so only its end can act.
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const log = spyOn(h.core, 'log');
+      gate.resolve();
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) > generation || h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact');
+      expect(log.mock.calls.some(([, message]) => message.includes('would not fit under the limit'))).toBe(true);
+    } finally { gate.resolve(); restore(); client.close(); }
+  });
+
   test('off, a thread near its limit starts no copy', async () => {
     let copies = 0;
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {

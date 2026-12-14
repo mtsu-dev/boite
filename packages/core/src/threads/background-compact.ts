@@ -448,7 +448,7 @@ export class BackgroundCompaction {
     const tokens = at.tokens;
     // Less than when the copy started: the agent compacted by itself.
     if (tokens !== null && tokens < source.tokens) return 'the context shrank';
-    if (tokens !== null && !fits(limit, tokens - source.tokens, copy.ready)) return 'the summary and what came after it would not fit under the limit';
+    if (tokens !== null && !fits(limit, tokens - source.tokens, copy.ready)) return NO_ROOM;
     return null;
   }
 
@@ -487,8 +487,9 @@ export class BackgroundCompaction {
     if (provider.protocol !== 'echo' && provider.protocol !== 'claude-sdk' && getDriver(provider.protocol).forkSession === undefined) return false;
     let account: Account;
     try { account = this.#core.accounts.require(thread.accountId); } catch { return false; }
-    // The agent compacts in the background by itself (Codex): a copy would only race it.
-    if (this.#ownBackground(provider, account, thread)) return false;
+    // The agent compacts in the background by itself from the start of the band (Codex): a copy there would only race it.
+    // Its own compaction needs the limit; with none, or at an idle moment below the band, the copy is Boite's.
+    if (limit !== null && tokens >= BACKGROUND_COMPACT.startRatio * limit && this.#ownBackground(provider, account, thread)) return false;
     const copy: Copy = {
       source: {
         sessionId: checkpoint.sessionId, generation: thread.sessionGeneration ?? 0, providerId: thread.providerId, accountId: thread.accountId,
@@ -596,7 +597,14 @@ export class BackgroundCompaction {
     copy.handle = null;
     const current = this.#core.journal.getThread(thread.id);
     const stale = current === null ? 'the thread is gone' : !this.enabled(current) ? 'the setting is off' : this.#stale(current, copy, this.limit(current));
-    if (stale !== null) { this.#drop(thread.id, stale); return; }
+    if (stale !== null) {
+      // Counted, so a summary too large to ever fit stops new copies and the thread compacts the usual way.
+      if (stale === NO_ROOM) this.#failures.set(thread.id, (this.#failures.get(thread.id) ?? 0) + 1);
+      this.#drop(thread.id, stale);
+      // The limit may have passed while the copy ran: the thread's own moments decide again.
+      if (current !== null) this.threads.autoCompact.recheck(thread.id);
+      return;
+    }
     this.threads.autoCompact.recheck(thread.id);
   }
 
@@ -789,6 +797,8 @@ export class BackgroundCompaction {
     void removeTranscripts(this.#core, [{ accountId: copy.source.accountId, sessionId }]).catch(() => undefined);
   }
 }
+
+const NO_ROOM = 'the summary and what came after it would not fit under the limit';
 
 /**
  * Whether a copy still leaves room once taken: its summary (`postTokens`)
