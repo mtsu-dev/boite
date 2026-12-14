@@ -66,6 +66,7 @@ import { strings as contextMode } from './strings/en/contextMode';
 import { strings as delegation } from './strings/en/delegation';
 import { strings as workflow } from './strings/en/workflow';
 import { strings as composer } from './strings/en/composer';
+import { strings as design } from './strings/en/design';
 import { strings as rightPanel } from './strings/en/rightPanel';
 import { strings as changes } from './strings/en/changes';
 import { strings as tasks } from './strings/en/tasks';
@@ -175,6 +176,7 @@ export const strings = {
   ...delegation,
   ...workflow,
   ...composer,
+  ...design,
   ...rightPanel,
   ...changes,
   ...tasks,

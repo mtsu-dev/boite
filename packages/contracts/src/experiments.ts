@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -67,6 +67,7 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'background-compaction': 'nightly',
   'device-stream': 'nightly',
   'work-details': 'nightly',
+  design: 'nightly',
 };
 
 /**
@@ -172,6 +173,7 @@ declare global {
   const __BOITE_HAS_AUTO_GOAL__: boolean | undefined;
   const __BOITE_HAS_CONTACTS__: boolean | undefined;
   const __BOITE_HAS_TEAMS__: boolean | undefined;
+  const __BOITE_HAS_DESIGN__: boolean | undefined;
 }
 
 /** The kind this bundle was compiled as, or null when it runs from source. */
@@ -210,6 +212,7 @@ export const FEATURE_CUTS: Partial<Record<ExperimentId, { ui: boolean; core: boo
   'auto-goal': { ui: true, core: true },
   contacts: { ui: true, core: false },
   teams: { ui: true, core: true },
+  design: { ui: true, core: true },
 };
 
 const MARKED: string[] = [];

@@ -16,6 +16,8 @@
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { designEntry } from '../lib/design-entry';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
   import { CUSTOMIZE, notePanelUse, panelChoices, panelPlace, usedPanels } from '../lib/panel-choices';
   import { panelSwitch } from '../lib/panel-switch.svelte';
@@ -28,6 +30,7 @@
   import DelegationSurface from './DelegationSurface.svelte';
   import AgentMessagesSurface from './AgentMessagesSurface.svelte';
   import ChangesSurface from './ChangesSurface.svelte';
+  import Deferred from './Deferred.svelte';
   import DeviceSurface from './DeviceSurface.svelte';
   import WindowSurface from './WindowSurface.svelte';
   import FileSurface from './FileSurface.svelte';
@@ -351,7 +354,7 @@
     if (!root?.contains(event.relatedTarget as Node | null)) near = false;
   }}
 >
-  {#if !rightPanel.floating && !over}<PanelResizeHandle {store} bind:dragging />{/if}
+  {#if !rightPanel.floating && !rightPanel.maximized && !over}<PanelResizeHandle {store} bind:dragging />{/if}
 
   <header class="strip" class:file={active?.kind === 'file'} data-panel-move data-testid="panel-titlebar">
     {#if rightPanel.floating}
@@ -485,6 +488,9 @@
       {#if store.openThread?.agentSessionId}
         {#key store.threadKey(store.openThread.id)}<AgentDesk {store} />{/key}
       {/if}
+    {:else if active?.kind === 'design' && designEntry && experimentOn('design')}
+      {@const surface = active}
+      <Deferred part={designEntry.DesignSurface}>{#snippet children(DesignSurface)}<DesignSurface {store} {surface} {panel} />{/snippet}</Deferred>
     {:else if active?.kind === 'agents'}
       <DelegationSurface {store} surface={active} {panel} />
     {:else if active?.kind === 'messages'}

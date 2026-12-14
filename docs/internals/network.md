@@ -44,7 +44,7 @@ the OpenCode server, protected bridges, health checks).
 | 30 | Pull request discovery, watch and done question | GitHub, through the user's `gh` | Sidebar discovery, linked PR panel, `boite pr watch`, merged-PR sweep | Repository, branch, PR URLs, the user's `gh` token | On when `gh` is signed in | Per-project Ask to finish after merge switch | `pullRequests: false` |
 | 31 | Brain sync | The brain checkout's Git remote | Synchronize click; automatic pull when set | Git fetch; a push of local brain commits on manual sync | No | Automatic pull off; Disconnect | None: user-initiated, to a remote the user configured, off by default |
 | 32 | Agent browser | Any site the agent or the user opens; a search page for text typed in its address bar | `boite browser` commands, panel navigation | Page traffic with the profile's cookies | On | None | `agentBrowser: false`; `agentBrowser.searchUrl` sets the search page |
-| 33 | Agent-made HTML previews | Any URL the page references | A client opens a preview or `boite view` page | Client IP, referrer, what the page's script sends | On | None | `previews.remoteResources: false` |
+| 33 | Agent-made HTML previews | Any URL the page references | A client opens an artboard, preview or `boite view` page | Client IP, referrer, what the page's script sends | On | None | `previews.remoteResources: false` |
 | 34 | Group machine-to-machine requests | Other members' public URL, MagicDNS name, tailnet or LAN address | While in a group | Signed and sealed requests | No | Leave the group, `groupBots` off, `BOITE_TAILNET=0` | `network.groups: false` |
 | 35 | Group relay socket | A member reached through another | A client reaching a member it cannot dial | Signed hello, relayed frames | No | Leave the group | `network.groups: false` |
 | 36 | Tailnet name lookup | `100.100.100.100`, the local Tailscale resolver | Computing group addresses | PTR query for the machine's tailnet IP | On when Tailscale is up | `BOITE_TAILNET=0` | None: answered by the Tailscale daemon on the machine |
@@ -67,6 +67,7 @@ the OpenCode server, protected bridges, health checks).
 | 51 | Announcements | `raw.githubusercontent.com/mtsu-dev/boite/announcements/announcements.json`, or `BOITE_ANNOUNCEMENTS_URL` | A client's first `announcements.list`, then at most every 6 h while a client that asked stays connected; nothing at startup | GET, IP | On | None | `updates.app: "off"` or `updates.server: "off"` |
 | 51b | Translate a version note | The [title model](titles.md#which-model-writes-it) through its agent CLI | Translate in Activity or History, on a cache miss | English headings and changes, target language | No | Leave the note in English | `providers.allow` and `providers.deny` |
 | 52 | Mail trigger | `gmailmcp.googleapis.com/mcp/v1` (`search_threads`, `get_message`) through the Gmail server of MCP Servers, with its sign-in as row 48b: `accounts.google.com` (page in the user's browser), `oauth2.googleapis.com` (token, renewal, revocation) | Connect on a Mail trigger or a mochi's access card signs the Gmail server in; then every 15 s per connected mailbox an enabled Mail trigger of an active mochi reads, even with the server off for conversations | The user's own OAuth client ID and secret, the code and PKCE verifier, refresh and access tokens, the `gmail.readonly` scope alone; Gmail searches and message ids; reads only, no mail is sent or changed | No: Connect is a click, and a mochi's setup waits for the owner's Go and sign-in | Disconnect on the trigger stops the reads; Disconnect on the Gmail server in MCP Servers revokes | `mailTriggers: false` or `mcp: false` (no sign-in, read or renewal goes out) |
+| 53 | Figma import | `api.figma.com/v1/files/` | A Design URL import | File key, optional node ID and Figma API token | No | Import a local file | `previews.remoteResources: false` |
 
 ## Flows with no user switch
 
@@ -80,7 +81,7 @@ Each one is either blocked by a policy key or started by the user:
 - Row 32, the agent browser: `agentBrowser`.
 - Row 45, the agent-desktop download: `agentDesktop`.
 - Row 46, model prices for the usage page: `modelPrices`.
-- Row 33, remote resources in previews: `previews.remoteResources`.
+- Rows 33 and 53, remote preview resources and Figma imports: `previews.remoteResources`.
 - Rows 5, 7, 20, 22, 23, 26, 27 and 29, downloads, installs, credential moves
   and reports the user clicks: blocked by `updates.app`, `updates.server`,
   `gateway`, `plugins.install`, `dictation` and `issueReports`.

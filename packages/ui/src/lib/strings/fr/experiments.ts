@@ -34,6 +34,10 @@ export const fr: Translation = {
     'device-stream': {
       title: 'Flux en direct de l’appareil',
       hint: 'Le panneau Appareil affiche en vidéo un téléphone Android branché à cette machine via scrcpy, et lui envoie les touchers, les touches, le texte et le presse-papiers. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
+    design: {
+      title: 'Canvas design',
+      hint: 'Un canvas multi-écrans dans le panneau latéral pour relire des écrans HTML, ajuster les tokens CSS partagés, importer depuis Figma ou Claude Design et épingler des retours dans le chat. Pas encore prêt pour un usage quotidien'
     }
   }
 };

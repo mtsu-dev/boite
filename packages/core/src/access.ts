@@ -4,9 +4,11 @@
  * The owner is the process holding the core token: the shell, the dev client,
  * anything that can read `core.json`. A paired device holds a session token it
  * got through a pairing link, and it is a guest: it reads the threads and their
- * working trees (never writing a file), answers what an agent asks and sends
- * prompts. The one route it changes is the owner's saved subscription
- * gateway, which it may turn on or off and never reconfigure.
+ * working trees (never writing a file, except appending its own review pins to
+ * `.boite/designs/<slug>/design.json` via `design.annotate`, without editing or
+ * removing existing pins), answers what an agent asks and sends prompts. The
+ * one route it changes is the owner's saved subscription gateway, which it may
+ * turn on or off and never reconfigure.
  *
  * An agent holds the per-thread token the core put in the environment of a
  * process its thread launched. It is the narrowest of the three: it reaches

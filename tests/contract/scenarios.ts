@@ -8,6 +8,7 @@
  * text: the words may change, the refusal may not.
  */
 import { COMPOSER_SCENARIOS } from './composer.ts';
+import { DESIGN_SCENARIOS } from './design.ts';
 import { CONTACT_MAIL_SCENARIOS } from './contact-mail.ts';
 import { CONTACTS_BOT_SCENARIOS } from './contacts-bot.ts';
 import { SHARED_SCENARIOS } from './shared-projects.ts';
@@ -38,9 +39,7 @@ import {
   type ProviderSummary,
   type RpcEventName,
   type RpcEvents,
-  type RpcMethodName,
-  type RpcParams,
-  type RpcResult,
+  type RpcMethodName, type RpcParams, type RpcResult,
   type ThreadSummary,
 } from '../../packages/contracts/src/index.ts';
 
@@ -202,6 +201,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   },
   ...SHARED_SCENARIOS,
   ...COMPOSER_SCENARIOS,
+  ...DESIGN_SCENARIOS,
   ...CONTACT_MAIL_SCENARIOS,
   ...CONTACTS_BOT_SCENARIOS,
   ...TEAM_SCENARIOS,

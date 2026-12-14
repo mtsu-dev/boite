@@ -150,8 +150,8 @@ A member keeps to read-only by its provider's strongest means.
 | pi | Nothing: no plan mode and no approvals, and a warning says so |
 
 The members' prompt also tells each to change nothing, start no subagent and not
-write to the parent. A member's guide lists neither the `boite-council` skill nor
-`boite-prove-it`: it starts no council and has no change to prove. A question a member asks gets no answer, at once: nobody reads
+write to the parent. A member's guide lists none of `boite-council`,
+`boite-prove-it` or `boite-design`: it starts no council and edits no checkout. A question a member asks gets no answer, at once: nobody reads
 its thread to reply. On pi only that prompt holds it back. OpenCode's plan agent
 refuses edits and allows every command (`opencode debug agent plan`, 1.19.5,
 2026-11-04), so that prompt alone holds its commands back, and a warning says so.

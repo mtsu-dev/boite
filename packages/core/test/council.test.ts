@@ -116,13 +116,14 @@ test('a member\'s guide lists neither the council skill nor the one about provin
   await owner.call('brain.configure', { path: null, enabled: false, boiteGuide: true });
   h.core.threads.startTurn(threadId, 'First');
   await waitFor(() => d.runs.some(run => run.status === 'done'));
-  for (const skill of ['boite-council: ', 'boite-prove-it: ', 'boite-visual: ']) expect(d.runs[0]!.prompt).toContain(skill);
+  for (const skill of ['boite-council: ', 'boite-prove-it: ', 'boite-visual: ', 'boite-design: ']) expect(d.runs[0]!.prompt).toContain(skill);
   await start();
   await waitFor(() => d.round(1).length === 3);
   for (const run of d.round(1)) {
     expect(run.prompt).toContain('boite-visual: ');
     expect(run.prompt).not.toContain('boite-council');
     expect(run.prompt).not.toContain('boite-prove-it');
+    expect(run.prompt).not.toContain('boite-design');
   }
 });
 

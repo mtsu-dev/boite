@@ -6,6 +6,7 @@
 import type { Component } from 'svelte';
 import { ChartPie, FolderPlus, Gauge, GitBranch, SquareTerminal } from '@lucide/svelte';
 import type { SurfaceKind } from './right-panel.svelte';
+import { experimentOn } from './experiments.svelte';
 import { strings } from './strings';
 import { CARDS, kindName } from './surface-labels';
 import type { ControlId } from './work-prefs.svelte';
@@ -40,7 +41,7 @@ export function controlGroups(owner: boolean, addsProjects = owner): ControlGrou
     { id: 'sidebar.limits', label: strings.usage.limits, icon: Gauge },
     ...(addsProjects ? [{ id: 'sidebar.add-project' as const, label: strings.sidebar.addProject, icon: FolderPlus }] : [])
   ];
-  const panel: ControlEntry[] = CARDS.map((card) => ({ id: `panel.${card.kind}` as ControlId, label: kindName(card.kind), icon: null, kind: card.kind }));
+  const panel: ControlEntry[] = CARDS.filter((card) => card.kind !== 'design' || experimentOn('design')).map((card) => ({ id: `panel.${card.kind}` as ControlId, label: kindName(card.kind), icon: null, kind: card.kind }));
   return [
     { id: 'header', label: strings.controls.header, entries: header },
     { id: 'composer', label: strings.controls.composer, entries: [
