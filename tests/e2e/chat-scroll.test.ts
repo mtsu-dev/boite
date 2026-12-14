@@ -27,7 +27,7 @@ test('sending from history respects reduced motion and preserves the prompt acro
     const box = document.querySelector('${timeline}');
     const prompt = window.__boiteTest.workspace.active.openThread.messages.findLast(message => message.role === 'user');
     const row = box?.querySelector('[data-mid="' + prompt.id + '"]');
-    const inset = Math.min(96, Math.max(48, box.clientHeight * 0.12));
+    const inset = 20;
     return !!row && Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - inset) < 2;
   })()`;
   await page.waitFor(`${aligned} && window.__boiteTest.workspace.active.openThread.status === 'idle'`).catch(async error => {
@@ -122,6 +122,59 @@ for (const phone of [false, true]) {
     }
   }, 30_000);
 
+  test(`a second send moves straight to the new prompt before delivery on ${name}`, async () => {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    const geometry = `(() => {
+      const box = document.querySelector('${timeline}');
+      const row = [...box.querySelectorAll('article.user')].at(-1);
+      const top = box.getBoundingClientRect().top;
+      return [row.getBoundingClientRect().top - top, row.previousElementSibling.getBoundingClientRect().bottom - top];
+    })()`;
+    await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout')`);
+    await page.waitFor(`document.querySelector('[data-testid=prompt-room]') && Math.abs(${geometry}[0] - 20) < 2 && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+    await settled();
+    await page.type('[data-testid=composer-input]', 'Show the next change');
+    const positions = await page.evaluate<number[]>(`new Promise(resolve => {
+      const box = document.querySelector('${timeline}');
+      const client = window.__boiteTest.workspace.active.client;
+      const call = client.call.bind(client);
+      const delivery = new Promise(release => window.deliver = release);
+      client.call = async (method, params) => {
+        if (method === 'turns.start') await delivery;
+        return call(method, params);
+      };
+      // Rebuilding the window can move the text even when scrollTop stays still.
+      const previous = [...box.querySelectorAll('article.user')].at(-1).dataset.mid;
+      const offset = () => {
+        const row = box.querySelector('[data-mid="' + previous + '"]');
+        return row ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : box.clientHeight;
+      };
+      const positions = [offset()], start = performance.now();
+      document.querySelector('[data-testid=composer-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const frame = () => {
+        positions.push(offset());
+        if (performance.now() - start < 600) requestAnimationFrame(frame);
+        else resolve(positions);
+      };
+      requestAnimationFrame(frame);
+    })`);
+    const pending = await page.evaluate<number[]>(geometry);
+    await page.screenshot(join(artifacts, `second-send-${name}.png`));
+    await page.evaluate('window.deliver()');
+    await page.waitFor(`!document.querySelector('[data-mid^="local:"]') && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+    await settled();
+    const delivered = await page.evaluate<number[]>(geometry);
+    expect(positions.every((top, i) => !i || top <= positions[i - 1]! + 1)).toBe(true);
+    expect(Math.abs(pending[0]! - 20)).toBeLessThan(2);
+    // The browser snaps scrolling to whole pixels.
+    expect(pending[1]).toBeLessThan(1);
+    expect(Math.abs(delivered[0]! - pending[0]!)).toBeLessThan(2);
+    expect(delivered[1]).toBeLessThan(1);
+  }, 30_000);
+
   for (const history of ['empty', 'short', 'windowed']) {
     test(`a sent prompt rises smoothly and its response takes the reserved space on ${name}, ${history} history`, async () => {
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
@@ -151,7 +204,7 @@ for (const phone of [false, true]) {
         const store = window.__boiteTest.workspace.active;
         const prompt = store.openThread.messages.findLast(message => message.role === 'user');
         const row = box.querySelector('[data-mid="' + prompt.id + '"]');
-        const inset = Math.min(96, Math.max(48, box.clientHeight * 0.12));
+        const inset = 20;
         return row ? Math.abs(row.getBoundingClientRect().top - box.getBoundingClientRect().top - inset) : Infinity;
       })()`;
       await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=permission-card]')`).catch(async error => {
@@ -175,7 +228,7 @@ for (const phone of [false, true]) {
         message.parts = [{ type: 'text', text: 'Here is the first part of the answer.\\n\\n' }];
       })()`);
       await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=prompt-room]')`);
-      // Keep the prompt inset and answer reserve in sync when the viewport changes. A phone shrinks to 600 px: its
+      // Keep the answer reserve in sync with the prompt when the viewport changes. A phone shrinks to 600 px: its
       // composer card keeps its chips on two rows, and at 480 px the 172 px of timeline left had no room to reserve.
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: phone ? 600 : 1300, deviceScaleFactor: 1, mobile: phone });
       await page.waitFor(`${offset} < 2 && document.querySelector('[data-testid=prompt-room]')`);
