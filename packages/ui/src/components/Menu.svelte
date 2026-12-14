@@ -255,8 +255,8 @@
   /* One head form for every overlay: the section's (above), the ContextMenu's and the palette's groups. */
   /* `.ui-label` pulls its box in by half a line on each side: here that let the first row's ring cover the words. */
   .heading { margin-block: 0; padding: var(--space-1) var(--overlay-row-pad) var(--space-2); color: var(--color-subtle); font-size: var(--text-xs); font-weight: 600; }
-  /* Wide enough that each switch's name holds one line. */
-  .popover.switches { width: min(320px, calc(100vw - 24px)); padding: var(--space-2); }
+  /* Wide enough that each switch's name holds one line ("Conversations from other machines" included, with slack for Windows text metrics). */
+  .popover.switches { width: min(340px, calc(100vw - 24px)); max-width: none; padding: var(--space-2); }
   .menu {
     position: relative;
     display: inline-flex;
