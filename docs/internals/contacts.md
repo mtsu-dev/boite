@@ -603,11 +603,12 @@ sequenceDiagram
    member's next hand commits even for a contact without `moveCheck`. The
    host holds for 7 days at most, like other queued contact work, and
    only while the member is still in the group. A contact without
-   `moveCheck` stops its whole queue on a 503, so it is held for 15
-   minutes only. When the move fails on an independent link, the member
-   shows why it keeps the contact and keeps retrying. A retry keeps the
-   original deadline. A committed retry releases the member even when the
-   contact is offline.
+   `moveCheck` stops its whole queue on a 503, so it is held only until
+   15 minutes after the member's last prepare; such an id arriving later
+   is refused but still proves the move. When the move fails on an
+   independent link, the member shows why it keeps the contact and keeps
+   retrying. A retry never extends the 7-day deadline. A committed retry
+   releases the member even when the contact is offline.
 6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the

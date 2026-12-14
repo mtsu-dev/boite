@@ -18,7 +18,7 @@ export interface Handed {
   mergeId?: string;
   followed?: true;
   relationIds?: string[];
-  waiting?: { since: number; answer: string[]; cancel: string[]; close: string[] };
+  waiting?: { since: number; last?: number; answer: string[]; cancel: string[]; close: string[] };
   grants?: (ContactGrant & { independent?: true })[];
 }
 
@@ -47,7 +47,8 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
   if (offer.prepare === true) {
     // The contact can switch to this link before the member returns with the receipt.
     hand.waiting = {
-      since: hand.waiting?.since ?? Date.now(), // A retry refreshes the ids, never the deadline.
+      since: hand.waiting?.since ?? Date.now(), // A retry refreshes the ids, never the overall deadline.
+      last: Date.now(),
       answer: requests.filter(row => row.direction === 'out').map(row => row.id),
       cancel: requests.flatMap(row => row.direction === 'in' && typeof row.remoteId === 'string' ? [row.remoteId] : []),
       close: relations.map(row => row.id),
@@ -66,16 +67,29 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
  * later without the contact losing a decision.
  */
 export const HANDOVER_HOLD_MS = 7 * 24 * 60 * 60_000;
-/** An older contact (no `moveCheck`, so no `PeerHeld`) stops its whole queue on a 503: it is held only briefly. */
+/**
+ * An older contact (no `moveCheck`, so no `PeerHeld`) stops its whole queue on
+ * a 503: it is held only while the member keeps preparing, and its first held
+ * id proves the move for the member's next retry.
+ */
 export const OLDER_HOLD_MS = 15 * 60_000;
 
 /** The prepared hands of this contact's current admission still waiting for their commit. */
 export function pendingHands(core: Core, coreId: string): Handed[] {
   const held = core.contacts.find(coreId);
   if (!held) return [];
-  const limit = Date.now() - (held.capabilities?.moveCheck === 1 ? HANDOVER_HOLD_MS : OLDER_HOLD_MS);
+  const now = Date.now();
+  const current = held.capabilities?.moveCheck === 1;
+  return preparedHands(core, coreId).filter(hand => hand.waiting!.since > now - HANDOVER_HOLD_MS &&
+    (current || (hand.waiting!.last ?? hand.waiting!.since) > now - OLDER_HOLD_MS));
+}
+
+/** The prepared hands of this contact's current admission from a member still in the group, held or not. */
+function preparedHands(core: Core, coreId: string): Handed[] {
+  const held = core.contacts.find(coreId);
+  if (!held) return [];
   return hands(core).filter(hand => hand.coreId === coreId && hand.mergedInto === held.addedAt && hand.waiting !== undefined &&
-    hand.waiting.since > limit && core.group.peers().some(peer => peer.coreId === hand.from));
+    core.group.peers().some(peer => peer.coreId === hand.from));
 }
 
 /** A letter or receipt the host would refuse waits only when it names a thread of a member whose hand is pending. */
@@ -96,7 +110,8 @@ export function awaitingImport(core: Core, coreId: string, operation: string, pa
   if (!kind) return false;
   const id = (payload as { id?: unknown } | null)?.id;
   if (typeof id !== 'string') return false;
-  const hand = pendingHands(core, coreId).find(row => row.waiting![kind].includes(id));
+  // A late id still proves the move after the hold ended, though the host no longer holds it.
+  const hand = preparedHands(core, coreId).find(row => row.waiting![kind].includes(id));
   if (!hand) return false;
   const known = kind === 'close' ? core.contacts.relations.of(coreId).some(row => row.id === id)
     : core.contacts.requests.list().some(row => row.coreId === coreId &&
@@ -105,7 +120,7 @@ export function awaitingImport(core: Core, coreId: string, operation: string, pa
   const records = hands(core);
   const stored = records.find(row => row.coreId === hand.coreId && row.from === hand.from && row.admission === hand.admission && row.mergeId === hand.mergeId);
   if (stored && !stored.followed) { stored.followed = true; saveHands(core, records); }
-  return true;
+  return pendingHands(core, coreId).some(row => row.mergeId === hand.mergeId && row.from === hand.from);
 }
 
 /** Recover a lost move reply over the host's own authenticated link. */

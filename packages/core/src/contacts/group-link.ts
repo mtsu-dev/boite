@@ -225,10 +225,8 @@ export class ContactGroupLink {
     const offer = { action: 'hand', prepare: true, moved: confirmed, contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
     const answer = await offerHand(this.#core, host, offer, contact.coreId, confirmed);
     if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
-    // A previous move may have lost the receipt for a batch. Resume the
-    // copy between group members even while the outside contact is away.
-    // The host may also hold a separate link: only release after proof of the move.
-    // Reoffer before a stale card can open on the host. Check again before forgetting the source.
+    // Resume a batch whose receipt was lost, even with the contact away; a host with a separate link releases only on proof of
+    // the move. Reoffer before a stale card can open on the host, and check again before forgetting the source.
     const changed = () => {
       if (Bun.deepEquals(before, snapshot(), true)) return false;
       this.#again.add(contact.coreId);
@@ -252,9 +250,10 @@ export class ContactGroupLink {
     try { moved = await this.#core.coordination.request(peer, 'contact.move', { card, signature, mergeId: answer?.mergeId, ...(seated ? { seat: 'guest' } : {}) }) as typeof moved; }
     catch (error) {
       // An older contact that lost the move reply already left this link: say why the member keeps it, and keep trying.
-      if (answer?.mergeId) { this.#stuck.set(contact.coreId, { host: host.coreId, tries: 1, until: 0, reason: `${contact.name} did not take the move; if it runs an older Boite it may already follow the Mochis host, and the move completes once it answers there or updates` }); this.#store.changed(); }
+      const unreachable = error instanceof PeerRefusal && error.message.startsWith('unreachable');
+      if (answer?.mergeId && !unreachable) this.#why(contact.coreId, host.coreId, `${contact.name} did not take the move; if it runs an older Boite it may already follow the Mochis host, and the move completes once it answers there or updates`);
       if (!(error instanceof PeerRefusal)) throw error;
-      if (error.message.startsWith('unreachable')) this.#unreachable(contact.coreId, host.coreId, guest && !seat ? older(contact.name, error.message) : error.message);
+      if (unreachable) this.#unreachable(contact.coreId, host.coreId, guest && !seat ? older(contact.name, error.message) : error.message);
       throw error;
     }
     if (moved?.ok !== true) throw refused('contact.move: waiting for the contact to follow the host');
@@ -277,13 +276,15 @@ export class ContactGroupLink {
   }
 
   #unreachable(coreId: string, host: string, reason: string): void {
+    const before = this.#stuck.get(coreId), tries = before?.host === host ? before.tries + 1 : 1;
+    const until = Date.now() + Math.min(UNREACHABLE_RETRY_MS * 2 ** (tries - 1), UNREACHABLE_MAX_MS);
+    this.#next.set(coreId, until);
+    this.#why(coreId, host, reason, tries, until);
+  }
+  /** The other members read why (`held.ts`); a new host reads it even when the last one heard the same words. */
+  #why(coreId: string, host: string, reason: string, tries = 0, until = 0): void {
     const before = this.#stuck.get(coreId);
-    const tries = before?.host === host ? before.tries + 1 : 1;
-    const wait = Math.min(UNREACHABLE_RETRY_MS * 2 ** (tries - 1), UNREACHABLE_MAX_MS);
-    this.#stuck.set(coreId, { host, tries, reason: reason.slice(0, 300), until: Date.now() + wait });
-    this.#next.set(coreId, Date.now() + wait);
-    // The other members read why (`held.ts`).
-    // A new host reads the reason even when the last one heard the same words.
+    this.#stuck.set(coreId, { host, tries, reason: reason.slice(0, 300), until });
     if (before?.host !== host || before.reason !== reason.slice(0, 300)) this.#store.changed();
   }
 
