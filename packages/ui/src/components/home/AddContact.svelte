@@ -322,6 +322,7 @@
   :global(html[data-motion='reduced']) .under { animation: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
+    :global(.settings .page) .join-row .text { flex: none; }
     .join { flex: none; max-width: none; flex-direction: column; }
     .make { justify-self: stretch; }
     .start, .option, .make, .head button, .join button, .join input, .line button, .waiting button, .open button, .done { min-height: var(--touch-target); }

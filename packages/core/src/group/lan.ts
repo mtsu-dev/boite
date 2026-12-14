@@ -72,6 +72,12 @@ export class LanGate {
     return this.#stops.length > 0;
   }
 
+  /** Read the interfaces once, even when both groups and contacts need listeners. */
+  listeners(member: boolean, contacts: boolean): { lan: string[]; contacts: string[] } {
+    const addresses = this.addresses(member || contacts);
+    return { lan: member ? addresses : [], contacts: contacts ? addresses : [] };
+  }
+
   /**
    * The addresses to listen on now. `wanted` false (no group, or the policy
    * forbids the LAN) stops the watch. On Windows the first call, or the first

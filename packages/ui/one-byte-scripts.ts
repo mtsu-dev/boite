@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { Plugin } from 'vite';
+import { parseSync, Visitor, type Plugin } from 'vite';
 
 /**
  * Keep every emitted script at one byte a character in the engine.
@@ -36,6 +36,29 @@ function copiedScripts(dir: string): string[] {
   });
 }
 
+/** French accents need two UTF-8 bytes on disk and still fit Latin-1 in memory.
+ * Only shorten escapes in string values. A tag can observe a template's raw spelling. */
+function compactCatalogue(file: string, code: string): string {
+  const { program, errors } = parseSync(file, code);
+  if (errors.length) throw new Error(`${file}: ${errors[0]!.message}`);
+  const tagged = new Set<number>();
+  let result = '';
+  let offset = 0;
+  function shorten({ start, end }: { start: number; end: number }) {
+    // Match escaped backslashes in pairs so a literal "\\u00E9" stays literal.
+    const text = code.slice(start, end).replace(/\\\\|\\u00([C-Fc-f][\dA-Fa-f])/g,
+      (match, hex: string | undefined) => hex ? String.fromCharCode(parseInt(hex, 16)) : match);
+    result += code.slice(offset, start) + text;
+    offset = end;
+  }
+  new Visitor({
+    Literal(node) { if (typeof node.value === 'string') shorten(node); },
+    TaggedTemplateExpression(node) { tagged.add(node.quasi.start); },
+    TemplateLiteral(node) { if (!node.expressions.length && !tagged.has(node.start)) shorten(node); },
+  }).visit(program);
+  return result + code.slice(offset);
+}
+
 export function oneByteScripts(): Plugin {
   let publicDir = '';
   return {
@@ -47,6 +70,11 @@ export function oneByteScripts(): Plugin {
     outputOptions(options) {
       return { ...options, charset: 'ascii' };
     },
+    // The minifier applies charset after renderChunk. Include the final encoding
+    // in the catalogue hash so an older cached file never shares its URL.
+    augmentChunkHash(chunk) {
+      if (/^strings\.[a-z]{2}$/.test(chunk.name)) return 'latin1';
+    },
     generateBundle(_options, bundle) {
       const refuse = (fileName: string, found: { char: string; code: string; near: string }, fix: string) => {
         this.error(`${fileName} holds ${JSON.stringify(found.char)} (U+${found.code}), which keeps the whole file at two bytes a character in the engine: ${fix}, near: ${found.near}`);
@@ -57,6 +85,9 @@ export function oneByteScripts(): Plugin {
         : `write it as \\u{${code}} in a string, or as its pair \\u${char.charCodeAt(0).toString(16).toUpperCase()}\\u${char.charCodeAt(1).toString(16).toUpperCase()} in a pattern without the u flag`;
       for (const file of Object.values(bundle)) {
         if (!isScript(file.fileName)) continue;
+        if (file.type === 'chunk' && /^strings\.[a-z]{2}$/.test(file.name) && !file.map) {
+          file.code = compactCatalogue(file.fileName, file.code);
+        }
         const found = wideCharacter(file.type === 'chunk' ? file.code : typeof file.source === 'string' ? file.source : new TextDecoder().decode(file.source));
         if (!found) continue;
         // An asset, such as a `?url` import, is copied without the bundler's escapes.
