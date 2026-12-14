@@ -8,6 +8,7 @@ import { connect } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { EVENT_HEADER } from '../src/agents/runtime.ts';
+import { agentContext } from '../src/agents/context.ts';
 import { batchOf, OUTBOX_MAX, type BotEvent } from '../src/agents/group-host.ts';
 import { MAX_BODY } from '../src/coordination-wire.ts';
 import { makeAgent, settled } from './agent-fixture.ts';
@@ -565,4 +566,25 @@ test('a full outbox goes in requests a member accepts, oldest first, none left b
     left = left.slice(batch.length);
   }
   expect(sent.map(event => event.key)).toEqual(events.map(event => event.key));
+});
+
+test('the mochis of two machines of a group read each other in their blocks, whatever groupBots says, and a letter to the address crosses', async () => {
+  answering();
+  const { desk, pc, pcOwner, deskId, self, cli, agent, machine } = await setup(false);
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob', domain: 'Keeps the ledger' });
+  const block = (h: TestCore, id: string) => agentContext(h.core, h.core.workforce.records.get('profile', id) as AgentProfile).text;
+  // pc keeps groupBots off: the roster is who is there, not what may be touched.
+  await waitFor(() => block(desk, agent().id).includes(`- Bob (${machine}/${bob.threadId}): Keeps the ledger.`), 10_000);
+  await waitFor(() => block(pc, bob.agent.id).includes(`- Ada (${deskId.slice(0, 8)}/${self}): Open source.`), 10_000);
+
+  // A rename there reaches this block without a restart.
+  const saved = pc.core.workforce.records.get('profile', bob.agent.id) as AgentProfile;
+  const { id, revision, createdAt: _c, updatedAt: _u, ...value } = saved;
+  await pcOwner.call('agents.profile.save', { id, expectedRevision: revision, value: { ...value, name: 'Bobby' } });
+  await waitFor(() => block(desk, agent().id).includes(`- Bobby (${machine}/${bob.threadId})`), 10_000);
+
+  const sent = await cli(['threads', 'send', `${machine}/${bob.threadId}`, 'The ledger is due Friday.']);
+  expect(sent.err).toBe('');
+  expect(sent.code).toBe(0);
+  await waitFor(() => pc.core.journal.db.query("SELECT 1 FROM coordination_letters WHERE thread_id = ? AND direction = 'in' AND data LIKE ?").get(bob.threadId, '%due Friday%') !== null, 10_000);
 });

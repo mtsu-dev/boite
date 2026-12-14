@@ -185,6 +185,8 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Writing to the user', text: writingText(agent) },
     { name: 'Rights', text: rightsText(agent) },
     { name: 'Projects', text: projects },
+    // Only once another mochi exists: the block of a mochi alone stays as it was.
+    { name: 'Mochis', text: store.roster.text(agent) },
     { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message)), core.settings.get().boiteInstructions) },
   ];
   const fingerprints = Object.fromEntries(sections.map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
