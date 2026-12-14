@@ -143,6 +143,16 @@ export class TabSleep<T extends Sleeper> {
   }
 
   /**
+   * Ends the page's renderer for the memory guard; its next use loads it
+   * again. Resumed first: a frozen page can hold the crash back, and the
+   * reload of its next use then waits on a page that never answers.
+   */
+  unload(tab: T): void {
+    void tab.page.send('Page.setWebLifecycleState', { state: 'active' }, 2000).catch(() => {})
+      .then(() => tab.page.send('Page.crash', {}, 2000)).catch(() => {});
+  }
+
+  /**
    * Whether the memory guard may unload the tab's page: it sleeps, and no
    * command, viewer, recording or running turn of its conversation uses it.
    */

@@ -166,7 +166,7 @@ export class AgentBrowser {
       if (tabs === undefined) return null;
       // Counted as unloaded now, so the next sample does not pick them again before the browser reports it.
       for (const tab of tabs) this.#sleep.crashed(tab);
-      void tabs[0]!.page.send('Page.crash', {}, 2000).catch(() => {});
+      this.#sleep.unload(tabs[0]!);
       return { exe: `${tabs[0]!.engine.profile} browser tab` };
     },
   };
