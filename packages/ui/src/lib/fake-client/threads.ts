@@ -4,6 +4,7 @@ import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
+import { fakeJobWake } from './job-wakes';
 import { dismissMergedPr } from './merged-pr-archive';
 import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
 import { assertIdleFamily } from './completion';
@@ -562,6 +563,7 @@ export function threadMethods(ctx: FakeContext) {
       trustContactMail(ctx, params.threadId);
       return { ok: true };
     },
+    'threads.jobWake': async (params) => fakeJobWake(ctx, params),
     'threads.subscribe': async (params) => {
       // The core runs `threads.require` first, so an unknown id is a NotFound.
       ctx.thread(params.threadId);

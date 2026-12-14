@@ -42,6 +42,7 @@ import { removeTranscripts } from './threads/transcript-purge.ts';
 import { ThreadStore } from './threads.ts';
 import { DraftPreparations } from './threads/draft-preparations.ts';
 import { ScheduledWakes } from './threads/scheduled-wakes.ts';
+import { JobWakes } from './threads/job-wakes.ts';
 import { ThreadSnoozes } from './threads/snoozes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
@@ -211,6 +212,8 @@ export class Core {
   readonly threads: ThreadStore;
   /** The wakes agents schedule for themselves with ScheduleWakeup (`threads/scheduled-wakes.ts`). */
   readonly wakes: ScheduledWakes;
+  /** The wakes BoiteOS sends when a job an agent started ends (`threads/job-wakes.ts`). */
+  readonly jobWakes: JobWakes;
   /** The threads the owner put off until later (`threads/snoozes.ts`). */
   readonly snoozes: ThreadSnoozes;
   readonly drafts: DraftPreparations;
@@ -469,6 +472,7 @@ export class Core {
     // Read before any recovery writes, the team and workflow ones included: whether the previous core died at work within the hour.
     this.threads.autoContinue.previousRunCut();
     this.wakes = new ScheduledWakes(this, this.threads);
+    this.jobWakes = new JobWakes(this, this.threads);
     this.snoozes = new ThreadSnoozes(this);
     this.drafts = new DraftPreparations(this);
     this.attachmentUploads = new AttachmentUploads(this.dataDir, { db: this.journal.db });
@@ -561,6 +565,8 @@ export class Core {
     this.threads.machineMoves.start();
     // A wake an agent scheduled before the previous core stopped is this core's to open.
     this.wakes.start();
+    // So is a BoiteOS job's end that waited for its thread to be free.
+    this.jobWakes.start();
     // A thread put off before the previous core stopped comes back on time, or at once when its time passed.
     this.snoozes.start();
     // Watched limits are read on their own, so an alert reaches a phone with no window open.
@@ -686,6 +692,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.jobWakes.close();
     this.snoozes.close();
     this.threads.backgroundLosses.close();
     this.threads.autoContinue.close();
@@ -739,6 +746,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.jobWakes.close();
     this.snoozes.close();
     this.threads.autoContinue.close();
     await this.threads.codeCheckpoints.close();
