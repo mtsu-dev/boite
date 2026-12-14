@@ -220,7 +220,7 @@ test('an older CLI without local context controls keeps its native policy and an
   } finally { client.close(); }
 });
 
-/** The `autoCompact` limit of the step tests: a copy starts from 170 000 tokens (`BACKGROUND_COMPACT.startRatio`). */
+/** The `autoCompact` limit of the step tests: a copy starts from 160 000 tokens (`BACKGROUND_COMPACT.startRatio`). */
 const STEP_LIMIT = 200_000;
 
 /**

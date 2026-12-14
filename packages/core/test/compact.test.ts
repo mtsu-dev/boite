@@ -168,7 +168,7 @@ describe('automatic compaction', () => {
         const last = h.core.journal.lastTurn(threadId);
         return last?.execution?.operation === 'compact' && last.execution.automatic === true && last.status === 'done';
       };
-      // The band starts at 85% of the limit, 170000 here, above the 64000 floor.
+      // The band starts at 80% of the limit, 160000 here, above the 64000 floor.
       await client.call('settings.set', { autoCompact: { tokens: 200_000, moments: ['turn-end', 'background'] } });
       reading = 150_000;
       await turn(client, threadId, 'below the band');

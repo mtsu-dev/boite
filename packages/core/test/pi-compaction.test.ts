@@ -67,9 +67,9 @@ const swap = (before: unknown[] = []) => ({ entries: [...before, { type: 'compac
 
 test('a copy started in the band below the limit is appended at the turn end that reaches it, keeping the entries from its anchor', async () => {
   const pi = await extension();
-  expect(await pi.turn('a1', 80_000)).toBeUndefined();
+  expect(await pi.turn('a1', 75_000)).toBeUndefined();
   expect(pi.copies).toHaveLength(0);
-  // 85% of the limit: a copy of everything before this turn's assistant entry.
+  // Past 80% of the limit: a copy of everything before this turn's assistant entry.
   expect(await pi.turn('a2', 90_000)).toBeUndefined();
   expect(pi.copies).toHaveLength(1);
   const copy = pi.copies[0]!;
