@@ -171,6 +171,11 @@ export class ClaudeTurn extends TurnParts {
     return { checkpoint: { sessionId: this.#sessionId, entry }, tokens: Math.max(floor, estimate), window: this.#window };
   }
 
+  /** The context the turn's next request carries, as estimated now; null before any reading. */
+  get contextEstimate(): number | null {
+    return this.#context.estimate();
+  }
+
   /** Resolves at the next chain entry the turn reads, or after `ms`. */
   nextEntry(ms: number): Promise<void> {
     return this.#chain.next(ms);

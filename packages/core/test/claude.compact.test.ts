@@ -1,7 +1,8 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, streamEvent, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
 import { waitFor } from './harness.ts';
 import { STEP_HOOK_TIMEOUT_S } from '../src/drivers/claude/step.ts';
+import { claudePrecomputes, forgetPrecompute, isPrecompute } from '../src/drivers/claude/precompute.ts';
 import { ClaudeTurn } from '../src/drivers/claude/turn.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { sessionUsage } from '../src/usage.ts';
@@ -552,6 +553,46 @@ test('the CLI reaching its own threshold first blocks its compaction for a ready
     await waitFor(() => finished.length > 0);
     expect(finished).toEqual(['done']);
   } finally { client.close(); }
+});
+
+afterEach(() => forgetPrecompute());
+
+test('a PreCompact well ahead of the limit is Claude Code precomputing: it runs, and the core stops its own copies', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId, finished } = await stepThread(client);
+    expect(claudePrecomputes()).toBe(false);
+    // A copy starts at the first batch, past 80% of the limit; the CLI's PreCompact comes at 170 000, under 90% of it.
+    const hooks = stepTurn({ first: 165_000, second: 170_000, preCompact: true });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    expect(hooks).toEqual([
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PostToolBatch', output: {} },
+      { event: 'PreCompact', output: {} },
+    ]);
+    expect(queries.every(query => query.interrupts === 0)).toBe(true);
+    expect(claudePrecomputes()).toBe(true);
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.messages.flatMap(message => message.parts).some(part => part.type === 'text' && part.text === 'finished here')).toBe(true);
+    await waitFor(() => finished.length > 0);
+    expect(finished).toEqual(['done']);
+    // The copy that started before the precompute was seen.
+    expect(calls.filter(call => call.options.resumeSessionAt !== undefined)).toHaveLength(1);
+    // From now on the core makes no copy: a second thread past 80% starts none.
+    const next = await stepThread(client);
+    stepTurn({ first: 165_000, second: 170_000 });
+    expect(await runTurn(client, next.threadId, 'work')).toBe('done');
+    expect(calls.filter(call => call.options.resumeSessionAt !== undefined)).toEqual([]);
+  } finally { client.close(); }
+});
+
+test('a precompute is a PreCompact under 90% of the limit or of another trigger', () => {
+  expect(isPrecompute('auto', 170_000, 200_000)).toBe(true);
+  expect(isPrecompute('auto', 180_000, 200_000)).toBe(false);
+  expect(isPrecompute('auto', null, 200_000)).toBe(false);
+  expect(isPrecompute('auto', 10_000, null)).toBe(false);
+  expect(isPrecompute('manual', 10_000, 200_000)).toBe(false);
+  expect(isPrecompute('precompute', null, null)).toBe(true);
 });
 
 test('a boundary the core answers with no swap leaves the loop and the native compaction alone', async () => {
