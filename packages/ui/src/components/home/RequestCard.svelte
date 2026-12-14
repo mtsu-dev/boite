@@ -103,8 +103,8 @@
           {/if}
         </DecisionActions>
       {/if}
-    {:else if request.direction === 'out'}
-      <button type="button" class="secondary" disabled={view.isBusy(`cancel:${request.id}`)} onclick={() => void view.cancelRequest(request.id)} data-testid="contact-withdraw-{request.id}">{strings.contacts.chat.withdraw}</button>
+    {:else if request.from.coreId === view.state?.self.coreId}
+      <button type="button" class="secondary withdraw" disabled={view.isBusy(`cancel:${request.id}`)} onclick={() => void view.cancelRequest(request.id)} data-testid="contact-withdraw-{request.id}">{strings.contacts.chat.withdraw}</button>
     {/if}
   </article>
 {:else}
@@ -165,5 +165,6 @@
   :global(html[data-motion='reduced']) .request { animation: none; }
   @media (max-width: 720px) {
     .buttons > button, .more :global(.trigger) { min-height: var(--touch-target); min-width: var(--touch-target); }
+    .withdraw { min-height: var(--touch-target); }
   }
 </style>

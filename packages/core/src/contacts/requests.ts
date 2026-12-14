@@ -43,8 +43,14 @@ export const NO_BOT = 'open Contacts in the app: opening it the first time creat
  * made; either changed, the ask is refused rather than sent on another link.
  * `askedBy`: on that member, the Bots host whose bot forwarded the ask; it hears the answer.
  * `pendingCancel`: an outgoing ask this owner cancelled that the contact may hold, until it heard the cancel (`contact.cancel`).
+ * `throughHost`: on a member without a Contacts bot, an ask the group's Bots host filed (`pendingHost` before): a cancel goes there.
+ * `cancelTo`: the machines of the group still to hear that this ask was withdrawn (`host-asks.ts`): every member for one asked
+ * through the Bots host, the holder for one sent through it, the Bots host for one it sent back through this holder.
  */
-export type StoredRequest = ContactRequest & { pendingSend?: true; remoteId?: string; pendingHost?: HostAsk; pendingMember?: true; holder?: string; pendingHolder?: true; holderAdmission?: HolderAdmission; askedBy?: string; pendingCancel?: true };
+export type StoredRequest = ContactRequest & {
+  pendingSend?: true; remoteId?: string; pendingHost?: HostAsk; pendingMember?: true; holder?: string; pendingHolder?: true; holderAdmission?: HolderAdmission;
+  askedBy?: string; pendingCancel?: true; throughHost?: true; cancelTo?: string[];
+};
 /** The member's group admission (`memberAdmission`) and the contact's `addedAt` on that member. */
 export interface HolderAdmission { member: string; contact: number }
 /** What a member's ask names, as its thread wrote it, for the Bots host to resolve. */
@@ -74,8 +80,9 @@ export class ContactRequests {
   /** Every pending request and what is still to send, then the last decided ones. */
   save(requests: StoredRequest[]): void {
     const before = this.list();
-    const kept = requests.filter(request => request.status === 'pending' || request.pendingSend || request.pendingMember || request.pendingCancel);
-    const decided = requests.filter(request => request.status !== 'pending' && !request.pendingSend && !request.pendingMember && !request.pendingCancel)
+    const waits = (request: StoredRequest): boolean => request.status === 'pending' || request.pendingSend === true || request.pendingMember === true || request.pendingCancel === true || request.cancelTo !== undefined;
+    const kept = requests.filter(waits);
+    const decided = requests.filter(request => !waits(request))
       .sort((a, b) => (b.decidedAt ?? b.createdAt) - (a.decidedAt ?? a.createdAt)).slice(0, DECIDED_KEPT);
     const after = [...kept, ...decided];
     this.#core.journal.setSetting(REQUESTS, after);
@@ -158,7 +165,7 @@ export class ContactRequests {
   }
 
   view(request: StoredRequest): ContactRequest {
-    const { pendingSend: _send, remoteId: _remote, pendingHost: _host, pendingMember: _member, holder: _holder, pendingHolder: _held, holderAdmission: _admission, askedBy: _by, pendingCancel: _cancel, ...shown } = request;
+    const { pendingSend: _send, remoteId: _remote, pendingHost: _host, pendingMember: _member, holder: _holder, pendingHolder: _held, holderAdmission: _admission, askedBy: _by, pendingCancel: _cancel, throughHost: _through, cancelTo: _to, ...shown } = request;
     // A bot may have gone since this request arrived, including before a restart.
     if (shown.direction === 'in' && shown.status === 'pending' && (shown.stage === 'bot' || shown.stage === 'owner') && contactsBot(this.#core) === null) delete shown.stage;
     return shown;
@@ -288,17 +295,20 @@ export class ContactRequests {
     const rejected = letter.status === 'rejected';
     return {
       id: newId('creq_'), direction: 'out', coreId: relation.coreId, contact: target.contact.name, want: 'talk', target: { threadId: relation.remote.threadId, title: relation.remote.title },
-      from, text: body, createdAt: now, decidedAt: now, followUp: { letterId: letter.id },
+      from, text: body, createdAt: now, decidedAt: now, followUp: { letterId: letter.id, status: letter.status },
       ...(rejected ? { status: 'refused' as const, reason: (letter.error ?? 'The letter was rejected').slice(0, 500) } : { status: 'accepted' as const, relation }),
     };
   }
 
   /**
-   * The owner withdraws an outgoing request while it waits. One the contact
-   * may hold is cancelled there too, retried until heard (`contact.cancel`);
-   * one still with this core's mochi, or not yet taken by the group's Mochis
-   * host, never left. A request another machine of the group sends is
-   * cancelled there.
+   * The owner withdraws an outgoing request of a thread here while it waits.
+   * One the contact may hold is cancelled there too, retried until heard
+   * (`contact.cancel`); one still with this core's mochi never left. In a
+   * group, the machines that may hold it hear it too, retried until heard
+   * (`host-asks.ts`): every member for an ask through the Mochis host, filed
+   * there or still on its way, the member that holds the contact for one sent
+   * through it, and the Mochis host for one it sent back through this core.
+   * A request of another machine's thread is cancelled there.
    */
   cancel(id: unknown): { cancelled: boolean } {
     const requests = this.list();
@@ -306,18 +316,24 @@ export class ContactRequests {
     if (!request) throw invalidParams('id: expected an outgoing request of this machine; see the Contacts page', { field: 'id' });
     if (request.status !== 'pending') return { cancelled: false };
     const self = this.#core.coordination.card().coreId;
-    const local = request.stage === 'bot' || request.pendingHost !== undefined;
-    if (request.from.coreId !== self || request.askedBy !== undefined || request.holder !== undefined || (!local && !this.#store.find(request.coreId))) {
+    const viaHost = request.askedBy === undefined && request.holder === undefined && (request.pendingHost !== undefined || request.throughHost === true);
+    const local = !viaHost && request.stage === 'bot';
+    const linked = !viaHost && !local && request.holder === undefined && this.#store.find(request.coreId) !== undefined;
+    if (request.from.coreId !== self || !(viaHost || local || linked || request.holder !== undefined)) {
       throw refused(`id: ${request.id} is sent by another machine of this group; cancel it there`, { field: 'id' });
     }
+    const tell = viaHost ? this.#core.group.peers().map(peer => peer.coreId) : [request.holder ?? request.askedBy].filter((entry): entry is string => entry !== undefined);
     Object.assign(request, { status: 'cancelled', decidedAt: Date.now() });
     delete request.stage;
     delete request.pendingHost;
     delete request.pendingSend;
-    if (!local) request.pendingCancel = true;
+    delete request.pendingHolder;
+    if (linked) request.pendingCancel = true;
+    if (tell.length > 0) request.cancelTo = tell;
     this.save(requests);
     this.#store.changed();
-    if (!local) this.#store.flush(request.coreId);
+    if (linked) this.#store.flush(request.coreId);
+    if (tell.length > 0) this.#store.hostAsks.withdraw(request.id);
     return { cancelled: true };
   }
 
@@ -600,8 +616,11 @@ export class ContactRequests {
   // -- Telling the contact: asks, answers and ended relations, retried until heard.
 
   async tell(coreId: string, peer: () => CoordinationPeer, closed: () => boolean): Promise<void> {
-    for (const request of this.list().filter(entry => entry.coreId === coreId && entry.pendingSend)) {
+    for (const queued of this.list().filter(entry => entry.coreId === coreId && entry.pendingSend)) {
       if (closed()) return;
+      // Read again after each send: an ask cancelled meanwhile never leaves, and an answer goes as it stands now.
+      const request = this.list().find(entry => entry.id === queued.id && entry.coreId === coreId && entry.direction === queued.direction);
+      if (!request?.pendingSend || (request.direction === 'out' && request.status !== 'pending')) continue;
       let refusal: string | null = null;
       try {
         if (request.direction === 'out') {

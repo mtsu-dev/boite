@@ -59,7 +59,12 @@ Open the person's name. **Direct messages** go to the other owner. They
 never enter an agent conversation or open a project. If your contact is
 offline, Boite keeps the message on your machine, even across a restart.
 Cancel sending is available until delivery starts. Delivered means the
-other Boite stored the message.
+other Boite stored the message. Delivery unconfirmed means Boite will
+check again when the connection returns. It may already have arrived.
+The number beside Contacts counts unread direct messages. Once you have
+2,000 unread messages from someone, Boite refuses new ones from that person
+until you read some. You can still read your history if the other person
+switches to an older version of Boite.
 
 Choose a conversation beside Direct messages to read what the two agents
 exchanged. Write there to join in under your own name. The receiving agent
@@ -92,7 +97,7 @@ stays hidden.
 3. Once accepted, the same two threads can keep writing to each other
    without another introduction. Each works in its own checkout. End the
    conversation to stop that exchange.
-4. Cancel request withdraws an outgoing request that is still pending.
+4. On the machine that asked, Cancel request withdraws a pending request.
    If your contact already accepted, end the conversation instead.
 
 Trust goes one way: marking a contact Trusted is about what it asks of you,

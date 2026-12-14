@@ -43,11 +43,11 @@ import { fingerprintWords } from './words.ts';
 import { contactHello, CONTACT_LINK_ROUTE, HELLO_INPUT, type ContactSocketData } from './link-hello.ts';
 import { ContactLinks, type LinkSocket } from './link.ts';
 import { checkedContactOffers, contactOffers } from './offers.ts';
-import { contactFace, groupFace } from './face.ts';
+import { contactFace, groupFace, watchGroupFace } from './face.ts';
 import { ContactGroupLink, GROUP_LETTER_TTL_MS } from './group-link.ts';
 import { ContactHostAsks } from './host-asks.ts';
 import { ContactHeld } from './held.ts';
-import { assertContacts, contactsOff } from './switch.ts';
+import { assertContacts, contactsOff, watchContacts } from './switch.ts';
 export { CONTACT_JOIN_ROUTE } from './join.ts';
 const dashedName = (name: string): string => name.replace(/\s+/g, '-').toLowerCase();
 export { CONTACT_LINK_ROUTE } from './link-hello.ts';
@@ -151,22 +151,22 @@ export class ContactStore implements LinkedContacts {
     this.hostAsks = new ContactHostAsks(core, this);
     this.held = new ContactHeld(core, this);
     // A member that leaves the group takes the contacts it relayed out of `peers()`; a new Bots host takes this core's contacts.
-    core.bus.onAny(name => { if (name === 'group.updated') { this.reset(); if (this.#started) { this.groupLink.sweep(true); this.hostAsks.retry(); } } });
-    // The owner's switch (`switch.ts`): off, the links drop; on again, the stored contacts are dialed.
-    // The policy holds them off too: both events move the one state the links follow.
-    let off = contactsOff(core);
-    core.bus.onAny(name => {
-      if (name !== 'settings.updated' && name !== 'policy.changed') return;
-      const now = contactsOff(core);
-      if (now === off) return;
-      off = now;
-      this.#switched(now);
+    watchGroupFace(core, renamed => {
+      this.reset();
+      if (!this.#started || this.#closed) return;
+      if (renamed) this.announce();
+      this.groupLink.sweep(true);
+      this.hostAsks.retry();
+    });
+    watchContacts(core, off => this.#switched(off), () => {
+      if (this.#started && !this.#closed) { this.relisten(true); this.changed(); }
     });
   }
 
   #switched(off: boolean): void {
     if (this.#closed || !this.#started) return;
     this.#tailscaleCache.invalidate();
+    this.relisten();
     if (off) this.links.close();
     else {
       this.arm();
@@ -321,6 +321,7 @@ export class ContactStore implements LinkedContacts {
 
   /** Listens on the private network while a contact may dial in there: one joined with a local network invitation, or one is out. */
   wantsLan(): boolean {
+    if (contactsOff(this.#core) || this.#core.policy.networkOff('lan')) return false;
     return this.#lanHolds.held || this.list().some(contact => contact.role === 'host' && contact.lan === true) || this.liveInvites().some(([, invite]) => invite.lan === true);
   }
 
@@ -679,16 +680,18 @@ export class ContactStore implements LinkedContacts {
   synced(coreId: string, payload: unknown): { ok: true } {
     const checked = checkedContactOffers(coreId, payload);
     const contact = this.find(coreId);
-    const raw = payload as { capabilities?: unknown; bot?: { threadId?: unknown; title?: unknown } | null; group?: unknown };
+    const raw = payload as { capabilities?: unknown; bot?: { threadId?: unknown; title?: unknown } | null; group?: unknown; machine?: unknown };
     const capabilities = parseContactCapabilities(raw.capabilities);
     // A group with a Bots host names itself after the group: the contact shows that name, never a machine's.
     const group = raw.group === undefined || raw.group === null ? undefined : checkMachine(raw.group, 'sync.group');
+    const machine = group ?? (raw.machine === undefined ? contact?.machine : checkMachine(raw.machine, 'sync.machine'));
     const bot = raw.bot === undefined || raw.bot === null ? undefined : { threadId: text(raw.bot.threadId, 'bot.threadId', 128), title: text(raw.bot.title, 'bot.title', 200) };
     const prevDirect = contact?.capabilities?.directMessages === 1;
-    if (contact && (JSON.stringify(contact.offers) !== JSON.stringify(checked) || JSON.stringify(contact.capabilities) !== JSON.stringify(capabilities) || JSON.stringify(contact.bot) !== JSON.stringify(bot) || contact.group !== group)) {
+    if (contact && (JSON.stringify(contact.offers) !== JSON.stringify(checked) || JSON.stringify(contact.capabilities) !== JSON.stringify(capabilities) || JSON.stringify(contact.bot) !== JSON.stringify(bot) || contact.group !== group || contact.machine !== machine)) {
       this.#mutate(coreId, entry => {
         entry.offers = checked; entry.capabilities = capabilities; if (bot) entry.bot = bot; else delete entry.bot;
-        if (group !== undefined) { if (entry.name === entry.machine) entry.name = group; entry.machine = group; entry.group = group; } else delete entry.group;
+        if (machine) { if (entry.name === entry.machine) entry.name = machine; entry.machine = machine; }
+        if (group) entry.group = group; else delete entry.group;
       });
       this.members.mark(this.members.holdersOf(coreId));
     }
@@ -750,7 +753,8 @@ export class ContactStore implements LinkedContacts {
       // A host tells its guest where it answers now (`origin.ts`): a guest dials the URL of its invitation otherwise.
       const origin = contact.role === 'host' ? { origin: await hostOrigin(this, contact.lan === true) } : {};
       try {
-        await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: CONTACT_CAPABILITIES, ...own, ...origin, ...(groupFace(this.#core) ? { group: groupFace(this.#core) } : {}) });
+        const group = groupFace(this.#core);
+        await this.#core.coordination.request(peer(), 'contact.sync', { offers: contactOffers(this.#core, contact), capabilities: CONTACT_CAPABILITIES, ...own, ...origin, ...(group ? { group } : { machine: contactFace(this.#core) }) });
         if (origin.origin) {
           this.#originTold.told(coreId, origin.origin);
           if (!origin.origin.url && this.#tailscaleCache.hasFreshFqdn()) this.#background(this.#retellOrigin([contact]));

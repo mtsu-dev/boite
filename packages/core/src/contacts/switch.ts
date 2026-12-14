@@ -39,6 +39,21 @@ export function contactsOff(core: Pick<Core, 'policy' | 'settings'>): boolean {
   return core.policy.networkOff('contacts') || !contactsOn(core.settings.get());
 }
 
+// The links follow the combined switch. A LAN-only change still needs to
+// reconsider the private listener even when contacts themselves stay on.
+export function watchContacts(core: Core, switched: (off: boolean) => void, lanChanged: () => void): void {
+  let off = contactsOff(core);
+  let lanOff = core.policy.networkOff('lan');
+  core.bus.onAny(name => {
+    if (name !== 'settings.updated' && name !== 'policy.changed') return;
+    const wasOff = off, wasLanOff = lanOff;
+    off = contactsOff(core);
+    lanOff = core.policy.networkOff('lan');
+    if (off !== wasOff) switched(off);
+    else if (lanOff !== wasLanOff) lanChanged();
+  });
+}
+
 /** Throws the policy's refusal, else the switch's, while contacts are off. */
 export function assertContacts(core: Pick<Core, 'policy' | 'settings'>, detail?: string): void {
   core.policy.assert(core.policy.networkOff('contacts'), 'network.contacts', detail);

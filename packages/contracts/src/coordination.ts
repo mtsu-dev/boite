@@ -438,7 +438,7 @@ export interface ContactRequest {
    * no request crossed and nobody approved again; its text went to that
    * thread as this letter (`collaboration.send`). Never stored.
    */
-  followUp?: { letterId: string };
+  followUp?: { letterId: string; status?: AgentLetter['status'] };
   /** The project opened, once accepted. Its name on the side that opened it. */
   project?: { id: ProjectId; name: string };
   /** Why it was refused, written by the owner, or by the concierge on an older core. */
@@ -548,6 +548,7 @@ export interface ContactFunnelState {
   /** Still unpublished long after it was turned on, Funnel was turned off and on again: Tailscale publishes the name then. */
   repaired: boolean;
 }
+export const CONTACT_UNREAD_LIMIT = 2000;
 /** A private message between the two owners. Never part of an agent transcript. */
 export interface ContactMessage {
   seq: number;

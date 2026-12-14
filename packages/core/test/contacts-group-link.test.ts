@@ -73,6 +73,33 @@ test('a Mochis host takes a member\'s contact: the contact follows it with its g
   expect((await x.core.contacts.state()).contacts.filter(contact => contact.coreId === cId).map(contact => contact.heldBy)).toEqual([undefined]);
 }, 90000);
 
+test('the host can finish copying a partial inbox while the contact is offline', async () => {
+  const { a, x, aClient, xId, cId } = await setup();
+  for (let i = 0; i < 6; i++) a.core.contacts.messages.receive(cId, { id: `msg-${i}`, text: `Line ${i}` });
+  const real = a.core.coordination.request.bind(a.core.coordination);
+  let interrupted = false;
+  let offlineMove = false;
+  a.core.coordination.request = async (peer, operation, payload) => {
+    const action = operation === 'contact.hand' && (payload as { action?: string }).action;
+    if (action === 'messages' && !interrupted && x.core.contacts.messages.preview(cId)?.unread === 5) {
+      interrupted = true;
+      throw new Error('test: second batch interrupted');
+    }
+    if (interrupted && operation === 'contact.move') {
+      offlineMove = true;
+      throw new Error('test: old link offline');
+    }
+    const result = await real(peer, operation, payload);
+    if (interrupted && action === 'hand') return { ...result as object, linked: false };
+    return result;
+  };
+  await botsHome(a, aClient, x, xId);
+  await waitFor(() => interrupted, 15000);
+  a.core.contacts.groupLink.sweep(true);
+  await waitFor(() => offlineMove || x.core.contacts.messages.preview(cId)?.unread === 6, 10000);
+  expect(x.core.contacts.messages.preview(cId)?.unread).toBe(6);
+}, 40000);
+
 test('a contact without groupLink stays on its member, which still opens its projects to it', async () => {
   const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
   const alpha = await project(a, aClient, 'alpha');

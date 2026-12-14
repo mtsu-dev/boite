@@ -466,7 +466,7 @@ export function startServer(options: ServerOptions): RunningServer {
     fetch(request, self) {
       if (stopping) return new Response('core stopping', { status: 503 });
       const url = new URL(request.url);
-      if (contactsOnly?.() === true && !lanRequestAllowed(url.pathname, self.requestIP(request)?.address ?? null)) return new Response('not found', { status: 404 });
+      if (contactsOnly?.() === true && (core.policy.networkOff('lan') || !lanRequestAllowed(url.pathname, self.requestIP(request)?.address ?? null))) return new Response('not found', { status: 404 });
       if (url.pathname.startsWith(AGENT_TRIGGER_WEBHOOK_ROUTE)) {
         if (core.stopping) return new Response('core stopping', { status: 503 });
         const peer = self.requestIP(request)?.address ?? null;

@@ -1,5 +1,5 @@
 /** Local owner mail follows the lifetime of a single contact, including when two cores link again. */
-import { RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
+import { CONTACT_UNREAD_LIMIT, RpcErrorCode, type Contact, type ContactMessage } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import type { FakeContext } from './context';
 
@@ -38,6 +38,10 @@ export function deliverMessages(ctx: FakeContext, contact: Contact, remote: Fake
   if (!pending?.length) return;
   for (const row of pending) {
     const copy = inbox(peer).find(message => message.direction === 'in' && message.id === row.id);
+    if (!copy && (peer.latest?.unread ?? 0) >= CONTACT_UNREAD_LIMIT) {
+      row.status = 'rejected';
+      continue;
+    }
     if (!copy) appendMessage(remote, peer, { ...row, direction: 'in', status: 'delivered', at: remote.now() });
     row.status = copy && copy.text !== row.text ? 'rejected' : 'delivered';
   }

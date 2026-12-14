@@ -218,14 +218,22 @@ a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
 Peer, direction and request id identify one message. A pending send may
 be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.
+At 2,000 unread incoming messages per contact, the inbox refuses new ids.
+It still acknowledges an identical retry of a stored message, including
+the one that filled the inbox. Reading releases space without deleting mail.
 Removing the contact forgets the local history. During a group move the old
 holder waits for the Mochis host to acknowledge each batch before release.
-The other owner keeps their history under the new contact identity.
+If a transfer stalls, the two group members resume the copy even while
+the outside contact is offline. The old holder keeps its copy until it
+also has confirmation that the link moved. The other owner keeps their
+history under the new contact identity.
 
 Agent conversations use the existing coordination journal. The owning core
 pages letters for the exact local thread and remote address through
 `contacts.topicHistory`. A group alias selects its member's client. Replies
 use `contacts.sendHuman` with the usual contact and project checks.
+Contact letters emit `contacts.updated` on send and status changes so the
+owner can follow a topic without a Chat subscription to that thread.
 
 ## Funnel, for another network
 
@@ -635,10 +643,19 @@ from `operatorOnOpen` in `lib/operator.ts`), once for the group: on the
 Mochis machine, or with no Mochis role on the Settings machine, else on the
 window's machine ([machines](machines.md)). An exact target can go to an owner decision
 without a model turn. A follow-up to the same pair of connected threads
-uses ordinary mail. The Operator handles ambiguous requests. An owner
-can withdraw a pending request through `contacts.cancelRequest`. The
-other core receives the cancellation on the contact link. Its domain and
-instructions are Boite's; the owner renames it, picks its robot, model,
+uses ordinary mail and reports its delivery status. The Operator handles
+ambiguous requests.
+
+An owner can withdraw a pending request through `contacts.cancelRequest`
+on the machine that asked. The group relays the withdrawal through
+`contact.hand` to the Mochis host or the member holding the contact.
+A withdrawal arriving first prevents a late offer with that id from
+reopening the request. The holder sends `contact.cancel` to the contact.
+Retries last up to seven days from withdrawal. Expiry stops retrying
+without telling the asking thread that the contact refused.
+
+The Operator's domain and instructions are Boite's. The owner renames
+it, picks its robot, model,
 effort and permission mode, pauses it or resets it. The group's own is never
 archived; a copy on another member is a spare the owner may archive
 ([built-in mochis](mochis.md#built-in-mochis)).

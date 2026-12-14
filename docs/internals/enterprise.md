@@ -31,9 +31,9 @@ once, providers it blocks show as off, and clients receive `policy.changed`.
 Two exceptions need a restart: `network.lan` decides the listening address at
 startup, and `network.contacts` closes Tailscale Funnel routes at startup. The owner's
 own `contacts` setting ([contacts](contacts.md#the-owners-switch)) refuses the
-same calls without the policy. A
-grouped core's extra LAN listeners follow `network.lan` without one, at the
-group's next check (15 seconds at most).
+same calls without the policy. An extra private listener for Contacts follows
+`network.lan` immediately, including on a standalone core. Group LAN listeners
+also follow it at the next group check (15 seconds at most).
 
 Windows registry policies are not read yet; the file is the only source.
 

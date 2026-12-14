@@ -1,11 +1,13 @@
 <script lang="ts">
   import { markFeature } from '@boite/contracts';
+  import { RpcErrorCode } from '@boite/contracts';
   import type { AgentLetter, Contact, ContactMessage, ContactRelation } from '@boite/contracts';
   import { ArrowUp, CheckCheck, CircleAlert, Clock, MessageCircle, X } from '@lucide/svelte';
   import { onDestroy, tick, untrack } from 'svelte';
   import type { ContactDraft, ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { errorText } from '../../lib/errors';
+  import { RpcFailure } from '../../lib/rpc-error';
   import { clockTime } from '../../lib/format';
   import { secureId } from '../../lib/secure-id';
   import { workspace } from '../../lib/workspace.svelte';
@@ -26,7 +28,17 @@
   });
   const labels = $derived(strings.contacts.chat);
   const target = $derived(relation ? fill(labels.reply, { thread: relation.remote.title }) : fill(labels.placeholder, { name: contact.name }));
+  /** The contact's core takes a new message here: the composer works. */
   const supported = $derived(relation ? contact.capabilities?.humanLetters === 1 : contact.capabilities?.directMessages === 1);
+  /**
+   * The history is this machine's own: it stays readable, and a waiting message
+   * cancellable, after the contact's core stops offering private messages. A
+   * preview (`latest`) comes only from a core that keeps a private inbox, so an
+   * older one is never asked for it.
+   */
+  const readable = $derived(supported || (!relation && contact.latest !== undefined));
+  /** This machine's core answered it has no such history: an older core. */
+  let missingHistory = $state(false);
   type Row = Omit<ContactMessage, 'status'> & { status: ContactMessage['status'] | AgentLetter['status']; author?: string };
   let rows = $state.raw<Row[]>([]);
   let more = $state(false);
@@ -65,6 +77,7 @@
         page = await client.call('contacts.history', { coreId, ...cursor });
       }
       if (read !== version) return;
+      missingHistory = false;
       // A reconnect can skip more than a page. Only keep an older prefix if
       // the new page overlaps it, otherwise restart paging from the new window.
       const overlap = page.more ? rows.findIndex(row => row.seq === page.messages[0]?.seq) : -1;
@@ -86,20 +99,45 @@
       if (older) log.scrollTop += log.scrollHeight - height;
       else if (follow) log.scrollTop = log.scrollHeight;
     } catch (e) {
-      if (read === version) { loading = false; error = errorText(e); }
+      if (read !== version) return;
+      loading = false;
+      if (e instanceof RpcFailure && e.code === RpcErrorCode.MethodNotFound) missingHistory = true;
+      else error = errorText(e);
     }
   }
 
   $effect(() => {
     const client = owner?.store.client;
-    if (!client || owner?.store.connection !== 'ready' || !supported) { loading = false; return; }
+    if (!client || owner?.store.connection !== 'ready' || !readable) { loading = false; return; }
     const topic = owner.threadId;
-    const refresh = () => { void load(); };
-    const off = topic ? client.on('collaboration.changed', p => { if (p.threadId === topic) refresh(); })
-      : client.on('contacts.updated', refresh);
+    // Events that land together read the history once, and one more read follows one in flight.
+    let queued = false;
+    let running = false;
+    let again = false;
+    let stopped = false;
+    const reload = async () => {
+      if (running) { again = true; return; }
+      running = true;
+      try {
+        do { again = false; await load(); } while (again && !stopped);
+      } finally { running = false; }
+    };
+    const refresh = () => {
+      if (queued || stopped) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; if (!stopped) void reload(); });
+    };
+    // A topic's letters change on the thread; a reply the core files from the contact's side also says so on the owner's contacts.
+    const offs = [client.on('contacts.updated', refresh)];
+    if (topic) offs.push(client.on('collaboration.changed', p => { if (p.threadId === topic) refresh(); }));
     document.addEventListener('visibilitychange', refresh);
     untrack(refresh);
-    return () => { version++; off(); document.removeEventListener('visibilitychange', refresh); };
+    return () => {
+      stopped = true;
+      version++;
+      for (const off of offs) off();
+      document.removeEventListener('visibilitychange', refresh);
+    };
   });
 
   async function send() {
@@ -128,7 +166,7 @@
 
   async function cancel(requestId: string) {
     try {
-      await view.store.client?.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
+      await owner?.store.client?.call('contacts.cancelMessage', { coreId: contact.coreId, requestId });
       await load();
     } catch (e) { error = errorText(e); }
   }
@@ -148,21 +186,23 @@
       <button type="button" class="ghost icon" title={labels.ending} aria-label={labels.ending} onclick={() => relation && void end(relation)}><X size={15} /></button>
     </div>
   {/if}
-  {#if !supported}
+  {#if missingHistory || !readable}
     <p class="note">{labels.unavailable}</p>
   {:else}
     <div class="history" bind:this={log} role="log" aria-label={target}>
       {#if more}<button type="button" class="ghost earlier" onclick={() => void load(true)}>{labels.earlier}</button>{/if}
       {#each rows as row (row.direction + row.id)}
-        {@const failed = row.status === 'rejected' || row.status === 'expired' || row.status === 'uncertain'}
+        <!-- Handed to the contact's core, whose receipt the dropped link lost: it may have arrived. -->
+        {@const status = row.status === 'sending' && contact.link !== 'connected' ? 'uncertain' : row.status}
+        {@const failed = status === 'rejected' || status === 'expired' || status === 'uncertain'}
         <div class="letter" class:mine={row.direction === 'out'}>
           {#if row.author}<strong>{row.author}</strong>{/if}
           <div class="bubble" dir="auto">{row.text}</div>
           <div class="stamp" class:failed>
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
-              {#if row.status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if row.status !== 'cancelled'}<Clock size={12} />{/if}
-              {labels.status[row.status]}
+              {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
+              {labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {/if}
           </div>
@@ -178,16 +218,17 @@
       {/each}
     </div>
     {#if owner?.store.connection !== 'ready'}<p class="note">{labels.disconnected}</p>
+    {:else if !supported}<p class="note">{labels.unavailable}</p>
     {:else if contact.link !== 'connected'}<p class="note">{labels.offline}</p>{/if}
     {#if error}<p class="note failed" role="alert">{error}</p>{/if}
     <form onsubmit={event => { event.preventDefault(); void send(); }}>
-      <textarea bind:this={field} bind:value={draft.text} aria-label={target} placeholder={target} rows="1" maxlength="4000" readonly={draft.busy}
+      <textarea bind:this={field} bind:value={draft.text} aria-label={target} placeholder={target} rows="1" maxlength="4000" readonly={draft.busy} disabled={!supported}
         onkeydown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !matchMedia('(pointer: coarse)').matches) {
             event.preventDefault(); void send();
           }
         }}></textarea>
-      <button type="submit" class="primary icon" title={labels.send} aria-label={labels.send} disabled={!draft.text.trim() || draft.busy || owner?.store.connection !== 'ready'}><ArrowUp size={18} /></button>
+      <button type="submit" class="primary icon" title={labels.send} aria-label={labels.send} disabled={!supported || !draft.text.trim() || draft.busy || owner?.store.connection !== 'ready'}><ArrowUp size={18} /></button>
     </form>
   {/if}
 </div>
@@ -212,5 +253,9 @@
   form textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; max-height: 130px; line-height: 1.5; padding: 6px; background: transparent; border: 0; box-shadow: none; outline: none; font: inherit; }
   form button { border-radius: 50%; }
   .earlier { display: block; margin: auto; }
-  @media (max-width: 720px) { form button { width: var(--touch-target); height: var(--touch-target); } form textarea { font-size: 16px; } }
+  @media (max-width: 720px) {
+    form button, .topic button { width: var(--touch-target); height: var(--touch-target); }
+    .stamp button, .earlier, .topic button { min-height: var(--touch-target); }
+    form textarea { font-size: 16px; }
+  }
 </style>

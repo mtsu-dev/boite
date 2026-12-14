@@ -5,7 +5,7 @@
   import { ArrowRight, Bell, Check, Mail, X } from '@lucide/svelte';
   import { Closing } from '../../lib/closing.svelte';
   import { contactsShown } from '../../lib/contacts-rail.svelte';
-  import { openContact, waitsForOwner, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
+  import { contactRows, openContact, unreadOf, waitsForOwner, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
   import { count } from '../../lib/format';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -36,6 +36,11 @@
     // One per fact, as Activity lists them: identical asks merge into one row.
     inbox.contacts = mergeAsks(pending).length;
     return () => { inbox.contacts = 0; };
+  });
+  $effect(() => {
+    // Counted as the contact rows read it, a contact a group holds twice once.
+    inbox.contactsUnread = unreadOf(contactRows(watched().filter(({ machine }) => machine.store.connection === 'ready')));
+    return () => { inbox.contactsUnread = 0; };
   });
   let seen = $state<string[]>([]);
   $effect(() => {

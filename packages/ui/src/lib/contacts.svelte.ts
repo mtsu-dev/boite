@@ -337,6 +337,11 @@ export function contactRows(views: readonly MachineContacts[]): ContactRow[] {
   return [...rows.values()];
 }
 
+/** The private messages the owner has not read, as the rows show them: one count per listed contact. */
+export function unreadOf(rows: readonly ContactRow[]): number {
+  return rows.reduce((sum, row) => sum + (row.contact.latest?.unread ?? 0), 0);
+}
+
 /** Where the invitee is, seen from this machine: what an invitation must carry to reach it. */
 export type InviteReach = 'tailnet' | 'share' | 'internet' | 'lan';
 

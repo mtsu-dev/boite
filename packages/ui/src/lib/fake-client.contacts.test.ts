@@ -15,6 +15,16 @@ import { encodeInvite, inviteShare, readInvite } from './contact-link';
 const clients: FakeClient[] = [];
 afterEach(() => { for (const client of clients.splice(0)) client.close(); });
 
+test('a local invite names the LAN policy and file that blocked it', async () => {
+  const { client } = await fake();
+  const file = 'admin-policy.json';
+  client.changePolicy({ ...await client.call('policy.get', {}), present: true, file, values: { network: { lan: false } }, locked: ['network.lan'] });
+  await expect(client.call('contacts.invite', { lan: true })).rejects.toMatchObject({
+    code: RpcErrorCode.Refused, data: { policy: 'network.lan', file },
+  });
+  expect((await client.call('contacts.invite', { share: false })).via).toBe('tailnet');
+});
+
 test('a Release applies the Contacts switch hold to contact operations', async () => {
   const client = new FakeClient({ delayMs: 0, version: '2.0.0' });
   clients.push(client);

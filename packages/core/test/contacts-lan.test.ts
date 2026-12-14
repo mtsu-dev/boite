@@ -19,7 +19,7 @@ import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
-import { thrown } from './settle.ts';
+import { rejection, thrown } from './settle.ts';
 
 const cores: TestCore[] = [];
 const dirs: string[] = [];
@@ -163,7 +163,7 @@ async function lanHost(options: { policy?: object; interfaces?: NodeJS.Dict<Netw
   core.group.lan.interfaces = () => options.interfaces ?? HOME;
   core.group.lan.sys = null;
   core.group.lan.every = () => () => undefined;
-  return { harness, core, listening, binds: () => binds, port: harness.server.port };
+  return { harness, core, listening, policyFile, binds: () => binds, port: harness.server.port };
 }
 
 test('a local network invitation opens a contact-routes-only listener on the private address and closes it once cancelled', async () => {
@@ -197,11 +197,31 @@ test('a local network invitation opens a contact-routes-only listener on the pri
   expect(await thrown(client.call('contacts.invite', { lan: true, internet: true }))).toThrow('lan: expected false with internet');
 }, 30000);
 
+test('a standalone core rechecks its private listener when policy or the owner switch changes', async () => {
+  const { core, harness, listening, policyFile } = await lanHost();
+  const client = await harness.connect();
+  await client.call('contacts.invite', { lan: true });
+  expect(listening.size).toBe(1);
+  writeFileSync(policyFile, JSON.stringify({ network: { lan: false } }));
+  core.policy.reload();
+  expect(listening.size).toBe(0);
+  writeFileSync(policyFile, '{}');
+  core.policy.reload();
+  expect(listening.size).toBe(1);
+  await client.call('settings.set', { contacts: false });
+  expect(listening.size).toBe(0);
+  await client.call('settings.set', { contacts: true });
+  expect(listening.size).toBe(1);
+  expect(core.contacts.liveInvites()).toHaveLength(1);
+}, 30000);
+
 test('policy network.lan false and a machine with no private network refuse a local network invitation with the reason', async () => {
   const locked = await lanHost({ policy: { network: { lan: false } } });
   const client = await locked.harness.connect();
   expect((await client.call('contacts.get', {})).lan).toEqual({ url: null, blocked: 'policy' });
-  expect(await thrown(client.call('contacts.invite', { lan: true }))).toThrow('the admin policy keeps this machine off the local network (network.lan)');
+  expect((await rejection(client.call('contacts.invite', { lan: true }))).reason).toMatchObject({
+    rpc: { data: { policy: 'network.lan', file: locked.policyFile } },
+  });
   expect([...locked.listening.keys()]).toEqual([]);
   expect(locked.core.contacts.liveInvites()).toHaveLength(0);
   const away = await lanHost({ interfaces: { lo: HOME.lo, tailscale0: HOME.tailscale0, docker0: HOME.docker0 } });

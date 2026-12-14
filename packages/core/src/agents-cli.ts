@@ -283,7 +283,7 @@ export async function agentsCommand(client: CoreClient, threadId: string, rest: 
     if (request.followUp) {
       // Already in touch with that thread: the text went there as a message, no request.
       const to = `${request.contact.replace(/\s+/g, '-')}/${request.target?.threadId ?? ''}`;
-      const lines = request.status === 'accepted' ? [`already in touch: sent to ${to} as message ${request.followUp.letterId}; its replies come here. Next time write with boite threads send ${to} <text>.`]
+      const lines = request.status === 'accepted' ? [`already in touch: message ${request.followUp.letterId} for ${to} (${request.followUp.status ?? 'status unknown'}); its replies come here. Next time write with boite threads send ${to} <text>.`]
         : [`not sent to ${to}: ${request.reason ?? 'rejected'}`];
       if ((wait || options.wait) && request.status === 'accepted' && request.target) {
         const from = { coreId: request.coreId, threadId: request.target.threadId };

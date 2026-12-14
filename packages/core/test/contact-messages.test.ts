@@ -19,6 +19,39 @@ async function pair(dataDir?: string) {
   return { a, b, ac, bc, aid, bid };
 }
 
+test('a linked contact follows a group rename and the return to a single machine, preserving local aliases', async () => {
+  const { a, b, ac, bc, aid, bid } = await pair();
+  await waitFor(() => a.core.contacts.find(bid)?.capabilities?.directMessages === 1);
+  const remote = () => b.core.contacts.find(aid)!;
+  const original = remote().machine;
+  await ac.call('group.create', { name: 'Studio' });
+  await ac.call('group.botsHome', { coreId: aid });
+  await waitFor(() => remote().machine === 'Studio');
+  await ac.call('group.rename', { name: 'New studio' });
+  await waitFor(() => remote().name === 'New studio');
+  await bc.call('contacts.update', { coreId: aid, name: 'Local alias' });
+  await ac.call('group.botsHome', { coreId: null });
+  await waitFor(() => remote().group === undefined && remote().machine === original);
+  expect(remote().name).toBe('Local alias');
+}, 30000);
+
+test('the unread limit still acknowledges a retry and frees space on read', async () => {
+  const { b, aid, bc } = await pair();
+  const messages = b.core.contacts.messages;
+  const first = { id: 'first', text: 'Hello' };
+  messages.receive(aid, first);
+  b.core.journal.db.query(`WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i<2000)
+    INSERT INTO contact_messages(peer,direction,id,text,at,status,unread)
+    SELECT ?, 'in', i, 'test', i, 'delivered', 1 FROM n`).run(aid);
+  expect(messages.receive(aid, first)).toEqual({ id: first.id });
+  const next = { id: 'next', text: 'Later' };
+  expect(() => messages.receive(aid, next)).toThrow('unread');
+  const { messages: page } = await bc.call('contacts.history', { coreId: aid });
+  await bc.call('contacts.read', { coreId: aid, through: page.at(-1)!.seq });
+  expect(messages.receive(aid, next)).toEqual({ id: next.id });
+  expect(messages.preview(aid)?.unread).toBe(1);
+});
+
 test('two owners can talk without any thread, model or project grant', async () => {
   const { a, ac, bc, aid, bid } = await pair();
   const msg = { coreId: bid, requestId: 'owner-1', text: 'Are you there?' };

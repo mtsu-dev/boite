@@ -106,7 +106,7 @@ test('threads ask --wait on an open conversation waits only for that thread, unl
   const waits: unknown[] = [];
   let status = 'accepted';
   const client = { call: async (method: string, params: unknown) => {
-    if (method === 'collaboration.ask') return { status, contact: 'Desk', coreId: 'desk', target: { threadId: 'thr_remote' }, followUp: { letterId: 'letter' } };
+    if (method === 'collaboration.ask') return { status, contact: 'Desk', coreId: 'desk', target: { threadId: 'thr_remote' }, followUp: { letterId: 'letter', status: 'queued' } };
     if (method === 'collaboration.get') return { self: { coreId: 'local', threadId: 'thr_self' } };
     if (method !== 'collaboration.wait') throw new Error(method);
     waits.push(params);
@@ -114,7 +114,9 @@ test('threads ask --wait on an open conversation waits only for that thread, unl
   } } as unknown as CoreClient;
   const args = ['ask', '--to', 'Desk/thr_remote', 'progress?'];
   await agentsCommand(client, 'thr_self', [...args, '--wait', '--timeout', '7'], { wait: false }, () => {});
-  await agentsCommand(client, 'thr_self', args, { wait: true, timeout: 3 }, () => {});
+  const printed: string[] = [];
+  await agentsCommand(client, 'thr_self', args, { wait: true, timeout: 3 }, lines => printed.push(...lines));
+  expect(printed.join(' ')).toContain('queued');
   status = 'refused';
   await agentsCommand(client, 'thr_self', args, { wait: true }, () => {});
   expect(waits).toEqual([7000, 3000].map(timeoutMs => ({ threadId: 'thr_self', from: { coreId: 'desk', threadId: 'thr_remote' }, timeoutMs })));

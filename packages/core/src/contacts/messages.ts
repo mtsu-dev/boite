@@ -1,4 +1,5 @@
 /** Private mail between contact owners. No thread, agent wake, model or project grant. */
+import { CONTACT_UNREAD_LIMIT } from '@boite/contracts';
 import type { AgentLetter, Contact, ContactMessage, CoordinationPeer, RpcParams } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -51,8 +52,12 @@ export class ContactMessages {
   preview(coreId: string): Contact['latest'] {
     const last = this.#db.query('SELECT substr(text,1,100) AS text, at FROM contact_messages WHERE peer=? ORDER BY seq DESC LIMIT 1').get(coreId) as { text: string; at: number } | null;
     if (!last) return;
+    return { ...last, unread: this.#unread(coreId) };
+  }
+
+  #unread(coreId: string): number {
     const { unread } = this.#db.query('SELECT count(*) AS unread FROM contact_messages WHERE peer=? AND unread=1').get(coreId) as { unread: number };
-    return { ...last, unread };
+    return unread;
   }
 
   /** Filter before paging so letters to unrelated threads never displace this conversation. */
@@ -85,6 +90,11 @@ export class ContactMessages {
 
   #append(coreId: string, direction: ContactMessage['direction'], id: string, body: string): ContactMessage {
     const incoming = direction === 'in';
+    // A replay after a lost receipt must succeed even if that message filled the inbox.
+    if (incoming && this.#unread(coreId) >= CONTACT_UNREAD_LIMIT &&
+        !this.#db.query("SELECT 1 FROM contact_messages WHERE peer=? AND direction='in' AND id=?").get(coreId, id)) {
+      throw refused('Too many unread messages from this contact');
+    }
     const result = this.#db.query(`INSERT INTO contact_messages(peer,direction,id,text,at,status,unread)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(peer,direction,id) DO NOTHING`)
       .run(coreId, direction, id, body, Date.now(), incoming ? 'delivered' : 'pending', incoming ? 1 : 0);
@@ -164,6 +174,24 @@ export class ContactMessages {
       row.status = 'sending';
     }
     return rows;
+  }
+
+  /** Keep the source until the destination acknowledged every batch, including new arrivals during the move. */
+  async transfer(contact: Pick<Contact, 'coreId' | 'addedAt'>, host: CoordinationPeer, inbox: string | undefined, after: number, release?: () => void): Promise<number> {
+    while (!this.#core.contacts.isClosed && this.#core.contacts.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
+      const messages = this.batch(contact.coreId, after);
+      if (!messages.length) {
+        if (release) {
+          this.forget(contact.coreId);
+          release();
+        }
+        return after;
+      }
+      const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
+      if (ack?.ok !== true) throw refused('contact.hand: waiting for the host to store private messages');
+      after = messages.at(-1)!.seq;
+    }
+    throw refused('contact.hand: the group or contact changed during the transfer');
   }
 
   beginMove(from: string, coreId: string, addedAt: number) {

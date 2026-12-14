@@ -11,6 +11,7 @@ import { Store, store as primary } from '../../lib/store.svelte';
 import { fill, strings } from '../../lib/strings';
 import { inbox } from '../../lib/inbox.svelte';
 import { workspace } from '../../lib/workspace.svelte';
+import RequestCard from './RequestCard.svelte';
 import HomePage from './HomePage.svelte';
 import SidebarContacts from './SidebarContacts.svelte';
 import SidebarFoot from '../SidebarFoot.svelte';
@@ -71,6 +72,20 @@ async function guide(who?: 'both' | 'me' | 'them', agree = true) {
   const consent = one<HTMLInputElement>('contact-invite-consent');
   if (agree && consent) { consent.click(); flushSync(); }
 }
+
+test('only the asking machine offers to cancel a group request', async () => {
+  const view = contactsOf(await connect());
+  await view.refresh();
+  const { self, requests } = view.state!;
+  const seed = requests[0]!;
+  for (const coreId of [self.coreId, 'other-member']) {
+    const request = { ...seed, id: coreId, direction: 'out' as const, status: 'pending' as const, from: { ...seed.from, coreId } };
+    components.push(mount(RequestCard, { target: document.body, props: { view, request, now: Date.now() } }));
+  }
+  flushSync();
+  expect(one(`contact-withdraw-${self.coreId}`)).not.toBeNull();
+  expect(one('contact-withdraw-other-member')).toBeNull();
+});
 
 const contacts = async (store: Store) => store.client!.call('contacts.get', {});
 

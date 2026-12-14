@@ -415,7 +415,10 @@ export class Coordination {
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     this.#core.journal.append({ type: 'coordination.sent', threadId: from.threadId, version: 1, payload: letter }, () => this.#put(letter, 'out', from.threadId, requestId, fingerprint));
     // It may hear back from that contact for a while, even outside the projects opened to it.
-    if (contact) this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);
+    if (contact) {
+      this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);
+      this.#core.contacts.changed();
+    }
     this.#core.threads.runner.noteMail(from.threadId, letter.createdAt);
     // The thread's turns now report back to the agent that wrote to it, waking it only once it watches the thread.
     if (resident) this.#core.workforce.projects.follow(resident.id, to.threadId, 'touched');
@@ -509,8 +512,8 @@ export class Coordination {
     });
     if (status === 'queued' || status === 'received' || status === 'uncertain') this.#schedule(2000);
     for (const endpoint of [letter.from, letter.to]) if (endpoint.coreId === this.#coreId) this.#changed(endpoint.threadId);
-    // Mail held for the owner came or went: the owner's list of it changed.
-    if (letter.contact && letter.to.coreId === this.#coreId && (status === 'received' || letter.status === 'received') && contactMailGate(this.#core, letter.to.threadId).held(letter)) this.#core.contacts.changed();
+    // Contacts shows both topic history and held mail without subscribing to the thread in Chat.
+    if (letter.contact) this.#core.contacts.changed();
   }
   #changed(threadId: string): void { this.#core.bus.emit('collaboration.changed', { threadId }); }
 

@@ -90,7 +90,7 @@ test('an exact target of a contact not trusted goes to its owner\'s card with no
   // The CLI says where the text went.
   const printed: string[] = [];
   await agentsCommand(guestClient, guestThread, ['ask', '--to', `${dashed(hostName)}/${hostThread}`, 'One more:', 'the proxy page?'], { wait: false }, lines => { printed.push(...lines); });
-  expect(printed.join('\n')).toContain(`sent to ${dashed(hostName)}/${hostThread}`);
+  expect(printed.join('\n')).toContain(`for ${dashed(hostName)}/${hostThread}`);
 
   // Naming only the contact is another topic: its mochi picks the thread, nothing is guessed from the relation.
   const other = await guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostName, text: 'Who reviews the changelog?' });
@@ -168,4 +168,31 @@ test('the owner cancels a pending outgoing request: it ends here and at the cont
   expect(await guestClient.call('contacts.cancelRequest', { id: local.id })).toEqual({ cancelled: true });
   expect((await guestClient.call('contacts.get', {})).requests.find((request: ContactRequest) => request.id === local.id)).toMatchObject({ status: 'cancelled' });
   off();
+}, 60000);
+
+test('an ask cancelled while an earlier one is still on its way never reaches the contact; the earlier one still does', async () => {
+  const { host, guest, guestClient, hostId, hostName, guestThread } = await linked();
+  const store = guest.core.contacts as unknown as { flush: (coreId: string) => void };
+  // Both asks wait to be sent, then leave in one pass.
+  store.flush = () => {};
+  const first = await guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostName, text: 'First question' });
+  const second = await guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostName, text: 'Second question' });
+  delete (store as { flush?: unknown }).flush;
+  // The first send stalls until the second is cancelled.
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let stalled = false;
+  const request = guest.core.coordination.request.bind(guest.core.coordination);
+  guest.core.coordination.request = (async (peer: Parameters<typeof request>[0], method: Parameters<typeof request>[1], params: Parameters<typeof request>[2]) => {
+    if (method === 'contact.ask' && (params as { id?: unknown }).id === first.id) { stalled = true; await gate; }
+    return request(peer, method, params);
+  }) as typeof request;
+  guest.core.contacts.flush(hostId);
+  await waitFor(() => stalled, 10000);
+  expect(await guestClient.call('contacts.cancelRequest', { id: second.id })).toEqual({ cancelled: true });
+  release();
+  await waitFor(() => incomingOf(host, first.id) !== undefined, 10000);
+  await waitFor(() => guest.core.contacts.requests.list().find(row => row.id === second.id)?.pendingCancel === undefined, 10000);
+  expect(incomingOf(host, second.id)).toBeUndefined();
+  expect(incomingOf(host, first.id)).toMatchObject({ status: 'pending' });
 }, 60000);

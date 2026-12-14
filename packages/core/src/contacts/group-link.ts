@@ -220,8 +220,15 @@ export class ContactGroupLink {
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
     const answer = await this.#core.coordination.request(host, 'contact.hand', { action: 'hand', contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) }) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string } | null;
     if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
-    const release = () => this.#transferInbox(contact, host, answer?.inbox);
-    if (answer?.held === true && answer.linked === true) return release();
+    // A previous move may have lost the receipt for a batch. Resume the
+    // copy between group members even while the outside contact is away.
+    // The host may also hold a separate link: only release after proof of the move.
+    const release = () => this.release(contact.coreId, host.coreId);
+    let copied = 0;
+    if (answer?.held === true) {
+      copied = await this.#store.messages.transfer(contact, host, answer.inbox, 0, answer.linked === true ? release : undefined);
+      if (answer.linked === true) return;
+    }
     const raw = answer?.card as Partial<MoveCard> | undefined;
     const card: MoveCard = { ...checkCard(raw, 'hand.card'), url: contactUrl(raw?.url, 'hand.card.url'), ...(raw?.internet === undefined ? {} : { internet: contactUrl(raw.internet, 'hand.card.internet') }), ...(raw?.proof === 1 ? { proof: 1 as const } : {}) };
     if (card.coreId !== host.coreId) throw invalidParams('hand.card.coreId: expected the Mochis host');
@@ -245,23 +252,7 @@ export class ContactGroupLink {
         throw error;
       }
     }
-    await release();
-  }
-
-  /** Keep the source until the destination acknowledged every batch, including new arrivals during the move. */
-  async #transferInbox(contact: StoredContact, host: CoordinationPeer, inbox?: string): Promise<void> {
-    let after = 0;
-    while (!this.#closed && this.#store.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
-      const messages = this.#store.messages.batch(contact.coreId, after);
-      if (!messages.length) {
-        this.#store.messages.forget(contact.coreId);
-        this.release(contact.coreId, host.coreId);
-        return;
-      }
-      const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
-      if (ack?.ok !== true) throw refused('contact.hand: waiting for the host to store private messages');
-      after = messages.at(-1)!.seq;
-    }
+    await this.#store.messages.transfer(contact, host, answer?.inbox, copied, release);
   }
 
   #unreachable(coreId: string, host: string, reason: string): void {
@@ -412,6 +403,7 @@ export class ContactGroupLink {
     // The answer to an ask this Bots host sent through the member, or to one of the member's own threads.
     if (action === 'answer') return this.#store.hostAsks.heldAnswer(peer, payload) ?? this.answerHere(payload);
     if (action === 'forwarded') return this.forwardedHere(peer, payload);
+    if (action === 'withdraw') return this.#store.hostAsks.withdrawn(peer, payload);
     if (action === 'bot') return this.#bot.coming(peer);
     if (action === 'holds') return this.#bot.holds();
     if (action === 'reoffer') return this.#bot.reoffered(peer, text((payload as { id?: unknown } | null)?.id, 'hand.id', 100));
@@ -429,7 +421,7 @@ export class ContactGroupLink {
       if (!Number.isSafeInteger(raw.admission)) throw invalidParams('hand.admission: expected the addedAt of the handed contact');
       return { handing: this.#store.find(coreId)?.addedAt === raw.admission };
     }
-    if (action !== 'hand') throw invalidParams('hand.action: expected hand, messages, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
+    if (action !== 'hand') throw invalidParams('hand.action: expected hand, messages, answer, forwarded, withdraw, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
     const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
@@ -665,8 +657,10 @@ export class ContactGroupLink {
    * An ask this host's bot sent through the member (`holder`, `host-asks.ts`)
    * comes back with the contact as the member's copy, under the same id. The
    * host's record takes over what the copy knows: still to send, or the
-   * contact's answer. The asks the copy decided are returned, for their
-   * threads to hear. `requests` is changed in place.
+   * contact's answer. One withdrawn here that the copy may have sent is
+   * cancelled at the contact from here, and the holder no longer needs to
+   * hear it. The asks the copy decided are returned, for their threads to
+   * hear. `requests` is changed in place.
    */
   #reconcile(requests: StoredRequest[], moved: StoredRequest[]): StoredRequest[] | null {
     const decided: StoredRequest[] = [];
@@ -675,7 +669,13 @@ export class ContactGroupLink {
       const kept = requests.find(entry => entry.id === copy.id && entry.direction === 'out' && entry.coreId === copy.coreId && entry.holder !== undefined);
       if (copy.direction !== 'out' || !kept) continue;
       changed = true;
+      const holder = kept.holder;
       delete kept.holder; delete kept.pendingHolder; delete kept.holderAdmission;
+      if (kept.status === 'cancelled') {
+        const left = kept.cancelTo?.filter(coreId => coreId !== holder) ?? [];
+        if (left.length > 0) kept.cancelTo = left; else delete kept.cancelTo;
+        if ((copy.status === 'pending' && !copy.pendingSend) || copy.pendingCancel || copy.status === 'accepted') kept.pendingCancel = true;
+      }
       if (kept.status !== 'pending') continue;
       if (copy.status === 'pending') { if (copy.pendingSend) kept.pendingSend = true; continue; }
       const { status, decidedBy, decidedAt, reason, project, relation } = copy;
@@ -685,9 +685,15 @@ export class ContactGroupLink {
     return changed ? decided : null;
   }
 
-  /** The member's relations, each under its thread's address here; adding one tells that member (`relations.ts`). */
+  /**
+   * The member's relations, each under its thread's address here; adding one
+   * tells that member (`relations.ts`). One made for an ask withdrawn here
+   * never starts, and the contact hears it ended.
+   */
   #adoptRelations(contact: StoredContact, relations: HandedRelation[]): void {
+    const withdrawn = new Set(this.#store.requests.list().filter(request => request.direction === 'out' && request.coreId === contact.coreId && request.status === 'cancelled').map(request => request.id));
     for (const relation of relations) {
+      if (withdrawn.has(relation.requestId)) { this.#store.relations.withdrawn(contact.coreId, relation.id); continue; }
       try { this.#store.relations.add({ ...relation, coreId: contact.coreId, contact: contact.name }); }
       catch (error) { this.#core.log('warn', `contacts: a relation of ${contact.name} did not move here (${messageOf(error)})`, { source: 'contacts' }); }
     }

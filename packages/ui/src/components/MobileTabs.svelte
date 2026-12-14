@@ -5,6 +5,7 @@
   import { experimentOn } from '../lib/experiments.svelte';
   import { contactsShown } from '../lib/contacts-rail.svelte';
   import { workspace } from '../lib/workspace.svelte';
+  import { inbox } from '../lib/inbox.svelte';
   import { followAgentDirectories } from '../lib/agent-directory.svelte';
   import { agentsAtWork, subagentsAtWork, threadsAtWork, workCountLabel } from '../lib/work-counts';
   import Deferred from './Deferred.svelte';
@@ -55,8 +56,9 @@
       <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="mobile-activity-news" hidden={waiting > 0} place="tab" />{/snippet}</Deferred></span><span class="name ui-label">{strings.mobile.activity}</span>
   </button>
   {#if contactsShown(store)}
-    <button type="button" class="tab" data-testid="mobile-contacts" data-preload-view="home" aria-current={page('contacts')} onclick={() => store.showHome()}>
-      <span class="glyph"><UsersRound size={20} /></span><span class="name ui-label">{strings.contacts.heading}</span>
+    {@const unread = inbox.contactsUnread}
+    <button type="button" class="tab" data-testid="mobile-contacts" data-preload-view="home" aria-current={page('contacts')} aria-label={unread ? `${strings.contacts.heading}, ${fill(strings.contacts.chat.unread, { count: String(unread) })}` : undefined} onclick={() => store.showHome()}>
+      <span class="glyph"><UsersRound size={20} />{#if unread}<span class="badge quiet" data-testid="mobile-contacts-unread">{tally(unread)}</span>{/if}</span><span class="name ui-label">{strings.contacts.heading}</span>
     </button>
   {/if}
   {#if bots}
@@ -101,6 +103,8 @@
     }
     /* The threads at work: the same count in the accent the working rows' arc wears. */
     .badge.work { color: var(--color-accent); }
+    /* Unread contact messages: the same count, muted, since nothing waits on a decision. */
+    .badge.quiet { color: var(--color-muted-foreground); }
     /* Their subagents at work: a second number in the same count, the accent lightened, as on the rail. */
     .badge .helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
     .badge.pair { display: flex; gap: 4px; }

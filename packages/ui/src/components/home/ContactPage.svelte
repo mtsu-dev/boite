@@ -238,7 +238,8 @@
   <button class="ghost" onclick={() => detailsSection.scrollIntoView({ block: 'start' })}>{labels.chat.settings}</button>
 </nav>
 
-{#if !contact.heldBy && (contact.capabilities?.directMessages || topics.length)}
+<!-- A private history stays readable after the contact's core stops offering private messages (`latest`). -->
+{#if !contact.heldBy && (contact.capabilities?.directMessages || contact.latest || topics.length)}
   <div class="discussions">
     <div class="topics" role="group" aria-label={labels.chat.agents}>
       <button class="ghost" data-testid="contact-private" aria-pressed={!topic} onclick={() => topicId = ''}>{labels.chat.private}

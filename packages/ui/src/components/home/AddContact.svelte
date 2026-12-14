@@ -316,6 +316,6 @@
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
     .join { flex: none; flex-direction: column; }
     .make { justify-self: stretch; }
-    .start, .option, .make, .head button, .join button, .join input, .line button, .waiting button { min-height: var(--touch-target); }
+    .start, .option, .make, .head button, .join button, .join input, .line button, .waiting button, .open button, .done { min-height: var(--touch-target); }
   }
 </style>

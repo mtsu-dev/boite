@@ -54,7 +54,10 @@
           onclick={() => show(machine.store, contact.coreId)} data-testid="sidebar-contact" data-core-id={contact.coreId}>
           <span class="avatar" aria-hidden="true">{initialsOf(contact.name).slice(0, 1)}<span class="dot"></span></span>
           <span class="name">{contact.name}</span>
-          {#if asks}<span class="state asks">{fill(labels.waiting, { count: count(asks) })}</span>
+          <!-- What the desktop column says (ContactRows.svelte), on one line: unread, then what waits, then the last message. -->
+          {#if contact.latest?.unread}<span class="state asks">{fill(labels.chat.unread, { count: count(contact.latest.unread) })}</span>
+          {:else if asks}<span class="state asks">{fill(labels.waiting, { count: count(asks) })}</span>
+          {:else if contact.latest?.text}<span class="state preview" data-testid="sidebar-contact-preview">{contact.latest.text}</span>
           {:else if contact.link !== 'connected'}<span class="state">{labels.link[contact.link]}</span>{/if}
         </button>
       {:else}
@@ -100,6 +103,8 @@
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: var(--color-foreground); }
   .state { flex: none; color: var(--color-subtle); font-size: var(--text-xs); }
   .state.asks { color: var(--color-muted-foreground); font-weight: 500; }
+  /* A short preview: the name keeps its room, the message gives way. */
+  .state.preview { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .empty { color: var(--color-muted-foreground); }
   .empty .name { color: inherit; }
   @media (prefers-reduced-motion: reduce) { .mark > :global(*) { transition: none; } }

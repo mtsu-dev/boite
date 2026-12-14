@@ -752,7 +752,7 @@ export class FakeClient implements ObservableClient {
       ...sharedAccessMethods(ctx),
       ...sharedLetterMethods(ctx, coordination),
       ...groupMethods(ctx),
-      ...contactMethods(ctx),
+      ...contactMethods(ctx, coordination['collaboration.send']),
       ...todoMethods(ctx),
       ...workdirMethods(ctx, () => methods),
       ...browserMethods(ctx),

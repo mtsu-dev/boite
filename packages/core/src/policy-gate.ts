@@ -112,7 +112,8 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'group.invite': groupsOff,
   'group.ticket': groupsOff,
 
-  'contacts.invite': contactsOff,
+  'contacts.invite': (core, params) => contactsOff(core, params)
+    ?? (params.lan === true && core.policy.networkOff('lan') ? ['network.lan'] : null),
   'contacts.join': contactsOff,
   'contacts.grant': contactsOff,
   'contacts.sendHuman': contactsOff,
