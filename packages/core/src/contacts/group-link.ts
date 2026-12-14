@@ -284,13 +284,15 @@ export class ContactGroupLink {
    * The contact follows the Bots host now: this member forgets its record, the
    * requests and the relations that moved, keeps its flags and replies, and is
    * reached through the host from now on; the host's copy of the contact names
-   * the relations of its threads.
+   * the relations of its threads. Its own threads' asks stay here as theirs,
+   * sent by the host now (`throughHost`): the owner cancels them here, as any
+   * ask through the host, and the answer comes back to them (`answerHere`).
    */
   release(coreId: string, host: string): void {
     if (!this.#store.has(coreId)) return;
     const holders = this.#store.members.holdersOf(coreId);
     this.#store.drop(coreId);
-    this.#store.requests.save(this.#store.requests.list().filter(request => request.coreId !== coreId));
+    this.#store.requests.handOver(coreId, host);
     this.#store.relations.handOver(coreId);
     this.#store.members.mark([...holders, host]);
     this.#next.delete(coreId);
@@ -666,11 +668,12 @@ export class ContactGroupLink {
     const decided: StoredRequest[] = [];
     let changed = false;
     for (const copy of moved) {
-      const kept = requests.find(entry => entry.id === copy.id && entry.direction === 'out' && entry.coreId === copy.coreId && entry.holder !== undefined);
+      // Or this core's own thread's ask, kept here while another host sent it (`release`): the contact is back.
+      const kept = requests.find(entry => entry.id === copy.id && entry.direction === 'out' && entry.coreId === copy.coreId && (entry.holder !== undefined || entry.throughHost === true));
       if (copy.direction !== 'out' || !kept) continue;
       changed = true;
       const holder = kept.holder;
-      delete kept.holder; delete kept.pendingHolder; delete kept.holderAdmission;
+      delete kept.holder; delete kept.pendingHolder; delete kept.holderAdmission; delete kept.throughHost;
       if (kept.status === 'cancelled') {
         const left = kept.cancelTo?.filter(coreId => coreId !== holder) ?? [];
         if (left.length > 0) kept.cancelTo = left; else delete kept.cancelTo;

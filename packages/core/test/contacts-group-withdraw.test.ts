@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { botView } from '../src/contacts/bot.ts';
+import type { CoreClient } from '../src/client.ts';
+import { invalidParams } from '../src/errors.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
-import { waitFor, type TestCore } from './harness.ts';
-import { botsHome, project, remoteOn, requestOn, setup, thread } from './contacts-group-fixture.ts';
+import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { botsHome, letters, named, project, remoteOn, requestOn, setup, thread } from './contacts-group-fixture.ts';
+import { thrown } from './settle.ts';
 
 /*
  * A request withdrawn in a group: from the thread that asked, the cancel
@@ -133,4 +136,126 @@ test('a member withdraws an ask the Mochis host sent to a contact it holds itsel
   await waitFor(() => incoming('Who owns the release?') !== undefined, 10000);
   expect(await aClient.call('contacts.cancelRequest', { id: asked.id })).toEqual({ cancelled: true });
   await waitFor(() => incoming('Who owns the release?')?.status === 'cancelled' && requestOn(x, asked.id)?.status === 'cancelled', 10000);
+}, 60000);
+
+test('an older member refuses the withdraw action: the ask keeps waiting there until it updates, within the 7 day window', async () => {
+  const { x, a, aClient, aThread, xId } = await group();
+  const asked = await aClient.call('collaboration.ask', { threadId: aThread, text: 'Anyone on the release train?' });
+  await waitFor(() => requestOn(x, asked.id)?.stage === 'bot' && requestOn(a, asked.id)?.pendingHost === undefined, 10000);
+  // X runs a Boite from before `withdraw`: its hand refuses the action.
+  const hostAsks = x.core.contacts.hostAsks;
+  const current = hostAsks.withdrawn.bind(hostAsks);
+  let refusals = 0;
+  hostAsks.withdrawn = () => { refusals += 1; throw invalidParams('hand.action: expected hand, messages, answer, forwarded, bot, holds, reoffer, dial, cancel or pending'); };
+  expect(await aClient.call('contacts.cancelRequest', { id: asked.id })).toEqual({ cancelled: true });
+  await waitFor(() => refusals > 0, 10000);
+  // A second refusal means the first offer ended: one offer per ask runs at a time.
+  await waitFor(() => { a.core.contacts.hostAsks.retry(); return refusals > 1; }, 10000);
+  expect(requestOn(a, asked.id)?.cancelTo).toEqual([xId]);
+  expect(requestOn(x, asked.id)?.status).toBe('pending');
+  // X updates: the next retry reaches it.
+  hostAsks.withdrawn = current;
+  a.core.contacts.hostAsks.retry();
+  await waitFor(() => requestOn(x, asked.id)?.status === 'cancelled' && requestOn(a, asked.id)?.cancelTo === undefined, 10000);
+  // Past the window, an older member's refusal ends the retries without a word to the thread.
+  hostAsks.withdrawn = () => { throw invalidParams('hand.action: expected hand, messages, answer, forwarded, bot, holds, reoffer, dial, cancel or pending'); };
+  const late = await aClient.call('collaboration.ask', { threadId: aThread, text: 'Still on the train?' });
+  await waitFor(() => requestOn(x, late.id)?.stage === 'bot' && requestOn(a, late.id)?.pendingHost === undefined, 10000);
+  expect(await aClient.call('contacts.cancelRequest', { id: late.id })).toEqual({ cancelled: true });
+  const store = a.core.contacts.requests;
+  store.save(store.list().map(row => row.id === late.id ? { ...row, decidedAt: Date.now() - 8 * 24 * 3_600_000 } : row));
+  await waitFor(() => { a.core.contacts.hostAsks.retry(); return requestOn(a, late.id)?.cancelTo === undefined; }, 10000);
+  expect(requestOn(a, late.id)?.status).toBe('cancelled');
+}, 60000);
+
+/** The group A and X with contact C, held by A, whose thread asked C directly before X hosts the bots. */
+async function asked(words: [string, string]) {
+  const sides = await setup(cores);
+  const { a, c, aClient, cClient, cId } = sides;
+  const aThread = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha work');
+  remoteOn(a, aThread);
+  await contactsBotOf(c, cClient);
+  await waitFor(() => a.core.contacts.find(cId)?.capabilities?.contactsBot === 1, 10000);
+  const name = a.core.contacts.find(cId)!.name;
+  const ask = async (text: string) => (await aClient.call('collaboration.ask', { threadId: aThread, contact: name, text })).id;
+  const ids = [await ask(words[0]), await ask(words[1])] as const;
+  const incoming = (text: string) => c.core.contacts.requests.list().filter(request => request.direction === 'in' && request.text === text);
+  await waitFor(() => words.every(text => incoming(text).length === 1), 10000);
+  return { ...sides, aThread, ids, incoming };
+}
+
+/** The Mochis role goes to `host`; the member holding C hands it there, offered again every second. */
+async function moveTo(members: TestCore[], from: TestCore, host: TestCore, client: CoreClient, c: TestCore): Promise<void> {
+  const hostId = host.core.coordination.card().coreId, cId = c.core.coordination.card().coreId;
+  await client.call('group.botsHome', { coreId: hostId });
+  await waitFor(() => members.every(side => side.core.group.roleOf('botsHome') === hostId), 10000);
+  let swept = 0;
+  await waitFor(() => {
+    if (Date.now() - swept > 1000) { swept = Date.now(); from.core.contacts.groupLink.sweep(true); }
+    return c.core.contacts.find(hostId) !== undefined && !from.core.contacts.has(cId) && host.core.contacts.linked(cId);
+  }, 30000);
+}
+
+test('a member\'s own ask sent before its contact moved to the Mochis host stays cancellable on the member; another is answered back to its thread; each reached the contact once', async () => {
+  const { a, x, c, aClient, xClient, cClient, aThread, ids: [cancelled, answered], incoming } = await asked(['Who owns the docs?', 'Is alpha on 8080?']);
+  await moveTo([a, x], a, x, aClient, c);
+  // A's thread still reads both, pending, and A sends nothing itself.
+  expect(requestOn(a, cancelled)).toMatchObject({ status: 'pending' });
+  expect(requestOn(a, cancelled)?.pendingSend).toBeUndefined();
+  expect(a.core.coordination.get(aThread).requests!.map(request => request.id)).toEqual(expect.arrayContaining([cancelled, answered]));
+  expect(requestOn(x, cancelled)).toMatchObject({ status: 'pending', from: { threadId: aThread } });
+  // Only the machine that owns the thread can cancel.
+  expect(await thrown(xClient.call('contacts.cancelRequest', { id: cancelled }))).toThrow('cancel it there');
+  expect(await aClient.call('contacts.cancelRequest', { id: cancelled })).toEqual({ cancelled: true });
+  await waitFor(() => incoming('Who owns the docs?')[0]?.status === 'cancelled' && requestOn(x, cancelled)?.status === 'cancelled', 10000);
+  await waitFor(() => requestOn(a, cancelled)?.cancelTo === undefined, 10000);
+
+  await cClient.call('contacts.decide', { id: incoming('Is alpha on 8080?')[0]!.id, accept: false, reason: 'Not now' });
+  await waitFor(() => requestOn(a, answered)?.status === 'refused', 10000);
+  expect(requestOn(a, answered)?.reason).toBe('Not now');
+  await waitFor(() => letters(a, aThread).some(letter => letter.text.includes('Not now')), 10000);
+  expect(incoming('Who owns the docs?')).toHaveLength(1);
+  expect(incoming('Is alpha on 8080?')).toHaveLength(1);
+}, 90000);
+
+test('a member\'s own ask follows its contact through a second Mochis host and back home: cancelled from the member each time, sent once', async () => {
+  const { a, x, c, aClient, ids: [first, second], incoming } = await asked(['First move question', 'Back home question']);
+  const y = await startTestCore();
+  cores.push(y);
+  named(y, 'pc-yankee');
+  y.core.contacts.selfUrl = async () => y.url;
+  y.core.contacts.setSettings({ minTier: 2 });
+  await y.core.group.join((await a.core.group.invite()).invite);
+  const members = [a, x, y];
+  await waitFor(() => members.every(side => side.core.group.peers().length === 2), 10000);
+  await moveTo(members, a, x, aClient, c);
+  await moveTo(members, x, y, aClient, c);
+  expect(requestOn(y, first)).toMatchObject({ status: 'pending' });
+  expect(await aClient.call('contacts.cancelRequest', { id: first })).toEqual({ cancelled: true });
+  await waitFor(() => incoming('First move question')[0]?.status === 'cancelled', 10000);
+
+  await moveTo(members, y, a, aClient, c);
+  // Home again: one record, which A holds and cancels on its own link.
+  expect(a.core.contacts.requests.list().filter(request => request.id === second)).toHaveLength(1);
+  expect(requestOn(a, second)).toMatchObject({ status: 'pending' });
+  expect(await aClient.call('contacts.cancelRequest', { id: second })).toEqual({ cancelled: true });
+  await waitFor(() => incoming('Back home question')[0]?.status === 'cancelled', 10000);
+  expect(incoming('First move question')).toHaveLength(1);
+  expect(incoming('Back home question')).toHaveLength(1);
+}, 180000);
+
+test('a cancellation between the handover snapshot and release reaches the new holder', async () => {
+  const { a, x, c, aClient, ids: [id], incoming } = await asked(['During the move', 'Another request']);
+  const request = a.core.coordination.request.bind(a.core.coordination);
+  a.core.coordination.request = (peer, method, params) => method === 'contact.cancel'
+    ? Promise.reject(new Error('old link gone')) : request(peer, method, params);
+  intercept(a, 'hand', async send => {
+    const reply = await send();
+    await aClient.call('contacts.cancelRequest', { id });
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(requestOn(a, id)?.status).toBe('cancelled');
+  await waitFor(() => incoming('During the move')[0]?.status === 'cancelled', 10000);
+  expect(requestOn(x, id)?.status).toBe('cancelled');
 }, 60000);

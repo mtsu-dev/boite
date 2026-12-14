@@ -48,6 +48,8 @@ const HOST_GONE = 'Not delivered: the group\'s Mochis host stayed unreachable fo
 /** Asks withdrawn before they reached this core, by the machine that would send them: never filed or sent when they come. */
 const WITHDRAWN = 'contacts:withdrawn-asks';
 const WITHDRAWN_KEPT = 256;
+/** How a member from before `withdraw` refuses it (`group-link.ts` `handed`): it lists the actions it knows. */
+const OLDER_HAND = /^hand\.action: expected (?!.*\bwithdraw\b)/;
 interface Withdrawn { from: string; id: string; at: number }
 /** What a withdrawn ask's late offer is told: it ended before it came. */
 export interface WithdrawnAsk { id: string; status: 'cancelled' }
@@ -408,7 +410,10 @@ export class ContactHostAsks {
     this.#run(id, () => this.#tellWithdrawn(id).finally(() => this.#withdrawing.delete(id)));
   }
 
-  /** A member that left, answered, even with a refusal, or did not hear it within 7 days, is done; silence and contacts off there wait. */
+  /**
+   * A member that left, answered, even with a refusal, or did not hear it within 7 days, is done; silence, contacts off there
+   * and an older Boite that does not know `withdraw` yet wait: once it updates, it hears it.
+   */
   async #tellWithdrawn(id: string): Promise<void> {
     const request = this.#find(id);
     if (!request?.cancelTo) return;
@@ -419,7 +424,7 @@ export class ContactHostAsks {
       const member = members.find(peer => peer.coreId === coreId)!;
       try { await this.#core.coordination.request(member, 'contact.hand', { action: 'withdraw', id }); told.push(coreId); }
       catch (error) {
-        if (error instanceof PeerRefusal && !contactsOffWord(error.message) && !error.message.startsWith('unreachable')) told.push(coreId);
+        if (error instanceof PeerRefusal && !contactsOffWord(error.message) && !error.message.startsWith('unreachable') && !OLDER_HAND.test(error.message)) told.push(coreId);
         else if (!this.#closed) this.#core.log('info', `contacts: ${member.name} has not heard yet that ${id} was withdrawn (${messageOf(error)})`, { source: 'contacts' });
       }
     }));

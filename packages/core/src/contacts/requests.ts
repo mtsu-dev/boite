@@ -43,7 +43,7 @@ export const NO_BOT = 'open Contacts in the app: opening it the first time creat
  * made; either changed, the ask is refused rather than sent on another link.
  * `askedBy`: on that member, the Bots host whose bot forwarded the ask; it hears the answer.
  * `pendingCancel`: an outgoing ask this owner cancelled that the contact may hold, until it heard the cancel (`contact.cancel`).
- * `throughHost`: on a member without a Contacts bot, an ask the group's Bots host filed (`pendingHost` before): a cancel goes there.
+ * `throughHost`: on a member, an ask of its thread the group's Bots host holds: filed there (`pendingHost` before), or kept here when its contact moved there (`group-link.ts` `release`); a cancel goes there.
  * `cancelTo`: the machines of the group still to hear that this ask was withdrawn (`host-asks.ts`): every member for one asked
  * through the Bots host, the holder for one sent through it, the Bots host for one it sent back through this holder.
  */
@@ -298,6 +298,27 @@ export class ContactRequests {
       from, text: body, createdAt: now, decidedAt: now, followUp: { letterId: letter.id, status: letter.status },
       ...(rejected ? { status: 'refused' as const, reason: (letter.error ?? 'The letter was rejected').slice(0, 500) } : { status: 'accepted' as const, relation }),
     };
+  }
+
+  /** Keep local threads' copies so the owner can still withdraw them after the contact moves. */
+  handOver(coreId: string, host: string): void {
+    const self = this.#core.coordination.card().coreId;
+    const withdrawals: string[] = [];
+    const kept = this.list().filter(request => {
+      if (request.coreId !== coreId) return true;
+      if (request.direction !== 'out' || request.from.coreId !== self) return false;
+      // The snapshot may predate a cancellation, even if the old link acknowledged it.
+      if (request.status === 'cancelled') {
+        request.cancelTo ??= [];
+        if (!request.cancelTo.includes(host)) request.cancelTo.push(host);
+        withdrawals.push(request.id);
+      }
+      for (const key of ['pendingSend', 'pendingCancel', 'pendingMember', 'askedBy'] as const) delete request[key];
+      request.throughHost = true;
+      return true;
+    });
+    this.save(kept);
+    for (const id of withdrawals) this.#store.hostAsks.withdraw(id);
   }
 
   /**

@@ -196,3 +196,27 @@ test('an ask cancelled while an earlier one is still on its way never reaches th
   expect(incomingOf(host, second.id)).toBeUndefined();
   expect(incomingOf(host, first.id)).toMatchObject({ status: 'pending' });
 }, 60000);
+
+test('a contact accepts an ask after its owner cancelled it, before the cancel arrived: the relation ends on both sides and the asking thread reads it cancelled', async () => {
+  const { host, guest, hostClient, guestClient, hostBot, hostId, hostName, hostThread, guestThread } = await linked();
+  // The cancel cannot reach the host for now.
+  let lost = true;
+  const request = guest.core.coordination.request.bind(guest.core.coordination);
+  guest.core.coordination.request = ((peer, method, params) => method === 'contact.cancel' && lost ? Promise.reject(new Error('offline')) : request(peer, method, params)) as typeof request;
+  const asked = await guestClient.call('collaboration.ask', { threadId: guestThread, target: `${dashed(hostName)}/${hostThread}`, text: 'Pair on the port docs?' });
+  await waitFor(() => incomingOf(host, asked.id)?.stage === 'owner', 10000);
+  expect(await guestClient.call('contacts.cancelRequest', { id: asked.id })).toEqual({ cancelled: true });
+  const incoming = incomingOf(host, asked.id)!;
+  const [questionId] = Object.entries(cards(host)).find(([, card]) => card.requestId === incoming.id)!;
+  await hostClient.call('questions.answer', { threadId: hostBot.threadId, questionId, optionIds: ['accept'] });
+  await waitFor(() => incomingOf(host, asked.id)?.status === 'accepted', 10000);
+  // The answer reaches the guest, which keeps no relation for it.
+  await waitFor(() => guest.core.contacts.relations.untold(hostId).length === 1 || host.core.contacts.relations.list().length === 0, 10000);
+  lost = false;
+  guest.core.contacts.flush(hostId);
+  await waitFor(() => host.core.contacts.relations.list().length === 0 && guest.core.contacts.relations.untold(hostId).length === 0, 10000);
+  expect(guest.core.contacts.relations.list()).toEqual([]);
+  expect(guest.core.coordination.get(guestThread).requests!.find(entry => entry.id === asked.id)).toMatchObject({ status: 'cancelled' });
+  expect(lettersOf(guest, guestThread).some(letter => letter.text.includes('put you in touch'))).toBe(false);
+  await waitFor(() => guest.core.contacts.requests.list().find(row => row.id === asked.id)?.pendingCancel === undefined, 10000);
+}, 60000);
