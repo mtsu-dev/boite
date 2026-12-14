@@ -1,8 +1,9 @@
-import { deviceBound, threadActive } from '@boite/contracts';
+import { threadActive } from '@boite/contracts';
 import { createHash } from 'node:crypto';
 import {
-  DEFAULT_WORKFLOW_LIMITS, WORKFLOW_LIMITS, checkPlan, checkSteps, openWorkflowNode, retryWorkflowSteps,
-  settleWorkflowNodes, shapeMismatch, workflowInstance, workflowLevels, workflowValues,
+  DEFAULT_WORKFLOW_LIMITS, WORKFLOW_LIMITS, applyWorkflowEdit, checkPlan, checkSteps, checkWorkflowEdit,
+  openWorkflowNode, settleWorkflowNodes, shapeMismatch, workflowComplete,
+  workflowInstance, workflowLevels, workflowPassed, workflowValues,
 } from '@boite/contracts';
 import type {
   DelegationConfig, Principal, RpcParams, ThreadSummary, Turn, WorkflowInstance, WorkflowNode, WorkflowPlan, WorkflowRun,
@@ -17,10 +18,10 @@ import { assertDriverRunnable } from './drivers/index.ts';
 import type { ChildRoute } from './delegation/routes.ts';
 import type { ProviderProbe } from './providers/probe.ts';
 import { WorkflowLog } from './workflow-log.ts';
-import { mayResume, resumeTeam, running } from './workflows/resume.ts';
+import { controlled } from './workflows/control.ts';
 import { listTemplates, removeTemplate, saveTemplate } from './workflows/templates.ts';
 import { planError, text } from './workflows/validation.ts';
-import { NOT_STARTED, clip, failureNotice, runSummary, tooLong, unnoticed } from './workflows/notices.ts';
+import { NOT_STARTED, checkpointNotice, clip, failureNotice, runSummary, tooLong, unnoticed, unnoticedCheckpoints } from './workflows/notices.ts';
 import { askFinal, childEnd, taskTurn, unwoken } from './delegation/completion.ts';
 import { announceWorkflow, workflowUsage } from './workflows/usage.ts';
 import { SharedWorkflowCompute } from './workflows/shared-compute.ts';
@@ -81,7 +82,7 @@ export class Workflows {
     this.#compute = new SharedWorkflowCompute(core, hooks);
     this.#machines = new MachineWorkflowSteps(core, hooks);
     for (const row of core.journal.db.query('SELECT * FROM workflow_steps').all() as StepRow[]) this.#stepOf.set(row.thread_id, { runId: row.run_id, key: row.step_key });
-    // A running one may hold a failure its root was not told yet: its root's next turn end tells it.
+    // A running one may hold a failure or a checkpoint its root was not told yet: its root's next turn end tells it.
     for (const run of this.#runsWhere("status IN ('done', 'failed', 'paused', 'running') AND json_extract(data, '$.delivered') = 0")) this.#trackDelivery(run);
     // An interrupted step waits on its own thread, so a resume runs it again with the interruption in its prompt.
     // After a handoff, the run goes on once the server listens (`resumeAfterRestart`), as its conversation does.
@@ -160,7 +161,7 @@ export class Workflows {
   }
   #trackDelivery(run: WorkflowRun): void {
     const ids = this.#undelivered.get(run.rootThreadId);
-    if (run.delivered === false && (run.status === 'done' || run.status === 'failed' || run.status === 'paused' || unnoticed(run).length > 0)) {
+    if (run.delivered === false && (run.status === 'done' || run.status === 'failed' || run.status === 'paused' || unnoticed(run).length > 0 || unnoticedCheckpoints(run).length > 0)) {
       if (ids) ids.add(run.id);
       else this.#undelivered.set(run.rootThreadId, new Set([run.id]));
     } else if (ids?.delete(run.id) && !ids.size) this.#undelivered.delete(run.rootThreadId);
@@ -310,6 +311,24 @@ export class Workflows {
     return this.#view(this.#load(run.id)!);
   }
 
+  /** Changes a step that has not started, checked as `extend` checks a new one. */
+  edit(params: RpcParams<'workflows.edit'>, principal: Principal): WorkflowRun {
+    const run = this.#own(params.threadId, params.runId, principal);
+    const fingerprint = hash(['edit', params.step]);
+    const existing = this.#request(run.id, params.requestId, fingerprint);
+    if (existing) return this.#view(existing);
+    const config = this.#team(run.rootThreadId);
+    const step = planError(() => checkWorkflowEdit(run, params.step, config.profiles.map(p => p.id)));
+    if (typeof step === 'string') throw refused(step);
+    this.#checkRoutes(run.rootThreadId, [step], 'step');
+    this.#committed(() => {
+      this.#mutate(run.id, current => applyWorkflowEdit(current, step));
+      this.#core.journal.db.query('INSERT INTO workflow_requests VALUES (?, ?, ?, ?)').run(run.id, params.requestId, fingerprint, run.id);
+    });
+    this.#advance(run.id);
+    return this.#view(this.#load(run.id)!);
+  }
+
   // -- the graph ---------------------------------------------------------------
 
   #advance(runId: string): void {
@@ -350,7 +369,8 @@ export class Workflows {
       for (const node of run.nodes) {
         if (node.status !== 'waiting' || node.instances.length) continue;
         const deps = node.after.map(id => run!.nodes.find(n => n.id === id)!);
-        if (!deps.every(dep => dep.status === 'done' || dep.status === 'skipped')) continue;
+        // A checkpoint holds the steps after it until the conversation continues it.
+        if (!deps.every(dep => workflowPassed(run!, dep))) continue;
         openWorkflowNode(run, node, values, Date.now(), id => this.#core.journal.getThread(id)?.archived === false);
         progress = opened = true;
       }
@@ -458,12 +478,13 @@ export class Workflows {
       const failure = run.nodes.find(node => node.status === 'failed') ?? run.nodes.find(node => broken(node.status));
       // A paused run fails only once resumed, where retry is offered; one with every step done is over either way.
       if (failure && was === 'running') Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now });
-      else if (!failure && run.nodes.every(node => node.status === 'done' || node.status === 'skipped')) Object.assign(run, { status: 'done', error: null, finishedAt: now });
+      // A held checkpoint keeps the run open: its conversation may still add steps before it continues.
+      else if (!failure && workflowComplete(run)) Object.assign(run, { status: 'done', error: null, finishedAt: now });
       changed ||= run.status !== was;
     }
     if (changed) this.#save(run);
     if (run.status === 'done' || run.status === 'failed') this.#deliver(run.id);
-    else if (unnoticed(run).length > 0) this.#noticeFailures(run.id);
+    else if (unnoticed(run).length > 0 || unnoticedCheckpoints(run).length > 0) this.#notice(run.id);
   }
 
   /** Every execution of an opened node finishes, including siblings of failed items. */
@@ -483,7 +504,7 @@ export class Workflows {
       const pending = this.#runsWhere("root_id = ? AND status IN ('done', 'failed', 'running') AND json_extract(data, '$.delivered') = 0", turn.threadId);
       if (pending.length) this.#later(() => {
         for (const run of pending) {
-          if (run.status === 'running') this.#noticeFailures(run.id);
+          if (run.status === 'running') this.#notice(run.id);
           else this.#deliver(run.id);
         }
       });
@@ -686,18 +707,27 @@ export class Workflows {
     }
   }
 
-  /** The steps that failed while others run, told to the root once it is idle (its next finished turn retries). */
-  #noticeFailures(runId: string): void {
-    const run = this.#closed ? null : this.#load(runId), failed = run ? unnoticed(run) : [];
-    const root = run && failed.length > 0 ? this.#core.journal.getThread(run.rootThreadId) : null;
-    if (!run || !root || root.archived || threadActive(root.status)) return;
-    const notice = failureNotice(run, failed);
+  /**
+   * What the root must hear while the run goes on, told once it is idle (its next finished turn retries):
+   * the steps that failed first, then the checkpoints that hold steps for it, one turn each.
+   */
+  #notice(runId: string): void {
+    const run = this.#closed ? null : this.#load(runId);
+    if (!run) return;
+    const failed = unnoticed(run), held = failed.length ? [] : unnoticedCheckpoints(run);
+    const root = failed.length || held.length ? this.#core.journal.getThread(run.rootThreadId) : null;
+    if (!root || root.archived || threadActive(root.status)) return;
+    const notice = failed.length ? failureNotice(run, failed) : checkpointNotice(run, held);
+    const what = failed.length ? 'failure' : 'checkpoint';
     try {
       this.#core.threads.startTurn(root.id, { prompt: notice.prompt, display: notice.display }, { kind: 'delegation' });
-      this.#mutate(run.id, current => { current.failuresNoticed = [...current.failuresNoticed ?? [], ...notice.keys]; });
+      this.#mutate(run.id, current => {
+        if (failed.length) current.failuresNoticed = [...current.failuresNoticed ?? [], ...notice.keys];
+        else current.checkpointsNoticed = [...current.checkpointsNoticed ?? [], ...notice.keys];
+      });
     } catch (error) {
-      if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(root.id, `workflow-failures:${run.id}`, () => this.#noticeFailures(run.id));
-      this.#core.log('warn', `workflow ${run.id} failure not told to ${root.id}: ${messageOf(error)}`);
+      if (isAgentHeld(error)) this.#core.agentRuntime.whenAdmitted(root.id, `workflow-${what}s:${run.id}`, () => this.#notice(run.id));
+      this.#core.log('warn', `workflow ${run.id} ${what} not told to ${root.id}: ${messageOf(error)}`);
     }
   }
 
@@ -707,9 +737,7 @@ export class Workflows {
     const config = this.#core.delegation.config(rootId);
     if (config.enabled && config.paused) return;
     const held = this.#runsWhere("root_id = ? AND status IN ('done', 'failed', 'paused') AND json_extract(data, '$.delivered') = 0", rootId)
-      .filter(run => run.status === 'paused'
-        ? run.nodes.every(node => node.status === 'done' || node.status === 'skipped')
-        : run.deliveryError != null);
+      .filter(run => run.status === 'paused' ? workflowComplete(run) : run.deliveryError != null);
     if (held.length) this.#later(() => { for (const run of held) this.#settle(run.id); });
   }
 
@@ -717,37 +745,12 @@ export class Workflows {
 
   control(params: RpcParams<'workflows.control'>, principal: Principal): WorkflowRun {
     const run = this.#own(params.threadId, params.runId, principal);
-    const now = Date.now();
-    switch (params.action) {
-      case 'pause':
-        if (run.status !== 'running') throw refused(`the run is ${run.status}, not running`);
-        this.#save({ ...run, status: 'paused', error: null, pausedBy: principal === 'agent' ? 'agent' : 'owner', pausedAt: now });
-        break;
-      case 'resume': {
-        if (run.status !== 'paused') throw refused(`the run is ${run.status}, not paused`);
-        mayResume(this.#core, run, principal);
-        resumeTeam(this.#core, run.rootThreadId, principal);
-        this.#save(running(run));
-        break;
-      }
-      case 'stop':
-        if (run.status !== 'running' && run.status !== 'paused') throw refused(`the run is ${run.status} already`);
-        this.#stop(run, 'Stopped');
-        return this.#view(this.#load(run.id)!);
-      case 'retry': {
-        if (deviceBound(principal)) throw refused('retrying a workflow step is an owner action');
-        if (run.status === 'done') throw refused('the run finished; start it again instead');
-        // A retry leaves the run running: on a paused run that is a resume.
-        if (run.status === 'paused') mayResume(this.#core, run, principal);
-        if (params.stepId !== undefined && !run.nodes.some(node => node.id === params.stepId)) throw invalidParams(`stepId: no step ${params.stepId} in this run`);
-        if (!retryWorkflowSteps(run, params.stepId)) throw refused('there is no failed or stopped execution to retry');
-        resumeTeam(this.#core, run.rootThreadId, principal);
-        this.#save({ ...running(run), finishedAt: null, delivered: false, updatedAt: now });
-        break;
-      }
-      default:
-        throw invalidParams('action: expected pause, resume, stop or retry');
+    if (params.action === 'stop') {
+      if (run.status !== 'running' && run.status !== 'paused') throw refused(`the run is ${run.status} already`);
+      this.#stop(run, 'Stopped');
+      return this.#view(this.#load(run.id)!);
     }
+    this.#save(controlled(this.#core, run, params, principal, Date.now()));
     this.#advance(run.id);
     // Work that completed while the run was paused asked nothing then: its steps are asked now.
     const current = this.#load(run.id)!;

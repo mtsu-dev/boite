@@ -245,6 +245,30 @@ test('a paired device follows, pauses and stops a run but cannot start or resume
   expect(stopped.nodes.find(node => node.id === 'review')!.instances.filter(inst => inst.status === 'stopped')).toHaveLength(2);
 });
 
+test('a paired device skips a step that has not started but leaves continuing past a checkpoint to the owner', async ({ createClient }) => {
+  const desk = await createClient({ delayMs: 0, coreId: 'checkpoint-desk' });
+  const run = await desk.call('workflows.start', { threadId: 't-trace', requestId: 'checkpoint', plan: { name: 'Checkpoint', steps: [
+    { id: 'scan', task: 'Scan.', checkpoint: true },
+    { id: 'fix', after: ['scan'], task: 'Fix.' },
+    { id: 'lint', after: ['scan'], task: 'Lint.' },
+  ] } });
+  fakeCore('checkpoint-desk')!.workflows.finish(run.id, 'scan');
+  const held = await desk.call('workflows.get', { threadId: 't-trace', runId: run.id });
+  expect(held).toMatchObject({ status: 'running' });
+  expect(held.nodes.map(node => [node.id, node.status, node.instances.length])).toEqual([['scan', 'done', 1], ['fix', 'waiting', 0], ['lint', 'waiting', 0]]);
+  // The same core seen from a phone: it may skip, as it may stop, but continuing spends budget and changing a step is the owner's.
+  desk.becomes('session');
+  await expect(desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'continue' })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  await expect(desk.call('workflows.edit', { threadId: 't-trace', runId: run.id, requestId: 'phone', step: { id: 'fix', task: 'Phone.' } })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  const skipped = await desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'skip', stepId: 'lint' });
+  expect(skipped.nodes.find(node => node.id === 'lint')).toMatchObject({ status: 'skipped', error: 'Skipped on request' });
+  desk.becomes('owner');
+  const edited = await desk.call('workflows.edit', { threadId: 't-trace', runId: run.id, requestId: 'edit', step: { id: 'fix', task: 'Fix only a.ts.', title: 'Fix a.ts' } });
+  expect(edited.nodes.find(node => node.id === 'fix')).toMatchObject({ title: 'Fix a.ts', status: 'waiting' });
+  const continued = await desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'continue' });
+  expect(continued.nodes.find(node => node.id === 'fix')!.instances[0]).toMatchObject({ task: 'Fix only a.ts.' });
+});
+
 /** Two in-memory machines of one group; `delayMs` paces the first one's steps. */
 async function pair(createClient: (options: FakeClientOptions) => Promise<FakeClient>, delayMs = 0) {
   const desk = await createClient({ delayMs, coreId: 'desk', coreName: 'desk', publicUrl: 'https://desk.test' });

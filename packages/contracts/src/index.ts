@@ -28,6 +28,7 @@ export * from './agent-open';
 export * from './workflows';
 export * from './workflow-plan';
 export * from './workflow-loop';
+export * from './workflow-control';
 export * from './thread-focus';
 export * from './context-mode';
 export * from './delegation-input';

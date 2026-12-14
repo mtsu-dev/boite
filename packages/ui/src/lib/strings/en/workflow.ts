@@ -18,11 +18,23 @@ export const strings = {
     resume: 'Resume',
     stop: 'Stop',
     retry: 'Retry',
+    /** Lets the steps after a checkpoint start: on the run header for every checkpoint that holds, on a step for its own. */
+    continue: 'Continue',
+    /** On a step that has not started: it ends skipped and the steps after it go on without it. */
+    skip: 'Skip',
+    /** Above a run's graph while checkpoints hold it: their titles. */
+    heldNotice: 'Waiting after {steps}. The steps that follow start when the run continues.',
+    /** A checkpoint step that ended and holds the steps after it. */
+    held: 'Waiting to continue',
+    /** A step's detail: what its checkpoint does. */
+    checkpoint: 'Checkpoint: the steps after it wait until the run continues',
     stopTitle: 'Stop "{name}"?',
     stopTitleMany: 'Stop {count} workflows?',
     /** The chat divider of a run's summary, and of a step asked to correct its answer. */
     delivered: { done: 'Workflow "{name}" finished', failed: 'Workflow "{name}" failed' },
     outputMismatch: 'Workflow output did not match',
+    /** The chat divider of a checkpoint handed to the conversation that started the run. */
+    checkpointReached: 'Workflow "{name}" waits after {steps}',
     stopBody: 'Running steps are stopped and the rest never starts. Finished steps keep their results.',
     /** What the core records as a run's or step's error, said for people: each workflowError maps one core reason. */
     errors: {
@@ -31,6 +43,7 @@ export const strings = {
       archived: 'Stopped: the conversation was archived.',
       deleted: 'Stopped: the conversation was deleted.',
       notStarted: 'Not started: another step of the run failed.',
+      skippedOnRequest: 'Skipped on request.',
       noJson: 'Its answer did not include a result in the expected format.',
       /** The same, naming the fields of the step's output shape. */
       noJsonFields: 'Its answer did not include a result in the expected format, with {fields}.',

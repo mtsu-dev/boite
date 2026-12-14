@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { ArrowLeft, MessageSquare, RotateCcw } from '@lucide/svelte';
-  import type { DelegationProfile, WorkflowNode, WorkflowRun } from '@boite/contracts';
+  import { ArrowLeft, MessageSquare, Play, RotateCcw, SkipForward } from '@lucide/svelte';
+  import { SKIPPED_ON_REQUEST, type DelegationProfile, type WorkflowNode, type WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { conditionLabel, loopsOf, shown, stepTitle, workflowError } from '../lib/workflow-view';
+  import { conditionLabel, heldSteps, loopsOf, shown, skippable, stepTitle, workflowError } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /** One step: where it sits in the plan, its executions, what the one picked was asked and answered, and a way into its chat. */
@@ -35,6 +35,11 @@
   let instance = $derived(chosen?.inst ?? null);
   /** An execution of a stopped step that never started reads as not started, without the run's stop as its error. */
   let neverRan = $derived(node.status === 'stopped' && (chosen?.inst.startedAt ?? null) === null);
+  /** A checkpoint that ended and holds the steps after it: the owner lets them start. */
+  let canContinue = $derived(store.owner && heldSteps(run).includes(node));
+  /** Skipping only takes work away, so a phone may too, as it may stop the run. */
+  let canSkip = $derived(skippable(run, node));
+  let skippedOnRequest = $derived(node.status === 'skipped' && node.error === SKIPPED_ON_REQUEST);
   let canRetry = $derived(store.owner && run.status !== 'done' && (node.status === 'failed' || node.status === 'stopped' || node.instances.some(inst => inst.status === 'failed' || inst.status === 'stopped')));
 
   // Keyed on the id: a reload hands a new node object for the same step.
@@ -52,23 +57,30 @@
     <div class="title" title={node.id}>
       <WorkflowExecutionRow {store} {node} {profiles} {step} compact showOutcome />
     </div>
+    {#if canContinue}
+      <button type="button" class="quiet small" data-testid="workflow-continue-step" onclick={() => void store.controlWorkflow(run, 'continue', node.id)}><Play size={13} strokeWidth={1.75} /><span class="ui-label">{strings.workflow.continue}</span></button>
+    {/if}
+    {#if canSkip}
+      <button type="button" class="quiet small" data-testid="workflow-skip-step" onclick={() => void store.controlWorkflow(run, 'skip', node.id)}><SkipForward size={13} strokeWidth={1.75} /><span class="ui-label">{strings.workflow.skip}</span></button>
+    {/if}
     {#if canRetry}
       <button type="button" class="quiet small" data-testid="workflow-retry-step" onclick={() => void store.controlWorkflow(run, 'retry', node.id)}><RotateCcw size={13} strokeWidth={1.75} /><span class="ui-label">{strings.workflow.retry}</span></button>
     {/if}
   </header>
 
   <div class="body">
-    {#if node.after.length || step?.forEach || step?.when || loop}
+    {#if node.after.length || step?.forEach || step?.when || step?.checkpoint || loop}
       <ul class="facts">
         {#if node.after.length}<li>{fill(strings.workflow.after, { steps: node.after.map(titleOf).join(', ') })}</li>{/if}
         {#if step?.forEach}<li>{fill(strings.workflow.forEach, { path: step.forEach })}</li>{/if}
+        {#if step?.checkpoint}<li data-testid="workflow-detail-checkpoint">{strings.workflow.checkpoint}</li>{/if}
         {#if step?.when}<li>{fill(strings.workflow.condition, { condition: conditionLabel(step.when) })}</li>{/if}
         {#if loop?.to === node.id}<li>{fill(strings.workflow.loop, { step: titleOf(loop.from), condition: conditionLabel(loop.until), max: String(loop.max) })}</li>
         {:else if loop}<li>{fill(strings.workflow.inLoop, { step: titleOf(loop.to) })}</li>{/if}
         {#if loop && (node.round ?? 1) > 1}<li data-testid="workflow-detail-round">{fill(strings.workflow.round, { round: String(node.round), max: String(loop.max) })}</li>{/if}
       </ul>
     {/if}
-    {#if node.error && !neverRan}<p class="error" role="alert">{workflowError(node.error, run, node)}</p>{/if}
+    {#if node.error && !neverRan && !skippedOnRequest}<p class="error" role="alert">{workflowError(node.error, run, node)}</p>{/if}
 
     {#if executions.length > 1}
       <p class="section-label">{strings.workflow.items}</p>
@@ -83,7 +95,7 @@
     {/if}
 
     {#if node.status === 'skipped'}
-      <p class="muted">{strings.workflow.skipped}</p>
+      <p class="muted" data-testid="workflow-skipped">{skippedOnRequest ? strings.workflow.errors.skippedOnRequest : strings.workflow.skipped}</p>
     {:else if !instance || neverRan}
       <p class="muted">{strings.workflow.notStarted}</p>
       {#if step}<p class="section-label">{strings.workflow.task}</p><pre class="well">{step.task}</pre>{/if}

@@ -38,6 +38,7 @@ better: a workflow is a tool it may reach for, not an obligation.
 | Run only if a condition holds | Fix only when the reviews found bugs |
 | Repeat a group of steps | Fix, then review, until the review approves |
 | Return a fixed shape of data | A list of bugs, each with a line and a text |
+| Stop at a checkpoint | Hold the fixes until the agent has read the scan |
 | Run on another model or level | A Codex reviewer at high effort |
 | Work in its own Git worktree | A fix on a branch of its own |
 | Run on another machine of your group | A step in that machine's copy of the project |
@@ -48,6 +49,19 @@ reasoning level. A step on a shared project's host uses the host's model,
 permissions and checkout. It counts toward the run's limit on steps running at
 once, and the host applies its own limit too. The agent can add steps to a run that is still going, after
 it read the first results.
+
+## Checkpoints
+
+A step marked as a checkpoint holds the steps after it once it ends. When the
+agent started the run, it reads the checkpoint's result in a new turn and can
+change a step that has not started, skip one or add new ones before it lets the
+run go on. A run you started waits for you instead: a note above the graph
+names the checkpoint with a Continue button, the checkpoint's card says
+Waiting to continue, and its detail offers Continue too. Steps that do not depend on the checkpoint keep running, and the run
+does not finish while a checkpoint holds it.
+
+Open a step that has not started to Skip it: it ends skipped and the steps
+after it go on without it. Steps inside a loop keep their plan.
 
 ## Read the graph
 
@@ -102,7 +116,8 @@ output. Back to the graph returns to the run.
   them. A finished or failed run with a summary still waiting sends it after
   restart, once the conversation is free.
 - The owner can pause, resume and stop from a phone. A paired phone can
-  follow the run and stop it.
+  follow the run, stop it and skip a step that has not started; Continue is
+  the owner's.
 
 ## Templates
 

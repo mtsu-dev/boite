@@ -24,6 +24,8 @@
   const context = $derived(requested ? resolveContext(step?.context) : execution?.contextMode);
   const timing = $derived(instance ? workedTiming([instance]) : nodeTiming(node));
   const status = $derived(instance?.status ?? node.status);
+  /** A checkpoint that ended and holds the steps after it, said on its card whatever else the card shows. */
+  const held = $derived(!instance && step?.checkpoint === true && node.status === 'done' && node.continued !== true);
   const measured = $derived(instance ? [instance] : node.instances);
   const prior = $derived(instance ? undefined : node.usage);
   const partial = $derived(!instance && node.usagePartial);
@@ -33,7 +35,7 @@
 
 <AgentExecutionRow title={instance?.label || (instance && instance.key !== node.id ? instance.key : stepTitle(node))} subtitle={step?.model}
   route={route ? executionRoute(executionStore, route) : null} {context} {requested}
-  mark={workflowTone(status)} outcome={showOutcome || status === 'skipped' ? strings.workflow.stepStatus[status] : null}
+  mark={workflowTone(status)} outcome={held ? strings.workflow.held : showOutcome || status === 'skipped' ? strings.workflow.stepStatus[status] : null}
   {status} {...timing} {tokens} {compact} {titleAside}
   effortTestId="workflow-effort" contextTestId="workflow-context" tokensTestId="workflow-node-tokens">
   {#snippet chips()}{#if pendingRoute}<span class="ui-label">{strings.workflow.routeRequested}</span>{/if}{/snippet}

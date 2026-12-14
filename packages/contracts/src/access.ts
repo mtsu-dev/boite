@@ -64,7 +64,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Follow and steer an owner-enabled team from the phone, without changing routes or limits.
   // Bounded child results and event-driven waits expose the same family read scope as delegation.get.
   'delegation.get', 'delegation.result', 'delegation.wait', 'delegation.send', 'delegation.stop',
-  // Follow a workflow, pause or stop it; resume and retry spend budget and are refused to a phone (checked in workflows.control).
+  // Follow a workflow, pause or stop it, skip a step; resume, retry and continue spend budget and are refused to a phone (checked in workflows.control).
   'workflows.list', 'workflows.get', 'workflows.control', 'workflows.templates.list',
   // Coordination is visible with the conversation; only the owner enables it. Its contact
   // requests come with it: a phone shows where the thread's own asks stand, as the desktop does.
@@ -429,7 +429,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['workflows.check', 'validating a plan against its own profiles, without starting anything'],
   ['workflows.start', 'a graph of child threads on its own model or its owner-approved profiles, with concurrency set in its plan'],
   ['workflows.extend', 'more steps on a run it started, under the same checks'],
-  ['workflows.control', 'pause, stop, resume or retry runs it started; a pause the owner set lifts only once the owner wrote again, and the Settings pause of the team never'],
+  ['workflows.edit', 'changing a step that has not started in a run it started, under the checks of extend'],
+  ['workflows.control', 'pause, stop, resume, retry, continue past a checkpoint or skip a step that has not started, in runs it started; a pause the owner set lifts only once the owner wrote again, and the Settings pause of the team never'],
   ['workflows.output', 'the structured result of the step this thread is, checked against its declared shape'],
   ['workflows.templates.list', 'the plans kept for its own project'],
   ['workflows.templates.save', 'keeping a new plan for its own project, never replacing a saved one; a template runs only through workflows.start'],

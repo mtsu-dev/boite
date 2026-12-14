@@ -1,12 +1,12 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
-  import { ArrowLeft, Pause, Play, RotateCcw, Square, Workflow, CircleAlert } from '@lucide/svelte';
+  import { ArrowLeft, Pause, Play, RotateCcw, Square, Workflow, CircleAlert, CirclePause, StepForward } from '@lucide/svelte';
   import type { WorkflowRun } from '@boite/contracts';
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { clockTime, fullTime } from '../lib/format';
-  import { isLive, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
+  import { heldSteps, isLive, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
   import Elapsed from './Elapsed.svelte';
   import WorkflowDetail from './WorkflowDetail.svelte';
   import WorkflowGraph from './WorkflowGraph.svelte';
@@ -20,6 +20,7 @@
   let node = $derived(run.nodes.find(entry => entry.id === selectedId) ?? null);
   let profiles = $derived(store.delegation?.config.profiles ?? []);
   let progress = $derived(runProgress(run));
+  let held = $derived(heldSteps(run));
   let timing = $derived(runTiming(run));
   let tokens = $derived(workflowTokenLabel(run.nodes.flatMap(entry => entry.instances), run.usage, {
     measured: run.nodes.some(node => node.usage !== undefined),
@@ -61,7 +62,13 @@
 
 {#snippet notices()}
   {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={workflowError(run.error, run)} actions={retryable(run) && store.owner ? retryAction : undefined} /></div>{/if}
+  <!-- As a retry, letting the steps after a checkpoint start spends budget: the owner's call, never a phone's. -->
+  {#if held.length}<div class="run-notice"><Notice icon={CirclePause} testid="workflow-held" detail={fill(strings.workflow.heldNotice, { steps: held.map(entry => entry.title).join(', ') })} actions={store.owner ? continueAction : undefined} /></div>{/if}
   {#if !run.delivered && run.deliveryError}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-delivery-error" detail={run.deliveryError} /></div>{/if}
+{/snippet}
+
+{#snippet continueAction()}
+  <button type="button" class="small" data-testid="workflow-continue" onclick={() => void store.controlWorkflow(run, 'continue')}><StepForward /><span class="ui-label">{strings.workflow.continue}</span></button>
 {/snippet}
 
 {#snippet retryAction()}

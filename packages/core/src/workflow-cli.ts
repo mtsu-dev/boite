@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { executionsUsed, type WorkflowInstance, type WorkflowNode, type WorkflowPlan, type WorkflowRun, type WorkflowStepPlan } from '@boite/contracts';
+import { executionsUsed, workflowHeld, type WorkflowControlAction, type WorkflowInstance, type WorkflowNode, type WorkflowPlan, type WorkflowRun, type WorkflowStepEdit, type WorkflowStepPlan } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { Usage } from './cli-args.ts';
 import { worktreeLine } from './delegation/messages.ts';
@@ -52,6 +52,8 @@ Fields of a step:
             said; out of rounds the step fails and a retry runs one round more
   output    the JSON shape the step must return: "string", "number",
             "boolean", "any", [shape], or { "key": shape }
+  checkpoint optional: true holds the steps after it once it ends, and the
+            run's end, until you continue; you are woken with its result
   worktree  optional: true runs the step in a git worktree of its own,
             branched from your HEAD; the summary names its branch to merge
   machine   optional: another machine of the group (as delegate spawn --machine);
@@ -81,7 +83,18 @@ A fix and review loop: the reviewer closes it, the fixer reads its verdict.
     "task": "Review the diff. verdict is APPROVE or CHANGES.",
     "repeat": { "from": "fix", "until": { "path": "review.verdict", "equals": "APPROVE" }, "max": 4 } }
 Steps after a loop read it through its closing step; worktree and machine
-steps do not run in a loop.`;
+steps do not run in a loop.
+
+Change the plan on the way. A step with "checkpoint": true wakes you with its
+result once it ends; the steps after it wait. Then, on any step that has not
+started yet (outside loops):
+  boite workflow edit <run-id> '{"id": "fix", "task": "...", "model": null}'
+            replaces the fields given, null removes one, checked as a new step
+  boite workflow skip <run-id> <step>       skipped, as a false when
+  boite workflow extend <run-id> <steps>    more steps, which may follow any step
+  boite workflow continue <run-id> [step]   the steps after the checkpoint start;
+            on a step still to end, it will not hold
+A held checkpoint keeps the run open, so continue it even with nothing after it.`;
 
 function readPlan(raw: string | undefined, cwd: string, what: string): unknown {
   if (raw === undefined || raw.length === 0) throw new Usage(`${what}: pass a JSON file or inline JSON`);
@@ -102,11 +115,12 @@ function readPlan(raw: string | undefined, cwd: string, what: string): unknown {
 const MARK: Record<WorkflowNode['status'], string> = { waiting: '[ ]', running: '[>]', done: '[x]', failed: '[!]', skipped: '[-]', stopped: '[s]' };
 const shortError = (error: string | null) => error && error.length > 160 ? error.slice(0, 157) + '...' : error;
 
-function nodeRow(node: WorkflowNode, detailed = false): string {
+function nodeRow(node: WorkflowNode, detailed = false, run?: WorkflowRun): string {
   const counts = `${node.forEach === null ? '' : ` ${node.instances.filter(i => i.status === 'done').length}/${node.instances.length}`}${node.round ? ` round=${node.round}` : ''}`;
   const inst = node.instances.find(i => i.model);
   const model = inst ? `${inst.providerId}/${inst.model}${inst.effort ? ` effort=${inst.effort}` : ''}` : '';
-  return `${MARK[node.status]} ${node.id}${counts} ${node.status}${model ? ` ${model}` : ''}${node.error ? ` error=${JSON.stringify(detailed ? node.error : shortError(node.error))}` : ''}`;
+  const held = run && workflowHeld(run, node) ? ' checkpoint: waiting for boite workflow continue' : '';
+  return `${MARK[node.status]} ${node.id}${counts} ${node.status}${held}${model ? ` ${model}` : ''}${node.error ? ` error=${JSON.stringify(detailed ? node.error : shortError(node.error))}` : ''}`;
 }
 
 function runHead(run: WorkflowRun): string[] {
@@ -135,7 +149,7 @@ function showRun(run: WorkflowRun, selector: string | undefined, print: Print): 
   if (!nodes.length && detailed && !all) throw new Error(`workflow show: no step or execution ${JSON.stringify(selector)} in ${run.id}`);
   const lines = runHead(detailed ? run : { ...run, error: shortError(run.error) });
   for (const node of nodes) {
-    lines.push(nodeRow(node, detailed));
+    lines.push(nodeRow(node, detailed, run));
     for (const inst of node.instances) {
       const label = inst.label ? ` ${JSON.stringify(inst.label)}` : '';
       lines.push(`    ${inst.key}${label} ${inst.status}${inst.threadId ? ` thread=${inst.threadId}` : ''}${inst.error ? ` error=${JSON.stringify(detailed ? inst.error : shortError(inst.error))}` : ''}`);
@@ -170,9 +184,9 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
     if (!rest[1] || rest[1] === '--details') throw new Usage(`workflow ${action} needs a run id from boite workflow list`);
     return rest[1];
   };
-  const control = async (verb: 'pause' | 'resume' | 'stop' | 'retry', stepId?: string) => {
+  const control = async (verb: WorkflowControlAction, stepId?: string) => {
     const run = await client.call('workflows.control', { threadId, runId: runId(), action: verb, ...(stepId ? { stepId } : {}) });
-    print([...runHead(run), ...run.nodes.map(node => nodeRow(node))], run);
+    print([...runHead(run), ...run.nodes.map(node => nodeRow(node, false, run))], run);
   };
   switch (action) {
     case 'help':
@@ -188,7 +202,7 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
       const plan = readPlan(rest.slice(1).join(' '), io.cwd, 'workflow run') as WorkflowPlan;
       const run = await client.call('workflows.start', { threadId, plan, requestId: request });
       const shown = await client.call('panel.open', { threadId, surface: { kind: 'workflow', runId: run.id } }).catch(() => ({ shown: false }));
-      print([...runHead(run), ...run.nodes.map(node => nodeRow(node)), `shown to the user: ${shown.shown ? 'yes' : 'no'}`, 'The results arrive as one message when the run ends. Do other work or end your turn; do not poll.'], run);
+      print([...runHead(run), ...run.nodes.map(node => nodeRow(node, false, run)), `shown to the user: ${shown.shown ? 'yes' : 'no'}`, 'The results arrive as one message when the run ends. Do other work or end your turn; do not poll.'], run);
       return;
     }
     case 'start': {
@@ -199,7 +213,7 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
       if (!template) throw new Error(`no template ${JSON.stringify(name)}; boite workflow templates lists them`);
       const run = await client.call('workflows.start', { threadId, plan: template.plan, templateId: template.id, requestId: request });
       await client.call('panel.open', { threadId, surface: { kind: 'workflow', runId: run.id } }).catch(() => undefined);
-      print([...runHead(run), ...run.nodes.map(node => nodeRow(node))], run);
+      print([...runHead(run), ...run.nodes.map(node => nodeRow(node, false, run))], run);
       return;
     }
     case 'list': {
@@ -220,7 +234,7 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
       const steps = readPlan(rest.slice(2).join(' '), io.cwd, 'workflow extend');
       const list = (Array.isArray(steps) ? steps : (steps as { steps?: unknown }).steps) as WorkflowStepPlan[];
       const run = await client.call('workflows.extend', { threadId, runId: runId(), steps: list, requestId: request });
-      print([...runHead(run), ...run.nodes.map(node => nodeRow(node))], run);
+      print([...runHead(run), ...run.nodes.map(node => nodeRow(node, false, run))], run);
       return;
     }
     case 'pause':
@@ -229,8 +243,20 @@ export async function workflowCommand(client: CoreClient, threadId: string, rest
       await control(action);
       return;
     case 'retry':
-      await control('retry', rest[2]);
+    case 'continue':
+      if (rest.length > 3) throw new Usage(`workflow ${action} takes one run id and optionally a step`);
+      await control(action, rest[2]);
       return;
+    case 'skip':
+      if (!rest[2] || rest.length > 3) throw new Usage('workflow skip takes one run id and one step that has not started');
+      await control('skip', rest[2]);
+      return;
+    case 'edit': {
+      const step = readPlan(rest.slice(2).join(' '), io.cwd, 'workflow edit') as WorkflowStepEdit;
+      const run = await client.call('workflows.edit', { threadId, runId: runId(), step, requestId: request });
+      print([...runHead(run), ...run.nodes.map(node => nodeRow(node, false, run))], run);
+      return;
+    }
     case 'output': {
       const raw = rest.slice(1).join(' ');
       let parsed: unknown;
