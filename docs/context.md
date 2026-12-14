@@ -78,8 +78,8 @@ automatic compaction then runs on a copy of the session when one can start,
 and otherwise compacts the conversation as usual. With a copy,
 no compaction shows in the conversation, which stays free and takes the
 summary once it is ready, behind a small divider. With a token limit, the copy
-also starts once the conversation reaches 80% of it, while you keep working. It works with Claude; Codex and OpenCode 2 use their
-own. Copies spend the same account and are not counted in usage.
+also starts once the conversation reaches 80% of it, while you keep working. It works with Claude, and with Codex through a subscription gateway;
+Codex signed in directly and OpenCode 2 use their own. Copies spend the same account and are not counted in usage.
 
 ### Resuming after a long pause
 

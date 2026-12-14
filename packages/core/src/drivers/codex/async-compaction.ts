@@ -6,13 +6,14 @@ import type { BackgroundCompactionSetting } from '../types.ts';
 /**
  * Whether Codex compacts in the background by itself for this provider and
  * account environment (`features.async_compaction`, Codex 0.177). Codex runs
- * it only over remote compaction, its `v2` protocol: the built-in OpenAI
- * provider has it, the subscription proxy declares it
- * (`subscriptionProxyCodexArgs`), and another provider named in the profile's
- * launch arguments may not, so the core keeps its own copy there.
+ * it only over remote compaction, its `v2` protocol, which the built-in
+ * OpenAI provider has. Another provider named in the profile's launch
+ * arguments may not, and the subscription proxy has not run it in a live
+ * check (2026-12-14: no background compaction started through it before the
+ * gateway answered 429), so the core keeps its own copy for both.
  */
 export function compactsInBackground(provider: ProviderDescriptor, accountEnv: Record<string, string>): boolean {
-  if (accountEnv[PROXY_URL_ENV]) return true;
+  if (accountEnv[PROXY_URL_ENV]) return false;
   return !(profileFor(provider)?.launch?.args ?? []).some(arg => /(^|\s|=|")model_provider\s*=/.test(arg));
 }
 
