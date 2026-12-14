@@ -11,11 +11,16 @@ export const MOBILE_PLATFORMS: MobilePlatform[] = ['android', 'ios'];
 /** The only host today: the machine the core runs on. Each connected machine has its own. */
 export const LOCAL_DEVICE_HOST = 'local';
 
+/** What a host lacks for a platform, which a client says in its own language; `reason` keeps the detail for agents. */
+export type MobileHostMissing = 'android-sdk' | 'android-platform-tools' | 'android-emulator' | 'macos' | 'xcode';
+
 /** Whether a host can run a platform, and why not, phrased for the person who would install the SDK. */
 export interface MobileHostPlatform {
   platform: MobilePlatform;
   available: boolean;
   reason?: string;
+  /** Absent from an older core, which sends `reason` alone. */
+  missing?: MobileHostMissing;
 }
 
 export interface MobileDeviceHost {

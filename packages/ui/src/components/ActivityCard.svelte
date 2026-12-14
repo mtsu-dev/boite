@@ -93,7 +93,7 @@
   .group > :global(.disclosure-fold > div) { padding-inline: 4px; }
   /* A phone: the heading, the time and the chevron share the first line, and the counts take the full width
      under them, so "2 working, 1 done, 1 stopped" stays on one line beside the marks instead of three. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .activity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; line-height: 18px; }
     .words { display: contents; }
     .glyph { grid-column: 1; grid-row: 1 / span 3; }

@@ -12,6 +12,7 @@
   import { fill, strings } from '../lib/strings';
   import { readTheme } from '../lib/theme';
   import { activeLocale } from '../lib/i18n.svelte';
+  import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
   import { workspace } from '../lib/workspace.svelte';
   import type { Store } from '../lib/store.svelte';
 
@@ -63,7 +64,9 @@
       const words = { system: strings.settings.themeSystem, dark: strings.settings.themeDark, light: strings.settings.themeLight, grain: strings.settings.themeGrain };
       return { text: `${words[readTheme()]} · ${strings.settings.languageNames[activeLocale()]}` };
     }
-    if (tab === 'voice' && voiceReady !== null) return { text: voiceReady ? strings.settings.homeOn : strings.settings.homeOff };
+    // Off is the switch; on without an engine ready, dictation is not set up yet.
+    if (tab === 'voice' && !voicePrefs.current.enabled) return { text: strings.settings.homeOff };
+    if (tab === 'voice' && voiceReady !== null) return { text: voiceReady ? strings.settings.homeOn : strings.settings.homeNotSetUp };
     return null;
   }
 

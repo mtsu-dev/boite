@@ -597,8 +597,10 @@ test('a pause left by Stop ends with the user\'s next message, the owner\'s paus
   h.core.threads.stopTurn(b);
   await send(h, a, dest(h, b));
   expect(h.core.coordination.get(b).config.paused).toBe(true);
+  expect(h.core.coordination.get(b).autoPaused).toBe(true);
   h.core.threads.startTurn(b, 'Carry on');
   expect(h.core.coordination.get(b).config.paused).toBe(false);
+  expect(h.core.coordination.get(b).autoPaused).toBe(false);
   // The waiting letter reaches the agent, inside his turn or in a wake right after it.
   await waitFor(() => h.core.coordination.get(b).messages[0]?.status === 'delivered', 8000);
   await waitFor(() => h.core.threads.require(b).status === 'idle', 8000);
@@ -607,6 +609,7 @@ test('a pause left by Stop ends with the user\'s next message, the owner\'s paus
   h.core.threads.stopTurn(b);
   h.core.threads.startTurn(b, 'Carry on again');
   expect(h.core.coordination.get(b).config.paused).toBe(true);
+  expect(h.core.coordination.get(b).autoPaused).toBe(false);
 }, 20000);
 
 test('a letter wakes a thread whose last turn failed, and ends the pause a restart left, not Stop\'s', async () => {

@@ -17,7 +17,7 @@ test('the filter and settings search open the same archive and its rows open rea
     await page.waitFor(`document.querySelector('${archive} [data-testid=archived-list] li')`);
     expect(await page.evaluate(`document.querySelector('[data-testid=sidebar] [data-testid=archived-list]')`)).toBeNull();
     await openSettings(page);
-    await page.type('[data-testid=settings-search]', 'Archived threads');
+    await page.type('[data-testid=settings-search]', 'Archived conversations');
     await page.click('[data-testid=settings-search-result]');
     await page.waitFor(`document.querySelector('${archive} [data-testid=archived-list] li')`);
     const row = `${archive} [data-testid=archived-list] li`;
@@ -35,10 +35,10 @@ test('the filter and settings search open the same archive and its rows open rea
       await page!.waitFor(screensSettled);
       await page!.click('[data-testid=mobile-settings-archived]');
       await page!.waitFor(screensSettled);
-      await page!.waitFor(`document.querySelector('.settings-screen:not([inert]) [data-testid=mobile-settings-header] h1')?.textContent.includes('Archived threads')`);
+      await page!.waitFor(`document.querySelector('.settings-screen:not([inert]) [data-testid=mobile-settings-header] h1')?.textContent.includes('Archived conversations')`);
     };
     await openPhoneArchive();
-    expect(await page.text('[data-testid=mobile-settings-page-scope]')).toContain('Threads archived on');
+    expect(await page.text('[data-testid=mobile-settings-page-scope]')).toContain('Conversations archived on');
     expect(await page.evaluate(`!!document.querySelector('[data-testid=mobile-settings-page-scope] [data-testid=settings-machine]')`)).toBe(true);
     const phoneRow = await page.evaluate<string>(`document.querySelector('[data-testid=archived-list] li').dataset.threadId`);
     await page.click('[data-testid=archived-list] [data-testid=archived-title]');

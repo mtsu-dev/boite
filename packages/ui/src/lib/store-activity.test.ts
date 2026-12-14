@@ -23,3 +23,18 @@ test.for([
     if (messages[1]) expect(messages[1].parts.some(part => part.type === 'image')).toBe(false);
   });
 });
+
+test('a refused /loop toast follows the language switched after it was raised', async ({ store }) => {
+  const { setLocaleSetting } = await import('./i18n.svelte');
+  const { strings } = await import('./strings');
+  const choice = store.threads.find(thread => thread.id === 't-trace')!;
+  try {
+    store.startDraft(store.projects[0]!.id);
+    expect(await store.submit('/loop 0 say hi', choice, [])).toBe(false);
+    const english = strings.activity.loopUsage;
+    expect(store.error).toBe(english);
+    await setLocaleSetting('fr');
+    expect(strings.activity.loopUsage).not.toBe(english);
+    expect(store.error).toBe(strings.activity.loopUsage);
+  } finally { await setLocaleSetting('en'); }
+});

@@ -2,14 +2,14 @@ export const strings = {
 
   /** The card in the composer's place of a live thread whose folder is gone, and its three ways out. */
   folderRecovery: {
-    title: 'This thread\'s folder is gone',
+    title: 'This conversation\'s folder is gone',
     body: 'Nothing runs here until it works in a folder again.',
     /** Behind the "i": `{path}` is the folder the thread worked in. */
     info: 'Boite looked for {path} and did not find it: it was deleted, moved or renamed.',
     /** After Check again, when the folder is still not there. */
     stillMissing: 'Still not found.',
     /** A sub-thread works where its parent does: the parent's card gets it working again. */
-    subThread: 'Its parent thread can bring it back.',
+    subThread: 'Its parent conversation can bring it back.',
     check: 'Check again',
     choose: 'Choose another folder',
     worktree: 'Continue in a fresh worktree',

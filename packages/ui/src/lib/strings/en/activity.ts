@@ -29,7 +29,7 @@ export const strings = {
     /** Its label on a phone, where "Automatic goal" would leave no room for the objective. */
     autoGoalShort: 'Auto',
     goal2Description: 'Work toward an objective until a fresh reviewer passes it',
-    goal2Usage: 'Use /goal2 followed by an objective.',
+    goal2Usage: 'Use /goal-reviewed followed by an objective.',
     /** The goal's agent claimed completion and a reviewer conversation is checking it. */
     reviewing: 'Reviewing',
     reviews: 'Reviews',
@@ -46,13 +46,20 @@ export const strings = {
     active: 'Active',
     paused: 'Paused',
     complete: 'Complete',
+    /** A goal's state, which French words in the masculine where a loop's are feminine. */
+    goalState: { active: 'Active', paused: 'Paused', complete: 'Complete' },
     /** A goal whose agent stopped on a blocker and waits for the user's answer. */
     blocked: 'Waiting for your answer',
     blockedHint: 'Your next message resumes the goal.',
     reply: 'Reply',
     pause: 'Pause',
+    /** The loop bar's one Stop while one of its turns runs. */
+    stopLoop: 'Stop the turn and pause the loop',
     resume: 'Resume',
     remove: 'Remove',
+    /** The Undo toast after the goal bar's X. */
+    removedGoal: 'Removed goal "{text}"',
+    removedLoop: 'Removed the loop',
     finish: 'Mark complete',
     every: 'Every {interval}',
     iterations: '{count} runs',
@@ -69,6 +76,8 @@ export const strings = {
     checklistChecking: 'Checking the last turn',
     checklistAllDone: 'Everything you asked for is done',
     checklistCount: '{done}/{total} done',
+    /** Zero or one done: French keeps the singular. */
+    checklistCountOne: '{done}/{total} done',
     checklistUnavailable: 'No checklist',
     checklistOpen: 'To do',
     checklistNext: 'Next',

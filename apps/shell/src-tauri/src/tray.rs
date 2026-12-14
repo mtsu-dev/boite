@@ -101,6 +101,13 @@ pub(crate) fn tray_labels(app: AppHandle, webview: Webview, show: String, quit: 
     menu.quit.set_text(quit).map_err(|error| format!("the tray's Quit item kept its label: {error}"))
 }
 
+/// The tray icon exists and the desktop draws it: only then can a window
+/// hidden to the tray come back. A Linux session with no notification area
+/// still gets an icon, which nothing shows.
+pub(crate) fn tray_shown<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.tray_by_id("boite").is_some() && crate::platform::tray_host::present()
+}
+
 pub(crate) fn build_tray<R: Runtime>(app: &AppHandle<R>, channel: Channel) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
     let leave = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

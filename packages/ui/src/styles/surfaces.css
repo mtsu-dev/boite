@@ -56,6 +56,19 @@
   font-size: var(--text-sm);
 }
 
+/* An icon button's name while the keyboard is on it (lib/focus-names.ts): its tooltip, which focus never opens. */
+.focus-name {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 3px 8px;
+  --tooltip-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+
 /* The one inline error: a sentence under what failed, in the danger ink. */
 p.error {
   color: var(--color-danger);

@@ -92,7 +92,11 @@ for (const width of [1280, 390]) {
       await page.waitFor(`globalThis.__boiteTest?.workspace.active.openThread && document.querySelector('[data-testid=thread-header]')`);
       const id = await page.evaluate<string>('globalThis.__boiteTest.workspace.active.openThread.id');
       const openMenu = async () => {
-        if (width < 720) await page.click('[data-testid=thread-menu-trigger]');
+        if (width < 720) {
+          // A deletion leaves the phone on its list, Undo included (docs/phone.md): the restored conversation opens from there.
+          if (!(await page.evaluate<boolean>(`!!document.querySelector('[data-testid=thread-menu-trigger]')`))) await page.click(`[data-testid="mobile-thread-${id}"]`);
+          await page.click('[data-testid=thread-menu-trigger]');
+        }
         else await page.click(`[data-testid=thread-row][data-thread-id="${id}"] ~ [data-testid=thread-menu]`);
         await page.waitFor(`document.querySelector('[role=menu]:not(.closing)')`);
       };

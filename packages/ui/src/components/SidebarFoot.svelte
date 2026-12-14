@@ -154,6 +154,7 @@
     store.showHome();
   }
 
+  /** The middle button: its press would start an autoscroll, and on Linux its release pastes the primary selection into the focused box. */
   function holdMiddle(event: MouseEvent) {
     if (event.button === 1) event.preventDefault();
   }
@@ -173,7 +174,8 @@
 </script>
 
 {#snippet railName(label: string, key: string | null = null, note: string | null = null, keyId: string | undefined = undefined)}
-  <span class="rail-name tooltip-surface" aria-hidden="true"><span class="ui-label">{label}</span>{#if note}<span class="ui-label note">{note}</span>{/if}{#if key}<span class="kbd" id={keyId}>{key}</span>{/if}</span>
+  <!-- A note reads under the name, not as the end of its sentence. -->
+  <span class="rail-name tooltip-surface" class:stack-name={note !== null} aria-hidden="true"><span class="ui-label">{label}</span>{#if note}<span class="ui-label note">{note}</span>{/if}{#if key}<span class="kbd" id={keyId}>{key}</span>{/if}</span>
 {/snippet}
 {#snippet statusName(label: string, note: string | null)}{@render railName(label, null, note)}{/snippet}
 {#snippet limitsName(label: string, lines: string[])}
@@ -192,7 +194,7 @@
     <div class="slot" class:selected={onActivity} data-slot="activity" data-tip={tipOf('activity')}>
       <button type="button" class="ghost icon foot-btn" class:on={onActivity} class:counted={waiting > 0} aria-current={onActivity ? 'page' : undefined}
         aria-label={waiting ? `${strings.mobile.activity}, ${waitingLabel}` : strings.mobile.activity} aria-describedby="nav-activity-news"
-        data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onauxclick={clearFinished}>
+        data-testid="nav-activity" onclick={toggleActivity} onmousedown={holdMiddle} onmouseup={holdMiddle} onauxclick={clearFinished}>
         <Inbox size={17} strokeWidth={1.75} />
         {#if waiting}<span class="count" data-testid="rail-activity-waiting">{tally(waiting)}</span>{/if}
         <!-- Unread news from the Boite team: a dot, never part of the count, shown while nothing waits. -->
@@ -393,7 +395,7 @@
     font-size: 10px;
   }
   .t5 .work-slot { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .sidebar-foot { display: none; }
   }
 </style>

@@ -368,7 +368,7 @@ export class RestartHandoff {
           resumed += 1;
         } else if (admitted === null && entry.was === 'running' && turn.status === 'stopped') {
           // The planned turn may have handed over to the composer, or a newer turn may already be committed.
-          if (composerOwnsFollowUp(turn)
+          if (composerOwnsFollowUp(turn) || this.#pausedActivityTurn(turn)
             || this.#core.journal.lastTurn(thread.id, true)?.id !== turn.id) {
             this.#consume(entry);
             continue;
@@ -409,6 +409,19 @@ export class RestartHandoff {
     }
     if (resumed > 0) this.#core.log('info', `restart handoff: resumed ${resumed} threads`);
     return resumed;
+  }
+
+  /**
+   * A goal's or loop's turn whose goal or loop the restart paused (`activity.ts`):
+   * resuming that goal or loop goes on with it, so no resume turn ends under it.
+   */
+  #pausedActivityTurn(turn: Turn): boolean {
+    for (const message of this.#core.journal.walkTurnMessages(turn.threadId, turn.id, { blobs: false })) {
+      if (message.role !== 'user') continue;
+      const kind = message.parts.flatMap(part => part.type === 'text' && part.activity ? [part.activity.kind] : [])[0];
+      if (kind) return this.#core.activity.get(turn.threadId)[kind]?.status === 'paused';
+    }
+    return false;
   }
 
   /**

@@ -6,8 +6,10 @@ import { Store } from '../lib/store.svelte';
 import { rightPanel } from '../lib/right-panel.svelte';
 import { watchDevices } from '../lib/device-watch';
 import { offeredCards } from '../lib/surface-labels';
-import { liveViews } from '../lib/live-view.svelte';
+import { liveViews, machineName } from '../lib/live-view.svelte';
 import DeviceSurface from './DeviceSurface.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
+import { workspace } from '../lib/workspace.svelte';
 
 let app: ReturnType<typeof mount> | undefined, client: FakeClient, store: Store;
 const settle = async () => { for (let i = 0; i < 20; i++) { await Promise.resolve(); flushSync(); } };
@@ -30,7 +32,7 @@ test('the panel opens an emulator, shows its screen once booted and taps in scre
   const calls = vi.spyOn(client, 'call');
   app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   // Nothing open yet: the machine's devices, and why iOS is not among them.
-  expect(document.querySelector('[data-testid=device-reason]')!.textContent).toContain('iOS Simulators need macOS with Xcode.');
+  expect(document.querySelector('[data-testid=device-reason]')!.textContent).toBe('iOS: iOS Simulators run only on a Mac with Xcode.');
   const open = document.querySelectorAll<HTMLButtonElement>('[data-testid=device-open]');
   expect(open).toHaveLength(2);
   open[0]!.click(); await settle();
@@ -359,4 +361,72 @@ test('screenshots stay, and say why, while the stream is off or this browser can
     expect(document.querySelector('[data-testid=device-stream-note]')!.textContent).toContain('cannot decode the live video');
     expect(document.querySelector('[data-testid=device-frame]')).not.toBeNull();
   } finally { vi.unstubAllGlobals(); }
+});
+
+test('what this machine lacks reads in the app\'s language, and an older core\'s own reason as it sent it', async () => {
+  const list = client.call.bind(client);
+  let older = false;
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method !== 'devices.list' || !older) return reply;
+    const hosts = (reply as { hosts: { platforms: { missing?: string }[] }[] }).hosts;
+    for (const host of hosts) for (const platform of host.platforms) delete platform.missing;
+    return reply;
+  }) as typeof client.call);
+  await setLocaleSetting('fr');
+  try {
+    app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS : les simulateurs iOS ne tournent que sur un Mac avec Xcode.'));
+    expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('Appuyez sur Ouvrir sur un appareil ci-dessous');
+    older = true;
+    await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-reason]')?.textContent).toBe('iOS: iOS Simulators need macOS with Xcode.'));
+  } finally { await setLocaleSetting('en'); }
+});
+
+test('the empty surface points at Open only when a device is listed, and never at a command line', async () => {
+  const list = client.call.bind(client);
+  let none = false;
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method === 'devices.list' && none) (reply as { devices: unknown[] }).devices = [];
+    return reply;
+  }) as typeof client.call);
+  app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const empty = () => document.querySelector('[data-testid=device-empty]')!.textContent;
+  await vi.waitFor(() => expect(empty()).toBe('No device is open in this conversation. Press Open on a device below, or ask the agent to open one.'));
+  none = true;
+  await unmount(app); app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain('No simulators or emulators were found'));
+  expect(empty()).toBe('No device is open in this conversation.');
+  expect(document.body.textContent).not.toContain('boite device');
+});
+
+test('this computer, named in a French sentence, reads in French and in lower case', async () => {
+  const before = workspace.machines;
+  workspace.machines = [{ id: 'local', label: 'This computer', store }];
+  await setLocaleSetting('fr');
+  try {
+    app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid=device-picker] .section-label')?.textContent).toBe('Sur cet ordinateur'));
+    expect(document.querySelector('[data-testid=device-picker]')!.textContent).not.toContain('This computer');
+  } finally { workspace.machines = before; await setLocaleSetting('en'); }
+});
+
+test('what is missing names the machine that runs the devices, so a paired phone knows where to install it', async () => {
+  const list = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
+    const reply = await list(method as never, params as never);
+    if (method !== 'devices.list') return reply;
+    const hosts = (reply as { hosts: { platforms: { platform: string; available: boolean; reason?: string; missing?: string }[] }[] }).hosts;
+    for (const host of hosts) for (const platform of host.platforms) if (platform.platform === 'android') Object.assign(platform, { available: false, reason: 'No Android SDK.', missing: 'android-sdk' });
+    return reply;
+  }) as typeof client.call);
+  app = mount(DeviceSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const machine = machineName(store);
+  expect(machine).not.toBe('');
+  await vi.waitFor(() => expect([...document.querySelectorAll('[data-testid=device-reason]')].map((node) => node.textContent))
+    .toContain(`Android: Android Studio is not installed on ${machine}. Install it there, then press Refresh.`));
+  expect(document.querySelector('[data-testid=device-picker]')!.textContent).toContain(`On ${machine}`);
+  expect(document.body.textContent).not.toContain('this machine');
 });

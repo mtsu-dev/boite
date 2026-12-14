@@ -11,7 +11,7 @@ export const strings = {
     preview: 'What your friends see',
     playing: 'Playing',
     elapsed: '{time} elapsed',
-    none: 'No chat app is listening on this computer. Open Discord, Vesktop or another client with rich presence: it shows up within 15 seconds',
+    none: 'No chat app is listening on this computer. Open Discord, Vesktop or another client with rich presence: it shows up within 15 seconds.',
     shownIn: 'Shown in {apps}',
     unnamed: 'a client without an account name',
     elsewhere: 'Shows only from the desktop app, connected to the Boite on this computer'

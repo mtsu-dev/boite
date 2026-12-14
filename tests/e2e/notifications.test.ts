@@ -130,7 +130,7 @@ test('a failed turn offers a compact link to its thread on desktop and phone', a
     await page.waitFor(`document.querySelector('[data-testid="error-toast"] .open-thread')`);
     const text = await page.evaluate<string>(`document.querySelector('[data-testid="error-toast"]').textContent`);
     expect(text).toContain('Finish the trace tab');
-    expect(text).toContain('Open thread');
+    expect(text).toContain('Open conversation');
     expect(text).not.toContain('trn-cyber');
     expect(text).not.toContain('cybersecurity');
     await page.settleAnimations();

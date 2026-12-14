@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { expect, vi } from 'vitest';
 import { triggerWebhookUrl } from '../../lib/agent-trigger';
 import { AgentsView } from '../../lib/agents.svelte';
+import { strings } from '../../lib/strings';
 import { test } from '../../test/fake-client';
 import AgentSheet from './AgentSheet.svelte';
 import AgentTriggers from './AgentTriggers.svelte';
@@ -245,24 +246,45 @@ test('the owner connects a mailbox from the Mail form, pasting a client when Boi
     click('trigger-kind-mail');
     expect(element('trigger-project')).toBeNull();
     expect(element('trigger-mailbox').textContent).toBe('Not connected yet');
-    expect(element('trigger-form').textContent).toContain('Read through the Gmail connector of MCP Servers, read-only: no sending, deleting or labels.');
+    expect(element('trigger-form').textContent).toContain('Read through the Gmail server in Settings > MCP Servers, read-only: no sending, deleting or labels.');
     expect(element('trigger-mail-filter').textContent).toContain('All but Gmail\'s Promotions');
     expect(element('trigger-form').textContent).toContain('Gmail files most newsletters under Promotions');
     expect(element<HTMLButtonElement>('trigger-save').disabled).toBe(true);
+    expect(element('trigger-save-hint').textContent).toBe('Connect the mailbox first: Save waits for it.');
+    expect(element<HTMLTextAreaElement>('trigger-prompt').placeholder).toBe('For example: tell me which mails need an answer today, one line each.');
 
     // No client yet: the owner pastes the one made in Google's console, then Google's page opens.
     click('trigger-mail-connect');
     await vi.waitFor(() => expect(element('trigger-mail-client-hint')).not.toBeNull());
-    expect(element('trigger-mail-redirect').textContent).toBe('Its authorized redirect URIs must include http://127.0.0.1:53682/callback');
+    expect(element('trigger-mail-redirect').textContent).toBe('http://127.0.0.1:53682/callback');
+    expect(element('trigger-mail-redirect-copy')).not.toBeNull();
     expect(opened).not.toHaveBeenCalled();
     expect(element<HTMLButtonElement>('trigger-mail-connect').disabled).toBe(true);
+    // A wrong ID is said under the client fields, in the form's words, and goes once the ID changes.
+    type('trigger-mail-client-id', 'not-a-google-id');
+    type('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
+    flushSync();
+    click('trigger-mail-connect');
+    await vi.waitFor(() => expect(element('trigger-mail-client-error')?.textContent).toBe('Enter the client ID Google shows: it ends in .apps.googleusercontent.com.'));
+    expect(view.error).toBe('');
     type('trigger-mail-client-id', '123456789012-uitestclient0001.apps.googleusercontent.com');
+    flushSync();
+    expect(element('trigger-mail-client-error')).toBeNull();
     type('trigger-mail-client-secret', 'GOCSPX-ui-test-only-0001');
     expect(element<HTMLInputElement>('trigger-mail-client-secret').type).toBe('password');
     click('trigger-mail-connect');
     await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
     expect(String(opened.mock.calls[0]![0])).toMatch(/^https:\/\/auth\.example\.test\/authorize\?.*scope=https%3A%2F%2Fwww\.googleapis\.com%2Fauth%2Fgmail\.readonly/);
     expect(element('trigger-mail-client-hint')).toBeNull();
+    // The sign-in in progress is the Gmail server's, as Connectors shows it: its page and Cancel, no second Connect.
+    await vi.waitFor(() => expect(element('trigger-mail-cancel')).not.toBeNull());
+    expect(element('trigger-mail-open').getAttribute('href')).toMatch(/^https:\/\/auth\.example\.test\/authorize/);
+    expect(element('trigger-mail-connect')).toBeNull();
+    expect(element('trigger-mail-sign-in-hint').textContent).toBe('Finish on Google\'s page, in your browser.');
+    // Until Google's page finishes, the mailbox is not read: it never says read-only.
+    await view.refresh();
+    flushSync();
+    expect(element('trigger-mailbox').textContent).toBe('Gmail, not connected');
     await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mail-disconnect')).not.toBeNull(); }, { timeout: 4000 });
     expect(element('trigger-mailbox').textContent).toBe('Gmail, read-only');
 
@@ -283,6 +305,7 @@ test('the owner connects a mailbox from the Mail form, pasting a client when Boi
     await view.call('agents.mail.disconnect', { mailboxId });
     flushSync();
     expect(element('trigger-mailbox-state').textContent).toBe('Mailbox not connected: no mail wakes the mochi.');
+    expect(card.textContent).not.toContain('read-only');
     click('trigger-mail-connect');
     await vi.waitFor(async () => { await view.refresh(); expect(element('trigger-mailbox-state')).toBeNull(); }, { timeout: 4000 });
     expect(opened).toHaveBeenCalledTimes(1);
@@ -407,6 +430,109 @@ test('the sorting models are asked for once: no "no model" before the answer, an
     // Listed at last: the failure it reported is gone from the banner too.
     expect(view.error).toBe('');
   } finally {
+    await unmount(component);
+    view.close();
+  }
+});
+test('Save waits until the trigger form holds what the core accepts, instead of a browser bubble', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const agent = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  await client.call('agents.trigger.save', { value: { agentId: agent.id, source: { kind: 'webhook' }, name: 'Deploys', prompt: 'Check the deploy.', enabled: true, cooldownSeconds: 60 } });
+  await view.refresh();
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: agent.id } });
+  const set = (id: string, value: string) => {
+    const field = element<HTMLInputElement>(id);
+    field.value = value;
+    flushSync(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  try {
+    flushSync(() => element('trigger-edit').click());
+    const save = element<HTMLButtonElement>('trigger-save');
+    expect(save.disabled).toBe(false);
+    // Each source says in one plain line what wakes the mochi.
+    expect(element('trigger-kind-hint').textContent).toBe(strings.agents.triggers.kindHints.webhook);
+    flushSync(() => element('trigger-kind-pr').click());
+    expect(element('trigger-kind-hint').textContent).toBe(strings.agents.triggers.kindHints.pr);
+    flushSync(() => element('trigger-kind-webhook').click());
+    // "60e" reaches the page as an empty number field.
+    set('trigger-cooldown', '');
+    expect(save.disabled).toBe(true);
+    set('trigger-cooldown', '1.5');
+    expect(save.disabled).toBe(true);
+    set('trigger-cooldown', '90');
+    expect(save.disabled).toBe(false);
+    set('trigger-name', '  ');
+    expect(save.disabled).toBe(true);
+  } finally { await unmount(component); view.close(); }
+});
+
+test('Escape cancels the trigger form, asking first once something was typed, and leaves the sheet around it open', async ({ ready }) => {
+  const { confirm } = await import('../../lib/confirm.svelte');
+  const { store } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const outer = vi.fn();
+  document.body.addEventListener('keydown', outer);
+  // The sheet around the form, as AgentSheet listens for Escape.
+  const host = document.body.appendChild(document.createElement('div'));
+  const component = mount(AgentTriggers, { target: host, props: { view, agentId: nova.id } });
+  const escape = () => element('trigger-name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  try {
+    flushSync(() => element('trigger-add').click());
+    escape();
+    flushSync();
+    expect(element('trigger-form')).toBeNull();
+    expect(outer).not.toHaveBeenCalled();
+
+    flushSync(() => element('trigger-add').click());
+    const name = element<HTMLInputElement>('trigger-name');
+    name.value = 'Important mails';
+    flushSync(() => name.dispatchEvent(new Event('input', { bubbles: true })));
+    escape();
+    await vi.waitFor(() => expect(confirm.current?.title).toBe('Discard this trigger?'));
+    confirm.answer(false);
+    await vi.waitFor(() => expect(confirm.current).toBeNull());
+    expect(element<HTMLInputElement>('trigger-name').value).toBe('Important mails');
+    escape();
+    await vi.waitFor(() => expect(confirm.current?.title).toBe('Discard this trigger?'));
+    confirm.answer(true);
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+  } finally {
+    if (confirm.current) confirm.answer(false);
+    document.body.removeEventListener('keydown', outer);
+    await unmount(component);
+    host.remove();
+    view.close();
+  }
+});
+
+test('a saved trigger stays in view where its form was, and the cooldown says what it does', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0, agentsDemo: true });
+  const view = new AgentsView(store);
+  await view.refresh();
+  const nova = view.snapshot!.profiles.find(profile => profile.name === 'Nova')!;
+  const scrolled: string[] = [];
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: function(this: HTMLElement) { scrolled.push(this.dataset.testid ?? ''); } });
+  const component = mount(AgentTriggers, { target: document.body, props: { view, agentId: nova.id } });
+  const set = (id: string, value: string) => {
+    const field = element<HTMLInputElement>(id);
+    field.value = value;
+    flushSync(() => field.dispatchEvent(new Event('input', { bubbles: true })));
+  };
+  try {
+    flushSync(() => element('trigger-add').click());
+    expect(element('trigger-form').textContent).toContain(strings.agents.triggers.cooldownHint);
+    set('trigger-name', 'Deploys');
+    set('trigger-prompt', 'Check the deploy.');
+    flushSync(() => element('trigger-save').click());
+    await vi.waitFor(() => expect(element('trigger-form')).toBeNull());
+    const saved = view.snapshot!.triggers!.find(row => row.name === 'Deploys')!;
+    await vi.waitFor(() => expect(scrolled).toContain(`trigger-${saved.id}`));
+  } finally {
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     await unmount(component);
     view.close();
   }

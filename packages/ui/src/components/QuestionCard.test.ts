@@ -517,6 +517,42 @@ test('a docked list taller than its room stops under its last whole row, counts 
   }
 });
 
+test('once Tab scrolled a docked list to its last choices, a line counts the ones over its edge and scrolls back to them', () => {
+  const restore = layout('100px', 100);
+  let scrollTop = 0;
+  const scrolled: string[] = [];
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push((this as HTMLElement).dataset.option ?? ''); };
+  restore.push(
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('options') ? scrollTop : 0; }),
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const list = this.parentElement?.classList.contains('options') ? this.parentElement : null;
+      const top = this.classList.contains('options') ? 0 : list ? Array.from(list.children).indexOf(this) * 40 - scrollTop : 0;
+      const height = this.classList.contains('options') && this instanceof HTMLElement && this.style.maxHeight ? parseFloat(this.style.maxHeight) : 40;
+      return { top, bottom: top + height, left: 0, right: 300, width: 300, height, x: 0, y: top, toJSON() {} } as DOMRect;
+    })
+  );
+  try {
+    running = mount(QuestionCard, {
+      target: document.body,
+      props: { text: 'Which shape?', options: ['a', 'b', 'c'].map((id) => ({ id, label: id.toUpperCase() })), allowText: true, multiple: false, answer: null, pending: true, docked: true, submit: () => true }
+    });
+    flushSync();
+    expect(query('[data-testid=question-more]').textContent).toBe('Show 1 more option');
+    // Tab onto C scrolls the list down by a row: A is over the edge, nothing under it.
+    scrollTop = 40;
+    query('.options').dispatchEvent(new Event('scroll'));
+    flushSync();
+    expect(document.querySelector('[data-testid=question-more]')).toBeNull();
+    expect(query('[data-testid=question-earlier]').textContent).toBe('Show 1 earlier option');
+    query<HTMLButtonElement>('[data-testid=question-earlier]').click();
+    expect(scrolled).toEqual(['a']);
+  } finally {
+    for (const spy of restore) spy.mockRestore();
+    Element.prototype.scrollIntoView = original;
+  }
+});
+
 test('a question whose choices fit its room shows them all while its arrival still squeezes the list: no count line to reflow', () => {
   // Mid-arrival the card is 30 px tall; the three rows fit the 300 px room, so the card is laid out once, whole.
   const restore = layout('300px', 30);

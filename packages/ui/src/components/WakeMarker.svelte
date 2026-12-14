@@ -36,6 +36,8 @@
   import { clockTime, fullTime } from '../lib/format';
   import { promptText } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import type { Store } from '../lib/store.svelte';
+  import { workflowDisplay } from '../lib/workflow-view';
 
   /**
    * A turn the core started by itself: on a persistent agent's thread a
@@ -46,14 +48,22 @@
    * bubble the user never wrote: where it came from, what happened and its
    * time. The rule across the column stays the day's (`DayDivider`), so a
    * long history reads its dates apart from its events. The prompt the agent
-   * read unfolds under the line, in place.
+   * read unfolds under the line, in place. A council's round or end is named
+   * in the reader's language, with the way to its salon.
    */
-  let { message, kind }: { message: Message; kind: WakeKind } = $props();
+  let { store, message, kind }: { store?: Store; message: Message; kind: WakeKind } = $props();
   const ICONS = { routine: CalendarClock, event: Zap, 'pull-request': GitPullRequest, delegation: Bot, coordination: MessagesSquare, background: Activity, resume: RotateCw };
   const Icon = $derived(ICONS[kind]);
   let open = $state(false);
   const part = $derived(message.parts.find((p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'));
-  const label = $derived(part ? promptText(part).trim() || strings.chat.wake[kind] : strings.chat.wake[kind]);
+  const council = $derived(part?.council);
+  const label = $derived(council
+    ? (council.round ? fill(strings.council.delivered, { round: String(council.round), topic: council.topic }) : fill(strings.council.deliveredEnd, { topic: council.topic }))
+    : part ? said(promptText(part).trim()) || strings.chat.wake[kind] : strings.chat.wake[kind]);
+  /** A workflow's divider, written in English by the core, in the reader's language. */
+  function said(text: string): string {
+    return (kind === 'delegation' && workflowDisplay(text)) || text;
+  }
   const line = $derived(wakeLine(kind, label, { kind: strings.chat.wake[kind], pullRequest: strings.chat.wakePullRequest }));
   /** What the agent read, when it says more than the label. */
   const prompt = $derived(part && part.text.trim() !== label ? part.text.trim() : '');
@@ -66,6 +76,9 @@
     <time datetime={new Date(message.createdAt).toISOString()} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
     {#if prompt}<span class="fold-caret" class:open aria-hidden="true"><ChevronRight size={12} /></span>{/if}
   </button>
+  {#if council && store}
+    <button type="button" class="small salon" onclick={() => store.panel.openCouncil(council.councilId, council.topic)} data-testid="wake-council-open">{strings.council.open}</button>
+  {/if}
 </div>
 {#if prompt}
   <div class="fold" class:open>
@@ -120,6 +133,7 @@
   .origin :global(svg) { flex: none; color: var(--color-subtle); }
   .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted-foreground); transition: color var(--dur-2) var(--ease-out-quint); }
   .text.attributed { white-space: normal; overflow-wrap: anywhere; }
+  .salon { flex: none; }
   time { flex: none; color: var(--color-subtle); font-variant-numeric: tabular-nums; }
   .fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur-3) var(--ease-out-quint); }
   .fold.open { grid-template-rows: 1fr; }
@@ -134,7 +148,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* A finger's target: the line is the button that unfolds what the agent read. */
     .label { min-height: var(--touch-target); justify-content: flex-start; text-align: left; }
     /* No hover to read a cut result: it wraps under its origin instead. */

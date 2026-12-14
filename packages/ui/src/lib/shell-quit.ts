@@ -7,6 +7,8 @@ import { QuitHold } from './quit-hold';
 import { isThisPC, type Machine } from './workspace.svelte';
 
 export const QUIT_CHECK_TIMEOUT_MS = 1500;
+/** How often an open close question counts the working agents again. */
+export const QUIT_RECOUNT_MS = 1000;
 
 /** A cancelled or failed close request permits another keyboard attempt. */
 export function confirmedQuitHold(request: () => Promise<void>, options: {
@@ -90,14 +92,24 @@ export function shellQuit(
     const listed = stores();
     const owners = [...new Set(listed ?? [])];
     const snapshots = await Promise.all(owners.map(quitState));
-    const count = snapshots.reduce((n, s) => n + s.threads.filter(t => threadActive(t.status)).length, 0);
+    let count = snapshots.reduce((n, s) => n + s.threads.filter(t => threadActive(t.status)).length, 0);
     const unknown = listed === null || snapshots.some(s => s.unknown);
     if (count || unknown) {
       asking = true;
       if (shouldReveal) void reveal?.().catch(() => {});
       const words = strings.titlebar;
-      const body = [count ? count === 1 ? words.quitWorkingOne : fill(words.quitWorkingMany, { count: formatCount(count) }) : '', unknown ? words.quitUnknownBody : '', words.quitResidentBody].filter(Boolean).join('\n\n');
-      if (!await confirm.ask({ title: words.quitTitle, body, confirmLabel: words.quitConfirm, cancelLabel: words.quitCancel, danger: true })) return;
+      const body = () => [count ? count === 1 ? words.quitWorkingOne : fill(words.quitWorkingMany, { count: formatCount(count) }) : '', unknown ? words.quitUnknownBody : '', words.quitResidentBody].filter(Boolean).join('\n\n');
+      const answer = confirm.ask({ title: words.quitTitle, body: body(), confirmLabel: words.quitConfirm, cancelLabel: words.quitCancel, danger: true });
+      // The agents go on while the question waits: it counts them again from the list their events keep, never up.
+      const shown = confirm.current;
+      const recount = setInterval(() => {
+        const now = Math.min(count, owners.reduce((n, owner) => n + owner.threads.filter(t => threadActive(t.status)).length, 0));
+        if (now === count || !shown || confirm.current !== shown) return;
+        count = now;
+        shown.body = body();
+      }, QUIT_RECOUNT_MS);
+      try { if (!await answer) return; }
+      finally { clearInterval(recount); }
     }
     await quit();
   }

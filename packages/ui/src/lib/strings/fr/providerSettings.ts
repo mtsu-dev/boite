@@ -3,7 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
   providerSettings: {
     heading: 'Fournisseurs',
-    intro: 'Un agent déjà connecté sur cet ordinateur est repris tout seul.',
+    intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex ; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
     step: {
       installing: 'Installation',
       install: 'Pas installé',
@@ -15,14 +15,29 @@ export const fr: Translation = {
       ready: 'Prêt'
     },
     accountsCount: '{count} comptes',
+    freeModels: 'modèles gratuits',
+    freeHint: '{provider} répond avec ses modèles gratuits, sans compte. Connectez-vous pour utiliser votre abonnement ou votre clé.',
     thenSignIn: 'La connexion démarre à la fin du téléchargement.',
     manualHint: '{provider} vient avec son propre installateur. Lancez-le, puis revenez : Boite le trouve tout seul.',
     externalHint: '{provider} se connecte depuis sa propre application. Connectez-vous là-bas, puis vérifiez à nouveau.',
+    needs: {
+      claude: 'Demande un abonnement Claude ou une clé d\'API Anthropic.',
+      codex: 'Demande un abonnement ChatGPT ou une clé d\'API OpenAI.',
+      opencode: 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
+      'opencode-v2': 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
+      muse: 'Demande une connexion, lancée depuis Boite.',
+      antigravity: 'Demande un compte Google.',
+      grok: 'Demande une connexion xAI, lancée depuis Boite.',
+      hermes: 'Demande un modèle et sa clé, saisis dans Boite.',
+      vibe: 'Demande une connexion Mistral dans un navigateur, ou une clé Vibe.',
+      pi: 'Demande une connexion ou une clé, choisie avec /login dans le terminal de Boite.',
+      echo: 'Ne demande rien : il répète votre message, pour essayer Boite.'
+    } as Record<string, string>,
     setup: "Instructions d'installation",
     refresh: 'Vérifier à nouveau',
     details: 'Détails',
     isolated: 'Compte Boite',
-    default: 'Votre login en ligne de commande',
+    default: 'Votre connexion en ligne de commande',
     reconnect: 'Se reconnecter',
     check: 'Vérifier la connexion',
     connectionOk: 'Connecté',
@@ -36,7 +51,7 @@ export const fr: Translation = {
     accounts: 'Comptes',
     installation: 'Installation',
     managedCopy: 'Copie de Boite',
-    addHeading: 'Ajouter un fournisseur',
+    addHeading: 'Ajouter un agent',
     offHeading: 'Désactivés',
     off: 'Désactivé',
     experimental: 'Expérimental',
@@ -44,11 +59,15 @@ export const fr: Translation = {
     replacedBy: 'Remplacé par {name}',
     /** The switch's accessible name: `{provider}` is the provider's own name. */
     enable: 'Utiliser {provider}',
-    enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses fils sont conservés.",
-    /** A thread whose provider is off: the composer's chip and the sentence behind it. */
-    threadOff: '{provider} est désactivé. Activez-le dans Réglages > Fournisseurs pour continuer ce fil.',
+    enableHint: "Désactivé, Boite ne lance rien de ce fournisseur et aucune liste ne le propose. Ses comptes et ses conversations sont conservés.",
+    /** Beside the switch of an agent turned on but not installed yet. */
+    offeredOnceInstalled: 'Proposé une fois installé',
+    /** A thread whose provider is off: the owner's composer chip and the sentence behind it. */
+    turnOn: 'Activer',
+    threadOff: '{provider} est désactivé. Activez-le, ou choisissez un autre modèle, pour continuer cette conversation.',
+    /** The same chip where nobody here may turn it on (a paired device, the admin policy). */
+    threadOffLocked: '{provider} est désactivé sur cette machine. Choisissez un autre modèle pour continuer cette conversation.',
     defaultModel: 'Modèle par défaut',
-    autoUpdate: 'Mises à jour automatiques',
     checkUpdates: 'Rechercher des mises à jour',
     updating: 'Mise à jour en cours'
   }

@@ -159,6 +159,8 @@ export function seedAccounts() {
       protocol: 'acp',
       login: { kind: 'terminal' },
       alwaysIsolated: false,
+      // As the descriptor's `auth.optional`: its free models need no login.
+      signInOptional: true,
       source: 'shipped',
       available: true,
       executable: 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.exe',
@@ -188,6 +190,7 @@ export function seedAccounts() {
       protocol: 'acp',
       login: { kind: 'terminal' },
       alwaysIsolated: false,
+      signInOptional: true,
       source: 'shipped',
       available: true,
       executable: 'C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.exe',

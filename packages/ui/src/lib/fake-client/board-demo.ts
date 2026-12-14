@@ -23,7 +23,7 @@ export function seedBoardDemo(ctx: FakeContext): void {
       sessionId: `session-${id}`, sessionGeneration: 0, selectionVersion: 0, load: null, context: null, background: [], backgroundHistory: [], memoryEvents: [],
       activity: { goal: { objective: title, status: 'active', iterations: 2, error: null, review: review(phase), checklist: list }, loop: null, tasks: [] },
       pullRequest: null, createdAt: at, updatedAt: at + 600_000, messagesBefore: null, commands: [], turns: [turn],
-      messages: [{ id: `m-${id}-1`, threadId: id, turnId: turn.id, role: 'user', parts: [{ type: 'text', text: `/goal2 ${title}`, ...(byPlugin ? { byPlugin } : {}) }], state: 'complete', createdAt: at }]
+      messages: [{ id: `m-${id}-1`, threadId: id, turnId: turn.id, role: 'user', parts: [{ type: 'text', text: `/goal-reviewed ${title}`, ...(byPlugin ? { byPlugin } : {}) }], state: 'complete', createdAt: at }]
     };
     delete thread.promptCache;
     ctx.threads.set(id, thread);

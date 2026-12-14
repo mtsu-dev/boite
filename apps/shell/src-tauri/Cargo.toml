@@ -41,6 +41,12 @@ tauri = { version = "2.12", features = ["test"] }
 libc = "0.2"
 dirs = "7"
 
+# Already in the build through GTK and wry: they ask the session whether
+# anything draws the tray icon (src/platform/tray_host.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
+x11-dl = "2.21"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6.5"

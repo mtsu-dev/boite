@@ -107,7 +107,7 @@ pair the phone again, then uninstall the old app.
 
 ## Going further
 
-- [First steps](first-steps.md): the tour, connecting an AI and a first message.
+- [First steps](first-steps.md): the tour, connecting an agent and a first message.
 - [Updates](updates.md): how Boite and its agents stay up to date.
 - [Troubleshooting](troubleshooting.md): problems specific to macOS and Linux.
 - [Phone](phone.md) and [server](server.md): Boite on a phone or a machine

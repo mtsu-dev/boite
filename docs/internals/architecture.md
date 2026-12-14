@@ -363,6 +363,16 @@ that only answers at the end, leaves that turn without a file rewind, a `.git` t
 answers at neither (a folder with a dubious owner) keeps the rewind of the
 files, as before Git was read.
 
+`threads.rewind` with `keep` (the composer's `/undo`) holds, in memory, the
+rows its cut deletes, the thread record before the cut and the file changes it
+restored (`threads/rewind-hold.ts`). `threads.unrewind` checks that the thread
+still ends on the message the cut left, with the same session generation,
+folder, provider and account, and that each restored file is still as the
+rewind left it; it then writes the files as the removed turns left them,
+inserts the same rows at the end of the thread, gives back the session the cut
+dropped under a new generation and emits `message.restored`. The next turn of
+the thread, any other rewind of it and a core restart end the hold.
+
 ## The scheduler tracks independent turns
 
 Independent conversations start immediately, including on the same account.

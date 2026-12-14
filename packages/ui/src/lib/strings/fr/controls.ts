@@ -15,7 +15,7 @@ export const fr: Translation = {
       custom: 'Votre propre sélection, réglée ci-dessous. Choisissez un ensemble pour repartir de zéro.'
     },
     shownCount: '{shown} sur {total} affichés',
-    header: 'En-tête du fil',
+    header: 'En-tête de la conversation',
     composer: 'Barre de saisie',
     sidebar: 'Barre latérale',
     panel: 'Menu du panneau latéral',

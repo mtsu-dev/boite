@@ -27,7 +27,7 @@ import { MemoryKeeper, NOTE_MAX } from './memory.ts';
 import { ApartRuns } from './apart.ts';
 import { OWN_PROMPT, ownPromptNote, userInstructionFiles } from './own-prompt.ts';
 import { agentContextIf, deskPullRequest, deskState, descendantLinks, linkedPullRequests, type ContextSnapshot } from './context.ts';
-import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, type AgentFact, type AgentWake } from './runtime.ts';
+import { EVENT_PROMPT_MAX, eventPrompt, finalText, midnight, OWNER_REQUEST, type AgentFact, type AgentWake } from './runtime.ts';
 import { agentSpend, rootThread } from './spend.ts';
 import { migrateAgents } from './migration.ts';
 import { BuiltinBots } from './builtin.ts';
@@ -60,6 +60,8 @@ function quotedPrefix(text: string, max: number, note: string): string {
 const CONTEXT = 'agents:context:';
 /** Answers the user has not read on an agent's thread, counted since it was last read. */
 const UNREAD = 'agents:unread:';
+/** The first request id past every owner-started one: the range `turn_requests`' key reads them through. */
+const OWNER_END = `${OWNER_REQUEST.slice(0, -1)}${String.fromCharCode(OWNER_REQUEST.charCodeAt(OWNER_REQUEST.length - 1) + 1)}`;
 
 /**
  * The first turn of a new agent: it introduces itself, schedules what its
@@ -295,10 +297,10 @@ export class AgentStore {
   /** A fact for the agent's next event turn, gathered with the others (`AgentRuntime.fact`). */
   fact(agentId: string, fact: AgentFact): boolean { return this.core.agentRuntime.fact(agentId, fact); }
 
-  /** Starts a wake now, or holds it until the thread is free or the pause ends, the agent's own included. */
+  /** Starts the turn an owner's change asks for now, or holds it until the thread is free or the pause ends, the agent's own included. */
   #wakeSoon(agent: AgentProfile, key: string, label: string, prompt: string): void {
     if (agent.status === 'archived') return;
-    if (this.core.agentRuntime.wake(agent.id, { kind: 'event', label, prompt, requestId: `${key}-${agent.revision}-${agent.id.slice(-40)}` }) === null) this.core.agentRuntime.queue(agent.id, key, { label, prompt });
+    if (this.core.agentRuntime.wake(agent.id, { kind: 'event', label, prompt, requestId: `${OWNER_REQUEST}${key}-${agent.revision}-${agent.id.slice(-40)}` }) === null) this.core.agentRuntime.queue(agent.id, key, { label, prompt });
   }
 
   /**
@@ -741,15 +743,19 @@ export class AgentStore {
    * `turns_by_thread_queue` (whose `started_at IS NOT NULL` the query repeats):
    * an agent thread gathers thousands of turns, today's are a few. A turn
    * still waiting in the queue counts once it starts. The cost is the
-   * budget's (`agentSpend`): priced from usage, subagents included.
+   * budget's (`agentSpend`): priced from usage, subagents included. A wake
+   * is a routine or event turn it started on its own: one the owner started
+   * (a Run now, a trigger Test, the turn after creating, resetting, merging it
+   * or changing its instructions), under `OWNER_REQUEST`, counts as a turn only.
    */
   #today(threadId: string, since: number): AgentStatus['today'] {
     const held = this.#todays.get(threadId);
     if (held?.since === since) return { ...held.today };
     const counts = this.core.journal.db.query(`SELECT COUNT(*) AS turns,
-      COALESCE(SUM(json_extract(execution, '$.operation') IN ('routine', 'event')), 0) AS wakes,
+      COALESCE(SUM(json_extract(execution, '$.operation') IN ('routine', 'event') AND NOT EXISTS (SELECT 1 FROM turn_requests r
+        WHERE r.thread_id = turns.thread_id AND r.request_id >= ?2 AND r.request_id < ?3 AND r.turn_id = turns.id)), 0) AS wakes,
       COALESCE(SUM(COALESCE(quiet, 0) <> 0), 0) AS quiet
-      FROM turns INDEXED BY turns_by_thread_queue WHERE thread_id = ? AND queued_at >= ? AND started_at IS NOT NULL`).get(threadId, since) as Omit<AgentStatus['today'], 'costUsd'>;
+      FROM turns INDEXED BY turns_by_thread_queue WHERE thread_id = ?1 AND queued_at >= ?4 AND started_at IS NOT NULL`).get(threadId, OWNER_REQUEST, OWNER_END, since) as Omit<AgentStatus['today'], 'costUsd'>;
     const today = { ...counts, costUsd: agentSpend(this.core, threadId, since).costUsd };
     this.#todays.set(threadId, { since, today });
     return { ...today };

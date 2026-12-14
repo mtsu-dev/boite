@@ -118,7 +118,8 @@ test('a phone that cannot reach a machine of its group reaches it through the ma
     await page.waitFor(`document.querySelector('${id('mobile-settings-connection')}')`);
     await page.click(id('mobile-settings-connection'));
     const member = `${id('machine-card')}[data-machine-id="${relay}"]`;
-    await page.waitFor(`document.querySelector('${member} ${id('machine-card-status')}')?.textContent === 'Connected through ' + globalThis.__boiteTest.workspace.machines[0].label`);
+    // Listed under the address the phone reached it at, the carrier is named as it names itself (`machineName`).
+    await page.waitFor(`document.querySelector('${member} ${id('machine-card-status')}')?.textContent === 'Connected through ' + globalThis.__boiteTest.workspace.machines[0].store.core.hostname`);
     await page.evaluate(`document.querySelector('${member}').scrollIntoView({ block: 'center' })`);
     await capture('group-relay-phone-settings.png');
     expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);

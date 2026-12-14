@@ -5,7 +5,7 @@
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
   import { glides } from '../lib/motion';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import { levelName } from '../lib/format';
   import SheetHead from './SheetHead.svelte';
   import ChipNote from './ChipNote.svelte';
@@ -100,6 +100,10 @@
   /** The fast switch's own name, on or off: the tier that runs, else the first one a click turns on. */
   const fastLabel = $derived(selectedSpeed ?? speeds[0] ? levelName((selectedSpeed ?? speeds[0])!) : '');
   const label = $derived(current || levels.length > 0 ? levelLabel : selectedSpeed ? levelName(selectedSpeed) : strings.composer.standardSpeed);
+  /** The chip's name with its value: its tooltip too, the one place a narrow composer still says the level. */
+  const chipName = $derived(fill(strings.composer.chipValue, { name: strings.composer.effortTitle, value: label }));
+  /** The tooltip says what the level changes too, as the permission chip's names its mode's rule. */
+  const chipTitle = $derived(`${chipName}. ${strings.composer.effortHint}`);
   /** A scale of levels: the chip names what its word measures ("Effort High"); a speed alone reads as itself. */
   const named = $derived(levels.length > 0);
   // An accent above a leading capital raises the label's visible centre.
@@ -232,6 +236,11 @@
   /** Shuts the popover, as when a question about the pick must sit on top of it. */
   export function close() { popover.hide(); }
 
+  /** The keyboard went elsewhere, the palette or a dialog: the popover would stay drawn over it. */
+  function onfocusout(event: FocusEvent) {
+    if (popover.open && event.relatedTarget instanceof Node && !root?.contains(event.relatedTarget)) popover.hide();
+  }
+
   function onWindowPointerdown(event: PointerEvent) {
     if (!popover.open) return;
     if (root && event.target instanceof Node && root.contains(event.target)) return;
@@ -249,12 +258,12 @@
 {#snippet face()}
   {@const fast = levels.length > 0 && !!selectedSpeed}
   <span class="bolt-mark" class:fast data-testid={fast ? 'effort-fast-mark' : undefined} title={fast && selectedSpeed ? levelName(selectedSpeed) : undefined}><Zap size={14} strokeWidth={1.75} fill={fast ? 'currentColor' : 'none'} /></span>
-  <span class="ui-label" class:accented-cap={accentedCap}>{#if named}<span class="name">{strings.composer.effortTitle}</span>{' '}<span class="level">{label}</span>{:else}{label}{/if}</span>
+  <span class="ui-label" class:accented-cap={accentedCap}>{#if named}<span class="name">{strings.composer.effortTitle}</span>{' '}<span class="level">{strings.composer.chipLevel(label)}</span>{:else}{label}{/if}</span>
 {/snippet}
 
-<div class="effort" bind:this={root}>
+<div class="effort" bind:this={root} {onfocusout}>
   {#if readonly}
-  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={hint || strings.composer.effortTitle} aria-label={`${strings.composer.effortTitle}: ${label}`} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+  <button type="button" class="ui-chip trigger readonly" data-testid="composer-effort" title={note.open ? undefined : hint || chipTitle} aria-label={chipName} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
     {@render face()}
   </button>
   {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-effort-note" />{/if}
@@ -264,7 +273,7 @@
     class="ui-chip trigger"
     aria-haspopup="dialog"
     aria-expanded={popover.open}
-    title={hint || strings.composer.effortTitle}
+    title={popover.open ? undefined : hint || chipTitle}
     data-testid="composer-effort"
     {disabled}
     bind:this={trigger}
@@ -461,7 +470,7 @@
   100% { transform: none; filter: none; }
 }
 /* A phone opens the popover as a bottom sheet (lib/floating.ts): every target a finger high. */
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .popover { padding: 12px 16px 20px; --track-pad: 18px; }
   .heading { min-height: var(--touch-target); font-size: var(--text-md); }
   .speed { height: 36px; padding: 0 12px 0 10px; gap: 8px; font-size: var(--text-sm); }

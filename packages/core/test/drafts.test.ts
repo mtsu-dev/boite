@@ -124,14 +124,15 @@ describe('an incognito draft', () => {
     expect(harness.core.journal.getThread(thread.id)).toBeNull();
   });
 
-  test('goes at once, folder included, when the drafts project is removed; the other drafts stay saved', async () => {
+  // The drafts project cannot leave Boite: its refused removal touches no draft, incognito or not.
+  test('keeps its folder, and the other drafts stay saved, when removing the drafts project is refused', async () => {
     const drafts = await client.call('projects.drafts', {});
     const accountId = await echoAccount();
     const secret = await client.call('threads.create', { projectId: drafts.id, providerId: 'echo', accountId, incognito: true });
     const kept = await client.call('threads.create', { projectId: drafts.id, providerId: 'echo', accountId });
-    await client.call('projects.remove', { projectId: drafts.id });
-    expect(existsSync(secret.cwd)).toBe(false);
-    expect(harness.core.journal.db.query('SELECT id FROM threads WHERE id = ?').get(secret.id)).toBeNull();
+    expect(await refusal(client.call('projects.remove', { projectId: drafts.id }))).toContain('the drafts project cannot be removed');
+    expect(existsSync(secret.cwd)).toBe(true);
+    expect(harness.core.journal.db.query('SELECT id FROM threads WHERE id = ?').get(secret.id)).not.toBeNull();
     expect(harness.core.journal.db.query('SELECT id FROM threads WHERE id = ?').get(kept.id)).not.toBeNull();
   });
 

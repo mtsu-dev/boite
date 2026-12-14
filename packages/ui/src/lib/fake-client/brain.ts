@@ -24,11 +24,16 @@ export function brainMethods(ctx: FakeContext) {
           ['Claude Code', '.claude/CLAUDE.md'], ['Codex', '.codex/AGENTS.md'], ['OpenCode', '.config/opencode/AGENTS.md'],
           ['pi', '.pi/agent/AGENTS.md'], ['Grok', '.grok/AGENTS.md'], ['Gemini / Antigravity', '.gemini/GEMINI.md'], ['Muse', '.config/muse/AGENTS.md'],
         ].map(([name, path]) => ({ name: name!, path: `/home/user/${path}`, state: 'linked' as const, error: null })) : [];
-        if (ctx.brainLinkPermission) ctx.brain.links = ctx.brain.links.map(link => ({
+        // A folder named no-agents has no AGENTS.md: every harness row is blocked by that one cause, as in the core.
+        const noAgents = !!config.path?.includes('no-agents');
+        if (noAgents) ctx.brain.links = ctx.brain.links.map(link => ({
+          ...link, state: 'blocked', error: `${config.path}/AGENTS.md: expected a readable AGENTS.md for global instructions`, remedy: 'brain-agents-md',
+        }));
+        else if (ctx.brainLinkPermission) ctx.brain.links = ctx.brain.links.map(link => ({
           ...link, state: 'blocked', error: `EPERM: symlink at ${link.path}`, remedy: 'windows-developer-mode',
         }));
         ctx.brain.entries = config.path ? [
-          { kind: 'instructions', name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: null },
+          ...noAgents ? [] : [{ kind: 'instructions' as const, name: 'AGENTS.md', path: 'AGENTS.md', description: '', error: null }],
           { kind: 'skill', name: 'code-review', path: 'skills/code-review/SKILL.md', description: 'Review changes and check the affected behavior.', error: null },
           { kind: 'skill', name: 'focus', path: 'skills/focus/SKILL.md', description: 'Work through one task at a time.', error: null, disableModelInvocation: true },
           { kind: 'plugin', name: 'team-tools', path: 'plugins/team-tools/.claude-plugin/plugin.json', description: 'Shared tools for the team.', error: null },

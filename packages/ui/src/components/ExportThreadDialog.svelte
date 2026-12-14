@@ -283,7 +283,7 @@
   .error { margin: var(--space-3) 0 0; color: var(--color-danger); overflow-wrap: anywhere; }
   footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
   footer button { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .close-btn { min-width: var(--touch-target); min-height: var(--touch-target); }
     .formats span, .includes label, footer button { min-height: var(--touch-target); }
   }

@@ -378,7 +378,7 @@ export class TurnAttempts {
           if (part.type === 'error' && this.threads.handoff.active) { held.errors.push([messageId, partIndex, part]); return; }
           release(messageId, partIndex);
           if (part.type !== 'error') wrote = true;
-          sink.part(messageId, partIndex, part);
+          sink.part(messageId, partIndex, this.threads.cards.settledPart(part));
         },
         // A patch changes a tool part already written.
         patchTool: (messageId, partIndex, fields) => { if (listening) sink.patchTool(messageId, partIndex, fields); },
@@ -826,7 +826,8 @@ export class TurnAttempts {
     // An open card is what the driver is parked on. Aborting without answering
     // it leaves that await pending for good: the turn never finishes, the
     // thread stays `waiting`, and Stop does nothing the user can see.
-    this.threads.cards.clearPermissionsOf(threadId, 'stop');
+    // Boite closing or restarting is no answer of the user's: the card says it went unanswered.
+    this.threads.cards.clearPermissionsOf(threadId, reason === 'restart' || this.#core.stopping ? 'shutdown' : 'stop');
     this.threads.cards.clearQuestionsOf(threadId, false, 'stop');
     this.steering.end(threadId);
     // A background copy still running stops with the turn, and a step parked on it goes on.

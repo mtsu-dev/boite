@@ -30,7 +30,7 @@
 
 <style>
   /* On a phone the label sits above its six choices, as the page's other rows do, in two rows of three: one row cut their names short. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; }
     :global(.settings .page) .segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .segmented button { min-width: 0; padding: 0 6px; }

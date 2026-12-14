@@ -4,6 +4,7 @@ export const fr: Translation = {
   teamChat: {
     heading: 'Équipes',
     newTeam: 'Nouvelle équipe',
+    newTeamHint: 'Plusieurs mochis qui travaillent dans un salon commun',
     noTeams: 'Aucune équipe : réunissez quelques mochis dans un salon.',
     onComputer: "Seul l'ordinateur qui fait tourner Boite peut créer ou modifier une équipe.",
     menu: "Options de l'équipe",
@@ -19,7 +20,7 @@ export const fr: Translation = {
     dialog: {
       createTitle: 'Nouvelle équipe',
       editTitle: 'Modifier {team}',
-      intro: 'Quelques mochis et vous dans un salon. Chaque mochi répond depuis son propre fil.',
+      intro: 'Quelques mochis et vous dans un salon. Chaque mochi répond depuis sa propre conversation.',
       name: 'Nom',
       namePlaceholder: 'Équipe lancement',
       brief: 'Mission',

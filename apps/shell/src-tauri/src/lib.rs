@@ -47,7 +47,7 @@ use channel::Channel;
 use closing::{close_to_tray_or_default, hides_on_close, CloseBehavior};
 use failure::{record_failure, FAILURE_LOG};
 use local_core::{resolve_data_dir, start_core, CoreState, Launch};
-use tray::{build_tray, request_quit};
+use tray::{build_tray, request_quit, tray_shown};
 use window::{build_main_window, hidden, hide_main, show_main, Reveal};
 
 // A concurrent POSIX spawn can briefly inherit a flock until exec closes its
@@ -322,7 +322,7 @@ pub fn run() {
                 phase("tray", tray);
             }
             if in_tray {
-                if autostart::starts_in_tray(in_background, handle.tray_by_id("boite").is_some(), hidden()) {
+                if autostart::starts_in_tray(in_background, tray_shown(&handle), hidden()) {
                     // Nothing on screen: the page does not paint until the tray shows it.
                     watchdog::set_quiet(true);
                     browser::park_all(&handle);
@@ -339,10 +339,11 @@ pub fn run() {
                     watchdog::saw(Seen::CloseRequested);
                     api.prevent_close();
                     let enabled = closing.state::<CloseBehavior>().enabled.load(Ordering::Acquire);
-                    let hides = hides_on_close(enabled, closing.tray_by_id("boite").is_some(), hidden());
+                    let shown = tray_shown(&closing);
+                    let hides = hides_on_close(enabled, shown, hidden());
                     shell_log::info("window", "shell.window.close-requested",
                         if hides { "closing the window hides it to the tray" } else { "closing the window quits Boite" },
-                        json!({ "behavior": if hides { "hide" } else { "quit" }, "closeToTray": enabled }));
+                        json!({ "behavior": if hides { "hide" } else { "quit" }, "closeToTray": enabled, "trayShown": shown }));
                     if hides { hide_main(&closing); }
                     else { request_quit(&closing); }
                 }

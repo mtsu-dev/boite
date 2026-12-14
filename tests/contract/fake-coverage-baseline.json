@@ -210,7 +210,6 @@
   "threads.pullRequestFiles",
   "threads.pullRequestReview",
   "threads.pullRequests",
-  "threads.rewind",
   "threads.tasks.set",
   "threads.trustContactHistory",
   "threads.unlinkPullRequest",

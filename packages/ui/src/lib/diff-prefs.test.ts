@@ -24,7 +24,7 @@ test('prefs saved before the wrap choice existed still wrap; a saved No wrap sta
 
 // A phone's line cut at the edge reads as broken, so it wraps at spaces and operators (lib/diff-breaks).
 test('a phone wraps a diff by default too; a saved No wrap stays', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 720px)' }));
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 720px') }));
   try {
     expect((await prefs()).wrap).toBe(true);
     vi.resetModules();

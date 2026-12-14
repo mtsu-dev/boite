@@ -7,7 +7,7 @@ const AUTH_KINDS: readonly ProviderAuth['kind'][] = ['oauth-cli', 'api-key', 'no
 
 export function checkAuth(value: unknown, file: string): ProviderAuth {
   const obj = asObject(value, file, 'auth');
-  checkKeys(obj, ['kind', 'session', 'sqlite', 'identity'], file, 'auth');
+  checkKeys(obj, ['kind', 'session', 'sqlite', 'optional', 'identity'], file, 'auth');
   const kind = asString(obj['kind'], file, 'auth.kind');
   if (!AUTH_KINDS.includes(kind as ProviderAuth['kind'])) {
     reject(file, 'auth.kind', `one of: ${AUTH_KINDS.join(', ')}`, `unknown auth kind ${kind}`);
@@ -32,6 +32,7 @@ export function checkAuth(value: unknown, file: string): ProviderAuth {
     if (tables.length === 0) reject(file, 'auth.sqlite.tables', 'at least one table name', 'auth.sqlite.tables is empty');
     auth.sqlite = { file: checkRelative(sqlite['file'], file, 'auth.sqlite.file', 'the isolation directory'), tables };
   }
+  if (obj['optional'] !== undefined && asBoolean(obj['optional'], file, 'auth.optional')) auth.optional = true;
   if (obj['identity'] !== undefined) {
     const identity = asObject(obj['identity'], file, 'auth.identity');
     checkKeys(identity, ['source', 'format'], file, 'auth.identity');

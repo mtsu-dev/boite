@@ -243,6 +243,10 @@ same grant, after an answer lost on a weak link, gets the same answer; any other
 is refused as for a used link. The link names the machine that drew it, so a
 device always says `hello` with the grant to that machine, whichever page it
 was opened from.
+Closing the card calls `group.cancelDevice` with the link: the member drops
+the grant and the invitation after `#join` if neither was spent yet, so the
+link lets nobody in for its remaining minutes. A spent grant keeps its answer
+for the device that spent it.
 
 **Hello.** From then on the device says `hello` with `device: { id, at, nonce,
 sig }` on any member, `sig` signing `boite-device-hello`, the id of that member,

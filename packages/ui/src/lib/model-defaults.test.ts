@@ -429,3 +429,16 @@ test('a look takes the list the core answers, even when no event follows it', as
   store.lookModels(provider.id, account.id);
   await vi.waitFor(() => expect(store.modelsOf(provider.id, account.id).map((model) => model.id)).toEqual(['vendor/answered']));
 });
+
+test('with the only ready agent turned off, a new prompt opens on nothing rather than on an account never signed in', async ({ ready }) => {
+  const { store } = await ready({ delayMs: 0 });
+  // Echo was the agent in use; the one left is installed with an account nobody signed in to.
+  store.providers = ['echo', 'claude'].map((id) => ({ ...store.providerOf(id)!, enabled: id !== 'echo' }));
+  store.prefs.providerId = 'echo';
+  store.accounts = store.accounts.map((account) => account.providerId === 'claude' ? { ...account, status: 'unauthenticated' } : account);
+  expect(store.providerOn('echo')).toBe(false);
+  expect(store.defaultChoice()).toBeNull();
+  // Signed in, it is the one a new prompt opens on.
+  store.accounts = store.accounts.map((account) => account.providerId === 'claude' ? { ...account, status: 'ok' } : account);
+  expect(store.defaultChoice()?.providerId).toBe('claude');
+});

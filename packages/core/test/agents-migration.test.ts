@@ -89,8 +89,9 @@ for (const missing of ['provider', 'account'] as const) test(`a mochi whose ${mi
   expect((await client.call('threads.get', { threadId })).providerId).toBe('echo');
   expect(h.core.workforce.snapshot().status.find(s => s.agentId === BOTS)?.problem).toBeNull();
   const turn = await client.call('turns.start', { threadId, prompt: 'Hello on the available model' });
-  await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done');
-});
+  // The whole case takes about 5 s on a Windows runner: the default 5 s wait left no margin.
+  await waitFor(() => h.core.journal.getTurn(turn.id)?.status === 'done', 20_000);
+}, 30_000);
 
 test('a mochi with an account from another provider opens but cannot start a turn', async () => {
   const h = await startTestCore(); cores.push(h);

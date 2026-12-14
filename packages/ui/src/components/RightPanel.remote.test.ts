@@ -91,7 +91,7 @@ test('an open tab reports background activity until the agent shows it', async (
 test('new agent pages leave a phone in chat or on its chosen surface, and hiding the viewer keeps every page alive', async () => {
   const client = await phone();
   const matchMedia = window.matchMedia.bind(window);
-  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...matchMedia(query), matches: query === '(max-width: 720px)' }));
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => ({ ...matchMedia(query), matches: query.includes('max-width: 720px') }));
   const stop = watchAgentBrowser(store, 't-trace'); await settle();
   try {
     const first = await agent(client, 'https://example.com/docs'); await settle();

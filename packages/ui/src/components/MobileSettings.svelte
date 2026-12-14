@@ -8,6 +8,7 @@
   import { machineName, workspace } from '../lib/workspace.svelte';
   import { fill, strings } from '../lib/strings';
   import { mobileOverlay } from '../lib/mobile-history';
+  import { openTour } from '../lib/onboarding.svelte';
   import { ScreenSlide } from '../lib/screen-slide.svelte';
   import AppearancePage from './AppearancePage.svelte';
   import AccountsPage from './AccountsPage.svelte';
@@ -47,6 +48,7 @@
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { readTheme } from '../lib/theme';
   import { activeLocale } from '../lib/i18n.svelte';
+  import { voice as voicePrefs } from '../lib/voice-prefs.svelte';
 
   /**
    * `target` is the machine the settings bar picked, `store` this window's:
@@ -200,7 +202,7 @@
 
 <!-- `settings` gives the detail pages the same grammar as the desktop ones. `data-detail` lets the app drop
      its own header over a page, which carries its own with the way back (App.svelte). -->
-<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-detail={detail || undefined} use:slide.attach>
+<div class="mobile-settings settings" class:sliding={screens.length > 1} data-testid="settings" data-corner-anchor="settings" data-detail={detail || undefined} use:slide.attach>
   {#each screens as shown (shown)}
   <div class="settings-screen" class:left={shown !== page} class:arrived={shown === arrived} data-slide={motionOf(shown)} inert={shown !== page || slide.direction === 'pop'}>
   {#if shown === 'home'}
@@ -214,7 +216,7 @@
         <h2 class="family-head ui-label" id="mobile-family-app">{strings.settings.families.app}</h2>
         <div class="rows">
           {@render row('settings-tab-general', strings.settings.tabs.general, () => store.showSettings('general'), 'general')}
-          {@render row('settings-tab-voice', strings.speech.heading, () => store.showSettings('voice'), 'voice', voiceReady === null ? undefined : voiceReady ? strings.settings.homeOn : strings.settings.homeOff)}
+          {@render row('settings-tab-voice', strings.speech.heading, () => store.showSettings('voice'), 'voice', !voicePrefs.current.enabled ? strings.settings.homeOff : voiceReady === null ? undefined : voiceReady ? strings.settings.homeOn : strings.settings.homeNotSetUp)}
           {@render row('settings-tab-appearance', strings.settings.tabs.appearance, () => store.showSettings('appearance'), 'appearance', appearance)}
         </div>
       </section>
@@ -293,6 +295,13 @@
           <!-- The rich presence and Privacy are a switch or two each: cards at the index's foot, not pages of their own. -->
           {#if store.owner}<PresenceCard {store} />{/if}
           <TelemetrySettings {store} />
+          <!-- The tour again, as on the desktop's General: its two phone screens over the conversation. -->
+          <SettingsSection id="settings-tour" title={strings.onboarding.label}>
+            <div class="switch-row">
+              <span class="text"><span>{strings.onboarding.label}</span></span>
+              <button type="button" data-testid="settings-tour" onclick={() => { store.showChat(); openTour(); }}><span class="ui-label">{strings.settings.tourReplay}</span></button>
+            </div>
+          </SettingsSection>
         </div>
       {:else if shown === 'advanced'}
         <div class="page index" data-testid="mobile-settings-advanced">
@@ -331,7 +340,7 @@
       {:else if shown === 'appearance'}
         <AppearancePage {store} phone />
       {:else if shown === 'usage'}
-        <UsagePage {store} showTitle={false} />
+        <UsagePage {store} showTitle={false} {onopenthread} />
       {:else if shown === 'limits'}
         <LimitsPage store={target} showTitle={false} />
       {:else if shown === 'task-manager'}
@@ -408,6 +417,8 @@
   /* The header already names the screen: its first card starts close under it, its title's room and no more;
      a first card without a title (Voice's status) keeps no room for one. */
   .detail > :global(.page) { padding-top: var(--space-2); }
+  /* The detail scrolls, and only it: a page that scrolled too under Usage's tabs or a machine bar drew a second bar beside it. */
+  .detail > :global(.page) { height: auto; overflow: visible; }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child)) { margin-top: var(--card-head); }
   .detail > :global(.page > :is(header + .card, .card:first-child, header + .settings-stack > .card:first-child):not(:has(> h2:first-child))) { margin-top: 0; }
   .bar { padding: var(--space-4) var(--space-4) 0; }

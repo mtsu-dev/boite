@@ -87,6 +87,8 @@ test('a mochi at rest says its next wake in the header; a paused one keeps its s
     flushSync();
     expect(line()).toContain('Evening review');
     expect(line()).not.toBe(mira.domain);
+    // A name cut by a narrow head is read whole on hover.
+    expect(document.querySelector('.agent-head-name strong')?.getAttribute('title')).toBe(mira.name);
     unmount(head);
     // A paused mochi has no wake to announce: its state stays the line.
     const pixel = by('Pixel');

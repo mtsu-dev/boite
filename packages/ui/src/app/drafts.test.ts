@@ -1,6 +1,7 @@
 import { expect, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { store } from '../lib/store.svelte';
+import { runCommand } from '../lib/command-table';
 import { mountOnFake, query, test, waitFor } from '../test/app';
 import { openUrl } from '../test/opener';
 
@@ -146,7 +147,7 @@ test('a machine with no AI shows one action, Connect an AI, and the draft opens 
   await waitFor(() => document.querySelector('[data-testid=connect-dialog]') === null);
   await waitFor(() => document.querySelector('[data-testid=first-run]') === null && document.querySelector('[data-testid=composer-input]') !== null);
   expect(document.querySelector('[data-testid=composer-connect]')).toBeNull();
-  expect(query('[data-testid=composer-picker]').textContent).not.toContain('No AI connected');
+  expect(query('[data-testid=composer-picker]').textContent).not.toContain('No agent connected');
   expect(document.querySelector('[data-testid=draft-project]')).not.toBeNull();
 });
 
@@ -159,6 +160,16 @@ test('a first launch draws no list column on a desktop: no fold toggle, the card
   expect(document.querySelector('[data-testid=sidebar-toggle]')).toBeNull();
   expect(query('.app').style.getPropertyValue('--bar-left')).toBe('var(--frame-gap)');
   expect(store.sidebarCollapsed).toBe(false);
+
+  // Ctrl+S or the palette's Toggle the sidebar shows the column and its Mochis head, then folds it as usual.
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => !body.classList.contains('sidebar-folded'));
+  expect(document.querySelector('[data-testid=sidebar-toggle]')).not.toBeNull();
+  expect(store.sidebarCollapsed).toBe(false);
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => body.classList.contains('sidebar-folded'));
+  runCommand(store, 'sidebar', false);
+  await waitFor(() => !body.classList.contains('sidebar-folded'));
 
   await store.addProject('C:/Dev/First', { navigate: false });
   await waitFor(() => !body.classList.contains('sidebar-folded'));
@@ -220,7 +231,7 @@ test('the sidebar draft row hands the keyboard back to the composer', async ({ a
 test('a draft names its project in the heading and the dropdown moves it to another one', async ({ app: _app }) => {
 
   // The one plus left says where it will open the draft, and a project row has none.
-  expect(query<HTMLButtonElement>('[data-testid=new-thread]').title).toBe('New thread in notes (Ctrl+N)');
+  expect(query<HTMLButtonElement>('[data-testid=new-thread]').title).toBe('New conversation in notes (Ctrl+N)');
   // A glyph in the list's head, not a wide row with its shortcut written out.
   expect(query<HTMLButtonElement>('[data-testid=new-thread]').textContent?.trim()).toBe('');
   expect(query('[data-testid=new-thread]').querySelector('kbd')).toBeNull();
@@ -249,9 +260,12 @@ test('a draft names its project in the heading and the dropdown moves it to anot
   const rows = Array.from(
     document.querySelectorAll<HTMLButtonElement>('[data-testid=draft-project-menu] [data-row]')
   );
-  // The drafts lead, made or not, and opening a folder closes the list.
+  // The drafts lead, made or not, then the projects in the sidebar's order (`notes`, with its thread, first),
+  // and opening a folder closes the list.
   const places = rows.filter((row) => row.dataset['value']!.startsWith('['));
-  expect(places.map((row) => JSON.parse(row.dataset['value']!)[1])).toEqual([null, 'p-boite', 'p-notes']);
+  const sidebar = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=project][data-project-id]')).map((card) => card.dataset['projectId']);
+  expect(sidebar.filter((id) => id === 'p-boite' || id === 'p-notes')).toEqual(['p-notes', 'p-boite']);
+  expect(places.map((row) => JSON.parse(row.dataset['value']!)[1])).toEqual([null, 'p-notes', 'p-boite']);
   expect(rows.at(-1)?.dataset['value']).toBe('open-folder');
 
   // The search narrows the list by name or path, says when nothing matches,

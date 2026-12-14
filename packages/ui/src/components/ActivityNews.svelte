@@ -24,7 +24,9 @@
    * read on the core, so it leaves every device; the move to Release is marked
    * through the app's updater (lib/announcements.svelte.ts). Nothing here adds
    * to the Needs you count. Marking news as read leaves finished threads
-   * alone. The heading stays while there is version history to browse.
+   * alone. The heading stays while there is version history to browse. When
+   * the admin policy stops the fetch, the section says so even empty, so the
+   * reader knows why no news comes.
    *
    * The notes of the versions installed (`announcements.versions`): the one
    * running, while unread, is the first card after the move to Release, its
@@ -203,7 +205,7 @@
   </article>
 {/snippet}
 
-{#if items.length > 0 || versions.length > 0}
+{#if items.length > 0 || versions.length > 0 || current?.blocked}
   <section class="activity-news" bind:this={root} aria-labelledby="{uid}-heading" data-testid="activity-news" data-unread={announcements.unread} data-page={at.page}>
     <div class="news-head">
       <h2 class="section-label" id="{uid}-heading">{heading}</h2>
@@ -331,7 +333,7 @@
   .row-text { display: flex; flex-direction: column; min-width: 0; }
   .row-text small { margin-top: 3px; font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--color-muted-foreground); overflow-wrap: anywhere; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The phone's Activity (MobileNavigation.svelte): its sections 12 px in, the text at reading size. */
     .activity-news { margin-top: 12px; }
     .news-head { margin: 8px 6px 4px 12px; }

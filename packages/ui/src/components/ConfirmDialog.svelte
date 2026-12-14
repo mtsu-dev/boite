@@ -7,7 +7,7 @@
   import { confirm, type ConfirmRequest } from '../lib/confirm.svelte';
   import { focusInitial, trapModalTab } from '../lib/focus';
   import { count } from '../lib/format';
-  import { fill } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
 
   const overlay = new Closing();
   /** The request is nulled the moment it is answered, so the exit plays on a copy. */
@@ -30,6 +30,15 @@
   });
 
   $effect(() => { if (overlay.open) return mobileOverlay(() => confirm.answer(false)); });
+
+  /**
+   * A press on a greyed button (Save with no name yet) or between the buttons leaves the focus where it was, so the
+   * next keys still reach the field: a greyed button lets the press through to the row (see `.actions`), which
+   * would otherwise hand the focus to the card.
+   */
+  function keepFocus(event: MouseEvent) {
+    if (event.target === event.currentTarget) event.preventDefault();
+  }
 
   function onkeydown(event: KeyboardEvent) {
     if (!confirm.current) return;
@@ -62,7 +71,8 @@
 
 {#if overlay.shown && held}
   {@const request = held}
-  <ModalScrim {overlay} onclose={() => confirm.answer(false)}>
+  <!-- A click beside it closes it, unless a name is being typed to confirm: that keeps what was typed. -->
+  <ModalScrim {overlay} onclose={() => { if (request.requiredText === undefined || !confirm.typed) confirm.answer(false); }}>
     <div
       class="dialog"
       class:closing={overlay.closing}
@@ -82,7 +92,10 @@
         <label class="name-field" for="confirm-name">{request.inputLabel}
           <input id="confirm-name" data-testid="confirm-name" bind:value={confirm.typed} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
         </label>
-        {#if request.requiredText !== undefined}<p class="required-name">{request.requiredText}</p>{/if}
+        {#if request.requiredText !== undefined}
+          <p class="required-name">{request.requiredText}</p>
+          <p class="mismatch" aria-live="polite" data-testid="confirm-mismatch">{confirm.typed && confirm.typed !== request.requiredText ? strings.common.typedMismatch : ''}</p>
+        {/if}
       {/if}
       {#if request.note}
         {@const note = request.note}
@@ -98,7 +111,8 @@
       {#if request.remember}
         <label class="remember"><input type="checkbox" data-testid="confirm-remember" bind:checked={confirm.remember} /><span>{request.remember}</span></label>
       {/if}
-      <div class="actions">
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="actions" onmousedown={keepFocus}>
         <button type="button" class="ghost" data-cancel data-testid="confirm-cancel" onclick={() => confirm.answer(false)}>
           <span class="ui-label">{request.cancelLabel}</span>
         </button>
@@ -153,6 +167,7 @@
   .name-field { display: grid; gap: 6px; margin-top: 12px; }
   .name-field input { width: 100%; min-width: 0; }
   .required-name { margin-top: var(--space-2); font-weight: 600; }
+  .mismatch { margin: 0; min-height: 1lh; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .note-field { display: grid; gap: 6px; margin-top: var(--space-3); }
   .note-field textarea { width: 100%; min-width: 0; resize: vertical; }
   .note-foot {
@@ -185,6 +200,11 @@
     gap: var(--space-2);
     margin-top: var(--space-4);
   }
+  /* The button the dialog opens on is focused by code after a click, which :focus-visible leaves unringed: the ring
+     shows which one Enter presses. */
+  .actions button:focus { outline: var(--focus-ring); outline-offset: 2px; }
+  /* A browser drops a press on a disabled button and focuses the card instead; through to the row, keepFocus holds the field's focus. */
+  .actions button:disabled { pointer-events: none; }
 
   .destructive {
     background: var(--color-danger);

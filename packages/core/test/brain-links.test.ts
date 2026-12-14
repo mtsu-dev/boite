@@ -192,3 +192,11 @@ test('a directory link at an instruction path is preserved', () => {
   expect(readlinkSync(path)).toBe(original);
   expect(owned.some(link => link.path === path)).toBe(false);
 });
+
+test('a brain without an AGENTS.md blocks every profile with one remedy, and links nothing', () => {
+  unlinkSync(join(brain, 'AGENTS.md'));
+  const result = links.apply(brain);
+  expect(result).toHaveLength(8);
+  expect(result.every(link => link.state === 'blocked' && link.remedy === 'brain-agents-md')).toBe(true);
+  expect(owned).toEqual([]);
+});

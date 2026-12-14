@@ -215,3 +215,51 @@ test('a backdrop whose WebGL context restores or resizes while hidden redraws on
 
   running!.stop();
 });
+
+test('a backdrop nobody stirs eases to a stop and holds its last frame, and a key or the mouse sets it going again', () => {
+  const { gl, drawArrays } = fakeGl();
+  makeCanvas(gl);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const pending = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { pending.delete(id); });
+  let now = 0;
+  /** Runs frames at 60 a second while the loop asks for them, up to `seconds`; answers the seconds it ran. */
+  const play = (seconds: number) => {
+    const from = now;
+    while (pending.size && now - from < seconds * 1000) {
+      const [id, cb] = [...pending.entries()][0]!;
+      pending.delete(id);
+      now += 1000 / 60;
+      cb(now);
+    }
+    return (now - from) / 1000;
+  };
+
+  const running = startBackdrop(document.querySelector('canvas')!, 'tunnel', {});
+  // Typing keeps it going: only a quiet page lets it stop.
+  play(20);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+  expect(play(20)).toBeGreaterThanOrEqual(20);
+  const ran = play(120);
+  expect(ran).toBeGreaterThan(10);
+  expect(ran).toBeLessThan(60);
+  expect(pending.size).toBe(0);
+  const drawn = drawArrays.mock.calls.length;
+
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+  expect(pending.size).toBe(1);
+  play(1);
+  expect(drawArrays.mock.calls.length).toBeGreaterThan(drawn);
+  play(120);
+  expect(pending.size).toBe(0);
+  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 200 }));
+  expect(pending.size).toBe(1);
+
+  running!.stop();
+});

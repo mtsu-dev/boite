@@ -72,7 +72,10 @@ export function spawnMethods(ctx: FakeContext, create: FakeMethods['threads.crea
           throw refuse(`${machine.name} does not let the other machines of its group add projects there; propose the switch to the user with boite settings request groupThreads true --machine ${name} --why "<what the project is for>"`, { field: 'machine', setting: 'groupThreads' });
         }
         let added: ReturnType<typeof addFakeProject>;
-        try { added = addFakeProject(there, folderToAdd({ path, name: params.name }, 'project.add')); }
+        // A folder already registered there answers as it is, archived or not, as the member's core does.
+        const held = there.projects.find(p => pathKey(p.path) === pathKey(path));
+        // As the core: the folder and its name are checked before an added one is found.
+        try { const folder = folderToAdd({ path, name: params.name }, 'project.add'); added = held ? { project: held, added: false } : addFakeProject(there, folder); }
         catch (error) { throw error instanceof RpcFailure ? refuse(`${machine.name}: ${error.message}`, { field: 'machine' }) : error; }
         const { project } = added;
         if (added.added) systemLine(`The agent added the project ${project.name} (${project.path}) on ${machine.name}.`);

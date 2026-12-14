@@ -2,6 +2,7 @@ import { threadActive } from '@boite/contracts';
 import type { ThreadId, ThreadStatus, Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { saveThread } from './records.ts';
+import { markTurnWaiting } from '../journal/turn-rows.ts';
 
 /**
  * The only writer of a thread's stored status. Every status follows from the
@@ -66,5 +67,7 @@ function write(core: Core, threadId: ThreadId, status: ThreadStatus): void {
   if (thread === null || thread.status === status) return;
   // New work in the thread takes back the Done its agent asked for while the user had not read it.
   const resumed = status !== 'idle' && thread.agentDoneAt != null;
+  // Time on the user's answer is not the agent's work: the turn keeps it apart (`Turn.waited`).
+  if (status === 'waiting' || thread.status === 'waiting') markTurnWaiting(core.journal.db, threadId, status === 'waiting', Date.now());
   saveThread(core, { ...thread, status, ...(resumed ? { agentDoneAt: null } : {}) }, 'thread.status');
 }

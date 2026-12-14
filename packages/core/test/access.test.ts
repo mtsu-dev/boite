@@ -297,6 +297,9 @@ describe('the access gate', () => {
       for (const path of [homedir(), dirname(homedir()), parse(homedir()).root]) {
         expect(await thrown(phone.call('projects.add', { path }))).toThrow('a paired device does not add the home folder');
       }
+      // The device's form says it in its own words, by this reason.
+      const kept = await phone.call('projects.add', { path: homedir() }).catch((error: { rpc?: { data?: unknown } }) => error.rpc?.data);
+      expect(kept).toMatchObject({ field: 'path', reason: 'device-kept' });
 
       const failures: string[] = [];
       const attempts: (() => Promise<unknown>)[] = [

@@ -11,7 +11,8 @@ import { InstallManager } from '../src/providers/install.ts';
 import { RELEASE_RECORD } from '../src/providers/install-release.ts';
 import { openDataDir } from '../src/server-update/restore.ts';
 import { buildView } from '../src/views.ts';
-import { existingInside, openChecked } from '../src/workdir.ts';
+import { existingInside } from '../src/workdir.ts';
+import { openChecked } from '../src/held-files.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
 import { thrown } from './settle.ts';
 

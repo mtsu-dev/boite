@@ -2,16 +2,18 @@ import type { RpcParams } from './index';
 export type ComposerActivityIssue = 'goalUsage' | 'goal2Usage' | 'loopUsage' | 'intervalError';
 
 export function isComposerActivity(text: string): boolean {
-  return /^\/(goal2?|loop)(?:\s|$)/.test(text.trim());
+  return /^\/(goal-reviewed|goal2?|loop)(?:\s|$)/.test(text.trim());
 }
 
 /** Same user command grammar as the composer, executed without a live app. */
 export function composerActivity(text: string, fail: (issue: ComposerActivityIssue, message: string) => Error = (_issue, message) => new Error(message)): Omit<RpcParams<'threads.activity.set'>, 'threadId' | 'attachments'> | null {
-  const match = /^\/(goal2|goal|loop)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  // `/goal2` is the old name of `/goal-reviewed`, still typed and still stored in older turns.
+  const match = /^\/(goal-reviewed|goal2|goal|loop)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) return null;
   const body = match[2]?.trim();
-  if (!body) throw fail(match[1] === 'goal' ? 'goalUsage' : match[1] === 'goal2' ? 'goal2Usage' : 'loopUsage', `/${match[1]}: expected an objective or loop cadence and prompt`);
-  if (match[1] !== 'loop') return { goal: { objective: body, ...(match[1] === 'goal2' ? { review: true } : {}) } };
+  const reviewed = match[1] === 'goal-reviewed' || match[1] === 'goal2';
+  if (!body) throw fail(match[1] === 'goal' ? 'goalUsage' : reviewed ? 'goal2Usage' : 'loopUsage', `/${match[1]}: expected an objective or loop cadence and prompt`);
+  if (match[1] !== 'loop') return { goal: { objective: body, ...(reviewed ? { review: true } : {}) } };
   const timed = /^(\d+(?:\.\d+)?)(s|m|h)\s+([\s\S]+)$/.exec(body);
   if (timed) {
     const intervalMs = Number(timed[1]) * ({ s: 1000, m: 60000, h: 3600000 }[timed[2]!] ?? 0);

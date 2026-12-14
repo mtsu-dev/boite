@@ -363,7 +363,8 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
       const under = shots.find(shot => shot.offsetTop === shots[0].offsetTop && shot.offsetLeft === more.offsetLeft);
       return !!under && under.inert;
     })()`)).toBe(true);
-    expect(sent.height).toBeLessThan(100);
+    // One row: a tile with its file name's line under it, never a second row of tiles.
+    expect(sent.height).toBeLessThan(130);
     expect(await page.evaluate(sentRows)).toBe(1);
     await capture('message-images-phone.png');
     await page.click('[data-testid=message-images-more]');

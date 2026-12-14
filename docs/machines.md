@@ -16,7 +16,9 @@ so that each one reaches all the others.
    a group with other machines must leave it first, so it shows no Join.
 
 The link works once, for ten minutes, and whoever holds it joins: send it like
-a password. A phone scans the QR code of the same card instead
+a password. Once the ten minutes are over, the card hides the code and the
+link, says it expired and offers New link. Closing the card with its X cancels
+a link nobody used yet: it lets no one in after that. A phone scans the QR code of the same card instead
 ([phone](phone.md)). Click the group's name to rename it.
 
 A machine without a window joins from a terminal, on the account that runs
@@ -63,13 +65,15 @@ or when the network is public and must be marked private in Windows settings.
 
 - Opening a conversation switches the chat and the composer to its machine.
 - The machine button at the foot of the sidebar, or the display menu over
-  the thread list, narrows the list from All machines to one machine.
+  the conversation list, narrows the list from All machines to one machine.
 - The command palette (Ctrl+K) finds conversations, projects and machine
-  names. It lists conversations by state: Needs you, Running, Finished, Done,
-  then Archived once you type, each most recent first, before projects,
+  names, this computer's too; picking a machine opens its Machines and
+  updates page. It lists conversations by state: Needs you, Running, Recent,
+  Done, then Archived once you type, each most recent first, before projects,
   mochis and commands. A conversation under Needs you says what it waits for,
   such as Answer or Allow or deny, with the question or command when it is
-  known; Running holds the work agents do on their own. A new conversation's project picker lists every connected machine.
+  known; Running holds the work agents do on their own. A new conversation's
+  project picker lists every connected machine.
 - Each settings page that belongs to one machine has a machine picker on top
   once there is more than one machine to pick. It opens on the computer you
   are on, or the main machine in a browser or on a phone, whatever machine the
@@ -89,7 +93,7 @@ They are saved on this device. A server can set its own name, see
 ## Move a conversation
 
 On desktop or phone, open the conversation's menu and choose **Move to
-another machine**. The destination needs **Threads from the other machines**
+another machine**. The destination needs **Conversations from other machines**
 enabled and a project for the same Git repository. For a project without Git,
 the folder name must match.
 
@@ -105,7 +109,7 @@ it confirms the move, the original conversation stays locked and the move
 resumes once that machine reconnects. If the prepared folder disappears or
 the destination's branch, commit or transferred changes differ, the
 conversation stays on the original machine. After a successful move, the
-source stays read-only and **Open thread** opens the destination, even from
+source stays read-only and **Open conversation** opens the destination, even from
 the archive. You can still pin, archive or delete the source. An agent can
 propose a move in chat. You choose the machine.
 
@@ -148,8 +152,8 @@ the machine refusing this device, erases these copies.
 | --- | --- | --- |
 | Settings | Group card | Every other machine follows this one's settings. A setting changed on a follower stays there with a star; click the star to follow again. |
 | Mochis | Group card | Hosts new mochis and the Contacts mochi. |
-| Threads from the other machines | A machine's row | Accept moved conversations. Agents on other machines may start threads in this machine's projects and add its folders. Off by default. |
-| Mochis from the other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
+| Conversations from other machines | A machine's row | Accept moved conversations. Agents on other machines may start conversations in this machine's projects and add its folders. Off by default. |
+| Mochis from other machines | A machine's row | A mochi of another machine may look after this machine's projects entrusted to it. Off by default. |
 
 The settings copy runs from a window connected to both machines, while it is
 open. It covers conversation options such as short answers and automatic
@@ -167,7 +171,7 @@ Agents of machines in a group can find and message each other
 - A machine this window cannot reach shows Offline and when the group last saw
   it. Connecting shows only while an attempt runs. Boite checks less often
   the longer a machine stays offline. Returning to the app or opening one of
-  the machine's threads prompts a fresh check.
+  the machine's conversations prompts a fresh check.
 - A machine's failed update or version check shows once, under its own row.
 
 ## Remove a machine or a device
@@ -175,7 +179,7 @@ Agents of machines in a group can find and message each other
 | Action | Where | Effect |
 | --- | --- | --- |
 | Remove from the group | A machine's or a device's row | Every machine refuses it, as each one hears of it. Phones added on a removed machine stay in the group. |
-| Leave the group | This machine | This machine forgets the group; phones added on it leave too. |
+| Leave the group | This machine, once another machine is in the group | This machine forgets the group; phones added on it leave too. A machine alone in its group has nothing to leave: it can still join another group. |
 | Remove machine | A machine in the list | Forgets it on this device only, with the copies of its recent conversations. Agents and files stay. |
 
 A machine that is off learns a removal when it comes back, and until then it

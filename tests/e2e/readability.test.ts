@@ -60,7 +60,8 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   // The icon stays compact. Both machines have projects of the same names, so their labels follow the titles.
   expect(await page.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('${id('project-row')}'));
-    const builder = rows.filter(e => e.title.endsWith(' · Builder'));
+    // The project's name carries its path and machine in its tooltip (Sidebar).
+    const builder = rows.filter(e => e.querySelector('.name').title.endsWith(' · Builder'));
     return builder.length > 0 && builder.length < rows.length && rows.every(e => {
       const host = e.querySelector('${id('project-host')}[title]');
       const label = e.querySelector('${id('project-host-name')}');
@@ -106,7 +107,7 @@ test('connecting another machine keeps thread rows at their single-machine heigh
   await update(`workspace.machines[1].label = 'Remote build machine in the studio';`);
   try {
     expect(await page.evaluate(`(() => {
-      const row = document.querySelector('${id('project-row')}[title$="Remote build machine in the studio"]');
+      const row = document.querySelector('${id('project-row')} .name[title$="Remote build machine in the studio"]').closest('${id('project-row')}');
       const host = row.querySelector('${id('project-host-name')}');
       const names = host.parentElement;
       for (const label of names.children) label.style.textBox = 'normal';
@@ -346,8 +347,10 @@ test('PR links appear during work without remounting and disappear after a move 
       await store.client.call('threads.create', { projectId: thread.projectId, providerId: thread.providerId, accountId: thread.accountId, model: thread.model, title });
     }
   `);
-  // Quiet conversations fold under the card's "Show N more": unfolded, the two new ones are rows of their own.
-  await page.click(`${id('sidebar')} section${id('project')}[data-project-id="p-boite"] ${id('project-more')}`);
+  // Quiet conversations below the card's last live row fold under its "Show N more" (lib/card-fold.ts): unfolded,
+  // the two new ones are rows of their own.
+  const more = `${id('sidebar')} section${id('project')}[data-project-id="p-boite"] ${id('project-more')}`;
+  if (await page.evaluate<boolean>(`!!document.querySelector('${more}')`)) await page.click(more);
   await page.waitFor(`Array.from(document.querySelectorAll('${id('thread-row')}')).filter(row => row.textContent.includes('shared-folder conversation')).length === 2`);
   const sharedRowsHaveNoPr = `Array.from(document.querySelectorAll('${id('thread-row')}')).filter(row => row.textContent.includes('shared-folder conversation')).every(row => !row.closest('.thread').querySelector('${id('thread-pr')}'))`;
   // A row's place line shows its pull request at rest, the thread's live branch after it at the line's end.
@@ -392,7 +395,9 @@ test('PR links appear during work without remounting and disappear after a move 
   await showThreadView(page, 'projects');
   await page.send('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
   await mobileAction(page, 'mobile-conversations');
-  // The phone keeps the project expanded after we opened it on desktop.
+  // The phone keeps the project expanded after we opened it on desktop; its quiet rows fold on their own (lib/card-fold.ts).
+  const phoneMore = `${id('mobile-list')} ${id('project-more')}[aria-expanded="false"]`;
+  if (await page.evaluate<boolean>(`!!document.querySelector('${phoneMore}')`)) await page.click(phoneMore);
   await page.waitFor(`Array.from(document.querySelectorAll('${id('mobile-list')} .thread')).filter(row => row.textContent.includes('shared-folder conversation')).length === 2`);
   // A phone's row carries the pull request on its place line (MobileThreadRow.svelte), the live branch after it; a row without one shows none.
   const phoneRow = `${id('mobile-list')} ${id('mobile-thread-t-trace')}`;

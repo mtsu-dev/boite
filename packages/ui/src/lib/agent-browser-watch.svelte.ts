@@ -9,7 +9,7 @@ export function showAgentBrowser(store: Store, threadId: string): void {
   const tab = panel.surfaces.find(surface => surface.kind === 'agent-browser');
   if (tab) panel.activate(tab.id);
   else panel.open('agent-browser');
-  if (matchMedia('(max-width: 720px)').matches) store.sidebarOpen = false;
+  if (matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) store.sidebarOpen = false;
 }
 
 /** Reports background activity. An explicit show request opens the live tab. */

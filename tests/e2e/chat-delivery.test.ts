@@ -144,7 +144,8 @@ test('an edit that left files a Git pull and the agent both changed names them o
   await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle'`);
   await page.type(id('composer-input'), 'Pull main and fix the parser');
   await page.click(id('composer-send'));
-  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle' && document.querySelectorAll('${id('message-edit')}').length > 0`);
+  // A click right after the keys waits a moment for more (lib/send-after-keys.ts): the prompt is in once its row is.
+  await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread.status === 'idle' && (() => { const row = Array.from(document.querySelectorAll('${id('message')}[data-role=user]')).at(-1); return row?.querySelector('${id('text-part')}')?.textContent === 'Pull main and fix the parser' && !!row.querySelector('${id('message-edit')}'); })()`);
   // The core's answer, as it gives it after a turn that pulled four files and edited one of them too.
   await update(`
     const client = store.client;

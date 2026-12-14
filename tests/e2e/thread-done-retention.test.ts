@@ -50,7 +50,8 @@ for (const width of [1280, 390]) {
       await page.waitFor(`globalThis.__boiteTest.workspace.active.settings.threadDoneRetentionDays === 7`);
       if (!phone) await openArchive();
       const doneAt = await page.evaluate<number>(`globalThis.__boiteTest.workspace.active.client.call('threads.get', {threadId: ${JSON.stringify(threadId)}}).then(t => t.doneAt)`);
-      expect(await page.evaluate(`document.querySelector('[data-testid=done-expires]').textContent.includes(new Date(${doneAt + 7 * 86_400_000}).toLocaleString())`)).toBe(true);
+      // The day in plain words, the exact time in its tooltip (ArchivedThreads).
+      expect(await page.evaluate(`document.querySelector('[data-testid=done-expires]').textContent.includes(new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(${doneAt + 7 * 86_400_000}))`)).toBe(true);
       if (!phone) await enterGeneral();
       await page.choose('[data-testid=done-retention-days]', '0');
       await page.waitFor(`globalThis.__boiteTest.workspace.active.settings.threadDoneRetentionDays === 0`);

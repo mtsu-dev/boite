@@ -54,7 +54,7 @@ test('the card stands in the composer\'s place with three choices, the path behi
   // One card only: the generic "interrupted" card of the failed turn steps aside.
   expect(store.openThread!.recovery).not.toBeNull();
   expect(document.querySelector('[data-testid=thread-interrupted]')).toBeNull();
-  expect(card()!.textContent).toContain('This thread\'s folder is gone');
+  expect(card()!.textContent).toContain('This conversation\'s folder is gone');
   expect(tipText()).toContain(path);
   expect([button('check'), button('choose'), button('worktree')].map((b) => b.textContent?.trim()))
     .toEqual(['Check again', 'Choose another folder', 'Continue in a fresh worktree']);

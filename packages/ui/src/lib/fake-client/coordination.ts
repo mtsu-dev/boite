@@ -294,6 +294,7 @@ function coordinationView(ctx: FakeContext, threadId: ThreadId): CoordinationVie
   return {
     self: { coreId: ctx.identity.coreId, threadId },
     config: structuredClone(config),
+    autoPaused: false,
     messages: structuredClone(letters).map(letter => ({ ...letter, relation: relationOf(ctx, threadId, mine(letter) ? letter.to : letter.from) })),
     sent: letters.filter(letter => letter.from.coreId === ctx.identity.coreId && letter.from.threadId === threadId && letter.createdAt > ctx.now() - 3_600_000).length,
     sendLimit: null,

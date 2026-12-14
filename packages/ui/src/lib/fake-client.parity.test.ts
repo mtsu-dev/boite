@@ -237,14 +237,15 @@ test.each(['C:/Users/you/AppData/Local/boite2', 'C:/Users/you/AppData/Local/./bo
 test('a cancelled login fails, closes its terminal without signing in, and is read again, as accounts.ts loginCancel', async () => {
   const client = await fake();
   const account = await client.call('accounts.add', { providerId: 'opencode', label: 'Work', useDefaultLocation: false });
-  expect(account.status).toBe('unauthenticated');
+  // OpenCode runs its free models with no login, so an account with none reads unknown, not signed out.
+  expect(account.status).toBe('unknown');
   const terminal = await client.call('accounts.loginTerminal', { accountId: account.id, cols: 80, rows: 24 });
   // The core refuses a second sign-in while the terminal one is open.
   expect(await code(client.call('accounts.login', { accountId: account.id }))).toBe(RpcErrorCode.Refused);
   const events = heard(client, ['terminal.exited', 'accounts.updated']);
   await client.call('accounts.loginCancel', { accountId: account.id });
   expect(events).toEqual([`terminal.exited ${JSON.stringify({ id: terminal.id, exitCode: 1 })}`]);
-  expect((await client.call('accounts.list', {})).find((entry) => entry.id === account.id)?.status).toBe('unauthenticated');
+  expect((await client.call('accounts.list', {})).find((entry) => entry.id === account.id)?.status).toBe('unknown');
 
   // A login run by Boite ends as failed with its exit code, then the account is read again.
   const logins = heard(client, ['account.login']);
@@ -252,7 +253,7 @@ test('a cancelled login fails, closes its terminal without signing in, and is re
   await client.call('accounts.loginCancel', { accountId: account.id });
   const states = logins.map((line) => JSON.parse(line.slice('account.login '.length)) as { state: string; exitCode: number | null });
   expect(states.every((event, index) => (index === states.length - 1 ? event.state === 'failed' && event.exitCode === 1 : event.state === 'running'))).toBe(true);
-  expect(events.at(-1)).toContain('"status":"unauthenticated"');
+  expect(events.at(-1)).toContain('"status":"unknown"');
   expect(await client.call('accounts.logins', {})).toEqual([]);
 });
 

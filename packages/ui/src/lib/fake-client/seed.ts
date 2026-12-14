@@ -133,9 +133,9 @@ export function seed(ctx: FakeContext): void {
   const seededMessage = waiting.messages[1];
   ctx.pendingPermissions.set(seededRequest.id, {
     request: seededRequest,
-    resolve: (decision) => {
+    resolve: (decision, unanswered) => {
       if (seededMessage) {
-        settlePermission(ctx, waiting, seededMessage, 1, seededRequest, decision);
+        settlePermission(ctx, waiting, seededMessage, 1, seededRequest, decision, unanswered);
         seededMessage.state = 'complete';
         ctx.emitToThread(waiting.id, 'message.completed', {
           threadId: waiting.id,

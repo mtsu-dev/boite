@@ -29,6 +29,8 @@
   import AgentProblem from './AgentProblem.svelte';
   import AgentEditor from './AgentEditor.svelte';
   import AgentEngineSettings from './AgentEngineSettings.svelte';
+  import CoordinationDialog from '../CoordinationDialog.svelte';
+  import { closeCoordination, coordinationRequest } from '../../lib/coordination-request.svelte';
   import { teamsParts } from '../../lib/teams-entry';
   import { experimentOn } from '../../lib/experiments.svelte';
   import './agents.css';
@@ -46,10 +48,22 @@
    */
   let { store }: { store: Store } = $props();
   const view = AgentsView.of(untrack(() => store));
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
+  /** A phone held sideways, or any window too short to give the desk room beside the conversation. */
+  const short = new MediaQuery('(max-height: 500px)');
   const labels = $derived(strings.agents);
   let focus = $state<AgentFocus | null>(null);
   let pane = $state<AgentPane | null>(null);
+  // A form's error leaves with the form (New mochi, engine settings), as a sheet's leaves with its pane.
+  let formShown: AgentFocus['kind'] | null = null;
+  // Leaving the thread drops its Linked threads dialog, as the chat page's header does.
+  $effect(() => {
+    if (coordinationRequest.threadId && (coordinationRequest.store !== store || store.openThread?.id !== coordinationRequest.threadId)) closeCoordination();
+  });
+  $effect(() => {
+    const kind = focus?.kind ?? null;
+    untrack(() => { if (formShown !== null && formShown !== kind) view.error = ''; formShown = kind; });
+  });
   /** A phone went back to the list: the thread stays open behind it. */
   let listShown = $state(false);
   /** The pane a link asked for, opened once its agent's thread is on screen. */
@@ -148,11 +162,11 @@
       if (wanted?.agentId === id) wanted = null;
     });
   });
-  // The first time an agent opens on a wide window, its desk opens beside the conversation.
+  // The first time an agent opens on a wide and tall enough window, its desk opens beside the conversation.
   // A panel already in use keeps the visit unspent: the desk opens the next time it is free.
   $effect(() => {
     const id = agentId;
-    if (!id || !threadId || narrow.current) return;
+    if (!id || !threadId || narrow.current || short.current) return;
     untrack(() => { if (!store.panel.isOpen && store.panel.surfaces.length === 0 && firstDeskVisit(id)) store.panel.open('desk'); });
   });
   // The window's rail asks for a new bot, a new team, a team's chat or edit, or the engine settings: the page owns those forms.
@@ -317,6 +331,10 @@
     onopen={open} onteam={openTeam} oncreate={() => { focus = { kind: 'new' }; }} onnewteam={teamsOn ? () => { creatingTeam = true; } : undefined} />
 {/if}
 
+<!-- The panel's Linked threads asks for it (RightPanel.svelte); the chat page's header draws it there, this page in a mochi's or a team's thread. -->
+{#if coordinationRequest.threadId && coordinationRequest.store === store && store.openThread?.id === coordinationRequest.threadId}
+  <CoordinationDialog {store} threadId={coordinationRequest.threadId} onclose={closeCoordination} />
+{/if}
 {#if teamsOn && teamToEdit && TeamDialog}
   <TeamDialog {view} {others} team={teamToEdit} onclose={() => { editingTeam = null; }} ondone={() => {}} />
 {/if}
@@ -374,7 +392,8 @@
       <EmptyState line={elsewhere && here ? fill(labels.noAgentsOn, { machine: here.label }) : labels.noAgents} testid="agents-empty">
         {#snippet action()}
           <p>{labels.welcomeHint}</p>
-          {#if store.owner}<button type="button" class="primary" onclick={() => { focus = { kind: 'new' }; }} data-testid="agents-first"><span class="ui-label">{labels.createAgent}</span></button>{/if}
+          {#if store.owner}<button type="button" class="primary" onclick={() => { focus = { kind: 'new' }; }} data-testid="agents-first"><span class="ui-label">{labels.createAgent}</span></button>
+          {:else}<p data-testid="agents-guest">{labels.onComputer}</p>{/if}
         {/snippet}
       </EmptyState>
     {:else if openFailed}

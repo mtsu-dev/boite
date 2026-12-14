@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Store } from '../lib/store.svelte';
-  import { isThisPC, workspace } from '../lib/workspace.svelte';
+  import { isThisPC, machineName, workspace } from '../lib/workspace.svelte';
   import { strings } from '../lib/strings';
 
   let { store, fallback = strings.quotas.glance }: { store: Store; fallback?: string } = $props();
@@ -14,7 +14,7 @@
 
 {#if machine}
   <span class="scope" data-testid="quota-machine-scope" data-remote={remote}>
-    {label[0]}<span class="name">{machine.label}</span>{label[1] ?? ''}
+    {label[0]}<span class="name">{machineName(machine)}</span>{label[1] ?? ''}
   </span>
 {:else}
   {fallback}

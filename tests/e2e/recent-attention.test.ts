@@ -57,7 +57,7 @@ beforeAll(async () => {
   page = await BrowserPage.launch({ url, windowSize: { width: 1280, height: 900 } });
 }, 60_000);
 beforeEach(async () => {
-  if (await page.evaluate(`matchMedia('(max-width: 720px)').matches && !!document.querySelector('${id('mobile-back')}')`)) {
+  if (await page.evaluate(`matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches && !!document.querySelector('${id('mobile-back')}')`)) {
     await page.click(id('mobile-back'));
     await page.waitFor(`document.querySelector('${id('mobile-list')}')`);
   }

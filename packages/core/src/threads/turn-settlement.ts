@@ -4,6 +4,7 @@ import type { TurnResult } from '../drivers/types.ts';
 import { logMessageOf } from '../log-errors.ts';
 import { promptCacheOf } from '../prompt-cache.ts';
 import { withLoad } from './records.ts';
+import { closeTurnWait } from '../journal/turn-rows.ts';
 import { restingStatus } from './lifecycle.ts';
 import { brainContextEnded } from './brain-context.ts';
 import { coordinationGuideEnded } from './coordination-context.ts';
@@ -47,6 +48,9 @@ export function finishTurn(core: Core, finished: Turn, cause: TurnClose, patch?:
   const threadId = finished.threadId;
   const toolsClosed = finished.status !== 'done' ? closeTools(core, threadId, finished.id) : 0;
   const type = cause !== 'settled' && finished.status === 'stopped' ? 'turn.stopped' : 'turn.finished';
+  // A wait still open ends with the turn, a restarted core's close included: it was the user's time, not the agent's.
+  const waited = closeTurnWait(core.journal.db, finished.id, finished.finishedAt ?? Date.now());
+  if (waited) finished.waited = waited;
   core.journal.append({ type, threadId, version: 1, payload: finished }, () => core.journal.putTurn(finished));
   // A Stop stays on the turn (`Journal.requestStop`): a handoff or a cut a failed write left continues none of it.
   if (finished.status === 'stopped' && finished.startedAt !== null) core.journal.deleteSetting(userStopResultKey(finished.id));

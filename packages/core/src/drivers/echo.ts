@@ -67,7 +67,7 @@ type Segment =
   | { kind: 'tool'; ms: number }
   | { kind: 'tool-stream' }
   /**
-   * `[command:6000]` runs a command for 6 s that prints a line every 50 ms,
+   * `[command:6000]` runs a command printing 120 lines, one every 50 ms (6 s, longer on a slow runner),
    * its card redrawn with the output's last 4,000 characters once a second:
    * what a driver streaming a command's output sends.
    */
@@ -124,9 +124,11 @@ const TOOL_CONTEXT_TOKENS = 25;
 /**
  * A directive in brackets, plus the bare word `question`: the fake agent asks
  * one whenever a prompt mentions it, which is what the end to end run types.
+ * A quoted `"question"` is a JSON value, such as the origin of the delegation
+ * letter that tells a parent its child asks something: data, never a directive.
  */
 const DIRECTIVE =
-  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|\bquestion\b/g;
+  /\[(?:sleep:\d+|tool-stream|tool(?::\d+)?|command:\d+|diff|doc|image|permission(?::\d+)?|question|think|compact(?:-unmeasured)?|spawn:[^\]]*|process|flood:\d+|error|notice|capacity:\d+|usage-limit:-?\d+)\]|(?<!")\bquestion\b(?!")/g;
 
 function parsePrompt(prompt: string): Segment[] {
   const segments: Segment[] = [];
@@ -448,9 +450,10 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         draw(null, 'running');
         let output = '';
         let line = 0;
-        const end = Date.now() + segment.ms;
+        // A line per beat of the clock, counted: a slow runner takes longer but prints the same lines.
+        const lines = Math.ceil(segment.ms / COMMAND_LINE_MS);
         let beat = Date.now() + COMMAND_BEAT_MS;
-        while (!state.stopped && Date.now() < end) {
+        while (!state.stopped && line < lines) {
           await sleep(COMMAND_LINE_MS, state);
           if (state.stopped) break;
           output += commandLine(line++);
@@ -528,7 +531,9 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
         ]);
         break;
       case 'permission': {
-        if (ctx.thread.permissionMode === 'yolo') {
+        // Auto hands the agent its own mode that runs every call: like Claude
+        // under it, the fixture asks nothing, so Auto never waits on a card.
+        if (ctx.thread.permissionMode === 'yolo' || ctx.thread.permissionMode === 'bypassPermissions') {
           await writeText('allowed');
           break;
         }
@@ -547,15 +552,18 @@ async function run(ctx: TurnContext, state: RunState): Promise<TurnResult> {
           });
           cards.push({ ticket, index });
         }
-        const decisions = await Promise.all(cards.map(({ ticket }) => ticket));
-        cards.forEach(({ ticket, index }, card) => {
+        // Each card settles as its own answer lands, the way an agent's call
+        // goes on once approved: answering one leaves no stale part behind.
+        const decisions = await Promise.all(cards.map(async ({ ticket, index }) => {
+          const decision = await ticket;
           ctx.emit.part(messageId, index, {
             type: 'permission',
             requestId: ticket.requestId,
             toolName: 'fake_tool',
-            decision: decisions[card] ?? 'deny',
+            decision,
           });
-        });
+          return decision;
+        }));
         await writeText(decisions.every((decision) => decision === 'allow') ? 'allowed' : 'denied');
         break;
       }

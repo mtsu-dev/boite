@@ -16,7 +16,9 @@ As in T3 Code, the drawer holds tabs in the order they were opened, and a tab is
 one shell or a split of up to four. The plus opens a shell in a new tab, the two
 split buttons put one beside the active shell or under it, and the line between
 two panes resizes them. A thread runs at most 16 shells. Tabs have no names of
-their own: `Terminal 1`, `Terminal 2 | 3`. When the shell with the keyboard ends,
+their own: `Terminal N` after their first shell, a split's tooltip listing each,
+and the folder (`baseName` of the live directory) only while the tabs are not
+all in one. A lone tab reads the same in the header. When the shell with the keyboard ends,
 the keyboard goes to its neighbour, and the drawer closes with the last one.
 
 Where the shells sit (tabs, splits, shares and the active pane) is kept per
@@ -119,8 +121,14 @@ the shell ends.
 
 It draws on the GPU with xterm's WebGL renderer, loaded with the screen. A
 browser that refuses a WebGL context, or loses it, falls back to the DOM
-renderer for that screen and asks for no other. Settings, Appearance, "Draw
+renderer for that screen and asks for no other. Settings, General, "Draw
 terminals on the GPU" turns it off per device for the screens opened next. The
+DOM renderer sets its font, colours and cursor in a `<style>` it writes at run
+time, which the desktop and Android policies allow with `style-src
+'unsafe-inline'`. Their `dangerousDisableAssetCspModification: ["style-src"]`
+keeps Tauri from adding a nonce to `style-src` for `index.html`'s own
+`<style>`: a nonce turns `'unsafe-inline'` off, and the rows then drew in the
+page's proportional font, uncoloured and without a cursor. The
 cursor blink then comes from xterm's own timer rather than a CSS animation.
 Unicode 11 widths keep emoji and East Asian text at the two cells the shell
 counts. The end-to-end pages run the DOM renderer, whose rows they read, unless
@@ -218,7 +226,9 @@ plus its Shift/Alt chords and `Ctrl+,`.
 While a terminal has the keyboard, T3 Code's chords act on the drawer ahead of
 the app's: `Ctrl+N` opens a shell in a new tab, `Ctrl+D` splits beside,
 `Ctrl+Shift+D` splits below and `Ctrl+W` closes the shell. They no longer reach
-the shell prompt, so `Ctrl+D` does not end it; `exit` does. `Ctrl+Shift+F`
+the shell prompt, so `Ctrl+D` does not end it; `exit` does. At 16 shells or
+a tab of four, `Terminals.terminalCommand` still keeps the key and raises the
+limit's notice; only a core with one shell per thread hands it to the shell. `Ctrl+Shift+F`
 finds, `Ctrl+Shift+H` lists the recent commands, `Ctrl+Up` and `Ctrl+Down`
 jump between commands and reach the shell when it marks none. The up arrow and
 `Ctrl+R` stay the shell's own history. A full-screen program, in the alternate
@@ -228,10 +238,36 @@ clears the eight under Terminal ([keybindings.md](keybindings.md#the-commands)).
 On Windows and Linux, `Ctrl+C` copies selected text or interrupts when there is no
 selection, `Ctrl+V` pastes, and `Ctrl+Backspace` deletes a word.
 
+## Commands run from the composer
+
+A message box text that opens with `!` (`lib/user-run.ts`) never reaches the
+agent: `ComposerRun` (`lib/composer-run.svelte.ts`) calls `terminals.run` with
+the rest of the line and empties the box. The core
+(`packages/core/src/terminal-runs.ts`) runs it once through the same shell and
+environment as the drawer, with `-c` (PowerShell `-NonInteractive -Command`,
+cmd `/d /s /c`) in the thread's cwd and stdin closed, under the process id
+`terminal:<threadId>:run-<id>`. The call returns `{ runId, messageId }` right
+after the spawn; `terminals.runStop` kills the process tree.
+
+When the command ends the core records one complete `system` message on the
+thread's last turn, in a `terminal.ran` journal event: a single `Bash` tool part
+whose `userRun` field marks it as the user's own (`stopped: 'user' | 'timeout'`,
+`omitted` characters). No turn starts and no prompt goes to the agent. The output
+has its ANSI escapes removed, keeps the last state of a `\r` progress line and
+its last 64 KB (`TERMINAL_RUN_OUTPUT_MAX`); secrets are masked as in any tool
+output, and a long one is deferred like other tool output. A running turn gets
+the message as one of its `answerAfter` entries, as with a published artifact.
+
+Limits: a thread with no turn, an archived one or a missing cwd is refused, at
+most `MAX_THREAD_RUNS` (4) run per thread, a run stops after 10 minutes
+(`TERMINAL_RUN_TIMEOUT_MS`), and archiving or closing the thread's terminals
+stops its runs. The timeline draws the message with `UserRunCard.svelte`, outside
+any turn fold, and ArrowUp recalls it as `!<command>`.
+
 ## Who may open one
 
-The terminal methods are owner-only. A paired phone has no terminal button and
-the core refuses its calls, since a shell on the machine is more than the thread
+The terminal methods, `terminals.run` included, are owner-only. A paired phone
+has no terminal button, cannot run a `!` command, and the core refuses its calls, since a shell on the machine is more than the thread
 permissions a device holds ([phone.md](phone.md)).
 
 ## Signing in from a terminal

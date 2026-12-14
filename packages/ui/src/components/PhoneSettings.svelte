@@ -25,6 +25,8 @@
   const inApp = tauriApp();
   const secure = window.isSecureContext;
   const capable = secure && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  /** A browser page over plain HTTP: no notification can reach it, so the card says so first and its switches rest. */
+  const insecure = !inApp && !secure;
   let standalone = $state(installed());
   let publicUrl = $state(untrack(() => store.settings?.publicUrl ?? ''));
   // The field follows the saved value, which the Tailscale switch can change
@@ -151,6 +153,7 @@
 
 <section class="card" id="settings-phone" data-testid="phone-settings">
   <h2 class="ui-label-box"><span class="ui-label">{strings.phone.heading}</span><InfoTip gather topic={strings.phone.heading} text="" testid="section-info" /><SaveStatus save={urlSave} /></h2>
+  {#if insecure}<p class="hint" data-testid="phone-https-required">{strings.phone.httpsRequired}</p>{/if}
   {#if store.owner && showServerSettings}
     <div class="block"><TailscaleAccess {store} /></div>
     <div class="block">
@@ -176,7 +179,7 @@
   {/if}
   {#if !inShell}
     <!-- The phone's screen: the desktop has these rows under General's switch. -->
-    {#if !showServerSettings}<div class="block" data-testid="phone-notification-kinds"><NotificationKinds {store} mobile /></div>{/if}
+    {#if !showServerSettings}<fieldset class="block" data-testid="phone-notification-kinds" disabled={insecure}><NotificationKinds {store} mobile /></fieldset>{/if}
   {/if}
   {#if !inApp}
     <div class="block">
@@ -188,8 +191,8 @@
         </div>
       {/if}
     </div>
-    <div class="block">
-      {#if !secure}<p class="hint">{strings.phone.httpsRequired}</p>
+    {#if secure || message || error}<div class="block">
+      {#if !secure}<!-- The card's first line says why. -->
       {:else if relayed}<p class="hint" data-testid="phone-relayed">{strings.phone.relayed}</p>
       {:else if !ownOrigin}<p class="hint">{strings.phone.ownOrigin}</p>
       {:else if !paired}<p class="hint">{strings.phone.pairFirst}</p>
@@ -207,7 +210,7 @@
       {/if}
       {#if message}<p class="hint" role="status">{message}</p>{/if}
       {#if error}<p class="hint" role="alert">{error}</p>{/if}
-    </div>
+    </div>{/if}
   {/if}
 </section>
 
@@ -216,6 +219,7 @@
      field or the sentence first, its buttons under it. */
   .block { display: flex; flex-direction: column; gap: 10px; padding: var(--space-4) 0; }
   .block + .block { border-top: 1px solid var(--color-border); }
+  fieldset.block { min-width: 0; margin: 0; border: 0; padding-inline: 0; }
   /* A block that is one switch row already carries the row's own air. */
   .block:has(> .switch-row:first-child) { padding-top: 0; }
   .fields { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }

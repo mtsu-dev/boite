@@ -17,7 +17,8 @@ export const PROJECT_FOLDS_OPEN: Readonly<Record<ProjectFold, boolean>> = { work
 export interface ProjectGroupLayout {
   groups: Record<ProjectThreadKind, string[]>;
   folds?: Record<ProjectFold, boolean>;
-  recent?: { working: boolean; archived: boolean };
+  /** Recent's folds; `snoozed` is Hidden until later, missing from a layout saved before it. */
+  recent?: { working: boolean; archived: boolean; snoozed?: boolean };
 }
 /** Expansion follows a project across desktop and phone, without mixing machines. */
 class ProjectThreadView {
@@ -27,7 +28,7 @@ class ProjectThreadView {
   quiet = $state<string[]>([]);
   /** The Projects view's folds, shared by desktop and phone. */
   folds = $state<Record<ProjectFold, boolean>>({ ...PROJECT_FOLDS_OPEN });
-  recent = $state({ working: false, archived: false });
+  recent = $state({ working: false, archived: false, snoozed: false });
 
   snapshot(keys: ReadonlySet<string>, primary: boolean): ProjectGroupLayout {
     const groups = {} as ProjectGroupLayout['groups'];
@@ -44,7 +45,7 @@ class ProjectThreadView {
     }
     // A layout saved before a fold existed leaves that fold as it starts.
     if (foreground && layout?.folds) this.folds = { ...PROJECT_FOLDS_OPEN, ...layout.folds };
-    if (foreground && layout?.recent) this.recent = layout.recent;
+    if (foreground && layout?.recent) this.recent = { snoozed: false, ...layout.recent };
   }
 
   foldOpen(fold: ProjectFold): boolean {
@@ -57,7 +58,7 @@ class ProjectThreadView {
 
   resetFolds(): void {
     this.folds = { ...PROJECT_FOLDS_OPEN };
-    this.recent = { working: false, archived: false };
+    this.recent = { working: false, archived: false, snoozed: false };
   }
 
   toggle(key: string, kind: ProjectThreadKind): void {
@@ -73,7 +74,7 @@ export function watchProjectThreadView(stores: () => readonly { store: { remembe
     const machines = stores();
     for (const kind of PROJECT_GROUPS) void projectThreadView[kind];
     for (const open of Object.values(projectThreadView.folds)) void open;
-    void [projectThreadView.recent.working, projectThreadView.recent.archived];
+    void [projectThreadView.recent.working, projectThreadView.recent.archived, projectThreadView.recent.snoozed];
     untrack(() => { for (const machine of machines) machine.store.rememberStartupList(); });
   });
 }

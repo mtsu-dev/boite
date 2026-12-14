@@ -1,4 +1,4 @@
-import { nextAgentOccurrence, type AgentRoutine, type AgentSchedule } from '@boite/contracts';
+import { AGENT_MORNING_NAME, nextAgentOccurrence, type AgentRoutine, type AgentSchedule } from '@boite/contracts';
 import { formatLocale } from './i18n.svelte';
 import { fill, strings } from './strings';
 
@@ -69,6 +69,16 @@ export function describeSchedule(schedule: AgentSchedule): string {
 export function clock(time: string): string {
   const [h = 0, m = 0] = time.split(':').map(Number);
   return new Date(2026, 0, 1, h, m).toLocaleTimeString(formatLocale(), { hour: 'numeric', minute: '2-digit' });
+}
+
+/** A routine's name as read: the morning brief Boite named in English reads in the language of the moment. */
+export function routineTitle(name: string): string {
+  return name === AGENT_MORNING_NAME ? strings.agents.writes.morningName : name;
+}
+
+/** "Next: tomorrow at 09:00, Morning brief": the time first, so a cut line keeps it; a closing period of the name dropped. */
+export function nextWakeLine(wake: { label: string; at: number }, now = Date.now()): string {
+  return fill(strings.agents.nextWake, { when: dateTime(wake.at, now), name: routineTitle(wake.label).replace(/[\s.]+$/, '') });
 }
 
 /** "today at 09:00", "tomorrow at 09:00", "Mon, Oct 12 at 09:00". */

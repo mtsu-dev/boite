@@ -12,7 +12,7 @@
 
 <style>
   .sheet-head { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .sheet-head { display: block; flex: none; padding: 0 var(--space-4) var(--space-2); color: var(--color-foreground); font-size: var(--text-base); font-weight: 600; line-height: 1.35; text-align: center; }
   }
 </style>

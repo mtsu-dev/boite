@@ -26,7 +26,7 @@
    * on a desktop the terminal's cursor and the scrollbars' manner.
    */
   let { store }: { store: Store } = $props();
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   let terminalCursor = $state<TerminalCursor>(untrack(() => readTerminalCursor()));
   let cursors = $derived<{ id: TerminalCursor; label: string }[]>([

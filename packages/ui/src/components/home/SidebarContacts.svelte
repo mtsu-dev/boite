@@ -105,7 +105,7 @@
   @media (prefers-reduced-motion: reduce) { .mark > :global(*) { transition: none; } }
   :global(html[data-motion='reduced']) .mark > :global(*) { transition: none; }
   /* A phone's list draws a project as a card under a shaded heading: the section follows it. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .contacts { margin-bottom: 12px; padding: 0; background: var(--color-surface); overflow: hidden; }
     .head { padding-right: 4px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-2); }
     .toggle { padding: 0 12px; }

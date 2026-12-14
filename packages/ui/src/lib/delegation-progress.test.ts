@@ -35,6 +35,21 @@ test('a child at rest on its own background work is still active, never complete
   } finally { client.close(); }
 });
 
+test('a child counts from its current turn, as the header and the line over the message box do: a restart\'s resumed turn starts again', async () => {
+  const client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  try {
+    await client.connect();
+    const { agents } = await client.call('delegation.get', { threadId: 't-trace' });
+    const running = agents.find(agent => agent.thread.id === 't-team-running')!;
+    const resumed = { ...running, thread: { ...running.thread, createdAt: 1_000 }, lastTurn: { ...running.lastTurn!, status: 'running' as const, queuedAt: 130_000, startedAt: 140_000, finishedAt: null } };
+    expect(agentProgress(resumed).startedAt).toBe(140_000);
+    expect(teamProgress([resumed]).startedAt).toBe(140_000);
+    // Not started yet: from when it was queued; never run: from the child's creation.
+    expect(agentProgress({ ...resumed, lastTurn: { ...resumed.lastTurn, status: 'queued' as const, startedAt: null } }).startedAt).toBe(130_000);
+    expect(agentProgress({ ...resumed, lastTurn: null }).startedAt).toBe(1_000);
+  } finally { client.close(); }
+});
+
 test('each launch gets its own card after the message it followed, and history outside the window waits for its page', async () => {
   const client = new FakeClient({ delayMs: 0, delegationDemo: true });
   try {

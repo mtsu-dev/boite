@@ -9,7 +9,7 @@
  * of that member's own. docs/internals/groups.md describes both.
  */
 import { verify } from 'node:crypto';
-import { deviceAdmitInput, deviceHelloInput, deviceRevokedInput, DEVICE_LINK_JOIN, GROUP_TICKET_TTL_MS, PAIRING_ROLES, ungroupedInput } from '@boite/contracts';
+import { deviceAdmitInput, deviceHelloInput, deviceRevokedInput, DEVICE_LINK_JOIN, GRANT_QUERY_PARAM, GROUP_TICKET_TTL_MS, PAIRING_ROLES, ungroupedInput } from '@boite/contracts';
 import type { DeviceHello, DeviceInvite, DeviceRevokedData, Group, GroupTicket, PairingRole, UngroupedData } from '@boite/contracts';
 import { invalidParams, messageOf, refused, unauthorized, unavailable } from '../errors.ts';
 import type { GroupStore } from '../group.ts';
@@ -54,6 +54,18 @@ export class GroupClients {
     const grant = this.#group.core.sessions.grant(Date.now(), 'device');
     const { invite } = await this.#group.invite();
     return { url: `${grant.url}#${DEVICE_LINK_JOIN}=${encodeURIComponent(invite)}`, expiresAt: grant.expiresAt };
+  }
+
+  /** Closing the card of "Add a device": neither half of its link opens anything from then on, unless already spent. */
+  cancelDevice(url: unknown): { ok: true } {
+    const link = typeof url === 'string' && url.includes(`#${DEVICE_LINK_JOIN}=`) ? URL.parse(url) : null;
+    const grant = link?.searchParams.get(GRANT_QUERY_PARAM) ?? null;
+    if (grant === null) {
+      throw invalidParams(`url: expected the link Add a device gave, with ?${GRANT_QUERY_PARAM}= and #${DEVICE_LINK_JOIN}=`, { field: 'url' });
+    }
+    this.#group.core.sessions.withdraw(grant);
+    this.#group.withdrawInvite(url as string);
+    return { ok: true };
   }
 
   /** Writes a device into the roster under this machine's signature; the same key again is the same device. */

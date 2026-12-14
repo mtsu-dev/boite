@@ -40,7 +40,8 @@ export async function stopTurn(ctx: FakeContext, threadId: ThreadId): Promise<bo
     if (pending.request.threadId !== threadId) continue;
     stopped = true;
     ctx.pendingPermissions.delete(requestId);
-    pending.resolve('deny');
+    // As the core: a stop is no answer of the user's, the card reads Not answered.
+    pending.resolve('deny', true);
   }
   for (const [questionId, pending] of [...ctx.pendingQuestions]) {
     if (pending.request.threadId !== threadId || pending.request.async === true) continue;
@@ -90,10 +91,10 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     threadId,
     turnId: turn.id,
     // A compaction the fake core opened by itself is Boite's message, as the core's is.
-    role: automatic || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
+    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
     // The images ride after the text, the order the core journals them in.
     parts: [
-      userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label),
+      userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label, operation),
       ...attachments.map(attachmentPart)
     ],
     state: 'complete',
@@ -184,12 +185,13 @@ function turnExecution(thread: Thread, operation: FakeOperation | undefined, aut
   };
 }
 
-function userPart(thread: Thread, prompt: string, previewReferences: PreviewReference[], automatic: boolean, activityKind: 'goal' | 'loop' | undefined, moved: Thread['moveNote'] | undefined, label?: string): MessagePart {
+function userPart(thread: Thread, prompt: string, previewReferences: PreviewReference[], automatic: boolean, activityKind: 'goal' | 'loop' | undefined, moved: Thread['moveNote'] | undefined, label?: string, operation?: FakeOperation): MessagePart {
   const part: Extract<MessagePart, { type: 'text' }> = {
     type: 'text',
     text: activityKind ? activityPrompt(thread, activityKind, prompt) : previewPrompt(prompt, previewReferences),
   };
   if (automatic) part.displayText = 'Automatic compaction';
+  else if (operation === 'compact') part.displayText = 'Compact context';
   if (label) part.displayText = label;
   if (previewReferences.length) {
     part.displayText = prompt;
@@ -200,9 +202,14 @@ function userPart(thread: Thread, prompt: string, previewReferences: PreviewRefe
   return part;
 }
 
+/** The core's `activity.ts`: a loop's turn keeps its cadence, as `activity-prompt.ts` `loopCommand` writes it. */
 function activityPrompt(thread: Thread, kind: 'goal' | 'loop', prompt: string): string {
-  const command = kind === 'goal' && thread.activity?.goal?.review ? 'goal2' : kind;
-  return `/${command} ${prompt}`;
+  const loop = kind === 'loop' ? thread.activity?.loop : null;
+  const ms = loop?.intervalMs ?? 0;
+  const cadence = !loop ? null : ms > 0 ? ms % 3_600_000 === 0 ? `${ms / 3_600_000}h` : ms % 60_000 === 0 ? `${ms / 60_000}m` : `${ms / 1000}s`
+    : loop.maxIterations ? `${loop.maxIterations}x` : null;
+  const command = kind === 'goal' && thread.activity?.goal?.review ? 'goal-reviewed' : kind;
+  return cadence ? `/${command} ${cadence} ${prompt}` : `/${command} ${prompt}`;
 }
 
 function attachmentPart(attachment: Attachment): MessagePart {

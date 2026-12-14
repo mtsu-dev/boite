@@ -99,6 +99,10 @@ test('the size is its own switch: on it saves a valid number or a preset, off it
   expect(document.querySelector('[data-testid="auto-compact-tokens-error"]')).not.toBeNull();
   await type('350000');
   expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: 350_000, moments: ['turn-end'] } });
+  // No more digits than the largest limit has: 50 of them went in and the field showed a fragment.
+  await type('1'.repeat(50));
+  expect(input('auto-compact-tokens').value).toBe('11111111');
+  expect(document.querySelector('[data-testid="auto-compact-tokens-error"]')).not.toBeNull();
   input('auto-compact-preset-400000').click();
   await settle();
   expect(store.saveSettings).toHaveBeenLastCalledWith({ autoCompact: { tokens: 400_000, moments: ['turn-end'] } });

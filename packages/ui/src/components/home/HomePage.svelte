@@ -23,6 +23,7 @@
    * Tailscale and model settings.
    */
   let { store }: { store: Store } = $props();
+  const TAILSCALE_DOWNLOAD = 'https://tailscale.com/download';
   const labels = $derived(strings.contacts);
   const view = $derived(contactsOf(store));
   const now = $derived(minuteClock.now);
@@ -40,7 +41,12 @@
 <div class="settings contacts" data-testid="home-page">
   <div class="page">
     {#if view.error}
-      <div class="banner"><Notice icon={CircleAlert} tone="danger" role="alert" testid="home-error" detail={view.error} ondismiss={() => { view.error = ''; }} /></div>
+      <div class="banner">
+        <Notice icon={CircleAlert} tone="danger" role="alert" testid="home-error" detail={view.error} ondismiss={() => { view.error = ''; }}>
+          <!-- An invitation that needs Tailscale where there is none: where to get it, as Settings, System offers. -->
+          {#snippet actions()}{#if view.needsTailscale}<a class="button" href={TAILSCALE_DOWNLOAD} target="_blank" rel="noreferrer" data-testid="home-get-tailscale">{strings.phone.tailscale.download}</a>{/if}{/snippet}
+        </Notice>
+      </div>
     {/if}
     {#if data && store.connection !== 'ready'}<div class="banner"><Notice icon={WifiOff} detail={labels.stale} /></div>{/if}
 
@@ -101,7 +107,7 @@
   .decided > summary { width: max-content; }
   @media (prefers-reduced-motion: reduce) { .contacts .page { animation: none; } }
   :global(html[data-motion='reduced']) .contacts .page { animation: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .contacts :global(.page) { padding: 20px 14px 40px; }
   }
 </style>

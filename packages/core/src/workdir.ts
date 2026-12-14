@@ -15,14 +15,15 @@ import type { FileHandle } from 'node:fs/promises';
 import { open, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { ARTIFACT_MAX_BYTES, DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, FILES_LIST_MAX, FILE_MAX_BYTES, FILE_ROUTE, FILE_TICKET_TTL_MS, deviceBound } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, DEVICE_HOME_CREDENTIAL_STORES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, FILES_LIST_MAX, FILE_MAX_BYTES, FILE_PDF_PREVIEW_BYTES, FILE_ROUTE, FILE_TICKET_TTL_MS, deviceBound } from '@boite/contracts';
 import type { FileContent, FileEntry, ThreadId, Timestamp } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { locateFile } from './files.ts';
+import { NOFOLLOW, createExclusiveFile, openChecked, openHeldDirectory } from './held-files.ts';
 import { refused, RpcFailure } from './errors.ts';
 import type { RpcContext } from './router.ts';
 import { newToken } from './ids.ts';
-import { currentOs, homePath } from './paths.ts';
+import { homePath } from './paths.ts';
 import { worktreeRoot } from './worktree.ts';
 import type { SharedFilePermit } from './contacts/access-policy.ts';
 
@@ -208,18 +209,18 @@ export function assertDeviceHistoryFile(core: Core, threadId: ThreadId, cwd: str
 export function assertDeviceProjectFolder(core: Core, folder: string): void {
   const real = realOf(folder);
   if (contains(realOf(core.dataDir), real)) {
-    throw refused(`a paired device does not add boite's data folder, or a folder inside it, as a project: ${folder}`, { field: 'path', path: folder, expected: 'a folder outside boite\'s data folder' });
+    throw refused(`a paired device does not add boite's data folder, or a folder inside it, as a project: ${folder}`, { field: 'path', path: folder, reason: 'device-kept', expected: 'a folder outside boite\'s data folder' });
   }
   const home = realOf(homePath());
   if (contains(real, home) || dirname(real) === real) {
-    throw refused(`a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder inside ${home}, not ${home} itself or a parent of it` });
+    throw refused(`a paired device does not add the home folder, a folder that contains it or a disk root as a project, since it holds every login on this machine; add a folder inside it, or add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder inside ${home}, not ${home} itself or a parent of it` });
   }
   const login = homeLoginFolder(core, home, real) ?? heldLoginFolder(home, real);
   if (login !== null) {
-    throw refused(`a paired device does not add a folder that holds keys or tokens as a project: the home folder's ${login} holds logins; add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder outside the home folder's ${login}` });
+    throw refused(`a paired device does not add a folder that holds keys or tokens as a project: the home folder's ${login} holds logins; add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder outside the home folder's ${login}` });
   }
   if (isCredentialPath(core, home, resolve(folder), real, true) || real.split(sep).some((part) => DEVICE_SECRET_DIRS.has(part.toLowerCase()))) {
-    throw refused(`a paired device does not add a folder that holds keys or tokens as a project; add ${folder} on the owner's machine`, { field: 'path', path: folder, expected: `a folder outside ${[...DEVICE_SECRET_DIRS].join(', ')}` });
+    throw refused(`a paired device does not add a folder that holds keys or tokens as a project; add ${folder} on the owner's machine`, { field: 'path', path: folder, reason: 'device-kept', expected: `a folder outside ${[...DEVICE_SECRET_DIRS].join(', ')}` });
   }
 }
 
@@ -284,57 +285,12 @@ export function existingInside(
   return { ...found, real, stats };
 }
 
-const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
-
 async function writeAll(handle: FileHandle, data: Uint8Array): Promise<void> {
   let offset = 0;
   while (offset < data.length) {
     const { bytesWritten } = await handle.write(data, offset);
     if (bytesWritten <= 0) throw refused('the file write made no progress');
     offset += bytesWritten;
-  }
-}
-
-/** Open the real directory checked a moment ago. The handle stays on that inode if its path is renamed. */
-export function openHeldDirectory(real: string, dev: bigint, ino: bigint, what: string, path: string): Promise<FileHandle> {
-  return openChecked(real, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0), dev, ino, what, path, 'dir');
-}
-
-/**
- * Create `name` inside a directory the caller holds. On Linux the new file is
- * opened through that inode, so renaming the directory onto an outside link
- * cannot redirect it. Elsewhere the fallback path is opened after the inode
- * check; a swap in that gap can still create the file outside.
- */
-export async function createExclusiveFile(dir: FileHandle, name: string, fallbackPath: string): Promise<FileHandle> {
-  if (name.length === 0 || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
-    throw refused(`files.write path is not a file name: ${name}`, { what: 'files.write path', path: name });
-  }
-  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW;
-  const target = currentOs() === 'linux' ? `/proc/self/fd/${dir.fd}/${name}` : fallbackPath;
-  return open(target, flags, 0o666);
-}
-
-/** Open the real file checked a moment ago, and refuse a symlink swapped in since. */
-export async function openChecked(
-  real: string, flags: number, dev: bigint, ino: bigint, what: string, path: string, expect: 'file' | 'dir' = 'file',
-): Promise<FileHandle> {
-  let handle: FileHandle;
-  try {
-    handle = await open(real, flags | NOFOLLOW);
-  } catch {
-    throw refused(`${what} changed while it was opened: ${path}`, { what, path });
-  }
-  try {
-    const stats = await handle.stat({ bigint: true });
-    const matches = expect === 'dir' ? stats.isDirectory() : stats.isFile();
-    if (!matches || stats.dev !== dev || stats.ino !== ino) {
-      throw refused(`${what} changed while it was opened: ${path}`, { what, path });
-    }
-    return handle;
-  } catch (error) {
-    await handle.close();
-    throw error;
   }
 }
 
@@ -505,10 +461,22 @@ export function mediaOf(path: string): { kind: 'image' | 'video' | 'audio' | 'bi
   return MEDIA.get(extensionOf(path)) ?? { kind: 'binary', mime: 'application/octet-stream' };
 }
 
+/** The end of the last whole UTF-8 character in `data`, so a cut never splits one. */
+export function utf8Cut(data: Uint8Array): number {
+  let start = data.length;
+  while (start > 0 && data.length - start < 4 && ((data[start - 1] ?? 0) & 0xc0) === 0x80) start -= 1;
+  if (start === 0) return data.length;
+  const lead = data[start - 1] ?? 0;
+  const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return data.length - (start - 1) >= width ? data.length : start - 1;
+}
+
 /**
- * Text comes inline; everything else comes as a url. A file over
- * `FILE_MAX_BYTES` takes the url too, whatever its extension says, so a
- * gigabyte of log never becomes one JSON frame.
+ * Text comes inline; everything else comes as a url. A text file over
+ * `FILE_MAX_BYTES` comes as its first `FILE_MAX_BYTES`, marked truncated, so
+ * a gigabyte of log never becomes one JSON frame and still reads. A PDF up to
+ * `FILE_PDF_PREVIEW_BYTES` that starts as one also comes with its bytes, for
+ * the panel's preview: its ticket only downloads.
  */
 async function readFileContent(core: Core, cwd: string, path: string, permit?: SharedFilePermit): Promise<FileContent> {
   const found = existingInside(cwd, path, 'file', 'files.read path');
@@ -517,10 +485,11 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
   const media = mediaOf(found.relative);
   const handle = await openChecked(found.real, constants.O_RDONLY, found.stats.dev, found.stats.ino, 'files.read path', path);
   let ticketIdentity: string | null = null;
+  let pdf: string | null = null;
   try {
     if (permit) permit.opened?.(found.real, await handle.stat({bigint: true}));
-    if (size <= FILE_MAX_BYTES && media.mime === 'application/octet-stream') {
-      const data = Buffer.alloc(size);
+    const readHead = async (limit: number): Promise<Buffer> => {
+      const data = Buffer.alloc(Math.min(size, limit));
       let offset = 0;
       while (offset < data.length) {
         const { bytesRead } = await handle.read(data, offset, data.length - offset, offset);
@@ -529,13 +498,21 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
       }
       const read = data.subarray(0, offset);
       permit?.inspect(read);
+      return read;
+    };
+    if (media.mime === 'application/pdf' && size <= FILE_PDF_PREVIEW_BYTES) {
+      const read = await readHead(FILE_PDF_PREVIEW_BYTES);
+      if (read.subarray(0, 5).toString('latin1') === '%PDF-') pdf = read.toString('base64');
+    }
+    if (media.mime === 'application/octet-stream') {
+      const read = await readHead(FILE_MAX_BYTES);
       if (!hasNul(read)) {
-        const cut = read.length > FILE_MAX_BYTES;
-        const text = new TextDecoder().decode(cut ? read.subarray(0, FILE_MAX_BYTES) : read);
+        const cut = size > FILE_MAX_BYTES;
+        const text = new TextDecoder().decode(cut ? read.subarray(0, utf8Cut(read)) : read);
         return {
           kind: 'text',
           path: found.relative,
-          bytes: read.length,
+          bytes: cut ? size : read.length,
           modifiedAt,
           text,
           truncated: cut,
@@ -575,6 +552,7 @@ async function readFileContent(core: Core, cwd: string, path: string, permit?: S
     // A path, not an address: the client knows which host it reached this core
     // by, and a shell driving a core elsewhere would get nothing from 127.0.0.1.
     url: `${FILE_ROUTE}/${ticket}`,
+    ...(pdf === null ? {} : { data: pdf }),
   };
 }
 

@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ATTACHMENT_MAX_BYTES, RpcErrorCode, type CoreLogRecord, type CoreLogsQuery } from '@boite/contracts';
 import { RpcFailure } from '../lib/client';
 import DiagnosticsPage from './DiagnosticsPage.svelte';
+import { setLocaleSetting } from '../lib/i18n.svelte';
 import type { Store } from '../lib/store.svelte';
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
@@ -121,7 +122,14 @@ test('the desktop saves an anonymized export over 5 MiB through its file ticket'
   expect(refusal).toBeNull();
   expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual(['save_attachment_url']);
   expect(vi.mocked(invoke).mock.calls[0]?.[1]).toEqual({ name, url: `${endpointUrl}${url}`, open: false });
-  expect(document.querySelector('[data-testid=diagnostics-export-note]')?.textContent).toContain(`Saved ${name}`);
+  const note = document.querySelector('[data-testid=diagnostics-export-note]')!;
+  // Where it went, said to a screen reader too.
+  expect(note.textContent).toMatch(new RegExp(`^Saved ${name.replace(/\./g, "\\.")} \\(.+\\) in /Downloads\\.$`));
+  expect(note.getAttribute('role')).toBe('status');
+  // The report writes an export of its own: the line about the older one goes.
+  document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-report]')!.click();
+  flushSync();
+  expect(document.querySelector('[data-testid=diagnostics-export-note]')).toBeNull();
 });
 
 test.each([
@@ -207,7 +215,93 @@ test('a problem shows its last-seen time and opens to the full message and sourc
   await settle();
   const detail = row.nextElementSibling;
   expect(detail?.textContent).toContain(problem.message);
-  expect(detail?.querySelector('code')?.textContent).toBe('core/test/test.failed');
+  // The source in words, not the identifiers joined.
+  expect(detail?.querySelector('[data-testid=diagnostics-problem-source]')?.textContent).toBe('Logged by Core, event test.failed');
+  expect(detail?.textContent).not.toContain('core/test/');
+});
+
+test('a problem of a kind the app has no sentence for reads in its language by where it was logged, full title on hover', async () => {
+  await setLocaleSetting('fr');
+  const problem = { origin: 'core', source: 'core', event: 'core.log', level: 'warn', count: 1, firstAt: Date.now() - 60_000, lastAt: Date.now() - 60_000, message: 'the keeper stops: SIGTERM', threadIds: [] };
+  const known = { origin: 'ui', source: 'window', event: 'ui.error', level: 'error', count: 1, firstAt: Date.now() - 60_000, lastAt: Date.now() - 60_000, message: 'The interface hit an error: ResizeObserver loop', threadIds: [] };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [problem, known] };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
+  try {
+    running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+    await settle();
+    const names = [...document.querySelectorAll<HTMLElement>('[data-testid=diagnostics-problem] .name')];
+    expect(names.map(name => name.textContent)).toEqual(['L’interface a rencontré une erreur.', 'Un problème est survenu dans Boite sur cette machine.']);
+    expect(names.map(name => name.title)).toEqual(names.map(name => name.textContent));
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
+test('the uptime counts on while the machine\'s facts are open', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [], counts: { debug: 0, info: 0, warn: 0, error: 0 }, logFiles: [], environment: { version: '2.1.0', channel: 'stable', platform: 'linux', osRelease: '6', arch: 'x64', uptimeMs: 60_000 } };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
+  running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+  await settle();
+  document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-about]')!.click();
+  await settle();
+  const before = document.querySelector('[data-testid=diagnostics-uptime]')!.textContent;
+  await vi.advanceTimersByTimeAsync(5_000);
+  flushSync();
+  expect(document.querySelector('[data-testid=diagnostics-uptime]')!.textContent).not.toBe(before);
+});
+
+test('a problem of a known kind reads in the app\'s language, the machine\'s line kept in its detail', async () => {
+  await setLocaleSetting('fr');
+  const problem = { origin: 'core', source: 'accounts', event: 'account.status', level: 'warn', count: 1, firstAt: Date.now() - 3_600_000, lastAt: Date.now() - 3_600_000, message: 'Account acc_j3prn5sb9q6jz3bzncpz of opencode went from unknown to unauthenticated', threadIds: [] };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [problem] };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null } as unknown as Store;
+  try {
+    running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+    await settle();
+    const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(row.textContent).not.toContain('acc_');
+    row.click();
+    await settle();
+    expect(row.nextElementSibling?.textContent).toContain('Ligne du journal');
+    expect(row.nextElementSibling?.textContent).toContain(problem.message);
+  } finally {
+    await setLocaleSetting('en');
+  }
+});
+
+test('a sign-in problem names the provider of its account', async () => {
+  await setLocaleSetting('fr');
+  const problem = { origin: 'core', source: 'accounts', event: 'account.status', level: 'warn', count: 1, firstAt: Date.now() - 3_600_000, lastAt: Date.now() - 3_600_000, message: 'Account acc_1 of opencode went from unknown to unauthenticated', threadIds: [], providerId: 'opencode' };
+  const call = vi.fn(async (method: string) => {
+    if (method === 'diagnostics.summary') return { problems: [problem], counts: { debug: 26, info: 125, warn: 1, error: 0 } };
+    if (method === 'core.logs') return [];
+    return new Promise(() => {});
+  });
+  const providerOf = (id: string) => id === 'opencode' ? { id, name: 'OpenCode' } : undefined;
+  const store = { client: { call }, owner: true, connection: 'ready', threads: [], settings: null, providerOf } as unknown as Store;
+  try {
+    running = mount(DiagnosticsPage, { target: document.body, props: { store } });
+    await settle();
+    const row = document.querySelector<HTMLButtonElement>('[data-testid=diagnostics-problem]')!;
+    expect(row.querySelector('.name')?.textContent).toBe('Un compte OpenCode n’est plus connecté, ou sa connexion ne fonctionne plus.');
+    expect(document.body.textContent).toContain('125 infos');
+  } finally {
+    await setLocaleSetting('en');
+  }
 });
 
 test('a count of one takes the singular word: "1 detail", never "1 details"', async () => {

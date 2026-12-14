@@ -19,7 +19,7 @@ async function resetPicker() {
     await page.click('[data-testid=composer-picker]');
     await page.waitFor(`!document.querySelector('[data-testid=composer-picker-menu]')`);
   }
-  if (await page.evaluate(`matchMedia('(max-width: 720px)').matches && !!document.querySelector('[data-testid=mobile-back]')`)) {
+  if (await page.evaluate(`matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches && !!document.querySelector('[data-testid=mobile-back]')`)) {
     await page.click('[data-testid=mobile-back]');
     await page.waitFor(`document.querySelector('[data-testid=mobile-tabs]')`);
   }
@@ -126,8 +126,9 @@ test.each([1440, 390])('provider switching keeps the picker frame still at %ipx'
   await page.navigate(url);
   await page.click('[data-testid=composer-picker]');
   const frames: { x: number; y: number; width: number; height: number }[] = [];
-  // Only providers with a signed-in account have a tile; the fake's Antigravity is signed out.
-  for (const provider of ['claude', 'echo', 'opencode', 'codex', 'favorites']) {
+  // Only providers with a signed-in account have a tile; the fake's Antigravity is signed out. The favorites
+  // tile waits for a starred model (ProviderTiles), as none is yet.
+  for (const provider of ['claude', 'echo', 'opencode', 'codex']) {
     await page.click(`[data-provider="${provider}"]`);
     await capture(`picker-stable-${width}-${provider}.png`);
     frames.push(await page.evaluate<{ x: number; y: number; width: number; height: number }>(`document.querySelector('[data-testid=composer-picker-menu]').getBoundingClientRect().toJSON()`));
@@ -440,9 +441,10 @@ test('the draft keeps a compact composer separate from the fixed favorites menu'
   expect(layout.composerHeight).toBe(before.height);
   expect(layout.composerTop).toBe(before.top);
   // The menu hangs off its own chip, as the effort and permission menus do: its start edge on the chip's, wholly
-  // above it, so the chip and the row it sits in stay in sight; as tall as its column up to its cap.
+  // above the message box's card, so the words being written stay in sight (lib/floating.ts); as tall as its
+  // column up to its cap.
   expect(Math.abs(layout.menuLeft - layout.chipLeft)).toBeLessThanOrEqual(1);
-  expect(layout.menuBottom).toBeLessThanOrEqual(layout.chipTop);
-  expect(layout.chipTop - layout.menuBottom).toBeLessThanOrEqual(12);
+  expect(layout.menuBottom).toBeLessThanOrEqual(layout.composerTop);
+  expect(layout.composerTop - layout.menuBottom).toBeLessThanOrEqual(12);
   expect(layout.menuHeight).toBeLessThanOrEqual(360);
 }, 30_000);

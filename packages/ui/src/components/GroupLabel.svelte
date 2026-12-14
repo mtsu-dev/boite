@@ -37,5 +37,5 @@
   .done .glyph { color: var(--color-success); }
   .count { margin-left: auto; font-variant-numeric: tabular-nums; }
   /* A phone's rows (MobileThreadRow.svelte) start their titles 4 px further in. */
-  @media (max-width: 720px) { .group-label { padding: 8px 14px 8px 16px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .group-label { padding: 8px 14px 8px 16px; } }
 </style>

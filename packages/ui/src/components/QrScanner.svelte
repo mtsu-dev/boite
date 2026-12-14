@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { ClipboardPaste, X } from '@lucide/svelte';
   import { strings } from '../lib/strings';
   import { mobileOverlay } from '../lib/mobile-history';
   import { cameraFailure, openCamera, scanVideo, type ScanFailure } from '../lib/qr-scan';
@@ -11,7 +11,7 @@
    * The stream is opened here and stopped here: closing the view by its button,
    * by Back or by a result turns the camera light off.
    */
-  let { accept, onresult, onclose }: { accept: (text: string) => boolean; onresult: (text: string) => void; onclose: () => void } = $props();
+  let { accept, onresult, onclose, onpaste }: { accept: (text: string) => boolean; onresult: (text: string) => void; onclose: () => void; onpaste?: () => void } = $props();
   let video = $state<HTMLVideoElement>();
   let failure = $state<ScanFailure | null>(null);
   let live = $state(false);
@@ -55,7 +55,11 @@
     <!-- Muted and inline: an iPhone otherwise opens the stream in its own full-screen player. -->
     <video bind:this={video} class:live muted playsinline aria-hidden="true"></video>
     {#if failure}
-      <p class="status" role="alert" data-testid="qr-scanner-error">{failure === 'denied' && MOBILE_BUILD ? strings.machines.scanDeniedApp : strings.machines.scanErrors[failure]}</p>
+      <div class="status">
+        <p role="alert" data-testid="qr-scanner-error">{failure === 'denied' && MOBILE_BUILD ? strings.machines.scanDeniedApp : strings.machines.scanErrors[failure]}</p>
+        <!-- Every camera failure says to paste the link: the way to do it is here, not behind the sheet. -->
+        {#if onpaste}<button type="button" class="primary" data-testid="qr-scanner-paste" onclick={onpaste}><ClipboardPaste size={15} /><span class="ui-label">{strings.machines.pasteLink}</span></button>{/if}
+      </div>
     {:else}
       <div class="frame" aria-hidden="true"></div>
       {#if !live}<p class="status" role="status">{strings.machines.scanStarting}</p>{/if}
@@ -76,6 +80,9 @@
   .frame { position: relative; width: min(70%, 280px); aspect-ratio: 1; border: 2px solid var(--color-foreground); border-radius: var(--radius-lg); box-shadow: 0 0 0 100vmax var(--color-scrim); }
   .status { position: absolute; left: 16px; right: 16px; margin: 0; text-align: center; font-size: var(--text-base); line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; }
   .status[role=status] { color: var(--color-muted-foreground); }
+  div.status { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  div.status p { margin: 0; }
+  div.status button { min-height: var(--touch-target); }
   .hint { flex: none; margin: 0; padding: 14px 20px 18px; text-align: center; font-size: var(--text-sm); line-height: 1.5; color: var(--color-muted-foreground); }
   @media (prefers-reduced-motion: reduce) { .scanner { animation: none; } video { transition: none; } }
 </style>

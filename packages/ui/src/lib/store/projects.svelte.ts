@@ -44,8 +44,11 @@ export class Projects {
 
   /** The drafts, whether the core has made them yet or not: where a draft with no project goes. */
   get draftInDrafts(): boolean {
-    const draft = this.draft;
-    if (!draft) return false;
+    return this.draft ? this.inDrafts(this.draft) : false;
+  }
+
+  /** Whether this draft, open or not, goes to the drafts. */
+  inDrafts(draft: Draft): boolean {
     return draft.projectId === null || this.projects.find((p) => p.id === draft.projectId)?.kind === 'drafts';
   }
 
@@ -172,19 +175,21 @@ export class Projects {
     return this.ctx.client.call('projects.browse', path ? { path } : {});
   }
 
-  async addProject(path: string, options: { navigate?: boolean } = {}): Promise<Project | null> {
+  /** `inline`: the caller's form shows a refusal beside the path typed there, so it is thrown instead of toasted. `name`: a new project's name, not its folder's; a folder already added keeps its own. */
+  async addProject(path: string, options: { navigate?: boolean; inline?: boolean; name?: string } = {}): Promise<Project | null> {
     const client = this.ctx.client;
     if (!client) return null;
     const generation = this.ctx.threads.openGeneration;
     const clientGeneration = this.ctx.clientGeneration;
     try {
-      const project = await client.call('projects.add', { path });
+      const project = await client.call('projects.add', options.name === undefined ? { path } : { path, name: options.name });
       if (this.ctx.client !== client || this.ctx.clientGeneration !== clientGeneration) return null;
       if (!this.projects.some((p) => p.id === project.id))
         this.projects = [...this.projects, project];
       if (options.navigate !== false && this.ctx.currentNavigation(client, generation)) this.ctx.store.startDraft(project.id);
       return project;
     } catch (error) {
+      if (options.inline) throw error;
       if (this.ctx.currentNavigation(client, generation)) this.ctx.fail(error);
       return null;
     }

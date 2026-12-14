@@ -55,6 +55,8 @@ export interface RemoteBrowserPicker {
   rect: { x: number; y: number; width: number; height: number };
 }
 /** Options a picker lists; a longer list is cut there. */
+/** A page size set from the panel's Display, in CSS pixels, either side. */
+export const REMOTE_VIEWPORT_SIZE = { min: 240, max: 3840 } as const;
 export const REMOTE_PICKER_MAX = 1000;
 /** The longest label a picker gives an option; a longer one is cut there. */
 export const REMOTE_PICKER_LABEL_MAX = 200;
@@ -166,7 +168,7 @@ export function remoteBrowserInputError(input: RemoteBrowserInput): string | nul
     case 'viewport':
       if (input.fit !== undefined && input.fit !== true) return 'remote viewport fit must be true when given';
       if (input.follow !== undefined && (input.follow !== true || input.fit !== true)) return 'remote viewport follow must be true when given, with fit true';
-      return [input.width, input.height].every(n => Number.isInteger(n) && n >= 240 && n <= 3840) ? null : 'remote viewport dimensions must be integers from 240 to 3840';
+      return [input.width, input.height].every(n => Number.isInteger(n) && n >= REMOTE_VIEWPORT_SIZE.min && n <= REMOTE_VIEWPORT_SIZE.max) ? null : `remote viewport dimensions must be integers from ${REMOTE_VIEWPORT_SIZE.min} to ${REMOTE_VIEWPORT_SIZE.max}`;
     case 'reset-viewport': case 'reload': return null;
     case 'tap':
       if (input.count !== undefined && ![1, 2, 3].includes(input.count)) return 'tap count must be 1, 2 or 3';

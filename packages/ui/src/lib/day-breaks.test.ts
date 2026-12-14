@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dayBreaks, dayDate, dayLabel } from './day-breaks';
+import { dayBreaks, dayDate, dayHeads, dayLabel } from './day-breaks';
 
 const NOW = new Date(2026, 9, 31, 12, 0).getTime();
 const at = (day: number, hour: number) => new Date(2026, 9, day, hour).getTime();
@@ -35,4 +35,15 @@ test('the machine-readable day is the local day the chip names, not the UTC one'
   } finally {
     if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
   }
+});
+
+test('a list newest first gets a day head above the first row of each day, once it spans more than one', () => {
+  const now = new Date(2026, 11, 9, 15).getTime();
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+  const rows = [{ id: 'a', at: at(9, 14) }, { id: 'b', at: at(9, 9) }, { id: 'c', at: at(8, 20) }, { id: 'd', at: at(2, 10) }];
+  const drawn = dayHeads(rows, row => row.at).map(item => 'day' in item ? dayLabel(item.day, now) : item.id);
+  expect(drawn).toEqual(['Today', 'a', 'b', 'Yesterday', 'c', expect.stringContaining('2'), 'd']);
+  // One day only: a head would only repeat what every row's time says.
+  expect(dayHeads(rows.slice(0, 2), row => row.at)).toEqual(rows.slice(0, 2));
+  expect(dayHeads([], () => 0)).toEqual([]);
 });

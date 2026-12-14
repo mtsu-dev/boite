@@ -248,3 +248,17 @@ test('Troubleshoot unfolds the checks: the machine\'s address to open in a tab, 
     delete (navigator as { userAgent?: string }).userAgent;
   }
 });
+
+test('a camera that cannot start says to paste the link and offers it in the sheet, which closes on the link field', async () => {
+  const store = await refused(new RpcFailure({ code: RpcErrorCode.Unauthorized, message: 'Missing credential' }));
+  mounted = mount(MobileConnect, { target: document.body, props: { store, onpaired: vi.fn() } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=machine-scan]')!.click();
+  // No camera here: the sheet says why.
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid=qr-scanner-error]')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=qr-scanner-paste]')!.click();
+  flushSync();
+  expect(document.querySelector('[data-testid=qr-scanner]')).toBeNull();
+  expect(document.querySelector('[data-testid=machine-paste-form] [data-testid=machine-link]')).not.toBeNull();
+  expect(document.querySelector('[data-testid=machine-paste-open]')!.getAttribute('aria-expanded')).toBe('true');
+});

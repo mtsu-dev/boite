@@ -15,6 +15,7 @@
   import { fill, strings } from '../lib/strings';
   import { activeLocale } from '../lib/i18n.svelte';
   import { voice } from '../lib/voice-prefs.svelte';
+  import { linuxShell } from '../lib/shell-platform';
   let { store, choice = null, onfiles, ontext, onbusy, onpreview }: { store: Store; choice?: Choice | null; onfiles?: (files: File[]) => void; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
   let seconds = $state(0);
@@ -189,11 +190,14 @@
   const label = $derived(phase === 'recording' ? (noteMode ? strings.speech.stopNote : strings.speech.stop)
     : (noteMode ? strings.speech.startNote : strings.speech.start));
   let microphone = $state<HTMLButtonElement>();
+  /** The Linux app's webview grants no microphone: the button says so instead of opening a panel that can only fail. */
+  const blocked = linuxShell();
   /**
    * The recording's own menu floats at the composer's corner beside the
    * microphone: under the composer, or above it when the window has no room
-   * below. Nothing in the composer moves while it runs, and the menu never
-   * covers the draft or the live transcript.
+   * below inside the chat's card (a terminal drawer under it keeps its tabs).
+   * Nothing in the composer moves while it runs, and the menu never covers the
+   * draft or the live transcript.
    */
   const inline = $derived(recordingNote && holding);
   const panel = new Closing();
@@ -220,9 +224,9 @@
   {:else}
   <button type="button" class="icon-button microphone" class:note={noteMode} class:listening={phase === 'recording'} class:busy bind:this={microphone}
     data-testid={phase === 'recording' ? 'dictation-stop' : 'dictation-start'}
-    title={phase === 'recording' && !noteMode ? `${label} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : label}
-    aria-label={label} aria-pressed={phase === 'recording'} data-mode={noteMode ? 'note' : 'dictation'}
-    disabled={store.connection !== 'ready' || busy || (checking && phase === 'idle')}
+    title={blocked ? strings.speech.linux : phase === 'recording' && !noteMode ? `${label} · ${engine === 'local' ? strings.speech.private : strings.speech.cloud}` : label}
+    aria-label={blocked ? strings.speech.linux : label} aria-pressed={phase === 'recording'} data-mode={noteMode ? 'note' : 'dictation'}
+    disabled={blocked || store.connection !== 'ready' || busy || (checking && phase === 'idle')}
     onclick={() => { if (phase === 'recording') void stop(); else { cancel(); void start(); } }}>
     {#if phase === 'recording'}<Check size={16} strokeWidth={2.25} />
     {:else if busy}<LoaderCircle size={16} class="spinner" />
@@ -233,7 +237,7 @@
   {/if}
   {#if panel.shown && !noteMode}
     <div class="panel" class:recording={phase === 'recording'} class:closing={panel.closing} class:failed={phase === 'error'} role="group" aria-label={strings.speech.heading} data-testid="dictation-panel"
-      use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', align: 'end', sheet: false }} onanimationend={panel.end}>
+      use:panel.attach use:floating={{ anchor: () => microphone?.closest<HTMLElement>('.composer') ?? microphone ?? null, placement: 'bottom', floor: () => microphone?.closest<HTMLElement>('.thread-chat') ?? null, align: 'end', sheet: false }} onanimationend={panel.end}>
       {#if holding}
         <button type="button" class="icon ghost discard" data-testid="dictation-cancel" title={strings.speech.discard} aria-label={strings.speech.discard} onclick={cancel}><Trash2 size={15} strokeWidth={1.75} /></button>
       {:else}
@@ -283,7 +287,7 @@
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :global(.dictation .spinner) { animation: spin 1s linear infinite var(--loops); }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .panel button { width: var(--touch-target); height: var(--touch-target); }
     .wave { width: 150px; height: 26px; }
   }

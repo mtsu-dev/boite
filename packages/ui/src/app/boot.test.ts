@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { expect, vi } from 'vitest';
+import { expect, onTestFinished, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { work } from '../lib/work-prefs.svelte';
 import { projectThreadView } from '../lib/project-threads.svelte';
@@ -68,7 +68,8 @@ test('Alt held numbers the first nine rows and freezes them until let go; a row 
   expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)));
   const [first, , gone] = drawn() as string[];
   // The third row leaves while Alt is still down: its number goes, the others keep theirs, nothing moves up.
-  await store.archive(gone as never, true);
+  // The third row may still be at work in this seed: it goes all the same, as Done by hand takes it.
+  await store.archive(gone as never);
   await waitFor(() => !drawn().includes(gone));
   expect(keys()).toEqual(Array.from({ length: count }, (_, at) => String(at + 1)).filter(key => key !== '3'));
   await store.open(first as never);
@@ -174,6 +175,10 @@ test('a notification link to a thread that is gone lands on the usual draft', as
 });
 
 test('New thread opens a draft and the first send creates the thread titled from the prompt', async ({ app: _app }) => {
+  const scrolled: Element[] = [];
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); };
+  onTestFinished(() => { Element.prototype.scrollIntoView = scroll; });
 
   query<HTMLButtonElement>('[data-testid=new-thread]').click();
   await waitFor(() => store.draft !== null);
@@ -191,6 +196,8 @@ test('New thread opens a draft and the first send creates the thread titled from
   await waitFor(() => store.openThread !== null && store.draft === null);
   expect(store.openThread?.title).toBe('Rename the scheduler caps');
   expect(store.threads.length).toBe(5);
+  // Its row comes into view, wherever the list stood.
+  await waitFor(() => scrolled.some(row => row.getAttribute('data-thread-id') === store.openThread?.id));
   await waitFor(() => store.openThread?.messages.length === 2);
   expect(store.openThread?.messages[0]?.role).toBe('user');
 });

@@ -47,8 +47,8 @@ export function seedSubagentsDemo(ctx: FakeContext): void {
   message.parts.push({ type: 'permission', requestId: request.id, toolName: request.toolName, decision: null });
   ctx.pendingPermissions.set(request.id, {
     request,
-    resolve: (decision) => {
-      settlePermission(ctx, blocked, message, message.parts.length - 1, request, decision);
+    resolve: (decision, unanswered) => {
+      settlePermission(ctx, blocked, message, message.parts.length - 1, request, decision, unanswered);
       blocked.status = 'running';
       ctx.touch(blocked);
     }

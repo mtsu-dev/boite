@@ -23,5 +23,5 @@
 </button>
 {#if thread && recovery.kind === 'usage-limit' && !thread.agentSessionId && store.accountOf(thread.accountId)}
   <ModelPicker {store} choice={thread} single locked {disabled} actionLabel={strings.thread.resumeWithModel}
-    onpick={patch => { if (patch.model !== undefined) void resume(patch.model, patch.effort); }} />
+    onpick={patch => { if (patch.model !== undefined || patch.effort !== undefined) void resume(patch.model, patch.effort); }} />
 {/if}

@@ -172,11 +172,7 @@ pub async fn save_attachment(webview: Webview, request: Request<'_>) -> Result<S
     let open = header(&request, "x-boite-open") == Some("1");
     let export = header(&request, "x-boite-export") == Some("1");
     check_save_size(&safe, open, export, bytes.len())?;
-    let directory = webview
-        .app_handle()
-        .path()
-        .download_dir()
-        .map_err(|error| format!("downloads folder: {error}"))?;
+    let directory = downloads_dir(&webview)?;
     let bytes = bytes.to_vec();
     tauri::async_runtime::spawn_blocking(move || {
         let path = save_into(&directory, &safe, &bytes)?;
@@ -184,6 +180,19 @@ pub async fn save_attachment(webview: Webview, request: Request<'_>) -> Result<S
     })
     .await
     .map_err(|error| format!("save task: {error}"))?
+}
+
+/// The user's Downloads folder. A Linux session without XDG user directories
+/// names none, so `Downloads` in the home folder stands in, as browsers do.
+pub(crate) fn downloads_dir(webview: &Webview) -> Result<PathBuf, String> {
+    let paths = webview.app_handle().path();
+    downloads_or_home(paths.download_dir().ok(), paths.home_dir().ok())
+}
+
+fn downloads_or_home(downloads: Option<PathBuf>, home: Option<PathBuf>) -> Result<PathBuf, String> {
+    downloads
+        .or_else(|| home.map(|home| home.join("Downloads")))
+        .ok_or_else(|| "downloads folder: expected the system's Downloads folder or a home folder".into())
 }
 
 pub(crate) fn finish_save(path: PathBuf, open: bool) -> Result<Saved, String> {
@@ -254,6 +263,15 @@ mod tests {
         }
         assert!(check_save_size(&safe_name("attachment.zip"), false, true, MAX_BYTES + 1).is_err());
         assert!(check_save_size(&safe_name("..."), false, true, MAX_BYTES + 1).is_err());
+    }
+
+    #[test]
+    fn downloads_fall_back_to_the_home_folder() {
+        let downloads = PathBuf::from("/home/someone/Téléchargements");
+        let home = PathBuf::from("/home/someone");
+        assert_eq!(downloads_or_home(Some(downloads.clone()), Some(home.clone())).unwrap(), downloads);
+        assert_eq!(downloads_or_home(None, Some(home.clone())).unwrap(), home.join("Downloads"));
+        assert!(downloads_or_home(None, None).is_err());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import type { AgentAddress, AgentLetter, AgentProfile, AgentRelation, Message, ThreadStatus, Turn } from '@boite/contracts';
 import type { Store } from './store.svelte';
+import { projectName } from './format';
 
 type MailDirection = 'incoming' | 'outgoing';
 export interface AgentMail {
@@ -38,9 +39,9 @@ export function agentMailFor(store: Pick<Store, 'coordination' | 'delegation' | 
     const thread = address.coreId === self.coreId
       ? store.threads?.find(thread => thread.id === address.threadId) ?? delegation?.agents.find(agent => agent.thread.id === address.threadId)?.thread
       : undefined;
-    const projectName = store.projects?.find(project => project.id === thread?.projectId)?.name;
+    const place = projectName(store.projects?.find(project => project.id === thread?.projectId)) || undefined;
     const known = relation ?? letter.relation ?? entries.get(letter.id)?.relation;
-    entries.set(letter.id, { letter, self, direction, projectName, peer: discussionKey(address, localCores), ...(known ? { relation: known } : {}) });
+    entries.set(letter.id, { letter, self, direction, projectName: place, peer: discussionKey(address, localCores), ...(known ? { relation: known } : {}) });
   }
   for (const letter of coordination?.messages ?? []) add(letter, coordination!.self);
   for (const letter of delegation?.messages ?? []) {
@@ -119,7 +120,7 @@ export function discussionsOf(mail: AgentMail[], store: Pick<Store, 'threads' | 
     return {
       key, address, self: last.self,
       title: agent?.name || live?.title || heard?.title || told?.toTitle || address.threadId,
-      project: (live && store.projects?.find(project => project.id === live.projectId)?.name) || heard?.project || told?.toProject || last.projectName,
+      project: (live && projectName(store.projects?.find(project => project.id === live.projectId))) || heard?.project || told?.toProject || last.projectName,
       ...(here ? {} : { machine: heard?.machine || told?.toMachine }),
       ...(live ? { providerId: live.providerId, model: live.model ?? undefined } : fromLetters),
       branch: live ? live.branch : heard?.branch,

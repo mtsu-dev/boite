@@ -56,7 +56,7 @@ test('model picker account tooltips keep emails private on desktop and phone', a
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
 }, 30_000);
 
-test('owner phone opens Plugins from the chat card and Providers from the composer', async () => {
+test('owner phone opens Plugins from the chat card and turns a provider back on from the composer', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   try {
     await page.navigate(`${uiUrl}/?fake=1&open=recent`);
@@ -72,7 +72,7 @@ test('owner phone opens Plugins from the chat card and Providers from the compos
     await page.waitFor(`document.querySelector('.mobile-settings ${id('plugins-page')}')`);
     await page.evaluate(`import('/src/lib/workspace.svelte.ts').then(({workspace}) => workspace.select(workspace.active, workspace.active.openThread.id))`);
     await page.click(`button${id('composer-provider-off')}`);
-    await page.waitFor(`document.querySelector('.mobile-settings ${id('accounts-page')}')`);
+    await page.waitFor(`!document.querySelector('${id('composer-provider-off')}')`);
   } finally {
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false });
     await page.navigate(`${uiUrl}/?fake=1&open=recent`);

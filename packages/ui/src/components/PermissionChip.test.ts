@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { Bot, ShieldCheck } from '@lucide/svelte';
 import PermissionChip from './PermissionChip.svelte';
+import composerBarSource from './ComposerBar.svelte?raw';
 import { phoneWidth } from '../test/phone-width';
 
 const ITEMS = [
@@ -26,6 +27,8 @@ test('each mode is a full row with its icon, its word, its plain line and a chec
   // At rest the chip reads the mode in a word, and its name says what it is.
   expect(document.querySelector('[data-testid=composer-mode-value]')?.textContent).toBe('Ask');
   expect(chip().getAttribute('aria-label')).toBe('Permission: Ask');
+  // A narrow composer hides the word: the tooltip still starts with it.
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
   chip().click();
   flushSync();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -72,4 +75,52 @@ test("a mochi's chip on a device that cannot change it reads its mode, and a cli
   document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
   flushSync();
   expect(chip().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a mode that reaches the whole computer keeps the caution ink on its chip at rest; Ask does not', () => {
+  for (const [active, caution] of [['yolo', true], ['bypassPermissions', true], ['default', false]] as const) {
+    mounted = mount(PermissionChip, { target: document.body, props: { items: [...ITEMS, { ...ITEMS[0]!, id: 'bypassPermissions', label: 'Auto' }], active, onpick() {} } });
+    flushSync();
+    expect(chip().classList.contains('caution')).toBe(caution);
+    void unmount(mounted); mounted = undefined; document.body.innerHTML = '';
+  }
+  // jsdom draws no component CSS: the composer bar's muted chip rule is more specific than the chip's own
+  // `.trigger.caution`, so the bar has to carry the caution ink itself, after its muted rule.
+  const muted = composerBarSource.indexOf('.bar .chips :global(.trigger) {');
+  const caution = composerBarSource.search(/\.bar \.chips :global\(\.trigger\.caution\) \{ color: var\(--color-caution\); \}/);
+  expect(muted).toBeGreaterThan(0);
+  expect(caution).toBeGreaterThan(muted);
+});
+
+test('a letter typed at the open list closes it and goes to the message box, none lost', async () => {
+  const box = document.body.appendChild(document.createElement('textarea'));
+  box.dataset.testid = 'composer-input';
+  const onpick = vi.fn();
+  mounted = mount(PermissionChip, { target: document.body, props: { items: ITEMS, active: 'default', onpick } });
+  flushSync();
+  chip().click();
+  flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const live = document.activeElement as HTMLElement;
+  expect(live.dataset.value).toBe('default');
+  live.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true, cancelable: true }));
+  flushSync();
+  // The focus moved during the keydown: the key itself lands in the box.
+  expect(document.activeElement).toBe(box);
+  expect(chip().getAttribute('aria-expanded')).toBe('false');
+  expect(onpick).not.toHaveBeenCalled();
+});
+
+test('the chip keeps no tooltip while its menu is open, so none stays over the draft or the choice', async () => {
+  mounted = mount(PermissionChip, { target: document.body, props: { items: ITEMS, active: 'default', onpick: vi.fn() } });
+  flushSync();
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
+  chip().click();
+  flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(menu()).not.toBeNull();
+  expect(chip().hasAttribute('title')).toBe(false);
+  chip().click();
+  flushSync();
+  expect(chip().getAttribute('title')).toBe('Ask: Reads freely');
 });

@@ -15,7 +15,7 @@ const tab = (id: string) => document.querySelector<HTMLButtonElement>(`[data-tes
 test('the bar holds only places and marks the current one; a new conversation and Settings are the header\'s', async () => {
   const navigate = vi.fn();
   app = mount(MobileTabs, { target: document.body, props: { store, screen: 'threads', waiting: 0, navigate } }); await settle();
-  expect(tab('mobile-conversations')!.textContent).toBe('Threads');
+  expect(tab('mobile-conversations')!.textContent).toBe('Conversations');
   expect(tab('mobile-new')).toBeNull();
   expect(tab('mobile-conversations')!.getAttribute('aria-current')).toBe('page');
   for (const [id, destination] of [['mobile-conversations', 'threads'], ['mobile-activity', 'activity']]) {

@@ -23,6 +23,25 @@ export function dayBreaks(timeline: readonly Pick<Message, 'id' | 'createdAt'>[]
   return breaks;
 }
 
+/** A day's head among rows: `day` is the time of its first row. */
+export interface DayHead { day: number }
+
+/**
+ * A list newest first with a head above the first row of each local day, so
+ * Today, Yesterday and older days group the rows. A list of one day gets none:
+ * each row's own time already says it.
+ */
+export function dayHeads<T extends object>(rows: readonly T[], at: (row: T) => number): (T | DayHead)[] {
+  const days = rows.map(row => dayOf(at(row)));
+  if (new Set(days).size < 2) return [...rows];
+  const drawn: (T | DayHead)[] = [];
+  rows.forEach((row, index) => {
+    if (index === 0 || days[index] !== days[index - 1]) drawn.push({ day: at(row) });
+    drawn.push(row);
+  });
+  return drawn;
+}
+
 /** The local day of a time, as a number that only changes at midnight. */
 function dayOf(at: number): number {
   const date = new Date(at);

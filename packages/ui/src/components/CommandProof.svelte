@@ -84,7 +84,7 @@
   .command { margin-top: 10px; background: var(--color-surface); border-radius: var(--radius-sm); border: 1px solid var(--color-border); }
   .command button { display: flex; margin: 2px 2px 0 auto; }
   pre { margin: 0; padding: 0 12px 12px; overflow: auto; max-height: 45dvh; font-size: var(--text-sm); line-height: 1.6; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .result span { display: none; }
     .result button { width: var(--control); height: var(--control); margin: -6px; }
     pre { max-height: 24dvh; white-space: pre-wrap; overflow-wrap: anywhere; }

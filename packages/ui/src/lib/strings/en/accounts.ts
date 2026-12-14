@@ -4,6 +4,8 @@ export const strings = {
     heading: 'Providers',
     /** The model menu's head over a provider's unfolded accounts. */
     pickerSection: 'Account',
+    /** The name the core gives the command-line login it adopts, until it is renamed. */
+    defaultLabel: 'Default',
     login: 'Sign in',
     loginStarting: 'Starting the sign-in',
     loginOpen: 'Open the sign-in page',

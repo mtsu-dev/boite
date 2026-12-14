@@ -415,7 +415,10 @@ test.each([false, true])('an offline draft (incognito=%s) starts on the core and
   await desk.client.settled();
   desk.store.queuePrompt('draft', { text: 'Start the migration', attachments: [] }, { choice: desk.store.defaultChoice() });
   desk.store.composerStates.draft!.text = '';
-  expect(desk.store.draftEntries.find(entry => entry.text === 'Start the migration')?.queued).toBe('waiting');
+  // An incognito draft is in no list: the prompt it holds waits in its box instead.
+  if (incognito) expect(desk.store.draftEntries.some(entry => entry.text === 'Start the migration')).toBe(false);
+  else expect(desk.store.draftEntries.find(entry => entry.text === 'Start the migration')?.queued).toBe('waiting');
+  expect(desk.store.composerStates.draft?.queued.map(entry => entry.text)).toEqual(['Start the migration']);
   await desk.client.restore();
   let startedId = '';
   await vi.waitFor(async () => {
@@ -1093,4 +1096,37 @@ test.each(['cancel', 'discard'] as const)('a never-submitted private offline dra
   await quiet();
   expect((await desk.client.call('threads.list', {})).some(row => row.title === 'Do not launch offline draft')).toBe(false);
   expect(desk.store.error).toBeNull();
+});
+
+test('a prompt sent as the app dies does not come back into the box after the restart', async () => {
+  let desk = await device('sent-box', new FakeClient({ delayMs: 0 }));
+  desk.store.composerStates['t-trace'] = { text: '', attachments: [], queued: [], sending: false, paused: false };
+  desk.store.editComposerText('t-trace', 'Sent once');
+  await vi.waitFor(async () => expect((await recordOf(desk.client, 'inputs', 't-trace'))?.value?.input.text).toBe('Sent once'));
+  await quiet();
+  // The device's storage as a kill finds it: written lazily, it still holds the words in the box.
+  const stale = Object.fromEntries(Object.keys(localStorage).filter(name => name.includes('sent-box')).map(name => [name, localStorage.getItem(name)!]));
+  expect(JSON.stringify(stale)).toContain('Sent once');
+  // The core takes the turn; its answer never reaches the app.
+  desk.calls.mockImplementation(async (method, params) => {
+    const answer = desk.original(method, params);
+    return method === 'turns.start' ? new Promise<never>(() => {}) : answer;
+  });
+  // What the composer does on Send: the prompt joins the timeline, the box empties, and the turn goes out.
+  desk.store.stageSend('t-trace', 'Sent once', [], []);
+  desk.store.composerStates['t-trace']!.text = '';
+  void desk.store.send('Sent once', 't-trace');
+  await vi.waitFor(() => expect(called(desk, 'turns.start')).toHaveLength(1));
+  // The app dies well before a typing pause would have sent the empty box.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  stores.splice(stores.indexOf(desk.store), 1);
+  desk.store.detach();
+  const peer = desk.client.composerPeer({ delayMs: 0, principal: 'session' });
+  desk.client.close();
+  for (const [name, value] of Object.entries(stale)) localStorage.setItem(name, value);
+  desk = await device('sent-box', peer);
+  await vi.waitFor(() => expect(called(desk, 'composer.list')).toHaveLength(1));
+  await quiet();
+  expect(desk.store.composerStates['t-trace']?.text ?? '').toBe('');
+  expect((await userTexts(desk.client, 't-trace')).filter(text => text === 'Sent once')).toHaveLength(1);
 });

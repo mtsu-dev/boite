@@ -236,6 +236,14 @@ export function councilMethods(ctx: FakeContext): CouncilMethods {
       };
       state(ctx).councils.set(id, council);
       if (requestId !== null) state(ctx).requests.set(`${parent.id}\n${requestId}`, { id, fingerprint });
+      // As the core's card: on the running turn, else after the last one; a conversation with no turn gets none.
+      const turn = parent.turns.findLast(entry => entry.status === 'running') ?? parent.turns.at(-1);
+      if (turn) {
+        const card: Message = { id: `m-${++ctx.seq}`, threadId: parent.id, turnId: turn.id, role: 'assistant', parts: [{ type: 'council', councilId: id, topic: request.slice(0, 300) }], state: 'complete', createdAt: now };
+        parent.messages.push(card);
+        ctx.emitToThread(parent.id, 'message.started', structuredClone(card));
+        ctx.emitToThread(parent.id, 'message.completed', { threadId: parent.id, messageId: card.id, state: 'complete' });
+      }
       beginRound(id, 1);
       return structuredClone(state(ctx).councils.get(id)!);
     },

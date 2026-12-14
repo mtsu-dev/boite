@@ -17,7 +17,7 @@ test('a directory expanded after remount shows its cached rows and refreshes onc
     ok: true,
     value: path ? [{ name, path: `src/${name}`, kind: 'file', bytes: 0, modifiedAt: 0 }] : [dir],
   }));
-  const props = { store: { openThread: { id: 't', cwd: '/work' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/work', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const row = (path: string) => document.querySelector<HTMLButtonElement>(`[data-path="${path}"]`);
   let app = mount(FilesSurface, { target: document.body, props });
@@ -53,7 +53,7 @@ test.each([true, false])('a failed revalidation invalidates rows only for a conf
   const entry: FileEntry = { name: 'old.txt', path: 'old.txt', kind: 'file', bytes: 1, modifiedAt: 0 };
   let failure = false;
   const listFiles = vi.fn(async () => failure ? { ok: false, error: 'Directory unavailable', ...(inaccessible ? { inaccessible: true } : {}) } : { ok: true, value: [entry] });
-  const props = { store: { openThread: { id: 't', cwd: '/work' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/work', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const shown = () => document.querySelector('[data-path="old.txt"]') !== null;
   let app = mount(FilesSurface, { target: document.body, props });
@@ -84,6 +84,38 @@ test.each([true, false])('a failed revalidation invalidates rows only for a conf
   }
 });
 
+test('a double click leaves a folder open, and a press on the root shows the whole folder', async () => {
+  const dir: FileEntry = { name: 'src', path: 'src', kind: 'dir', bytes: null, modifiedAt: 0 };
+  const listFiles = vi.fn(async (_threadId: string, path?: string) => ({
+    ok: true,
+    value: path ? [{ name: 'a.ts', path: 'src/a.ts', kind: 'file', bytes: 0, modifiedAt: 0 }] : [dir],
+  }));
+  const cwd = '/home/user/Drafts/2026-12-11 Draft-a-rather-long-folder-name';
+  const props = { store: { openThread: { id: 't', cwd, projectId: 'p-drafts', turns: [] }, projects: [{ id: 'p-drafts', kind: 'drafts' }], clientGeneration: 0, listFiles },
+    surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
+  const row = (path: string) => document.querySelector<HTMLButtonElement>(`[data-path="${path}"]`);
+  const app = mount(FilesSurface, { target: document.body, props });
+  try {
+    await vi.waitFor(() => expect(row('src')).not.toBeNull());
+    row('src')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    row('src')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    await vi.waitFor(() => expect(row('src/a.ts')).not.toBeNull());
+    expect(row('src')!.getAttribute('aria-expanded')).toBe('true');
+
+    expect(document.querySelector('[data-testid=files-path]')).toBeNull();
+    // A draft's own folder reads as Drafts, not the dated name the core gave it.
+    expect(document.querySelector('[data-testid=files-root]')?.textContent?.trim()).toBe('Drafts');
+    document.querySelector<HTMLButtonElement>('[data-testid=files-root]')!.click();
+    await tick();
+    expect(document.querySelector('[data-testid=files-path]')?.textContent).toBe(cwd);
+    document.querySelector<HTMLButtonElement>('[data-testid=files-root]')!.click();
+    await tick();
+    expect(document.querySelector('[data-testid=files-path]')).toBeNull();
+  } finally {
+    await unmount(app);
+  }
+});
+
 /** A tree of directories `files.list` answers one at a time, the way a remote machine would. */
 function tree(layout: Record<string, string[]>) {
   const entry = (path: string): FileEntry => {
@@ -102,7 +134,7 @@ const typeIn = async (field: HTMLInputElement, text: string) => {
 test('the filter names its scope, and a miss offers a search of the whole project that opens the folders it found', async () => {
   const list = tree({ '': ['src', 'node_modules', 'README.md'], src: ['lib'], 'src/lib': ['deep-target.ts'], node_modules: ['deep-target.ts'] });
   const listFiles = vi.fn(async (_threadId: string, path?: string) => ({ ok: true, value: list(path) }));
-  const props = { store: { openThread: { id: 't', cwd: '/search' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/search', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const app = mount(FilesSurface, { target: document.body, props });
   const row = (path: string) => document.querySelector(`[data-path="${path}"]`);
@@ -135,7 +167,7 @@ test('a project search on a slow machine can be cancelled, and asks for nothing 
   const listFiles = vi.fn((_threadId: string, path?: string) => slow
     ? new Promise((resolve) => waiting.push(() => resolve({ ok: true, value: list(path) })))
     : Promise.resolve({ ok: true, value: list(path) }));
-  const props = { store: { openThread: { id: 't', cwd: '/remote' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/remote', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const app = mount(FilesSurface, { target: document.body, props });
   try {
@@ -163,7 +195,7 @@ test('a project search on a slow machine can be cancelled, and asks for nothing 
 test('folders and files keep their columns: the chevron in its gutter, children one step in, sizes on the right', async () => {
   const list = tree({ '': ['src', 'README.md'], src: ['main.ts'] });
   const listFiles = vi.fn(async (_threadId: string, path?: string) => ({ ok: true, value: list(path) }));
-  const props = { store: { openThread: { id: 't', cwd: '/columns' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/columns', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files', path: 'src' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const app = mount(FilesSurface, { target: document.body, props });
   try {
@@ -191,7 +223,7 @@ test('a failed directory makes a project search incomplete and retryable', async
   let offline = true;
   const listFiles = vi.fn(async (_id: string, path?: string) => path === 'src' && offline
     ? { ok: false, error: 'Offline' } : { ok: true, value: list(path) });
-  const props = { store: { openThread: { id: 't', cwd: '/incomplete' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/incomplete', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const app = mount(FilesSurface, { target: document.body, props });
   try {
@@ -210,7 +242,7 @@ test.each(['Continue search', 'Cancel'])('%s at the folder limit does not revisi
   const dirs = Array.from({ length: 400 }, (_, i) => String(i));
   const list = tree({ '': dirs, ...Object.fromEntries(dirs.map(dir => [dir, dir === '399' ? ['last.ts'] : []])) });
   const listFiles = vi.fn(async (_id: string, path?: string) => ({ ok: true, value: list(path) }));
-  const props = { store: { openThread: { id: 't', cwd: '/many' }, clientGeneration: 0, listFiles },
+  const props = { store: { openThread: { id: 't', cwd: '/many', turns: [] }, projects: [], clientGeneration: 0, listFiles },
     surface: { id: 'files', kind: 'files' }, panel: {} } as unknown as NonNullable<Parameters<typeof FilesSurface>[1]>;
   const app = mount(FilesSurface, { target: document.body, props });
   try {

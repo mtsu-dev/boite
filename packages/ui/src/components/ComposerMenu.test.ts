@@ -58,3 +58,12 @@ test('with room above but less than the cap, the list above is shortened to fit'
   expect(menu.dataset.direction).toBe('up');
   expect(menu.style.maxHeight).toBe(`${340 - 6 - 8}px`);
 });
+
+test('a cut description keeps its whole text as its tooltip, and a list with more below says so', async () => {
+  const menu = await open({ top: 700, bottom: 780 }, 800);
+  expect(menu.querySelector('.description')!.getAttribute('title')).toBe('Review the diff');
+  Object.defineProperty(menu, 'scrollHeight', { configurable: true, value: 600 });
+  Object.defineProperty(menu, 'clientHeight', { configurable: true, value: 300 });
+  menu.dispatchEvent(new Event('scroll'));
+  expect(menu.hasAttribute('data-more-below')).toBe(true);
+});

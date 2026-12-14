@@ -34,6 +34,10 @@ test('types inherit live defaults, customize independently, and can restore inhe
     expect(node('auto-compact-tokens').value).toBe('200000');
   }
   await click('compaction-target-subagent');
+  // The tabs have a heading, and the switch names the type it customizes.
+  const scope = document.querySelector('[role=group]')!;
+  expect(document.getElementById(scope.getAttribute('aria-labelledby')!)!.textContent).toBe('Compaction defaults by agent type');
+  expect(document.querySelector(`label[for="${node('compaction-customize').id}"]`)!.textContent).toBe('Customize Subagents');
   await flip('compaction-customize', true);
   expect(store.settings.compactionByType?.subagent).toEqual({
     autoCompact: { tokens: 200_000, moments: ['cache-expiry'] }, backgroundCompaction: true,

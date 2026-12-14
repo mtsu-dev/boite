@@ -79,6 +79,15 @@ export function namesAddress(title: string, url: string): boolean {
   return shown === addressForm(bare(url)) || shown === addressForm(url);
 }
 
+/**
+ * Chrome commits a navigation that failed as its own error document, under an
+ * internal address. The tab keeps naming the address that failed, as Chrome's
+ * own address bar does, so the user can correct it and try again.
+ */
+export function errorDocument(url: string): boolean {
+  return url.startsWith('chrome-error:');
+}
+
 /** Credentials, query and fragment never enter diagnostics: they can carry tokens. */
 export function bareUrl(raw: string): string {
   try { const url = new URL(raw); return `${url.protocol}//${url.host}${url.pathname}`.slice(0, 2000); } catch { return raw.slice(0, 200); }
@@ -118,11 +127,12 @@ export function watchPage(
   }
   let mainDocument: { id: string; loaderId?: string } | undefined;
   on('Page.frameNavigated', params => {
-    const frame = params.frame as { id: string; loaderId?: string; parentId?: string; url: string };
+    const frame = params.frame as { id: string; loaderId?: string; parentId?: string; url: string; unreachableUrl?: string };
     if (frame.parentId) return;
     mainDocument = frame;
     health = healthForDocument(frame.loaderId, frame.id);
-    navigated(frame.url);
+    const failed = typeof frame.unreachableUrl === 'string' && frame.unreachableUrl ? frame.unreachableUrl : null;
+    if (failed || !errorDocument(frame.url)) navigated(failed ?? frame.url);
   });
   /** Reads the current document's own title; a read that another document or a later published title overtook is dropped. */
   function readTitle(): void {

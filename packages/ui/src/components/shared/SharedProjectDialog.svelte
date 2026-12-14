@@ -97,5 +97,5 @@
   footer { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--color-border); }
   .revoke { padding: 12px; background: var(--color-surface-2); border-radius: var(--radius-md); font-size: var(--text-sm); }
   .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-  @media (max-width: 720px) { button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { button { min-height: var(--touch-target); } }
 </style>

@@ -4,7 +4,7 @@
   import { contextMenu } from '../lib/context-menu.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
-  import { ago } from '../lib/format';
+  import { ago, projectName as nameOf } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -31,7 +31,7 @@
 
   $effect(() => { if (overlay.open) return mobileOverlay(() => store.closeImports()); });
 
-  let projectName = $derived(store.projects.find((p) => p.id === held?.projectId)?.name ?? '');
+  let projectName = $derived(nameOf(store.projects.find((p) => p.id === held?.projectId)));
 
   function accountIds(session: ImportableSession): AccountId[] {
     return session.accountIds?.length ? session.accountIds : [session.accountId];

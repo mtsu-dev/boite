@@ -102,9 +102,9 @@ test('Secret Drop takes a masked one-use key, opens a fresh card each time and e
   await ask({});
   await page.waitFor(`document.querySelector('${PENDING} [data-testid="secret-field"]') != null`);
   expect(await page.evaluate(`document.querySelector('[data-testid="secret-keep"]') === null`)).toBe(true);
-  // The card offers one hour by default; this key is picked for a single use.
+  // The card offers one hour by default (a radio group, SecretCard); this key is picked for a single use.
   expect(await page.text(`${PENDING} [data-testid="secret-transit"]`)).toContain('one hour');
-  expect(await page.evaluate(`document.querySelector('${PENDING} [data-testid="secret-lifetime-hour"]').getAttribute('aria-pressed')`)).toBe('true');
+  expect(await page.evaluate(`document.querySelector('${PENDING} [data-testid="secret-lifetime-hour"]').getAttribute('aria-checked')`)).toBe('true');
   await page.click(`${PENDING} [data-testid="secret-lifetime-once"]`);
   await page.waitFor(`document.querySelector('${PENDING} [data-testid="secret-transit"]')?.textContent.includes('10 minutes')`);
   expect(await page.evaluate(`document.querySelector('${PENDING}')?.closest('[data-testid="thread-decision"]') != null`)).toBe(true);

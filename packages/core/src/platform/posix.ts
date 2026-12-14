@@ -59,7 +59,7 @@ export function createPosixPlatform(
     },
     retain() {},
     release: async () => { load?.watchResources?.(false); await load?.closeResources?.(); },
-    capability: () => ({ os, mode: 'poll', note: 'direct children only; Job Objects are Windows-only' }),
+    capability: () => ({ os, mode: 'poll', reason: 'children', note: 'direct children only; Job Objects are Windows-only' }),
     applySettings() {},
     attach: () => false,
     detachedChildren: true,

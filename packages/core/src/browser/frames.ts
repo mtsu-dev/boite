@@ -1,5 +1,6 @@
 import { REMOTE_URL_MAX, type RemoteBrowserFrame } from '@boite/contracts';
 import { refused } from '../errors.ts';
+import { errorDocument } from './page-events.ts';
 import { PAGE_INFO_SCRIPT } from './scripts.ts';
 
 /** What a viewer's frame says about the page it shows; input aimed at it is checked against the page now. */
@@ -10,6 +11,12 @@ interface FramePage {
   send(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
 }
 
+/** The address a viewer's bar shows: on Chrome's error document, the tab's own, the one that failed. */
+export function frameUrl(href: unknown, tabUrl: string): string {
+  const url = String(href ?? '');
+  return (errorDocument(url) ? tabUrl : url).slice(0, REMOTE_URL_MAX);
+}
+
 /**
  * One JPEG of a tab for a viewer, no wider than `maxWidth` device pixels.
  *
@@ -18,7 +25,7 @@ interface FramePage {
  * is undone when it finishes. The caller runs captures and size changes of a
  * tab in turn (`takeTurn`).
  */
-export async function captureFrame(tabId: string, page: FramePage, maxWidth: number | undefined, quality: number): Promise<{ frame: RemoteBrowserFrame; page: PageInfo }> {
+export async function captureFrame(tab: { id: string; url: string }, page: FramePage, maxWidth: number | undefined, quality: number): Promise<{ frame: RemoteBrowserFrame; page: PageInfo }> {
   const info = await page.evaluate(PAGE_INFO_SCRIPT, 5000) as PageInfo | null;
   // Between two documents the page answers nothing yet.
   if (!info) throw refused('the page is loading; ask for the next frame');
@@ -34,7 +41,7 @@ export async function captureFrame(tabId: string, page: FramePage, maxWidth: num
     ...(view ? { clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale: scale * dpr } } : {}),
   }, 10_000) as { data?: string };
   if (typeof shot.data !== 'string') throw refused('the browser returned no frame');
-  const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId, title: String(info.title ?? '').slice(0, 200), width: info.width, height: info.height, base64: shot.data, at: Date.now(), url: String(info.href ?? '').slice(0, REMOTE_URL_MAX) };
+  const frame: RemoteBrowserFrame = { id: crypto.randomUUID(), tabId: tab.id, title: String(info.title ?? '').slice(0, 200), width: info.width, height: info.height, base64: shot.data, at: Date.now(), url: frameUrl(info.href, tab.url) };
   return { frame, page: info };
 }
 

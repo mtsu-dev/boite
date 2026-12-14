@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { startUi } from './lib/ui.ts';
+import { showMobileChat } from './lib/mobile.ts';
 
 let server: { close(): Promise<void> };
 let port: number;
@@ -24,6 +25,7 @@ for (const width of [1280, 390]) {
         await store.client.call('turns.start', { threadId: thread.id, prompt: 'Inspect scheduler startup while this long first answer keeps streaming. '.repeat(20) });
         return thread.id;
       })()`);
+      if (width < 720) await showMobileChat(page, threadId);
       await page.waitFor(`globalThis.__boiteTest.workspace.active.openThread?.titleSource === 'agent'`);
       expect(await page.evaluate<string>('globalThis.__boiteTest.workspace.active.openThread.status')).toBe('running');
       await page.waitFor(`document.querySelector('[data-testid=thread-header]').textContent.includes('Echo: Inspect scheduler startup while this')`);

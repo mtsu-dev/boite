@@ -75,8 +75,8 @@ describe('what the SDK tools print', () => {
 
 describe('which platforms this machine runs', () => {
   test('no SDK and no Mac say so, without a crash', () => {
-    expect(findAndroidSdk(linux()).status).toEqual({ platform: 'android', available: false, reason: NO_ANDROID_SDK });
-    expect(findXcrun(linux()).status).toEqual({ platform: 'ios', available: false, reason: IOS_NEEDS_MAC });
+    expect(findAndroidSdk(linux()).status).toEqual({ platform: 'android', available: false, reason: NO_ANDROID_SDK, missing: 'android-sdk' });
+    expect(findXcrun(linux()).status).toEqual({ platform: 'ios', available: false, reason: IOS_NEEDS_MAC, missing: 'macos' });
     expect(findXcrun({ os: 'darwin', env: { PATH: '' }, home: empty() }).status.reason).toBe(NO_XCODE);
     const missing = join(empty(), 'nowhere');
     expect(findAndroidSdk(linux({ ANDROID_HOME: missing })).status.reason).toBe(`${NO_ANDROID_SDK} ${missing} does not exist.`);
@@ -100,7 +100,7 @@ describe('which platforms this machine runs', () => {
     const sdk = fakeSdk({}, { emulator: false });
     const found = findAndroidSdk(linux({ ANDROID_HOME: sdk.root }));
     expect(found.tools?.emulator).toBeUndefined();
-    expect(found.status).toEqual({ platform: 'android', available: true, reason: `Android Emulator is missing from ${sdk.root}; only connected phones and running emulators are listed.` });
+    expect(found.status).toEqual({ platform: 'android', available: true, reason: `Android Emulator is missing from ${sdk.root}; only connected phones and running emulators are listed.`, missing: 'android-emulator' });
   });
 });
 
@@ -137,8 +137,8 @@ describe('the Device panel over RPC', () => {
     const list = await agent.call('devices.list', { threadId });
     expect(list.devices).toEqual([]);
     expect(list.hosts[0]!.platforms).toEqual([
-      { platform: 'android', available: false, reason: NO_ANDROID_SDK },
-      { platform: 'ios', available: false, reason: IOS_NEEDS_MAC },
+      { platform: 'android', available: false, reason: NO_ANDROID_SDK, missing: 'android-sdk' },
+      { platform: 'ios', available: false, reason: IOS_NEEDS_MAC, missing: 'macos' },
     ]);
     expect(await thrown(agent.call('devices.open', { threadId, platform: 'android' }))).toThrow(NO_ANDROID_SDK);
     expect(await thrown(agent.call('devices.open', { threadId, hostId: 'mac-mini' }))).toThrow('unknown device host');

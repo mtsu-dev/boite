@@ -60,7 +60,7 @@ test('the open thread\'s account is tagged, and an address in a name sits in the
   expect(personal!.classList.contains('current')).toBe(false);
   expect(work!.classList.contains('current')).toBe(true);
   expect(document.querySelectorAll('[data-testid=quota-current]')).toHaveLength(1);
-  expect(work!.querySelector('[data-testid=quota-current]')!.textContent).toBe('This thread');
+  expect(work!.querySelector('[data-testid=quota-current]')!.textContent).toBe('This conversation');
   expect(work!.querySelector('.name .private-email')!.textContent).toBe('work@corp.io');
   expect(personal!.querySelector('.private-email')).toBeNull();
 });

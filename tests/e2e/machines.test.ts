@@ -66,7 +66,8 @@ test('project and recent cards show both hosts, PRs and user-message ordering on
   );
   expect(rows.length).toBe(8);
   const remoteThread = '[data-testid="thread-row"][data-thread-id="t-trace"][data-machine-id="http://builder.test"]';
-  await page.evaluate(`document.querySelector(${JSON.stringify(remoteThread)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+  // F2 on the row renames it in place; a double click opens it to write (ThreadCard.svelte).
+  await page.evaluate(`document.querySelector(${JSON.stringify(remoteThread)}).dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }))`);
   await page.type(id('thread-rename'), 'Changed title, same user message');
   await page.evaluate(`document.querySelector('${id('thread-rename')}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   // The row's tooltip opens on its title, its branch and time on the lines below.

@@ -40,7 +40,8 @@ test('a finished thread ends on one footer that keeps its time at rest and revea
       await new Promise(r => setTimeout(r, 200));
       document.querySelector('[data-testid=composer-send]').click();
     })()`);
-    await page.waitFor(`${STORE}.openThread?.turns.at(-1)?.status === 'done' && document.querySelector('${FOOTER}')`, 30_000);
+    // The click waits a moment for keys still landing (lib/send-after-keys.ts): the turn read is the one it starts.
+    await page.waitFor(`${STORE}.openThread?.messages.some(m => m.role === 'user' && m.turnId === ${STORE}.openThread.turns.at(-1)?.id && m.parts.some(p => p.text === 'one more look')) && ${STORE}.openThread.turns.at(-1).status === 'done' && document.querySelector('${FOOTER}')`, 30_000);
     const answered = await page.evaluate<string>(`${STORE}.openThread.turns.at(-1).id`);
     // An automatic compaction after it folds onto its line as a mark: the line stays the footer, a marked one.
     await page.evaluate(`(() => {

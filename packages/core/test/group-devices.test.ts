@@ -408,3 +408,24 @@ test('a machine joining a group tells a device of it to come back, not that it i
   // Joined, the group knows the phone, and its key opens b.
   expect(b.core.group.clients.authenticateDevice(helloFor(phone, deviceId, id(b)), { name: 'pwa', version: 'test' }).deviceId).toBe(deviceId);
 });
+
+test('a link closed on its card lets neither a phone nor a machine in, and a spent one stays spent for the one it let in', async () => {
+  const a = await machine();
+  const b = await machine();
+  await a.core.group.create('Home');
+  const owner = await connect(a.url, a.token);
+  clients.push(owner);
+  const closed = await a.core.group.clients.addDevice();
+  expect(await owner.call('group.cancelDevice', { url: closed.url })).toEqual({ ok: true });
+  const grant = new URL(closed.url).searchParams.get('grant')!;
+  expect(() => a.core.sessions.redeem(grant, 'f'.repeat(64))).toThrow('already used');
+  expect(await thrown(b.core.group.join(closed.url))).toThrow('no machine accepted');
+  // A link already used: closing the card takes nothing from the device it admitted, and the same device asking again is answered.
+  const used = await a.core.group.clients.addDevice();
+  const spent = new URL(used.url).searchParams.get('grant')!;
+  expect(a.core.sessions.redeem(spent, 'e'.repeat(64))).toBe('device');
+  await owner.call('group.cancelDevice', { url: used.url });
+  expect(a.core.sessions.redeem(spent, 'e'.repeat(64))).toBe('device');
+  // Anything that is not a link of this machine is refused by name.
+  expect((await rejection(owner.call('group.cancelDevice', { url: 'not a link' }))).reason).toMatchObject({ rpc: { code: RpcErrorCode.InvalidParams, data: { field: 'url' } } });
+});

@@ -280,3 +280,16 @@ test('a thread a plugin marked done names the plugin and when', async () => {
   expect(reason.closest('li')?.querySelector('time')?.getAttribute('datetime')).toBe(new Date((await client.call('threads.get', { threadId: 't-trace' })).archiveReason!.archivedAt).toISOString());
   expect(document.querySelector('[data-thread-id="t-trace"] [data-testid=done-expires]')).not.toBeNull();
 });
+
+test('an archived row says whether it was marked done or archived by hand, and that a manual archive is kept', async () => {
+  const { store, client } = await ready();
+  await client.call('threads.archive', { threadId: 't-trace', onlyIfIdle: true });
+  await client.call('threads.archive', { threadId: 't-descriptors' });
+  running = mount(ArchivedThreads, { target: document.body, props: { store } });
+  await settle();
+  const reason = (id: string) => document.querySelector(`[data-thread-id="${id}"] [data-testid=archive-own-reason]`)?.textContent;
+  await vi.waitFor(() => expect(reason('t-trace')).toBe('Marked done'));
+  expect(reason('t-descriptors')).toBe('Archived by you, kept until you delete it');
+  expect(document.querySelector('[data-thread-id="t-trace"] [data-testid=done-expires]')).not.toBeNull();
+  expect(document.querySelector('[data-thread-id="t-descriptors"] [data-testid=done-expires]')).toBeNull();
+});

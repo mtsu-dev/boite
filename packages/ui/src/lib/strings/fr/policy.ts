@@ -57,8 +57,9 @@ export const fr: Translation = {
       mailTriggers: 'Déclencheurs Mail'
     },
     values: {
-      on: 'Autorisé',
-      off: 'Désactivé',
+      // Beside labels of every gender and number ("Mises à jour de l’app", "Fournisseurs autorisés"): a word that agrees with all.
+      on: 'Oui',
+      off: 'Non',
       basic: 'Basiques au plus',
       check: 'Vérification seule',
       auto: 'Automatique',

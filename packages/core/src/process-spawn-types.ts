@@ -14,9 +14,11 @@ export interface ProcessEntry {
   kill(): void | Promise<void>;
   /** Not yet seen exiting by its spawner, which holds its handle until then; false for one the core did not spawn. */
   running(): boolean;
-  usage(): { cpuMs: number; peakMemoryBytes: number } | null;
+  usage(): { cpuMs: number; peakMemoryBytes: number | null } | null;
   /** The parent running when this process started, held after it exits: the sweep reads lineage through it. */
   parent?: ProcessEntry | null;
+  /** Boite's own work (`SpawnOptions.untraced`): out of the thread's trace and its process events. */
+  untraced?: boolean;
 }
 
 export interface SpawnOptions {
@@ -24,6 +26,13 @@ export interface SpawnOptions {
   startup?: boolean;
   /** Direct spawns are agent roots unless the caller identifies a tool process. */
   agentRoot?: boolean;
+  /**
+   * `spawn` only: Boite's own work for the thread, such as its Git reads, not
+   * the agent's. It is capped, counted and stopped with the thread, but kept
+   * out of its trace and process events: the conversation's Processes lists
+   * what the agent ran.
+   */
+  untraced?: true;
   cwd?: string | undefined;
   env?: Record<string, string | undefined> | undefined;
   /** In `spawn`, use the supplied environment as-is, including deliberate omissions. */

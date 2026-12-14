@@ -33,10 +33,13 @@ export async function mobileAction(page: BrowserPage, destination: string): Prom
   await page.click(destination === 'mobile-settings' ? '[data-testid=mobile-settings]' : `${activeTabs} [data-testid=${destination}]`);
 }
 
-/** A new draft from the thread list's "New" in its header. */
+/** A new draft from the thread list's "New" in its header, through its menu where it offers a project too. */
 export async function newMobileThread(page: BrowserPage): Promise<void> {
   await toMobileList(page);
   await page.click('[data-testid=mobile-new]');
+  if (await page.evaluate<boolean>(`document.querySelector('[data-testid=mobile-new]')?.getAttribute('aria-haspopup') === 'menu'`)) {
+    await page.click('[data-testid=mobile-new-thread]');
+  }
 }
 
 /** The panel from the conversation header's Panels door, on a phone too. */
@@ -66,4 +69,15 @@ export async function openSettings(page: BrowserPage): Promise<void> {
   }
   if (await page.evaluate(`!!document.querySelector('[data-testid=settings-search]')`)) return;
   await page.click('[data-testid=nav-settings]');
+}
+
+/**
+ * A conversation a test selected through the store, shown on a phone. A phone with nothing to read stands on its
+ * list, and goes back there when the conversation read leaves it (docs/phone.md): the row opens it from there.
+ */
+export async function showMobileChat(page: BrowserPage, threadId: string): Promise<void> {
+  const list = `document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`;
+  if (!(await page.evaluate<boolean>(`!!(${list})`))) return;
+  await page.click(`[data-testid="mobile-thread-${threadId}"]`);
+  await page.waitFor(`!(${list})`);
 }

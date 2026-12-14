@@ -77,7 +77,8 @@ test('a thread opened before a reload paints a summary and starts the network be
   const second = await load(new Promise<void>(resolve => { release = resolve; }));
   const opening = second.store.open('t-descriptors');
   expect(second.gets.some(params => params.threadId === 't-descriptors')).toBe(true);
-  expect(second.store.loadingThreadId).toBeNull();
+  // While the device reads its copy the chat says the page is coming, rather than stand blank under the title.
+  expect(second.store.loadingThreadId).toBe('t-descriptors');
   await until(() => (second.store.openThread?.messages.length ?? 0) > 0);
   expect(second.store.openThread?.id).toBe('t-descriptors');
   expect(second.store.loadingThreadId).toBeNull();
@@ -621,8 +622,8 @@ test.each(['untouched', 'moved'] as const)('a copy read in the window after hell
   release();
   await new Promise(resolve => setTimeout(resolve, 50));
   expect(projectThreadView.working).toEqual(user === 'untouched' ? [key('p')] : []);
-  // Saved before the Mochis category existed: the restore leaves that fold as it starts, open.
-  expect({ folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } }).toEqual(user === 'untouched' ? { folds: { ...folds, mochis: true }, recent: layout.recent } : now);
+  // Saved before the Mochis category and Hidden until later existed: the restore leaves those folds as they start.
+  expect({ folds: { ...projectThreadView.folds }, recent: { ...projectThreadView.recent } }).toEqual(user === 'untouched' ? { folds: { ...folds, mochis: true }, recent: { ...layout.recent, snoozed: false } } : now);
   startup.stop();
   projectThreadView.resetFolds();
 });

@@ -66,7 +66,7 @@
   .caption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); min-height: var(--control-sm); color: var(--color-muted-foreground); font-size: var(--text-sm); }
   [data-trying] .caption { color: var(--color-foreground); }
   .buttons { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .buttons button { min-height: var(--touch-target); }
   }
 </style>

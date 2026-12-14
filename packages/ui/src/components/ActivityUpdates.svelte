@@ -27,7 +27,7 @@
   .updates-head > h2 { margin: 0 0 0 10px; }
   .mark-finished { flex: none; gap: 6px; height: var(--control-sm); padding: 0 8px; font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .mark-finished:hover:not(:disabled) { color: var(--color-foreground); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .updates-head { flex-wrap: wrap; margin-block: 20px 4px; }
     .mark-finished { min-height: var(--touch-target); }
   }

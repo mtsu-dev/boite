@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { workspace } from '../lib/workspace.svelte';
 import { flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { liveViews } from '../lib/live-view.svelte';
@@ -41,7 +42,7 @@ test('nothing streams before Show; Show watches the picked tab, Hide covers it a
   });
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
   // The owner starts on a new tab page, as a browser opens on one.
-  expect(query('agent-browser-start')!.textContent).toMatch(/Open a page in this thread’s browser on .+/);
+  expect(query('agent-browser-start')!.textContent).toMatch(/Open a page in this conversation’s browser on .+/);
 
   const docs = await open('https://example.com/docs');
   const shop = await open('https://shop.example/cart'); await settle();
@@ -89,6 +90,12 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(query('agent-browser-draft')).not.toBeNull();
   const field = query('agent-browser-start-address') as HTMLInputElement;
   expect(document.activeElement).toBe(field);
+  // + stays in the strip while a draft is open: it goes back to that draft, typing kept.
+  field.value = 'kept'; field.dispatchEvent(new Event('input', { bubbles: true })); field.blur();
+  query('agent-browser-new')!.click(); await settle();
+  expect(document.querySelectorAll('[data-testid=agent-browser-draft]')).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('kept');
   const submit = () => query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   const opens = () => calls.mock.calls.filter(([method, params]) => method === 'browser.command' && (params as { action: { kind: string } }).action.kind === 'open');
   const before = opens().length;
@@ -117,6 +124,91 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   again.value = 'example.org'; again.dispatchEvent(new Event('input', { bubbles: true })); await settle();
   submit(); await settle();
   expect(opens()).toHaveLength(before + 2);
+});
+
+test('the arrow keys move along the tab strip, which is one Tab stop and keeps the shown tab in view', async () => {
+  const seen: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.textContent ?? ''); };
+  onTestFinished(() => { delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView; });
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  for (const page of ['one', 'two', 'three']) await open(`https://example.com/${page}`);
+  await settle();
+  const tabs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-browser-tab]')];
+  const selected = () => tabs().findIndex(tab => tab.getAttribute('aria-selected') === 'true');
+  const press = (key: string) => (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  tabs()[0]!.click(); await settle();
+  expect(tabs().map(tab => tab.tabIndex)).toEqual([0, -1, -1]);
+  tabs()[0]!.focus();
+  press('ArrowRight'); await settle();
+  expect([selected(), tabs().indexOf(document.activeElement as HTMLButtonElement)]).toEqual([1, 1]);
+  expect(tabs().map(tab => tab.tabIndex)).toEqual([-1, 0, -1]);
+  press('End'); await settle();
+  expect(selected()).toBe(2);
+  press('ArrowRight'); await settle();
+  expect(selected()).toBe(0);
+  press('ArrowLeft'); await settle();
+  expect(document.activeElement).toBe(tabs()[2]);
+  expect(seen.at(-1)).toContain('example.com/three');
+});
+
+test('a refused address stops being called wrong once edited, and a page gone at once leaves its address to try again', async () => {
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const field = query('agent-browser-start-address') as HTMLInputElement;
+  const type = async (text: string) => { field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); await settle(); };
+  const submit = async () => { query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await settle(); };
+  await type('file:///etc/passwd'); await submit();
+  expect(query('agent-browser-start')!.querySelector('.failure')).not.toBeNull();
+  await type('example.c');
+  expect(query('agent-browser-start')!.querySelector('.failure')).toBeNull();
+  await type('example.com'); await submit();
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=agent-browser-tab]')).toHaveLength(1));
+  // Its browser stops before the page is used: the draft comes back with what was typed.
+  const { tabs } = await client.call('browser.remoteStatus', { threadId: thread });
+  await client.call('browser.command', { threadId: thread, tabId: tabs[0]!.tabId, action: { kind: 'close' } }); await settle();
+  await vi.waitFor(() => expect((query('agent-browser-start-address') as HTMLInputElement).value).toBe('example.com'));
+  // + starts a draft of its own, empty.
+  await open('https://example.org/'); await settle();
+  query('agent-browser-new')!.click(); await settle();
+  expect((query('agent-browser-start-address') as HTMLInputElement).value).toBe('');
+});
+
+test('the draft says the page is loading while its browser starts', async () => {
+  let release = () => {};
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { action?: { kind: string } }) => {
+    if (method === 'browser.command' && params.action?.kind === 'open') await new Promise<void>(done => { release = done; });
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const field = query('agent-browser-start-address') as HTMLInputElement;
+  field.value = 'example.com'; field.dispatchEvent(new Event('input', { bubbles: true })); await settle();
+  query('agent-browser-start')!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })); await settle();
+  expect(query('agent-browser-start')!.querySelector('[role=status]')!.textContent).toBe('Page loading');
+  release(); await settle();
+  await vi.waitFor(() => expect(query('agent-browser-start')).toBeNull());
+});
+
+test('a full tab strip says so instead of a draft, and closing a tab already gone shows no error', async () => {
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const opened = [];
+  for (let i = 0; i < 8; i++) opened.push(await open(`https://example.com/${i}`));
+  await settle();
+  query('agent-browser-new')!.click(); await settle();
+  expect(query('agent-browser-draft')).toBeNull();
+  expect(document.querySelector('.failure.banner')!.textContent).toBe('A conversation has at most 8 browser tabs. Close one to open another.');
+  // The tab went with its browser before the click reached the core: the strip reads the tabs again, quietly.
+  const gone = opened[0]!.tabId!;
+  const call = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation((async (method: string, params: { action?: { kind: string }; tabId?: string }) => {
+    if (method === 'browser.command' && params.action?.kind === 'close' && params.tabId === gone) {
+      await call('browser.command', { threadId: thread, tabId: gone, action: { kind: 'close' } } as never);
+      throw new Error(`no browser tab ${gone} in this conversation; browser status lists them`);
+    }
+    return call(method as never, params as never);
+  }) as typeof client.call);
+  document.querySelector<HTMLButtonElement>('[data-testid=agent-browser-close]')!.click(); await settle();
+  await vi.waitFor(() => expect(document.querySelectorAll('[data-testid=agent-browser-tab]')).toHaveLength(7));
+  expect(document.querySelector('.failure')).toBeNull();
 });
 
 test('a show event without a live tab keeps the owner’s new-tab draft', async () => {
@@ -217,4 +309,37 @@ test('a hosted tab shown natively keeps telling the core it is watched, while th
     await vi.advanceTimersByTimeAsync(REMOTE_WATCH_EVERY_MS * 2); await settle();
     expect(watches().length).toBe(drafted + 1);
   } finally { store.localCore = false; agentHost.active = false; }
+});
+
+test('the page state shows under the toolbar, so the address field stays where it was', async () => {
+  vi.useFakeTimers();
+  const original = client.call.bind(client);
+  vi.spyOn(client, 'call').mockImplementation(((method: string, params: any) => {
+    const reply = original(method as never, params as never);
+    if (method !== 'browser.remoteStatus') return reply;
+    return (reply as Promise<any>).then(status => ({ ...status, tabs: status.tabs.map((tab: object) => ({ ...tab, health: { loading: true, failedScripts: 0 } })) }));
+  }) as typeof client.call);
+  const on = client.on.bind(client);
+  vi.spyOn(client, 'on').mockImplementation(((name: string, handler: (event: any) => void) => on(name as never, (name === 'browser.remoteChanged'
+    ? (event: any) => handler({ ...event, tabs: event.tabs.map((tab: object) => ({ ...tab, health: { loading: true, failedScripts: 0 } })) })
+    : handler) as never)) as typeof client.on);
+  store.localCore = true;
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await open('https://example.com/docs'); await settle();
+  await vi.advanceTimersByTimeAsync(300); await settle();
+  const health = document.querySelector('.page-health')!, nav = query('remote-browser-nav')!;
+  expect(health).not.toBeNull();
+  // After the toolbar in the document: a line that comes and goes pushes the page, not the address.
+  expect(nav.compareDocumentPosition(health) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('this computer, named in the new-tab sentence, reads in lower case', async () => {
+  const before = workspace.machines;
+  workspace.machines = [{ id: 'local', label: 'This computer', store }];
+  onTestFinished(() => { workspace.machines = before; });
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await open('https://example.com/docs'); await settle();
+  query('agent-browser-new')!.click(); await settle();
+  const hint = query('agent-browser-start')!.textContent ?? '';
+  expect(hint).toContain('browser on this computer.');
 });
