@@ -126,7 +126,6 @@ test('the panel opens on its launcher, and the workbench surfaces fit both width
     'launch-agents',
     'launch-messages',
     'launch-agent-browser',
-    'launch-design',
     'launch-device',
     'launch-changes',
     'launch-files',

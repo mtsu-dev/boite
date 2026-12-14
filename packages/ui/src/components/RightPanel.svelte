@@ -1,8 +1,3 @@
-<script module lang="ts">
-  import { LazyComponent } from '../lib/lazy-component.svelte';
-  const designSurface = new LazyComponent(() => import('./design/DesignSurface.svelte'));
-</script>
-
 <script lang="ts">
   import { desktopShell } from '../lib/shell-platform';
   import { onMount, tick, untrack } from 'svelte';
@@ -21,6 +16,8 @@
   import type { BoundPanel, Surface, SurfaceKind } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+  import { designEntry } from '../lib/design-entry';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { offeredCards, available as availableTo, label, tooltip } from '../lib/surface-labels';
   import { CUSTOMIZE, notePanelUse, panelChoices, panelPlace, usedPanels } from '../lib/panel-choices';
   import { panelSwitch } from '../lib/panel-switch.svelte';
@@ -491,9 +488,9 @@
       {#if store.openThread?.agentSessionId}
         {#key store.threadKey(store.openThread.id)}<AgentDesk {store} />{/key}
       {/if}
-    {:else if active?.kind === 'design'}
+    {:else if active?.kind === 'design' && designEntry && experimentOn('design')}
       {@const surface = active}
-      <Deferred part={designSurface}>{#snippet children(DesignSurface)}<DesignSurface {store} {surface} {panel} />{/snippet}</Deferred>
+      <Deferred part={designEntry.DesignSurface}>{#snippet children(DesignSurface)}<DesignSurface {store} {surface} {panel} />{/snippet}</Deferred>
     {:else if active?.kind === 'agents'}
       <DelegationSurface {store} surface={active} {panel} />
     {:else if active?.kind === 'messages'}

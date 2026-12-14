@@ -1,6 +1,9 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
+  import { markFeature } from '@boite/contracts';
   import { fill, strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   let {
     createOpen,

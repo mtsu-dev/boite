@@ -1,6 +1,8 @@
 <script lang="ts">
-  import type { DesignEdge, DesignFrame } from '@boite/contracts';
+  import { markFeature, type DesignEdge, type DesignFrame } from '@boite/contracts';
   import { edgeCurve } from '../../lib/design/view';
+
+  markFeature('boite-feature:design');
 
   let {
     frames,

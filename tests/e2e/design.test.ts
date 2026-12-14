@@ -80,6 +80,7 @@ beforeAll(async () => {
   page = await BrowserPage.launch({
     url: `http://127.0.0.1:${port}/?fake=1&open=recent&contactNotice=0`,
     windowSize: { width: 1440, height: 900 },
+    experiments: ['design'],
   });
   await page.waitFor(`document.querySelector('${id('timeline')}')`);
   await onStore(`await store.open('t-trace');`);

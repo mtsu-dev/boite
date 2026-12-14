@@ -11,7 +11,7 @@ const NIGHTLY = '2.0.1-nightly.20261113.1';
 const DEV = '2.0.0-beta.1';
 /** The experiments finished and removed from the list since, as an older app still reports them. */
 const GRADUATED = ['whip', 'debates', 'discord-presence'] as unknown as ExperimentId[];
-const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details'];
+const NIGHTLY_SWITCHES: ExperimentId[] = ['draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design'];
 /** The finished features: on in every build, with no switch. */
 const FINISHED = EXPERIMENT_IDS.filter(id => EXPERIMENT_STAGES[id] === 'release');
 const report = (experiments: ExperimentId[]): ClientPreferences => ({ app: 'app-desktop-0001', language: 'en', experiments, labels: {} });
@@ -175,7 +175,7 @@ test('a Nightly core keeps the experiment an app chose beside the finished featu
   expect(await owner.call('client.preferences', report([]))).toEqual({ ok: true, desktop: withFinished(FINISHED), desktopChosen: withFinished([]) });
   const read = await owner.call('agent.settings', { threadId });
   expect(read.settings.filter(setting => setting.key.startsWith('experiment.')).map(setting => [setting.key, setting.value])).toEqual([
-    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.work-details', false],
+    ['experiment.draft-backdrop', false], ['experiment.teams', false], ['experiment.session-import', false], ['experiment.work-details', false], ['experiment.design', false],
   ]);
   const { setting } = await owner.call('settings.request', { threadId, reason: 'Try the background', key: 'experiment.draft-backdrop', value: true });
   expect(setting).toMatchObject({ kind: 'change', key: 'experiment.draft-backdrop', value: true, previous: false });
@@ -211,5 +211,25 @@ test('a Release core refuses new Contacts operations with contacts-off', async (
     () => owner.call('contacts.join', { link: 'boite://contact/none' }),
     () => owner.call('contacts.update', { coreId: 'none', trusted: true }),
   ]) expect(await call().catch((error: unknown) => error)).toHaveProperty('rpc.data.reason', 'contacts-off');
+  owner.close();
+});
+
+test('a Release core refuses design RPCs and panel.open design, and omits the boite-design skill', async () => {
+  const release = await core(RELEASE);
+  const owner = await release.connect();
+  const { threadId } = await echoThread(release, owner);
+  expect(await owner.call('design.list', { threadId }).catch((error: Error) => error.message)).toContain('experiment.design');
+  expect(await owner.call('design.create', { threadId, title: 'Blocked' }).catch((error: Error) => error.message)).toContain('experiment.design');
+  const agent = await connect(release.url, release.core.agents.tokenFor(threadId));
+  expect(await agent.call('panel.open', { threadId, surface: { kind: 'design' } }).catch((error: Error) => error.message)).toContain('experiment.design');
+  agent.close();
+
+  // First turn prompt on a Release core omits boite-design from the skills list
+  const finished = owner.next('turn.finished', turn => turn.threadId === threadId, 10000);
+  await owner.call('turns.start', { threadId, prompt: 'hello' });
+  await finished;
+  const messages = release.core.journal.listMessages(threadId);
+  const assistantText = messages.filter(m => m.role === 'assistant').flatMap(m => m.parts).filter(p => p.type === 'text').map(p => p.text).join('');
+  expect(assistantText).not.toContain('boite-design');
   owner.close();
 });

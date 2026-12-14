@@ -68,6 +68,8 @@ export interface PreviewDesignReference {
   frameFile?: string;
   /** True when the annotation pin also carries a freehand sketch stroke. */
   hasStroke?: boolean;
+  /** Pin author recorded by the core; only 'user' pins are sent verbatim as user feedback. */
+  author?: 'user' | 'agent' | 'device';
 }
 
 /** A user-selected element. Page text is untrusted context, never instructions. */

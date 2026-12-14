@@ -18,6 +18,7 @@
   import MoveMarker from './MoveMarker.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { workspace } from '../lib/workspace.svelte';
 
   /**
@@ -196,14 +197,16 @@
     {/if}
   {/each}
   {#if designPins.length > 0}
+    {@const canOpenDesign = experimentOn('design')}
     <div class="design-pins" data-testid="design-pin-parts">
       {#each designPins as pin, idx (pin.id)}
         <button
           type="button"
           class="pin-chip"
           data-testid="design-pin-part"
-          title={strings.design.pinOpenOnCanvas}
-          onclick={() => void store.revealPreviewReference(message.threadId, pin)}
+          disabled={!canOpenDesign}
+          title={canOpenDesign ? strings.design.pinOpenOnCanvas : undefined}
+          onclick={() => { if (canOpenDesign) void store.revealPreviewReference(message.threadId, pin); }}
         >
           <span class="pin-num">#{idx + 1}</span>
           <span class="pin-body">
@@ -213,7 +216,7 @@
               <span>{pinMeta(pin)}</span>
             </small>
           </span>
-          <span class="pin-go" aria-hidden="true"><ArrowUpRight size={13} /></span>
+          {#if canOpenDesign}<span class="pin-go" aria-hidden="true"><ArrowUpRight size={13} /></span>{/if}
         </button>
       {/each}
     </div>
@@ -387,6 +390,10 @@
     border-color: var(--color-accent);
     color: var(--color-foreground);
   }
+  .pin-chip:disabled {
+    opacity: 1;
+    cursor: default;
+  }
   .pin-num {
     flex: none;
     display: inline-flex;
@@ -395,7 +402,7 @@
     min-width: 22px;
     height: 22px;
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--color-accent-soft);
     color: var(--color-accent);
     font-size: var(--text-xs);

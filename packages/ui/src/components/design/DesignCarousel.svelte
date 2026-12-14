@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, MoreHorizontal } from '@lucide/svelte';
-  import type { DesignAnnotation, DesignFrame } from '@boite/contracts';
+  import { markFeature, type DesignAnnotation, type DesignFrame } from '@boite/contracts';
   import { strings } from '../../lib/strings';
   import DesignEmptyState from './DesignEmptyState.svelte';
   import Menu from '../Menu.svelte';
+
+  markFeature('boite-feature:design');
 
   let {
     frames,
@@ -208,7 +210,7 @@
     flex: none;
     height: 28px;
     padding: 0 10px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     border: 1px solid var(--color-border);
     background: var(--color-surface);
     color: var(--color-muted-foreground);
@@ -303,7 +305,7 @@
     transform: translate(-50%, -50%);
     width: 24px;
     height: 24px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     border: 2px solid var(--color-surface);
     background: var(--color-accent);
     color: var(--color-accent-ink);

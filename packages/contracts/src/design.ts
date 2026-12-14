@@ -65,6 +65,8 @@ export interface DesignStrokePoint {
   y: number;
 }
 
+export type DesignAnnotationAuthor = 'user' | 'agent' | 'device';
+
 export interface DesignAnnotation {
   id: string;
   frameId: string;
@@ -76,6 +78,8 @@ export interface DesignAnnotation {
   text: string;
   /** Optional freehand sketch path drawn over the artboard. */
   stroke?: DesignStrokePoint[];
+  /** Recorded server-side from the caller principal; missing or non-user pins are treated as untrusted data. */
+  author?: DesignAnnotationAuthor;
   resolved?: boolean;
   createdAt: Timestamp;
 }
@@ -172,7 +176,7 @@ export interface DesignRpcMethods {
     params: {
       threadId: ThreadId;
       slug: string;
-      annotation?: Omit<DesignAnnotation, 'id' | 'createdAt'> & { id?: string };
+      annotation?: Omit<DesignAnnotation, 'id' | 'createdAt' | 'author'> & { id?: string };
       removeId?: string;
       resolveId?: string;
       resolved?: boolean;
@@ -204,6 +208,7 @@ const VAR_RE = /^--[A-Za-z0-9_-]{1,64}$/;
 const SIDES: readonly DesignSide[] = ['top', 'right', 'bottom', 'left'];
 const DEVICES: readonly DesignDevice[] = ['desktop', 'tablet', 'mobile', 'none'];
 const TWEAK_KINDS: readonly DesignTweakKind[] = ['range', 'color', 'choice', 'toggle'];
+const AUTHORS: readonly DesignAnnotationAuthor[] = ['user', 'agent', 'device'];
 
 export function validDesignSlug(slug: unknown): slug is string {
   return typeof slug === 'string' && SLUG_RE.test(slug);
@@ -351,6 +356,9 @@ export function designDocumentError(doc: unknown): string | null {
     }
     if (ann.elementText !== undefined && (typeof ann.elementText !== 'string' || ann.elementText.length > DESIGN_ELEMENT_TEXT_MAX_CHARS)) {
       return `design.annotations[${i}].elementText must be a string of at most ${DESIGN_ELEMENT_TEXT_MAX_CHARS} characters`;
+    }
+    if (ann.author !== undefined && !AUTHORS.includes(ann.author)) {
+      return `design.annotations[${i}].author must be one of ${AUTHORS.join(', ')}`;
     }
     if (ann.stroke !== undefined) {
       if (!Array.isArray(ann.stroke) || ann.stroke.length > 400) return `design.annotations[${i}].stroke is invalid`;

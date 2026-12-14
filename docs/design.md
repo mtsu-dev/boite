@@ -1,5 +1,8 @@
 # Design canvas
 
+Design canvas is an [experiment](experiments.md). In Settings, Experiments,
+turn on Design canvas.
+
 Open the [right panel](panel.md) and choose Design, or press G while the
 panel menu is open. Pick a design by name, create one or choose Import.
 
@@ -21,7 +24,9 @@ the arrows at the bottom to switch screens.
 
 In Direct edit, the inspector shows a contrast ratio for opaque text on an
 opaque background. It leaves out the ratio when either color is transparent
-because the layers underneath affect the result.
+because the layers underneath affect the result. Direct edit is disabled on
+artboards that include scripts so live DOM state is not saved over the source
+file.
 
 Open Pins in the inspector to review, resolve or reopen comments. Attach the
 open pins to your message to put cards above the text box. Click a card to
@@ -30,9 +35,10 @@ Attaching the same pins again refreshes the cards. Send the message with or
 without extra text. Click a sent card to return to the artboard. Copying the
 message includes your text and the numbered pin comments.
 
-Paired devices can read designs and annotate them. Use the owning machine to
-import designs, change artboards or delete a design. If someone else saves
-first, the canvas reloads their changes and asks you to retry your edit.
+Paired devices can read designs and add new pins. Use the owning machine to
+resolve or remove pins, import designs, change artboards or delete a design.
+If someone else saves first, the canvas reloads their changes and asks you to
+retry your edit.
 
 ## Import artboards
 

@@ -290,9 +290,10 @@ boite design frame remove <slug> <id>
 \`\`\`
 
 Files live in \`.boite/designs/<slug>/\` (\`design.json\`, shared \`tokens.css\`,
-\`frames/*.html\`, \`assets/*\`). Edit those files directly after creating frames:
-the open Design panel live-reloads every change. Run \`boite design open <slug>\`
-so the user sees the canvas in the panel.
+\`frames/*.html\`, \`assets/*\`). Edit \`tokens.css\` and \`frames/*.html\` directly
+on disk: the open Design panel live-reloads every change. Use \`boite design\`
+for \`design.json\` updates (frames, links, annotations) so concurrent edits do
+not conflict. Run \`boite design open <slug>\` so the user sees the canvas.
 
 ## Handle user pins
 

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Copy, FileCode, Smartphone, Trash2 } from '@lucide/svelte';
-  import type { DesignAnnotation, DesignFrame, DesignStrokePoint } from '@boite/contracts';
+  import { markFeature, type DesignAnnotation, type DesignFrame, type DesignStrokePoint } from '@boite/contracts';
   import { strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   export type DesignTool = 'select' | 'hand' | 'pick' | 'pin' | 'draw' | 'edit';
 
@@ -436,7 +438,7 @@
     height: 24px;
     padding: 0;
     line-height: 1;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     border: 2px solid var(--color-surface);
     background: var(--color-accent);
     color: var(--color-accent-ink);

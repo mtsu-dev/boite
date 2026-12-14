@@ -3,9 +3,10 @@
  * working directory. Watches `.boite/designs/` so edits made directly by an
  * agent on disk live-reload the canvas via `design.updated`.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import {
   DESIGN_ANNOTATIONS_MAX,
   DESIGN_DOC_MAX_BYTES,
@@ -16,6 +17,7 @@ import {
   FILE_ROUTE,
   deviceBound,
   designDocumentError,
+  markFeature,
   safeDesignFramePath,
   safeDesignRelativePath,
   slugifyDesignTitle,
@@ -24,6 +26,7 @@ import {
 } from '@boite/contracts';
 import type {
   DesignAnnotation,
+  DesignAnnotationAuthor,
   DesignBundle,
   DesignDocument,
   DesignFrame,
@@ -41,8 +44,11 @@ import { assertDeviceReadable, assertDeviceFile, existingInside, mediaOf, resolv
 import type { ImportedDesignData } from './importers.ts';
 import { extractProjectDesignSystem } from './extract-system.ts';
 
+markFeature('boite-feature:design');
+
 const FRAME_GAP = 64;
 const WATCH_DEBOUNCE_MS = 120;
+const OWN_DIR_TTL_MS = 2000;
 
 const DEFAULT_TOKENS_CSS = `:root {
   --bg: #ffffff;
@@ -64,36 +70,11 @@ const STARTER_FRAME_HTML = (title: string): string => `<!doctype html>
   <link rel="stylesheet" href="../tokens.css" />
   <style>
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: var(--font-sans, system-ui, sans-serif);
-      background: var(--bg, #fff);
-      color: var(--text, #111);
-      padding: 40px;
-      display: flex;
-      flex-direction: column;
-      gap: 24px;
-    }
-    .hero {
-      padding: 32px;
-      border-radius: var(--radius, 12px);
-      background: var(--surface, #f6f7f9);
-      border: 1px solid var(--border, #e5e7eb);
-    }
+    body { margin: 0; min-height: 100vh; font-family: var(--font-sans, system-ui, sans-serif); background: var(--bg, #fff); color: var(--text, #111); padding: 40px; display: flex; flex-direction: column; gap: 24px; }
+    .hero { padding: 32px; border-radius: var(--radius, 12px); background: var(--surface, #f6f7f9); border: 1px solid var(--border, #e5e7eb); }
     h1 { margin: 0 0 8px; font-size: 28px; }
     p { margin: 0; color: var(--muted, #6b7280); font-size: 15px; line-height: 1.5; }
-    .cta {
-      margin-top: 20px;
-      display: inline-flex;
-      align-items: center;
-      padding: 10px 18px;
-      border-radius: var(--radius, 12px);
-      background: var(--accent, #2563eb);
-      color: #fff;
-      font-weight: 600;
-      border: none;
-    }
+    .cta { margin-top: 20px; display: inline-flex; align-items: center; padding: 10px 18px; border-radius: var(--radius, 12px); background: var(--accent, #2563eb); color: #fff; font-weight: 600; border: none; }
   </style>
 </head>
 <body>
@@ -135,12 +116,65 @@ interface WatchEntry {
   watcher: FSWatcher;
   threads: Set<ThreadId>;
   timers: Map<string, ReturnType<typeof setTimeout>>;
+  changed: Map<string, Set<string>>;
 }
 
 export class DesignStore {
   private readonly watchers = new Map<string, WatchEntry>();
+  /** SHA-256 of files written by this store (`null` for files/dirs removed by it), to drop fs.watch self-echoes. */
+  private readonly ownHashes = new Map<string, string | null>();
+  /** Recent directories created/touched by this store, to ignore bare dir-only fs.watch echoes. */
+  private readonly ownDirs = new Map<string, number>();
+  /** Last observed `{ updatedAt, hash }` per `design.json` path, so hand edits keeping `updatedAt` still conflict on save. */
+  private readonly knownDocHashes = new Map<string, { updatedAt: number; hash: string }>();
+  /** Digests of owner-authored pins created/edited through this core, so disk/agent writes cannot forge `author: 'user'`. */
+  private readonly ownerPins = new Map<string, string>();
 
   constructor(private readonly core: Core) {}
+
+  private hashBytes(data: string | Uint8Array): string {
+    return createHash('sha256').update(data).digest('hex');
+  }
+
+  private pinKey(docAbs: string, id: string): string { return `${docAbs}\0${id}`; }
+
+  private pinDigest(pin: DesignAnnotation): string {
+    return this.hashBytes(JSON.stringify([pin.frameId, pin.x, pin.y, pin.selector ?? '', pin.elementText ?? '', pin.text, pin.stroke ?? null]));
+  }
+
+  private sanitizeAnnotations(docAbs: string, doc: DesignDocument): DesignDocument {
+    return {
+      ...doc,
+      annotations: doc.annotations.map((pin) => {
+        if (pin.author !== 'user' || this.ownerPins.get(this.pinKey(docAbs, pin.id)) === this.pinDigest(pin)) return pin;
+        const { author: _untrusted, ...rest } = pin;
+        return rest;
+      }),
+    };
+  }
+
+  private async writeTracked(path: string, data: string | Uint8Array): Promise<string> {
+    const hash = this.hashBytes(data);
+    this.ownHashes.set(path, hash);
+    try {
+      if (typeof data === 'string') await writeFile(path, data, 'utf8');
+      else await writeFile(path, data);
+      return hash;
+    } catch (error) {
+      this.ownHashes.delete(path);
+      throw error;
+    }
+  }
+
+  private clearTrackedUnder(dirAbs: string): void {
+    const prefix = dirAbs.endsWith('/') || dirAbs.endsWith('\\') ? dirAbs : `${dirAbs}/`;
+    const prefixWin = dirAbs.endsWith('\\') ? dirAbs : `${dirAbs}\\`;
+    for (const map of [this.ownHashes, this.knownDocHashes, this.ownerPins]) {
+      for (const key of map.keys()) {
+        if (key === dirAbs || key.startsWith(prefix) || key.startsWith(prefixWin)) map.delete(key);
+      }
+    }
+  }
 
   private designDir(cwd: string, slug: string): { absolute: string; relative: string } {
     if (!validDesignSlug(slug)) throw refused(`invalid design slug: ${String(slug)}`, { slug });
@@ -185,7 +219,15 @@ export class DesignStore {
     if (!writeLandsInside(cwd, resolved.relative)) {
       throw refused(`design path leaves working directory: ${relPath}`, { path: relPath });
     }
-    await mkdir(dirname(resolved.absolute), { recursive: true });
+    const dir = dirname(resolved.absolute);
+    const now = Date.now();
+    this.ownDirs.set(dir, now);
+    // Also mark the slug directory when writing nested files such as frames/*.html.
+    const parent = dirname(dir);
+    this.ownDirs.set(parent, now);
+    this.ownHashes.delete(dir);
+    this.ownHashes.delete(parent);
+    await mkdir(dir, { recursive: true });
     return resolved.absolute;
   }
 
@@ -194,8 +236,8 @@ export class DesignStore {
     let identity: string;
     try {
       // A folder recreated in place can immediately reuse its predecessor's inode.
-      const stat = statSync(root.absolute, { bigint: true });
-      identity = `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+      const statRes = statSync(root.absolute, { bigint: true });
+      identity = `${statRes.dev}:${statRes.ino}:${statRes.birthtimeNs}`;
     } catch {
       return;
     }
@@ -221,18 +263,25 @@ export class DesignStore {
         identity,
         threads,
         timers: new Map(),
+        changed: new Map(),
         watcher: watch(rootAbs, { recursive: true }, (_event, filename) => {
           if (this.watchers.get(rootAbs) !== entry || typeof filename !== 'string') return;
-          const slug = filename.replace(/\\/g, '/').split('/')[0] ?? '';
+          const rel = filename.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          const slug = rel.split('/')[0] ?? '';
           if (!validDesignSlug(slug)) return;
+          let set = entry.changed.get(slug);
+          if (!set) {
+            set = new Set();
+            entry.changed.set(slug, set);
+          }
+          set.add(rel);
           const prev = entry.timers.get(slug);
           if (prev) clearTimeout(prev);
           const timer = setTimeout(() => {
             entry.timers.delete(slug);
-            const at = Date.now();
-            for (const tid of entry.threads) {
-              this.core.bus.emit('design.updated', { threadId: tid, slug, at, disk: true });
-            }
+            const files = entry.changed.get(slug);
+            entry.changed.delete(slug);
+            void this.flushWatch(rootAbs, entry, slug, files);
           }, WATCH_DEBOUNCE_MS);
           timer.unref?.();
           entry.timers.set(slug, timer);
@@ -247,11 +296,60 @@ export class DesignStore {
     }
   }
 
+  private async isOwnEcho(rootAbs: string, slug: string, files: Set<string> | undefined): Promise<boolean> {
+    if (!files || files.size === 0) return false;
+    const slugDir = join(rootAbs, slug);
+    const now = Date.now();
+    let sawTrackedFile = false;
+    for (const rel of files) {
+      const abs = join(rootAbs, rel);
+      try {
+        const info = await stat(abs);
+        if (info.isDirectory()) {
+          const dirAt = this.ownDirs.get(abs);
+          if (dirAt !== undefined && now - dirAt <= OWN_DIR_TTL_MS) continue;
+          // Directory events emitted alongside matching own file writes are echoes;
+          // a bare directory event with no matching file writes is treated conservatively.
+          if (files.size > 1) continue;
+          return false;
+        }
+        if (!info.isFile()) return false;
+        const expected = this.ownHashes.get(abs);
+        if (typeof expected !== 'string') return false;
+        const actual = this.hashBytes(await readFile(abs));
+        if (actual !== expected) return false;
+        sawTrackedFile = true;
+      } catch {
+        // File or directory was removed: only an echo if this store removed it or its slug dir.
+        if (this.ownHashes.get(abs) === null || this.ownHashes.get(slugDir) === null) {
+          sawTrackedFile = true;
+          continue;
+        }
+        return false;
+      }
+    }
+    return sawTrackedFile || [...files].every((rel) => {
+      const dirAt = this.ownDirs.get(join(rootAbs, rel));
+      return dirAt !== undefined && now - dirAt <= OWN_DIR_TTL_MS;
+    });
+  }
+
+  private async flushWatch(rootAbs: string, entry: WatchEntry, slug: string, files: Set<string> | undefined): Promise<void> {
+    if (this.watchers.get(rootAbs) !== entry) return;
+    if (await this.isOwnEcho(rootAbs, slug, files)) return;
+    if (this.watchers.get(rootAbs) !== entry) return;
+    const at = Date.now();
+    for (const tid of entry.threads) {
+      this.core.bus.emit('design.updated', { threadId: tid, slug, at, disk: true });
+    }
+  }
+
   private unwatch(key: string): void {
     const entry = this.watchers.get(key);
     if (!entry) return;
     this.watchers.delete(key);
     for (const timer of entry.timers.values()) clearTimeout(timer);
+    entry.changed.clear();
     try {
       entry.watcher.close();
     } catch {
@@ -268,32 +366,32 @@ export class DesignStore {
 
   close(): void {
     for (const key of [...this.watchers.keys()]) this.unwatch(key);
+    this.ownHashes.clear();
+    this.ownDirs.clear();
+    this.knownDocHashes.clear();
+    this.ownerPins.clear();
   }
 
   private emitUpdated(cwd: string, threadId: ThreadId, slug: string, at = Date.now()): void {
-    // Cancel only notifications already queued by this write. A subsequent
-    // edit from an editor or agent must arrive even in the same millisecond.
+    // Do not cancel pending watcher timers blindly: own writes are filtered out
+    // by hash in flushWatch, while concurrent external edits still fire disk: true.
     const root = resolveInside(cwd, DESIGN_ROOT, 'design root');
     const entry = this.watchers.get(root.absolute);
-    const pending = entry?.timers.get(slug);
-    if (pending) {
-      clearTimeout(pending);
-      entry?.timers.delete(slug);
-    }
     const threads = new Set(entry?.threads);
     threads.add(threadId);
     for (const id of threads) this.core.bus.emit('design.updated', { threadId: id, slug, at });
   }
 
-  private async readDocument(cwd: string, slug: string): Promise<DesignDocument> {
+  private async readDocumentWithMeta(cwd: string, slug: string): Promise<{ doc: DesignDocument; hash: string; absPath: string }> {
     const dir = this.designDir(cwd, slug);
     const file = existingInside(cwd, `${dir.relative}/design.json`, 'file', 'design.json');
     if (file.stats.size > DESIGN_DOC_MAX_BYTES) {
       throw refused(`design.json for ${slug} exceeds ${DESIGN_DOC_MAX_BYTES} bytes`, { slug });
     }
+    const raw = await readFile(file.absolute, 'utf8');
     let parsed: unknown;
     try {
-      parsed = JSON.parse(await readFile(file.absolute, 'utf8'));
+      parsed = JSON.parse(raw);
     } catch (error) {
       throw refused(`design.json for ${slug} is not valid JSON: ${(error as Error).message}`, { slug });
     }
@@ -301,7 +399,11 @@ export class DesignStore {
     if (err !== null) throw refused(`invalid design.json for ${slug}: ${err}`, { slug });
     const doc = parsed as DesignDocument;
     if (doc.slug !== slug) throw refused(`design.json slug must match directory ${slug}`, { slug });
-    return doc;
+    return { doc, hash: this.hashBytes(raw), absPath: file.absolute };
+  }
+
+  private async readDocument(cwd: string, slug: string): Promise<DesignDocument> {
+    return (await this.readDocumentWithMeta(cwd, slug)).doc;
   }
 
   private async writeDocument(cwd: string, doc: DesignDocument): Promise<DesignDocument> {
@@ -313,7 +415,8 @@ export class DesignStore {
       throw refused(`design.json exceeds ${DESIGN_DOC_MAX_BYTES} bytes`, { slug: doc.slug });
     }
     const path = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${stamped.slug}/design.json`);
-    await writeFile(path, serialized, 'utf8');
+    const hash = await this.writeTracked(path, serialized);
+    this.knownDocHashes.set(path, { updatedAt: stamped.updatedAt, hash });
     return stamped;
   }
 
@@ -346,7 +449,8 @@ export class DesignStore {
 
   async get(threadId: ThreadId, slug: string, paired = false): Promise<DesignBundle> {
     const cwd = threadCwd(this.core, threadId);
-    const document = await this.readDocument(cwd, slug);
+    const { doc: document, hash, absPath } = await this.readDocumentWithMeta(cwd, slug);
+    this.knownDocHashes.set(absPath, { updatedAt: document.updatedAt, hash });
     this.watchDir(cwd, threadId);
 
     const baseRel = `${DESIGN_ROOT}/${slug}`;
@@ -396,7 +500,7 @@ export class DesignStore {
       }
     }
 
-    return { document, tokensCss, frames, assetUrls };
+    return { document: this.sanitizeAnnotations(absPath, document), tokensCss, frames, assetUrls };
   }
 
   async create(params: RpcParams<'design.create'>): Promise<DesignDocument> {
@@ -451,29 +555,30 @@ export class DesignStore {
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug });
 
     const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/tokens.css`);
-    await writeFile(tokPath, tokensCss, 'utf8');
+    await this.writeTracked(tokPath, tokensCss);
     const framePath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/frames/${frameId}.html`);
-    await writeFile(framePath, STARTER_FRAME_HTML(title), 'utf8');
+    await this.writeTracked(framePath, STARTER_FRAME_HTML(title));
     const saved = await this.writeDocument(cwd, doc);
     this.watchDir(cwd, params.threadId);
     this.emitUpdated(cwd, params.threadId, slug, saved.updatedAt);
     return saved;
   }
 
-  async save(params: RpcParams<'design.save'>): Promise<DesignDocument> {
+  async save(params: RpcParams<'design.save'>, caller: DesignAnnotationAuthor = 'user'): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
-    return this.mutate(cwd, params.slug, () => this.saveLocked(cwd, params));
+    return this.mutate(cwd, params.slug, () => this.saveLocked(cwd, params, caller));
   }
 
-  private async saveLocked(cwd: string, params: RpcParams<'design.save'>): Promise<DesignDocument> {
+  private async saveLocked(cwd: string, params: RpcParams<'design.save'>, caller: DesignAnnotationAuthor): Promise<DesignDocument> {
     if (params.document.slug !== params.slug) {
       throw refused(`design.save slug mismatch: ${params.slug} vs ${params.document.slug}`, { slug: params.slug });
     }
     const err = designDocumentError({ ...params.document, updatedAt: Date.now() });
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: params.slug });
 
-    const current = await this.readDocument(cwd, params.slug);
-    if (params.document.updatedAt !== current.updatedAt) {
+    const { doc: current, hash, absPath } = await this.readDocumentWithMeta(cwd, params.slug);
+    const known = this.knownDocHashes.get(absPath);
+    if (params.document.updatedAt !== current.updatedAt || (known !== undefined && known.updatedAt === current.updatedAt && known.hash !== hash)) {
       throw refused('design changed since it was opened. Reload and retry the edit.', { slug: params.slug });
     }
     if (params.tokensCss !== undefined) {
@@ -481,15 +586,27 @@ export class DesignStore {
         throw refused('design.save tokensCss is too large or invalid', { slug: params.slug });
       }
       const tokRel = params.document.tokensFile;
-      if (!safeDesignRelativePath(tokRel) || tokRel === 'design.json') {
-        throw refused(`invalid tokensFile path: ${String(tokRel)}`, { slug: params.slug });
-      }
-      const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${tokRel}`);
-      await writeFile(tokPath, params.tokensCss, 'utf8');
+      if (!safeDesignRelativePath(tokRel) || tokRel === 'design.json') throw refused(`invalid tokensFile path: ${String(tokRel)}`, { slug: params.slug });
+      await this.writeTracked(await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${tokRel}`), params.tokensCss);
     }
-    const saved = await this.writeDocument(cwd, params.document);
+    const frameIds = new Set(params.document.frames.map((f) => f.id));
+    const prevById = new Map(current.annotations.map((a) => [a.id, a]));
+    const annotations: DesignAnnotation[] = caller !== 'user'
+      ? current.annotations.filter((a) => frameIds.has(a.frameId))
+      : params.document.annotations.map((pin) => {
+          const prev = prevById.get(pin.id);
+          if (prev && this.pinDigest(prev) === this.pinDigest(pin)) {
+            if (pin.author !== 'user' || this.ownerPins.get(this.pinKey(absPath, pin.id)) === this.pinDigest(pin)) return pin;
+            const { author: _untrusted, ...rest } = pin;
+            return rest;
+          }
+          const stamped: DesignAnnotation = { ...pin, author: 'user' };
+          this.ownerPins.set(this.pinKey(absPath, stamped.id), this.pinDigest(stamped));
+          return stamped;
+        });
+    const saved = await this.writeDocument(cwd, { ...params.document, annotations });
     this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
-    return saved;
+    return this.sanitizeAnnotations(absPath, saved);
   }
 
   async writeFrame(params: RpcParams<'design.frame.write'>): Promise<DesignDocument> {
@@ -504,18 +621,15 @@ export class DesignStore {
     if (!safeDesignFramePath(incoming.file) || incoming.file === doc.tokensFile) {
       throw refused(`invalid frame file path: ${String(incoming.file)} (must be under frames/)`, { file: incoming.file });
     }
-
     const idx = doc.frames.findIndex((f) => f.id === incoming.id);
     if (idx < 0 && doc.frames.length >= DESIGN_FRAMES_MAX) {
       throw refused(`design "${params.slug}" already has the maximum of ${DESIGN_FRAMES_MAX} frames`, { slug: params.slug });
     }
-
     let nextFrame = { ...incoming };
     if (idx < 0 && incoming.x === 0 && incoming.y === 0 && doc.frames.length > 0) {
       const spot = findOpenSpot(doc.frames, incoming.width, incoming.height);
       nextFrame = { ...nextFrame, x: spot.x, y: spot.y };
     }
-
     let nextHtml = params.html;
     if (params.htmlFile !== undefined) {
       const found = existingInside(cwd, params.htmlFile, 'file', 'design frame source');
@@ -524,24 +638,17 @@ export class DesignStore {
       }
       nextHtml = await readFile(found.absolute, 'utf8');
     }
-    if (nextHtml !== undefined) {
-      if (typeof nextHtml !== 'string' || Buffer.byteLength(nextHtml, 'utf8') > DESIGN_HTML_MAX_BYTES) {
-        throw refused(`frame html exceeds ${DESIGN_HTML_MAX_BYTES} bytes`, { frameId: incoming.id });
-      }
+    if (nextHtml !== undefined && (typeof nextHtml !== 'string' || Buffer.byteLength(nextHtml, 'utf8') > DESIGN_HTML_MAX_BYTES)) {
+      throw refused(`frame html exceeds ${DESIGN_HTML_MAX_BYTES} bytes`, { frameId: incoming.id });
     }
-
-    const frames = idx >= 0
-      ? doc.frames.map((f, i) => (i === idx ? nextFrame : f))
-      : [...doc.frames, nextFrame];
+    const frames = idx >= 0 ? doc.frames.map((f, i) => (i === idx ? nextFrame : f)) : [...doc.frames, nextFrame];
     const candidateDoc: DesignDocument = { ...doc, frames };
     const err = designDocumentError(candidateDoc);
     if (err !== null) throw refused(`invalid design document: ${err}`, { slug: params.slug });
-
     if (nextHtml !== undefined) {
       const htmlPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${params.slug}/${nextFrame.file}`);
-      await writeFile(htmlPath, nextHtml, 'utf8');
+      await this.writeTracked(htmlPath, nextHtml);
     }
-
     const saved = await this.writeDocument(cwd, candidateDoc);
     this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
@@ -556,13 +663,10 @@ export class DesignStore {
     const doc = await this.readDocument(cwd, params.slug);
     const existing = doc.frames.find((f) => f.id === params.frameId);
     if (!existing) throw refused(`frame "${params.frameId}" not found in "${params.slug}"`, { frameId: params.frameId });
-
     const frames = doc.frames.filter((f) => f.id !== params.frameId);
     const edges = doc.edges.filter((e) => e.from !== params.frameId && e.to !== params.frameId);
     const annotations = doc.annotations.filter((a) => a.frameId !== params.frameId);
     const saved = await this.writeDocument(cwd, { ...doc, frames, edges, annotations });
-
-    // Remove the HTML file only if it lives under frames/, is not design.json/tokensFile, and isn't shared.
     if (
       !frames.some((f) => f.file === existing.file) &&
       safeDesignFramePath(existing.file) &&
@@ -570,34 +674,36 @@ export class DesignStore {
       existing.file !== doc.tokensFile
     ) {
       const target = resolveInside(cwd, `${DESIGN_ROOT}/${params.slug}/${existing.file}`, 'frame file');
-      if (existsSync(target.absolute)) await rm(target.absolute, { force: true });
+      if (existsSync(target.absolute)) {
+        this.ownHashes.set(target.absolute, null);
+        await rm(target.absolute, { force: true });
+      }
     }
     this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
     return saved;
   }
 
-  async annotate(params: RpcParams<'design.annotate'>): Promise<DesignDocument> {
+  async annotate(params: RpcParams<'design.annotate'>, author: DesignAnnotationAuthor = 'user'): Promise<DesignDocument> {
     const cwd = threadCwd(this.core, params.threadId);
-    return this.mutate(cwd, params.slug, () => this.annotateLocked(cwd, params));
+    return this.mutate(cwd, params.slug, () => this.annotateLocked(cwd, params, author));
   }
 
-  private async annotateLocked(cwd: string, params: RpcParams<'design.annotate'>): Promise<DesignDocument> {
-    const doc = await this.readDocument(cwd, params.slug);
+  private async annotateLocked(cwd: string, params: RpcParams<'design.annotate'>, author: DesignAnnotationAuthor): Promise<DesignDocument> {
+    if (author === 'device') {
+      if (params.removeId || params.resolveId) throw refused('paired devices can only add design pins', { slug: params.slug });
+      if (!params.annotation) throw refused('paired devices must supply a pin to add', { slug: params.slug });
+    }
+    const { doc, absPath } = await this.readDocumentWithMeta(cwd, params.slug);
     let annotations = [...doc.annotations];
-
     if (params.removeId) {
       annotations = annotations.filter((a) => a.id !== params.removeId);
+      this.ownerPins.delete(this.pinKey(absPath, params.removeId));
     }
     if (params.resolveId) {
       if (!annotations.some((a) => a.id === params.resolveId)) {
-        throw refused(`annotation "${params.resolveId}" not found in "${params.slug}"`, {
-          slug: params.slug,
-          resolveId: params.resolveId,
-        });
+        throw refused(`annotation "${params.resolveId}" not found in "${params.slug}"`, { slug: params.slug, resolveId: params.resolveId });
       }
-      annotations = annotations.map((a) =>
-        a.id === params.resolveId ? { ...a, resolved: params.resolved ?? true } : a,
-      );
+      annotations = annotations.map((a) => (a.id === params.resolveId ? { ...a, resolved: params.resolved ?? true } : a));
     }
     if (params.annotation) {
       const incoming = params.annotation;
@@ -606,6 +712,9 @@ export class DesignStore {
       }
       const id = incoming.id && validDesignId(incoming.id) ? incoming.id : `pin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const existingIdx = annotations.findIndex((a) => a.id === id);
+      if (author === 'device' && existingIdx >= 0) {
+        throw refused('paired devices cannot overwrite an existing design pin', { slug: params.slug, id });
+      }
       const nextItem: DesignAnnotation = {
         id,
         frameId: incoming.frameId,
@@ -615,49 +724,45 @@ export class DesignStore {
         ...(incoming.elementText ? { elementText: incoming.elementText } : {}),
         text: incoming.text,
         ...(incoming.stroke ? { stroke: incoming.stroke } : {}),
-        ...(incoming.resolved !== undefined ? { resolved: incoming.resolved } : {}),
+        ...(author !== 'device' && incoming.resolved !== undefined ? { resolved: incoming.resolved } : {}),
+        author,
         createdAt: existingIdx >= 0 ? annotations[existingIdx]!.createdAt : Date.now(),
       };
-      if (existingIdx >= 0) {
-        annotations[existingIdx] = nextItem;
-      } else {
+      if (existingIdx >= 0) annotations[existingIdx] = nextItem;
+      else {
         if (annotations.length >= DESIGN_ANNOTATIONS_MAX) {
           throw refused(`design "${params.slug}" reached the limit of ${DESIGN_ANNOTATIONS_MAX} annotations`, {});
         }
         annotations.push(nextItem);
       }
+      if (author === 'user') this.ownerPins.set(this.pinKey(absPath, nextItem.id), this.pinDigest(nextItem));
+      else this.ownerPins.delete(this.pinKey(absPath, nextItem.id));
     }
-
     const saved = await this.writeDocument(cwd, { ...doc, annotations });
     this.emitUpdated(cwd, params.threadId, params.slug, saved.updatedAt);
-    return saved;
+    return this.sanitizeAnnotations(absPath, saved);
   }
 
   async importDesign(params: RpcParams<'design.import'>): Promise<DesignImportResult> {
     const cwd = threadCwd(this.core, params.threadId);
     const explicitSlug = params.slug?.trim();
     if (explicitSlug !== undefined) {
-      if (!validDesignSlug(explicitSlug)) {
-        throw refused(`invalid design slug: ${explicitSlug}`, { slug: explicitSlug });
-      }
+      if (!validDesignSlug(explicitSlug)) throw refused(`invalid design slug: ${explicitSlug}`, { slug: explicitSlug });
       if (existsSync(resolveInside(cwd, `${DESIGN_ROOT}/${explicitSlug}/design.json`, 'design').absolute)) {
         throw refused(`design "${explicitSlug}" already exists`, { slug: explicitSlug });
       }
     }
-
     if (params.source?.kind === 'figma-api' && this.core.policy.remotePreviewResourcesOff()) {
       throw refused('Figma URL imports are disabled by previews.remoteResources', {});
     }
     const { importDesignSource } = await import('./importers.ts');
     const imported = await importDesignSource(cwd, params.source as DesignImportSource, explicitSlug, params.title);
-
     return this.insert(cwd, explicitSlug ?? imported.document.slug, explicitSlug !== undefined,
       slug => this.writeImport(cwd, slug, params.threadId, imported));
   }
 
   private async writeImport(cwd: string, slug: string, threadId: ThreadId, imported: ImportedDesignData): Promise<DesignImportResult> {
     const doc: DesignDocument = { ...imported.document, slug };
-
     // Validate the entire document and all output paths/sizes BEFORE touching disk.
     const docErr = designDocumentError(doc);
     if (docErr !== null) throw refused(`invalid design document: ${docErr}`, { slug });
@@ -671,39 +776,32 @@ export class DesignStore {
       if (!safeDesignFramePath(frame.file) || frame.file === doc.tokensFile) {
         throw refused(`invalid frame file path: ${frame.file}`, { slug, frameId: frame.id });
       }
-      const html = imported.frames[frame.id] ?? '';
-      if (Buffer.byteLength(html, 'utf8') > DESIGN_HTML_MAX_BYTES) {
+      if (Buffer.byteLength(imported.frames[frame.id] ?? '', 'utf8') > DESIGN_HTML_MAX_BYTES) {
         throw refused(`imported frame "${frame.id}" exceeds ${DESIGN_HTML_MAX_BYTES} bytes`, { slug });
       }
     }
-
-    const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
-    await writeFile(tokPath, imported.tokensCss, 'utf8');
-
-    for (const frame of doc.frames) {
-      const html = imported.frames[frame.id] ?? '';
-      const framePath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${frame.file}`);
-      await writeFile(framePath, html, 'utf8');
+    const dir = this.designDir(cwd, slug);
+    if (existsSync(dir.absolute) && writeLandsInside(cwd, dir.relative)) {
+      this.clearTrackedUnder(dir.absolute);
+      await rm(dir.absolute, { recursive: true, force: true });
     }
-
+    const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
+    await this.writeTracked(tokPath, imported.tokensCss);
+    for (const frame of doc.frames) {
+      const framePath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${frame.file}`);
+      await this.writeTracked(framePath, imported.frames[frame.id] ?? '');
+    }
     let assetsImported = 0;
     for (const [rel, data] of Object.entries(imported.assets)) {
       if (!safeDesignRelativePath(rel) || rel === 'design.json' || rel === doc.tokensFile) continue;
       const assetPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${rel}`);
-      await writeFile(assetPath, data);
+      await this.writeTracked(assetPath, data);
       assetsImported += 1;
     }
-
     const saved = await this.writeDocument(cwd, doc);
     this.watchDir(cwd, threadId);
     this.emitUpdated(cwd, threadId, slug, saved.updatedAt);
-    return {
-      document: saved,
-      framesImported: saved.frames.length,
-      tokensExtracted: imported.tokensExtracted,
-      assetsImported,
-      warnings: imported.warnings,
-    };
+    return { document: saved, framesImported: saved.frames.length, tokensExtracted: imported.tokensExtracted, assetsImported, warnings: imported.warnings };
   }
 
   async extractSystem(params: RpcParams<'design.extractSystem'>): Promise<DesignSystemExtraction> {
@@ -713,8 +811,11 @@ export class DesignStore {
     if (!slug || !result.tokenCount) return result;
     await this.mutate(cwd, slug, async () => {
       const doc = await this.readDocument(cwd, slug);
+      if (!safeDesignRelativePath(doc.tokensFile) || doc.tokensFile === 'design.json') {
+        throw refused(`invalid tokensFile path: ${String(doc.tokensFile)}`, { slug });
+      }
       const tokPath = await this.ensureWritePath(cwd, `${DESIGN_ROOT}/${slug}/${doc.tokensFile}`);
-      await writeFile(tokPath, result.tokensCss, 'utf8');
+      await this.writeTracked(tokPath, result.tokensCss);
       const saved = await this.writeDocument(cwd, doc);
       this.emitUpdated(cwd, params.threadId, slug, saved.updatedAt);
     });
@@ -730,6 +831,8 @@ export class DesignStore {
     const dir = this.designDir(cwd, params.slug);
     if (!existsSync(dir.absolute)) return { deleted: false };
     existingInside(cwd, dir.relative, 'dir', 'design directory');
+    this.clearTrackedUnder(dir.absolute);
+    this.ownHashes.set(dir.absolute, null);
     await rm(dir.absolute, { recursive: true, force: true });
     this.emitUpdated(cwd, params.threadId, params.slug);
     return { deleted: true };
@@ -744,21 +847,31 @@ export function registerDesignMethods(core: Core): void {
     assertDeviceFile(core, threadId, threadCwd(core, threadId), path);
     return true;
   }
+  function callerAuthor(ctx: RpcContext): DesignAnnotationAuthor {
+    const principal = ctx.connection.identity.principal;
+    if (principal === 'owner') return 'user';
+    if (deviceBound(principal)) return 'device';
+    return 'agent';
+  }
   core.router.register('design.list', (params, ctx) => {
+    core.sharedAccess.denyTool(params.threadId);
     checkReader(params.threadId, ctx);
     return core.designs.list(params.threadId);
   });
-  core.router.register('design.get', (params, ctx) =>
-    core.designs.get(params.threadId, params.slug, checkReader(params.threadId, ctx, params.slug)));
-  core.router.register('design.create', (params) => core.designs.create(params));
-  core.router.register('design.save', (params) => core.designs.save(params));
-  core.router.register('design.frame.write', (params) => core.designs.writeFrame(params));
-  core.router.register('design.frame.remove', (params) => core.designs.removeFrame(params));
-  core.router.register('design.annotate', (params, ctx) => {
-    checkReader(params.threadId, ctx, params.slug);
-    return core.designs.annotate(params);
+  core.router.register('design.get', (params, ctx) => {
+    core.sharedAccess.denyTool(params.threadId);
+    return core.designs.get(params.threadId, params.slug, checkReader(params.threadId, ctx, params.slug));
   });
-  core.router.register('design.import', (params) => core.designs.importDesign(params));
-  core.router.register('design.extractSystem', (params) => core.designs.extractSystem(params));
-  core.router.register('design.delete', (params) => core.designs.delete(params));
+  core.router.register('design.create', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.create(params); });
+  core.router.register('design.save', (params, ctx) => { core.sharedAccess.denyTool(params.threadId); return core.designs.save(params, callerAuthor(ctx)); });
+  core.router.register('design.frame.write', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.writeFrame(params); });
+  core.router.register('design.frame.remove', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.removeFrame(params); });
+  core.router.register('design.annotate', (params, ctx) => {
+    core.sharedAccess.denyTool(params.threadId);
+    checkReader(params.threadId, ctx, params.slug);
+    return core.designs.annotate(params, callerAuthor(ctx));
+  });
+  core.router.register('design.import', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.importDesign(params); });
+  core.router.register('design.extractSystem', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.extractSystem(params); });
+  core.router.register('design.delete', (params) => { core.sharedAccess.denyTool(params.threadId); return core.designs.delete(params); });
 }

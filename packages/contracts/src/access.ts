@@ -43,7 +43,7 @@ export const DEVICE_SECRET_FILE =
  * association scope checks are installed; see docs/internals/contacts.md for permissions.
  */
 export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
-  // Paired devices may review and annotate existing designs in the thread folder.
+  // Paired devices read existing designs and may only append new review pins (author: 'device') inside .boite/designs/<slug>/design.json; they cannot edit, resolve or remove pins, and device pins are quoted as untrusted data.
   'design.list', 'design.get', 'design.annotate',
   // Paired apps share the owner's composer and its validated, content-addressed attachments.
   'composer.list', 'composer.put', 'composer.asset.put', 'composer.asset.get',

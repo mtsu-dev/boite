@@ -5,8 +5,10 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { DesignSystemExtraction } from '@boite/contracts';
+import { markFeature, type DesignSystemExtraction } from '@boite/contracts';
 import { existingInside } from '../workdir.ts';
+
+markFeature('boite-feature:design');
 
 const CANDIDATE_STYLE_FILES = [
   'packages/ui/src/app.css',

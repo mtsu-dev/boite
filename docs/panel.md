@@ -11,7 +11,7 @@ that runs it.
 
 1. Press Panel in the conversation header.
 2. Pick a surface in the panel's menu. With the menu showing, one letter
-   opens a surface too: B the Browser, D the Device panel, G the [Design canvas](design.md), M Messages.
+   opens a surface too: B the Browser, D the Device panel, M Messages (and G the [Design canvas](design.md) when turned on in [Experiments](experiments.md)).
 3. Press **+** in the tab strip to open another surface beside the first.
    The active tab shows its name and a close button. The other
    tabs show their icon, named when you point at them. A middle click closes

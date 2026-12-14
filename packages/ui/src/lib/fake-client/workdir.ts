@@ -1,5 +1,5 @@
 /** A thread's working directory: files, git, the panel and published artifacts. */
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, experimentRefusal, validDesignId, validDesignSlug, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
   VIEW_MAX_BYTES, VIEW_TITLE_MAX, chatPreviewSizeProblem, deviceBound, proofPart, viewDocument, viewTitleOf,
   type FileContent, type FileEntry, type GitDiff, type GitStatus, type Message, type MessagePart, type PanelSurface, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
@@ -144,6 +144,8 @@ export function checkSurface(ctx: FakeContext, thread: Thread, surface: PanelSur
     return { kind, url: parsed.href };
   }
   if (kind === 'design') {
+    const denied = experimentRefusal('design', ctx.core.version);
+    if (denied !== null) throw refusal(denied);
     const slug = (surface as { slug?: unknown }).slug;
     const frameId = (surface as { frameId?: unknown }).frameId;
     if (slug !== undefined && slug !== null && !validDesignSlug(slug)) {

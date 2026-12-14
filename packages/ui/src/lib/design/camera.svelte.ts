@@ -2,7 +2,10 @@
  * Svelte 5 infinite-canvas Camera with inertial pan, smooth cursor-anchored
  * zoom, mouse-wheel vs trackpad burst detection, and flight animations.
  */
+import { markFeature } from '@boite/contracts';
 import { clampK, flight, frameBox, type Box, type Insets, type View } from './view';
+
+markFeature('boite-feature:design');
 
 const reduced = (): boolean =>
   typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;

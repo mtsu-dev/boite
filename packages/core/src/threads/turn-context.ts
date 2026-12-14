@@ -94,8 +94,11 @@ export class TurnContexts {
     // A council's member reviews read-only and starts no council: neither that skill nor checkout-writing skills are for it.
     const member = !!thread.parentThreadId && this.#core.council?.owns(thread.id) === true;
     // A mochi hands code to project threads: its own skills replace checkout-bound skills.
-    const skills = thread.agentSessionId ? [...mochiSkills(this.#core.dataDir, warn), ...written.filter(skill => skill.name !== PROVE_IT_SKILL.name && skill.name !== DESIGN_SKILL.name)]
-      : member ? written.filter(skill => skill.name !== COUNCIL_SKILL.name && skill.name !== PROVE_IT_SKILL.name && skill.name !== DESIGN_SKILL.name) : written;
+    // Design ships only in Nightly/Dev builds (`featureRuns('design', ...)`).
+    const designRuns = featureRuns('design', this.#core.version);
+    const available = designRuns ? written : written.filter(skill => skill.name !== DESIGN_SKILL.name);
+    const skills = thread.agentSessionId ? [...mochiSkills(this.#core.dataDir, warn), ...available.filter(skill => skill.name !== PROVE_IT_SKILL.name && skill.name !== DESIGN_SKILL.name)]
+      : member ? available.filter(skill => skill.name !== COUNCIL_SKILL.name && skill.name !== PROVE_IT_SKILL.name && skill.name !== DESIGN_SKILL.name) : available;
     const plugins = pluginGuideLines(this.#core.plugins.installedPlugins(), message => { try { this.#core.logs.warn(message, { source: 'plugins', event: 'plugins.skill-write-failed' }); } catch { /* The guide is built without that skill. */ } });
     return agentGuide(provider.protocol !== 'echo' && settings.asyncQuestions !== false, logAccess, skills, !!thread.agentSessionId, goalTrack, plugins, !thread.parentThreadId && !thread.agentSessionId, featureRuns('teams', this.#core.version), settings.boiteInstructions);
   }

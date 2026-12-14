@@ -1,6 +1,7 @@
 import { seedDesigns } from '../../lib/fake-client/design';
-import { buildFrameSrcdoc, restoreDesignAssets } from '../../lib/design/frame-doc';
-import { designPinsToReferences } from '../../lib/design/io';
+import { buildFrameSrcdoc, frameHasScripts, restoreDesignAssets } from '../../lib/design/frame-doc';
+import { DesignEditQueue, designPinsToReferences } from '../../lib/design/io';
+import { setExperiment } from '../../lib/experiments';
 import { DESIGN_PIN_REFERENCES_PER_TURN, previewReferencesError } from '@boite/contracts';
 import { expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -14,6 +15,7 @@ import DesignImportDialog from './DesignImportDialog.svelte';
 import DesignSurface from './DesignSurface.svelte';
 
 async function setup(width = 1200) {
+  setExperiment('design', true);
   const client = new FakeClient({ delayMs: 0 });
   const store = new Store();
   store.attach(client);
@@ -21,7 +23,7 @@ async function setup(width = 1200) {
   await store.open('t-trace');
   const panelStore = new RightPanelStore();
   const panel = panelStore.for('t-trace');
-  const surface = panel.openDesign();
+  const surface = panel.openDesign()!;
 
   const prevInnerWidth = window.innerWidth;
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
@@ -661,4 +663,33 @@ test('a local-only artboard can round-trip imported images without saving tempor
   expect(rendered.indexOf('Content-Security-Policy')).toBeLessThan(rendered.indexOf('<img'));
   expect(rendered).toContain('src="https://core.example/file/preview"');
   expect(restoreDesignAssets(rendered, assetUrls, httpOrigin)).toContain(html);
+});
+
+test('scripted frames are detected and tokens.css stylesheet links survive srcdoc wrapping', () => {
+  expect(frameHasScripts('<main><h1>Static</h1></main>')).toBe(false);
+  expect(frameHasScripts('<main><script>window.x = 1</script></main>')).toBe(true);
+  expect(frameHasScripts('<main><SCRIPT type="module" src="./app.js"></SCRIPT></main>')).toBe(true);
+
+  const html = '<!doctype html><html><head><link rel="stylesheet" href="../tokens.css"></head><body><h1>Title</h1><script>window.x = 1;</script></body></html>';
+  const rendered = buildFrameSrcdoc({ frameId: 'home', nonce: 'n1', html, tokensCss: ':root{--a:#fff}', tweaks: [], assetUrls: {} });
+  expect(rendered).not.toContain('<link');
+  expect(rendered).toContain('data-boite-tokens-href="../tokens.css"');
+  expect(rendered).toContain('"editable":false');
+});
+
+test('DesignEditQueue holds disk reload notifications until queued saves settle', async () => {
+  let finishSave!: (rev: number) => void;
+  const savePromise = new Promise<number>((resolve) => { finishSave = resolve; });
+  let refreshed = 0;
+  const queue = new DesignEditQueue();
+
+  const pending = queue.run(() => savePromise, () => { refreshed++; });
+  expect(queue.busy).toBe(true);
+  expect(queue.defer(101, true)).toBe(true);
+  expect(refreshed).toBe(0);
+
+  finishSave(100);
+  await pending;
+  expect(queue.busy).toBe(false);
+  expect(refreshed).toBe(1);
 });

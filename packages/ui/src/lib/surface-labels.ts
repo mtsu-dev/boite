@@ -4,6 +4,7 @@
  */
 import { baseName, type Surface, type SurfaceKind } from './right-panel.svelte';
 import { browserProfiles } from './browser-profiles.svelte';
+import { experimentOn } from './experiments.svelte';
 import { fill, strings } from './strings';
 import { work, type ControlId } from './work-prefs.svelte';
 
@@ -36,7 +37,7 @@ function hiddenKind(kind: SurfaceKind): boolean {
 
 /** The cards this device offers: CARDS minus the ones it put away. */
 export function offeredCards(): { kind: SurfaceKind; key: string }[] {
-  return CARDS.filter((card) => !hiddenKind(card.kind));
+  return CARDS.filter((card) => (card.kind !== 'design' || experimentOn('design')) && !hiddenKind(card.kind));
 }
 
 /** The name of a kind, which a card, a tab and the new-surface menu all read. */
@@ -64,7 +65,8 @@ export function kindName(kind: SurfaceKind): string {
  * the trace read what only the owner may ask for.
  */
 export function available(kind: SurfaceKind, inShell: boolean, owner: boolean): boolean {
-  if (kind === 'design' || kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
+  if (kind === 'design') return experimentOn('design');
+  if (kind === 'desk' || kind === 'agents' || kind === 'messages' || kind === 'changes' || kind === 'files' || kind === 'file' || kind === 'device' || kind === 'window' || kind === 'agent-browser' || kind === 'council' || kind === 'plugin') return true;
   return kind === 'browser' ? inShell : owner;
 }
 

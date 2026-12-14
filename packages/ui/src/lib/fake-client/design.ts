@@ -5,11 +5,13 @@ import {
   DESIGN_HTML_MAX_BYTES,
   DESIGN_VERSION,
   designDocumentError,
+  experimentRefusal,
   safeDesignFramePath,
   slugifyDesignTitle,
   validDesignId,
   validDesignSlug,
   type DesignAnnotation,
+  type DesignAnnotationAuthor,
   type DesignBundle,
   type DesignDocument,
   type DesignFrame,
@@ -212,6 +214,7 @@ export function seedDesigns(): Map<string, FakeDesignRecord> {
         selector: '.btn-primary',
         elementText: 'Create artboard',
         text: 'Increase contrast on the primary CTA hover state.',
+        author: 'user',
         createdAt: T0,
       },
     ],
@@ -232,7 +235,19 @@ export function seedDesigns(): Map<string, FakeDesignRecord> {
 }
 
 export function designMethods(ctx: FakeContext) {
+  function checkExperiment(): void {
+    const denied = experimentRefusal('design', ctx.core.version);
+    if (denied !== null) throw refusal(denied);
+  }
+
+  function callerAuthor(): DesignAnnotationAuthor {
+    if (ctx.bus.principal === 'agent') return 'agent';
+    if (ctx.bus.principal === 'session') return 'device';
+    return 'user';
+  }
+
   function forThread(threadId: string) {
+    checkExperiment();
     const { cwd } = ctx.thread(threadId);
     let designs = ctx.designs.get(cwd);
     if (!designs) {
@@ -401,6 +416,10 @@ export function designMethods(ctx: FakeContext) {
       const designs = forThread(params.threadId);
       const found = designs.get(params.slug);
       if (!found) throw ctx.notFound('design', params.slug);
+      const author = callerAuthor();
+      if (author === 'device' && (params.removeId || params.resolveId)) {
+        throw refusal('Paired devices may only add design pins; only the owner can resolve or remove them.');
+      }
       const now = Math.max(ctx.now(), found.document.updatedAt + 1);
       let annotations = [...found.document.annotations];
       if (params.removeId) annotations = annotations.filter((a) => a.id !== params.removeId);
@@ -418,6 +437,9 @@ export function designMethods(ctx: FakeContext) {
           ? params.annotation.id
           : `pin_${++ctx.seq}`;
         const idx = annotations.findIndex((a) => a.id === id);
+        if (author === 'device' && idx >= 0) {
+          throw refusal('Paired devices may only add new design pins.');
+        }
         const nextItem: DesignAnnotation = {
           id,
           frameId: params.annotation.frameId,
@@ -427,7 +449,8 @@ export function designMethods(ctx: FakeContext) {
           ...(params.annotation.elementText ? { elementText: params.annotation.elementText } : {}),
           text: params.annotation.text,
           ...(params.annotation.stroke ? { stroke: params.annotation.stroke } : {}),
-          ...(params.annotation.resolved !== undefined ? { resolved: params.annotation.resolved } : {}),
+          ...(author !== 'device' && params.annotation.resolved !== undefined ? { resolved: params.annotation.resolved } : {}),
+          author,
           createdAt: idx >= 0 ? annotations[idx]!.createdAt : now,
         };
         if (idx >= 0) {

@@ -82,6 +82,7 @@ export const strings = {
     editContrastLow: 'Low',
     editInterrupted: 'The design changed before the edit finished. Check the latest version and retry.',
     editMissing: 'Could not save your edit. "{title}" is no longer available.',
+    editScriptedDisabled: 'Direct Edit is disabled for artboards with scripts. Edit the source file or ask the agent instead.',
     editContrast: 'Contrast',
     editDuplicate: 'Duplicate',
     editDelete: 'Delete',

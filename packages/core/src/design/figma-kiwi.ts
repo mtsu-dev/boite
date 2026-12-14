@@ -4,7 +4,9 @@
  * Loaded lazily by `importers.ts` so core startup pays nothing.
  */
 import { inflateRawSync, zstdDecompressSync } from 'node:zlib';
-import { DESIGN_IMPORT_MAX_BYTES, slugifyDesignTitle } from '@boite/contracts';
+import { DESIGN_FRAMES_MAX, DESIGN_IMPORT_MAX_BYTES, markFeature, slugifyDesignTitle } from '@boite/contracts';
+
+markFeature('boite-feature:design');
 
 const MAX_KIWI_DEFS = 4096;
 const MAX_KIWI_FIELDS = 4096;
@@ -101,6 +103,7 @@ interface KiwiDef {
   name: string;
   kind: 0 | 1 | 2; // 0=ENUM, 1=STRUCT, 2=MESSAGE
   fields: KiwiField[];
+  fieldByValue: Map<number, KiwiField>;
 }
 
 class KiwiReader {
@@ -178,14 +181,17 @@ function decodeKiwiSchema(bytes: Uint8Array): KiwiDef[] {
     }
     totalFields += fieldCount;
     const fields: KiwiField[] = [];
+    const fieldByValue = new Map<number, KiwiField>();
     for (let j = 0; j < fieldCount; j += 1) {
       const fname = r.readString();
       const type = r.readVarInt();
       const isArray = (r.readByte() & 1) !== 0;
       const value = r.readVarUint();
-      fields.push({ name: fname, type, isArray, value });
+      const field: KiwiField = { name: fname, type, isArray, value };
+      fields.push(field);
+      if (!fieldByValue.has(value)) fieldByValue.set(value, field);
     }
-    defs.push({ name, kind, fields });
+    defs.push({ name, kind, fields, fieldByValue });
   }
   return defs;
 }
@@ -210,7 +216,7 @@ function decodeKiwiValue(
   if (!def) throw new Error(`unknown kiwi type ${type}`);
   if (def.kind === 0) {
     const code = r.readVarUint();
-    return def.fields.find((f) => f.value === code)?.name ?? code;
+    return def.fieldByValue.get(code)?.name ?? code;
   }
   const readArray = (fieldType: number): unknown[] => {
     const len = r.readVarUint();
@@ -233,7 +239,7 @@ function decodeKiwiValue(
   for (;;) {
     const tag = r.readVarUint();
     if (tag === 0) break;
-    const f = def.fields.find((field) => field.value === tag);
+    const f = def.fieldByValue.get(tag);
     if (!f) throw new Error(`unknown kiwi field tag ${tag} on ${def.name}`);
     out[f.name] = f.isArray ? readArray(f.type) : decodeKiwiValue(r, defs, f.type, depth + 1, budget);
   }
@@ -526,7 +532,7 @@ function mapAlign(value: string | undefined): string | undefined {
 export function figmaFramesToHtml(
   frames: FigmaNode[],
   assetMap: ReadonlyMap<string, string> = new Map(),
-): { frames: RenderedFigmaFrame[]; tokensCss: string; tokenCount: number } {
+): { frames: RenderedFigmaFrame[]; tokensCss: string; tokenCount: number; truncatedFrames: number } {
   const colorVars = new Map<string, string>();
   const fontVars = new Map<string, string>();
   let colorIndex = 0;
@@ -623,7 +629,9 @@ export function figmaFramesToHtml(
   };
 
   const usedIds = new Set<string>();
-  const rendered: RenderedFigmaFrame[] = frames.map((frame, index) => {
+  const capped = frames.slice(0, DESIGN_FRAMES_MAX);
+  const truncatedFrames = Math.max(0, frames.length - capped.length);
+  const rendered: RenderedFigmaFrame[] = capped.map((frame, index) => {
     const base = slugifyDesignTitle(frame.name) || `frame-${index + 1}`;
     let id = base;
     let suffix = 2;
@@ -661,5 +669,6 @@ ${body}
     frames: rendered,
     tokensCss: `${tokenLines.join('\n')}\n`,
     tokenCount: colorVars.size + fontVars.size,
+    truncatedFrames,
   };
 }

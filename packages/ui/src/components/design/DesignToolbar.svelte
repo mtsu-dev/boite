@@ -15,10 +15,12 @@
     SlidersHorizontal,
     Trash2
   } from '@lucide/svelte';
-  import type { DesignDocument, DesignSummary } from '@boite/contracts';
+  import { markFeature, type DesignDocument, type DesignSummary } from '@boite/contracts';
   import { fill, strings } from '../../lib/strings';
   import Menu from '../Menu.svelte';
   import type { DesignTool } from './DesignArtboard.svelte';
+
+  markFeature('boite-feature:design');
 
   let {
     summaries,
@@ -252,7 +254,7 @@
     font-size: 10px;
     font-weight: 500;
     padding: 2px 6px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--color-surface-2);
     border: 1px solid var(--color-border);
     color: var(--color-muted-foreground);

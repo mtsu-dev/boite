@@ -50,6 +50,8 @@ test('copy keeps both the typed prompt and its design feedback', async () => {
     };
     mounted = mount(UserMessage, { target: document.body, props: { store, message, turn: undefined, accepted: true, responded: true } });
     flushSync();
+    const chip = document.querySelector<HTMLButtonElement>('[data-testid=design-pin-part]')!;
+    expect(chip.disabled).toBe(true);
     document.querySelector<HTMLButtonElement>('[data-testid=message-copy]')!.click();
     expect(writeText).toHaveBeenCalledWith('Review this\n\n#1 Home: Move up');
   } finally {

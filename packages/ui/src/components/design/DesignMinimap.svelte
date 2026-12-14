@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { DesignAnnotation, DesignFrame } from '@boite/contracts';
+  import { markFeature, type DesignAnnotation, type DesignFrame } from '@boite/contracts';
   import type { Camera } from '../../lib/design/camera.svelte';
   import { framesBounds } from '../../lib/design/view';
   import { strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   const MAP_W = 148;
   const MAP_H = 92;

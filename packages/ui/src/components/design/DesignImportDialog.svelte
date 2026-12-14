@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Code2, FileUp, Link2, X } from '@lucide/svelte';
-  import type { DesignImportSource } from '@boite/contracts';
+  import { markFeature, type DesignImportSource } from '@boite/contracts';
   import { fileToImportSource } from '../../lib/design/io';
   import { strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   type ImportTab = 'file' | 'figma-url' | 'html';
 

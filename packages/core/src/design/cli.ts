@@ -3,15 +3,17 @@
  * open multi-artboard designs stored under `.boite/designs/<slug>/`.
  */
 import { extname, isAbsolute, resolve } from 'node:path';
-import { slugifyDesignTitle } from '@boite/contracts';
+import { markFeature, slugifyDesignTitle } from '@boite/contracts';
 import type { DesignDevice, DesignFrame, DesignImportSource } from '@boite/contracts';
 import type { CoreClient } from '../client.ts';
+
+markFeature('boite-feature:design');
 
 type Printer = (lines: string[], value: unknown) => void;
 
 const ALLOWED_IMPORT_KINDS = new Set(['figma-file', 'claude-design', 'figma-api', 'html']);
 
-const DESIGN_HELP = `usage: boite design <action> [args]
+export const DESIGN_HELP = `usage: boite design <action> [args]
 
   list                                     list designs in .boite/designs/
   create <title> [--slug s] [--from-project]
@@ -25,13 +27,13 @@ const DESIGN_HELP = `usage: boite design <action> [args]
                                            connect two artboards with a flow arrow
   frame remove <slug> <id>                 remove an artboard from the canvas
   import <path-or-figma-url> [--slug s] [--title t] [--kind figma-file|claude-design|figma-api|html] [--token t]
-                                           import .fig, Figma URL, Claude Design .zip/.html, or HTML
+                                           import .fig, Figma URL, Claude Design .zip/.html, or HTML (file paths must be inside this checkout)
   extract [slug] [--slug s]                extract CSS tokens and components from this repo
   resolve <slug> <annotation-id> [--reopen]
                                            mark a user pin/annotation resolved (or reopen it)
 
 Files live in .boite/designs/<slug>/ (design.json, tokens.css, frames/*.html, assets/*).
-Editing any file there directly live-reloads the user's canvas.`;
+Edit tokens.css or frames/*.html directly to live-reload; use boite design for design.json changes.`;
 
 interface FlagMap {
   positional: string[];

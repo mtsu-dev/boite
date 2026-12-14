@@ -2,6 +2,7 @@ import { secureId } from './secure-id';
 import { tick } from 'svelte';
 import { previewReferencesError, type PreviewReference } from '@boite/contracts';
 import { browserBridge, type BrowserEvent } from './browser-bridge';
+import { isExperimentEnabled } from './experiments';
 import { rightPanel } from './right-panel.svelte';
 import type { Store } from './store.svelte';
 import { strings } from './strings';
@@ -30,6 +31,7 @@ export async function showPreviewReference(store: Store, threadId: string, refer
   const ownsThread = () => store.client === client && store.machineId === machineId && store.openThread?.id === threadId;
   if (previewReferencesError([reference])) throw failure('unavailable');
   if (reference.design) {
+    if (!isExperimentEnabled('design')) throw failure('unavailable');
     if (store.openThread?.id !== threadId) await store.open(threadId);
     if (!ownsThread()) throw failure('unavailable');
     const panel = rightPanel.for(store.threadKey(threadId));

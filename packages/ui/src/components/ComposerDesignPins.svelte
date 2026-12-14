@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ArrowUpRight, PenTool, X } from '@lucide/svelte';
-  import type { PreviewReference } from '@boite/contracts';
+  import { markFeature, type PreviewReference } from '@boite/contracts';
   import { Closing } from '../lib/closing.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
+
+  markFeature('boite-feature:design');
 
   /** Attached Design annotation pins above the composer box, matching ComposerAttachments. */
   let { pins, store, threadId, compactTop = false, onremove, onfocus }: {
@@ -197,7 +199,7 @@
     min-width: 24px;
     height: 24px;
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--color-accent-soft);
     color: var(--color-accent);
     font-size: var(--text-xs);

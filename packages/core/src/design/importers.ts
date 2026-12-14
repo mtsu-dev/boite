@@ -10,6 +10,7 @@ import {
   DESIGN_HTML_MAX_BYTES,
   DESIGN_IMPORT_MAX_BYTES,
   DESIGN_VERSION,
+  markFeature,
   slugifyDesignTitle,
 } from '@boite/contracts';
 import type {
@@ -21,6 +22,10 @@ import type {
 } from '@boite/contracts';
 import { refused } from '../errors.ts';
 import { existingInside } from '../workdir.ts';
+
+markFeature('boite-feature:design');
+
+const MAX_CSS_SCAN_CHARS = 512 * 1024;
 
 export interface ImportedDesignData {
   document: DesignDocument;
@@ -99,16 +104,22 @@ function isZipBytes(bytes: Uint8Array): boolean {
 export function extractCssVariables(text: string): { tokensCss: string; vars: Array<{ name: string; value: string }> } {
   const vars = new Map<string, string>();
   const styles: string[] = [];
-  if (text.includes('<style')) {
+  const bounded = text.length > MAX_CSS_SCAN_CHARS ? text.slice(0, MAX_CSS_SCAN_CHARS) : text;
+  if (bounded.includes('<style')) {
     const re = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) styles.push(m[1] ?? '');
+    while ((m = re.exec(bounded)) !== null) styles.push(m[1] ?? '');
   } else {
-    styles.push(text);
+    styles.push(bounded);
   }
   const propRe = /(--[A-Za-z0-9_-]{1,64})\s*:\s*([^;{}]+?)(?:;|(?=\s*\}))/g;
+  let scanned = 0;
   for (const rawCss of styles) {
-    const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const remaining = MAX_CSS_SCAN_CHARS - scanned;
+    if (remaining <= 0) break;
+    const slice = rawCss.length > remaining ? rawCss.slice(0, remaining) : rawCss;
+    scanned += slice.length;
+    const css = slice.replace(/\/\*[\s\S]*?\*\//g, '');
     let m: RegExpExecArray | null;
     while ((m = propRe.exec(css)) !== null) {
       const name = m[1]!;
@@ -238,7 +249,10 @@ function rewriteAssetRefs(html: string, assetPaths: Map<string, string>): string
   return out;
 }
 
-function layoutImportedFrames(rawFrames: RawFrame[]): { frames: DesignFrame[]; htmlById: Record<string, string> } {
+function layoutImportedFrames(
+  rawFrames: RawFrame[],
+  warnings: string[],
+): { frames: DesignFrame[]; htmlById: Record<string, string> } {
   const frames: DesignFrame[] = [];
   const htmlById: Record<string, string> = {};
   const usedIds = new Set<string>();
@@ -247,7 +261,18 @@ function layoutImportedFrames(rawFrames: RawFrame[]): { frames: DesignFrame[]; h
   let rowHeight = 0;
   const maxRowWidth = 4200;
 
+  if (rawFrames.length > DESIGN_FRAMES_MAX) {
+    warnings.push(`Imported the first ${DESIGN_FRAMES_MAX} of ${rawFrames.length} frames.`);
+  }
+  const multiFrame = rawFrames.length > 1;
+
   for (const [index, raw] of rawFrames.slice(0, DESIGN_FRAMES_MAX).entries()) {
+    if (multiFrame && Buffer.byteLength(raw.html, 'utf8') > DESIGN_HTML_MAX_BYTES) {
+      warnings.push(
+        `Skipped frame "${(raw.title || `Frame ${index + 1}`).slice(0, 80)}" because its HTML exceeds ${Math.round(DESIGN_HTML_MAX_BYTES / 1024)} KB.`,
+      );
+      continue;
+    }
     let id = slugifyDesignTitle(raw.id || raw.title || `frame-${index + 1}`).slice(0, 48);
     if (!id) id = `frame-${index + 1}`;
     let unique = id;
@@ -277,6 +302,9 @@ function layoutImportedFrames(rawFrames: RawFrame[]): { frames: DesignFrame[]; h
     cursorX += dims.width + FRAME_GAP;
     rowHeight = Math.max(rowHeight, dims.height);
   }
+  if (multiFrame && frames.length === 0) {
+    throw refused(`all imported frames exceed ${DESIGN_HTML_MAX_BYTES} bytes`, {});
+  }
   return { frames, htmlById };
 }
 
@@ -291,7 +319,7 @@ function buildDocument(
   assets: Record<string, Uint8Array>,
   warnings: string[],
 ): ImportedDesignData {
-  const { frames, htmlById } = layoutImportedFrames(rawFrames);
+  const { frames, htmlById } = layoutImportedFrames(rawFrames, warnings);
   const now = Date.now();
   const document: DesignDocument = {
     version: DESIGN_VERSION,
@@ -488,6 +516,9 @@ async function importFigmaFile(
     try {
       const nodes = decodeFigKiwiBuffer(canvasBytes);
       const rendered = figmaFramesToHtml(nodes, assetMap);
+      if (rendered.truncatedFrames > 0) {
+        warnings.push(`Imported the first ${DESIGN_FRAMES_MAX} of ${DESIGN_FRAMES_MAX + rendered.truncatedFrames} frames.`);
+      }
       tokensCss = rendered.tokensCss;
       vars = extractCssVariables(tokensCss).vars;
       rawFrames = rendered.frames.map((f) => ({
@@ -593,6 +624,10 @@ async function importFigmaApi(
     throw refused(`Failed to convert Figma API document: ${(error as Error).message}`, { fileKey });
   }
 
+  const warnings: string[] = [];
+  if (rendered.truncatedFrames > 0) {
+    warnings.push(`Imported the first ${DESIGN_FRAMES_MAX} of ${DESIGN_FRAMES_MAX + rendered.truncatedFrames} frames.`);
+  }
   const payloadName = typeof payload.name === 'string' ? payload.name.trim() : '';
   const title = titleOpt?.trim() || payloadName || `Figma ${fileKey}`;
   const slug = slugOpt?.trim() || slugifyDesignTitle(title);
@@ -607,7 +642,7 @@ async function importFigmaApi(
   }));
   const origin = new URL(`https://www.figma.com/design/${fileKey}`);
   if (nodeId) origin.searchParams.set('node-id', nodeId);
-  return buildDocument(slug, title, 'figma-api', origin.href, rawFrames, rendered.tokensCss, vars, {}, []);
+  return buildDocument(slug, title, 'figma-api', origin.href, rawFrames, rendered.tokensCss, vars, {}, warnings);
 }
 
 async function importFigmaClipboard(
@@ -631,6 +666,9 @@ async function importFigmaClipboard(
       const bytes = decodeBase64(rawBuffer, 'figma-clipboard buffer');
       const nodes = decodeFigKiwiBuffer(bytes);
       const rendered = figmaFramesToHtml(nodes);
+      if (rendered.truncatedFrames > 0) {
+        warnings.push(`Imported the first ${DESIGN_FRAMES_MAX} of ${DESIGN_FRAMES_MAX + rendered.truncatedFrames} frames.`);
+      }
       if (rendered.frames.length > 0) {
         const vars = extractCssVariables(rendered.tokensCss).vars;
         const rawFrames = rendered.frames.map((f) => ({

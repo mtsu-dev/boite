@@ -12,7 +12,7 @@ import { reconcileRows, unlistedPanels } from '../thread-rows';
 import { work } from '../work-prefs.svelte';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
-import { heardBuild } from '../experiments';
+import { heardBuild, isExperimentEnabled } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
 import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
@@ -250,7 +250,7 @@ export class Connection {
     const name = cut < 0 ? kind : kind.slice(0, cut);
     const path = cut < 0 ? '' : kind.slice(cut + 1);
     if (name === 'changes') panel.openChanges(path === '' ? undefined : path);
-    else if (name === 'design') panel.openDesign(path === '' ? undefined : path);
+    else if (name === 'design' && isExperimentEnabled('design')) panel.openDesign(path === '' ? undefined : path);
     else if (name === 'files') panel.openFiles(path === '' ? undefined : path);
     else if (name === 'file' && path !== '') panel.openFile(path);
     else if (name === 'tasks') panel.openTasks();

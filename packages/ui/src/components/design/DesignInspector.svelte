@@ -1,9 +1,11 @@
 <script lang="ts">
   import { Check, Copy, RotateCcw, RotateCw, Send, Sliders, Sparkles, Trash2, X } from '@lucide/svelte';
-  import type { DesignAnnotation, DesignDocument, DesignTweak } from '@boite/contracts';
+  import { markFeature, type DesignAnnotation, type DesignDocument, type DesignTweak } from '@boite/contracts';
   import { contrast, normalizeHex } from '../../lib/color-math';
   import type { SelectedElementInfo } from '../../lib/design/frame-doc';
   import { fill, strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   export type InspectorTab = 'tweaks' | 'edit' | 'pins';
 
@@ -14,6 +16,7 @@
     narrow = false,
     tweakPreview = {},
     selectedElement,
+    directEditDisabled = false,
     canUndo,
     canRedo,
     ontweak,
@@ -36,6 +39,7 @@
     narrow?: boolean;
     tweakPreview?: Record<string, string>;
     selectedElement: SelectedElementInfo | null;
+    directEditDisabled?: boolean;
     canUndo: boolean;
     canRedo: boolean;
     ontweak: (tweak: DesignTweak, nextValue: string, commit: boolean) => void;
@@ -209,83 +213,89 @@
         </div>
       {/if}
     {:else if tab === 'edit'}
-      <div class="undo-bar">
-        <button type="button" class="mini-btn" disabled={!canUndo} onclick={onundo} title={strings.design.editUndo}>
-          <RotateCcw size={13} strokeWidth={1.8} /> {strings.design.editUndo}
-        </button>
-        <button type="button" class="mini-btn" disabled={!canRedo} onclick={onredo} title={strings.design.editRedo}>
-          <RotateCw size={13} strokeWidth={1.8} /> {strings.design.editRedo}
-        </button>
-      </div>
-
-      {#if !selectedElement}
-        <div class="empty">
-          <p>{strings.design.noSelection}</p>
+      {#if directEditDisabled}
+        <div class="empty" data-testid="design-edit-scripted">
+          <p>{strings.design.editScriptedDisabled}</p>
         </div>
       {:else}
-        <div class="el-head">
-          <code class="el-tag">&lt;{selectedElement.tag}&gt;</code>
-          <span class="el-sel" title={selectedElement.selector}>{selectedElement.selector}</span>
+        <div class="undo-bar">
+          <button type="button" class="mini-btn" disabled={!canUndo} onclick={onundo} title={strings.design.editUndo}>
+            <RotateCcw size={13} strokeWidth={1.8} /> {strings.design.editUndo}
+          </button>
+          <button type="button" class="mini-btn" disabled={!canRedo} onclick={onredo} title={strings.design.editRedo}>
+            <RotateCw size={13} strokeWidth={1.8} /> {strings.design.editRedo}
+          </button>
         </div>
 
-        {#if contrastRatio !== null}
-          <div class="contrast-pill" class:pass={contrastRatio >= 4.5} class:warn={contrastRatio < 4.5}>
-            <span>{strings.design.editContrast}</span>
-            <strong>{contrastRatio.toFixed(1)}:1 {contrastRatio >= 4.5 ? 'AA' : strings.design.editContrastLow}</strong>
+        {#if !selectedElement}
+          <div class="empty">
+            <p>{strings.design.noSelection}</p>
+          </div>
+        {:else}
+          <div class="el-head">
+            <code class="el-tag">&lt;{selectedElement.tag}&gt;</code>
+            <span class="el-sel" title={selectedElement.selector}>{selectedElement.selector}</span>
+          </div>
+
+          {#if contrastRatio !== null}
+            <div class="contrast-pill" class:pass={contrastRatio >= 4.5} class:warn={contrastRatio < 4.5}>
+              <span>{strings.design.editContrast}</span>
+              <strong>{contrastRatio.toFixed(1)}:1 {contrastRatio >= 4.5 ? 'AA' : strings.design.editContrastLow}</strong>
+            </div>
+          {/if}
+
+          <label class="field">
+            <span>{strings.design.editText}</span>
+            <input
+              type="text"
+              class="text-in"
+              value={selectedElement.text}
+              onchange={(e) => onpatchtext((e.currentTarget as HTMLInputElement).value)}
+            />
+          </label>
+
+          <div class="two-col">
+            {#each colorFields as [property, label, fallback]}
+              {@const color = selectedElement.styles[property]}
+              <label class="field">
+                <span>{strings.design[label]}</span>
+                <span class="swatch-grid">
+                  <span class="swatch" style:background-color={color}>
+                    <input
+                      type="color"
+                      value={rgbToHex(color) ?? resolveTokenHex(fallback)}
+                      oninput={(e) => onpatchstyle(property, e.currentTarget.value, false)}
+                      onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
+                    />
+                  </span>
+                </span>
+              </label>
+            {/each}
+          </div>
+
+          <div class="two-col">
+            {#each textFields as [property, label]}
+              <label class="field" class:wide={property === 'borderRadius'}>
+                <span>{strings.design[label]}</span>
+                <input
+                  type="text"
+                  class="text-in"
+                  value={selectedElement.styles[property]}
+                  onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
+                />
+              </label>
+            {/each}
+          </div>
+
+          <div class="el-actions">
+            <button type="button" class="mini-btn" onclick={onduplicateel}>
+              <Copy size={13} strokeWidth={1.8} /> {strings.design.editDuplicate}
+            </button>
+            <button type="button" class="mini-btn danger" onclick={ondeleteel}>
+              <Trash2 size={13} strokeWidth={1.8} /> {strings.design.editDelete}
+            </button>
           </div>
         {/if}
-
-        <label class="field">
-          <span>{strings.design.editText}</span>
-          <input
-            type="text"
-            class="text-in"
-            value={selectedElement.text}
-            onchange={(e) => onpatchtext((e.currentTarget as HTMLInputElement).value)}
-          />
-        </label>
-
-        <div class="two-col">
-          {#each colorFields as [property, label, fallback]}
-            {@const color = selectedElement.styles[property]}
-            <label class="field">
-              <span>{strings.design[label]}</span>
-              <span class="swatch-grid">
-                <span class="swatch" style:background-color={color}>
-                  <input
-                    type="color"
-                    value={rgbToHex(color) ?? resolveTokenHex(fallback)}
-                    oninput={(e) => onpatchstyle(property, e.currentTarget.value, false)}
-                    onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
-                  />
-                </span>
-              </span>
-            </label>
-          {/each}
-        </div>
-
-        <div class="two-col">
-          {#each textFields as [property, label]}
-            <label class="field" class:wide={property === 'borderRadius'}>
-              <span>{strings.design[label]}</span>
-              <input
-                type="text"
-                class="text-in"
-                value={selectedElement.styles[property]}
-                onchange={(e) => onpatchstyle(property, e.currentTarget.value, true)}
-              />
-            </label>
-          {/each}
-        </div>
-
-        <div class="el-actions">
-          <button type="button" class="mini-btn" onclick={onduplicateel}>
-            <Copy size={13} strokeWidth={1.8} /> {strings.design.editDuplicate}
-          </button>
-          <button type="button" class="mini-btn danger" onclick={ondeleteel}>
-            <Trash2 size={13} strokeWidth={1.8} /> {strings.design.editDelete}
-          </button>
-        </div>
       {/if}
     {:else}
       <button
@@ -315,15 +325,17 @@
                 {#if pin.selector}<code class="pin-sel">{pin.selector}</code>{/if}
                 <p class="pin-text">{pin.text}</p>
               </button>
-              <div class="pin-foot">
-                <button type="button" class="mini-btn" onclick={() => onresolvepin(pin)}>
-                  <Check size={12} strokeWidth={2} />
-                  {pin.resolved ? strings.design.pinReopen : strings.design.pinResolve}
-                </button>
-                <button type="button" class="mini-btn danger" aria-label={strings.design.pinDelete} onclick={() => ondeletepin(pin)}>
-                  <Trash2 size={12} strokeWidth={1.8} />
-                </button>
-              </div>
+              {#if owner}
+                <div class="pin-foot">
+                  <button type="button" class="mini-btn" onclick={() => onresolvepin(pin)}>
+                    <Check size={12} strokeWidth={2} />
+                    {pin.resolved ? strings.design.pinReopen : strings.design.pinResolve}
+                  </button>
+                  <button type="button" class="mini-btn danger" aria-label={strings.design.pinDelete} onclick={() => ondeletepin(pin)}>
+                    <Trash2 size={12} strokeWidth={1.8} />
+                  </button>
+                </div>
+              {/if}
             </div>
           {/each}
         </div>
@@ -410,7 +422,7 @@
     font-size: 10px;
     line-height: 1.3;
     padding: 1px 5px;
-    border-radius: 999px;
+    border-radius: var(--radius-full);
     background: var(--color-hover);
     color: var(--color-muted-foreground);
   }

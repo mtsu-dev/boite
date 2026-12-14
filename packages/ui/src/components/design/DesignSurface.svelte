@@ -1,24 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
-    DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT,
-    type DesignRpcMethods,
-    type DesignBundle,
-    type DesignDocument,
-    type DesignFrame,
-    type DesignImportSource,
-    type DesignStrokePoint,
-    type DesignSummary,
-    type DesignTweak,
-    type PreviewReference
+    DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_ROOT, markFeature,
+    type DesignRpcMethods, type DesignBundle, type DesignDocument, type DesignFrame,
+    type DesignImportSource, type DesignStrokePoint, type DesignSummary, type DesignTweak, type PreviewReference
   } from '@boite/contracts';
   import { Camera } from '../../lib/design/camera.svelte';
   import {
-    buildFrameSrcdoc,
-    restoreDesignAssets,
-    type DesignBridgeMessage,
-    type DesignBridgeMode,
-    type SelectedElementInfo
+    buildFrameSrcdoc, frameHasScripts, restoreDesignAssets,
+    type DesignBridgeMessage, type DesignBridgeMode, type SelectedElementInfo
   } from '../../lib/design/frame-doc';
   import { buildPresetFrame, DesignEditQueue, designPinsToReferences, fileToImportSource, nextDuplicateFrameId } from '../../lib/design/io';
   import { framesBounds } from '../../lib/design/view';
@@ -37,21 +27,17 @@
   import DesignToolbar from './DesignToolbar.svelte';
   import DesignZoom from './DesignZoom.svelte';
 
-  let {
-    store,
-    surface,
-    panel
-  }: {
-    store: Store;
-    surface: Surface;
-    panel: BoundPanel;
-  } = $props();
+  markFeature('boite-feature:design');
+
+  let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
   const cam = new Camera();
   const iframes = new Map<string, HTMLIFrameElement>();
   const iframeListeners = new Map<string, { el: HTMLIFrameElement; fn: () => void }>();
   const frameNonces = new Map<string, string>();
   let edits = new DesignEditQueue();
+  let loadSeq = 0;
+  let queueKey = '';
 
   function nonceFor(frameId: string): string {
     let n = frameNonces.get(frameId);
@@ -109,6 +95,10 @@
   );
   let openPinCount = $derived(doc ? doc.annotations.filter((a) => !a.resolved).length : 0);
   let invK = $derived(Math.min(4.5, Math.max(0.75, 1 / Math.max(0.15, cam.view.k))));
+  let directEditDisabled = $derived.by(() => {
+    const fid = selectedElement?.frameId ?? selectedFrameId;
+    return Boolean(bundle && fid && frameHasScripts(bundle.frames[fid] ?? ''));
+  });
 
   let httpOrigin = $derived(store.endpointUrl ?? '');
 
@@ -267,9 +257,13 @@
     const client = store.client;
     const tid = threadId;
     if (!client || !tid) { loading = false; return; }
-    const request = new DesignEditQueue();
-    edits = request;
-    const stale = () => request !== edits || client !== store.client || tid !== threadId;
+    const seq = ++loadSeq;
+    const nextKey = `${tid}:${preferSlug ?? surface.slug ?? ''}`;
+    if (nextKey !== queueKey || editError !== undefined || !edits.busy) {
+      edits = new DesignEditQueue();
+      queueKey = nextKey;
+    }
+    const stale = () => seq !== loadSeq || client !== store.client || tid !== threadId;
     loading = !bundle;
     error = null;
     try {
@@ -297,6 +291,7 @@
       if (editError !== undefined) showError(editError);
       const switched = bundle?.document.slug !== next.document.slug;
       bundle = next;
+      queueKey = `${tid}:${next.document.slug}`;
       srcdocHtml = { ...next.frames };
       srcdocTweaks = [...next.document.tweaks];
       if (surface.slug !== slug) panel.update(surface.id, { slug });
@@ -341,7 +336,7 @@
     return client.on('design.updated', (ev) => {
       if (ev.threadId !== tid) return;
       const activeSlug = untrack(() => bundle?.document.slug);
-      if (activeSlug === ev.slug && !ev.disk && edits.defer(ev.at)) return;
+      if (activeSlug === ev.slug && edits.defer(ev.at, Boolean(ev.disk))) return;
       if (!activeSlug || activeSlug === ev.slug) void loadListAndOpen(ev.slug);
       else void client.call('design.list', { threadId: tid }).then((l) => (summaries = l)).catch(() => undefined);
     });
@@ -389,7 +384,9 @@
         };
         if (changedTarget) { inspectorOpen = true; inspectorTab = 'edit'; }
       } else if (msg.type === 'edited' && effectiveTool === 'edit' && store.owner && typeof msg.html === 'string') {
-        if (bundle) void commitFrameHtml(msg.frameId, restoreDesignAssets(msg.html, bundle.assetUrls, httpOrigin), true, false);
+        if (bundle && !frameHasScripts(bundle.frames[msg.frameId] ?? '')) {
+          void commitFrameHtml(msg.frameId, restoreDesignAssets(msg.html, bundle.assetUrls, httpOrigin), true, false);
+        }
       }
     };
     window.addEventListener('message', onMessage);
@@ -639,8 +636,8 @@
         ? { ...f, x: Math.round(dragStart.origX + dx), y: Math.round(dragStart.origY + dy) }
         : {
             ...f,
-            width: Math.max(240, Math.min(4000, Math.round(dragStart.origW + dx))),
-            height: Math.max(160, Math.min(6000, Math.round(dragStart.origH + dy)))
+            width: Math.max(120, Math.min(8000, Math.round(dragStart.origW + dx))),
+            height: Math.max(80, Math.min(12000, Math.round(dragStart.origH + dy)))
           };
     });
     bundle = { ...bundle, document: { ...bundle.document, frames } };
@@ -857,6 +854,7 @@
         narrow={narrow || compactPanel}
         {tweakPreview}
         {selectedElement}
+        {directEditDisabled}
         canUndo={htmlUndo.length > 0}
         canRedo={htmlRedo.length > 0}
         ontweak={handleTweak}

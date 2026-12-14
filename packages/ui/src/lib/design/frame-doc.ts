@@ -6,7 +6,14 @@
  * - Direct Edit (inline text editing, element style inspection & patching, duplicate/delete)
  * - Highlighting an element referenced from chat
  */
-import type { DesignTweak } from '@boite/contracts';
+import { markFeature, type DesignTweak } from '@boite/contracts';
+
+markFeature('boite-feature:design');
+
+/** Frames with `<script>` tags render/mutate their DOM at runtime and cannot round-trip cleanly via Direct Edit. */
+export function frameHasScripts(html: string): boolean {
+  return /<script\b/i.test(html);
+}
 
 export type DesignBridgeMode = 'idle' | 'pick' | 'edit';
 
@@ -69,7 +76,7 @@ function sanitizeAccent(accent?: string): string {
 
 // Serialized into srcdoc after bundling. Keep this function self-contained so
 // the iframe can run it without importing the host or sharing its origin.
-function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: string; accent: string }) {
+function artboardBridge({ frameId, nonce, accent, editable }: { frameId: string; nonce: string; accent: string; editable: boolean }) {
   let mode: DesignBridgeMode = 'idle';
   let selected: Element | null = null;
   let box: HTMLDivElement | undefined;
@@ -123,7 +130,19 @@ function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: st
   }
 
   function emitHtml() {
+    if (!editable) return;
     const clone = document.documentElement.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('meta[data-boite-tokens-href]').forEach((n) => {
+      const href = n.getAttribute('data-boite-tokens-href');
+      if (href) {
+        const link = document.createElement('link');
+        link.setAttribute('rel', 'stylesheet');
+        link.setAttribute('href', href);
+        n.replaceWith(link);
+      } else {
+        n.remove();
+      }
+    });
     clone.querySelectorAll('[data-boite-bridge],[data-boite-overlay],[data-boite-tokens]').forEach(n => n.remove());
     clone.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'));
     send('edited', { html: '<!doctype html>\n' + clone.outerHTML });
@@ -155,7 +174,7 @@ function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: st
   }, true);
   document.addEventListener('dblclick', e => {
     const el = target(e);
-    if (mode !== 'edit' || !(el instanceof HTMLElement)) return;
+    if (!editable || mode !== 'edit' || !(el instanceof HTMLElement)) return;
     e.preventDefault();
     e.stopPropagation();
     selected = el;
@@ -191,7 +210,7 @@ function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: st
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       showRect(el);
       setTimeout(() => { if (mode === 'idle' && box) box.style.display = 'none'; }, 1600);
-    } else if (selected && mode === 'edit') {
+    } else if (editable && selected && mode === 'edit') {
       if (m.type === 'patch-style' && m.prop) {
         Object.assign((selected as HTMLElement).style, { [m.prop]: m.value || '' });
       } else if (m.type === 'patch-text') {
@@ -211,8 +230,8 @@ function artboardBridge({ frameId, nonce, accent }: { frameId: string; nonce: st
   });
 }
 
-function bridgeScript(frameId: string, nonce: string, accentColor?: string): string {
-  const args = JSON.stringify({ frameId, nonce, accent: sanitizeAccent(accentColor) }).replaceAll('<', '\\u003c');
+function bridgeScript(frameId: string, nonce: string, accentColor: string | undefined, editable: boolean): string {
+  const args = JSON.stringify({ frameId, nonce, accent: sanitizeAccent(accentColor), editable }).replaceAll('<', '\\u003c');
   return `<script data-boite-bridge="1">(${artboardBridge})(${args});</script>`;
 }
 
@@ -307,12 +326,17 @@ export function buildFrameSrcdoc(options: {
   accentColor?: string;
 }): string {
   const { frameId, nonce, tokensCss, tweaks, assetUrls, httpOrigin = '', accentColor } = options;
+  const editable = !frameHasScripts(options.html);
   let html = options.html || '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
 
   // Rewrite `../assets/...` or `assets/...` inside URL attributes and CSS url(...).
   html = rewriteAssetUrlsInHtml(html, assetUrls, httpOrigin);
-  // Remove external link to ../tokens.css because we inline live tokens + tweaks below.
-  html = html.replace(/<link[^>]*href=["'](?:\.\.\/|\.\/)?tokens\.css["'][^>]*>/gi, '');
+  // Swap external link to ../tokens.css for an inert placeholder while live tokens + tweaks are inlined;
+  // Direct Edit restores the original <link> before saving back to disk.
+  html = html.replace(
+    /<link[^>]*href=["']((?:\.\.\/|\.\/)?tokens\.css)["'][^>]*>/gi,
+    '<meta data-boite-tokens-href="$1">',
+  );
 
   const safeTokens = sanitizeStyleBlock(tokensCss);
   const tweakDecls = tweaks
@@ -323,7 +347,7 @@ export function buildFrameSrcdoc(options: {
     .filter(Boolean)
     .join('\n');
   const injectedStyle = `<style data-boite-tokens="1">\n${safeTokens}\n:root {\n${tweakDecls}\n}\n</style>`;
-  const script = bridgeScript(frameId, nonce, accentColor);
+  const script = bridgeScript(frameId, nonce, accentColor, editable);
 
   const headCloseIdx = findTagOutsideScripts(html, /<\/head>/i, false);
   if (headCloseIdx >= 0) {

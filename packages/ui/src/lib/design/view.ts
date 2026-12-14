@@ -2,7 +2,9 @@
  * Canvas geometry, camera framing, smooth flight interpolation and cubic bezier
  * flow connectors.
  */
-import type { DesignEdge, DesignFrame, DesignSide } from '@boite/contracts';
+import { markFeature, type DesignEdge, type DesignFrame, type DesignSide } from '@boite/contracts';
+
+markFeature('boite-feature:design');
 
 export interface Box {
   x: number;

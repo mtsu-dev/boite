@@ -231,7 +231,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       print(result.map(pr => `${pr.state} #${pr.number} ${pr.title} (${pr.head} -> ${pr.base}) ${pr.url}${pr.error ? ` [${pr.error}]` : ''}`), result);
     },
     design: async () => {
-      const { designCommand } = await import('./design/cli.ts');
+      const { designCommand } = await (await families()).designCli();
       await designCommand(client, threadId, io.cwd, rest, print, io.env.FIGMA_TOKEN);
     },
     browser: async () => {

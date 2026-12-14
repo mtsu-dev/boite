@@ -1,18 +1,26 @@
 /** Design canvas edits, dropped file parsing, starter frames and pin feedback. */
-import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_IMPORT_MAX_BYTES, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
+import { DESIGN_PIN_REFERENCES_PER_TURN, DESIGN_IMPORT_MAX_BYTES, markFeature, type DesignDevice, type DesignDocument, type DesignFrame, type DesignImportSource, type PreviewReference } from '@boite/contracts';
 
 import { strings } from '../strings';
 
+markFeature('boite-feature:design');
+
 // The core announces a revision before the RPC returns. Hold those events
-// until the queue drains, then reload only if another writer also saved.
+// until the queue drains, then reload only if another writer or disk edit saved.
 export class DesignEditQueue {
   private tail = Promise.resolve();
   private pending = 0;
   private updates = new Set<number>();
+  private diskPending = false;
 
-  defer(at: number): boolean {
+  get busy(): boolean {
+    return this.pending > 0;
+  }
+
+  defer(at: number, disk = false): boolean {
     if (!this.pending) return false;
-    this.updates.add(at);
+    if (disk) this.diskPending = true;
+    else this.updates.add(at);
     return true;
   }
 
@@ -23,8 +31,9 @@ export class DesignEditQueue {
         const revision = await write();
         if (revision !== undefined) this.updates.delete(revision);
       } finally {
-        if (--this.pending === 0 && this.updates.size) {
+        if (--this.pending === 0 && (this.updates.size > 0 || this.diskPending)) {
           this.updates.clear();
+          this.diskPending = false;
           refresh();
         }
       }
@@ -118,6 +127,7 @@ export function designPinsToReferences(doc: DesignDocument, pinIds?: readonly st
         ...(frame?.title ? { frameTitle: frame.title.slice(0, 200) } : {}),
         ...(frame?.file ? { frameFile: frame.file.slice(0, 240) } : {}),
         ...(pin.stroke?.length ? { hasStroke: true } : {}),
+        ...(pin.author ? { author: pin.author } : {}),
       },
     };
   });

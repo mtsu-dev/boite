@@ -30,7 +30,9 @@
   import { fill, strings } from '../lib/strings';
   import type { Choice, Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
-  import ComposerDesignPins from './ComposerDesignPins.svelte';
+  import Deferred from './Deferred.svelte';
+  import { designEntry } from '../lib/design-entry';
+  import { experimentOn } from '../lib/experiments.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
   import ComposerBar from './ComposerBar.svelte';
@@ -82,7 +84,7 @@
   let shell = $state<HTMLDivElement | undefined>(undefined);
   let designPins = $derived(previewReferences.filter(isDesignPinReference));
   let inlineReferences = $derived(previewReferences.filter(ref => !isDesignPinReference(ref)));
-  let pinStrip = $state<ReturnType<typeof ComposerDesignPins> | undefined>();
+  let pinStrip = $state<{ closePreview: () => boolean } | undefined>();
   let attachmentStrip = $state<ReturnType<typeof ComposerAttachments> | undefined>();
   let highlightedImage = $state<Attachment | null>(null);
   /** Where ArrowUp stands in this thread's sent prompts, or null outside recall. */
@@ -789,13 +791,8 @@
     <ComposerIntent editing={!!composer?.editing} oncancel={cancelEdit} />
 
     {#if side.current && side.current.threadId === thread?.id}<SideAnswer {...side.current} {store} onclose={() => { side.clear(); focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]')); }} />{/if}
-    {#if attachments.length > 0}
-      {#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}
-    {/if}
-
-    {#if designPins.length > 0}
-      {#key composer}<ComposerDesignPins bind:this={pinStrip} pins={designPins} {store} threadId={key} compactTop={attachments.length > 0} onremove={(id) => { store.removePreviewReference(key, id); box?.focus(); }} onfocus={() => box?.focus()} />{/key}
-    {/if}
+    {#if attachments.length > 0}{#key composer}<ComposerAttachments bind:this={attachmentStrip} {attachments} highlighted={highlightedImage} warning={imageWarning} onremove={removeAttachment} onfocus={() => focusInitial(box, box?.closest<HTMLElement>('[data-testid=composer]'))} />{/key}{/if}
+    {#if designPins.length > 0 && designEntry && experimentOn('design')}<Deferred part={designEntry.ComposerDesignPins} quiet>{#snippet children(ComposerDesignPins)}{#key composer}<ComposerDesignPins bind:this={pinStrip} pins={designPins} {store} threadId={key} compactTop={attachments.length > 0} onremove={(id) => { store.removePreviewReference(key, id); box?.focus(); }} onfocus={() => box?.focus()} />{/key}{/snippet}</Deferred>{/if}
     <ComposerField bind:box {store} {key} {text} {highlighted} {keywords} command={commandToken} references={inlineReferences} {attachments}
       gutter={inputGutter} scroll={inputScroll} {placeholder} disabled={stopped || accountGone} suggest={boxEmpty && !composer?.sending && !composer?.editing && recall === null && !reply && !permission && !offline ? thread : null}
       onreference={(reference) => { if (box && reference.mention) { box.focus({ preventScroll: true }); box.setSelectionRange(reference.mention.end, reference.mention.end); track(); } }}

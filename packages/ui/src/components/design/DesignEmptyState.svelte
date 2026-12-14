@@ -1,6 +1,9 @@
 <script lang="ts">
   import { FileUp, Plus } from '@lucide/svelte';
+  import { markFeature } from '@boite/contracts';
   import { strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   let {
     mode,

@@ -84,6 +84,7 @@ export const fr: Translation = {
     editContrastLow: 'Faible',
     editInterrupted: 'Le design a changé pendant la modification. Vérifiez la dernière version et réessayez.',
     editMissing: 'Modification non enregistrée. « {title} » n’est plus disponible.',
+    editScriptedDisabled: 'L’édition directe est désactivée pour les écrans contenant des scripts. Modifiez le fichier source ou demandez à l’agent.',
     editContrast: 'Contraste',
     editDuplicate: 'Dupliquer',
     editDelete: 'Supprimer',

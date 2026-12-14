@@ -49,7 +49,8 @@ import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
 import { scheduleArtifactRetention } from './artifact-retention.ts';
-import { DesignStore } from './design/store.ts';
+import type { DesignStore } from './design/store.ts';
+import { designStore } from './design-entry.ts';
 import { ArtifactPreviews } from './artifact-preview.ts';
 import { AgentBrowser, BROWSER_SCOPE } from './browser.ts';
 import { MobileDevices } from './devices/control.ts';
@@ -260,7 +261,7 @@ export class Core {
   readonly keptAgents: KeptAgents | null;
   readonly secrets: SecretStore;
   readonly stopArtifactRetention: () => Promise<void>;
-  readonly designs = new DesignStore(this);
+  readonly designs: DesignStore;
   readonly artifactPreviews = new ArtifactPreviews(this);
   readonly browser = new AgentBrowser(this);
   /** Simulators and emulators open in conversations' Device panels. */
@@ -514,6 +515,7 @@ export class Core {
     this.workforce = new AgentStore(this);
     this.teams = teamStore(this);
     this.council = councilStore(this);
+    this.designs = designStore(this);
     this.pullRequests = new PullRequests(this);
     this.linkedPullRequests = new LinkedPullRequests(this, (threadId, url, refresh) => this.pullRequests.detail(threadId, url, refresh));
     this.pullRequestWatches = new PullRequestWatches(this, (threadId, args) => this.pullRequests.gh(threadId, args), options.pullRequestWatches);

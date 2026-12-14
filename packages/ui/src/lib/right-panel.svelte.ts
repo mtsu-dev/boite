@@ -17,6 +17,7 @@ import { work } from './work-prefs.svelte';
 import { ZOOM_STEPS } from './zoom';
 import { CONTACTS_RAIL_WIDTH, contactsRail } from './contacts-rail.svelte';
 import { visibleSidebarWidth, type SidebarPage } from './prefs';
+import { isExperimentEnabled } from './experiments';
 import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from './file-documents.svelte';
 
 /**
@@ -160,6 +161,7 @@ function parse(raw: string): Record<string, PanelState> {
       const councilId = renamed ? (surface as { debateId?: unknown }).debateId : (surface as { councilId?: unknown }).councilId;
       if (typeof id !== 'string') continue;
       if (!SURFACE_KINDS.includes(kind)) continue;
+      if (kind === 'design' && !isExperimentEnabled('design')) continue;
       // A file tab with no path has nothing to read, so it is not a tab.
       if (kind === 'file' && typeof path !== 'string') continue;
       // Nor is a salon tab that names no council.
@@ -584,7 +586,8 @@ export class BoundPanel {
     return this.active!;
   }
 
-  openDesign(slug?: string, frameId?: string): Surface {
+  openDesign(slug?: string, frameId?: string): Surface | null {
+    if (!isExperimentEnabled('design')) return null;
     const opened = this.open('design');
     if (slug !== undefined) this.update(opened.id, { slug, frameId });
     return this.state.surfaces.find(surface => surface.id === opened.id) ?? opened;
@@ -631,7 +634,7 @@ export class BoundPanel {
     else if (surface.kind === 'browser') this.open('browser', surface.url);
     else if (surface.kind === 'tasks') this.openTasks();
     else if (surface.kind === 'workflow') this.openWorkflow(surface.runId);
-    else if (surface.kind === 'design') this.openDesign(surface.slug, surface.frameId);
+    else if (surface.kind === 'design') { if (isExperimentEnabled('design')) this.openDesign(surface.slug, surface.frameId); }
     else this.open('trace');
   }
 

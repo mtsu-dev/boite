@@ -1,7 +1,10 @@
 <script lang="ts">
   import { HelpCircle, Maximize2, Minus, Plus } from '@lucide/svelte';
+  import { markFeature } from '@boite/contracts';
   import type { Camera } from '../../lib/design/camera.svelte';
   import { strings } from '../../lib/strings';
+
+  markFeature('boite-feature:design');
 
   let {
     cam,
