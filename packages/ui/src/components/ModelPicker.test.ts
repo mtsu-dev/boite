@@ -16,8 +16,8 @@ import { phoneWidth } from '../test/phone-width';
 async function styleOf(node: Element, file: string): Promise<void> {
   const { compile } = await import('svelte/compiler');
   const { readFileSync } = await import('node:fs');
-  // svelte.config.js names a scope `b` and the file's hash.
-  const scope = [...node.classList].find((name) => /^b[0-9a-z]{5,}$/.test(name));
+  // svelte.config.js encodes a scope in six characters starting with A to D.
+  const scope = [...node.classList].find((name) => /^[A-D][A-Za-z0-9_-]{5}$/.test(name));
   if (!scope) throw new Error(`${file} renders no scope class on ${node.tagName}: ${node.className}`);
   const source = readFileSync(`${import.meta.dirname}/${file}`, 'utf8');
   const style = document.createElement('style');
