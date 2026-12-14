@@ -65,6 +65,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   if (command === 'projects') return true;
   // What the user sees is the owner's own to read from a terminal: no thread is needed.
   if (command === 'state') return true;
+  // BoiteOS names the thread a job of it ended for: `threads job-wake <thread-id> <job-id>`.
+  if (command === 'threads' && action === 'job-wake') return true;
   // An outside event names its mochi: the owner's terminal or a paired device sends it with no thread.
   if (command === 'bot' && action === 'event') return true;
   return command === 'thread' && action === 'new';

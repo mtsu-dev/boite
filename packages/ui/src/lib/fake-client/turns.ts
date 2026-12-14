@@ -91,7 +91,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     threadId,
     turnId: turn.id,
     // A compaction the fake core opened by itself is Boite's message, as the core's is.
-    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
+    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' || operation === 'background' ? 'system' : 'user',
     // The images ride after the text, the order the core journals them in.
     parts: [
       userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label, operation),
@@ -145,9 +145,9 @@ function refuseTurn(ctx: FakeContext, thread: Thread, queuedTurn?: Turn): RpcFai
 
 /**
  * The operations the fake core opens by itself: a compaction, a delegated
- * child's turn, and a persistent agent's wakes, labelled in its conversation.
+ * child's turn, a persistent agent's wakes and a BoiteOS job's end, labelled in its conversation.
  */
-type FakeOperation = 'compact' | 'delegation' | 'routine' | 'event' | 'pull-request' | 'resume';
+type FakeOperation = 'compact' | 'delegation' | 'routine' | 'event' | 'pull-request' | 'resume' | 'background';
 
 /**
  * The core's `threads/switch-notice.ts`: the difference from the last turn
