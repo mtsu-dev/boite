@@ -651,7 +651,9 @@ on the machine that asked. The group relays the withdrawal through
 `contact.hand` to the Mochis host or the member holding the contact.
 A withdrawal arriving first prevents a late offer with that id from
 reopening the request. The holder sends `contact.cancel` to the contact.
-Retries last up to seven days from withdrawal. Expiry stops retrying
+If the contact moves, the new holder retries the withdrawal even when
+the previous holder never received a receipt for the original request.
+Group retries last up to seven days from withdrawal. Expiry stops retrying
 without telling the asking thread that the contact refused.
 
 The Operator's domain and instructions are Boite's. The owner renames

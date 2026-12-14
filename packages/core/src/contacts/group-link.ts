@@ -674,7 +674,8 @@ export class ContactGroupLink {
       if (kept.status === 'cancelled') {
         const left = kept.cancelTo?.filter(coreId => coreId !== holder) ?? [];
         if (left.length > 0) kept.cancelTo = left; else delete kept.cancelTo;
-        if ((copy.status === 'pending' && !copy.pendingSend) || copy.pendingCancel || copy.status === 'accepted') kept.pendingCancel = true;
+        // pendingSend can mean the holder lost the receipt after the contact stored the ask.
+        if (copy.status === 'pending' || copy.pendingCancel || copy.status === 'accepted') kept.pendingCancel = true;
       }
       if (kept.status !== 'pending') continue;
       if (copy.status === 'pending') { if (copy.pendingSend) kept.pendingSend = true; continue; }

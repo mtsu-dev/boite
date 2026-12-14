@@ -98,7 +98,9 @@ stays hidden.
    without another introduction. Each works in its own checkout. End the
    conversation to stop that exchange.
 4. On the machine that asked, Cancel request withdraws a pending request.
+   An older version of Boite may still show the request to your contact.
    If your contact already accepted, end the conversation instead.
+   Cancelling a request leaves any project the owner already shared in place.
 
 Trust goes one way: marking a contact Trusted is about what it asks of you,
 not what you ask of it.

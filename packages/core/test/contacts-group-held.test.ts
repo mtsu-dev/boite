@@ -159,6 +159,37 @@ test('an ask the holder still has to send moves with the contact when it reaches
   expect(requestOn(x, asked.id)!.reason).toBe('Arrived late');
 }, 60000);
 
+test('a withdrawal follows a moving contact even when the previous holder lost the ask receipt', async () => {
+  let sweep!: (force?: boolean) => void;
+  const { a, x, xClient, cId, ask, incoming } = await heldSetup(({ a }) => {
+    sweep = a.core.contacts.groupLink.sweep.bind(a.core.contacts.groupLink);
+    a.core.contacts.groupLink.sweep = () => {};
+  });
+  // C stores the ask. A still has pendingSend because no receipt reached it.
+  const send = a.core.coordination.request.bind(a.core.coordination);
+  a.core.coordination.request = async (peer, method, params) => {
+    const result = await send(peer, method, params);
+    if (method === 'contact.ask') throw new Error('receipt lost');
+    return result;
+  };
+  const words = 'Does the new host have the notes?';
+  const asked = await ask(words);
+  await waitFor(() => incoming(words)?.status === 'pending' && requestOn(x, asked.id)?.pendingHolder === undefined, 10000);
+  expect(requestOn(a, asked.id)?.pendingSend).toBe(true);
+  // The host's withdrawal cannot reach A before the handover.
+  const sendFromHost = x.core.coordination.request.bind(x.core.coordination);
+  x.core.coordination.request = (peer, method, params) => {
+    if (method === 'contact.hand' && (params as { action?: string }).action === 'withdraw') return Promise.reject(new Error('offline'));
+    return sendFromHost(peer, method, params);
+  };
+  expect(await xClient.call('contacts.cancelRequest', { id: asked.id })).toEqual({ cancelled: true });
+  a.core.contacts.groupLink.sweep = sweep;
+  sweep(true);
+  await waitFor(() => x.core.contacts.linked(cId) && !a.core.contacts.has(cId), 20000);
+  await waitFor(() => incoming(words)?.status === 'cancelled', 10000);
+  expect(requestOn(x, asked.id)?.status).toBe('cancelled');
+}, 60000);
+
 test('an ask waiting for its holder is never sent to the contact once it was removed and linked again', async () => {
   const { a, x, c, aClient, cClient, aId, cId, ask, incoming } = await heldSetup(unreachableHost);
   // X's held-asks do not reach A for now.

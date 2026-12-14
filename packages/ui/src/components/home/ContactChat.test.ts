@@ -109,13 +109,22 @@ test('a message handed over before the link dropped reads Delivery unconfirmed, 
   await vi.waitFor(() => { flushSync(); expect(chat().querySelector('.stamp')?.textContent).toContain(strings.contacts.chat.status.sending); });
 });
 
-test('an agent conversation reads its letters again on the owner\'s contacts.updated and collaboration.changed, once for a burst of both', async ({ ready }) => {
-  const { store, client } = await ready({ delayMs: 0 });
-  workspace.active = store;
-  const view = contactsOf(store);
+test('a group topic reloads once per burst of contacts.updated and collaboration.changed on the thread owner', async ({ ready }) => {
+  const host = await ready({ delayMs: 0, coreId: '0123456789abcdef' });
+  const { store, client } = await ready({ delayMs: 0, coreId: 'fedcba9876543210' });
+  await host.client.call('group.create', { name: 'Home' });
+  await client.call('group.join', { invite: (await host.client.call('group.invite', {})).invite });
+  await Promise.all([host.store.loadGroup(), store.loadGroup()]);
+  workspace.machines = [{ id: 'a', label: 'Desktop', store: host.store }, { id: 'b', label: 'Builder', store }];
+  workspace.active = host.store;
+  const view = contactsOf(host.store);
   await view.refresh();
   const contact = view.state!.contacts[0]!;
-  const relation = view.state!.relations![0]!;
+  const seeded = view.state!.relations![0]!;
+  // Both machines have this thread id. Only the member named by the alias owns the topic.
+  const threadId = seeded.local.threadId;
+  const relation = { ...seeded, local: { ...seeded.local, threadId: threadId + '~fedcba9876543210' } };
+  const hostCalls = vi.spyOn(host.client, 'call');
   const handlers = new Map<string, ((payload: unknown) => void)[]>();
   const on = client.on.bind(client);
   vi.spyOn(client, 'on').mockImplementation(((event: RpcEventName, handler: (payload: unknown) => void) => {
@@ -128,19 +137,24 @@ test('an agent conversation reads its letters again on the owner\'s contacts.upd
   await settle();
   const reads = () => calls.mock.calls.filter(([method]) => method === 'contacts.topicHistory').length;
   expect(reads()).toBe(1);
+  expect(calls).toHaveBeenCalledWith('contacts.topicHistory', { threadId, coreId: contact.coreId, remoteThreadId: relation.remote.threadId });
+  expect(hostCalls.mock.calls.some(([method]) => method === 'contacts.topicHistory')).toBe(false);
   expect(handlers.get('contacts.updated')?.length, 'a reply the core files on the contact side refreshes the topic').toBe(1);
   expect(handlers.get('collaboration.changed')?.length).toBe(1);
   for (const handler of handlers.get('contacts.updated')!) handler({});
   await settle();
   expect(reads()).toBe(2);
   for (const handler of handlers.get('contacts.updated')!) handler({});
-  for (const handler of handlers.get('collaboration.changed')!) handler({ threadId: relation.local.threadId });
+  for (const handler of handlers.get('collaboration.changed')!) handler({ threadId });
   await settle();
   expect(reads()).toBe(3);
   // Another thread's change is not this topic's.
   for (const handler of handlers.get('collaboration.changed')!) handler({ threadId: 'elsewhere' });
   await settle();
   expect(reads()).toBe(3);
+  for (const handler of handlers.get('collaboration.changed')!) handler({ threadId });
+  await settle();
+  expect(reads()).toBe(4);
 });
 
 test('a phone gives the chat\'s and the request\'s small buttons a full touch target', () => {

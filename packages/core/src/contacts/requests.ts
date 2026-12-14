@@ -33,7 +33,7 @@ const RELATION_ID = /^[A-Za-z0-9_-]{1,100}$/;
 export const NO_BOT = 'open Contacts in the app: opening it the first time creates the Contacts mochi';
 
 /**
- * `pendingSend`: an outgoing ask, or the answer to an incoming one, the other side has not received yet.
+ * `pendingSend`: an outgoing ask, or the answer to an incoming one, the other side has not acknowledged yet.
  * `remoteId`: an incoming request's id on the asking core, for its retries and the answer; `id` is always this core's own.
  * `pendingHost`: on a member without a Contacts bot, an ask the group's Bots host has not filed yet, with what it names (`host-asks.ts`).
  * `pendingMember`: on the Bots host, the answer to a member thread's ask that member has not heard yet;
