@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import type { CoordinationPeer } from '@boite/contracts';
 import { memberThreadId } from '../src/contacts/member-address.ts';
 import { moveInput } from '../src/contacts/group-link.ts';
+import { MAX_RELATIONS } from '../src/contacts/relations.ts';
 import { botMoveId } from '../src/contacts/bot-home.ts';
 import { contactsBot } from '../src/contacts/bot.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
@@ -72,6 +73,35 @@ test('a Mochis host takes a member\'s contact: the contact follows it with its g
   // On X, the owner sees which member a relayed contact is held by; C is X's own now.
   expect((await x.core.contacts.state()).contacts.filter(contact => contact.coreId === cId).map(contact => contact.heldBy)).toEqual([undefined]);
 }, 90000);
+
+test('a full host leaves the hand unacknowledged and retries the missing conversation when space opens', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
+  a.core.contacts.groupLink.sweep = () => {};
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  await botsHome(a, aClient, x, xId);
+  const source = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha');
+  const remote = c.core.coordination.describe(await thread(cClient, (await project(c, cClient, 'mine')).id, 'Guest'));
+  const relations = x.core.contacts.relations;
+  for (let i = 0; i < MAX_RELATIONS - 1; i++) {
+    relations.add({ coreId: cId, contact: 'Guest', id: 'existing-' + i, requestId: 'request-' + i,
+      local: { threadId: 'local-' + i, title: 'Local' }, remote });
+  }
+  const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
+  const moved = { id: 'crel_move', requestId: 'creq_move', local: { threadId: source, title: 'Alpha' }, remote };
+  const second = { ...moved, id: 'crel_second', requestId: 'creq_second', local: { threadId: 'other', title: 'Other' } };
+  const hand = () => x.core.contacts.groupLink.handed(member, {
+    action: 'hand', contact: a.core.contacts.find(cId), requests: [], relations: [moved, second],
+  });
+  expect(await thrown(hand())).toThrow('at most 64 relations');
+  expect(relations.find(moved.id)).toBeUndefined();
+  expect(relations.find(second.id)).toBeUndefined();
+  relations.end(row => row.id === 'existing-0', 'Free a slot', false);
+  await hand();
+  expect(relations.find(moved.id)?.local.threadId).toBe(memberThreadId(aId, source));
+  expect(relations.find(second.id)?.local.threadId).toBe(memberThreadId(aId, 'other'));
+  expect(relations.of(cId)).toHaveLength(MAX_RELATIONS);
+}, 60000);
 
 test('the host can finish copying a partial inbox while the contact is offline', async () => {
   const { a, x, aClient, xId, cId } = await setup();

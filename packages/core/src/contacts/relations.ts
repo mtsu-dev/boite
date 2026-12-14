@@ -14,6 +14,7 @@ const RELATIONS = 'contacts:relations';
 /** Relations ended here the contact has not heard of yet, by its core id. */
 const ENDED = 'contacts:relations-ended';
 export const MAX_RELATIONS = 64;
+type NewRelation = Omit<ContactRelation, 'id' | 'createdAt'> & { id?: string };
 
 export class ContactRelations {
   readonly #core: Core;
@@ -51,8 +52,20 @@ export class ContactRelations {
   }
 
   /** `id` comes from the side that accepted, so both sides name the relation the same way. */
-  add(input: { id?: string; coreId: string; contact: string; local: { threadId: string; title: string }; remote: AgentContact; requestId: string }): ContactRelation {
+  add(input: NewRelation): ContactRelation {
+    return this.addMany([input])[0]!;
+  }
+
+  /** Stage a whole hand before saving. A full host must leave the member free to retry the same batch. */
+  addMany(inputs: NewRelation[]): ContactRelation[] {
     const relations = this.list();
+    const before = relations.length;
+    const result = inputs.map(input => this.#append(relations, input));
+    if (relations.length !== before) this.#save(relations);
+    return result;
+  }
+
+  #append(relations: ContactRelation[], input: NewRelation): ContactRelation {
     const same = relations.find(relation => relation.coreId === input.coreId && relation.local.threadId === input.local.threadId && relation.remote.threadId === input.remote.threadId);
     if (same) return same;
     if (relations.filter(relation => relation.coreId === input.coreId).length >= MAX_RELATIONS) {
@@ -63,7 +76,7 @@ export class ContactRelations {
       local: { threadId: input.local.threadId, title: input.local.title.slice(0, 200) }, remote: input.remote,
       requestId: input.requestId, createdAt: Date.now(),
     };
-    this.#save([...relations, relation]);
+    relations.push(relation);
     return relation;
   }
 

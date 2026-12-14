@@ -30,7 +30,6 @@
  * plain id, which the contact strips the host's own suffix down to.
  */
 import { verify } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import type { AgentContact, AgentLetter, AgentProfile, ContactRelation, ContactRequest, CoordinationPeer } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
 import { checkRemoteContact } from '../coordination-lookup.ts';
@@ -232,7 +231,7 @@ export class ContactGroupLink {
     // The host may also hold a separate link: only release after proof of the move.
     // Reoffer before a stale card can open on the host. Check again before forgetting the source.
     const changed = () => {
-      if (isDeepStrictEqual(before, snapshot())) return false;
+      if (Bun.deepEquals(before, snapshot(), true)) return false;
       this.#again.add(contact.coreId);
       return true;
     };
@@ -625,12 +624,12 @@ export class ContactGroupLink {
     const entry = this.#incoming().find(item => item.contact.coreId === coreId && (dialed === undefined || (item.from === dialed.from && item.contact.addedAt === dialed.contact.addedAt)));
     if (!entry || this.#store.has(coreId)) return;
     this.#core.journal.setSetting(INCOMING, this.#incoming().filter(item => item !== entry && item.contact.coreId !== coreId));
-    const taken: Handed = { coreId, from: entry.from, admission: entry.contact.addedAt, relationIds: entry.relations?.map(row => row.id) };
-    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), taken].slice(-256));
     const record = this.#record(entry.contact, entry.url);
     this.#store.put(record);
     this.#adoptRequests(record, entry.requests);
-    this.#adoptRelations(record, entry.relations ?? []);
+    const relationIds = this.#adoptRelations(record, entry.relations ?? []);
+    const taken: Handed = { coreId, from: entry.from, admission: entry.contact.addedAt, relationIds };
+    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), taken].slice(-256));
     this.#store.members.mark(this.#store.members.holdersOf(coreId));
     this.#store.arm();
     if (record.role === 'guest') this.#store.dial(record);
@@ -654,9 +653,10 @@ export class ContactGroupLink {
       const current = new Set(relations.map(row => row.id));
       const closed = new Set([...previous].filter(id => !current.has(id)));
       if (closed.size) this.#store.relations.end(row => row.coreId === contact.coreId && closed.has(row.id), 'Conversation ended during handover');
-      this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
-      if (taken) taken.relationIds = [...current];
-      else handed.push({ coreId: contact.coreId, from, admission: contact.addedAt, mergedInto: record.addedAt, relationIds: [...current] });
+      const added = this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
+      const relationIds = [...previous].filter(id => current.has(id)).concat(added);
+      if (taken) taken.relationIds = relationIds;
+      else handed.push({ coreId: contact.coreId, from, admission: contact.addedAt, mergedInto: record.addedAt, relationIds });
       this.#core.journal.setSetting(HANDED, handed.slice(-256));
     }
     this.#store.members.mark(this.#store.members.holdersOf(contact.coreId));
@@ -688,13 +688,12 @@ export class ContactGroupLink {
    * tells that member (`relations.ts`). One made for an ask withdrawn here
    * never starts, and the contact hears it ended.
    */
-  #adoptRelations(contact: StoredContact, relations: HandedRelation[]): void {
+  #adoptRelations(contact: StoredContact, relations: HandedRelation[]): string[] {
     const withdrawn = new Set(this.#store.requests.list().filter(request => request.direction === 'out' && request.coreId === contact.coreId && request.status === 'cancelled').map(request => request.id));
-    for (const relation of relations) {
-      if (withdrawn.has(relation.requestId)) { this.#store.relations.withdrawn(contact.coreId, relation.id); continue; }
-      try { this.#store.relations.add({ ...relation, coreId: contact.coreId, contact: contact.name }); }
-      catch (error) { this.#core.log('warn', `contacts: a relation of ${contact.name} did not move here (${messageOf(error)})`, { source: 'contacts' }); }
-    }
+    const live = relations.filter(row => !withdrawn.has(row.requestId));
+    const added = this.#store.relations.addMany(live.map(row => ({ ...row, coreId: contact.coreId, contact: contact.name })));
+    for (const row of relations) if (withdrawn.has(row.requestId)) this.#store.relations.withdrawn(contact.coreId, row.id);
+    return added.flatMap((row, i) => row.id === live[i]!.id ? [row.id] : []);
   }
 
   /**

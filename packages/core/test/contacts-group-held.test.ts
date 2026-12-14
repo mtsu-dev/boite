@@ -159,6 +159,33 @@ test('an ask the holder still has to send moves with the contact when it reaches
   expect(requestOn(x, asked.id)!.reason).toBe('Arrived late');
 }, 60000);
 
+test('the host thread hears a decision in the second hand exactly once, even if the holder answers later', async () => {
+  const { a, x, xThread, cId, aId, ask, incoming } = await heldSetup(({ a }) => {
+    a.core.contacts.groupLink.sweep = () => {};
+  });
+  const words = 'Can we review the release?';
+  const { id } = await ask(words);
+  await waitFor(() => incoming(words)?.status === 'pending' && requestOn(x, id)?.pendingHolder === undefined, 10000);
+  expect(requestOn(x, id)?.holder).toBe(aId);
+  const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
+  const contact = a.core.contacts.find(cId)!;
+  const link = x.core.contacts.groupLink;
+  const hand = () => link.handed(member, { action: 'hand', contact, requests: [requestOn(a, id)], relations: [] });
+  await hand();
+  link.commit(cId);
+  expect(requestOn(x, id)?.holder).toBeUndefined();
+  expect(requestOn(x, id)?.status).toBe('pending');
+  a.core.contacts.requests.tellMember = async () => false;
+  a.core.contacts.requests.answered(cId, { id, status: 'refused', decidedBy: 'owner', reason: 'Release frozen' }, []);
+  await hand();
+  expect(requestOn(x, id)?.status).toBe('refused');
+  const notices = () => letters(x, xThread).filter(letter => letter.text.includes('Release frozen'));
+  expect(notices()).toHaveLength(1);
+  expect(requestOn(x, id)?.pendingMember).toBeUndefined();
+  await link.handed(member, { action: 'answer', request: requestOn(a, id), name: contact.name });
+  expect(notices()).toHaveLength(1);
+}, 60000);
+
 test('a withdrawal follows a moving contact even when the previous holder lost the ask receipt', async () => {
   let sweep!: (force?: boolean) => void;
   const { a, x, xClient, cId, ask, incoming } = await heldSetup(({ a }) => {

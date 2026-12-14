@@ -244,7 +244,11 @@ acknowledged batches. A new token starts over with duplicate suppression.
 The old holder compares requests and conversations with its original copy
 before moving the link and again before deleting local data. If anything
 changed, it sends a fresh copy. The host applies late decisions to pending
-requests. It remembers which conversations came from that member in this
+requests and notifies the asking thread once, even if the holder also
+forwards the same answer. If the conversations would exceed the limit of
+64 per contact, the host refuses the batch without adding any of them.
+The member keeps its copy and retries after space opens up.
+The host remembers which conversations came from that member in this
 transfer, so a retry can close one the member ended without reopening one
 the host ended or closing one the host started. The other owner keeps their
 history under the new contact identity.

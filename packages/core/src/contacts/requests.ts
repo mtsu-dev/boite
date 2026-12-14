@@ -318,9 +318,12 @@ export class ContactRequests {
       if (kept.holder === undefined && !kept.throughHost) {
         // A second snapshot can settle a pending copy. Never roll back a decision made here.
         if (kept.status !== 'pending' || copy.status === 'pending') continue;
-        const { askedBy: _by, ...updated } = copy;
-        requests[requests.indexOf(kept)] = { ...updated, contact: kept.contact };
+        // The holder's pendingMember was addressed to this host. Notify the original thread from here.
+        const { askedBy: _by, pendingMember: _member, ...updated } = copy;
+        const settled = { ...updated, contact: kept.contact, from: kept.from };
+        requests[requests.indexOf(kept)] = settled;
         if (kept.direction === 'in') withdrawOwnerCards(this.#core, kept.id, true);
+        else if (settled.status !== 'cancelled') decided.push(settled);
         changed = true;
         continue;
       }
