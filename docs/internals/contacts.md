@@ -205,6 +205,9 @@ private IPv4 address and port. Earlier clients reject the version. The
 private listener in `contacts/lan.ts` serves only contact join, link and
 message routes while a local invitation or hosting contact needs it.
 Both network policies, the owner's switch and the listening address apply.
+Disabling `network.lan` disconnects local contacts on both hosts and guests.
+It blocks local invitations, joins and private address changes. Enabling
+it again resumes local links without another invitation.
 The guest checks the destination against a directly attached private
 network. There is no discovery broadcast. The ordinary contact signatures
 and sealing still apply. The local network can see addresses and timing.
@@ -218,7 +221,9 @@ a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
 Peer, direction and request id identify one message. A pending send may
 be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.
-At 2,000 unread incoming messages per contact, the inbox refuses new ids.
+At 2,000 unread incoming messages per contact, the inbox returns
+`{ busy: true }` for new ids. The sender puts the message back in the
+pending queue and retries in order on the next flush.
 It still acknowledges an identical retry of a stored message, including
 the one that filled the inbox. Reading releases space without deleting mail.
 Removing the contact forgets the local history. During a group move the old
@@ -651,9 +656,12 @@ on the machine that asked. The group relays the withdrawal through
 `contact.hand` to the Mochis host or the member holding the contact.
 A withdrawal arriving first prevents a late offer with that id from
 reopening the request. The holder sends `contact.cancel` to the contact.
-If the contact moves, the new holder retries the withdrawal even when
+When a contact moves, the asking machine keeps its own threads' requests
+so the owner can still withdraw them there. It forwards withdrawals made
+while the move was in progress. The new holder retries even when
 the previous holder never received a receipt for the original request.
-Group retries last up to seven days from withdrawal. Expiry stops retrying
+Group retries last up to seven days from withdrawal, including when a
+member needs an update to understand `withdraw`. Expiry stops retrying
 without telling the asking thread that the contact refused.
 
 The Operator's domain and instructions are Boite's. The owner renames
@@ -904,13 +912,14 @@ Mochis host), `face.ts` (the name a contact reads) and `tailscale.ts`. `contacts
 owner-only for administration; `contacts.sendHuman` also permits paired devices.
 Agents call `collaboration.contacts` and `collaboration.ask`; the Contacts
 mochi's thread alone calls `contacts.bot.*`.
-`packages/core/test/contacts.test.ts` links two cores over loopback, and
+
 Run `bun run bench/contacts-connect.ts --runs 5 --api-rtt-ms 40` for the
 contact connection benchmark. It uses isolated cores on loopback with a
 simulated API, silent MagicDNS, fake Funnel CLI and controlled link delays.
 The detection lag starts when the fixture publishes its name 30 ms after
 watching starts. It does not measure public DNS propagation.
 
+`packages/core/test/contacts.test.ts` links two cores over loopback, and
 `contacts-parts.test.ts` covers the pieces, the Tailscale client against a
 stubbed `fetch`. `contacts-group.test.ts` links a contact to one machine of a two-machine
 group and opens it a project of the other. `contacts-group-link.test.ts`

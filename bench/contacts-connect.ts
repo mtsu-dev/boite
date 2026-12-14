@@ -589,16 +589,18 @@ async function benchFunnelReadiness(): Promise<RunSample> {
         return performance.now() >= publishedAt ? 'ready' : 'unpublished';
       },
     );
-    const url = await subject.open();
-    subject.changed = () => h.core.bus.emit('contacts.updated', {});
-    const watchStart = performance.now();
-    publishedAt = watchStart + 30;
-    subject.watch(url);
-    await waitUntil([h.core.bus], () => subject.state()?.status === 'ready', 15_000);
-    const readyAt = performance.now();
-    const watchDetectLagMs = Math.max(0, readyAt - publishedAt);
-    subject.stop();
-    await subject.close().catch(() => {});
+    let watchDetectLagMs: number;
+    try {
+      const url = await subject.open();
+      subject.changed = () => h.core.bus.emit('contacts.updated', {});
+      publishedAt = performance.now() + 30;
+      subject.watch(url);
+      await waitUntil([h.core.bus], () => subject.state()?.status === 'ready', 15_000);
+      watchDetectLagMs = Math.max(0, performance.now() - publishedAt);
+    } finally {
+      subject.stop();
+      await subject.close().catch(() => {});
+    }
 
     // 5b: funnelProbe with stalled/blackholed primary IP (500ms) and healthy secondary IP (5ms).
     const probe = funnelProbe(
@@ -642,8 +644,20 @@ const SCENARIOS: ScenarioDef[] = [
   { name: 'funnel', run: () => benchFunnelReadiness() },
 ];
 
+/** An exported fixture inside a checkout must not inherit its parent's revision. */
+function revision() {
+  const cwd = join(import.meta.dir, '..');
+  if (!existsSync(join(cwd, '.git'))) return null;
+  const git = (...args: string[]) => Bun.spawnSync(['git', ...args], { cwd });
+  const head = git('rev-parse', 'HEAD');
+  const status = git('status', '--porcelain');
+  if (head.exitCode || status.exitCode) return null;
+  return { commit: head.stdout.toString().trim(), dirty: status.stdout.length > 0 };
+}
+
 async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
+  const source = opts.json ? revision() : null;
   const selected = opts.scenario ? SCENARIOS.filter(s => s.name === opts.scenario) : SCENARIOS;
   if (selected.length === 0) {
     throw new Error(`unknown --scenario ${opts.scenario}; expected one of: ${SCENARIOS.map(s => s.name).join(', ')}`);
@@ -665,8 +679,7 @@ async function main(): Promise<void> {
           }
         } catch (error) {
           totalErrors += 1;
-          if (!opts.json) console.error(`[run ${run + 1}] scenario ${scenario.name} FAILED:`, error);
-          else throw error;
+          console.error(`[run ${run + 1}] scenario ${scenario.name} FAILED:`, error);
         }
       }
     }
@@ -690,6 +703,7 @@ async function main(): Promise<void> {
   const allValidated = totalErrors === 0 && Object.values(samples).every(series => series.length === opts.runs);
   const output = {
     date: new Date().toISOString(),
+    source,
     options: opts,
     host: { platform: process.platform, arch: process.arch, cpus: cpus().length, bun: Bun.version },
     errors: totalErrors,
@@ -709,7 +723,7 @@ async function main(): Promise<void> {
       console.log(`| ${key} | ${stats.median}${unit} | ${stats.min}${unit} | ${stats.max}${unit} |`);
     }
   }
-  if (totalErrors > 0 || !allValidated) process.exit(1);
+  if (!allValidated) process.exitCode = 1;
 }
 
 await main();
