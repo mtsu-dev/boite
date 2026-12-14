@@ -79,6 +79,25 @@ test('the unread limit still acknowledges a retry and frees space on read', asyn
   expect(messages.preview(aid)?.unread).toBe(1);
 });
 
+test('a late inbox-full reply cannot make an outgoing message cancellable after handoff', async () => {
+  const { a, ac, bid } = await pair();
+  await waitFor(() => a.core.contacts.find(bid)?.capabilities?.directMessages === 1);
+  const messages = a.core.contacts.messages;
+  a.core.contacts.flush = () => {};
+  const mail = { coreId: bid, requestId: 'copied', text: 'Ready to move' };
+  await ac.call('contacts.message', mail);
+  const peer = a.core.contacts.peers().find(row => row.coreId === bid)!;
+  const request = a.core.coordination.request.bind(a.core.coordination);
+  a.core.coordination.request = async (target, method, params) => {
+    if (method !== 'contact.message') return request(target, method, params);
+    messages.batch(bid, 0);
+    return { busy: true };
+  };
+  await messages.flush(bid, () => peer);
+  expect((await ac.call('contacts.cancelMessage', mail)).cancelled).toBe(false);
+  expect(messages.history({ coreId: bid }).messages[0]?.status).toBe('sending');
+});
+
 test('two owners can talk without any thread, model or project grant', async () => {
   const { a, ac, bc, aid, bid } = await pair();
   const msg = { coreId: bid, requestId: 'owner-1', text: 'Are you there?' };

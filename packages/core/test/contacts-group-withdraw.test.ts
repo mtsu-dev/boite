@@ -328,8 +328,16 @@ test('a late refusal replaces the pending request already imported by the host d
   expect(requestOn(x, id)).toMatchObject({ status: 'refused', reason: 'Private' });
 }, 60000);
 
-test('a conversation ended during the inbox copy stays closed without affecting a new one on the host', async () => {
-  const { a, x, c, aClient, xClient, cClient, aId, cId } = await setup(cores);
+test.each(['a new', 'an existing', 'a simultaneous'])('a conversation ended during the inbox copy stays closed on retry with %s link', async link => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup(cores);
+  const linked = link !== 'a new';
+  const admission = a.core.contacts.find(cId)!.addedAt;
+  if (linked) {
+    await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+    await waitFor(() => x.core.contacts.linked(cId), 10000);
+    // Independent links created in the same millisecond still have different owners.
+    if (link === 'a simultaneous') x.core.contacts.put({ ...x.core.contacts.find(cId)!, addedAt: admission });
+  }
   const local = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha');
   const other = await thread(xClient, (await project(x, xClient, 'xray')).id, 'Xray');
   const mine = await project(c, cClient, 'mine');
@@ -337,7 +345,7 @@ test('a conversation ended during the inbox copy stays closed without affecting 
   const second = await thread(cClient, mine.id, 'Second');
   const old = { id: 'crel_old', requestId: 'creq_old' };
   a.core.contacts.relations.add({ ...old, coreId: cId, contact: 'C', local: { threadId: local, title: 'Alpha' }, remote: c.core.coordination.describe(remote) });
-  c.core.contacts.relations.add({ ...old, coreId: aId, contact: 'A', local: { threadId: remote, title: 'Guest' }, remote: a.core.coordination.describe(local) });
+  c.core.contacts.relations.add({ ...old, coreId: linked ? xId : aId, contact: 'Team', local: { threadId: remote, title: 'Guest' }, remote: a.core.coordination.describe(local) });
   a.core.contacts.relations.add({ id: 'crel_second', requestId: 'creq_second', coreId: cId, contact: 'C', local: { threadId: local, title: 'Alpha' }, remote: c.core.coordination.describe(second) });
   for (let i = 0; i < 6; i++) a.core.contacts.messages.receive(cId, { id: 'line-' + i, text: 'Ready' });
   let batches = 0;
@@ -354,6 +362,11 @@ test('a conversation ended during the inbox copy stays closed without affecting 
   expect(batches).toBe(2);
   expect(x.core.contacts.relations.of(cId).map(row => row.id)).toEqual(['crel_new']);
   await waitFor(() => !c.core.contacts.relations.find(old.id), 10000);
+  if (linked) {
+    const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
+    await x.core.contacts.groupLink.handed(member, { action: 'cancel', contact: cId, admission });
+    expect(x.core.contacts.has(cId)).toBe(true);
+  }
 }, 60000);
 
 test('a withdrawal received before the second host imports the snapshot wins', async () => {

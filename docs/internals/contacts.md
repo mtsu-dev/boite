@@ -231,8 +231,13 @@ to five minutes while the inbox stays full. The delay applies only to
 that message and resets on restart.
 The receiver still acknowledges an identical retry of a stored message, including
 the one that filled the inbox. Reading releases space without deleting mail.
+The chat marks mail read through the newest incoming message loaded in a
+visible tab, including when that message first appears on an earlier page.
 Removing the contact forgets the local history. During a group move the old
 holder waits for the Mochis host to acknowledge each batch before release.
+It records outgoing messages in flight in `contact_handoffs` before sending
+the batch. A late busy receipt on the old link cannot make those messages
+cancellable there, since the host may already have delivered them.
 If a transfer stalls, the two group members resume the copy even while
 the outside contact is offline. A retry with the same inbox token skips
 acknowledged batches. A new token starts over with duplicate suppression.
@@ -540,8 +545,10 @@ sequenceDiagram
      handed each contact it took, at which admission (`contacts:handed`): a
      cancel that comes after it took the contact, on an answer to its ask
      that was already stale, removes the contact there too, with the grants
-     it came with. The contact keeps its own record of the Mochis host, as
-     after any removal. A contact
+     it came with. If the host already had its own link, `mergedInto` records
+     that link's admission for conversation retries. A late cancellation of
+     the member's hand leaves the independent link intact. The contact keeps
+     its own record of the Mochis host, as after any removal. A contact
      whose name does not resolve from the group (Funnel on another tailnet,
      the group on Headscale) moves this way, since only the Mochis host has to
      reach it. An older Mochis host that does not answer `seat` gets the move

@@ -29,7 +29,7 @@ const chat = () => document.querySelector<HTMLElement>('[data-testid="contact-ch
 function inboxOf(client: FakeClient, messages: ContactMessage[]) {
   const call = client.call.bind(client);
   return vi.spyOn(client, 'call').mockImplementation((async (method: string, params: unknown) => {
-    if (method === 'contacts.history') return { messages, more: false };
+    if (method === 'contacts.history') return pageOf(messages, (params as { before?: number }).before);
     if (method === 'contacts.read') return { ok: true };
     if (method === 'contacts.cancelMessage') return { cancelled: true };
     return call(method as never, params as never);
@@ -67,6 +67,24 @@ test('a contact that stopped offering private messages keeps its history to read
   stop.click();
   await settle();
   expect(calls).toHaveBeenCalledWith('contacts.cancelMessage', { coreId: contact.coreId, requestId: 'out-1' });
+});
+
+test('opening earlier messages clears an unread reply behind a whole page of outgoing messages', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact: Contact = { ...view.state!.contacts[0]!, latest: { text: 'Sent', at, unread: 1 } };
+  const sent = Array.from({ length: 40 }, (_, i): ContactMessage => ({
+    ...waiting, id: `sent-${i}`, seq: i + 2, status: 'delivered', text: 'Sent',
+  }));
+  const calls = inboxOf(client, [incoming, ...sent]);
+  component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft: new ContactDraft() } });
+  await vi.waitFor(() => { flushSync(); expect(chat().querySelectorAll('.letter')).toHaveLength(40); });
+  expect(calls.mock.calls.some(([method]) => method === 'contacts.read')).toBe(false);
+  earlier()!.click();
+  await vi.waitFor(() => { flushSync(); expect(chat().textContent).toContain(incoming.text); });
+  expect(calls).toHaveBeenCalledWith('contacts.read', { coreId: contact.coreId, through: incoming.seq });
 });
 
 test('a newer peer cannot enable the composer on an older local core', async ({ ready }) => {

@@ -40,7 +40,8 @@ export class ContactMessages {
       );
       CREATE INDEX IF NOT EXISTS contact_history ON contact_messages(peer,seq);
       CREATE INDEX IF NOT EXISTS contact_unread ON contact_messages(peer) WHERE unread=1;
-      CREATE INDEX IF NOT EXISTS contact_pending ON contact_messages(peer,seq) WHERE status IN ('pending','sending');`);
+      CREATE INDEX IF NOT EXISTS contact_pending ON contact_messages(peer,seq) WHERE status IN ('pending','sending');
+      CREATE TABLE IF NOT EXISTS contact_handoffs (seq INTEGER PRIMARY KEY);`);
       this.#ready = true;
     }
     return db;
@@ -162,7 +163,9 @@ export class ContactMessages {
         status = 'rejected';
       }
       if (store.isClosed) return;
-      if (!this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(status, row.seq).changes) return;
+      // A busy receipt only covers this link. A second sender may already hold the same message.
+      const copied = status === 'pending' && this.#db.query('SELECT 1 FROM contact_handoffs WHERE seq=?').get(row.seq);
+      if (!this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(copied ? 'sending' : status, row.seq).changes) return;
       if (status === 'pending') {
         const delay = busy?.seq === row.seq ? Math.min(300_000, busy.delay * 2) : 30_000;
         this.#busy.set(coreId, { seq: row.seq, delay, until: now() + delay });
@@ -186,11 +189,15 @@ export class ContactMessages {
     const rows = this.#db.query(`SELECT ${FIELDS},unread FROM contact_messages WHERE peer=? AND seq>? ORDER BY seq LIMIT 5`)
       .all(coreId, after) as (ContactMessage & { unread: number })[];
     // Handing off a pending row starts delivery. Cancellation can no longer promise it stayed here.
-    for (const row of rows) {
-      if (row.status !== 'pending') continue;
-      this.#db.query("UPDATE contact_messages SET status='sending' WHERE seq=?").run(row.seq);
-      row.status = 'sending';
-    }
+    const sending = rows.filter(row => row.status === 'pending' || row.status === 'sending');
+    if (sending.length) this.#db.transaction(() => {
+      for (const row of sending) {
+        this.#db.query('INSERT OR IGNORE INTO contact_handoffs(seq) VALUES(?)').run(row.seq);
+        if (row.status !== 'pending') continue;
+        this.#db.query("UPDATE contact_messages SET status='sending' WHERE seq=?").run(row.seq);
+        row.status = 'sending';
+      }
+    })();
     return rows;
   }
 
@@ -249,6 +256,7 @@ export class ContactMessages {
     this.#sent.delete(coreId);
     this.#busy.delete(coreId);
     for (const key of this.#moves.keys()) if (key.endsWith(`/${coreId}`)) this.#moves.delete(key);
+    this.#db.query('DELETE FROM contact_handoffs WHERE seq IN (SELECT seq FROM contact_messages WHERE peer=?)').run(coreId);
     this.#db.query('DELETE FROM contact_messages WHERE peer=?').run(coreId);
   }
 }

@@ -95,7 +95,8 @@ interface Owned { member: string; threadId: string }
 /** `url`: the member was the contact's guest, and this Bots host dials it there (a guest seat). */
 interface Incoming { from: string; at: number; contact: StoredContact; requests: StoredRequest[]; relations?: HandedRelation[]; url?: string; dialed?: true }
 
-interface Handed { coreId: string; from: string; admission: number; relationIds?: string[] }
+/** A merge into an independent link tracks conversation retries but never gives the sender ownership of that link. */
+interface Handed { coreId: string; from: string; admission: number; mergedInto?: number; relationIds?: string[] }
 interface Cancel { coreId: string; admission: number; name: string; at: number; to: string[] }
 
 /** A hand still waiting for its contact, or a guest seat this host already dialed, which waits until it is resolved (`#resume`). */
@@ -503,7 +504,7 @@ export class ContactGroupLink {
     const taken = handed.find(entry => entry.coreId === coreId && entry.from === peer.coreId && entry.admission === admission);
     if (taken) {
       this.#core.journal.setSetting(HANDED, handed.filter(entry => entry !== taken));
-      if (this.#store.find(coreId)?.addedAt === admission) {
+      if (taken.mergedInto === undefined && this.#store.find(coreId)?.addedAt === admission) {
         this.#core.log('info', `contacts: ${peer.name}'s owner removed ${this.#store.find(coreId)!.name}, which this Mochis host took from it: removed here too`, { source: 'contacts' });
         this.#store.remove(coreId);
       }
@@ -647,17 +648,16 @@ export class ContactGroupLink {
       // Only a repeat of the same hand can close a conversation from its previous snapshot.
       // A conversation opened or ended here while copying the inbox stays that way.
       const handed = this.#handed();
-      const taken = record.addedAt === contact.addedAt && handed.find(item =>
-        item.coreId === contact.coreId && item.from === from && item.admission === contact.addedAt);
-      if (taken) {
-        const previous = new Set(taken.relationIds);
-        const current = new Set(relations.map(row => row.id));
-        const closed = new Set([...previous].filter(id => !current.has(id)));
-        this.#store.relations.end(row => row.coreId === contact.coreId && closed.has(row.id), 'Conversation ended during handover');
-        this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
-        taken.relationIds = [...current];
-        this.#core.journal.setSetting(HANDED, handed);
-      } else this.#adoptRelations(record, relations);
+      const taken = handed.find(item => item.coreId === contact.coreId && item.from === from &&
+        item.admission === contact.addedAt && (item.mergedInto ?? item.admission) === record.addedAt);
+      const previous = new Set(taken?.relationIds);
+      const current = new Set(relations.map(row => row.id));
+      const closed = new Set([...previous].filter(id => !current.has(id)));
+      if (closed.size) this.#store.relations.end(row => row.coreId === contact.coreId && closed.has(row.id), 'Conversation ended during handover');
+      this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
+      if (taken) taken.relationIds = [...current];
+      else handed.push({ coreId: contact.coreId, from, admission: contact.addedAt, mergedInto: record.addedAt, relationIds: [...current] });
+      this.#core.journal.setSetting(HANDED, handed.slice(-256));
     }
     this.#store.members.mark(this.#store.members.holdersOf(contact.coreId));
     this.#store.flush(contact.coreId);

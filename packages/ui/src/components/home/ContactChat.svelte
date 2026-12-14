@@ -90,8 +90,9 @@
       if (first) rows = [...page.messages, ...rows];
       else rows = overlap > 0 ? [...kept, ...page.messages] : page.messages;
       if (first || overlap <= 0) more = page.more;
-      const through = page.messages.findLast(row => row.direction === 'in')?.seq;
-      if (!topic && through && through > readThrough && !document.hidden && !older) {
+      // The newest page can contain only our replies. Mark earlier mail once it is shown.
+      const through = rows.findLast(row => row.direction === 'in')?.seq;
+      if (!topic && through && through > readThrough && !document.hidden) {
         readThrough = through;
         void client.call('contacts.read', { coreId, through }).catch(e => {
           if (readThrough === through) { readThrough = 0; error = errorText(e); }
