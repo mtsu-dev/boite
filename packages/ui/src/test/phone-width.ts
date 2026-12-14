@@ -2,7 +2,7 @@
 export function mockPhoneViewport(narrow = false) {
   const original = window.matchMedia;
   const layout = Object.assign(new EventTarget(), {
-    media: '(max-width: 720px)', matches: narrow, onchange: null, addListener() {}, removeListener() {}
+    media: '(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)', matches: narrow, onchange: null, addListener() {}, removeListener() {}
   });
   window.matchMedia = (media) => media === layout.media ? layout : original(media);
   return {

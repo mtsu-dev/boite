@@ -12,6 +12,7 @@
   import { browserProfiles } from './lib/browser-profiles.svelte';
   import Toasts from './components/Toasts.svelte';
   import { closeThreadExport, threadExport } from './lib/thread-export-request.svelte';
+  import { closeSnoozePicker, snoozePicker } from './lib/snooze-request.svelte';
   import { agentMerge, closeAgentMerge } from './lib/agent-merge.svelte';
   import { coordinationRequest } from './lib/coordination-request.svelte';
   import { movePicker } from './lib/thread-move.svelte';
@@ -55,7 +56,7 @@
   import { rightPanel } from './lib/right-panel.svelte';
   import type { Page } from './lib/store.svelte';
   import { workspace } from './lib/workspace.svelte';
-  import { listAbsent } from './lib/list-absent';
+  import { listGone as listGoneOf } from './lib/list-absent';
   import { visibleSidebarWidth } from './lib/prefs';
   import { hostLocalAgentBrowser } from './lib/agent-browser-host.svelte';
   import { tourRequested, tourSeen } from './lib/onboarding.svelte';
@@ -65,9 +66,10 @@
   import { parts, prefetchParts } from './lib/deferred-parts';
   import { LazyComponent } from './lib/lazy-component.svelte';
   import { appViews } from './lib/app-views';
+  import { holdPaletteKeys } from './lib/palette-typeahead';
   import { settingsShell as lazySettingsShell, agentsLayout as lazyAgentsLayout } from './lib/navigation-views';
   import { mobileNavigation } from './lib/mobile-navigation';
-  import { startupFrame } from './lib/mobile-chrome.svelte';
+  import { keepPhonePlace, startupFrame } from './lib/mobile-chrome.svelte';
   import { voice } from './lib/voice-prefs.svelte';
   import { startTheme } from './lib/theme';
   import { appName, appUpdater } from './lib/app-update.svelte';
@@ -86,7 +88,7 @@
   import { startViewHistory } from './lib/view-history.svelte';
   import { agentAutoLink } from './lib/agent-links.svelte';
   import ThreadPreparation from './components/ThreadPreparation.svelte';
-  import { mochisListed } from './lib/sidebar-mochis';
+  import ChatCard from './components/ChatCard.svelte';
   import { followActivityReturn } from './lib/activity-return.svelte';
   import { followAgentDirectories } from './lib/agent-directory.svelte';
   import { contactsShownAnywhere } from './lib/contacts-anywhere';
@@ -113,7 +115,7 @@
     const stops = threadId && store.client?.state === 'ready' ? [watchDevices(store, threadId), watchWindows(store, threadId)] : [];
     return () => stops.forEach((stop) => stop());
   });
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const desktopStartup = !MOBILE_BUILD && (inShell || !narrow.current);
   const sidebar = new LazyComponent(() => import('./components/Sidebar.svelte'));
   const chatView = new LazyComponent(() => import('./components/ChatView.svelte'));
@@ -124,6 +126,8 @@
   let waitForMobileNavigation = $state(!inShell && narrow.current);
   const startup = startupFrame(workspace, mobileNavigation, inShell, () => narrow.current,
     () => desktopViewsSettled, () => waitForMobileNavigation, () => { mobileScreen = 'threads'; });
+  // A reload of a phone's tab reopens the conversation or the Settings page it showed.
+  if (!inShell) keepPhonePlace(workspace, () => narrow.current, () => mobileScreen, () => { mobileScreen = 'chat'; });
   const browserActivity = agentBrowserActivity(() => store, () => {
     if (!inShell && narrow.current) mobileScreen = 'chat';
   });
@@ -205,6 +209,7 @@
         if (name === 'ProjectPicker' && store.projectPickerOpen) store.projectPickerOpen = false;
         else if (name === 'ImportDialog' && store.imports) store.closeImports();
         else if (name === 'ExportThreadDialog' && threadExport.request) closeThreadExport();
+        else if (name === 'SnoozeDialog' && snoozePicker.request) closeSnoozePicker();
         else if (name === 'AgentMergeDialog' && agentMerge.request) closeAgentMerge();
         else if (name === 'ConnectFlow' && store.connectDialog) store.closeConnect();
         else if (name === 'CommandPalette' && store.paletteOpen) store.paletteOpen = false;
@@ -217,10 +222,10 @@
     for (const name of prefetchNames(names, { tourSeen: tourSeen(), owner: store.owner })) need(name);
   }
   // Once the first load has landed rather than against it, and the rest only on a
-  // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link.
+  // link that can spare the bytes (lib/prefetch.ts). The plugin update notice reads its own list, so it loads on any link, as does the analytics question that waits for a quiet moment.
   $effect(() => {
     if (!booted || earlyPairing) return;
-    return whenIdle(() => { need('PluginUiHost'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
+    return whenIdle(() => { need('PluginUiHost'); if (store.owner) need('TelemetryAsk'); if (!prefetchAllowed()) return need('PluginUpdateNotice'); needAll(); prefetchParts(); warmPages(store, experimentOn('resident-agents')); });
   });
   // With the first open thread, so the corner is there before a stop lands in it; a stop elsewhere asks for it too.
   $effect(() => { if (store.openThread || store.memoryStop) need('MemoryCorner'); });
@@ -264,9 +269,14 @@
     if (terminalShown) { need('TerminalDrawer'); need('TerminalView'); }
     if (boardShown) need('BoardDrawer');
     if (store.paletteOpen) need('CommandPalette');
-    if (store.projectPickerOpen) need('ProjectPicker');
+    if (store.projectPickerOpen) {
+      need('ProjectPicker');
+      // Its code may still be on its way: the keys typed meanwhile wait for its Folder field (lib/palette-typeahead.ts).
+      if (!appViews.ProjectPicker.current) untrack(() => holdPaletteKeys(() => store.projectPickerOpen, () => { store.projectPickerOpen = false; }));
+    }
     if (store.imports) { if (experimentOn('session-import')) need('ImportDialog'); else store.closeImports(); } // turned off from the desktop: closed, no key held
     if (threadExport.request) need('ExportThreadDialog');
+    if (snoozePicker.request) need('SnoozeDialog');
     if (agentMerge.request) need('AgentMergeDialog');
     if (store.connectDialog) need('ConnectFlow');
     if (tour) need('Onboarding');
@@ -522,11 +532,10 @@
     void contactsParts.ContactRequestNotice().then(module => { ContactRequestNotice = module.default; }).catch(() => {});
   });
   // Before the first project the desktop draws no list column (lib/list-absent.ts): it counts as folded, with no toggle.
-  // Mochis keep it, since it lists them at its head.
+  // Mochis keep it, since it lists them at its head, and so does Ctrl+S or the palette.
   let listGone = $derived.by(() => {
     if (store.page === 'settings') return false;
-    const stores = workspace.machinesOr(store).map((machine) => machine.store);
-    return listAbsent(stores, narrow.current) && !mochisListed(stores);
+    return listGoneOf(store, narrow.current);
   });
   let footShown = $derived(wideDesktop && !store.sidebarCollapsed && store.page !== 'settings' && !listGone);
   let listFolded = $derived((store.sidebarCollapsed || listGone) && store.page !== 'settings');
@@ -536,8 +545,8 @@
   // A machine with no AI shows its one action first: the tour waits for something to show.
   let tour = $derived(store.booted && store.connection === 'ready' && (tourRequested() || (!tourSeen() && !needsAnAI(store))));
 
-  /** A modal holds app shortcuts. The tour only counts once it is drawn. */
-  let modal = $derived((tour && appViews.Onboarding.current !== undefined) || confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
+  /** A modal holds app shortcuts. The tour is no modal: the workspace beside it keeps its keys and its message box. */
+  let modal = $derived(confirm.current !== null || (store.imports !== null && experimentOn('session-import')) || threadExport.request !== null || snoozePicker.request !== null || agentMerge.request !== null || coordinationRequest.threadId !== null || store.projectPickerOpen || movePicker.popover.open || (store.connectDialog !== null && appViews.ConnectFlow.current !== undefined));
 
   /** The keyboard table also drives palette hints and tooltips. Quit hold stays fixed. */
   function onkeydown(event: KeyboardEvent) {
@@ -564,7 +573,7 @@
   {#if wideDesktop && contactsAnywhere && ContactRequestNotice}<ContactRequestNotice {store} />{/if}
   {#if !inShell && frameReady}
     {#if earlyPairing}
-      <MobilePairing {store} screen={mobileScreen} navigate={(screen) => { mobileScreen = screen; }} onpaired={() => { mobileScreen = 'threads'; }} />
+      <MobilePairing {store} onpaired={() => { mobileScreen = 'threads'; }} />
     {:else if mobileNavigation.current}
       {@const MobileNavigation = mobileNavigation.current}
       <MobileNavigation {store} browserBackground={browserActivity.background} onbrowser={browserActivity.open} recover={mobileRecovery} onleavesettings={leaveSettings} bind:screen={mobileScreen} bind:tabbed={mobileTabs} />
@@ -577,7 +586,7 @@
   {/if}
   <TitleBar {store} edge={!desktopReady || listFolded} listless={listGone} desktop={desktopReady} />
 
-  <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded}>
+  <div class="body" class:under-settings={settingsOverChat} class:mobile-covered={!inShell && store.page === 'chat' && (mobileScreen !== 'chat' || mobileRecovery)} class:panel-maximized={(store.page === 'chat' || store.page === 'agents') && rightPanel.maximized && !rightPanel.floating && store.panelOpen} class:sidebar-folded={sidebarFolded} class:touring={tour && appViews.Onboarding.current !== undefined}>
     {#if !frameReady}
       <p class="empty boot" class:long={compacting}>{compacting ? strings.app.compacting : strings.app.loading}</p>
     {:else if earlyPairing}
@@ -624,15 +633,7 @@
       {:else}
       <main>
         <div class="thread-chat framed">
-          <!-- Desktop Activity is the card's page while the rail or the title bar has it on (lib/inbox.svelte.ts), a
-               shell window narrower than a phone included; a phone's browser has its own (MobileNavigation.svelte). -->
-          {#if inbox.open && (inShell || !narrow.current)}
-            <Deferred part={activityPage}>{#snippet children(ActivityPage)}<ActivityPage {store} />{/snippet}</Deferred>
-          {:else}
-            {#key store}
-              <Deferred part={chatView}>{#snippet children(ChatView)}<ChatView {store} covered={chatCovered} />{/snippet}</Deferred>
-            {/key}
-          {/if}
+          <ChatCard {store} activity={inbox.open && (inShell || !narrow.current)} covered={chatCovered} {chatView} />
         </div>
         {#if (terminalShown || terminalSlot.shown) && store.openThread && appViews.TerminalDrawer.current}
           {@const TerminalDrawer = appViews.TerminalDrawer.current}
@@ -703,9 +704,7 @@
   {/if}
   <Toasts onerror={(error) => (store.error = errorText(error))} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
-  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}
-    <WhipOverlay onerror={(error) => (store.error = errorText(error))} />
-  {/if}
+  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay onerror={(error) => (store.error = errorText(error))} />{/if}
 </div>
 
 {#snippet loadingFrame(name?: AppView)}
@@ -721,18 +720,15 @@
 <MoveMachinePicker />
 <DragGhost />
 {#if tour && appViews.Onboarding.current}{@const Onboarding = appViews.Onboarding.current}<Onboarding {store} />{:else if appViews.PluginUpdateNotice.current}{@const PluginUpdateNotice = appViews.PluginUpdateNotice.current}<PluginUpdateNotice />{/if}
+{#if appViews.TelemetryAsk.current}{@const TelemetryAsk = appViews.TelemetryAsk.current}<TelemetryAsk {store} covered={modal || store.paletteOpen} touring={tour} />{/if}
 {#if appViews.PluginUiHost.current}{@const PluginUiHost = appViews.PluginUiHost.current}<PluginUiHost />{/if}
 {#if appViews.ProjectPicker.current}{@const ProjectPicker = appViews.ProjectPicker.current}<ProjectPicker {store} />{:else if store.projectPickerOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 <ConfirmDialog />
 {#if store.imports && experimentOn('session-import')}
   {#if appViews.ImportDialog.current}{@const ImportDialog = appViews.ImportDialog.current}<ImportDialog {store} />{:else}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 {/if}
-{#if threadExport.request && appViews.ExportThreadDialog.current}
-  {@const ExportThreadDialog = appViews.ExportThreadDialog.current}
-  {#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}
-{:else if threadExport.request}
-  <div class="cold-overlay">{@render loadingFrame()}</div>
-{/if}
+{#if threadExport.request && appViews.ExportThreadDialog.current}{@const ExportThreadDialog = appViews.ExportThreadDialog.current}{#key threadExport.request}<ExportThreadDialog {...threadExport.request} onclose={closeThreadExport} />{/key}{:else if threadExport.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if snoozePicker.request && appViews.SnoozeDialog.current}{@const SnoozeDialog = appViews.SnoozeDialog.current}{#key snoozePicker.request}<SnoozeDialog {...snoozePicker.request} onclose={closeSnoozePicker} />{/key}{:else if snoozePicker.request}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 {#if agentMerge.request && appViews.AgentMergeDialog.current}
   {@const AgentMergeDialog = appViews.AgentMergeDialog.current}
   {#key agentMerge.request}<AgentMergeDialog {...agentMerge.request} onclose={closeAgentMerge} />{/key}
@@ -740,7 +736,7 @@
   <div class="cold-overlay">{@render loadingFrame()}</div>
 {/if}
 {#if appViews.ConnectFlow.current}{@const ConnectFlow = appViews.ConnectFlow.current}<ConnectFlow {store} />{:else if store.connectDialog}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
-{#if appViews.CommandPalette.current}{@const CommandPalette = appViews.CommandPalette.current}<CommandPalette {store} onopen={() => { mobileScreen = 'chat'; }} />{:else if store.paletteOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
+{#if appViews.CommandPalette.current}{@const CommandPalette = appViews.CommandPalette.current}<CommandPalette {store} listShown={!inShell && narrow.current && mobileScreen !== 'chat'} onopen={() => { mobileScreen = 'chat'; }} />{:else if store.paletteOpen}<div class="cold-overlay">{@render loadingFrame()}</div>{/if}
 
 <style>
   .app {
@@ -779,22 +775,25 @@
   .cold-panel { flex: none; max-width: 45%; }
   .cold-drawer { min-height: 8rem; }
   .cold-overlay { position: fixed; inset: 0; display: grid; place-items: center; z-index: 50; background: var(--color-background); }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; }
   }
 
+  /* A size container: the composer's docked cards cap themselves on this card's height (ThreadDecision), not the
+     window's, so a drawer that takes half the window leaves the message box in view. */
   .thread-chat {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    container: chat / size;
   }
 
   /* The frame: the cards keep `--frame-gap` from the window's right and bottom
      edges and from each other. The list column on the left stands on the frame, so
      only a folded column (RailFrame) leaves the chat or Agents card a left gap
      to keep itself. */
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     .body {
       gap: var(--frame-gap);
       padding: 0 var(--frame-gap) var(--frame-gap) 0;
@@ -854,7 +853,7 @@
 
   .mobile-navigation-failed { display: none; }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     /* The navigation's place when its chunk did not load: it says so, with a retry. */
     .app:not(.shell) .mobile-navigation-failed { display: flex; grid-row: 1; grid-column: 1; align-items: center; gap: 10px; margin: 0; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--color-border); color: var(--color-danger); }
     .mobile-navigation-failed button { flex: none; min-height: 44px; padding: 0 14px; border-radius: var(--radius-md); }

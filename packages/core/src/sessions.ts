@@ -146,6 +146,11 @@ export class SessionStore {
     return session;
   }
 
+  /** A grant handed out and not spent yet is good for nothing from now on; a spent one keeps its answer for whoever spent it. */
+  withdraw(grant: string): void {
+    this.#grants.delete(grant);
+  }
+
   /**
    * A grant spent by a device key: its role, once. The device that spent it
    * asking again before the grant would have expired gets the same answer, so

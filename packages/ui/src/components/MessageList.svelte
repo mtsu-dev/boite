@@ -26,17 +26,15 @@
   import UserMessage from './UserMessage.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { decisionTail } from '../lib/decision-tail.svelte';
   import { ListViewer } from '../lib/list-viewer.svelte';
   import AssistantMessage from './AssistantMessage.svelte';
   import FailedAttempts from './FailedAttempts.svelte';
-  import MoveMarker from './MoveMarker.svelte';
-  import NewConversationMarker from './NewConversationMarker.svelte';
-  import SpawnMarker from './SpawnMarker.svelte';
+  import ThreadMarker, { isMarker } from './ThreadMarker.svelte';
+  import { userRunOf } from '../lib/user-run';
   import SwitchMarker from './SwitchMarker.svelte';
   import MessageActions from './MessageActions.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, movedBy, newConversationOf, startedFrom, turnAnswer } from '../lib/message-display';
+  import { hasTurnAnswer, isSteeringMessage, lastAnswerTurn, lastLined, newConversationOf, turnAnswer } from '../lib/message-display';
   import { HistoryPrepare, RowEstimates, SliceWarmth, isSlice, layOut, sliceBox } from '../lib/row-cost';
   import { focusComposer } from '../lib/focus';
   import { isSending } from '../lib/composer-queue';
@@ -52,7 +50,7 @@
   import TimelineGap from './TimelineGap.svelte';
   import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
-  import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
+  import { BottomEdge, BottomGlide, PointerHold, keysUp, liftPrompt, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
   import { editWhole, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
   import { ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
@@ -63,7 +61,7 @@
   import { firstAssistantByTurn, firstByTurn, publishedFile, quietKeepalives, readingOrder } from '../lib/message-order';
 
   /** A phone has no room left of the bubbles for the outline rail: it is not drawn there. */
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   const reveal = new MessageReveal(() => messages, () => narrow.current, () => lastSummary, () => focused);
 
   /** `resting`: non-null when the thread is at rest (`lib/resting-turn.ts`); `lastLined` picks the drawn line it ends on. */
@@ -86,13 +84,6 @@
   const cards = $derived(timelineCards(store, threadId, messages));
   /** A question at the top of the composer is the turn's status: the stream drops the running summary meanwhile, and its rows drop their own line for it. */
   const asking = $derived(asksDocked(store, threadId));
-  /** The open thread's permissions waiting on their command rows, drawn or not: the strip's pill counts them (`DecisionPill`). */
-  const permissionsWaiting = $derived(store.openThread?.id === threadId ? store.pendingPermissions.filter((request) => request.threadId === threadId).length : 0);
-  $effect(() => {
-    if (store.openThread?.id !== threadId) return;
-    decisionTail.count = permissionsWaiting;
-    return () => { decisionTail.count = 0; };
-  });
   /** The turns of the thread this list shows, open or delegated. */
   const shownTurns = $derived(store.openThread?.id === threadId ? store.openThread.turns : store.delegationThread?.id === threadId ? store.delegationThread.turns : []);
   const grouped = $derived.by(() => groupTimeline(messages, threadId, shownTurns, mail, cards));
@@ -180,17 +171,19 @@
   let endRoom = $state(20);
   const readEndRoom = (box: HTMLElement) => { endRoom = timelineEndRoom(box) ?? endRoom; };
   let navigationTarget = $state<string | null>(null), navigationAnchor: string | null = null; // the element of the target row to align, a heading a link of another slice names
+  /** A message search's words in the target row: below the fold once the row's top is aligned, they come up to a third of the view. */
+  let navigationWords = $state.raw<Range | null>(null);
   let failureTarget = $state<{ id: string } | null>(null);
   let promptTarget = $state<string | null>(savedReading?.followPrompt ?? null);
   let reservePrompt = $state<string | null>(savedReading?.reservePrompt ?? null);
-  let lifting = $state(false);
-  let liftFrame = 0;
-  let liftFrom = 0;
+  let lifting = $state.raw<ReturnType<typeof liftPrompt> | null>(null);
   let handledFocus = untrack(() => store.promptFocus);
-  function stopLift() { cancelAnimationFrame(liftFrame); liftFrame = 0; lifting = false; }
+  function stopLift() { lifting?.stop(); lifting = null; }
   function releaseNavigation(event?: KeyboardEvent) {
-    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null;
-    if (promptTarget) pinned = false;
+    clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
+    // A sent prompt held at the top lets go where the list stands: at its bottom (the answer took it, or the room under
+    // the prompt reaches it) the list follows what comes next, so a press there (a card's Allow once) never leaves it.
+    if (promptTarget) pinned = !!viewport && atBottom(viewport);
     promptTarget = null;
     stopLift();
     endGlide(false);
@@ -211,12 +204,12 @@
     if (!box || index < 0) return false;
     untrack(releaseNavigation);
     failureTarget = { id };
-    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null;
+    navigationTarget = rows[index]!.id; navigationAnchor = anchor ?? null; navigationWords = null;
     pinned = false; behind = true;
     box.scrollTop = totals(rows)[index] ?? 0;
     scrollTop = box.scrollTop; return true;
   }
-  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row));
+  useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row), words => { navigationWords = words; });
   unread.reveal(() => pinned && !navigationTarget && !promptTarget ? viewport : undefined, () => cutBelow, id => anchors.nodes.get(id), jumpToMessage);
 
   function readingPoint() {
@@ -232,6 +225,7 @@
   // Keep the target aligned as estimated heights become real measurements; wheel, touch, scrollbar and keyboard input return control to the reader.
   $effect(() => {
     const id = navigationTarget;
+    const words = navigationWords;
     void measured;
     void view;
     if (!id) return;
@@ -241,7 +235,12 @@
       const node = anchors.nodes.get(id);
       if (!node?.isConnected) return;
       node.style.animation = 'none';
-      const delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - box.getBoundingClientRect().top - 20;
+      const top = box.getBoundingClientRect().top;
+      let delta = ((navigationAnchor && node.querySelector(`[id="${CSS.escape(navigationAnchor)}"]`)) || node).getBoundingClientRect().top - top - 20;
+      if (words?.startContainer.isConnected && typeof words.getBoundingClientRect === 'function') {
+        const below = words.getBoundingClientRect().top - top - delta;
+        if (below > box.clientHeight * 0.75) delta += below - box.clientHeight / 3;
+      }
       if (Math.abs(delta) > 1) box.scrollTop += delta;
       scrollTop = box.scrollTop;
     });
@@ -252,12 +251,8 @@
   /** The window was opened around a reading position and stops short of the thread's last message. */
   const cutBelow = $derived((store.messagesAfter ?? null) !== null);
   function totals(list: TimelineRow[]): number[] { return slots.totals(list, timelineOrder); }
-  const promptInset = $derived(Math.min(96, Math.max(48, viewHeight * 0.12)));
-  const promptLead = $derived.by(() => {
-    void measured;
-    const before = reservePrompt ? totals(rows)[rows.findIndex(row => row.id === reservePrompt)] ?? 0 : Infinity;
-    return Math.max(0, promptInset - 20 - before);
-  });
+  // One inter-message gap leaves the previous row entirely above the header.
+  const promptInset = GAP;
   // Keep the remaining screen below the sent prompt. Real response height replaces the
   // reserved space, including in a virtualized conversation, without moving it. A question
   // at the composer's top gives it back: the last message then sits right over the question.
@@ -279,41 +274,51 @@
       return box.scrollTop + node.getBoundingClientRect().top - box.getBoundingClientRect().top - promptInset;
     }
     const top = totals(rows)[rows.findIndex(row => row.id === id)];
-    return top === undefined ? box.scrollTop : top + 20 + promptLead - promptInset;
+    return top ?? box.scrollTop;
   }
 
-  $effect(() => {
+  // Start before the bottom follower sees the local row. Acknowledgement can arrive
+  // on either side of message.started, including after the reader stopped the lift.
+  let sentFrom: string | undefined;
+  $effect.pre(() => {
+    if (!viewport) return;
+    const last = messages.at(-1);
+    if (last && isSending(last) && last.id !== sentFrom) {
+      if (cutBelow) { untrack(() => void store.loadLatest()); return; }
+      sentFrom = last.id;
+      untrack(() => lift(last.id));
+    }
+    const local = reservePrompt;
+    if (local && local === sentFrom && last?.id !== local) {
+      const landed = messages.findLast(message => message.role === 'user' && store.landedFrom(message.id) === local);
+      reservePrompt = landed?.id ?? null;
+      if (promptTarget === local) {
+        if (landed) promptTarget = landed.id;
+        else untrack(() => releaseNavigation());
+      }
+    }
     const request = store.promptFocus;
     if (!request || request === handledFocus || request.threadId !== threadId) return;
     const message = messages.findLast(message => message.role === 'user' && message.turnId === request.turnId && message.id !== request.after);
-    if (!message || !viewport) return;
+    if (!message) return;
     handledFocus = request;
-    untrack(() => {
-      releaseNavigation();
-      pinned = false;
-      behind = false;
-      // A prompt sent brings the reader back to the live end, whatever the wheel did before.
-      unread.replyId = undefined;
-      leftBottom = false;
-      reservePrompt = promptTarget = message.id;
-      lifting = true;
-      liftFrom = viewport!.scrollTop;
-      const style = getComputedStyle(viewport!);
-      const token = style.getPropertyValue('--dur-3').trim();
-      const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
-      let started: number | undefined;
-      const step = (now: number) => {
-        if (!viewport || promptTarget !== message.id) return;
-        started ??= now;
-        const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
-        viewport.scrollTop = liftFrom + (promptTop(message.id) - liftFrom) * (1 - (1 - progress) ** 5);
-        scrollTop = viewport.scrollTop;
-        if (progress < 1) liftFrame = requestAnimationFrame(step);
-        else { liftFrame = 0; lifting = false; }
-      };
-      liftFrame = requestAnimationFrame(step);
-    });
+    if (sentFrom && (message.id === sentFrom || store.landedFrom(message.id) === sentFrom)) return;
+    untrack(() => lift(message.id));
   });
+
+  function lift(id: string) {
+    releaseNavigation();
+    pinned = false;
+    behind = false;
+    // A prompt sent brings the reader back to the live end, whatever the wheel did before.
+    unread.replyId = undefined;
+    leftBottom = false;
+    reservePrompt = promptTarget = id;
+    lifting = liftPrompt(viewport!, () => promptTop(promptTarget!), (top, finished) => {
+      scrollTop = top;
+      if (finished) lifting = null;
+    });
+  }
 
   $effect(() => {
     const id = promptTarget;
@@ -406,7 +411,7 @@
     if (box && shift !== 0 && !pinned) {
       box.scrollTop += shift;
       scrollTop = box.scrollTop;
-      if (lifting) liftFrom += shift;
+      lifting?.shift(shift);
     }
     return { moved: true, restore: needsAnchor, boxResized, anchor };
   }
@@ -583,15 +588,6 @@
   // A list too short to scroll asks for the pages beside it, again after each lands (`fillShort`).
   $effect(() => { void rows.length; void viewHeight; fillShort(viewport, store.openThread?.id === threadId, () => !!(navigationTarget || promptTarget), LOAD_AT, box => { loadAbove(box); pullNewer(store, box, LOAD_AT); }); });
 
-  // The reader's own prompt takes the bottom, wherever the history was scrolled to.
-  let jumpedFor = '';
-  $effect(() => {
-    const last = messages.at(-1);
-    if (!last || !isSending(last) || last.id === jumpedFor) return;
-    jumpedFor = last.id;
-    untrack(jump);
-  });
-
   function jump() {
     releaseNavigation();
     const box = viewport;
@@ -681,12 +677,12 @@
   const progress = new TurnProgress(() => messages);
   /** One model attribution per turn, independent of the rendered window and streamed parts. */
   const firstAssistantInTurn = $derived(order?.assistants ?? firstAssistantByTurn(messages));
-  /** The last row of each turn: a later message of the same turn replaces an earlier one. */
-  const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message)).map((message): [string, string] => [message.turnId, message.id])));
+  /** The last row of each turn: a later message of the same turn replaces an earlier one. A command the user ran is not the agent's: its line closes no turn. */
+  const lastInTurn = $derived(new Map(timeline.filter(message => !newConversationOf(message) && !userRunOf(message)).map((message): [string, string] => [message.turnId, message.id])));
   const firstInTurn = $derived(order?.first ?? firstByTurn(messages));
   /** Each turn end's files and the tool line its count joins (`lib/turn-changes.svelte.ts`). */
   const turnChanges = new TurnChanges(() => store, () => threadId, () => messages,
-    () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !movedBy(message) && !newConversationOf(message) && !startedFrom(message)));
+    () => timeline.filter(message => !cards.has(message.id) && !grouped.groups.has(message.id) && !shaped.folds.has(message.id) && !isMarker(message)));
 
   /**
    * Edit and retry go through the core's rewind, fork through its fork, and only on a thread at rest: a turn still
@@ -719,9 +715,8 @@
   {#if !narrow.current}<MessageOutline {messages} active={activePrompt} jump={id => void jumpToMessage(id)}
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
   <!-- Input releases restored and navigation anchors; programmatic corrections keep them. A tap on a phone shows a message's buttons. -->
-  <!-- The top fade is sticky inside the padding: it is told the padding a sent prompt's lead adds, or it would hang that far under the header, a dark band across the prompt's lines. -->
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{20 + promptLead}px" style:--scroll-edge-top="{20 + promptLead}px" style:overflow-anchor={timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
+  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={promptTarget || timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
     <div class="column" bind:this={column}>
       <!-- paging: the one line the top of the list shows while a page is in flight. -->
       {#if store.loadingOlder}<p class="loading-older" data-testid="loading-older">{strings.chat.loadingOlder}</p>{/if}
@@ -763,11 +758,9 @@
             <TimelineCard {store} card={cards.get(message.id)!} {mail} />
           {:else if group}
             <AgentMessageGroup {store} {group} />
-          {:else if movedBy(message)}<MoveMarker notice={movedBy(message)!} />
-          {:else if newConversationOf(message)}<NewConversationMarker {store} {threadId} notice={newConversationOf(message)!} />
-          {:else if startedFrom(message)}<SpawnMarker {store} link={startedFrom(message)!} direction="to" />
+          {:else if isMarker(message)}<ThreadMarker {store} {threadId} {message} />
           {:else if message.role !== 'assistant' && firstInTurn.get(message.turnId) === message.id && wakeKind(turn) && (message.role === 'system' || turn?.execution?.operation === 'routine' || turn?.execution?.operation === 'event')}
-            <WakeMarker {message} kind={wakeKind(turn)!} />
+            <WakeMarker {store} {message} kind={wakeKind(turn)!} />
           {:else if message.role === 'user'}
             <UserMessage {store} {message} {turn} accepted={!!turn} responded={progress.responded(message.turnId)} edit={atRest && !isSending(message) ? () => void editMessage(message) : undefined} />
           {:else}
@@ -850,7 +843,7 @@
     /* Phone toasts reserve room above the composer (notify-corner.ts and .css). */
     transition: margin var(--dur-2) var(--ease-out-quint);
   }
-  @media (max-width: 720px) { .timeline { padding-inline: 16px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .timeline { padding-inline: 16px; } }
 
   /* The bottom edge fades on the list's own state, the one that brings "Latest"
      back: whatever lies below, the last line over the dock fades instead of

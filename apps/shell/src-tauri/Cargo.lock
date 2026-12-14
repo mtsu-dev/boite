@@ -321,6 +321,7 @@ dependencies = [
  "block2",
  "dirs",
  "futures-util",
+ "gio",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -344,6 +345,7 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "windows-version 0.100.0",
+ "x11-dl",
 ]
 
 [[package]]

@@ -50,5 +50,5 @@
   .small .line { font-size: var(--text-md); }
   .compact { margin: 0; padding: 10px var(--empty-inline-padding, 12px); font-size: var(--text-sm); color: var(--color-muted-foreground); }
   /* A phone gives the bot a list pane's size: at 96 px it pushed the action toward the fold. */
-  @media (max-width: 720px) { .mark { width: 64px; height: 64px; margin-bottom: 0; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .mark { width: 64px; height: 64px; margin-bottom: 0; } }
 </style>

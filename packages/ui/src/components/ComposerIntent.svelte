@@ -4,16 +4,20 @@
 
   /**
    * One quiet line above the box while Send replaces a sent message, with the
-   * way out on its right. A question the box answers says so in its own card.
+   * way out on its right. A queued prompt taken back into the box says so
+   * instead, its way out putting it back in the queue. A question the box
+   * answers says so in its own card.
    */
-  let { editing, oncancel }: { editing: boolean; oncancel: () => void } = $props();
+  let { editing, queued = false, oncancel }: { editing: boolean; queued?: boolean; oncancel: () => void } = $props();
 </script>
 
-{#if editing}
+{#if editing || queued}
+  {@const label = queued && !editing ? strings.composer.editingQueuedCancel : strings.composer.editingCancel}
   <div class="intent" data-testid="composer-editing">
     <Pencil size={13} />
-    <span class="ui-label">{strings.composer.editing}</span>
-    <button type="button" class="ghost small icon" data-testid="composer-editing-cancel" title={strings.composer.editingCancel} aria-label={strings.composer.editingCancel} onclick={oncancel}><X size={13} /></button>
+    {#if queued && !editing}<span class="ui-label">{strings.composer.editingQueuedPrompt}</span>
+    {:else}<span class="ui-label wide">{strings.composer.editing}</span><span class="ui-label narrow">{strings.composer.editingShort}</span>{/if}
+    <button type="button" class="ghost small icon" data-testid="composer-editing-cancel" title={label} aria-label={label} onclick={oncancel}><X size={13} /></button>
   </div>
 {/if}
 
@@ -27,4 +31,12 @@
     font-size: var(--text-xs);
   }
   .intent span { flex: 1; min-width: 0; }
+  .narrow { display: none; }
+  /* A phone keeps the short line, and the close is a whole finger wide. */
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    .wide { display: none; }
+    .narrow { display: inline; }
+    .intent { padding-right: 0; }
+    .intent button { width: var(--touch-target); height: var(--touch-target); margin: calc((var(--touch-target) - var(--control-sm)) / -2) 0; }
+  }
 </style>

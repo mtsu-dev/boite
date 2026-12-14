@@ -210,6 +210,14 @@ export interface Turn {
   quiet?: true;
   /** The selection changed before this turn: the divider above it (`TurnSwitch`). */
   switched?: TurnSwitch;
+  /**
+   * How long, in ms, this turn stood on the user's answer (a permission, a
+   * blocking question or a secret): time the agent did not work. A running
+   * turn counts the waits it closed; the one still open is added when the
+   * turn ends. Absent when it never waited, and on turns finished before it
+   * was recorded.
+   */
+  waited?: number;
 }
 
 /**
@@ -263,13 +271,14 @@ export function requestStarts(turns: readonly Pick<Turn, 'id' | 'queuedAt' | 'st
  * background work it left or an agent it delegated to. Waiting on a pull
  * request's watch, another owner's agent, a restart or a compaction counts
  * nothing: a review that lands the next morning did not make the request
- * work all night. A cache ping is skipped: the wait for a delegated agent
+ * work all night. Nor does a turn's own wait on the user (`Turn.waited`).
+ * A cache ping is skipped: the wait for a delegated agent
  * runs on across it. A turn that opens a request, or never started, maps to 0.
  */
-export function requestWork(turns: readonly Pick<Turn, 'id' | 'queuedAt' | 'startedAt' | 'finishedAt' | 'execution'>[]): Map<TurnId, number> {
+export function requestWork(turns: readonly Pick<Turn, 'id' | 'queuedAt' | 'startedAt' | 'finishedAt' | 'execution' | 'waited'>[]): Map<TurnId, number> {
   const work = new Map<TurnId, number>();
   let prior = 0;
-  let last: Pick<Turn, 'startedAt' | 'finishedAt'> | null = null;
+  let last: Pick<Turn, 'startedAt' | 'finishedAt' | 'waited'> | null = null;
   for (const turn of [...turns].sort(queueOrder)) {
     // A cache ping is its own: it neither ends the request nor breaks a wait across it.
     if (turn.startedAt === null || turn.execution?.operation === 'keepalive') {
@@ -281,7 +290,7 @@ export function requestWork(turns: readonly Pick<Turn, 'id' | 'queuedAt' | 'star
       const ended = Math.min(last.finishedAt ?? turn.startedAt, turn.startedAt);
       const operation = turn.execution?.operation;
       const ownWork = operation === 'background' || operation === 'delegation';
-      prior += Math.max(0, ended - last.startedAt!) + (ownWork ? Math.max(0, turn.startedAt - ended) : 0);
+      prior += Math.max(0, ended - last.startedAt! - (last.waited ?? 0)) + (ownWork ? Math.max(0, turn.startedAt - ended) : 0);
     }
     work.set(turn.id, prior);
     last = turn;

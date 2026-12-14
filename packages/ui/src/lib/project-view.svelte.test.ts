@@ -7,9 +7,27 @@ import { test as storeTest } from '../test/fake-client';
 
 afterEach(() => localStorage.clear());
 
-storeTest('removing the newest thread ranks a project by its surviving conversations, including imported history', async ({ store }) => {
+storeTest('archiving or finishing the newest thread keeps its project in place', async ({ store }) => {
   const machine = { id: 'local', label: 'This PC', store };
-  const entries: ProjectEntry[] = store.projects.map(project => ({ machine, project: { ...project, createdAt: 1000 } }));
+  const base = store.threads[0]!;
+  store.threads = [
+    { ...base, id: 'new', projectId: 'p-boite', lastUserMessageAt: 2000, createdAt: 1500 },
+    { ...base, id: 'other', projectId: 'p-notes', lastUserMessageAt: 500, createdAt: 200 }
+  ];
+  const entries = (archivedActivityAt?: number): ProjectEntry[] => store.projects.map(({ archivedActivityAt: _seeded, ...project }) => ({
+    machine, project: { ...project, createdAt: 1000, ...(project.id === 'p-boite' && archivedActivityAt ? { archivedActivityAt } : {}) }
+  }));
+  const view = new ProjectView();
+  expect(view.sorted(entries()).map(entry => entry.project.id)).toEqual(['p-boite', 'p-notes']);
+  // Archived, the thread leaves the list; the core's `project.updated` carries its last message.
+  store.threads = store.threads.map(thread => thread.id === 'new' ? { ...thread, archived: true } : thread);
+  expect(view.sorted(entries(2000)).map(entry => entry.project.id)).toEqual(['p-boite', 'p-notes']);
+});
+
+storeTest('deleting the newest thread ranks a project by its surviving conversations, including imported history', async ({ store }) => {
+  const machine = { id: 'local', label: 'This PC', store };
+  // No archived history: a deleted thread leaves nothing behind to rank by.
+  const entries: ProjectEntry[] = store.projects.map(({ archivedActivityAt: _archived, ...project }) => ({ machine, project: { ...project, createdAt: 1000 } }));
   const base = store.threads[0]!;
   store.threads = [
     { ...base, id: 'old', projectId: 'p-boite', lastUserMessageAt: 100, createdAt: 50 },

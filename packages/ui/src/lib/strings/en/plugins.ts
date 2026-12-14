@@ -4,9 +4,9 @@ export const strings = {
     /** The machine whose plugins the page shows. */
     machine: 'Machine',
     /** A desktop app asked to show a thread or a mochi on a machine this window does not have. */
-    revealUnknownMachine: 'The thread or mochi an app asked to show is on a machine this window is not connected to. Add it in Settings, Machines and updates.',
-    revealMachineOffline: 'The thread or mochi an app asked to show is on {machine}, which is not connected right now.',
-    intro: 'Plugins add agent commands, skills, slash commands, desktop apps and gateways. The switch on a card turns one off without uninstalling it; the gear holds its settings and details. A program a plugin downloads is checked against the SHA-256 its manifest publishes.',
+    revealUnknownMachine: 'The conversation or mochi an app asked to show is on a machine this window is not connected to. Add it in Settings, Machines and updates.',
+    revealMachineOffline: 'The conversation or mochi an app asked to show is on {machine}, which is not connected right now.',
+    intro: 'Plugins add agent commands, skills, slash commands, desktop apps and gateways. The switch on a card turns one off without uninstalling it; the gear holds its settings and details. A program a plugin downloads is checked against the SHA-256 its manifest publishes. That program runs on this machine with your rights: install only from a publisher you trust.',
     install: 'Install',
     update: 'Update to {version}',
     reinstall: 'Reinstall',
@@ -34,6 +34,10 @@ export const strings = {
     addHint: 'A git repository with a boite-plugin.json at its root: its https URL, any page of it, or owner/repo for GitHub. A page of a tag or branch picks that ref. Boite shows what it would download before installing anything.',
     urlLabel: 'Repository URL',
     urlPlaceholder: 'https://github.com/owner/repo',
+    urlInvalid: 'Enter the https address of a Git repository, or owner/repo for one on GitHub.',
+    fetchUnreachable: 'Boite could not read this repository. Check the address, and that the repository is public.',
+    fetchTimeout: 'The repository took too long to answer. Try again in a moment.',
+    fetchGitMissing: 'Adding a plugin from an address needs Git on this machine. Install Git, then try again.',
     refLabel: 'Branch, tag or commit',
     refPlaceholder: 'Default branch',
     inspect: 'Preview',
@@ -45,7 +49,7 @@ export const strings = {
     previewRuns: 'Runs',
     previewPools: 'Account pools',
     previewApp: 'Desktop app',
-    previewAppBody: 'Opens a window of its own and gets full access to Boite through the owner token: it can read and drive every thread, like this app.',
+    previewAppBody: 'Opens a window of its own and gets full access to Boite through the owner token: it can read and drive every conversation, like this app.',
     app: 'Desktop app',
     /** A schema 2 plugin's desktop app: it reaches Boite through its own token, never the owner's. */
     previewAppScoped: 'Opens a window of its own. It reaches Boite only through what the plugin may reach, listed here.',
@@ -68,8 +72,8 @@ export const strings = {
      * plugin adds to Boite's window.
      */
     permission: {
-      'threads.read': { title: 'Read your threads', line: 'Titles, messages, state, and the projects they sit in.' },
-      'threads.write': { title: 'Manage your threads', line: 'Create, archive, rename, start a turn. It spends your agents\' quota.' },
+      'threads.read': { title: 'Read your conversations', line: 'Titles, messages, state, and the projects they sit in.' },
+      'threads.write': { title: 'Manage your conversations', line: 'Create, archive, rename, start a turn. It spends your agents\' quota.' },
       'projects.read': { title: 'See your projects', line: 'Icons, file lists and the skill menu.' },
       'projects.write': { title: 'Manage your projects', line: 'Add, rename or archive a project.' },
       'todos.read': { title: 'Read your boards', line: 'The cards of every project board.' },
@@ -81,7 +85,7 @@ export const strings = {
       'screens.read': { title: 'See your screens', line: 'What an agent\'s browser, an emulator or a window shows.' },
       'screens.write': { title: 'Use your screens', line: 'Taps, types and opens there.' },
       'status.read': { title: 'Read this machine\'s state', line: 'Load, usage, quotas, agents and settings.' },
-      'ui.reveal': { title: 'Show a thread', line: 'Brings a thread or a mochi to the front in the app.' },
+      'ui.reveal': { title: 'Show a conversation', line: 'Brings a conversation or a mochi to the front in the app.' },
       ui: { title: 'Change Boite\'s interface', line: 'Its code runs in the app: it can do anything you do.' },
     },
     /** The dialog that asks the owner what a plugin may reach, before an install or an update, and later from its row. */
@@ -96,7 +100,7 @@ export const strings = {
       program: 'Runs a program on this machine',
       programLine: 'It runs with Boite\'s rights. It cannot be unticked: the plugin does not work without it.',
       ownerAccess: 'Reaches all of Boite',
-      ownerAccessLine: 'An older plugin: its program gets your own access, not a list of permissions.',
+      ownerAccessLine: 'Its program gets your full access to Boite, not a list of permissions.',
       nothing: 'It asks for nothing in Boite.',
       /** The row's button that opens the dialog on an installed plugin. */
       edit: 'Permissions',
@@ -132,6 +136,9 @@ export const strings = {
     refusedFile: 'File',
     refusedField: 'Field',
     refusedExpected: 'Expected',
+    /** A URL whose manifest takes a recommended plugin's id: that plugin installs from its own card. */
+    refusedRecommended: '{name} is in the recommended plugins: install it with Install on its card below.',
+    refusedNoManifest: 'This repository has no boite-plugin.json at its root, so it is not a Boite plugin.',
     /** Recommended plugins whose entry names an update source: the check, and what it last found. */
     checkUpdates: 'Check for updates',
     checkingUpdates: 'Checking for updates',
@@ -152,6 +159,8 @@ export const strings = {
     filterDisabled: 'Off',
     fromUrl: 'From a URL',
     noMatch: 'No plugin matches.',
+    noneEnabled: 'No plugin is on.',
+    noneDisabled: 'No plugin is off.',
     /** Who publishes it, read from its repository's owner. */
     byAuthor: 'by {author}',
     /** The card's switch, said to a screen reader. */
@@ -173,6 +182,11 @@ export const strings = {
     details: 'Details',
     /** Small chips on a card: what the plugin touches. */
     chipRecommended: 'Recommended',
+    /** The recommended plugins Boite ships, by id: their manifests say it in English. */
+    recommendedDescriptions: {
+      bots: 'Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.',
+      douane: 'Local gateway for AI coding subscriptions: pools Claude, Codex, Grok, Copilot and API key accounts behind one OpenAI and Anthropic compatible endpoint, with quota tracking and a dashboard.',
+    },
     chipAccounts: 'Accounts',
     chipProgram: 'Program',
     chipText: 'Text only',

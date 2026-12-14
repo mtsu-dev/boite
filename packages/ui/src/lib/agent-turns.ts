@@ -1,6 +1,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { continuesRequest, queueOrder, type AgentStatus, type Message, type MessagePart, type Turn } from '@boite/contracts';
 import { runSummary, type CompactionPart, type ToolPart } from './tool-groups';
+import { userRunOf } from './user-run';
 import { fill, strings } from './strings';
 import { elapsed } from './format';
 import { AgentsView } from './agents.svelte';
@@ -133,7 +134,8 @@ export class TurnFolds {
     });
     for (const [at, message] of timeline.entries()) {
       const fold = folds.get(FOLD_PREFIX + message.turnId);
-      if (!fold) { out.push(message); continue; }
+      // A command the user ran is theirs, not one of the turn's steps: no fold hides it.
+      if (!fold || userRunOf(message)) { out.push(message); continue; }
       const id = FOLD_PREFIX + fold.turnId;
       // A quiet wake's row comes before its opening line; a worked turn gets no row, its count sits under the answer.
       if (fold.kind === 'quiet' && !placed.has(id)) { placed.add(id); out.push(this.#row(id, fold, message)); }

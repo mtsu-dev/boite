@@ -1,4 +1,14 @@
 import { threadActive, threadBusy, type DelegatedAgent } from '@boite/contracts';
+import type { Store } from './store.svelte';
+import { effortName } from './format';
+
+/** The model a subagent runs on and its reasoning level, as its last turn ran them, else as its thread holds them: one wording in the dock, the chat card and the panel. */
+export function agentModel(store: Pick<Store, 'modelOf'>, agent: DelegatedAgent): { provider: string; model: string | null; effort: string | null } {
+  const choice = agent.lastTurn?.execution ?? agent.thread;
+  const model = store.modelOf(choice);
+  const effort = choice.effort ?? model?.effort?.default;
+  return { provider: choice.providerId, model: model?.name ?? choice.model ?? null, effort: effort ? effortName(model, effort) : null };
+}
 
 /**
  * An idle thread alone is not evidence that its task completed. `background`:
@@ -15,9 +25,20 @@ export function agentProgress(agent: DelegatedAgent) {
   return {
     active,
     status,
-    startedAt: agent.thread.createdAt,
+    // Its current or last turn, as the header and the sidebar count it (`runningSince`): a turn a restart resumed starts again.
+    startedAt: agent.lastTurn?.startedAt ?? agent.lastTurn?.queuedAt ?? agent.thread.createdAt,
     finishedAt: active ? null : wait?.state === 'interrupted' ? wait.at : agent.lastTurn?.finishedAt ?? null
   };
+}
+
+/** The subagents that asked something of the user: a question or a permission open in their conversation, or one their core reports by name. */
+export function askingAgents(store: Pick<Store, 'pendingQuestions' | 'pendingPermissions' | 'subagentQuestions'>, agents: readonly DelegatedAgent[]): Set<string> {
+  return new Set([
+    ...agents.filter(agent => agent.needsInput?.length).map(agent => agent.thread.id),
+    ...store.pendingQuestions.map(ask => ask.threadId),
+    ...store.pendingPermissions.map(ask => ask.threadId),
+    ...(agents[0]?.thread.parentThreadId ? store.subagentQuestions(agents[0].thread.parentThreadId).map(child => child.threadId) : [])
+  ]);
 }
 
 export function teamProgress(agents: DelegatedAgent[]) {

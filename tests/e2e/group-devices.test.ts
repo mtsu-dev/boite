@@ -200,7 +200,8 @@ test('a phone installed from one machine scans the code of another and lists and
   expect(groupA?.devices.map((device) => device.id)).toEqual(groupB?.devices.map((device) => device.id));
   expect(groupA?.devices).toHaveLength(1);
   deviceId = groupA!.devices[0]!.id;
-  expect(groupA!.devices[0]!.name).toBe('phone');
+  // Named after its system and browser (lib/device.ts `deviceName`), so two phones read apart.
+  expect(groupA!.devices[0]!.name).toMatch(/^(Windows|Linux|macOS) · Chrome$/);
 
   // Both cores run on this computer under its name: each gets a name of its own here, as an owner would give it.
   const names = (page: BrowserPage) => page.evaluate(`(() => { const w = globalThis.__boiteTest.workspace; for (const m of w.machines) w.customize(m.id, m.id.includes('a.test') ? 'Server' : 'Box'); })()`);

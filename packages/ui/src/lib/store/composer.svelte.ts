@@ -1,4 +1,4 @@
-import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
+import { RpcErrorCode, PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, threadActive, type PreviewReference, type RpcParams } from '@boite/contracts';
 import type { Attachment, ExperimentId, Message, MessageId, MessagePart, SentFrom, ThreadId, ThreadSummary, Turn, TurnInFlightData } from '@boite/contracts';
 import { SENDING_PREFIX, sentPrompt } from '../composer-queue';
 import { checkpoint } from '../composer-history';
@@ -11,6 +11,8 @@ import { DRAFT_STASH_KEY } from '../prefs';
 import { editPreviewMentions, insertPreviewMention } from '../preview-mentions';
 import { showPreviewReference } from '../preview-navigation';
 import { fill, strings } from '../strings';
+import { actionNotice } from '../action-notice.svelte';
+import { LocalizedError, usageError } from '../errors';
 import { unresolvedAssetId } from '../draft-attachments';
 import { secureId } from '../secure-id';
 import { readExperiments } from '../experiments';
@@ -87,6 +89,8 @@ export class Composer {
     mentionInsertion?: number;
     queued: QueuedPrompt[];
     sending: boolean;
+    /** Follows this box across navigation and adoption until the first send settles. */
+    starting?: Message;
     /** How many entries at the head of `queued` are going out now: they cannot be removed. */
     outgoing?: number;
     paused: boolean;
@@ -124,7 +128,16 @@ export class Composer {
     const s = this.ctx.store;
     const state = this.composerStates[threadId];
     const thread = s.openThread?.id === threadId ? s.openThread : s.threads.find(row => row.id === threadId);
-    if (!state || !thread || state.sending || !state.queued.length || this.blocked(threadId) || thread.status === 'waiting' || thread.status === 'queued') return;
+    if (!state || state.sending || !state.queued.length) return;
+    if (threadId === DRAFT_STASH_KEY && s.draft) {
+      // A refused creation can have follow-ups. Resume the draft in order,
+      // including after the core has assigned its head a start request.
+      if (!state.paused || state.queued[0]?.request?.failed !== undefined || !this.ctx.sync.admitQueue()) return;
+      state.paused = false;
+      this.#queueChanged(threadId);
+      return;
+    }
+    if (!thread || this.blocked(threadId) || thread.status === 'waiting' || thread.status === 'queued') return;
     const head = state.queued[0]!.request;
     if (head?.failed !== undefined || (head && thread.status === 'running')) return;
     if (!this.ctx.sync.admitQueue()) return;
@@ -183,7 +196,11 @@ export class Composer {
     history.push({ text: draft.text, references: draft.previewReferences ?? [] });
     if (history.length > 50) history.shift();
     this.previewUndo.set(historyKey, history);
-    draft.previewReferences = restored?.references ?? editPreviewMentions(draft.text, value, draft.previewReferences ?? [], edit);
+    // Text undo restores inline mentions. Pin cards follow the current draft like file attachments.
+    const references = draft.previewReferences ?? [];
+    draft.previewReferences = restored
+      ? [...restored.references.filter(ref => !isDesignPinReference(ref)), ...references.filter(isDesignPinReference)]
+      : editPreviewMentions(draft.text, value, references, edit);
     draft.text = value;
     this.ctx.drafts.persist(key);
   }
@@ -230,7 +247,7 @@ export class Composer {
     const refs = draft.previewReferences ?? [];
     if (refs.some(item => item.id === reference.id)) return true;
     const inserted = insertPreviewMention(draft.text, refs, reference, draft.selection?.start, draft.selection?.end);
-    if (inserted.references.length > PREVIEW_REFERENCES_PER_TURN) { s.error = strings.previewComments.tooMany; return false; }
+    if (inserted.references.filter(item => !isDesignPinReference(item)).length > PREVIEW_REFERENCES_PER_TURN) { s.error = strings.previewComments.tooMany; return false; }
     const historyKey = s.threadKey(threadId);
     const history = this.previewUndo.get(historyKey) ?? [];
     history.push({ text: draft.text, references: refs });
@@ -244,6 +261,37 @@ export class Composer {
     draft.selection = { start: inserted.caret, end: inserted.caret };
     draft.mentionInsertion = (draft.mentionInsertion ?? 0) + 1;
     return true;
+  }
+
+  /** Attach Design annotation pins as structured composer cards (deduplicated per design slug). */
+  attachDesignPins(threadId: string, slug: string, pins: PreviewReference[], mode: 'replace' | 'add' = 'replace'): number {
+    const s = this.ctx.store;
+    if (!pins.length) return 0;
+    if (previewReferencesError(pins)) { s.error = strings.previewComments.failed; return 0; }
+    this.composerStates[threadId] ??= { text: '', attachments: [], queued: [], sending: false, paused: false };
+    const draft = this.composerStates[threadId]!;
+    const existing = draft.previewReferences ?? [];
+    const incomingIds = new Set(pins.map(pin => pin.design?.pinId));
+    const kept = existing.filter(ref => {
+      if (!isDesignPinReference(ref)) return true;
+      if (mode === 'replace' && ref.design?.slug === slug) return false;
+      return ref.design?.slug !== slug || !incomingIds.has(ref.design.pinId);
+    });
+    const existingPinCount = kept.filter(isDesignPinReference).length;
+    const room = Math.max(0, DESIGN_PIN_REFERENCES_PER_TURN - existingPinCount);
+    const nextPins = pins.slice(0, room);
+    if (!nextPins.length) return 0;
+    draft.previewReferences = [...kept, ...nextPins];
+    this.ctx.drafts.persist(threadId);
+    return nextPins.length;
+  }
+
+  /** Remove a single attached preview reference (for example, a Design pin card). */
+  removePreviewReference(threadId: string, id: string): void {
+    const draft = this.composerStates[threadId];
+    if (!draft?.previewReferences?.length) return;
+    draft.previewReferences = draft.previewReferences.filter(ref => ref.id !== id);
+    this.ctx.drafts.persist(threadId);
   }
 
   async revealPreviewReference(threadId: string, reference: PreviewReference): Promise<void> {
@@ -295,7 +343,7 @@ export class Composer {
   stage(key: string, prompt: string, attachments: Attachment[], previewReferences: PreviewReference[]): Message | null {
     if (isComposerActivity(prompt)) return null;
     const id = `${SENDING_PREFIX}${secureId()}`;
-    this.staged[key] = {
+    const message: Message = {
       id, threadId: key, turnId: id, role: 'user', state: 'complete', createdAt: Date.now(),
       parts: [
         { type: 'text', text: prompt, ...(previewReferences.length ? { displayText: prompt, previewReferences: $state.snapshot(previewReferences) } : {}) },
@@ -304,6 +352,12 @@ export class Composer {
           : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name })
       ]
     };
+    if (key === DRAFT_STASH_KEY) {
+      const input = this.composerStates[key]!;
+      input.starting = message;
+      return input.starting;
+    }
+    this.staged[key] = message;
     return this.staged[key]!;
   }
 
@@ -316,8 +370,8 @@ export class Composer {
    * its conversation may not exist, and it waits for the user. Neither has an
    * edit whose rewind is under way, which waits as the edit it was (`editing`).
    */
-  inFlight(key: string): (QueuedPrompt & { editing?: MessageId }) | null {
-    const local = this.staged[key];
+  inFlight(key: string, draftMessage?: Message): (QueuedPrompt & { editing?: MessageId }) | null {
+    const local = key === DRAFT_STASH_KEY ? draftMessage : this.staged[key];
     if (!local || !local.turnId.startsWith(SENDING_PREFIX)) return null;
     const prompt = sentPrompt(local);
     const entry = { id: local.id.slice(SENDING_PREFIX.length), text: prompt.text, attachments: prompt.attachments, ...(prompt.previewReferences.length ? { previewReferences: prompt.previewReferences } : {}) };
@@ -332,15 +386,6 @@ export class Composer {
   /** The send failed or was held: its local row leaves, wherever the thread's creation moved it. */
   unstage(message: Message): void {
     for (const [key, held] of Object.entries(this.staged)) if (held.id === message.id) delete this.staged[key];
-  }
-
-  /** The draft became this thread: its local row follows as the thread takes the screen. */
-  private adopt(threadId: ThreadId): void {
-    const local = this.staged[DRAFT_STASH_KEY];
-    if (!local) return;
-    delete this.staged[DRAFT_STASH_KEY];
-    local.threadId = threadId;
-    this.staged[threadId] = local;
   }
 
   /**
@@ -376,14 +421,24 @@ export class Composer {
     return (await this.submitOwned(prompt, choice, attachments, previewReferences)) !== null;
   }
 
-  private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
+  private async submitOwned(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null; threadId: string } | null> {
     const draft = this.ctx.store.draft;
+    const first = draft && this.composerStates[DRAFT_STASH_KEY]?.starting;
     const unpin = this.ctx.draftStartup.uploads.pin(attachments);
     try { return await this.submitCurrent(prompt, choice, attachments, previewReferences); }
-    finally { unpin(); this.ctx.draftStartup.finish(draft); }
+    finally {
+      unpin();
+      this.ctx.draftStartup.finish(draft);
+      // Sync waits while this box is starting. Otherwise a follow-up could
+      // launch a second conversation or reach the new thread before its first turn.
+      if (first && draft) {
+        this.ctx.sync.queued('drafts', draftKey(draft));
+        if (first.threadId !== DRAFT_STASH_KEY) this.ctx.sync.queued('inputs', first.threadId);
+      }
+    }
   }
 
-  private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null } | null> {
+  private async submitCurrent(prompt: string, choice: Choice, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<{ navigation: number | null; threadId: string } | null> {
     const s = this.ctx.store;
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
@@ -395,26 +450,38 @@ export class Composer {
     choice = input.choice;
     attachments = input.attachments;
     previewReferences = input.previewReferences;
-    const reservation = s.draft && !s.openThread ? this.ctx.draftStartup.take(s.draft, choice) : null;
+    // The draft and its box are taken now: a draft opened while this one is made into a thread (Ctrl+N) is another one.
+    const draft = s.openThread ? null : s.draft;
+    const composer = this.composerStates[DRAFT_STASH_KEY];
+    const reservation = draft ? this.ctx.draftStartup.take(draft, choice) : null;
     if (reservation) choice = reservation.choice;
-    if (s.draft && !s.openThread && !reservation) {
-      const draft = s.draft;
+    if (draft && !reservation) {
       const selection = s.draftChoice;
       const prepared = await s.prepareDraftChoice(choice);
-      if (!prepared || !this.currentDraftSelection(draft, selection, current)) return null;
+      // A new choice on this draft takes the prompt back; leaving it does not, as the prompt already left its box.
+      if (!prepared || !owner() || (s.draft === draft && !this.currentDraftSelection(draft, selection, current))) return null;
       choice = prepared;
     }
-    s.remember(choice);
-    if (s.openThread) {
-      return await s.send(prompt, s.openThread.id, attachments, previewReferences) ? { navigation } : null;
+    // A first message no account of its agent can run makes no empty conversation: the draft keeps it, as the core
+    // would refuse the turn (`usableAccountOf`), and the chip beside it offers the sign-in.
+    if (draft && s.accountsOf(choice.providerId).length > 0 && !s.usableAccountOf(choice.providerId, choice.accountId)) {
+      const name = s.providerOf(choice.providerId)?.name ?? choice.providerId;
+      this.ctx.fail(new LocalizedError(() => fill(strings.errors.signedOut, { name })));
+      return null;
     }
-    const draft = s.draft;
-    if (!draft) return null;
+    // A draft left while it was made into a conversation keeps the next draft's choice; a reply keeps the mode a draft last picked.
+    if (!draft) s.remember({ ...choice, permissionMode: s.prefs.permissionMode });
+    else if (s.draft === draft) s.remember(choice);
+    if (!draft) {
+      if (!s.openThread) return null;
+      const threadId = s.openThread.id;
+      return await s.send(prompt, threadId, attachments, previewReferences) ? { navigation, threadId } : null;
+    }
     const projectId = reservation?.projectId ?? draft.projectId ?? (await this.ctx.projects.ensureDrafts());
-    if (projectId === null || !current() || s.draft !== draft) return null;
-    const composer = this.composerStates[DRAFT_STASH_KEY];
+    if (projectId === null || !owner()) return null;
     const overlap = s.core?.features?.draftPreparation === true;
-    const created = await this.createDraftThread(projectId, prompt, choice, draft, {
+    // A message of pictures alone names its thread after the first file, never "[Image 1]" or nothing.
+    const created = await this.createDraftThread(projectId, prompt.trim() ? prompt : attachments.find(attachment => attachment.name)?.name ?? '', choice, draft, {
       ...(reservation ? { preparationId: reservation.preparationId } : {}),
       ...(overlap ? { subscribe: true } : {})
     });
@@ -425,7 +492,7 @@ export class Composer {
     const originalDraft = this.adoptCreated(created, draft, composer, current);
     const followupNavigation = originalDraft ? await this.openCreated(created.id, owner, overlap) : null;
     if (!owner()) return null;
-    try { return await s.send(prompt, created.id, attachments, previewReferences) ? { navigation: followupNavigation } : null; }
+    try { return await s.send(prompt, created.id, attachments, previewReferences) ? { navigation: followupNavigation, threadId: created.id } : null; }
     finally {
       if (overlap && !originalDraft && owner() && this.ctx.threads.subscribedThreadId !== created.id && s.delegationSelectedAgentId !== created.id) {
         void client.call('threads.unsubscribe', { threadId: created.id }).catch(() => undefined);
@@ -442,7 +509,7 @@ export class Composer {
     previewReferences = $state.snapshot(previewReferences);
     choice = { ...choice };
     try {
-      if (composerActivity(prompt, issue => new Error(strings.activity[issue])) && previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+      if (composerActivity(prompt, issue => usageError(() => strings.activity[issue])) && previewReferences.length) throw new LocalizedError(() => strings.previewComments.activityUnsupported);
     } catch (error) { this.ctx.fail(error); return null; }
     return { choice, attachments, previewReferences };
   }
@@ -466,21 +533,25 @@ export class Composer {
       speed: choice.speed ?? null,
       ...(choice.model ? { model: choice.model } : {}),
       ...(draft.worktree ? { worktree: {} } : {}),
-      ...(draft.incognito && s.draftInDrafts ? { incognito: true } : {})
+      ...(draft.incognito && this.ctx.projects.inDrafts(draft) ? { incognito: true } : {})
     }, { navigate: false });
   }
 
   /** Creation keeps its input even when navigation has moved to another draft. */
   private adoptCreated(created: ThreadSummary, draft: Draft, composer: Composer['composerStates'][string] | undefined, current: () => boolean): boolean {
     const s = this.ctx.store;
-    const originalDraft = current() && s.draft === draft && !s.openThread;
+    const returned = composer?.starting && s.draft && draftKey(s.draft) === draftKey(draft) && this.composerStates[DRAFT_STASH_KEY] === composer;
+    const originalDraft = !s.openThread && (current() && s.draft === draft || !!returned);
     // Only this draft is forgotten: the project's other drafts stay.
     if (!s.draft || draftKey(s.draft) !== draftKey(draft) || originalDraft) this.ctx.drafts.forget(draftKey(draft));
     if (composer) {
       this.composerStates[created.id] = composer;
+      if (composer.starting) {
+        composer.starting.threadId = created.id;
+        this.staged[created.id] = composer.starting;
+      }
       if (this.composerStates[DRAFT_STASH_KEY] === composer && (!s.draft || originalDraft)) delete this.composerStates[DRAFT_STASH_KEY];
     }
-    this.adopt(created.id);
     return originalDraft;
   }
 
@@ -498,7 +569,8 @@ export class Composer {
    * choice is what `submit` already remembered, so the draft's composer opens
    * on the provider, account, model, effort and mode the prompt just went out
    * with. The draft waits for the send, because creating a thread from a draft
-   * opens it and would otherwise take the new draft's place.
+   * opens it and would otherwise take the new draft's place. A toast then
+   * says the message went, with a way to its thread (`actionNotice`).
    */
   async submitAndDraft(
     prompt: string,
@@ -513,9 +585,17 @@ export class Composer {
     const sent = await this.submitOwned(prompt, choice, attachments, previewReferences);
     if (!sent) return false;
     if (projectId !== undefined && client === this.ctx.client && clientGeneration === this.ctx.clientGeneration && sent.navigation === s.navigationGeneration) {
+      // Words typed while the thread was being made were meant for the next draft: the box emptied at the send.
+      const sentBox = this.composerStates[sent.threadId];
+      const typed = sentBox && !sentBox.editing && sentBox.text !== prompt ? sentBox.text : '';
       // Null names the drafts, which the send has made by now.
       s.startDraft(projectId, { fresh: true });
+      const next = this.composerStates[DRAFT_STASH_KEY];
+      if (typed && next && next !== sentBox && !next.text) { next.text = typed; sentBox!.text = ''; }
       s.draftChoice = { ...choice };
+      // The window left the thread the message went to: the toast says it went, and leads back.
+      const threadId = sent.threadId;
+      actionNotice.show({ title: strings.composer.sentAway, detail: strings.composer.sentAwayDetail, action: strings.composer.openSent, run: () => void s.open(threadId) });
     }
     return true;
   }
@@ -583,6 +663,15 @@ export class Composer {
     return entry;
   }
 
+  /** Puts back, at its place, a prompt `restoreQueued` took out and the box let go of unchanged. */
+  returnQueued(threadId: string, at: number, entry: QueuedPrompt): void {
+    const state = this.composerStates[threadId];
+    if (!state || !this.#admitQueueEdit(threadId)) return;
+    if (entry.request && this.pendingSends.get(threadId)?.id === entry.request.id) this.pendingSends.delete(threadId);
+    state.queued.splice(Math.max(Math.min(at, state.queued.length), state.outgoing ?? 0), 0, entry);
+    this.#queueChanged(threadId);
+  }
+
   /** Takes a pending prompt out of the queue, unless it is the one going out right now. */
   removeQueued(threadId: string, at: number): void {
     const state = this.composerStates[threadId];
@@ -626,7 +715,7 @@ export class Composer {
       // Reconnect snapshots must land before a new stream starts mutating the thread.
       await connection.reloading?.essential;
       if (!this.deliveryCurrent(client, clientGeneration)) return 'wait';
-      const activity = composerActivity(prompt, issue => new Error(strings.activity[issue]));
+      const activity = composerActivity(prompt, issue => usageError(() => strings.activity[issue]));
       if (activity) return await this.sendActivity(client, clientGeneration, threadId, activity, attachments, previewReferences);
       const selection = this.deliverySelection(threadId, request);
       target = selection?.target ?? null;
@@ -673,7 +762,7 @@ export class Composer {
 
   private async sendActivity(client: Client, clientGeneration: number, threadId: string, activity: NonNullable<ReturnType<typeof composerActivity>>, attachments: Attachment[], previewReferences: PreviewReference[]): Promise<Delivery> {
     const s = this.ctx.store;
-    if (previewReferences.length) throw new Error(strings.previewComments.activityUnsupported);
+    if (previewReferences.length) throw new LocalizedError(() => strings.previewComments.activityUnsupported);
     const accepted = await client.call('threads.activity.set', { threadId, ...activity, ...(attachments.length ? { attachments } : {}) }).catch((error: unknown) => {
       if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) {
         throw new Error(fill(strings.errors.activityUnsupported, { machine: s.core?.hostname ?? strings.app.name }));

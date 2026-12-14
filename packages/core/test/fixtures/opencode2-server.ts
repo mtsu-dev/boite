@@ -112,6 +112,19 @@ if (!process.argv.includes('serve')) {
         event('session.execution.started', { sessionID: 'ses_followup' });
         event('session.text.delta', { delta: 'child started' });
       }
+      if (instructions.includes('[quota-retry]') || instructions.includes('[rate-retry]')) {
+        // OpenCode's retry of a provider error: a spent quota retries until interrupted, a passing rate limit then answers.
+        const quota = instructions.includes('[quota-retry]');
+        event('session.execution.started', {});
+        event('session.retry.scheduled', { assistantMessageID: 'msg_answer', attempt: 2, at: Date.now() + 900_000, error: quota
+          ? { type: 'provider.rate-limit', message: 'OpenCode Go usage limit reached (weekly, resets in 2d 18h).', status: 429, retryAfterMs: 237_600_000 }
+          : { type: 'provider.rate-limit', message: 'Too many requests', status: 429 } });
+        if (!quota) {
+          event('session.text.delta', { delta: 'answered after a retry' });
+          event('session.execution.succeeded', {});
+        }
+        return Response.json({ data: inbox });
+      }
       if (instructions.includes('[interrupted]')) {
         event('session.execution.interrupted', {});
         return Response.json({ data: inbox });

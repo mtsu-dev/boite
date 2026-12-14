@@ -111,7 +111,8 @@
       : event.key === 'Home' ? 0
       : event.key === 'End' ? buckets.length - 1
       : null;
-    if (event.key === 'Escape') { active = null; return; }
+    // A shown bar's tip takes the first Escape; the next one leaves the page (lib/app-keys.ts).
+    if (event.key === 'Escape') { if (active !== null) event.preventDefault(); active = null; return; }
     if (next === null) return;
     event.preventDefault();
     active = next;

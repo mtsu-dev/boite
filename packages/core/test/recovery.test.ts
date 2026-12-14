@@ -142,6 +142,30 @@ describe('crash recovery', () => {
     }
   });
 
+  test('a turn a restart closes while its card waits keeps that wait apart from its work', async () => {
+    const harness = await startTestCore();
+    const client = await harness.connect();
+    const { threadId } = await echoThread(harness, client);
+    const turn = await client.call('turns.start', { threadId, prompt: '[permission]' });
+    await waitFor(() => harness.core.journal.getThread(threadId)?.status === 'waiting');
+    await Bun.sleep(300);
+    crash(harness);
+    client.close();
+    await stopWithoutCleanup(harness);
+
+    const next = new Core({ dataDir: harness.dataDir, token: harness.token });
+    try {
+      const recovered = turnOf(next.threads.get(threadId).turns, turn.id)!;
+      expect(recovered.status).not.toBe('running');
+      // Before, the whole wait read as the agent's work, and a resumed turn counted it again.
+      expect(recovered.waited).toBeGreaterThanOrEqual(300);
+      expect(recovered.waited).toBeLessThanOrEqual(recovered.finishedAt! - recovered.startedAt!);
+    } finally {
+      await next.close();
+      await removeDir(harness.dataDir);
+    }
+  });
+
   test('a recent unsent turn restarts without losing its identity or input', async () => {
     // Account login admission keeps the second turn queued until the crash.
     const harness = await startTestCore();

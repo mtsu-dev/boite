@@ -35,6 +35,14 @@ describe('a thread terminal layout', () => {
     expect(nextPane(thread, layout)).toBeNull();
   });
 
+  test('the first shell closed, the fifteen others open: the next one takes its place, never a term-17', () => {
+    let layout = firstLayout(thread);
+    while (panesOf(layout).length < MAX_THREAD_TERMINALS) layout = addTab(layout, nextPane(thread, layout)!);
+    layout = removePane(layout, first)!;
+    expect(nextPane(thread, layout)).toBe(first);
+    expect(terminalIdOf(thread, nextPane(thread, layout)!)).toBeUndefined();
+  });
+
   test('closing a pane gives its share to the others and the keyboard to the pane in its place', () => {
     const layout: TerminalLayout = {
       tabs: [{ id: 'tab-1', panes: [first, term(2), term(3)], direction: 'row', sizes: [0.5, 0.25, 0.25] }, { id: 'tab-2', panes: [term(4)], direction: 'row', sizes: [1] }],

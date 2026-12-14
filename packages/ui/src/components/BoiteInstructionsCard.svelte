@@ -6,6 +6,7 @@
   import { errorText } from '../lib/errors';
   import { count } from '../lib/format';
   import { fill, strings } from '../lib/strings';
+  import { tick } from 'svelte';
   import type { Store } from '../lib/store.svelte';
 
   /**
@@ -47,6 +48,12 @@
     open = block.id;
     draft = current(block);
     error = '';
+    // Edit lands in the text with the caret after it, ready to type.
+    void tick().then(() => {
+      const field = document.querySelector<HTMLTextAreaElement>(`[data-block="${block.id}"] textarea`);
+      field?.focus();
+      field?.setSelectionRange(field.value.length, field.value.length);
+    });
   }
 
   async function keep(block: BoiteInstructionBlock) {
@@ -54,8 +61,10 @@
     if (await save({ id: block.id, text: draft === block.text ? null : draft })) open = null;
   }
 
+  /** An edit is the owner's own text: like Reset all, losing it asks first. */
   async function reset(id: string) {
-    if (await save({ id, text: null }) && open === id) open = null;
+    const ok = await confirm.ask({ title: fill(t.resetTitle, { block: label(id) }), body: t.resetBody, confirmLabel: t.reset, cancelLabel: strings.common.cancel, danger: true });
+    if (ok && await save({ id, text: null }) && open === id) open = null;
   }
 
   async function resetAll() {

@@ -48,17 +48,22 @@ test('archiving a project moves only its flag, says so to every client and survi
   other.close();
 });
 
-test('a project counts its archived threads, and each archive or restore announces the new count', async () => {
+test('a project counts its archived threads and their last activity, and each archive or restore announces them', async () => {
   const { threadId } = await echoThread(harness, client, 'first');
   const project = await testProject(harness, client);
   const heard: Project[] = [];
   client.on('project.updated', (payload) => heard.push(payload));
   expect((await client.call('projects.list', {})).find((p) => p.id === project.id)?.archivedThreads).toBeUndefined();
+  await client.call('turns.start', { threadId, prompt: 'hello' });
+  await waitFor(() => harness.core.journal.getThread(threadId)?.lastUserMessageAt != null && harness.core.journal.getThread(threadId)?.status === 'idle');
+  const spoke = (await client.call('threads.list', { projectId: project.id })).find((t) => t.id === threadId)?.lastUserMessageAt;
+  expect(spoke).toBeNumber();
 
   const before = Date.now();
   const archived = await client.call('threads.archive', { threadId });
   await waitFor(() => heard.length === 1);
-  expect(heard[0]).toMatchObject({ id: project.id, archivedThreads: 1 });
+  // Its last message stays with the project, so the recent order keeps the project's place once the thread leaves the list.
+  expect(heard[0]).toMatchObject({ id: project.id, archivedThreads: 1, archivedActivityAt: spoke });
   // Archived by hand, it is not done.
   expect(heard[0]?.doneThreads).toBeUndefined();
   expect((await client.call('projects.list', {})).find((p) => p.id === project.id)?.archivedThreads).toBe(1);
@@ -71,6 +76,7 @@ test('a project counts its archived threads, and each archive or restore announc
   const restored = await client.call('threads.archive', { threadId, archived: false });
   await waitFor(() => heard.length === 2);
   expect(heard[1]?.archivedThreads).toBeUndefined();
+  expect(heard[1]?.archivedActivityAt).toBeUndefined();
   expect(restored.archivedAt).toBeNull();
   expect(harness.core.journal.getThread(threadId)?.archivedAt).toBeUndefined();
 
@@ -91,6 +97,8 @@ test('a thread started in an archived project brings the project back', async ()
 test('the drafts project and an unknown one are refused by name', async () => {
   const drafts = await client.call('projects.drafts', {});
   expect(await thrown(client.call('projects.archive', { projectId: drafts.id }))).toThrow('the drafts project cannot be archived');
+  expect(await thrown(client.call('projects.remove', { projectId: drafts.id }))).toThrow('the drafts project cannot be removed');
+  expect((await client.call('projects.list', {})).some((p) => p.id === drafts.id)).toBe(true);
   expect(await thrown(client.call('projects.archive', { projectId: 'prj_missing' }))).toThrow('unknown project prj_missing');
 });
 

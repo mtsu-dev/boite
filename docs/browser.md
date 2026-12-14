@@ -74,16 +74,31 @@ conversation and leaves the tabs open.
 
 - On a computer, click the page, then type. Drag to select, double-click a
   word, scroll with the wheel. Copy, cut and paste use your own clipboard.
+  A ring around the page shows it has your keyboard. Press Escape twice, or
+  click elsewhere, to give the keyboard back to the app; Tab then moves on.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
 - Press **+** to open a tab of your own, then enter an address. The agent sees
-  it and can use it. A tab's close button closes it, the agent's tabs
-  included.
+  it and can use it. While the browser starts, the new tab says the page is
+  loading; if the page goes at once, its address stays to try again. A tab's close button closes it, the agent's tabs
+  included. A page that cannot be reached shows the browser's error page,
+  and the address bar keeps the address you entered to correct it.
+- Tabs narrow to share the bar; past that, the tabs scroll with the wheel
+  while **+** and the cookies pill stay in place. The left and right arrows,
+  Home and End move between tabs.
 - The page takes the size of the panel that shows it and follows it when you
   resize the panel. Use Display to give the shared page a size of its own:
-  Phone, Tablet, PC or your own dimensions. That size stays until you press
-  Fit this screen. The agent sees that page size too.
+  Phone, Tablet, PC or your own dimensions, from 240 to 3840 pixels on each
+  side. That size stays until you press Fit this screen. The agent sees that
+  page size too. Escape or a click outside closes Display. While the view is
+  paused, resume it to change the size.
+- Preview zoom enlarges the preview on your device only, around the middle
+  of what you were looking at. Drag it, with the mouse or a finger, to see
+  another part; the page itself does not move.
+- Escape in the address bar drops what you typed and shows the page's
+  address again. Pause keeps the address in the bar and says Paused over the
+  page.
 - On a machine without a graphics card, such as most servers, the agent's
   browser draws each page at its own size to stay light. On a dense screen,
   text can look a little softer than on a computer with a graphics card.
@@ -114,9 +129,16 @@ card's Open button opens the page in the conversation's browser.
 
 Settings, Browser, Browser profiles lists the profiles:
 
-- Add profile creates one. Open new tabs here picks the profile new tabs use.
+- Add profile creates one, named in at most 40 characters; a longer name
+  says so under the field. Default and Private, in any language the app
+  shows them in, stay the built-in profiles' names. Open new tabs here picks
+  the profile new tabs use.
+- Rename edits a profile's name in its row; Cancel or Escape keeps the old
+  one.
 - Engine, on every profile, Default included, picks the browser the agents
-  use in it: App window or Chrome. See [On Windows](#on-windows).
+  use in it: App window or Chrome. See [On Windows](#on-windows). On a
+  machine whose agent browser is always Chrome, the row reads Engine: Chrome
+  with no choice.
 - User-Agent, on a profile you created that runs in Chrome, appends a marker
   to the browser's identity or replaces it. It applies the next time that
   profile's browser starts. Default and Private keep the browser's own
@@ -124,8 +146,11 @@ Settings, Browser, Browser profiles lists the profiles:
 - Copy sign-ins to agents, in the Windows desktop app, sends a profile's
   cookies to the agent browser of a machine you pick. It is a copy at that
   moment: a later sign-in needs a new copy, and a site may still ask again.
-- Deleting a profile closes its tabs and erases its data. Delete it in the
-  desktop app on the computer that holds it.
+- Deleting a profile closes its tabs and erases its data. On a Linux
+  machine any app deletes it; elsewhere, delete it in the desktop app on the
+  computer that holds it.
+- Engine opens a menu of the two engines. While a profile's User-Agent form
+  is open, its Engine waits until you save or close the form.
 
 ### On Windows
 

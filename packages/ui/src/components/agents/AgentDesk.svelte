@@ -23,7 +23,7 @@
   let { store }: { store: Store } = $props();
   const view = AgentsView.of(untrack(() => store));
   onMount(() => { view.start(); return () => view.pause(); });
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
 
   const t = $derived(strings.agents.deskPanel);
   const thread = $derived(store.openThread?.agentSessionId ? store.openThread : null);

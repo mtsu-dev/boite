@@ -42,6 +42,7 @@ import { removeTranscripts } from './threads/transcript-purge.ts';
 import { ThreadStore } from './threads.ts';
 import { DraftPreparations } from './threads/draft-preparations.ts';
 import { ScheduledWakes } from './threads/scheduled-wakes.ts';
+import { ThreadSnoozes } from './threads/snoozes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
 import { describeStall, LoopWatch } from './loop-watch.ts';
@@ -49,6 +50,8 @@ import { Transcripts } from './transcripts/engine.ts';
 import { scheduleDoneRetention } from './threads/done-retention.ts';
 import { WorktreeCleanup } from './worktree-cleanup.ts';
 import { scheduleArtifactRetention } from './artifact-retention.ts';
+import type { DesignStore } from './design/store.ts';
+import { designStore } from './design-entry.ts';
 import { ArtifactPreviews } from './artifact-preview.ts';
 import { AgentBrowser, BROWSER_SCOPE } from './browser.ts';
 import { MobileDevices } from './devices/control.ts';
@@ -208,6 +211,8 @@ export class Core {
   readonly threads: ThreadStore;
   /** The wakes agents schedule for themselves with ScheduleWakeup (`threads/scheduled-wakes.ts`). */
   readonly wakes: ScheduledWakes;
+  /** The threads the owner put off until later (`threads/snoozes.ts`). */
+  readonly snoozes: ThreadSnoozes;
   readonly drafts: DraftPreparations;
   readonly composer: Composer;
   readonly attachmentUploads: AttachmentUploads;
@@ -259,6 +264,7 @@ export class Core {
   readonly keptAgents: KeptAgents | null;
   readonly secrets: SecretStore;
   readonly stopArtifactRetention: () => Promise<void>;
+  readonly designs: DesignStore;
   readonly artifactPreviews = new ArtifactPreviews(this);
   readonly browser = new AgentBrowser(this);
   /** Simulators and emulators open in conversations' Device panels. */
@@ -463,6 +469,7 @@ export class Core {
     // Read before any recovery writes, the team and workflow ones included: whether the previous core died at work within the hour.
     this.threads.autoContinue.previousRunCut();
     this.wakes = new ScheduledWakes(this, this.threads);
+    this.snoozes = new ThreadSnoozes(this);
     this.drafts = new DraftPreparations(this);
     this.attachmentUploads = new AttachmentUploads(this.dataDir, { db: this.journal.db });
     this.quotas = new QuotaStore(this);
@@ -512,6 +519,7 @@ export class Core {
     this.workforce = new AgentStore(this);
     this.teams = teamStore(this);
     this.council = councilStore(this);
+    this.designs = designStore(this);
     this.pullRequests = new PullRequests(this);
     this.linkedPullRequests = new LinkedPullRequests(this, (threadId, url, refresh) => this.pullRequests.detail(threadId, url, refresh));
     this.pullRequestWatches = new PullRequestWatches(this, (threadId, args) => this.pullRequests.gh(threadId, args), options.pullRequestWatches);
@@ -553,6 +561,8 @@ export class Core {
     this.threads.machineMoves.start();
     // A wake an agent scheduled before the previous core stopped is this core's to open.
     this.wakes.start();
+    // A thread put off before the previous core stopped comes back on time, or at once when its time passed.
+    this.snoozes.start();
     // Watched limits are read on their own, so an alert reaches a phone with no window open.
     this.quotas.alerts.start();
     // What a dead core cut, and any resume planned before it died, goes on (`threads/auto-continue.ts`).
@@ -676,6 +686,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.snoozes.close();
     this.threads.backgroundLosses.close();
     this.threads.autoContinue.close();
     this.quotas.alerts.close();
@@ -716,6 +727,7 @@ export class Core {
     await this.desktops.stopAll();
     this.mcp.close();
     this.lazyMcp.close();
+    this.designs.close();
     this.artifactPreviews.stop();
     this.threads.sideQuestions.close();
     await this.mergedPrAsk.close();
@@ -727,6 +739,7 @@ export class Core {
     this.threads.cacheKeepalive.close();
     this.threads.resumes.close();
     this.wakes.close();
+    this.snoozes.close();
     this.threads.autoContinue.close();
     await this.threads.codeCheckpoints.close();
     await this.agentRuntime.close();

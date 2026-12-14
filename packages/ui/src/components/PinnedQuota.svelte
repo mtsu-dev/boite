@@ -210,6 +210,6 @@
   p { margin: 4px 0; font-size: var(--text-xs); color: var(--color-muted-foreground); overflow-wrap: anywhere; }
   p.error { color: var(--color-danger); }
   @media (hover: none) { .pinned-quota { opacity: 1; } header button { width: var(--control); height: var(--control); } }
-  @media (max-width: 720px) { .pinned-quota { max-height: min(240px, 45%); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .pinned-quota { max-height: min(240px, 45%); } }
   @media (prefers-reduced-motion: reduce) { .pinned-quota, .fill { transition: none; } header :global(.spinning) { animation: none; } }
 </style>

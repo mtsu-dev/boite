@@ -79,3 +79,16 @@ test('offline, the last known working count drops the live accent for the header
     expect(ring(true)).toEqual({ side: 'rgb(4, 5, 6)', top: 'rgba(0, 0, 0, 0)' });
   } finally { style.remove(); }
 });
+
+test('a phone\'s list writes Done and Archived beside their marks, where no pointer shows the tooltip', () => {
+  const project = { id: 'p1', name: 'orbit', path: '/src/orbit', doneThreads: 1, archivedThreads: 2 } as Project;
+  const entry = { machine: { id: 'local', label: 'Local', store: new Store() }, project } as never;
+  for (const worded of [false, true]) {
+    mounted = mount(ProjectThreadCounters, { target: document.body, props: { entry, working: 0, controls: 'c', worded } });
+    flushSync();
+    const done = document.querySelector<HTMLElement>('[data-testid=project-done-toggle]')!.textContent!.trim();
+    const archived = document.querySelector<HTMLElement>('[data-testid=project-archived-toggle]')!.textContent!.trim();
+    expect([done, archived]).toEqual(worded ? ['Done1', 'Archived1'] : ['1', '1']);
+    unmount(mounted, { outro: false }); mounted = undefined;
+  }
+});

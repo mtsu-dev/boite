@@ -13,6 +13,7 @@ import {
   PRIVATE_BROWSER_PROFILE,
   type BrowserEngine,
   type BrowserProfile,
+  type Os,
   type Settings
 } from '@boite/contracts';
 import { secureId } from './secure-id';
@@ -20,6 +21,8 @@ import { strings } from './strings';
 
 interface ProfileSource {
   readonly settings: Settings | null;
+  /** The core that keeps the list; a Linux one erases a removed profile's data itself. */
+  readonly core?: { os: Os } | null;
   saveSettings(patch: Partial<Settings>): Promise<boolean>;
 }
 

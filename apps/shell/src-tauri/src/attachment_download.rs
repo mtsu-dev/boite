@@ -3,7 +3,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::{Manager, Webview};
+use tauri::Webview;
 use crate::attachments::{finish_save, safe_name, Saved};
 
 // ARTIFACT_MAX_BYTES in @boite/contracts.
@@ -81,7 +81,7 @@ async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout:
 pub async fn save_attachment_url(webview: Webview, name: String, url: String, open: bool) -> Result<Saved, String> {
     crate::browser::only_main(&webview)?;
     let url = ticket_url(&url)?;
-    let directory = webview.app_handle().path().download_dir().map_err(|e| format!("downloads folder: {e}"))?;
+    let directory = crate::attachments::downloads_dir(&webview)?;
     finish_save(download(&directory, &name, url, Duration::from_secs(60)).await?, open)
 }
 

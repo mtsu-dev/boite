@@ -274,13 +274,13 @@ since every phone's host name is `localhost`. **Add a device**, in the card's
 header, draws the QR code and offers the link ([groups](groups.md#using-it)).
 
 Once the group has two machines, each machine's row this window controls
-carries a **Threads from the other machines** switch (`groupThreads`), off by
+carries a **Conversations from other machines** switch (`groupThreads`), off by
 default: on, the agents of the other machines may start threads in its
 projects with `boite thread new --machine` ([CLI](cli.md#commands)), add its
 folders as projects with `boite projects add --machine`, and read the models
 such a thread can run on with `boite delegate models --machine`. The
 setting belongs to that machine and is saved there, so the PC with the printer
-can accept them while the server does not. Beside it, **Mochis from the other
+can accept them while the server does not. Beside it, **Mochis from other
 machines** (`groupBots`, off by default) lets a mochi of another machine look
 after the projects of this one its owner entrusted to it; off, it cuts them
 off at once ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)). A
@@ -331,7 +331,7 @@ The client copies (`SYNCED_SETTINGS` in the contracts):
 
 Resource limits, memory protection, process retention, automatic agent updates,
 worktree storage, network access, public URLs, browser origins and provider
-sign-ins stay on their own machine. So does **Threads from the other
+sign-ins stay on their own machine. So does **Conversations from other
 machines**: it says what one machine lets the others do, a choice made per
 machine, and a copy would open every follower as soon as the settings machine
 opened.
@@ -429,8 +429,18 @@ reachability.
 The sidebar's Display options panel (the sliders icon) chooses between Projects
 and Recent, above its grouping switches. Projects is the default. Projects
 appear by recent user activity, using the latest accepted user message among
-their visible threads, or creation time when no message exists. Assistant
-output and title changes leave that order alone. The panel's Project order
+their threads, or creation time when no message exists. Archived and done
+threads count through the project's `archivedActivityAt`, so finishing or
+archiving the newest conversation leaves the project where it was; only a
+deleted thread stops counting; an archive on its way raises that value on the
+client first (`archiveWhile` hands the row to `Projects.keepActivity`), so the project does not dip while
+the core answers. Assistant output and title changes leave that order alone.
+While the mouse is over the list, or over a menu opened from it, the cards keep
+their places (`lib/project-hold.svelte.ts`): a turn ending, a new conversation
+or the last one archived moves its project once the pointer leaves. Inside a
+card the rows keep their order, their working or other group and the rows above
+the quiet fold the same way; a row new to the card shows at once. Changing the order, a grouping or the machine filter, or moving a
+project by hand, applies at once; a touch holds nothing. The panel's Project order
 choice switches to Custom; then drag project headers to rearrange them,
 with the mouse or, on a phone, after holding a header still for a moment; a
 line shows where the project lands and Escape cancels. Their menus also offer Move project up and Move

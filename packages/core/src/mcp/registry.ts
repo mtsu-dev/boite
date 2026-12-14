@@ -8,6 +8,7 @@ import { currentOs } from '../paths.ts';
 import type { StdioServer } from './lazy.ts';
 import { McpOAuth, type McpSignIn } from './oauth.ts';
 import { mcpToolsOf, probeMcp } from './probe.ts';
+import { stdioCommandFound } from './stdio.ts';
 
 /**
  * `oauth`: the server signs in, and the proxy asks it for the token of each
@@ -92,6 +93,10 @@ export class McpRegistry {
     } catch (error) {
       if (!(error instanceof McpInputError)) throw error;
       throw invalidParams(error.message, { field: error.field, expected: error.expected });
+    }
+    // A new stdio server whose command this machine cannot find is kept switched off: on, it could only fail.
+    if (input.id === undefined && next.enabled && next.transport === 'stdio' && !stdioCommandFound({ command: next.command ?? '', args: next.args ?? [], env: next.env })) {
+      next = { ...next, enabled: false };
     }
     const previous = this.#readSecrets();
     const stored = input.id === undefined ? emptyCredentials : this.#credentials(next.id, previous);

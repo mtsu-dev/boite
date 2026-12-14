@@ -5,7 +5,7 @@ import { SECRET_TRANSIT_TTL_MS, secretMask } from '@boite/contracts';
 import { parse } from '../src/cli-args.ts';
 import { runCli } from '../src/cli.ts';
 import type { CoreClient } from '../src/client.ts';
-import { secretCommand } from '../src/secret-cli.ts';
+import { heldUntil, secretCommand } from '../src/secret-cli.ts';
 import { forgetSecretPipeLauncher } from '../src/platform/linux-secret-pipe.ts';
 import { encryptedLink } from '../src/server.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -367,14 +367,17 @@ test('boite secret: an agent asks, lists and runs by ref from the command line, 
   expect(answer.out).toContain('note: any number of uses for an hour');
   const ref = /saved (secret:sec_[a-z0-9]+)/.exec(answer.out)?.[1];
   expect(ref).toBeString();
-  expect((await cli(['secret', 'list'])).out).toStartWith(`${ref} API_KEY: any number of uses for an hour, until `);
+  const listed = (await cli(['secret', 'list'])).out;
+  expect(listed).toStartWith(`${ref} API_KEY: any number of uses for an hour, until `);
+  // The local clock the card's receipt shows, not an ISO instant in UTC.
+  expect(listed).toMatch(/, until (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}; not used yet\n/);
 
   writeFileSync(join(root, 'echo-args.js'), 'console.log(process.argv.slice(2).join(" ") + " " + process.env.API_KEY); process.exit(4);\n');
   const ran = await cli(['secret', 'run', ref!, '--as', 'API_KEY', '--', bun, 'echo-args.js', '--json']);
   expect(ran.code).toBe(4);
   expect(ran.out).toBe(`--json ${secretMask('API_KEY')}\n`);
   expect(ran.out + ran.err).not.toContain(value);
-  expect((await cli(['secret', 'list'])).out).toContain('used 1x');
+  expect((await cli(['secret', 'list'])).out).toContain('used once');
   expect((await cli(['secret', 'revoke', ref!])).out).toBe(`revoked ${ref}\n`);
   expect((await cli(['secret', 'list'])).out).toContain('no keys held');
   expect((await cli(['secret', 'delete'])).code).not.toBe(0);
@@ -412,4 +415,10 @@ test('a socket counts as encrypted on loopback both ways, from the tailnet, behi
   expect(run.json).toBe(false);
   expect(run.thread).toBeUndefined();
   expect(run.positional).toEqual(['secret', 'run', 'secret:project/K', '--as', 'K', '--', 'tool', '--json', '--thread', 'x']);
+});
+
+test('boite secret list says until when in local time: the clock today, the date on another day', () => {
+  const now = new Date(2026, 11, 8, 17, 31, 26).getTime();
+  expect(heldUntil(new Date(2026, 11, 8, 18, 31, 26, 399).getTime(), now)).toBe('18:31');
+  expect(heldUntil(new Date(2026, 11, 9, 0, 5).getTime(), now)).toBe('2026-12-09 00:05');
 });

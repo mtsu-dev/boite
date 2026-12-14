@@ -2,6 +2,7 @@ import { type Attachment, type Message, type MessageId, type PreviewReference } 
 import { readExperiments } from './experiments';
 import { promptText } from './message-display';
 import { secureId } from './secure-id';
+import { runCommandOf, userRunOf } from './user-run';
 import type { Store } from './store.svelte';
 
 /** One input's state in the store: its text, attachments and the prompts queued behind a running turn. */
@@ -29,7 +30,7 @@ export function emptyBox(state: ComposerState): void {
  * that one, and this one waits, held, at the head of the queue.
  */
 export function returnPrompt(state: ComposerState, text: string, attachments: Attachment[], previewReferences: PreviewReference[]): void {
-  if (state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length) {
+  if (state.text.length === 0 && state.attachments.length === 0 && !state.previewReferences?.length && !(state.starting && state.queued.length)) {
     state.text = text;
     state.attachments = attachments;
     state.previewReferences = previewReferences;
@@ -79,15 +80,19 @@ export function sentPrompt(message: Message): SentPrompt {
 /** A thread's own sent prompts, most recent first: what ArrowUp walks. */
 export function sentPrompts(messages: Message[]): SentPrompt[] {
   return messages
-    .filter((message) => message.role === 'user')
-    .map(sentPrompt)
+    .filter((message) => message.role === 'user' || userRunOf(message) !== null)
+    .map(message => {
+      // A command run from the box comes back as it was typed, after its `!`.
+      const run = userRunOf(message);
+      return run ? { id: message.id, text: `!${runCommandOf(run)}`, attachments: [], previewReferences: [] } : sentPrompt(message);
+    })
     .filter((prompt) => prompt.text.length > 0 || prompt.previewReferences.length > 0)
     .reverse();
 }
 
-/** Words or files typed in a thread's box and not sent yet: what its row marks as a draft. */
+/** Words, files or design pins in a thread's box and not sent yet: what its row marks as a draft. */
 export function hasUnsentDraft(state: ComposerState | undefined): boolean {
-  return state !== undefined && (state.text.trim().length > 0 || state.attachments.length > 0);
+  return state !== undefined && (state.text.trim().length > 0 || state.attachments.length > 0 || (state.previewReferences?.length ?? 0) > 0);
 }
 
 /**
@@ -99,10 +104,11 @@ export function sendNowAction(
   thread: { status: string } | null,
   store: Pick<Store, 'connection' | 'busy'>
 ): 'steer' | 'resume' | null {
-  if (!composer?.queued.length || composer.sending || store.connection !== 'ready' || !thread) return null;
+  if (!composer?.queued.length || composer.sending || store.connection !== 'ready') return null;
   const head = composer.queued[0]!;
   // A refused outbox prompt has its own Send again; one written offline is a turn of its own, not steering.
   if (head.request?.failed !== undefined) return null;
+  if (!thread) return composer.paused ? 'resume' : null;
   if (thread.status === 'running') return head.request ? null : 'steer';
   return store.busy ? null : composer.paused ? 'resume' : null;
 }

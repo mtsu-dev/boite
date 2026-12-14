@@ -1,9 +1,15 @@
-import { expect, vi } from 'vitest';
+import { beforeAll, expect, vi } from 'vitest';
 import { store } from '../lib/store.svelte';
 import { strings } from '../lib/strings';
 import { mountOnFake, openProviderDetails, query, test, type, waitFor } from '../test/app';
+import { settingsShell } from '../lib/navigation-views';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
+
+// A loaded CI runner can take most of a wait to transform Settings on its first open: load it before the clocks start.
+beforeAll(async () => {
+  await settingsShell.load();
+}, 60_000);
 
 test('an isolated account that is not logged in logs in from the Accounts page', async ({ app: _app }) => {
   query<HTMLButtonElement>('[data-testid=nav-settings]').click();
@@ -132,6 +138,8 @@ test('a thread on a signed-out account offers the sign-in only once no other acc
   expect(document.querySelector('[data-testid=composer-reconnect]')).toBeNull();
   for (const entry of store.accounts) if (entry.providerId === 'claude') entry.status = 'unauthenticated';
   await waitFor(() => document.querySelector('[data-testid=composer-reconnect]') !== null);
+  // It sits on the model chip's line, which a narrow box never splits from it.
+  expect(document.querySelector('[data-testid=composer-reconnect]')!.closest('.line')).toBe(document.querySelector('[data-testid=composer-picker]')!.closest('.line'));
 });
 
 test('a plain thread whose account was removed says so once over the composer, and its remedy opens the model list', async ({ app: _app }) => {

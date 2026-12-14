@@ -2,11 +2,33 @@ export const strings = {
 
   composer: {
     /** Above the box while a sent message is being edited. */
-    editing: 'Editing a sent message: sending replaces it and everything after it',
+    editing: 'Editing a sent message: sending replaces it and everything after it, and restores the files those turns changed',
+    /** The same on a phone, where the long line took three. */
+    editingShort: 'Editing: Send replaces it and what follows',
     editingQueued: 'Send or remove the queued messages before replacing a sent message.',
+    /** A toast after Ctrl+Enter: the message went to its thread and the window moved on to a fresh draft. Its button opens that thread. */
+    sentAway: 'Message sent',
+    sentAwayDetail: 'The agent works on it while you write the next one.',
+    openSent: 'Open conversation',
+    stashed: 'Text stashed',
+    stashedDetail: '{keys} in an empty box brings it back.',
+    unstash: 'Take it back',
+    /** The `/undo` row of the slash menu, and the error when the thread has nothing it can take back. */
+    undoDescription: 'Take back the last exchange and the file changes it made; its message returns to the box',
+    undoNothing: 'Nothing to undo: wait for the agent to finish, and send or remove the queued messages first.',
+    /** The toast after `/undo`, whose Undo puts the exchange back. */
+    undone: 'Last exchange undone. Its message is back in the box.',
+    putBack: 'Put back',
+    /** The `/redo` row, offered after `/undo` until the next message is sent, and its error when there is nothing to put back. */
+    redoDescription: 'Put back the exchange /undo took back, with the file changes it made',
+    redoNothing: 'Nothing to put back: /redo works after /undo, until you send another message.',
+    /** What putting an undone exchange back did to the files. */
+    filesPutBackTitle: 'Files put back',
+    filesPutBackOne: '1 file is back as the removed turns left it.',
+    filesPutBackMany: '{count} files are back as the removed turns left them.',
     draftCleared: 'Draft cleared',
     draftReplaced: 'Draft replaced',
-    editUnavailable: "This thread's provider is unavailable. Reconnect it before editing a sent message.",
+    editUnavailable: "This conversation's provider is unavailable. Reconnect it before editing a sent message.",
     filesUnavailable: 'The messages were rewound, but this edit has no complete file backup. The code could not be restored.',
     filesBusy: 'The messages were rewound. Another agent is still working in this folder, so the files were left as they are.',
     /** After an edit of a sent message, when files may hold work a Git operation of the removed turns brought (a pull, a merge, a popped stash) beside other edits: they stay as they are, on purpose. Git may not have changed them itself (a dropped stash entry is read as popped), hence "may". A notice, not an error. `{paths}`: the first names, then filesGitMore. */
@@ -14,7 +36,13 @@ export const strings = {
     filesGitRefusedOne: '{paths} may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so it was not put back.',
     filesGitRefusedMany: '{count} files may hold work from a Git operation of the removed turns (a pull, a merge, a stash), so they were not put back: {paths}.',
     filesGitMore: 'and {count} more',
+    /** After an edit of a sent message that put files back as they were before the removed turns. */
+    filesRestoredTitle: 'Files restored',
+    filesRestoredOne: '1 file the removed turns changed is back as it was.',
+    filesRestoredMany: '{count} files the removed turns changed are back as they were.',
     editingCancel: 'Stop editing (Esc)',
+    editingQueuedPrompt: 'Editing a queued message',
+    editingQueuedCancel: 'Put it back in the queue (Esc)',
     /** The box while the agent works: what is written answers. One line on a 360 px phone. */
     replyPlaceholder: 'Reply to {name}',
     /** The box while a question at its top takes a written answer beside its options, or alone: Send reads Answer and answers it. */
@@ -22,23 +50,25 @@ export const strings = {
     answerTextPlaceholder: 'Type your answer',
     /** The box while a question at its top takes no text: a message is queued until the answer. */
     afterAnswerPlaceholder: 'A message waits until you answer',
-    /** The box while a permission waits on its command row in view, beside its Deny and Allow once. One line on a 360 px phone. */
-    permissionPlaceholder: 'Or tell {name} what to do instead',
+    /** The box while a permission waits on its command row in view, beside its Deny and Allow once: sending declines it first, so the box says so before a word is typed. One line on a 360 px phone. */
+    permissionPlaceholder: 'Or decline, tell {name} what to do',
     /** Send while a permission waits and the box holds text: it denies the permission, stops the turn and sends the message as the next one. */
     declineSend: 'Decline and send',
     /** Its tooltip, the permission named by its title ("Push orbit/csv-import"). */
-    declineSendHint: 'Declines {title}, then sends your message',
+    declineSendHint: 'Declines this request ({title}), then sends your message',
+    /** With several waiting, Send declines them all. */
+    declineSendHintMany: 'Declines the {count} waiting requests, then sends your message',
     declineSendHintFallback: 'Declines this request, then sends your message',
-    switchTitle: 'Switch this thread to {provider}?',
-    switchBody: '{provider} starts a new session that receives about 20K tokens of this thread: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',
+    switchTitle: 'Switch this conversation to {provider}?',
+    switchBody: '{provider} starts a new session that receives about 20K tokens of this conversation: its last compaction summary, or excerpts of the opening, then the latest exchanges. The rest of the {tokens} tokens stays in the history, but {provider} does not read it. Nothing is compacted.',
     switchConfirm: 'Switch',
     switchCancel: 'Stay on {provider}',
-    cacheTitle: 'Rebuild the cache of a {tokens} token thread?',
+    cacheTitle: 'Rebuild the cache of a {tokens} token conversation?',
     cacheBody: 'This change may make the provider process the whole conversation again uncached on the next turn, using more quota. Changing a model or reasoning effort can affect the cache, as can enabling Claude Fast mode for the first time.',
     cacheConfirm: 'Change',
     cacheCancel: 'Keep as is',
     /** A send to a long conversation whose prompt cache expired (`lib/cold-resume.ts`). */
-    coldTitle: 'Compact this {tokens} token thread before sending?',
+    coldTitle: 'Compact this {tokens} token conversation before sending?',
     coldBody: 'Its prompt cache has expired, so this message would make the agent read the whole conversation again uncached. Compacting first replaces it with a summary of about 20k tokens: this turn costs a little more, every later one less. Your message goes as soon as the compaction ends.',
     coldCompact: 'Compact, then send',
     coldSend: 'Send as is',
@@ -102,7 +132,7 @@ export const strings = {
     outboxKept: 'Kept on this device and sent in order, once each',
     outboxStarts: 'Kept on this device: the conversation starts once {machine} is back',
     outboxWaiting: 'Waiting for {machine}',
-    outboxNext: 'Goes out when the thread is free',
+    outboxNext: 'Goes out when the conversation is free',
     outboxSending: 'Sending',
     outboxFailed: 'Not sent: {reason}',
     outboxRetry: 'Send again',
@@ -120,7 +150,16 @@ export const strings = {
     notInstalled: 'Not installed on this machine',
     installInSettings: 'Install in Settings',
     /** The effort chip and its slider: one short word, the levels say the rest. */
+    /** In the model picker: a model's mark that it has reasoning levels, and the line under the current model that has none. */
+    modelLevels: 'Effort levels: {levels}',
+    modelNoLevels: 'This model has no effort levels',
     effortTitle: 'Effort',
+    /** After the effort chip's level in its tooltip: what the level changes. */
+    effortHint: 'How long the agent thinks before it answers: higher is slower and uses more quota.',
+    /** A chip's tooltip and name: what it sets and its value, read even when a narrow box hides the words. */
+    chipValue: '{name}: {value}',
+    /** A level after the chip's name ("Effort High"). */
+    chipLevel: (level: string) => level,
     speed: 'Response speed',
     /** The reasoning chip of a model whose agent keeps its own level until one is picked. */
     effortDefault: 'Default',
@@ -135,8 +174,9 @@ export const strings = {
     compactBusy: 'Wait for the current turn to finish',
     compactUnavailable: 'This agent has not advertised context compaction',
     compactNoSession: 'Send a message before compacting',
+    compactHint: 'The agent swaps the conversation so far for a summary, which frees context. Every message stays here to read.',
     newBadge: 'new',
-    lockedHint: 'A thread keeps its provider and account',
+    lockedHint: 'A conversation keeps its provider and account',
     /** The model menu's provider name when it has several accounts: the button that lists them. */
     switchAccount: 'Switch account',
     /** The permission chip's name; on a phone, the "+" row that reads the mode beside it. */
@@ -144,13 +184,15 @@ export const strings = {
     model: 'Model',
     unavailable: 'not installed',
     noAccount: 'no account',
-    noProvider: 'No AI connected',
+    noProvider: 'No agent connected',
     /** The draft's worktree switch, off and on. */
     worktree: 'Worktree',
     worktreeOff: 'Start in a git worktree on its own branch',
     worktreeOn: 'Starts in a git worktree on its own branch',
     /** Images sent with the prompt: the strip above the box and what refuses one. */
     attach: 'Attach files',
+    /** The + row that picks a whole folder; each of its files goes as an attachment. */
+    attachFolder: 'Attach a folder',
     editQueued: 'Edit this pending message, or press Up in the empty composer',
     attachReadError: '{name} could not be read.',
     attachRemove: 'Remove {name}',

@@ -10,6 +10,7 @@
   import { fill, strings } from '../../lib/strings';
   import InfoTip from '../InfoTip.svelte';
   import PolicyLock from '../PolicyLock.svelte';
+  import Spinner from '../Spinner.svelte';
   import FingerprintWords from './FingerprintWords.svelte';
 
   /**
@@ -63,9 +64,13 @@
     who = null;
     agreed = false;
   }
+  /** The kind of invitation being made: its button turns while Tailscale answers, which takes seconds. */
+  let making = $state<InviteReach | null>(null);
   async function invite(reach: InviteReach) {
+    making = reach;
     // A failed call leaves the last link shown, made for another kind of invitee: never copied in its place.
-    if (!(await view.createInvite(reach))) return;
+    const made = await view.createInvite(reach).finally(() => { making = null; });
+    if (!made) return;
     step(null);
     await tick();
     await copy();
@@ -112,7 +117,7 @@
       </span>
     {/if}
   </span>
-  <button type="button" class="primary start" aria-expanded={guide !== null} aria-controls="contact-invite-guide" disabled={locked}
+  <button type="button" class="primary start" aria-expanded={guide !== null} aria-controls="contact-invite-guide" disabled={busy}
     onclick={() => step(guide === null ? 'where' : null)} data-testid="contact-invite-start">
     <UserPlus size={14} /><span class="ui-label">{guided.start}</span>
   </button>
@@ -122,20 +127,20 @@
     {#if guide === 'where'}
       <p class="question">{guided.where}</p>
       <div class="options" role="group" aria-label={guided.where}>
-        <button type="button" class="option" disabled={busy || !onTailnet} onclick={() => void invite('tailnet')} data-testid="contact-invite-tailnet">
-          <Link2 size={16} />
+        <button type="button" class="option" disabled={busy || !onTailnet} onclick={() => void invite('tailnet')} aria-busy={making === 'tailnet'} data-testid="contact-invite-tailnet">
+          {#if making === 'tailnet'}<Spinner size={16} />{:else}<Link2 size={16} />{/if}
           <span class="text"><span class="name">{guided.tailnet}<span class="tag">{guided.recommended}</span></span>
           <span class="hint">{onTailnet ? guided.tailnetDetail : guided.noTailnet}</span></span>
         </button>
         <!-- An older core would ignore `lan` and share this machine instead: offered only where the core says it knows it. -->
         {#if lan !== undefined}
-          <button type="button" class="option" disabled={busy || lan.blocked !== null} onclick={() => void invite('lan')} data-testid="contact-invite-lan" data-blocked={lan.blocked ?? undefined}>
-            <Wifi size={16} />
+          <button type="button" class="option" disabled={busy || lan.blocked !== null} onclick={() => void invite('lan')} aria-busy={making === 'lan'} data-testid="contact-invite-lan" data-blocked={lan.blocked ?? undefined}>
+            {#if making === 'lan'}<Spinner size={16} />{:else}<Wifi size={16} />{/if}
             <span class="text"><span class="name">{guided.lan}</span>
             <span class="hint">{lan.blocked === null ? guided.lanDetail : guided.lanBlocked[lan.blocked]}</span></span>
           </button>
         {/if}
-        <button type="button" class="option" disabled={locked} onclick={() => step('elsewhere')} data-testid="contact-invite-elsewhere">
+        <button type="button" class="option" disabled={busy} onclick={() => step('elsewhere')} data-testid="contact-invite-elsewhere">
           <Globe size={16} />
           <span class="text"><span class="name">{guided.other}</span><span class="hint">{guided.otherDetail}</span></span>
           <ChevronRight size={16} class="next" />
@@ -143,12 +148,12 @@
       </div>
     {:else}
       <div class="head">
-        <button type="button" class="ghost small" onclick={() => step('where')} data-testid="contact-invite-back"><ChevronLeft size={14} /><span class="ui-label">{guided.back}</span></button>
+        <button type="button" class="ghost small" disabled={busy} onclick={() => step('where')} data-testid="contact-invite-back"><ChevronLeft size={14} /><span class="ui-label">{guided.back}</span></button>
         <p class="question">{guided.who}</p>
       </div>
       <div class="options" role="radiogroup" aria-label={guided.who}>
         {#each [['both', guided.both, guided.bothDetail], ['me', guided.me, guided.meDetail], ['them', guided.them, guided.themDetail]] as const as [id, name, detail] (id)}
-          <button type="button" role="radio" class="option" aria-checked={who === id} disabled={id !== 'them' && !onTailnet}
+          <button type="button" role="radio" class="option" aria-checked={who === id} disabled={busy || (id !== 'them' && !onTailnet)}
             onclick={() => { who = id; agreed = false; }} data-testid="contact-invite-who-{id}">
             <span class="radio" aria-hidden="true"></span>
             <span class="text"><span class="name">{name}</span><span class="hint">{id !== 'them' && !onTailnet ? guided.noTailnet : detail}</span></span>
@@ -168,12 +173,12 @@
           <span>{who === 'both' ? guided.shareOptIn : guided.funnelOptIn}</span>
         </label>
         {#if who === 'both'}
-          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.createTip} onclick={() => void invite('share')} data-testid="contact-invite-create">
-            <Share2 size={14} /><span class="ui-label">{guided.shareMake}</span>
+          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.createTip} onclick={() => void invite('share')} aria-busy={making === 'share'} data-testid="contact-invite-create">
+            {#if making === 'share'}<Spinner size={14} />{:else}<Share2 size={14} />{/if}<span class="ui-label">{guided.shareMake}</span>
           </button>
         {:else}
-          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.internetTip} onclick={() => void invite('internet')} data-testid="contact-invite-internet">
-            <Globe size={14} /><span class="ui-label">{guided.funnelMake}</span>
+          <button type="button" class="primary make" disabled={busy || !agreed} title={labels.invite.internetTip} onclick={() => void invite('internet')} aria-busy={making === 'internet'} data-testid="contact-invite-internet">
+            {#if making === 'internet'}<Spinner size={14} />{:else}<Globe size={14} />{/if}<span class="ui-label">{guided.funnelMake}</span>
           </button>
         {/if}
       {:else}
@@ -304,7 +309,10 @@
   .manual :global(svg) { flex: none; margin-top: 2px; color: var(--color-live); }
   .manual strong { color: var(--color-foreground); font-weight: 600; }
   .manual a { display: inline-flex; align-items: center; gap: 4px; color: var(--color-foreground); }
-  .join { display: flex; flex: 0 1 360px; gap: 8px; min-width: 0; }
+  /* A narrow page puts the field under its label rather than squeezing the label to a word a line. */
+  :global(.settings .page) .join-row { flex-wrap: wrap; row-gap: 8px; }
+  :global(.settings .page) .join-row .text { flex: 1 1 240px; }
+  .join { display: flex; flex: 1 1 280px; max-width: 360px; gap: 8px; min-width: 0; }
   .join input { flex: 1; min-width: 0; font-size: var(--text-sm); }
   .step { display: flex; align-items: center; gap: 4px; margin: 0; }
   .manual-step { color: var(--color-live); font-size: var(--text-sm); font-weight: 500; }
@@ -312,9 +320,9 @@
   .done { justify-self: start; }
   @media (prefers-reduced-motion: reduce) { .under { animation: none; } }
   :global(html[data-motion='reduced']) .under { animation: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     :global(.settings .page) .switch-row { flex-direction: column; align-items: stretch; gap: 12px; }
-    .join { flex: none; flex-direction: column; }
+    .join { flex: none; max-width: none; flex-direction: column; }
     .make { justify-self: stretch; }
     .start, .option, .make, .head button, .join button, .join input, .line button, .waiting button, .open button, .done { min-height: var(--touch-target); }
   }

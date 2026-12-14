@@ -42,12 +42,15 @@
       current.id === message.id && tail?.type === 'text' && tail.complete !== true && tail.text.trim().length > 0);
   }));
   const workedBefore = $derived(requestWork(turns).get(turn.id) ?? 0);
+  // A running turn's closed waits come with its thread's row (`ThreadSummary.waited`), a closed turn's with itself.
+  const waited = $derived(turn.status === 'running' && store.openThread?.id === threadId ? store.openThread.waited ?? 0 : 0);
 </script>
 
 <TurnSummary
   {turn}
   {carded}
   {workedBefore}
+  {waited}
   clockOffset={store.clockOffset}
   progress={store.openThread?.id === threadId ? store.openThread.progress : undefined}
   activeTool={active.some(current => current.parts.some(part => part.type === 'tool' && part.status === 'running'))}

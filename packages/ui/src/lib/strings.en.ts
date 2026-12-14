@@ -43,6 +43,7 @@ import { strings as drop } from './strings/en/drop';
 import { strings as sidebar } from './strings/en/sidebar';
 import { strings as threadMove } from './strings/en/threadMove';
 import { strings as folderRecovery } from './strings/en/folderRecovery';
+import { strings as snooze } from './strings/en/snooze';
 import { strings as palette } from './strings/en/palette';
 import { strings as imports } from './strings/en/imports';
 import { strings as agentShape } from './strings/en/agentShape';
@@ -66,6 +67,7 @@ import { strings as contextMode } from './strings/en/contextMode';
 import { strings as delegation } from './strings/en/delegation';
 import { strings as workflow } from './strings/en/workflow';
 import { strings as composer } from './strings/en/composer';
+import { strings as design } from './strings/en/design';
 import { strings as rightPanel } from './strings/en/rightPanel';
 import { strings as changes } from './strings/en/changes';
 import { strings as tasks } from './strings/en/tasks';
@@ -153,6 +155,7 @@ export const strings = {
   ...sidebar,
   ...threadMove,
   ...folderRecovery,
+  ...snooze,
   ...palette,
   ...imports,
   ...agentShape,
@@ -176,6 +179,7 @@ export const strings = {
   ...delegation,
   ...workflow,
   ...composer,
+  ...design,
   ...rightPanel,
   ...changes,
   ...tasks,

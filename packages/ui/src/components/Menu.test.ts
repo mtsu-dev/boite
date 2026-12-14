@@ -97,6 +97,25 @@ test('the menu opens on ArrowDown, walks with the arrows and Home and End, and E
   expect(document.querySelector('[data-testid=mode-menu]')).toBeNull();
 });
 
+test('a menu a click opened lights no row, so the first ArrowDown lands on the first row', async () => {
+  const picked: string[] = [];
+  open(picked);
+  // A pointer's click counts its presses; Enter or Space on the trigger sends a click of detail 0.
+  query<HTMLButtonElement>('[data-testid=mode]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  await settle();
+  expect(items()).not.toContain(document.activeElement);
+  expect(document.activeElement).toBe(query('[data-testid=mode-menu]'));
+  press('Enter');
+  await settle();
+  expect(picked).toEqual([]);
+  press('ArrowDown');
+  await settle();
+  expect(document.activeElement).toBe(items()[0]);
+  press('Enter');
+  await settle();
+  expect(picked).toEqual(['default']);
+});
+
 test('Escape closes and gives the trigger the focus back', async () => {
   open();
   const trigger = query<HTMLButtonElement>('[data-testid=mode]');

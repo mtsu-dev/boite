@@ -5,12 +5,13 @@
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { count } from '../lib/format';
+  import { routineTitle } from '../lib/schedule';
   import { minuteClock } from '../lib/clock.svelte';
   import { machineName, workspace, type Machine } from '../lib/workspace.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { agentDirectory } from '../lib/agent-directory.svelte';
   import { AgentsView, agentRows, liveActivity, resetBuiltin, waitingOn } from '../lib/agents.svelte';
-  import { agentMenuItems, pickAgentAction } from '../lib/agent-menu';
+  import { agentMenuItems, askName, pickAgentAction } from '../lib/agent-menu';
   import { moveBot, moveItems } from '../lib/agent-move-flow';
   import type { AgentPane } from '../lib/store/layout.svelte';
   import { watchTeams, type TeamRow } from '../lib/teams.svelte';
@@ -174,7 +175,7 @@
       asking: waitingOn(machine.store, row.status?.threadId),
       problem: row.status?.problem,
       since: thread?.status === 'running' ? thread.runningSince ?? thread.progress?.since ?? null : null,
-      wake: wake?.label ?? null
+      wake: wake ? routineTitle(wake.label).replace(/[\s.]+$/, '') : null
     });
   }
   /** A bot's next wake: its routine's name goes under its name, the time to the card's right end, whole. */
@@ -269,11 +270,12 @@
   /**
    * `agent` is the profile the menu was drawn from: Pin and Pause do what their label said, and each save reads the
    * revision of a snapshot fetched after the pick, since the Mochis page's view may never have loaded. The list has no
-   * name field: Rename opens its settings.
+   * name field: Rename opens its settings on the Name field.
    */
   async function pickBot(machine: Machine, agent: AgentProfile, action: string) {
     const show = (pane?: AgentPane) => { opening = botKey(machine, agent.id); workspace.showAgents(machine.store, agent.id, pane); };
     if (action === 'open') return show();
+    if (action === 'rename') askName(agent.id);
     if (action === 'edit' || action === 'rename') return show('settings');
     const owner = AgentsView.of(machine.store);
     if (action === 'move') {
@@ -288,7 +290,7 @@
       if (!await resetBuiltin(owner, agent) && owner.error) store.reportError(new Error(owner.error), 'minor');
       return;
     }
-    pickAgentAction(owner, agent, action, { open: () => show(), edit: () => show('settings'), rename: () => show('settings'), report: store });
+    pickAgentAction(owner, agent, action, { open: () => show(), edit: () => show('settings'), rename: () => { askName(agent.id); show('settings'); }, report: store });
   }
   /** Reads the bot's machine again: its profile now, or null, with the reason in the window's toast, when it is gone. */
   async function current(owner: AgentsView, id: string): Promise<AgentProfile | null> {
@@ -343,13 +345,16 @@
   }
 
   let addButton = $state<HTMLButtonElement>();
+  const addOpen = $derived(contextMenu.current !== null && contextMenu.anchor === addButton);
+  /** It promises a team only when its menu offers one. */
+  const addLabel = $derived(teamsOn && store.owner ? labels.add : strings.agents.newAgent);
   /** What the Mochis page's forms offer, from here: the page owns them (agents-view.svelte.ts). */
   function addMenu(anchor: HTMLElement) {
     const rect = anchor.getBoundingClientRect();
     contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
       { id: 'bot', label: strings.agents.newAgent },
-      ...(teamsOn && store.owner ? [{ id: 'team', label: strings.teamChat.newTeam }] : []),
-      ...(store.owner ? [separator('sep-engine'), { id: 'engine', label: strings.agents.engineSettings }] : [])
+      ...(teamsOn && store.owner ? [{ id: 'team', label: strings.teamChat.newTeam, hint: strings.teamChat.newTeamHint }] : []),
+      ...(store.owner ? [separator('sep-engine'), { id: 'engine', label: strings.agents.engineSettings, hint: strings.agents.engineSettingsHint }] : [])
     ], id => { if (id === 'bot') newBot(store); else if (id === 'team') newTeam(store); else botEngine(store); }, anchor);
   }
 </script>
@@ -363,7 +368,7 @@
   {@const rollup = threadsShown ? null : deskRollup(desk)}
   {@const rollupWords = rollup ? fill(rollup.count === 1 ? strings.sidebar.rollupOne : strings.sidebar.rollupMany, { count: String(rollup.count), state: strings.sidebar.state[rollup.kind] }) : null}
   <MochiCard {entry} selected={selectedOf(entry)} {unread} {line} label={partsOf(entry, unread, rollupWords ? `${line.text}, ${rollupWords}` : line.text, wake?.full).join(', ')}
-    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : undefined} {wake} pinned={pinnedOf(entry)} {desk} unfolded={threadsShown} {rollup}
+    title={several ? `${nameOf(entry)} · ${machineName(machineOf(entry))}` : nameOf(entry)} {wake} pinned={pinnedOf(entry)} {desk} unfolded={threadsShown} {rollup}
     dragging={reorder.dragging === entry.key} onopen={() => openEntry(entry)} onmenu={(event) => menu(event, entry)}
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
@@ -388,8 +393,9 @@
             onclick={(event) => showList(event.currentTarget, toRead, 'unread')}><span class="ring" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toRead}</span><span class="ui-label number" aria-hidden="true">{count(toRead.length)}</span></button>
         {/if}
         </div>{/if}
-        <button type="button" class="ghost icon small add" title={labels.add} aria-label={labels.add} aria-haspopup="menu"
-          aria-expanded={contextMenu.current !== null && contextMenu.anchor === addButton} bind:this={addButton}
+        <!-- Its tooltip leaves once the menu opens, never over the first item. -->
+        <button type="button" class="ghost icon small add" title={addOpen ? undefined : addLabel} aria-label={addLabel} aria-haspopup="menu"
+          aria-expanded={addOpen} bind:this={addButton}
           data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
       </div>
       <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">
@@ -404,6 +410,8 @@
           {#if order.folded.length}
             <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
           {/if}
+        {:else}
+          <p class="none" data-testid="sidebar-mochis-none">{labels.none}</p>
         {/if}
       </div></div>
     </section>
@@ -437,5 +445,7 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
+  /* As the project list's empty line (Sidebar.svelte). */
+  .none { margin: 0; padding: 4px 10px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .reordering { cursor: grabbing; }
 </style>

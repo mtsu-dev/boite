@@ -13,6 +13,7 @@ export function registerGroupMethods(core: Core): void {
   core.router.register('group.remove', (params) => core.group.remove(params?.coreId));
   core.router.register('group.ticket', (params, ctx) => core.group.clients.ticket(params?.coreId, ctx.connection.identity, params?.url));
   core.router.register('group.addDevice', () => core.group.clients.addDevice());
+  core.router.register('group.cancelDevice', (params) => core.group.clients.cancelDevice(params?.url));
   core.router.register('group.revokeDevice', (params) => core.group.clients.revokeDevice(params?.id));
   core.router.register('group.enrollDevice', (params, ctx) => core.group.clients.enrollDevice(ctx.connection.identity, params ?? {}));
 }

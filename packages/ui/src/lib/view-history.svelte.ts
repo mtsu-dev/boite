@@ -26,7 +26,7 @@ export type View =
 /** How far back the buttons reach. */
 export const TRAIL_LIMIT = 100;
 /** Under this width Back belongs to the overlays of `mobile-history.ts`. */
-const PHONE = '(max-width: 720px)';
+const PHONE = '(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)';
 const BACK_BUTTON = 3;
 const FORWARD_BUTTON = 4;
 

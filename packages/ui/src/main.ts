@@ -7,6 +7,9 @@ import { showBootFailure } from './lib/boot-failure';
 import { applyChatWidth, readChatWidth } from './lib/chat-width';
 import { startZoom } from './lib/zoom';
 import { desktopShell, mobileApp } from './lib/shell-platform';
+import { holdExpandedTitles } from './lib/expanded-titles';
+import { focusNames } from './lib/focus-names';
+import { quietWebviewMenu } from './lib/webview-menu';
 
 // Every import above parsed and ran: index.html's too-old-browser notice stands down.
 (window as { __boiteBooted?: boolean }).__boiteBooted = true;
@@ -16,6 +19,8 @@ if (!found) throw new Error('index.html is missing the #app element');
 const target: HTMLElement = found;
 
 registerServiceWorker();
+// A right click the app does not answer opens nothing, not the webview's Back and Reload menu.
+if (desktopShell()) quietWebviewMenu(document);
 // The Android app hears its Back before the WebView's history does.
 if (mobileApp()) void import('./lib/android-back').then(({ startAndroidBack }) => startAndroidBack());
 // The stored column width, before the first frame lays the chat out.
@@ -37,6 +42,10 @@ function boot(): Promise<void> {
   return Promise.all([startLocale(), loadBootStyles()]).then(async () => {
     mount(quotas ? (await import('./QuotaApp.svelte')).default : App, { target });
     document.getElementById('boot-status')?.remove();
+    // A trigger's native tooltip stays off the surface it opened.
+    holdExpandedTitles(document);
+    // An icon button reached by the keyboard shows its name, as a hover does.
+    focusNames(document);
     // Edge scrollbars and load on press follow their switches for the page's life.
     if (!quotas) void import('./lib/interactions').then(({ startInteractions }) => startInteractions());
     revealShell();

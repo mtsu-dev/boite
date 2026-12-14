@@ -15,6 +15,7 @@ import { checkContext } from './context-mode.ts';
 import { newId } from './ids.ts';
 import { assertDriverRunnable } from './drivers/index.ts';
 import type { ChildRoute } from './delegation/routes.ts';
+import type { ProviderProbe } from './providers/probe.ts';
 import { WorkflowLog } from './workflow-log.ts';
 import { mayResume, resumeTeam, running } from './workflows/resume.ts';
 import { listTemplates, removeTemplate, saveTemplate } from './workflows/templates.ts';
@@ -51,6 +52,9 @@ const INTERRUPTED = 'Interrupted by a core restart';
  */
 export class Workflows {
   readonly #stepOf = new Map<string, { runId: string; key: string }>();
+  #probe: ProviderProbe | null = null;
+  /** Steps whose model was missing at launch, by run and key: false while its list is read again, true once read. */
+  readonly #modelReads = new Map<string, boolean>();
   /**
    * Runs that ended or paused with their result not handed over yet, by root. A team
    * event or a root's own turn end looks for held results only in a root listed here,
@@ -189,6 +193,7 @@ export class Workflows {
     this.#save(run);
     return run;
   }
+  useProbe(probe: ProviderProbe): void { this.#probe = probe; }
   #view(run: WorkflowRun): WorkflowRun {
     return workflowUsage(this.#core, run);
   }
@@ -359,7 +364,7 @@ export class Workflows {
       if (running >= run.limits.maxConcurrent) break;
       const localRunning = run.nodes.filter(n => !run!.plan.steps.find(s => s.id === n.id)!.compute).reduce((n, node) => n + node.instances.filter(i => i.status === 'running').length, 0);
       const localLimit = run.plan.limits?.maxConcurrent ?? DEFAULT_WORKFLOW_LIMITS.maxConcurrent;
-      const ready = (inst: WorkflowInstance) => inst.status === 'waiting' && (!inst.outputCorrection || !inst.threadId || !threadActive(this.#core.journal.getThread(inst.threadId)?.status ?? 'idle'));
+      const ready = (inst: WorkflowInstance) => inst.status === 'waiting' && this.#modelReads.get(`${runId}\0${inst.key}`) !== false && (!inst.outputCorrection || !inst.threadId || !threadActive(this.#core.journal.getThread(inst.threadId)?.status ?? 'idle'));
       const node = run.nodes.find(n => (localRunning < localLimit || run!.plan.steps.find(s => s.id === n.id)!.compute) && n.instances.some(ready));
       if (!node) break;
       this.#launch(run, node, node.instances.find(ready)!, config);
@@ -383,9 +388,21 @@ export class Workflows {
         // No model or profile named: the step is one more conversation on the model the user already chose here.
         const step = run.plan.steps.find(s => s.id === node.id);
         let profile: ChildRoute;
+        const read = `${run.id}\0${inst.key}`;
         try {
           profile = this.#core.delegation.resolve(root.id, { profileId: node.profileId, ...(step?.model === undefined ? {} : { model: step.model }), ...(step?.effort === undefined ? {} : { effort: step.effort }) });
+          this.#modelReads.delete(read);
         } catch (error) {
+          // A list dropped a moment ago (an account changed) lacks a model the agent lists again once asked:
+          // the step waits for that read and launches again, and fails only if the model is still missing.
+          const model = step?.model;
+          if (model !== undefined && this.#probe !== null && !this.#modelReads.has(read)) {
+            this.#modelReads.set(read, false);
+            void this.#core.delegation.prepareRoutes(root.id, this.#probe, [model]).catch(() => undefined)
+              .finally(() => { this.#modelReads.set(read, true); this.#advance(run.id); });
+            return;
+          }
+          this.#modelReads.delete(read);
           return failNow(step?.model === undefined && node.profileId !== null && !config.profiles.some(p => p.id === node.profileId) ? `profile ${node.profileId} is no longer a profile of this thread` : messageOf(error));
         }
         const provider = this.#core.providers.require(profile.providerId);

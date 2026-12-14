@@ -1267,6 +1267,25 @@ describe('WsClient', () => {
     }
   });
 
+  test('a device key joins under its system and browser, and the hello still says what the device is', async () => {
+    const device = await deviceKey();
+    const sockets: FakeSocket[] = [];
+    const client = new WsClient({
+      url: 'http://192.0.2.1:8777', token: '', grant: 'one-time',
+      signer: { key: async () => device, coreId: null },
+      device: () => 'phone', deviceName: () => 'Android · Chrome',
+      socketFactory: collect(sockets), backoff: () => 0
+    });
+    try {
+      void client.connect().catch(() => undefined);
+      sockets[0]!.open();
+      await vi.waitFor(() => expect(sockets[0]!.sent).toHaveLength(1));
+      expect(sockets[0]!.frame(0).params).toMatchObject({ grant: 'one-time', device: { name: 'Android · Chrome' }, client: { device: 'phone' } });
+    } finally {
+      client.close();
+    }
+  });
+
   test('a grant hello whose answer is lost is retried with the same grant and nonce', async () => {
     const sockets: FakeSocket[] = [];
     const stored: { id: string; token: string }[] = [];
@@ -1532,6 +1551,58 @@ describe('WsClient', () => {
       params: { level: 'info', message: 'again', at: 2 }
     });
     expect(seen).toEqual(['ready']);
+  });
+
+  test('a burst of row changes renders together, in wire order, before a reply or disconnect', async () => {
+    const { client, sockets } = withSockets('https://core.test', 'session');
+    const socket = await handshake(client, sockets, 'session');
+    const seen: string[] = [], renders: string[][] = [];
+    let rendering = false;
+    client.on('thread.updated', row => {
+      seen.push(row.id);
+      if (!rendering) {
+        rendering = true;
+        queueMicrotask(() => { renders.push([...seen]); rendering = false; });
+      }
+    });
+    client.on('turn.started', turn => seen.push(turn.id));
+    const rows = client.call('threads.list', {}).then(() => seen.push('reply'));
+    socket.receive({ method: 'thread.updated', params: { id: 'one' } });
+    await Promise.resolve();
+    socket.receive({ method: 'turn.started', params: { id: 'turn' } });
+    await Promise.resolve();
+    socket.receive({ method: 'thread.updated', params: { id: 'two' } });
+    await Promise.resolve();
+    socket.receive({ id: socket.frame(1).id, result: [] });
+    await rows;
+    expect(renders).toEqual([['one', 'turn', 'two']]);
+    socket.receive({ method: 'thread.updated', params: { id: 'last' } });
+    client.onState(state => { if (state === 'closed') seen.push('closed'); });
+    client.close();
+    expect(seen).toEqual(['one', 'turn', 'two', 'reply', 'last', 'closed']);
+  });
+
+  test('a lone row reaches current listeners without another frame, even when background timers are suspended', async () => {
+    vi.useFakeTimers();
+    const { client, sockets } = withSockets('https://core.test', 'session');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const socket = await handshake(client, sockets, 'session');
+      const seen: string[] = [];
+      const off = client.on('thread.updated', () => seen.push('removed'));
+      client.on('thread.updated', row => seen.push(row.id));
+      socket.receive({ method: 'thread.updated', params: { id: 'one' } });
+      off();
+      client.on('thread.updated', () => seen.push('new'));
+      await vi.advanceTimersByTimeAsync(16);
+      expect(seen).toEqual(['one']);
+      socket.receive({ method: 'thread.updated', params: { id: 'pending' } });
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(seen).toEqual(['one', 'pending', 'new']);
+      socket.receive({ method: 'thread.updated', params: { id: 'two' } });
+      expect(seen).toEqual(['one', 'pending', 'new', 'two', 'new']);
+    } finally { client.close(); visibility.mockRestore(); vi.useRealTimers(); }
   });
 
   test('an error frame rejects with the code the core sent', async () => {

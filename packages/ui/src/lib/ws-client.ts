@@ -9,8 +9,9 @@ import {
 } from '@boite/contracts';
 import type { CallOptions, ClientState, ConnectionOutage, EventHandler, FrameSocket, ObservableClient, Session, SocketLike, WsClientOptions } from './client';
 import { RpcFailure, closedFailure, droppedFailure, transportFailure, unansweredFailure, unreachableFailure } from './rpc-error';
-import { receiveFrame, type Pending } from './ws-client-frames';
+import { ClientEvents, receiveFrame, type Pending } from './ws-client-frames';
 import { OutageCount, type FailedPhase } from './ws-client-outage';
+import { helloCredential } from './ws-client-hello';
 import {
   IDLE_PROBE_MS, PROBE_DEADLINE_MS, QUIET_CALL_MS, RACE_AFTER_HIDDEN_MS, RESUME_PROBE_MS, MESSAGE_TOO_BIG, STEADY_MS, UPLOAD_FLOOR_BYTES_PER_S,
   browserSocket, closeQuietly, defaultBackoff, frameBytes, isLoopbackUrl, megabytes, openDeadline, pageHidden, quickRetry, rpcUrl, streamUrl, frameSocket
@@ -29,14 +30,14 @@ interface Candidate {
 
 type Signer = Omit<NonNullable<WsClientOptions['signer']>, 'key'> & { key: DeviceKey | null; ready: Promise<DeviceKey> };
 
-const NO_HANDLERS = new Map<string, Set<(payload: unknown) => void>>();
 const RESUMED = 'connection resumed; check the conversation before resending';
 
 export class WsClient implements ObservableClient {
-  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'grant' | 'ticket' | 'acceptTicket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
+  #options: Required<Omit<WsClientOptions, 'clientName' | 'version' | 'device' | 'deviceName' | 'grant' | 'ticket' | 'acceptTicket' | 'paired' | 'relay' | 'signer' | 'onDevice' | 'onSession' | 'onRevoked' | 'onUnauthorized' | 'onUngrouped'>> & {
     clientName: ClientName;
     version: string;
     device: () => string | null;
+    deviceName: () => string | null;
   };
   /** Spent on the first hello that answers; a refused grant is not retried. */
   #grant: string | null;
@@ -64,7 +65,7 @@ export class WsClient implements ObservableClient {
   #clockError = 0;
   #nextId = 1;
   #pending = new Map<number, Pending>();
-  #handlers = new Map<string, Set<(payload: unknown) => void>>();
+  #events = new ClientEvents();
   #stateHandlers = new Set<(state: ClientState) => void>();
   #clockHandlers = new Set<(offset: number) => void>();
   /** The threads this socket follows, with the stream channels it last asked for each: a reconnect asks the same. */
@@ -104,6 +105,7 @@ export class WsClient implements ObservableClient {
       clientName: options.clientName ?? 'shell',
       version: options.version ?? RELEASE_VERSION,
       device: options.device ?? (() => null),
+      deviceName: options.deviceName ?? (() => null),
       socketFactory: options.socketFactory ?? browserSocket,
       reconnect: options.reconnect ?? true,
       monitorLocal: options.monitorLocal ?? false,
@@ -180,17 +182,10 @@ export class WsClient implements ObservableClient {
   }
 
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void {
-    let set = this.#handlers.get(event);
-    if (!set) {
-      set = new Set();
-      this.#handlers.set(event, set);
-    }
-    const erased = handler as (payload: unknown) => void;
-    set.add(erased);
-    return () => {
-      set.delete(erased);
-    };
+    return this.#events.on(event, handler);
   }
+
+  flushRows(): void { this.#events.flush(); }
 
   connect(admit?: () => boolean): Promise<CoreInfo> {
     if (this.#state === 'ready' && this.#core) return Promise.resolve(this.#core);
@@ -479,6 +474,7 @@ export class WsClient implements ObservableClient {
       socket.onclose = (event) => {
         note(opened ? 'afterOpen' : 'beforeOpen');
         if (aside()) { dropAside('connection closed'); return; }
+        this.#events.flush();
         const wasReady = this.#state === 'ready';
         const incompatible = event?.code === RpcCloseCode.ProtocolMismatch;
         if (incompatible) this.#manuallyClosed = true;
@@ -707,20 +703,15 @@ export class WsClient implements ObservableClient {
 
   /** A candidate's frames before it wins: answers to its own calls, no event reaches a handler. */
   #receiveAside(raw: unknown, pending: Map<number, Pending>): void {
-    receiveFrame(raw, pending, NO_HANDLERS, (whole) => this.#receiveAside(whole, pending));
+    receiveFrame(raw, pending, null, (whole) => this.#receiveAside(whole, pending));
   }
 
   #helloParams(): RpcParams<'hello'> {
     const device = this.#options.device();
     const signer = this.#signer;
-    const key = signer?.key ?? null;
-    const credential: Partial<RpcParams<'hello'>> = signer !== null && key !== null && this.#grant !== null
-      ? { grant: this.#grant, nonce: this.#nonce, device: key.admit(this.#grant, device ?? this.#options.clientName) }
-      : signer !== null && key !== null && signer.coreId !== null ? { device: key.hello(signer.coreId) }
-      : this.#ticket !== null ? { ticket: this.#ticket }
-      : this.#grant === null ? { token: this.#options.token } : { grant: this.#grant, nonce: this.#nonce };
+    const name = this.#options.deviceName() ?? device ?? this.#options.clientName;
     return {
-      ...credential,
+      ...helloCredential({ key: signer?.key ?? null, coreId: signer?.coreId ?? null, grant: this.#grant, nonce: this.#nonce, ticket: this.#ticket, token: this.#options.token, name }),
       protocolVersion: PROTOCOL_VERSION,
       client: { name: this.#options.clientName, version: this.#options.version, ...(device ? { device } : {}) },
       accepts: ['thread.load', 'thread.progress', 'composer.revision']
@@ -874,6 +865,7 @@ export class WsClient implements ObservableClient {
   }
 
   #teardown(message: string, dropped = false): void {
+    this.#events.flush();
     this.#stopLiveness();
     this.#cancelOpen?.();
     this.#cancelOpen = null;
@@ -895,6 +887,6 @@ export class WsClient implements ObservableClient {
     this.#framesReceived += 1;
     this.#sentSinceFrame = 0;
     this.#probe?.settle(true);
-    receiveFrame(raw, this.#pending, this.#handlers, (whole) => this.#receive(whole));
+    receiveFrame(raw, this.#pending, this.#events, (whole) => this.#receive(whole));
   }
 }

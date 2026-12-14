@@ -108,6 +108,7 @@ client. Development fixtures spend no provider tokens:
 | `?fake=1&pluginArchive=1` | "Finish the trace tab" is done, marked by the plugin Bureau through `threads.archive`, permission `threads.write` ([plugins](plugins.md#permissions)) |
 | `?fake=1&activity=1` | Activity holds a failure, "Review the descriptor loader" put toward Done by its agent and not read yet, a question and a permission |
 | `?fake=1&uninstalled=1` | No connected provider |
+| `?fake=1&uninstalled=1&free=1` | A fresh install that found OpenCode 2 with nobody signed in: it runs its free models, beside the test agent Echo |
 | `?fake=1&policy=managed` | An admin policy that locks every key a control shows; `broken` adds problems, `closed` fails closed ([enterprise](enterprise.md)) |
 | `?fake=1&os=linux` | A Linux core: the Windows-only switches and the CPU cap are greyed out; `macos` also reads no agent CPU |
 | `?fake=1&awake=missing` | A machine with no sleep inhibitor: Keep awake says so under its name |
@@ -449,7 +450,7 @@ a reason is looked at again an hour later, or as soon as its HEAD moves.
 
 Each thread that stood there gets `worktreeRemoved` on its summary: the path,
 branch, whether the branch went, the reason (`pr-merged` or `clean`) and the
-pull request. The done notice and, after Move to Recent, the composer show it:
+pull request. The done notice and, after Restore, the composer show it:
 the thread can be read but a turn is refused because the folder is gone, and
 the thread offers the recovery above. The field disappears once the thread
 moves to another folder.
@@ -510,7 +511,7 @@ that cannot read their drafts still protect automatic expiry and merged-PR quest
 A paused workflow run holds expiry but not Mark done,
 which stops it as archiving does. Done reads archived summaries only on expansion,
 respecting the project and machine filters. A completed conversation opens for
-reading with a Move to Recent button in place of the composer. Reopening keeps
+reading with a Restore button in place of the composer. Reopening keeps
 history without restarting work. Mark done records its own date; `boite thread done`
 and the merged-PR archives of older cores do the same. Settings > General > Archived threads controls the
 delay before deletion, 3 days by default, or 0 to disable it. Restoring clears the
@@ -1519,7 +1520,11 @@ path, checking the original name, MIME type and size. Completed copies stay
 local when a thread moves. History falls back to a file-unavailable line.
 Cancel can also remove an unreferenced completed file. The cleanup timer
 reclaims copies older than ten minutes unless a message, answer, draft or
-queue still references them. There is no cross-connection resume.
+queue still references them. Triggers on `messages` keep the ids of messages
+naming an upload in `message_uploads`, so that check reads a few rows. An
+index on `messages` served it first: building it read every message at the
+first start of the release, 199 s on a 25 GB journal, and each server update
+rolled back at its 30 s health check. There is no cross-connection resume.
 
 A turn accepts fifty attachments. Inline files weigh at most 5 MB each and
 10 MB together. Incognito drafts and shared workers stay inline. Existing

@@ -45,7 +45,7 @@ test('MCP settings follow fake-core changes, render test tools and keep saved cr
   const { servers } = await client.call('mcp.list', {});
   expect(servers[0]).toMatchObject({ id: 'github', transport: 'http', secretHeaderKeys: ['Authorization'], headers: {} });
   expect(JSON.stringify(servers)).not.toContain(secret.value);
-  click('[aria-label="Test GitHub"]');
+  // Saved new, it is tested at once.
   await waitFor(() => text('[data-testid=mcp-probe]').includes('example_tool'));
   expect(text('[data-testid=mcp-probe] summary')).toContain('1 tool');
   const actions = [...document.querySelectorAll<HTMLButtonElement>(installed + ' .server-actions button')];
@@ -294,4 +294,192 @@ test('OAuth controls return when the owner switches from an older core', async (
     oldClient.close();
     newClient.close();
   }
+});
+
+test('a test leaves the switch and Edit alone, can be cancelled, and says why it failed in the app\'s words', async ({ app: _app }) => {
+  const client = store.client!;
+  const origCall = client.call.bind(client);
+  let answer: ((value: unknown) => void) | null = null;
+  client.call = ((method: string, params: Record<string, unknown>) => {
+    if (method === 'mcp.test') return new Promise<unknown>(resolve => { answer = resolve; });
+    return origCall(method as never, params as never);
+  }) as typeof client.call;
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  click('[aria-label="Add Fetch"]');
+  await waitFor(() => !!document.querySelector(form));
+  click(form + ' button[type=submit]');
+  await waitFor(() => !document.querySelector(form) && text(installed).includes('Fetch'));
+  const toggle = () => document.querySelector<HTMLInputElement>(installed + ' [role=switch]')!;
+  const edit = () => [...document.querySelectorAll<HTMLButtonElement>(installed + ' .server-actions button')].find(button => button.textContent?.includes('Edit'))!;
+
+  // A new server is tested as soon as it is saved, so one that cannot work shows it without a press on Test.
+  await waitFor(() => answer !== null && !!document.querySelector('[data-testid=mcp-test-cancel]'));
+  expect(toggle().disabled).toBe(false);
+  expect(toggle().checked).toBe(true);
+  expect(edit().disabled).toBe(false);
+  click('[data-testid=mcp-test-cancel]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-test-cancel]'));
+  // The answer that comes after a cancel is not shown.
+  answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(document.querySelector('[data-testid=mcp-probe-failure]')).toBeNull();
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => answer !== null && !!document.querySelector('[data-testid=mcp-test-cancel]'));
+  answer!({ ok: false, latencyMs: 3, tools: [], failure: 'commandMissing', error: 'Executable not found in $PATH: "uvx"' });
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-probe-failure]'));
+  expect(text('[data-testid=mcp-probe-failure]')).toBe('Fetch cannot start: uvx is not installed on this machine. Install it, or edit the server to use another command. The server stays saved. uvx comes with uv. Documentation');
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 12_000, tools: [], failure: 'timeout', error: 'The MCP server did not answer before the test deadline' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch did not answer in time. Check that it is running and that its address is right.');
+
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 1, tools: [], failure: 'signIn', error: 'This MCP server needs its owner to sign in again in Boite (Settings, MCP Servers)' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]') === 'Fetch is not signed in. Select Connect or Reconnect on this server, finish on the sign-in page, then test again.');
+
+  // A refused address and an error status read in the app's words, not the network's.
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 2, tools: [], failure: 'unreachable', error: 'ECONNREFUSED: Unable to connect. Is the computer able to access the url?' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]').startsWith('Fetch could not be reached: nothing answers at its address'));
+  click('[aria-label="Test Fetch"]');
+  await waitFor(() => !document.querySelector('[data-testid=mcp-probe-failure]'));
+  answer!({ ok: false, latencyMs: 2, tools: [], failure: 'httpStatus', status: 405, error: 'The MCP server returned HTTP 405' });
+  await waitFor(() => text('[data-testid=mcp-probe-failure]').startsWith('Fetch answered with HTTP error 405.'));
+});
+
+test('a new server says what it needs, is kept off when its command is missing, and a program that is not an MCP server is named so', async ({ app: _app }) => {
+  const client = store.client!;
+  const origCall = client.call.bind(client);
+  const tested: string[] = [];
+  client.call = ((method: string, params: Record<string, unknown>) => {
+    if (method === 'mcp.test') {
+      tested.push(params.id as string);
+      return Promise.resolve({ ok: false, latencyMs: 40, tools: [], failure: 'exited', error: 'The MCP server process exited before answering' });
+    }
+    return origCall(method as never, params as never);
+  }) as typeof client.call;
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  const card = (name: string) => [...document.querySelectorAll('[data-testid=mcp-catalog] .preset')].find(item => item.querySelector('strong')?.textContent === name)!;
+  expect(card('Filesystem').querySelector('[data-testid=mcp-preset-needs]')?.textContent).toBe('Needs Node.js (npx) on this machine.');
+  expect(card('Fetch').querySelector('[data-testid=mcp-preset-needs]')?.textContent).toBe('Needs uv (uvx) on this machine.');
+  expect(card('GitHub').querySelector('[data-testid=mcp-preset-needs]')).toBeNull();
+
+  // A root directory that is not on the machine is refused before saving.
+  click('[aria-label="Add Filesystem"]');
+  await waitFor(() => !!document.querySelector(form));
+  expect(text('[data-testid=mcp-form-needs]')).toBe('Needs Node.js (npx) on this machine.');
+  const root = [...document.querySelectorAll<HTMLInputElement>(form + ' input')].find(input => input.closest('label')?.textContent?.includes('Root directory'))!;
+  root.value = '/workspace/missing/notes';
+  root.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'There is no folder at /workspace/missing/notes on this machine. Choose a folder that exists.');
+  expect((await origCall('mcp.list', {})).servers).toEqual([]);
+  root.value = '/workspace/notes';
+  root.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => !document.querySelector(form) && !!document.querySelector('[data-testid=mcp-probe-failure]'));
+  expect(tested).toEqual(['filesystem']);
+  expect(text('[data-testid=mcp-probe-failure]')).toBe('Filesystem stopped before it answered: the command may not be an MCP server, or it needs other arguments. Check its command, then test it again.');
+
+  // A command this machine lacks: saved switched off, with why, and not tested.
+  click('.add-custom');
+  await waitFor(() => !!document.querySelector(form));
+  const name = document.querySelector<HTMLInputElement>(form + ' input[maxlength="80"]')!;
+  name.value = 'Agent Test';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  const command = [...document.querySelectorAll<HTMLInputElement>(form + ' input')].find(input => input.closest('label')?.textContent?.includes('Command'))!;
+  command.value = 'no-such-mcp';
+  command.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => !document.querySelector(form) && !!document.querySelector('[data-testid=mcp-saved-off]'));
+  expect(text('[data-testid=mcp-saved-off]')).toBe('Agent Test is saved switched off: no-such-mcp is not installed on this machine. Install it, then switch the server on.');
+  expect((await origCall('mcp.list', {})).servers.find(server => server.name === 'Agent Test')?.enabled).toBe(false);
+  expect(tested).toEqual(['filesystem']);
+
+  // The reason stays with the row: switched on, and after the page is left and opened again.
+  const row = () => [...document.querySelectorAll(installed + ' .server')].find(item => item.querySelector('strong')?.textContent === 'Agent Test')!;
+  row().querySelector<HTMLElement>('[role=switch]')!.click();
+  await waitFor(() => row().querySelector<HTMLInputElement>('[role=switch]')!.checked && row().querySelector('[data-testid=mcp-saved-off]')?.textContent?.startsWith('Agent Test cannot start: no-such-mcp is not installed') === true);
+  store.showSettings('plugins');
+  flushSync();
+  await waitFor(() => !document.querySelector(installed));
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!row()?.querySelector('[data-testid=mcp-saved-off]'));
+  expect(row().querySelector('[data-testid=mcp-target]')?.textContent).toBe('no-such-mcp');
+
+  // An address typed as the command points to HTTP.
+  click('.add-custom');
+  await waitFor(() => !!document.querySelector(form));
+  const pasted = document.querySelector<HTMLInputElement>(form + ' input[maxlength="80"]')!;
+  pasted.value = 'Pasted';
+  pasted.dispatchEvent(new Event('input', { bubbles: true }));
+  const address = [...document.querySelectorAll<HTMLInputElement>(form + ' input')].find(input => input.closest('label')?.textContent?.includes('Command'))!;
+  address.value = 'http://127.0.0.1:9/mcp';
+  address.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  const pastedRow = () => [...document.querySelectorAll(installed + ' .server')].find(item => item.querySelector('strong')?.textContent === 'Pasted');
+  await waitFor(() => !document.querySelector(form) && !!pastedRow()?.querySelector('[data-testid=mcp-saved-off]'));
+  expect(pastedRow()!.querySelector('[data-testid=mcp-saved-off]')!.textContent).toBe('Pasted cannot start: http://127.0.0.1:9/mcp is an address, not a program. Edit the server and choose HTTP as its Transport.');
+});
+
+test('Save on a refused field says what it needs and focuses it, rather than doing nothing', async ({ app: _app }) => {
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  click('.add-custom');
+  await waitFor(() => !!document.querySelector(form));
+  const name = document.querySelector<HTMLInputElement>(form + ' input[maxlength="80"]')!;
+  await waitFor(() => document.activeElement === name);
+  name.value = 'Broken';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Fill in Command.');
+  expect(document.activeElement?.closest('label')?.textContent).toContain('Command');
+  [...document.querySelectorAll<HTMLInputElement>(form + ' input[type=radio]')].find(radio => radio.closest('label')?.textContent?.includes('HTTP'))!.click();
+  flushSync();
+  const url = document.querySelector<HTMLInputElement>(form + ' input[type=url]')!;
+  url.value = 'not a url';
+  url.dispatchEvent(new Event('input', { bubbles: true }));
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Server URL must be a full address, such as https://example.com/mcp.');
+  expect(document.activeElement).toBe(url);
+  expect((await store.client!.call('mcp.list', {})).servers).toEqual([]);
+});
+
+test('the custom server form takes the focus, clears a refusal once the field is fixed, links its guide, and Escape cancels it', async ({ app: _app }) => {
+  store.showSettings('mcp');
+  flushSync();
+  await waitFor(() => !!document.querySelector('[data-testid=mcp-catalog]'));
+  expect(text('[data-testid=mcp-page] .intro')).toContain('An MCP server gives the agents on this machine new tools');
+  click('.add-custom');
+  await waitFor(() => !!document.querySelector(form));
+  const name = document.querySelector<HTMLInputElement>(form + ' input[maxlength="80"]')!;
+  await waitFor(() => document.activeElement === name);
+  expect(document.querySelector<HTMLAnchorElement>('[data-testid=mcp-form-docs]')?.href).toContain('docs/mcp.md');
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Fill in Server name.');
+  name.value = 'Fixed';
+  name.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(document.querySelector(form + ' .error')).toBeNull();
+  click(form + ' button[type=submit]');
+  await waitFor(() => text(form + ' .error') === 'Fill in Command.');
+  [...document.querySelectorAll<HTMLInputElement>(form + ' input[type=radio]')].find(radio => radio.closest('label')?.textContent?.includes('HTTP'))!.click();
+  flushSync();
+  expect(document.querySelector(form + ' .error')).toBeNull();
+  [...document.querySelectorAll<HTMLButtonElement>(form + ' button')].find(button => button.textContent?.includes('Add header'))!.click();
+  flushSync();
+  expect(document.querySelector(form + ' .entry .icon-button')?.getAttribute('title')).toBe('Remove Key');
+  name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await waitFor(() => !document.querySelector(form));
+  expect((await store.client!.call('mcp.list', {})).servers).toEqual([]);
 });

@@ -7,7 +7,7 @@ import type { Core } from './core.ts';
 import { folderGone, messageOf, refused } from './errors.ts';
 import { newId } from './ids.ts';
 import { logGit } from './git/git-log.ts';
-import { sharedGitConfig } from './contacts/compute-git.ts';
+import { sharedGitArgs } from './contacts/compute-git.ts';
 import { gitCommonDirOf } from './contacts/git-remote.ts';
 
 // Linked checkouts and separate Core instances share one registration directory.
@@ -527,33 +527,54 @@ export class Worktrees {
     return { ...placed, namingPending: false };
   }
 
+  // Share only overlapping refreshes. The next start must ask for the new tip.
+  readonly #refreshes = new Map<string, Promise<{ head?: string; branch?: string; reason: string }>>();
+
+  async #refresh(threadId: ThreadId, cwd: string, remote: string) {
+    let branch: string | undefined;
+    let reason = 'unavailable';
+    // A timeout may stop its own Git and transport without stopping the moving thread.
+    const scope = `worktree-base:${threadId}:${newId('')}`;
+    const remoteGit = (args: string[]) => this.git(scope, cwd, args, REMOTE_BASE_TIMEOUT_MS, undefined, undefined, { GIT_TERMINAL_PROMPT: '0' });
+    try {
+      const advertised = await remoteGit(['ls-remote', '--symref', '--exit-code', '--', remote, 'HEAD']);
+      if (advertised.code === 0) {
+        const named = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)?.[1];
+        if (named) branch = named;
+        const head = /^([\da-f]{40}|[\da-f]{64})\tHEAD$/m.exec(advertised.stdout)?.[1];
+        if (head) {
+          const present = await this.git(scope, cwd, ['cat-file', '-t', head]);
+          if (present.code === 0 && present.stdout.trim() === 'commit') return { head, branch, reason };
+          const fetched = await remoteGit(['fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', '--', remote, head]);
+          if (fetched.code === 0) return { head, branch, reason };
+        }
+      }
+    } catch (error) {
+      if (messageOf(error).includes('did not finish within')) reason = 'timeout';
+    }
+    return { head: undefined, branch, reason };
+  }
+
   /** Refresh the remote's advertised default. Offline, compare the tips without updating either ref. */
   async defaultBase(threadId: ThreadId, cwd: string, onFallback?: (value: NonNullable<PlacedWorktree['fallback']>) => void): Promise<string> {
     const remote = await this.#remote(threadId, cwd);
     let branch: string | undefined;
     let reason = 'unavailable';
     if (remote !== null) {
-      const prefix = `refs/remotes/${remote}/`;
-      const known = (await this.git(threadId, cwd, ['symbolic-ref', '-q', `${prefix}HEAD`])).stdout.trim();
-      if (known.startsWith(prefix)) branch = known.slice(prefix.length);
-      // A timeout may stop its own Git and transport without stopping the moving thread.
-      const scope = `worktree-base:${threadId}:${newId('')}`;
-      const remoteGit = (args: string[]) => this.git(scope, cwd, args, REMOTE_BASE_TIMEOUT_MS, undefined, undefined, { GIT_TERMINAL_PROMPT: '0' });
-      try {
-        const advertised = await remoteGit(['ls-remote', '--symref', '--exit-code', '--', remote, 'HEAD']);
-        if (advertised.code === 0) {
-          const named = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)?.[1];
-          if (named) branch = named;
-          const head = /^([\da-f]{40}|[\da-f]{64})\tHEAD$/m.exec(advertised.stdout)?.[1];
-          if (head) {
-            const present = await this.git(threadId, cwd, ['cat-file', '-t', head]);
-            if (present.code === 0 && present.stdout.trim() === 'commit') return head;
-            const fetched = await remoteGit(['fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', '--', remote, head]);
-            if (fetched.code === 0) return head;
-          }
-        }
-      } catch (error) {
-        if (messageOf(error).includes('did not finish within')) reason = 'timeout';
+      const key = JSON.stringify([cwd, remote]);
+      let refresh = this.#refreshes.get(key);
+      if (!refresh) {
+        refresh = this.#refresh(threadId, cwd, remote).finally(() => this.#refreshes.delete(key));
+        this.#refreshes.set(key, refresh);
+      }
+      const result = await refresh;
+      if (result.head) return result.head;
+      reason = result.reason;
+      branch = result.branch;
+      if (!branch) {
+        const prefix = `refs/remotes/${remote}/`;
+        const known = (await this.git(threadId, cwd, ['symbolic-ref', '-q', `${prefix}HEAD`])).stdout.trim();
+        if (known.startsWith(prefix)) branch = known.slice(prefix.length);
       }
     }
     const configured = (await this.git(threadId, cwd, ['config', '--get', 'init.defaultBranch'])).stdout.trim();
@@ -661,7 +682,7 @@ export class Worktrees {
   }
 
   async git(threadId: ThreadId, cwd: string, args: string[], timeoutMs?: number, input?: string, indexFile?: string, env?: NodeJS.ProcessEnv): Promise<{ code: number; stderr: string; stdout: string }> {
-    if (this.#core.sharedCompute?.journal.worker(threadId)) args = [...await sharedGitConfig(this.#core, threadId, cwd), ...args];
+    if (this.#core.sharedCompute?.journal.worker(threadId)) args = await sharedGitArgs(this.#core, threadId, cwd, args);
     this.#core.sharedCompute?.assertGit(threadId);
     let spawned;
     const options = { cwd, env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile } };

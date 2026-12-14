@@ -50,11 +50,12 @@ export async function pinWhile<T>(targets: ({ pinned?: boolean } | null | undefi
  * Flags the row archived while `call` is out, as a thread archived from another
  * client is, so every list drops it at once. A refusal shows it again in its
  * place, unless an event already did, and the rejection goes on to the caller.
+ * `hiding` sees the row as it leaves the list.
  */
-export async function archiveWhile<T>(rows: () => ThreadSummary[], threadId: string, call: Promise<T>): Promise<T> {
+export async function archiveWhile<T>(rows: () => ThreadSummary[], threadId: string, call: Promise<T>, hiding?: (row: ThreadSummary) => void): Promise<T> {
   const row = rows().find((t) => t.id === threadId);
   const hidden = row !== undefined && !row.archived;
-  if (hidden) { row.archived = true; archiving.add(row); }
+  if (hidden) { hiding?.(row); row.archived = true; archiving.add(row); }
   try {
     return await call;
   } catch (error) {

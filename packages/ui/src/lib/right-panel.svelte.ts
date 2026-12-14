@@ -15,8 +15,10 @@ import { browserBridge, type BrowserEvent } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
 import { ZOOM_STEPS } from './zoom';
+import { desktopShell } from './shell-platform';
 import { CONTACTS_RAIL_WIDTH, contactsRail } from './contacts-rail.svelte';
 import { visibleSidebarWidth, type SidebarPage } from './prefs';
+import { isExperimentEnabled } from './experiments';
 import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from './file-documents.svelte';
 
 /**
@@ -28,10 +30,11 @@ import { FileDocuments, type FileDocument, type FileSaved, type FileWrite } from
  * (`docs/internals/council.md`), opened from its card. `plugin` is a tab a plugin's
  * interface script draws (`lib/plugin-ui.svelte.ts`), one per plugin tab.
  */
-export type SurfaceKind = 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin';
+export type SurfaceKind = 'design' | 'desk' | 'agents' | 'messages' | 'trace' | 'browser' | 'agent-browser' | 'changes' | 'files' | 'file' | 'tasks' | 'device' | 'window' | 'council' | 'plugin';
 
 /** Every kind a stored layout may name, and what `parse` checks a blob against. */
 const SURFACE_KINDS: readonly SurfaceKind[] = [
+  'design',
   'desk',
   'agents',
   'messages',
@@ -52,7 +55,7 @@ const SURFACE_KINDS: readonly SurfaceKind[] = [
  * The kinds that get one tab and no more: asking for them again brings the tab
  * that exists forward. A browser page and a file are the two that multiply.
  */
-const SINGLETON_KINDS: readonly SurfaceKind[] = ['desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council'];
+const SINGLETON_KINDS: readonly SurfaceKind[] = ['design', 'desk', 'agents', 'messages', 'trace', 'agent-browser', 'changes', 'files', 'tasks', 'device', 'window', 'council'];
 
 export interface Surface {
   id: string;
@@ -77,6 +80,8 @@ export interface Surface {
   line?: number;
   /** The workflow run the subagents tab is on; absent means its list. */
   runId?: string;
+  slug?: string;
+  frameId?: string;
   /** The discussion the messages tab shows (`discussionKey`); absent means the list of discussions. */
   peer?: string;
   /** The letter a timeline row opens the discussion on. */
@@ -147,7 +152,7 @@ function parse(raw: string): Record<string, PanelState> {
     const surfaces: Surface[] = [];
     for (const surface of raws) {
       if (typeof surface !== 'object' || surface === null) continue;
-      const { title, url, profile, zoom, path, line, runId, peer, letterId, tab } = surface as Surface;
+      const { title, url, profile, zoom, path, line, runId, slug, frameId, peer, letterId, tab } = surface as Surface;
       // A layout stored while workflows had a tab of their own: that tab is the subagents tab now.
       const merged = (surface as { kind?: unknown }).kind === 'workflow';
       // A layout stored while the salon was a debate's: the same tab, on the same id.
@@ -157,6 +162,7 @@ function parse(raw: string): Record<string, PanelState> {
       const councilId = renamed ? (surface as { debateId?: unknown }).debateId : (surface as { councilId?: unknown }).councilId;
       if (typeof id !== 'string') continue;
       if (!SURFACE_KINDS.includes(kind)) continue;
+      if (kind === 'design' && !isExperimentEnabled('design')) continue;
       // A file tab with no path has nothing to read, so it is not a tab.
       if (kind === 'file' && typeof path !== 'string') continue;
       // Nor is a salon tab that names no council.
@@ -176,6 +182,8 @@ function parse(raw: string): Record<string, PanelState> {
         ...stored,
         ...(typeof path === 'string' ? { path } : {}),
         ...(typeof line === 'number' && Number.isFinite(line) ? { line } : {}),
+        ...(typeof slug === 'string' ? { slug } : {}),
+        ...(typeof frameId === 'string' ? { frameId } : {}),
         ...(typeof runId === 'string' ? { runId } : {}),
         // A letter only means something inside its discussion: a tab stored before discussions comes back on the list.
         ...(typeof peer === 'string' ? { peer } : {}),
@@ -257,11 +265,12 @@ export class RightPanelStore {
   /**
    * The files the editors show, per thread and path, with the edit over each.
    * Switching tabs, hiding the panel or opening another thread unmounts the
-   * editor, and the edit used to go with it. Held in memory only: the layout
-   * is stored, a draft is not.
+   * editor, and the edit used to go with it. The edit is stored on the device
+   * as it is typed, like the layout, so a restart finds it under its tab.
    */
-  readonly documents = new FileDocuments((key, path) =>
-    this.threads[key]?.surfaces.some((surface) => surface.kind === 'file' && surface.path === path) ?? false
+  readonly documents = new FileDocuments(
+    (key, path) => this.threads[key]?.surfaces.some((surface) => surface.kind === 'file' && surface.path === path) ?? false,
+    true
   );
 
   /**
@@ -275,6 +284,7 @@ export class RightPanelStore {
 
   constructor() {
     this.load();
+    this.documents.restore();
   }
 
   load(): void {
@@ -284,8 +294,10 @@ export class RightPanelStore {
       // On a phone the panel is a sheet over the whole chat: a reload opens on
       // the chat, and the tabs wait for the next open. The stored layout keeps
       // isOpen, so a desktop reading the same storage still finds its panel open.
+      // The desktop shell is never that narrow (880 px at least): a narrow
+      // reading there is its window not laid out yet, as Linux starts it hidden.
       this.phoneShut.clear();
-      if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px)').matches) {
+      if (!desktopShell() && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches) {
         for (const [threadId, state] of Object.entries(threads)) if (state.isOpen) this.phoneShut.add(threadId);
       }
       this.threads = threads;
@@ -579,6 +591,13 @@ export class BoundPanel {
     return this.active!;
   }
 
+  openDesign(slug?: string, frameId?: string): Surface | null {
+    if (!isExperimentEnabled('design')) return null;
+    const opened = this.open('design');
+    if (slug !== undefined) this.update(opened.id, { slug, frameId });
+    return this.state.surfaces.find(surface => surface.id === opened.id) ?? opened;
+  }
+
   /** The subagents tab, on one workflow run when one is named. */
   openWorkflow(runId?: string): Surface {
     const opened = this.open('agents');
@@ -586,10 +605,13 @@ export class BoundPanel {
     return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
-  /** The salon of one council: one tab, moved to the council asked for. */
-  openCouncil(councilId: string): Surface {
+  /**
+   * The salon of one council: one tab, moved to the council asked for. The tab is titled by the council's request, so
+   * once a second council of the thread takes it, the tab says which one it now shows.
+   */
+  openCouncil(councilId: string, topic?: string): Surface {
     const opened = this.open('council');
-    this.update(opened.id, { councilId });
+    this.update(opened.id, { councilId, title: topic?.trim().slice(0, 120) || undefined });
     return this.state.surfaces.find((surface) => surface.id === opened.id) ?? opened;
   }
 
@@ -620,6 +642,7 @@ export class BoundPanel {
     else if (surface.kind === 'browser') this.open('browser', surface.url);
     else if (surface.kind === 'tasks') this.openTasks();
     else if (surface.kind === 'workflow') this.openWorkflow(surface.runId);
+    else if (surface.kind === 'design') { if (isExperimentEnabled('design')) this.openDesign(surface.slug, surface.frameId); }
     else this.open('trace');
   }
 

@@ -8,6 +8,7 @@ import { AgentsView } from '../lib/agents.svelte';
 import { showTeam } from '../lib/agents-view.svelte';
 import { appCommands } from '../lib/commands.svelte';
 import { setExperiment } from '../lib/experiments';
+import { baseName } from '../lib/terminal-marks';
 import { mountOnFake, openProviderDetails, press, query, test, waitFor } from '../test/app';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
@@ -80,6 +81,12 @@ test('Ctrl+J opens the shell of the thread under the chat, hides it again, and i
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-pane]').length === 2 && focused(`terminal:${threadId}:term-2`));
   expect(inTerminal('n')).toBe(false);
   await waitFor(() => document.querySelectorAll('[data-testid=terminal-tab]').length === 2 && focused(`terminal:${threadId}:term-3`));
+  // Two tabs in one folder still read apart: each is named by its first shell's number, a split's tooltip names each,
+  // and the folder they all share is said by no tab.
+  const names = [...document.querySelectorAll('[data-testid=terminal-tab] .name')].map((name) => name.textContent);
+  expect(names).toEqual(['Terminal 1', 'Terminal 3']);
+  expect(query('[data-testid=terminal-tab] [role=tab]').title.split('\n').map((line) => line.split('  ')[0])).toEqual(['Terminal 1', 'Terminal 2']);
+  expect(document.querySelectorAll('[data-testid=terminal-tab-folder]')).toHaveLength(0);
   // Ctrl+N stayed the terminal's: no new thread or draft took the chat.
   expect(store.openThread?.id).toBe(threadId);
   expect(inTerminal('w')).toBe(false);
@@ -115,13 +122,44 @@ test('Ctrl+J opens the shell of the thread under the chat, hides it again, and i
   expect(store.terminalShown(threadId)).toBe(false);
 });
 
+test('a key limited to a terminal answers only there, and one kept outside a terminal leaves the press to the shell', async ({ app: _app }) => {
+  await waitFor(() => store.openThread !== null);
+  const id = `terminal:${store.openThread!.id}`;
+  await store.client!.call('keybindings.set', { command: 'settings', chord: [{ key: 'mod+,', when: 'outside-terminal' }, { key: 'f7', when: 'terminal' }] });
+  await waitFor(() => store.bindings.settings.keys.length === 2);
+  const chord = (key: string) => new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true });
+  const f7 = () => new KeyboardEvent('keydown', { key: 'F7', code: 'F7', bubbles: true, cancelable: true });
+
+  // On the page, F7 is nobody's.
+  document.body.dispatchEvent(f7());
+  flushSync();
+  expect(store.page).toBe('chat');
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true }));
+  await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true);
+  const screen = document.activeElement!;
+  const keys = vi.spyOn(store, 'writeTerminal');
+  // Ctrl+, works everywhere but here: the page leaves it to the shell and Settings stays shut.
+  screen.dispatchEvent(chord(','));
+  flushSync();
+  await Promise.resolve();
+  expect(store.page).toBe('chat');
+  // F7 works here only, ahead of the shell.
+  expect(screen.dispatchEvent(f7())).toBe(false);
+  await waitFor(() => store.page === 'settings');
+  expect(keys.mock.calls.filter(([terminal]) => terminal === id)).toEqual([]);
+  keys.mockRestore();
+});
+
 test('a marked shell shows where it is and how its last command ended, and Ctrl+Shift+H brings a past command back to the prompt', async ({ app: _app }) => {
   await waitFor(() => store.openThread !== null);
   const thread = store.openThread!;
   const id = `terminal:${thread.id}`;
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true, cancelable: true }));
   await waitFor(() => document.activeElement?.classList.contains('xterm-helper-textarea') === true);
-  expect(query('[data-testid=terminal-cwd]').textContent).toBe(thread.cwd);
+  // One tab is named as the strip names each: Terminal 1, then its folder, the whole path on hover.
+  expect(query('[data-testid=terminal-drawer] header .title').textContent).toBe('Terminal 1');
+  expect(query('[data-testid=terminal-cwd]').textContent).toBe(baseName(thread.cwd));
+  expect(query('[data-testid=terminal-cwd]').title).toBe(thread.cwd);
 
   // The fake shell marks each command as the core's integrated PowerShell does; `fail…` ends badly.
   store.writeTerminal(id, 'git status\r');

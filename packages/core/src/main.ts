@@ -352,6 +352,11 @@ export function main(argv: string[]): void {
   }
   // `boite-core cli ...` is the `boite` command an agent runs, behind its shim.
   if (argv[0] === 'cli') {
+    // A reader that stopped early (`boite delegate list | head`) wants no more: the rest is dropped, with no stack.
+    process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') throw error;
+      process.exit(process.exitCode ?? 0);
+    });
     // The exit code is set and the process left to end on its own: `process.exit`
     // would cut what a piped stdout has not flushed yet, and a long list is piped.
     void import('./cli.ts').then(({ runCli, processIo }) => runCli(argv.slice(1), processIo())).then(

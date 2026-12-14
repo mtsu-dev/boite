@@ -35,6 +35,8 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     servers = next;
     ctx.emit('mcp.changed', {});
   };
+  /** A stdio server whose command the demo machine lacks: a `no-such-*` program, or an address that is no program at all. */
+  const lacks = (server: McpServer) => server.transport === 'stdio' && /^(?:no-such-|[a-z][a-z0-9+.-]*:\/\/)/i.test(server.command ?? '');
   const invalid = (field: string, expected: string) => new RpcFailure({
     code: RpcErrorCode.InvalidParams, message: `${field} must be ${expected}`, data: { field, expected },
   });
@@ -101,7 +103,8 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
     },
   };
   return {
-    'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink }),
+    // As the core: the stdio servers whose command this machine lacks, on or off.
+    'mcp.list': async () => structuredClone({ servers, presets: MCP_PRESETS, encrypted: !ctx.plainLink, missing: servers.filter(lacks).map(server => server.id) }),
     'mcp.save': async input => {
       const sendsSecret = (map: Record<string, string | null> | undefined) => Object.values(map ?? {}).some(value => value !== null && value !== undefined);
       if (ctx.plainLink && (sendsSecret(input?.secretEnv) || sendsSecret(input?.secretHeaders))) {
@@ -117,6 +120,8 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
         if (!(error instanceof McpInputError)) throw error;
         throw invalid(error.field, error.expected);
       }
+      // As the core: a new stdio server whose command this machine lacks is saved switched off.
+      if (input.id === undefined && server.enabled && lacks(server)) server = { ...server, enabled: false };
       tested.delete(server.id);
       // Tokens are for one URL: another one, or no sign-in, forgets them.
       const before = servers.find(old => old.id === server.id);
@@ -178,9 +183,16 @@ export function mcpMethods(ctx: FakeContext): Pick<FakeMethods, `mcp.${string}` 
       if (ctx.plainLink && typeof input?.client?.secret === 'string' && input.client.secret) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'mcp.oauth.start: a client secret travels only over an encrypted link', data: { field: 'connection', expected: 'loopback, Tailscale or HTTPS' } });
       }
-      // Google registers no client: the Gmail connector signs in with the owner's own.
+      // Google registers no client: the Gmail connector signs in with the owner's own, its secret included; the form stays until one is taken.
+      if (isGmail(server) && input?.client !== undefined && !input.client.secret) {
+        throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `Could not start the sign-in to ${server.name}: The authorization server needs a client secret`, data: { id: server.id } });
+      }
       if (isGmail(server) && input?.client !== undefined) clients.add(server.id);
-      if (isGmail(server) && !clients.has(server.id)) return { id: server.id, state: 'disconnected' as const, needsClient: true, redirectUri: REDIRECT_URI };
+      if (isGmail(server) && !clients.has(server.id)) {
+        signIns.set(server.id, { status: { id: server.id, state: 'disconnected', needsClient: true, needsSecret: true, redirectUri: REDIRECT_URI } });
+        ctx.emit('mcp.changed', {});
+        return structuredClone(signIns.get(server.id)!.status);
+      }
       const state = crypto.randomUUID();
       const redirectUri = REDIRECT_URI;
       const url = pageFor(server, state);

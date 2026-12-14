@@ -286,3 +286,21 @@ test('the viewer hides the conversation while it is open, so the screen it kept 
   unmount(mounted.pop()!, { outro: false });
   expect(chatCovers.open).toBe(0);
 });
+
+// Enlarge drew a 130 px diagram at its inline size in the middle of an empty screen; a small bitmap still keeps its pixels.
+test.each([['image/svg+xml', 368], ['image/png', 130]])('a 130 px %s opens %i px wide on a 400 px screen', (mimeType, width) => {
+  const sizes = { clientWidth: 400, clientHeight: 1600 };
+  for (const [key, value] of Object.entries(sizes)) Object.defineProperty(HTMLElement.prototype, key, { configurable: true, get: () => value });
+  try {
+    open([{ src: 'blob:diagram', name: 'Diagram.svg', mimeType, kind: 'image' }]);
+    const image = query<HTMLImageElement>('[data-testid=image-viewer] img');
+    Object.defineProperty(image, 'naturalWidth', { value: 130 });
+    Object.defineProperty(image, 'naturalHeight', { value: 300 });
+    image.dispatchEvent(new Event('load'));
+    flushSync();
+    expect(image.style.width).toBe(`${width}px`);
+  } finally {
+    // jsdom keeps them on Element: the stand-ins on HTMLElement go, and its zeros read again.
+    for (const key of Object.keys(sizes)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+  }
+});

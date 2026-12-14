@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ATTACHMENT_MAX_BYTES, createLogAnonymizer, formatLogDuration, formatLogLine, parseLogRecord, RPC_MAX_FRAME_BYTES, RpcErrorCode, validateDiagnosticReport } from '@boite/contracts';
+import { ATTACHMENT_MAX_BYTES, buildTrack, createLogAnonymizer, formatLogDuration, formatLogLine, parseLogRecord, RPC_MAX_FRAME_BYTES, RpcErrorCode, validateDiagnosticReport } from '@boite/contracts';
 import { connect } from '../src/client.ts';
 import type { Core } from '../src/core.ts';
 import { Diagnostics, renderIssueBody } from '../src/diagnostics.ts';
@@ -270,6 +270,17 @@ test('a problem shows its newest message, also when two records share their mill
   } finally { await harness.stop(); }
 });
 
+test('a sign-in problem carries the provider its newest record names', async () => {
+  const harness = await startTestCore();
+  try {
+    const at = Date.now();
+    harness.core.logs.record('warn', 'Account a1 of codex went from ok to unauthenticated', { source: 'accounts', event: 'account.status', data: { accountId: 'a1', providerId: 'codex' } }, at - 1000);
+    harness.core.logs.record('warn', 'Account a2 of opencode went from ok to unauthenticated', { source: 'accounts', event: 'account.status', data: { accountId: 'a2', providerId: 'opencode' } }, at);
+    const summary = await harness.core.diagnostics.summary({});
+    expect(summary.problems.find(problem => problem.event === 'account.status')).toMatchObject({ count: 2, providerId: 'opencode' });
+  } finally { await harness.stop(); }
+});
+
 test('an issue is a draft until submitted, and without gh the user gets a prefilled link', async () => {
   const harness = await startTestCore();
   try {
@@ -285,6 +296,10 @@ test('an issue is a draft until submitted, and without gh the user gets a prefil
     expect(draft.title).not.toContain(harness.dataDir);
     expect(draft.body).toContain('### Environment');
     expect(new URL(draft.prefillUrl).searchParams.get('title')).toBe(draft.title);
+    // GitHub's sign-in redirect fails on a long address: the prefilled form stays short whatever the description holds.
+    const long = await owner.call('diagnostics.issue', { title: 'Une fenêtre gelée à l’ouverture', description: 'é'.repeat(20_000) });
+    expect(long.prefillUrl.length).toBeLessThanOrEqual(3_000);
+    expect(new URL(long.prefillUrl).searchParams.get('body')).toStartWith('### What happened');
     const submitted = await owner.call('diagnostics.issue', { title: 'Window froze', description: 'x', includeLogs: false, submit: true });
     expect(submitted.url).toBeNull();
     expect(submitted.error).toContain('not installed');
@@ -371,4 +386,11 @@ test('records about a thread name its agent, and a guide session lists the built
       expect(readFileSync(skill!.path, 'utf8')).toBe(original);
     }
   } finally { await harness.stop(); }
+});
+
+test('a report names the track a build follows: a Nightly build in the stable install reads nightly, not stable', () => {
+  expect(buildTrack('2.1.0-nightly.20261208.1', 'stable')).toBe('nightly');
+  expect(buildTrack('2.1.0', 'stable')).toBe('release');
+  expect(buildTrack('2.1.0-beta.2', 'stable')).toBe('release');
+  expect(buildTrack('2.1.0-nightly.20261208.1', 'dev')).toBe('dev');
 });

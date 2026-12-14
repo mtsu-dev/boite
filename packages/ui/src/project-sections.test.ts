@@ -161,7 +161,7 @@ test('a project where nothing runs and nothing waits sits under Inactive; one wi
 
   // No threads starts closed; open, it lists both projects, each with its history's count.
   const shelf = document.querySelector<HTMLButtonElement>('[data-testid=project-shelf-toggle]')!;
-  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No threads']);
+  expect([shelf.getAttribute('aria-expanded'), shelf.querySelector('.label')?.textContent]).toEqual(['false', 'No conversations']);
   shelf.click();
   const row = (id: string) => document.querySelector(`[data-testid=project-shelf] [data-testid=idle-project][data-project-id="${id}"]`);
   await waitFor(() => row(archivedOnly.id) !== null && row(finished.id) !== null);
@@ -173,13 +173,14 @@ test('a project where nothing runs and nothing waits sits under Inactive; one wi
   await waitFor(() => row(archivedOnly.id) === null && card('[data-testid=sidebar]', archivedOnly.id) !== null);
 });
 
-test('an unsent new draft keeps its project among the open ones; without a grouping, its projects stay open cards', () => {
-  const entry = (id: string, threads: Partial<ThreadSummary>[], counts: Partial<Project> = {}, drafts: { projectId: string; text: string }[] = [], open = false): ProjectEntry => ({
+test('an unsent new draft or the conversation on screen keeps its project among the open ones; without a grouping, its projects stay open cards', () => {
+  const entry = (id: string, threads: Partial<ThreadSummary>[], counts: Partial<Project> = {}, drafts: { projectId: string; text: string }[] = [], open = false, reading = false): ProjectEntry => ({
     machine: {
       id: 'local', label: 'local',
       store: {
         threadsOf: () => threads.map((t, i) => ({ id: `${id}-${i}`, status: 'idle', pinned: false, ...t })),
-        subagents: () => null, composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts
+        subagents: () => null, composerStates: {}, draft: open ? { projectId: id } : null, draftEntries: drafts,
+        openThread: reading ? { id: `${id}-0`, projectId: id } : null
       }
     } as never,
     project: { id, name: id, path: `/${id}`, createdAt: 0, ...counts }
@@ -192,11 +193,132 @@ test('an unsent new draft keeps its project among the open ones; without a group
     entry('opened', [{ status: 'running' }], {}, [], true),
     // A reply to read waits on the user; a read one at rest does not.
     entry('news', [{ unread: true }]), entry('resting', [{}]),
+    // The conversation on screen, its turn just over: its card stays where the reader is, not under Inactive.
+    entry('reading', [{}], {}, [], false, true),
     // Without a thread, archived or done history or none, a project has no card.
     entry('archived', [], { archivedThreads: 2 }), entry('quiet', [], { archivedThreads: 1, doneThreads: 1 })
   ];
   const ids = (sections: Record<string, ProjectEntry[]>) => Object.fromEntries(Object.entries(sections).map(([key, list]) => [key, list.map((e) => e.project.id)]));
-  expect(ids(projectSections(entries, true, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
-  expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'archived', 'quiet'], paused: [], idle: [] });
-  expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  expect(ids(projectSections(entries, true, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'reading'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  expect(ids(projectSections(entries, false, true))).toEqual({ working: ['busy'], open: ['drafting', 'opened', 'news', 'resting', 'reading', 'archived', 'quiet'], paused: [], idle: [] });
+  expect(ids(projectSections(entries, true, false))).toEqual({ working: [], open: ['busy', 'drafting', 'opened', 'news', 'reading'], paused: ['resting'], idle: ['archived', 'quiet'] });
+  // With no project at work or waiting, as after a first conversation, the list keeps its cards on top instead of
+  // folding every one under Inactive.
+  const resting = [entry('first', [{}]), entry('second', [{}]), entry('quiet', [], { archivedThreads: 1 })];
+  expect(ids(projectSections(resting, true, true))).toEqual({ working: [], open: ['first', 'second'], paused: [], idle: ['quiet'] });
+});
+
+test('the cards hold their places while the mouse is over the list or its menu, and settle once it leaves', async () => {
+  await mountOnFake();
+  const finishing = await project('finishing');
+  const waking = await project('waking');
+  const last = await thread(finishing.id, 'Last one');
+  await waitFor(() => card('[data-testid=sidebar]', finishing.id) !== null);
+  const before = cards();
+  const point = (target: Element, pointerType = 'mouse') => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType }));
+
+  // A touch holds nothing; the mouse over a card does.
+  point(card('[data-testid=sidebar]', finishing.id)!, 'touch');
+  point(card('[data-testid=sidebar]', finishing.id)!);
+  // Its last conversation archived, the project would leave for the No threads fold; a new one in the idle project would
+  // bring it up among the cards. Neither moves under the pointer: the card stays, the idle project waits in its fold.
+  await store.archive(last.id);
+  await thread(waking.id, 'Wake up');
+  await waitFor(() => store.projects.find(p => p.id === finishing.id)?.archivedThreads === 1 && store.threadsOf(waking.id).length === 1);
+  expect(cards()).toEqual(before);
+  // A menu drawn outside the list keeps the hold: the pointer is acting on the list.
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.body.appendChild(menu);
+  point(menu);
+  await Promise.resolve();
+  expect(cards()).toEqual(before);
+
+  // Out of the list, it settles.
+  point(document.body);
+  await waitFor(() => card('[data-testid=sidebar]', finishing.id) === null && card('[data-testid=sidebar]', waking.id) !== null);
+  menu.remove();
+});
+
+test('the rows of a card hold their order while the mouse is over the list, then take their rank', async () => {
+  await mountOnFake();
+  const busy = await project('rows');
+  const older = await thread(busy.id, 'Older');
+  const newer = await thread(busy.id, 'Newer');
+  setThread(older.id, { status: 'waiting', lastUserMessageAt: 1000 });
+  setThread(newer.id, { unread: false, lastUserMessageAt: 2000 });
+  const rows = () => [...card('[data-testid=sidebar]', busy.id)?.querySelectorAll<HTMLElement>('[data-window-key]') ?? []].map(row => JSON.parse(row.dataset['windowKey']!)[1]);
+  // A question for the user ranks first.
+  await waitFor(() => rows().join() === [older.id, newer.id].join());
+  card('[data-testid=sidebar]', busy.id)!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  // Answered by a click, it would drop under the newer one; under the pointer it stays.
+  setThread(older.id, { status: 'idle' });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(rows()).toEqual([older.id, newer.id]);
+  document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+  await waitFor(() => rows().join() === [newer.id, older.id].join());
+});
+
+
+const point = (target: Element) => target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+const rowIds = (projectId: string) => [...card('[data-testid=sidebar]', projectId)?.querySelectorAll<HTMLElement>('[data-window-key]') ?? []].map(row => JSON.parse(row.dataset['windowKey']!)[1]);
+
+test('a project keeps its place while the archive of its newest conversation is on its way', async () => {
+  await mountOnFake();
+  const a = await project('a');
+  const b = await project('b');
+  await thread(a.id, 'a1');
+  await thread(b.id, 'b1');
+  const newest = await thread(a.id, 'a2');
+  const order = () => cards().filter(id => id === a.id || id === b.id).join();
+  await waitFor(() => order() === [a.id, b.id].join());
+  const client = store.client!;
+  const call = client.call.bind(client);
+  let answer!: () => void;
+  vi.spyOn(client, 'call').mockImplementation(((name: string, params: unknown) => name === 'threads.archive'
+    ? new Promise(resolve => { answer = () => resolve(call(name as never, params as never)); })
+    : call(name as never, params as never)) as typeof client.call);
+  const archiving = store.archive(newest.id, true);
+  await pause();
+  expect(order()).toEqual([a.id, b.id].join());
+  answer();
+  await archiving;
+  await pause();
+  expect(order()).toEqual([a.id, b.id].join());
+});
+
+test('with working grouping on, a conversation whose turn ends under the pointer stays out of the card until it leaves', async () => {
+  await mountOnFake();
+  recentPreferences.setGroupWorking(true);
+  const mixed = await project('mixed');
+  const ending = await thread(mixed.id, 'Ending');
+  const reading = await thread(mixed.id, 'Reading');
+  setThread(ending.id, { status: 'running', unread: false });
+  setThread(reading.id, { status: 'idle', unread: true });
+  await waitFor(() => rowIds(mixed.id).join() === reading.id);
+  point(card('[data-testid=sidebar]', mixed.id)!);
+  await pause();
+  setThread(ending.id, { status: 'idle', unread: true });
+  await pause();
+  expect(rowIds(mixed.id)).toEqual([reading.id]);
+  point(document.body);
+  await waitFor(() => rowIds(mixed.id).length === 2);
+});
+
+test('a folded quiet conversation that starts working under the pointer leaves the fold closed until it leaves', async () => {
+  await mountOnFake();
+  const quiet = await project('quiet');
+  const ids: string[] = [];
+  for (let index = 0; index < 5; index++) ids.push((await thread(quiet.id, `Q${index}`)).id);
+  ids.forEach((id, index) => setThread(id, { status: 'idle', unread: false, lastUserMessageAt: 1000 - index }));
+  await waitFor(() => rowIds(quiet.id).length === 3);
+  const drawn = rowIds(quiet.id);
+  point(card('[data-testid=sidebar]', quiet.id)!);
+  await pause();
+  setThread(ids[4]!, { status: 'running' });
+  await pause();
+  expect(rowIds(quiet.id)).toEqual(drawn);
+  point(document.body);
+  await waitFor(() => rowIds(quiet.id).includes(ids[4]!));
 });

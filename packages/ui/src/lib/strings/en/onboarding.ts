@@ -6,21 +6,6 @@ export const strings = {
    * it up are the same pass.
    */
   onboarding: {
-    /** Boite Legacy's trade offer: picking a row is the tour's last click. */
-    privacy: {
-      title: 'SELL YOUR SOUL TO BOITE!',
-      intro: 'A few anonymous stats tell us what to fix first. Your messages, files and accounts never leave your machine.',
-      question: 'Deal?',
-      video: 'Trade offer meme',
-      basic: 'NO! Just the basic counters',
-      basicHint: 'Anonymous counters, no profile.',
-      deal: 'DEAL',
-      dealHint: 'Also the models and settings you use. Thank you!',
-      details: 'Basic: active installs under a hashed random ID, and launches, conversations and turn outcomes under IDs that change every day. No profile. Deal adds the public models you pick, reasoning level, speed and permission modes, durations and token volumes, under a stable random ID; private models count as "other". The app works the same either way, and Settings changes it anytime.',
-      optOut: "If you REALLY don't want to help Boite:",
-      offLabel: 'turn usage analytics off :c',
-      doc: 'What is collected'
-    },
     demo: {
       pause: 'Pause', play: 'Replay', resume: 'Resume',
       record: 'Click the microphone', speak: 'Speak your message', review: 'Review before sending',
@@ -30,16 +15,16 @@ export const strings = {
       background: 'Working in the background', writing: "Preparing tomorrow's launch", notes: 'Notes', noteOne: 'Review the new contact form', noteTwo: 'Publish the portfolio',
       taskResult: 'Contact form ready', loginResult: 'Login fixed', testsResult: 'Tests passed', hoverTray: 'Hover the Boite icon',
       conversation: 'Change agent', voice: 'Dictate', panel: 'Inspect changes',
-      task: 'Build my portfolio', secondTask: 'Fix the login', thirdTask: 'Write the tests', working: 'Working', request: 'Add a contact form', answer: 'The form is ready.', followup: 'Now check the accessibility', continued: 'Same thread. Same history.',
+      task: 'Build my portfolio', secondTask: 'Fix the login', thirdTask: 'Write the tests', working: 'Working', request: 'Add a contact form', answer: 'The form is ready.', followup: 'Now check the accessibility', continued: 'Same conversation. Same history.',
       voiceWords: 'Make the buttons easier to read', voiceHint: 'Speak, review the draft, then send.',
       changes: 'Changes', reviewed: 'Review the changes beside the chat.',
-      usageLabel: 'Claude', window: '5-hour limit', used: '24% used', reset: 'Resets in 2 h 10 min', trayHint: 'Hover the Boite icon to see your limits without opening the app.',
+      usageLabel: 'Claude', example: 'Example', window: '5-hour limit', used: '24% used', reset: 'Resets in 2 h 10 min', trayHint: 'Hover the Boite icon to see your limits without opening the app.',
       desktop: 'Your computer', phone: 'Your phone', synced: 'The same conversation', reachHint: 'After pairing by QR code, follow your agents from your phone. Your computer keeps running them.',
       notification: 'Contact form finished', quietBody: 'Let your agents work without taking over your screen or your speakers.',
       installVoice: 'Install local dictation', downloadVoice: 'About 200 MB. Audio stays on this computer.', installingVoice: 'Downloading voice engine', cancelVoice: 'Cancel download', readyVoice: 'Dictation is ready. Use the microphone in the composer.',
     },
     label: 'Getting started',
-    skip: 'Skip',
+    skip: 'Close the tour',
     back: 'Back',
     next: 'Next',
     done: "Let's Boite",
@@ -60,13 +45,14 @@ export const strings = {
 
     welcome: {
       title: 'Boite runs your agents',
-      body: 'One conversation per task. The agents keep working while you do something else.'
+      body: 'One conversation per task. The agents keep working while you do something else.',
+      palette: '{keys} finds any conversation, message or command, and Settings, Keyboard lists every shortcut.'
     },
 
     /** Switching model inside a live conversation, the composer's picker. */
     agents: {
       title: 'A conversation that follows your work',
-      body: 'Hand the task to another agent midway. It picks up the same thread and its history.',
+      body: 'Hand the task to another agent midway. It picks up the same conversation and its history.',
     },
 
     /** Dictation: what it does, and where this core stands on setting it up. */

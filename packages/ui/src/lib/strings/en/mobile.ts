@@ -7,7 +7,7 @@ export const strings = {
     atWork: '{count} at work', atWorkFilter: 'Show only the conversations at work',
     draftTitle: 'What would you like to do?', draftHint: 'Start a task, ask a question, or pick up your work.',
     pairTitle: 'Your Boite, on your phone',
-    pairBody: 'On any of your machines, open Settings, Machines, Add a device, then scan its QR code here.',
+    pairBody: 'On any of your machines, open Settings, Machines and updates, Add a device, then scan its QR code here.',
     pairInstalled: 'Just installed Boite? Add it here too: the iPhone app keeps its connection separately from the browser.',
     pairPrivacy: 'The QR code works once and expires within minutes. This phone then reaches every machine of the group.',
     scanInApp: 'Use the Scan button here rather than the Camera app: the camera opens the link in Safari, which keeps a connection of its own.',
@@ -31,7 +31,7 @@ export const strings = {
     settingsLeave: 'Back',
     settingsBack: 'Back to settings',
     /** Activity's second line: why the thread is listed. `updates` heads what the user reads, under what needs them. */
-    feed: { run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
+    feed: { needs: 'Needs you', run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },
     navigation: 'Navigation', activity: 'Activity',
     waitingElsewhere: '{count} waiting for you',
     search: 'Find a conversation', noThreads: 'No matching conversations.'

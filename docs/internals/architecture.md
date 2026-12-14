@@ -363,6 +363,16 @@ that only answers at the end, leaves that turn without a file rewind, a `.git` t
 answers at neither (a folder with a dubious owner) keeps the rewind of the
 files, as before Git was read.
 
+`threads.rewind` with `keep` (the composer's `/undo`) holds, in memory, the
+rows its cut deletes, the thread record before the cut and the file changes it
+restored (`threads/rewind-hold.ts`). `threads.unrewind` checks that the thread
+still ends on the message the cut left, with the same session generation,
+folder, provider and account, and that each restored file is still as the
+rewind left it; it then writes the files as the removed turns left them,
+inserts the same rows at the end of the thread, gives back the session the cut
+dropped under a new generation and emits `message.restored`. The next turn of
+the thread, any other rewind of it and a core restart end the hold.
+
 ## The scheduler tracks independent turns
 
 Independent conversations start immediately, including on the same account.
@@ -431,8 +441,11 @@ install leases; failure is logged and a later prompt can start normally.
 A visible draft with text or attachments reserves its final directory or
 worktree through `drafts.prepare`. Each connection holds one invisible workspace;
 the reservation expires after ten minutes. No prompt text, turn or conversation
-is published during preparation. `threads.create` adopts a matching reservation
-and can subscribe before answering, allowing the first turn to start while the
+is published during preparation. `threads.create` joins a matching preparation
+even before it answers. Concurrent worktrees in one checkout share a remote
+default branch refresh only while it runs. The client keeps follow-up prompts
+with their draft until the first send settles, so a queued prompt cannot start
+a separate conversation. The core can subscribe before answering, allowing the first turn to start while the
 UI hydrates its conversation. Late snapshots preserve newer streamed messages,
 turns and summary updates. Selection changes, abandonment and disconnect release
 the native session and reserved workspace. Older cores use ordinary creation.

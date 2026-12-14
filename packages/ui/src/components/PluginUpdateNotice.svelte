@@ -101,7 +101,7 @@
   }
 
   /* A phone shows one at a time. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .notice:nth-child(n + 2) { display: none; }
   }
 </style>

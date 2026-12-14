@@ -8,31 +8,38 @@ box, and the agent asks in the chat for anything the mode does not cover.
 
 | Mode | What the agent may do without asking |
 | --- | --- |
-| Ask | Reads freely, asks before editing a file or running a command |
-| Edit freely | Edits files without asking, asks before running a command |
-| Auto | Runs everything without asking, anywhere on this computer |
-| YOLO | Approves every tool request; your hooks still run |
+| Ask first | Reads freely, asks before editing a file or running a command |
+| Edit freely | Edits files freely, asks before running a command |
+| Auto | Runs all but what the agent flags as risky, anywhere on this computer |
+| No limits | Approves every request, even the risky ones Auto still checks; your hooks still run |
 
 - The chip offers these four on most agents. Codex offers three and pi none
-  (see Per agent below). Plan (plan only, no changes) and Auto-deny (deny
-  anything that would need asking) also exist. Claude can enter Plan by
-  itself. On Codex, Auto-deny gives full access and never asks.
-- Auto keeps a warning colour on its chip, since it reaches the whole
-  computer. Boite asks for no confirmation.
+  (see Per agent below).
+- Plan (plans only, changes nothing) and Auto-deny (refuses anything that
+  would need asking) are not offered on the chip. Claude can enter Plan by
+  itself, and a conversation set to Plan or Auto-deny by an older version
+  shows it on its chip until you pick another mode. On Codex, Auto-deny gives
+  full access and never asks.
+- Auto and No limits keep their chip in full ink rather than the
+  muted one, since they reach the whole computer. Boite asks for no
+  confirmation.
 - Claude Code still raises its own safety checks in Auto, such as an `rm -rf`
   on a variable that may be empty. Auto does not show a card for them: the
   call is refused with Claude Code's reason, and the agent runs it in a safe
   form, here `"${DIR:?}"`. A hook of yours that asks still shows its card.
-- YOLO picks the agent's most permissive mode and also accepts every request
+- No limits picks the agent's most permissive mode and also accepts every request
   that still reaches Boite, without a card. Your own hooks and plugin hooks
   still run.
-- A mode never answers a question for you. YOLO does not fill in a form or
+- A mode never answers a question for you. No limits does not fill in a form or
   complete a sign-in.
 
 ## Change the mode
 
 1. Open the Permissions chip under the message box.
-2. Pick a mode. The draft heading says it, for example "with edits allowed".
+2. Pick a mode. The chip shows it, with its own icon; on a phone, a new
+   draft's welcome also says it, for example "with edits allowed".
+
+A new conversation starts in the last mode you picked on a draft.
 
 The new mode reaches the agent before its next prompt. Codex cannot change
 it during a turn, so a running Codex turn is interrupted and resumed with the
@@ -46,7 +53,7 @@ new mode, in the same conversation.
 | Codex | No Edit freely. Its default reads This folder: it edits and runs commands in the folder without asking, and asks to go beyond it. |
 | Muse Code | Edit freely approves a file write inside the conversation's folder once, without a card. |
 | OpenCode, Grok and other ACP agents | Boite picks the agent's own mode with the same meaning. An agent that has no such mode runs the turn anyway. |
-| Antigravity | YOLO uses the agent's own option to skip permissions. |
+| Antigravity | No limits uses the agent's own option to skip permissions. |
 | pi | No Permissions chip. pi never asks, so no mode can hold it back. |
 
 ## Approve a request
@@ -56,9 +63,29 @@ saying what it wants, such as Run a command or Change followed by the
 file name.
 
 1. Read the line, and open Technical details for the exact command or input.
-2. Press Allow or Deny.
+2. Press Allow once, Always allow or Deny.
 
-The call then carries a shield: Allowed by you or Denied by you.
+The call then carries a shield with Allowed or Denied.
+
+The same three choices stand on the bar over the message box while the card
+is scrolled out of view, and on the conversation's row in Activity. With several
+requests waiting, both say how many. Sending a message while a card waits
+declines it first, as the empty message box says.
+
+Always allow lets the same call run again without a card for the rest of the
+conversation: the same command, the same file for a file tool, or else the
+very same input, for the same tool. A card already waiting for that same call
+is allowed with it. Each time it runs, its line still reads Allowed. It ends when you change the conversation's mode, archive it, or close
+Boite. A deny is never remembered.
+
+While a card waits, the round Stop button stays at the end of the empty
+message box. If you stop the turn, or Boite closes or restarts, while a card
+is still open, the agent is told no and the card reads Not answered, with a
+quiet shield: nobody denied it.
+
+The time a card, a question or a secret waits on you is not the agent's work:
+the reply's Worked for leaves it out and the same line says, for example,
+waited 2m 30s for you. A reply Boite resumes after a restart counts none of it.
 
 With Codex in its default mode, a command or file change outside what This
 folder allows, a wider sandbox (granted for the rest of the turn) and a tool

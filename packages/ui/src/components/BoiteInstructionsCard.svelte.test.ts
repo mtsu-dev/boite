@@ -45,6 +45,9 @@ test('every block shows its default, an edit saves that block alone and marks it
   click(intro, 'boite-instruction-edit');
   const area = intro.querySelector<HTMLTextAreaElement>('[data-testid="boite-instruction-text"]')!;
   expect(area.value).toBe(defaultInstruction('agent.intro'));
+  // Edit puts the caret at the end of the text.
+  await vi.waitFor(() => expect(document.activeElement).toBe(area));
+  expect([area.selectionStart, area.selectionEnd]).toEqual([area.value.length, area.value.length]);
   area.value = 'You run in Boite, my way.';
   area.dispatchEvent(new Event('input'));
   click(intro, 'boite-instruction-save');
@@ -64,7 +67,16 @@ test('every block shows its default, an edit saves that block alone and marks it
   await vi.waitFor(() => { flushSync(); expect(visuals.querySelector('[data-testid="boite-instruction-left-out"]')).not.toBeNull(); });
   expect(state.settings.boiteInstructions).toEqual({ 'agent.intro': 'You run in Boite, my way.', 'agent.web': 'From the phone.', 'agent.visuals': '' });
 
+  // Reset loses the owner's own text, so it asks first; a refusal keeps the edit.
   click(intro, 'boite-instruction-reset');
+  await vi.waitFor(() => { flushSync(); expect(confirm.current?.title).toBe('Reset Introduction?'); });
+  confirm.answer(false);
+  await Promise.resolve();
+  flushSync();
+  expect(intro.querySelector('[data-testid="boite-instruction-edited"]')).not.toBeNull();
+  click(intro, 'boite-instruction-reset');
+  await vi.waitFor(() => { flushSync(); expect(confirm.current).not.toBeNull(); });
+  confirm.answer(true);
   await vi.waitFor(() => { flushSync(); expect(intro.querySelector('[data-testid="boite-instruction-edited"]')).toBeNull(); });
   expect(saveBoiteInstruction).toHaveBeenLastCalledWith('agent.intro', null);
   expect(state.settings.boiteInstructions).toEqual({ 'agent.web': 'From the phone.', 'agent.visuals': '' });

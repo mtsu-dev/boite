@@ -119,6 +119,11 @@ test('phone navigates conversations, activity and settings without a sidebar', a
   const header = await page.evaluate<{ top: number; height: number }>(`(() => { const r = document.querySelector('[data-testid=mobile-header]').getBoundingClientRect(); return {top:r.top,height:r.height}; })()`);
   expect(header.top).toBeGreaterThanOrEqual(0);
   expect(header.height).toBeGreaterThanOrEqual(44);
+  // Its views, menus and New take the platform's whole 44 px: a tap 21.5 px above or below a centre still lands.
+  expect(await page.evaluate<string[]>(`[...document.querySelectorAll('[data-testid=mobile-header] button')].filter(el => {
+    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    return r.width > 0 && ![y - 21.5, y + 21.5].every(py => el.contains(document.elementFromPoint(x, py)));
+  }).map(el => el.dataset.testid || el.textContent.trim())`)).toEqual([]);
   // The list stands between its header and the bottom bar, which keeps clear of the home indicator.
   const bar = await page.evaluate<{ top: number; bottom: number; list: number }>(`(() => { const r = document.querySelector('[data-testid=mobile-tabs]').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, list: document.querySelector('[data-testid=mobile-list]').getBoundingClientRect().bottom }; })()`);
   expect(bar.bottom).toBe(844);
@@ -151,7 +156,7 @@ test('draft survives navigation and the light phone layout fits landscape', asyn
   // A new thread opens a draft of its own; the written one waits in the list and comes back from its row.
   const draftRow = `[...document.querySelectorAll('[data-testid=draft-row]')].find(row => row.title === 'Keep this draft')`;
   await page.waitFor(`!!${draftRow}`);
-  await page.click('[data-testid=mobile-new]');
+  await newThreadFromList(page);
   expect(await page.evaluate(`document.querySelector('[data-testid=composer-input]').value`)).toBe('');
   await navigateMobile('mobile-conversations');
   await page.waitFor(`!!${draftRow}`);
@@ -498,7 +503,7 @@ test('a phone pins and archives a thread without a right-click, from the header 
   await page.click('[data-testid=thread-menu-trigger]');
   await page.waitFor(`document.querySelector('[data-testid=thread-menu-trigger-menu]')`);
   // The thread's own actions; the panel has its door, so the menu does not repeat it.
-  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=thread-menu-trigger-menu] [data-value]')].map(row => row.dataset.value)`)).toEqual(['find', 'export-thread', 'rename', 'retitle', 'pin', 'copy-thread-id', 'done', 'archive', 'move', 'delete']);
+  expect(await page.evaluate(`[...document.querySelectorAll('[data-testid=thread-menu-trigger-menu] [data-value]')].map(row => row.dataset.value)`)).toEqual(['find', 'palette', 'export-thread', 'rename', 'retitle', 'pin', 'copy-thread-id', 'snooze', 'done', 'archive', 'move', 'delete']);
   await capture('mobile-thread-menu.png');
   await page.evaluate('history.back()');
   await page.waitFor(`!document.querySelector('[data-testid=thread-menu-trigger-menu]')`);

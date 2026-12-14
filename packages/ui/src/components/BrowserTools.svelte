@@ -131,7 +131,7 @@
   .body { overflow: auto; padding: 16px 18px; min-height: 0; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .actions .ui-chip { min-height: 36px; gap: 8px; padding: 8px 12px; text-decoration: none; }
-  @media (max-width: 720px) { .actions .ui-chip { min-height: 44px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .actions .ui-chip { min-height: 44px; } }
   ol { padding: 0; list-style: none; } li { border-bottom: 1px solid var(--color-border); padding: 8px 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
   pre { white-space: pre-wrap; margin: 4px 0; font-size: var(--text-sm); } small, .muted { color: var(--color-muted-foreground); }
   .error pre { color: var(--color-danger); }

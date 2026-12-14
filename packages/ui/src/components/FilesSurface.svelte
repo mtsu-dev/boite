@@ -44,12 +44,17 @@
 
   let threadId = $derived(store.openThread?.id ?? null);
 
-  /** The name of the working directory itself, whichever separator the core wrote. */
+  /** The name of the working directory itself, whichever separator the core wrote; a draft's own folder is Drafts'. */
   let rootName = $derived.by(() => {
+    const projectId = store.openThread?.projectId;
+    if (projectId && store.projects.find((project) => project.id === projectId)?.kind === 'drafts') return strings.drafts.name;
     const cwd = store.openThread?.cwd ?? '';
     const parts = cwd.split(/[\\/]/).filter((part) => part !== '');
     return parts[parts.length - 1] ?? strings.files.noRoot;
   });
+
+  /** The whole working directory, shown under the head while its name is pressed. */
+  let showPath = $state(false);
 
   /** A directory the core cut at its own limit: the footer says so once. */
   let capped = $derived([...loaded.values()].some((entries) => entries.length >= FILES_LIST_MAX));
@@ -342,14 +347,34 @@
     }
   }
 
+  /** The directories on screen: the root, every one read and every one open. */
+  function shown(): Set<string> {
+    const directories = new Set(['', ...loaded.keys()]);
+    for (const [path, open] of Object.entries(expanded)) if (open) directories.add(path);
+    return directories;
+  }
+
   function refresh(): void {
     cancelSearch();
     search = null;
     problem = null;
-    const directories = new Set(['', ...loaded.keys()]);
-    for (const [path, open] of Object.entries(expanded)) if (open) directories.add(path);
-    for (const path of directories) void read(path, true);
+    for (const path of shown()) void read(path, true);
   }
+
+  /**
+   * The turns of this thread that have ended: each may have written files, so
+   * the tree on screen is read again, at idle, once a turn finishes.
+   */
+  let finished = $derived(store.openThread?.turns.filter((turn) => turn.finishedAt !== null).length ?? 0);
+  let counted: { id: string | null; turns: number } = { id: null, turns: 0 };
+  $effect(() => {
+    const id = threadId;
+    const turns = finished;
+    untrack(() => {
+      if (visit !== null && counted.id === id && turns > counted.turns) for (const path of shown()) refreshAtIdle(path);
+      counted = { id, turns };
+    });
+  });
 
   // On mount, and again whenever the tab is asked for another directory: the
   // path it carries is what the tree opens on and scrolls to.
@@ -370,6 +395,7 @@
         expanded = {};
         cursor = 0;
         filter = '';
+        showPath = false;
       }
       problem = null;
       return openAt(wanted);
@@ -379,10 +405,11 @@
 
 <div class="files-surface" data-testid="files-panel" data-path={surface.path ?? ''}>
   <SurfaceHead>
-    <span class="root" title={store.openThread?.cwd ?? ''} data-testid="files-root">
+    <!-- A press shows the whole folder under the head: a phone has no tooltip to read a cut name in. -->
+    <button type="button" class="root" title={store.openThread?.cwd ?? ''} aria-expanded={showPath} data-testid="files-root" onclick={() => (showPath = !showPath)}>
       <FolderTree size={13} strokeWidth={1.75} />
-      <span class="ui-label">{rootName}</span>
-    </span>
+      <span class="ui-label root-name">{rootName}</span>
+    </button>
     <span class="spacer"></span>
     <button
       type="button"
@@ -397,6 +424,9 @@
     </button>
   </SurfaceHead>
 
+  {#if showPath && store.openThread?.cwd}
+    <p class="path" data-testid="files-path">{store.openThread.cwd}</p>
+  {/if}
   <!-- The filter has its own row, full width: its scope reads in full whatever the strip leaves beside the tabs. -->
   <div class="filter-row">
     <input
@@ -407,6 +437,7 @@
       title={strings.files.filterHint}
       aria-label={strings.files.filterHint}
       data-testid="files-filter"
+      onkeydown={(event) => { if (event.key === 'Escape' && filter !== '') { event.stopPropagation(); filter = ''; } }}
     />
   </div>
 
@@ -438,8 +469,10 @@
         data-kind={row.entry.kind}
         data-depth={row.depth}
         title={row.entry.path}
-        onclick={() => {
+        onclick={(event) => {
           cursor = index;
+          // A double click's second press would fold the folder its first one opened.
+          if (event.detail > 1) return;
           activate(row);
         }}
         onfocus={() => (cursor = index)}
@@ -514,50 +547,58 @@
     height: 100%;
   }
 
-  /* Short on room the root's name is cut, its full path in the tooltip. */
+  /* Short on room the root's name ends in an ellipsis rather than cut mid-letter, its full path in the tooltip and a press away. */
   .root {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 1 1 64px;
+    justify-content: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    font: inherit;
     color: var(--color-foreground);
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    cursor: pointer;
+    container: files-root / inline-size;
   }
-
-  .root :global(svg) {
-    flex: none;
-  }
-
-  .root .ui-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .path {
+    margin: 0;
+    padding: 4px 12px;
+    font-size: var(--text-sm);
+    color: var(--color-muted-foreground);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .spacer {
     flex: 1;
     min-width: 4px;
   }
+  .root :global(svg) { flex: none; }
+  .root-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Too narrow for its glyph, a letter and the ellipsis: the folder gives its place up whole, never half a glyph or a letter cut. */
+  @container files-root (max-width: 36px) { .root > :global(*) { display: none; } }
 
   .filter-row {
     display: flex;
     flex: none;
     padding: 6px 6px 2px;
   }
-
   .filter {
     flex: 1;
     min-width: 0;
     height: var(--control-sm);
     padding: 0 8px;
     font-size: var(--text-sm);
+    text-overflow: ellipsis;
   }
 
   /* Under 16px Safari zooms the page into the field on focus. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .filter { font-size: var(--text-md); }
   }
 
@@ -657,7 +698,7 @@
     border-top: 1px solid var(--color-border);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .filter { font-size: var(--text-md); }
   }
 </style>

@@ -91,7 +91,8 @@ export class BrainLinks {
     const targets = this.#targets();
     const result: BrainLink[] = targets.map(target => {
       try {
-        const error = sourceError ?? this.#targetError(target) ?? this.#errors.get(target.path);
+        if (sourceError) return { ...target, state: 'blocked', error: sourceError, remedy: 'brain-agents-md' };
+        const error = this.#targetError(target) ?? this.#errors.get(target.path);
         if (error) return { ...target, state: 'blocked', error, ...this.#remedy(target.path) };
         if (pointsTo(target.path, source) || (target.path === source && stat(source)?.isFile())) {
           return { ...target, state: owned.some(link => link.path === target.path && link.source === source) ? 'linked' : 'existing', error: null };

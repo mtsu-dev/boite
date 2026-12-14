@@ -319,7 +319,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) { .post.fresh { animation: none; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .scroller { padding: 0 12px; }
     .column { padding: 12px 0 8px; }
     .about { margin-bottom: 16px; }

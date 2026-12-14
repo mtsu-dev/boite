@@ -38,7 +38,7 @@
   /** macOS draws its own traffic lights over the window's top left corner, and no caption buttons are drawn here. */
   const macShell = inShell && isMac();
   const linuxFrame = linuxShell();
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let expanded = $derived(mobile.current ? store.sidebarOpen : !store.sidebarCollapsed);
   /**
    * The thread list and the Agents list are one column (RailFrame) and fold
@@ -240,17 +240,17 @@
   .narrow-activity:hover:not(:disabled) { --foot-ring: var(--color-hover); }
   .narrow-activity.on { background: var(--color-active); --foot-ring: var(--color-active); }
   .slot-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; padding-right: 8px; }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     /* Right of the list column, which reaches the window's top. */
     .titlebar { margin-left: var(--bar-left, 0px); }
     /* macOS: the traffic lights, 16 px in and about 52 px wide, then the usual gap, where nothing stands left of the bar. */
     .titlebar.mac.edge { padding-left: 80px; }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .titlebar.mac { padding-left: 80px; }
     .narrow-settings, .narrow-activity { display: inline-flex; }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .titlebar { background: var(--color-frame); border-bottom: 1px solid var(--color-border); }
     .titlebar.browser { background: var(--color-background); padding: 0 16px; }
     .browser .sidebar-toggle { display: none; }
@@ -259,7 +259,7 @@
   /* Alone in the bar, the label starts where the toggle's icon would: 16 px in. */
   .name:first-child { padding-left: 8px; }
   /* The phone bar already pads 16 px. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .titlebar.browser .name:first-child { padding-left: 0; }
   }
 

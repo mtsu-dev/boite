@@ -35,7 +35,7 @@ test('a done thread whose worktree was removed says both in one notice, and the 
   const done = () => document.querySelector('[data-testid=done-thread-notice]');
   await vi.waitFor(() => expect(done()).not.toBeNull());
   expect(notice()).toBeNull();
-  expect(done()!.textContent).toContain('This thread is done and its folder was cleaned up.');
+  expect(done()!.textContent).toContain('This conversation is done and its folder was cleaned up.');
   expect(tipText('done-thread-notice')).toContain('after #12 was merged. Branch boite/merged-work was deleted.');
 
   document.querySelector<HTMLButtonElement>('[data-testid=done-thread-reopen]')!.click();
@@ -48,7 +48,7 @@ test('a done thread whose worktree was removed says both in one notice, and the 
   // In the box's slot: inside the composer's block, after the hidden box.
   expect(notice()!.parentElement?.classList.contains('composer-wrap')).toBe(true);
   // The ways out of the folder recovery card, a fresh worktree leading.
-  expect(notice()!.textContent).toContain('This thread\'s folder was cleaned up');
+  expect(notice()!.textContent).toContain('This conversation\'s folder was cleaned up');
   const fresh = document.querySelector<HTMLButtonElement>('[data-testid=folder-recovery-worktree]')!;
   expect(fresh.classList.contains('primary')).toBe(true);
   expect(fresh.textContent).toContain('Continue in a fresh worktree');

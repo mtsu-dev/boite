@@ -199,7 +199,7 @@ export class Journal {
       .run(project.id, project.name, project.path, project.createdAt, project.archived === true ? 1 : 0, project.worktreeDefault === true ? 1 : 0);
   }
 
-  archivedThreadCounts(): Map<string, { archived: number; done: number }> {
+  archivedThreadCounts(): Map<string, { archived: number; done: number; activity: number | null }> {
     return archivedThreadCounts(this.db);
   }
 

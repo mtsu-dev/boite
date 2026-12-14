@@ -9,7 +9,7 @@ import { ensureProductionUi } from './lib/prod-ui.ts';
 
 const id = (name: string) => `[data-testid="${name}"]`;
 
-test('Changes keeps Git errors in the panel after a repository disappears on desktop and a paired phone', async () => {
+test('Changes lists the files the conversation changed after a repository disappears on desktop and a paired phone', async () => {
   ensureProductionUi();
   const core = await startCore();
   try {
@@ -52,14 +52,16 @@ test('Changes keeps Git errors in the panel after a repository disappears on des
 
         // Refresh becomes available when the status request has settled.
         await page.waitFor(`document.querySelector('${id('changes-refresh')}')?.disabled === false`);
-        expect(await page.text(id('changes-error'))).toBe(mobile ? 'Ce dossier se trouve hors d’un dépôt Git.' : 'This folder is outside a Git repository.');
+        // Outside Git the list is the files this conversation's calls changed, and no raw git error.
+        expect(await page.text(id('changes-own'))).toBe(mobile ? 'Pas de dépôt Git ici : voici les fichiers que cette conversation a modifiés.' : 'No Git repository here: these are the files this conversation changed.');
+        expect(await page.evaluate(`!!document.querySelector('${row}')`)).toBe(true);
         const captures = process.env['BOITE_E2E_CAPTURES'];
         if (captures) await page.screenshot(join(captures, `changes-${mobile ? 'phone' : 'desktop'}.png`));
         await page.click(id('panel-close'));
         await page.waitFor(`!document.querySelector('${id('changes-panel')}')`);
         expect(await page.evaluate('!document.body.textContent.includes("is not inside a git repository")')).toBe(true);
         await openMobilePanel(page);
-        await page.waitFor(`document.querySelector('${id('changes-error')}')`);
+        await page.waitFor(`document.querySelector('${id('changes-own')}')`);
         expect(await page.evaluate('!document.body.textContent.includes("is not inside a git repository")')).toBe(true);
       } finally { await page.close(); }
     }

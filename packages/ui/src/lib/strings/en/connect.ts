@@ -2,13 +2,15 @@ export const strings = {
 
   /** The guided connection: from "nothing works yet" to a composer on a signed-in agent. */
   connect: {
-    button: 'Connect an AI',
-    title: 'Connect an AI',
-    intro: 'Boite works with an AI subscription you already have. Pick it, Boite installs what it needs and opens its sign-in page.',
+    button: 'Connect an agent',
+    title: 'Connect an agent',
+    intro: 'An agent is the AI program that works in your conversations, such as Claude Code or Codex. Pick the one of a subscription you already have: Boite installs what it needs and opens its sign-in page.',
     more: 'Other agents',
     plan: {
       claude: 'Uses a Claude Pro or Max plan',
-      codex: 'Uses a ChatGPT plan'
+      codex: 'Uses a ChatGPT plan',
+      opencode: 'Free models, no account needed',
+      'opencode-v2': 'Free models, no account needed'
     },
     otherPlan: 'Uses your {provider} account',
     install: 'Install {provider}',
@@ -20,9 +22,11 @@ export const strings = {
     external: '{provider} signs in from its own window. Sign in there, then check again.',
     checkAgain: 'Check again',
     ready: '{provider} is connected.',
+    readyFree: '{provider} is ready on its free models. No account needed.',
+    signInMore: 'Sign in for more models',
     use: 'Use {provider}',
     back: 'Back',
-    device: 'No AI is connected on the computer running Boite yet. Connect one from that computer.',
+    device: 'No agent is connected on the computer running Boite yet. Connect one from that computer.',
     reconnect: 'Sign in again',
     signedOut: '{provider} is signed out'
   }

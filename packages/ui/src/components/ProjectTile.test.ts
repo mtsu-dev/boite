@@ -108,6 +108,17 @@ test('nothing detected, a stack this UI does not know, or an image that cannot b
   expect(tile().dataset['kind']).toBe('letter');
 });
 
+test('a name that starts with a dot or a dash shows its first letter', async () => {
+  const { store } = await seeded();
+  const { icon: _icon, ...notes } = store.projects.find((p) => p.id === 'p-notes')!;
+  draw(store, { ...notes, name: '.cache' });
+  expect(tile().textContent).toBe('C');
+
+  unmount(running!, { outro: false });
+  draw(store, { ...notes, name: '__' });
+  expect(tile().textContent).toBe('_');
+});
+
 test('every stack a core can name has a mark', () => {
   for (const id of TECH_ICON_IDS) expect(techGlyphs[id]?.path.length, id).toBeGreaterThan(20);
 });

@@ -163,7 +163,9 @@ test('a conversation of the thread list dragged onto the box becomes @ and its i
   expect(await buttonsUnderHint('thread-drag-hint')).toEqual([]);
   await capture('mention-thread-drag-desktop.png');
   await dropTimed(end, `@${other}`);
-  expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe(`compare with @${other} `);
+  // The id with the conversation's title beside it, so the message reads without the list.
+  const title = await page.evaluate<string>(`import('/src/lib/store.svelte.ts').then(({ store }) => store.threads.find(t => t.id === ${JSON.stringify(other)}).title)`);
+  expect(await page.evaluate(`document.querySelector('${INPUT}').value`)).toBe(`compare with @${other} (${title}) `);
   expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({ store }) => [store.openThread.id, store.threads.find(t => t.id === ${JSON.stringify(other)}).projectId])`)).toEqual(['t-trace', before]);
 }, 30_000);
 

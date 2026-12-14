@@ -11,7 +11,7 @@
  * enough to read as the outline. The phone keeps a flat page: 8 px of frame
  * around a 375 px screen is room taken from the text.
  */
-@media (min-width: 721px) {
+@media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
   .app {
     background: var(--color-frame);
   }

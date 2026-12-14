@@ -1,8 +1,10 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
   import { needsYou, rowAsks } from '../lib/status-order';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import WindowList from './WindowList.svelte';
+  import ListDay from './ListDay.svelte';
+  import { dayDate } from '../lib/day-breaks';
   import MobileTabs from './MobileTabs.svelte';
   import ThreadHeader from './ThreadHeader.svelte';
   import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronRight, Ellipsis, MessageSquare, Monitor, Plus, Search, Settings, X } from '@lucide/svelte';
@@ -10,19 +12,22 @@
   import MobileConnect from './MobileConnect.svelte';
   import type { Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
+  import { ListFlip } from '../lib/list-flip';
   import { fill, strings } from '../lib/strings';
+  import { seedPaletteQuery } from '../lib/palette-typeahead';
   import { count, projectName } from '../lib/format';
   import { mobileOverlay } from '../lib/mobile-history';
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { pickThreadAction, threadMenuItems } from '../lib/thread-menu';
+  import { tabOnScreen } from '../lib/thread-tab-open';
   import { ADD_MENTION, addMention } from '../lib/composer-mention.svelte';
   import { projectMenu } from '../lib/project-menu';
   import type { MenuItem } from '../lib/menu';
   import type { ThreadSummary } from '@boite/contracts';
   import Menu from './Menu.svelte';
+  import { contextMenu } from '../lib/context-menu.svelte';
   import Deferred from './Deferred.svelte';
   import { parts } from '../lib/deferred-parts';
-  import { whipEntry } from '../lib/whip-entry.svelte';
   import { experimentOn } from '../lib/experiments.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { mobileChrome } from '../lib/mobile-chrome.svelte';
@@ -50,7 +55,8 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent } from '../lib/thread-order';
+  import { compareEntries, compareRecent, lastActivity } from '../lib/thread-order';
+  import { recentDays } from '../lib/recent-days';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostMark, hostName, projectHomonyms } from '../lib/machine-host';
@@ -81,7 +87,7 @@
     screen: 'chat' | 'threads' | 'activity';
     tabbed?: boolean;
   } = $props();
-  const narrow = new MediaQuery('(max-width: 720px)');
+  const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   /**
    * A conversation slides in over the list it opens from, and back off it to
    * the list; between the bottom bar's places, or to a page, nothing slides.
@@ -168,6 +174,13 @@
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
   let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search excepted. */
+  const layout = $derived(JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
+    projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => [thread.id, thread.status, thread.pinned, thread.unread, lastActivity(thread)])
+  ]))]));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; untrack(() => flip.measure(query ? undefined : scrollRoot)); });
+  $effect(() => { void layout; untrack(() => flip.play(query ? undefined : scrollRoot)); });
   let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
@@ -200,14 +213,19 @@
     }
     return machines;
   });
-  /** Recent's line under the title starts with where the row lives, once the tiles alone may not tell rows apart. */
+  /** Recent's line under the title starts with where the row lives: a phone's tile is one letter, so the project is
+      named in words on every row, unless the list is filtered to one project. */
   /** This app's own machine goes unsaid on Recent's place line and on the cards: the other machines are named. */
   const home = $derived(machines.find(m => m.store === workspace.primary));
   const places = $derived(rowPlaces(rows, home?.id));
   /** The line under a row's title: Recent's place, or where an Activity decision comes from (lib/feed-row.ts). */
   function rowWhere(row: typeof rows[number], grouped: boolean): RowPlace | undefined {
     if (listScreen === 'activity' && row.place !== undefined) return feedWhere({ ...row, place: row.place }, several);
-    return !grouped && inRecent ? places(row) : undefined;
+    if (grouped || !inRecent) return undefined;
+    const place = places(row);
+    if (place || selected || !row.project) return place;
+    const project = projectName(row.project);
+    return { project, text: project };
   }
   const recentGroups = $derived(selected ? [selected] : groups);
   const groupWorking = $derived(inRecent && recentPreferences.groupWorking && !query);
@@ -223,6 +241,12 @@
   $effect(() => { if (atWorkOnly && listShown && inRecent && !query && atWorkRows.length === 0) atWorkOnly = false; });
   const working = $derived(groupWorking && !atWorkShown ? rows.filter(row => groupWorkingThread(row.machine.store, row.thread)) : []);
   const attention = $derived(atWorkShown ? atWorkRows : groupWorking ? rows.filter(row => !groupWorkingThread(row.machine.store, row.thread)) : rows);
+  /** Hidden until later: Recent's threads put off until a time, soonest back first, in their own fold. */
+  const snoozed = $derived(inRecent && !atWorkShown
+    ? machines.flatMap(machine => machine.store.projects.flatMap(project => machine.store.threadsOf(project.id, true).map(thread => ({ machine, thread, project }))))
+        .filter(e => matches(e) && !e.project.archived && (!selected || (e.machine.id === selected.machine.id && e.project.id === selected.project.id)))
+        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+    : []);
 
   /** The list a conversation was opened from: Back returns to it. The landing conversation has none, so Back leaves. */
   let from = $state<'threads' | 'activity' | null>(null);
@@ -244,6 +268,18 @@
     from = next === 'chat' && screen !== 'chat' ? screen : null;
     screen = next;
   }
+  /**
+   * The conversation on screen, while its machine lists it. Archived, marked done or deleted while it is read, it
+   * leaves the screen to the list it was in, where its Undo shows, not to an empty new conversation.
+   */
+  let reading: { owner: Store; id: string } | null = null;
+  $effect.pre(() => {
+    const open = store.openThread;
+    const was = reading?.owner === store ? reading.id : null;
+    reading = open && store.threads.some(row => row.id === open.id) ? { owner: store, id: open.id } : null;
+    if (was === null || open?.id === was || store.threads.some(row => row.id === was)) return;
+    if (narrow.current && screen === 'chat' && store.page === 'chat' && !recover) untrack(() => show(lastList));
+  });
   // Allow, Answer or Review pressed in Activity: once the thread no longer needs the user, Activity comes back where it stood.
   $effect(() => {
     if (!narrow.current) return;
@@ -261,15 +297,17 @@
   }
   /** A phone's row menu: the desktop's short first level, its named group opening in the same sheet (`Menu.svelte`). */
   function rowItems(owner: Store, thread: ThreadSummary): MenuItem[] {
-    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true });
+    return threadMenuItems(owner, thread, { showDone: listScreen === 'threads', phone: true, mention: true, tab: true });
   }
   /** Thread ids can collide between machines: the row's own store acts, and its pickers hang under the row's own trigger. */
   function rowAction(owner: Store, thread: ThreadSummary, action: string, machineId: string) {
     // The conversation named in the message: the phone goes back to the box it was written in.
     if (action === ADD_MENTION) {
-      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id })) show('chat');
+      if (addMention(workspace.active, { kind: 'thread', store: owner, threadId: thread.id, title: thread.title })) show('chat');
       return;
     }
+    // With no conversation on screen, a new tab is the thread itself: the phone shows it.
+    if (action === 'open-tab' && !tabOnScreen()) show('chat');
     pickThreadAction(owner, thread, action, {
       rename: async () => {
         show('chat');
@@ -309,6 +347,15 @@
     if (screen === 'threads' && workspace.view === 'recent' && selected) await workspace.select(selected.machine.store, undefined, selected.project.id, { fresh: true });
     else store.startDraft(project?.id, { fresh: true });
     show('chat');
+  }
+  /** "New" offers a project too where this machine takes one, the thread first; elsewhere it starts the thread. */
+  function newMenu(anchor: HTMLElement) {
+    if (!store.addsProjects) { void newThread(); return; }
+    const rect = anchor.getBoundingClientRect();
+    contextMenu.show({ x: rect.left, y: rect.bottom + 4 }, [
+      { id: 'thread', label: strings.sidebar.newThread, testid: 'mobile-new-thread' },
+      { id: 'project', label: strings.sidebar.addProject, testid: 'mobile-new-project' }
+    ], id => { if (id === 'project') addProject(); else void newThread(); }, anchor);
   }
   /** The projects a project moves among: its own section as drawn, or the one list a search shows. */
   function foldOf(entry: ProjectEntry): ProjectEntry[] {
@@ -353,8 +400,9 @@
       {#if store.page === 'chat' && headerList === 'threads' && groups.length}<span class="display"><DisplayOptions entries={groups} target={undefined} owner={store} prefix="mobile-" compact filters={filters} {atWork} onaddproject={store.addsProjects ? addProject : undefined} /></span>{/if}
     </div>
     <button type="button" class="ghost icon" data-testid="mobile-search-close" aria-label={strings.mobile.clearSearch} onclick={closeSearch}><X size={20} /></button>
-    {#if store.page === 'chat' && headerList === 'threads'}
-      <button type="button" class="ghost global-search" data-testid="mobile-global-search" onclick={() => { closeSearch(); store.paletteOpen = true; }}><Search size={15} aria-hidden="true" /><span>{strings.palette.searchAll}</span></button>
+    {#if store.page === 'chat' && (headerList === 'threads' || headerList === 'activity')}
+      <!-- The whole search starts on the words typed here: they are its first query. -->
+      <button type="button" class="ghost global-search" data-testid="mobile-global-search" onclick={() => { const words = search; closeSearch(); seedPaletteQuery(words); store.paletteOpen = true; }}><Search size={15} aria-hidden="true" /><span>{strings.palette.searchAll}</span></button>
     {/if}
   {:else}
   <!-- The page's name, then the machine, the display menu and the search on its row; the places themselves are the bottom bar's. -->
@@ -369,14 +417,13 @@
   {#if threadViews}<span class="header-display"><DisplayOptions entries={groups} target={undefined} owner={store} prefix="mobile-" compact filters={filters} {atWork} onaddproject={store.addsProjects ? addProject : undefined} /></span>{/if}
   {#if searchable}<button class="ghost icon" data-testid={lent?.searchTestid ?? 'mobile-search-open'} aria-label={lent?.searchLabel ?? strings.mobile.search} title={lent?.searchLabel ?? strings.mobile.search} onclick={() => searching = true}><Search size={20} /></button>{/if}
   {/if}
-  <!-- The thread list's row is full with its views, three squares, "New" and the gear: the Whip waits on the other lists. -->
-  {#if !recover && !chatting && !newShown && !(searching && searchable) && featureOn('whip') && whipEntry.feature}{@const WhipButton = whipEntry.feature.WhipButton}<WhipButton mobile />{/if}
   {#if narrow.current && ContactRequestNotice && contactsShownAnywhere(store)}<ContactRequestNotice {store} />{/if}
   <!-- One way to create per screen: a page (Bots, Contacts, Settings) owns its own. Activity answers what is
        asked, so it creates nothing; the thread list's "+" is one tab away. -->
   {#if newShown}
-    <!-- A new conversation, the list's one labelled action: "New" where the row is narrow, "New thread" past it. -->
-    <button class="primary new" data-testid="mobile-new" aria-label={strings.sidebar.newThread} disabled={draftOwner.connection !== 'ready'} onclick={() => void newThread()}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{strings.sidebar.newThread}</span></button>
+    <!-- The list's one labelled action: "New" opens its menu (a thread, a project); with no project to add, the
+         thread itself, "New thread" past a narrow row. -->
+    <button class="primary new" data-testid="mobile-new" aria-label={store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread} aria-haspopup={store.addsProjects ? 'menu' : undefined} disabled={draftOwner.connection !== 'ready'} onclick={(event) => newMenu(event.currentTarget)}><Plus size={14} aria-hidden="true" /><span class="ui-label short">{strings.sidebar.newShort}</span><span class="ui-label long">{store.addsProjects ? strings.sidebar.newShort : strings.sidebar.newThread}</span></button>
   {:else if lent?.create && !(searching && searchable)}
     {@const create = lent.create}
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
@@ -438,7 +485,7 @@
         {@const folded = !query && group.machine.store.isCollapsed(group.project.id)}
         {@const rollup = folded && group.machine.store.connection === 'ready' ? projectRollup(group.machine.store.threadsOf(group.project.id), thread => rowAsks(group.machine.store, thread.id)) : null}
         {#if !query || groupRows.length > 0 || doneOpen || archivedOpen}
-        <section class="project-group" class:inactive={!activeProject(group)} class:folded data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id}>
+        <section class="project-group" class:inactive={!activeProject(group)} class:folded data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id} data-project-key={projectKey(group)}>
           <div class="project-heading" data-row-edge>
             <!-- The tile and the name fold the project, as its header does on the desktop; the counters and menus beside them keep their own action.
                  A search lists every match, folded or not, as the desktop's search does: the header folds again once it is cleared. -->
@@ -446,7 +493,7 @@
               onclick={() => toggleProject(group, { working: workingRows.map(row => row.thread), attention: attentionRows.map(row => row.thread) }, drafts.length)}>
               <ProjectTile project={group.project} store={group.machine.store} /><span class="name">{projectName(group.project)}</span>{#if folded}<ProjectThreadCount entry={group} />{/if}<span class="fold-caret" class:open={!folded} aria-hidden="true"><ChevronRight size={16} /></span>{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && workingRows.length === 0}<ProjectRollup {rollup} />{/if}{#if projectHost}<MachinePlace host={{ ...projectHost, away: false }} dim={group.machine.store.connection !== 'ready'} testid="mobile-project-host" />{/if}
             </button></h2>
-            <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} />
+            <ProjectThreadCounters entry={group} working={group.machine.store.threadsOf(group.project.id).filter(thread => workingThread(group.machine.store, thread)).length} waiting={waitingHere} failed={needsHere.failed} listed={attentionRows.filter(row => needsYou(threadState(row.thread, rowAsks(row.machine.store, row.thread.id)))).length} {controls} collapsed={folded} searching={!!query} away={group.machine.store.connection !== 'ready'} worded />
             {#if projectView.order === 'manual'}
               <Menu items={[
                 { id: 'up', label: strings.sidebar.moveProjectUp, disabled: projectKey(foldOf(group)[0]!) === projectKey(group) },
@@ -514,7 +561,7 @@
       <!-- The section's number is the tab's badge: its top rows (a sub-agent counts on its parent) and what contacts ask. -->
       <!-- The amber dot beside "Needs you", as on the desktop page; only updates left, one line says nothing waits. -->
       {#if needsCount > 0 || rows.length > 0}<div class="feed-head">
-        {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.sidebar.state.waiting}<span class="feed-count">{count(needsCount)}</span></h2>
+        {#if needsCount > 0}<h2 class="section-label feed-section" data-testid="activity-needs" data-count={needsCount}><span class="feed-dot" aria-hidden="true"></span>{strings.mobile.feed.needs}<span class="feed-count">{count(needsCount)}</span></h2>
         {:else}<p class="all-done" data-testid="activity-all-done">{strings.mobile.nothingNeedsYou}</p>{/if}
       </div>{/if}
       <ActivityFilters {needs} contacts={asked ? inbox.contacts : 0} />
@@ -530,8 +577,8 @@
       </WindowList></div>
       {/if}
     {:else}
-      <WindowList items={attention} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
-        {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
+      <WindowList items={inRecent ? recentDays(attention) : attention} keyOf={row => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}{@render threadRow(entry)}{/if}{/snippet}
       </WindowList>
       {#if inRecent && !atWorkShown}
         {#if doneFilter.shown}<div class="recent-done" data-testid="recent-done-rows"><RecentDone entries={recentGroups} {scrollRoot} {now} {query} open header={false} onopen={() => show('chat')} /></div>{/if}
@@ -539,6 +586,13 @@
           {#if working.length > 0}
             <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
               <WindowList items={working} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-working')}>
+                {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
+              </WindowList>
+            </RecentGroup>
+          {/if}
+          {#if snoozed.length > 0}
+            <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
+              <WindowList items={snoozed} keyOf={row => JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements('recent-snoozed')}>
                 {#snippet row(entry)}{@render threadRow(entry)}{/snippet}
               </WindowList>
             </RecentGroup>
@@ -551,7 +605,7 @@
     {#if listScreen === 'activity' && rows.length === 0 && (query || inbox.contacts === 0)}
       <!-- Nothing waits: the app's one empty view, small, at the screen's optical middle as on the desktop page. -->
       <div class="activity-empty"><EmptyState line={strings.mobile.emptyActivity} testid="activity-empty" robot={null} small /></div>
-    {:else if listScreen !== 'activity' && rows.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
+    {:else if listScreen !== 'activity' && rows.length === 0 && snoozed.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
       <div class="empty-state">
         <span class="empty-icon"><MessageSquare size={24} /></span>
         <h2>{entries.length ? strings.mobile.noThreads : strings.mobile.emptyTitle}</h2>
@@ -572,7 +626,7 @@
   /* Typed, so the foot's fade eases to a row's top when the list settles instead of jumping. */
   @property --cut { syntax: '<length>'; inherits: false; initial-value: 0px; }
   .mobile-header, .mobile-list { display: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
 
     .mobile-header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 60px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--color-background); border-bottom: 1px solid var(--color-border); padding-top: max(8px, env(safe-area-inset-top)); }
     .mobile-header.detail-hidden { display: none; }
@@ -595,8 +649,16 @@
       .mobile-header > .primary.new { gap: 4px; padding: 0 8px 0 6px; }
       .mobile-header:has(> .primary.new) > [data-testid=mobile-search-open] { margin-left: -16px; }
     }
+    /* Under 360 px the squares close up 6 px more (glyphs still 18 px apart) and "New" gives up its word for a 40 px
+       square, so the gear keeps the row's end down to 320 px. */
+    @media (max-width: 359px) {
+      .mobile-header:not(.chatting) { column-gap: 4px; }
+      .mobile-header > .primary.new { width: 40px; padding: 0; justify-content: center; }
+      .new .short { display: none; }
+    }
     .mobile-header:has(> .primary.new) > .gear { margin-left: -12px; }
-    .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -2px 0; }
+    /* From inside its 1 px border: 2 px past the drawn 40 px on each side make the 44 px target. */
+    .mobile-header > .primary.new::before { content: ''; position: absolute; inset: -3px 0; }
     .new .long { display: none; }
     .mobile-header:has(> .primary.new) .brand strong :global(.view-switch .side) { padding-inline: 7px; }
     @media (min-width: 480px) { .new .long { display: block; } .new .short { display: none; } }
@@ -659,7 +721,7 @@
        row's top padding, never its text. */
     .project-heading::after { content: ''; position: absolute; inset: 100% 0 auto; height: var(--scroll-edge); background: linear-gradient(var(--color-surface), color-mix(in oklab, var(--color-surface) 45%, transparent) 50%, transparent); pointer-events: none; }
     /* The name, then its machine in quiet ink, on one line: the machine gives way first. */
-    .project-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; flex: 1; min-width: 0; font-size: var(--text-sm); }
+    .project-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; flex: 1 1 auto; min-width: 0; font-size: var(--text-sm); }
     /* The card's title at the title weight and ink, as the desktop card's name (Sidebar.svelte .name). */
     .project-heading .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-title); color: var(--color-foreground); }
     /* The machine as a place (MachinePlace.svelte): its name gives way before the project's, its state never. */
@@ -675,7 +737,8 @@
     .offline { padding: 0 12px 8px 40px; }
     .offline :global(.machine-offline) { font-size: var(--text-sm); }
     .project-heading .project-actions { flex: none; margin: -8px -8px -8px 0; color: var(--color-muted-foreground); }
-    .project-heading :global(.counters) { margin: -8px 0; }
+    /* The counters give way first, their words leaving whole (ProjectThreadCounters.svelte), as on the desktop's head. */
+    .project-heading :global(.counters) { flex: 0 1000 auto; min-width: min-content; margin: -8px 0; }
     /* The list's content box, the empty view a little above its centre, where the eye lands. */
     .activity-empty { display: grid; place-items: center; min-height: 100%; padding-bottom: 10%; }
     /* Under the Boite team's news, the line follows them as on the desktop page: the screen does not grow a scroll. */

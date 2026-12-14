@@ -117,7 +117,7 @@
   .readout { min-width: 3ch; text-align: right; font-family: var(--font-mono); font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--color-foreground); }
 
   /* A line of text takes the row's width under its label on a narrow dialog. */
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .control.wide, .wide .line { width: 100%; }
     input[type='range'] { width: 120px; }
   }

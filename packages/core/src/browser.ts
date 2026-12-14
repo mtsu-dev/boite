@@ -16,7 +16,7 @@ import {
   BROWSER_DOWNLOAD_CHUNK_BYTES,
   findBrowserProfile,
   PRIVATE_BROWSER_PROFILE,
-  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED,
+  VIEW_WIDTH, VIEW_NARROW_WIDTH, VIEW_BLEED, BROWSER_TABS_PER_THREAD as TABS_PER_THREAD,
   type AgentBrowserStatus,
   type AgentBrowserTab,
   type BrowserAction,
@@ -39,7 +39,7 @@ import { machineName } from './paths.ts';
 import { findChromium } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
-import { freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
+import { errorDocument, freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
 import { BrowserHost } from './browser/host.ts';
 import { BrowserEngines } from './browser/engines.ts';
 import { addProfile, importedProfile, profileName, pruneProfiles } from './browser/profiles.ts';
@@ -61,10 +61,10 @@ import { historyChallenge, settleChallenge } from './browser/challenge.ts';
 import { networkCapture, networkCalls, networkDetail, NETWORK_BUFFERS, NO_NETWORK_BUFFERS, watchNetwork } from './browser/network.ts';
 import { consolePage, dropWithheldRecording, refuseConsolePicture, stopRecording, throwWithoutGoogleClient, withoutGoogleClient } from './browser/google-guard.ts';
 import { BROWSER_STEP_MS, RECORDING_ACT_MS } from './browser/steps.ts';
+import { abandoned, type Running } from './browser/running.ts';
 
 /** The process scope of the agent browser's own processes, in the trace and the registry. */
 export const BROWSER_SCOPE = 'system:browser';
-const TABS_PER_THREAD = 8;
 const TABS_MAX = 24;
 /**
  * How long `open` and `navigate` wait for the next page's DOM before answering
@@ -81,28 +81,6 @@ const TAB_ID = /^browser:[a-zA-Z0-9:-]{1,100}$/;
 /** Commands that only report state: they answer at once, never behind the conversation's queue. */
 const READS: ReadonlySet<BrowserAction['kind']> = new Set(['status', 'profiles', 'downloads', 'recipes', 'recipe-get']);
 const DISCARDED_RECORDING_ERROR = "the recording was discarded because the agent's turn ended while it was running: stop it with recording-stop in the turn that started it";
-
-/** The late work of a command given up past a bound stops at its next step. */
-function abandoned(running: Running): Error {
-  return refused(`browser ${running.action} was given up at its ${running.step} step; its late work stops here`);
-}
-
-/** A queued command while it runs: `status` reports it, and `enter` starts a step's bound. */
-interface Running {
-  action: BrowserAction['kind'];
-  tabId?: string;
-  step: BrowserCommandStep;
-  startedAt: number;
-  stepStartedAt: number;
-  /** Ended or given up: the work still running in the background moves no step. */
-  done: boolean;
-  /** Given up past a bound: its late work must not reach its next step. */
-  abandoned: boolean;
-  /** The tab its `act` step runs on, until that step settles. */
-  acting?: Tab;
-  /** Starts a step's bound; throws once the command was given up. */
-  enter(step: BrowserCommandStep): void;
-}
 
 export class AgentBrowser {
   readonly #core: Core;
@@ -306,7 +284,7 @@ export class AgentBrowser {
     // A window opened by a page may have navigated before it was attached: its address is read once now.
     const current = await engine.cdp.send<{ targetInfo: { url: string; title: string } }>('Target.getTargetInfo', { targetId }).catch(() => null);
     if (current) {
-      tab.url = current.targetInfo.url || tab.url;
+      tab.url = current.targetInfo.url && !errorDocument(current.targetInfo.url) ? current.targetInfo.url : tab.url;
       if (!replacing) retitle(tab, current.targetInfo.title);
     }
     await frames.runtime?.adopt(tab.url);
@@ -349,9 +327,10 @@ export class AgentBrowser {
 
   #info(engine: Engine, info: { targetId: string; url: string; title: string }): void {
     const tab = this.#tabAt(engine, info.targetId);
-    if (!tab || (tab.url === info.url && tab.title === info.title)) return;
-    const retitled = tab.url === info.url;
-    tab.url = info.url; retitle(tab, info.title);
+    const url = tab && errorDocument(info.url) ? tab.url : info.url;
+    if (!tab || (tab.url === url && tab.title === info.title)) return;
+    const retitled = tab.url === url;
+    tab.url = url; retitle(tab, info.title);
     this.#changed(tab.threadId);
     // Chrome names a committed document by its address until it hears its title, which can come after the page read its own
     // title at DOMContentLoaded: the page's own title wins. A frozen or crashed page runs no script, so it is not asked.
@@ -416,15 +395,16 @@ export class AgentBrowser {
       const at = tab.url || 'about:blank';
       return { tabId: tab.id, url: at, title: tab.title, value: { ok: true, url: at, title: tab.title, note: `${url} is a download; the page did not change` } };
     }
-    if (reply.errorText) throw refused(`${url} could not be opened: ${reply.errorText}`);
+    // The user's own open, or a profile change's reload, keeps the address that failed in the bar to correct; an agent hears why, an aborted navigation changed nothing.
+    if (reply.errorText && (!manual || reply.errorText === 'net::ERR_ABORTED')) throw refused(`${url} could not be opened: ${reply.errorText}`);
     if (manual) {
-      if (tab.url === 'about:blank') tab.url = url;
+      if (reply.errorText || tab.url === 'about:blank') tab.url = url;
       if (this.#tabs.get(tab.id) === tab) this.#changed(tab.threadId, true);
-      return { tabId: tab.id, url: tab.url, title: tab.title, value: { ok: true, navigated: true, loading: !!reply.loaderId } };
+      return { tabId: tab.id, url: tab.url, title: tab.title, value: reply.errorText ? { ok: false, url, error: reply.errorText } : { ok: true, navigated: true, loading: !!reply.loaderId } };
     }
     // A move within the same document has no loader and no new DOM to wait for.
     const { state, loading } = reply.loaderId ? await awaitDocument(tab.page, token, DOM_WAIT_MS) : { state: null, loading: false };
-    if (state) { tab.url = state.url; retitle(tab, state.title); }
+    if (state) { if (!errorDocument(state.url)) tab.url = state.url; retitle(tab, state.title); }
     // Viewers hear the page before the agent's answer: a cover never names the blank page it started on.
     this.#changed(tab.threadId, true);
     // A site's bot check is waited for, its checkbox clicked once (`browser/challenge.ts`); a page still loading has no DOM to look at yet.

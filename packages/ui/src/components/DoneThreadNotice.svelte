@@ -56,7 +56,7 @@
   .words { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
   .done-notice :global(.info-tip) { flex: none; }
   button { flex: none; gap: 6px; margin-left: 6px; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .done-slot { width: calc(100% - 20px); padding-bottom: 10px; }
     /* A phone: the capsule takes the column, the action at its end, a full touch target. */
     .done-notice { width: 100%; }

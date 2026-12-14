@@ -99,5 +99,8 @@ describe('the settings families', () => {
     expect(navOf('connections', false)).toEqual(['machines']);
     for (const family of SETTINGS_FAMILIES) expect(navOf(family.id, true)).toEqual([...family.pages]);
     expect(navOf('agents', false)).toEqual(['limits', 'usage']);
+    // Shortcuts are written by the owner alone: a paired device in a wide window lists no Keyboard page.
+    expect(navOf('app', false)).toEqual(['general', 'voice', 'appearance']);
+    expect(desktopPage('keyboard', false)).toBe('home');
   });
 });

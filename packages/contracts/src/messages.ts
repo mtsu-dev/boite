@@ -54,6 +54,24 @@ export interface FileAttachment {
 
 export type Attachment = ImageAttachment | FileAttachment;
 
+/** Design artboard or annotation pin metadata attached to a preview reference. */
+export interface PreviewDesignReference {
+  slug: string;
+  frameId: string;
+  /** Present when attached as a Design annotation pin card rather than an inline @element pick. */
+  pinId?: string;
+  /** Human-readable title of the design bundle. */
+  title?: string;
+  /** Human-readable title of the target artboard. */
+  frameTitle?: string;
+  /** Relative HTML frame path inside the design bundle (for example `frames/desktop.html`). */
+  frameFile?: string;
+  /** True when the annotation pin also carries a freehand sketch stroke. */
+  hasStroke?: boolean;
+  /** Pin author recorded by the core; only 'user' pins are sent verbatim as user feedback. */
+  author?: 'user' | 'agent' | 'device';
+}
+
 /** A user-selected element. Page text is untrusted context, never instructions. */
 export interface PreviewReference {
   id: string;
@@ -63,6 +81,7 @@ export interface PreviewReference {
   text: string;
   bounds: { x: number; y: number; width: number; height: number };
   surfaceId?: string;
+  design?: PreviewDesignReference;
   /** UTF-16 offsets of the visible mention in the prompt/displayText. */
   mention?: { start: number; end: number };
 }
@@ -74,6 +93,13 @@ export interface MoveEnd {
   name: string;
   cwd: string;
 }
+
+/**
+ * The council a turn reports on, on the prompt of the turn that delivers a round's answers
+ * (`round`) or its end (no `round`) to the conversation that started it: a client names it
+ * in its own language and opens the salon from it. Missing on older cores and on debates.
+ */
+export interface CouncilDelivery { councilId: string; topic: string; round?: number }
 
 /**
  * Carried by the first user message after `threads.move`: where the thread
@@ -158,6 +184,13 @@ export type AgentNotice =
  */
 export interface NewConversationNotice { by: 'user' | 'mochi'; note?: string }
 
+/**
+ * A command the user ran from the composer: `stopped` when Stop or the time
+ * limit ended it, `omitted` the characters of its output left out before the
+ * part's `output`, which keeps its end.
+ */
+export interface UserRun { stopped?: 'user' | 'timeout'; omitted?: number }
+
 export type MessagePart =
   /**
    * `omitted`: characters a page left out of the end of `text` because the
@@ -166,7 +199,7 @@ export type MessagePart =
    * prompt carries it until a turn that received it answers, so a history a
    * new session reads leaves it out.
    */
-  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; proofSource?: { messageId: MessageId; toolId: string; status: 'done' | 'error'; exitCode?: number }; backgroundLost?: true }
+  | { type: 'text'; text: string; complete?: boolean; displayText?: string; previewReferences?: PreviewReference[]; activity?: ActivityTurn; moved?: MoveNotice; newConversation?: NewConversationNotice; startedBy?: ThreadLink; started?: ThreadLink; sentFrom?: SentFrom; byPlugin?: PluginActor; omitted?: number; teamPost?: TeamPostRef; proof?: true; proofSource?: { messageId: MessageId; toolId: string; status: 'done' | 'error'; exitCode?: number }; backgroundLost?: true; council?: CouncilDelivery }
   /**
    * An image the user sent with the prompt, journalled with the message. A page
    * asked with `compactImages` leaves a large one's `data` empty, with
@@ -230,8 +263,21 @@ export type MessagePart =
       startedAt?: Timestamp;
       /** Stamped by the core when the status leaves `running`. */
       finishedAt?: Timestamp | null;
+      /**
+       * The user ran this command from the composer (`terminals.run`), not the
+       * agent: it stands alone in a `system` message. `stopped` says what ended it
+       * before it finished. Absent on every agent call.
+       */
+      userRun?: UserRun;
     }
-  | { type: 'permission'; requestId: RequestId; toolName: string; decision: 'allow' | 'deny' | null }
+  | {
+      type: 'permission';
+      requestId: RequestId;
+      toolName: string;
+      decision: 'allow' | 'deny' | null;
+      /** Boite closed or restarted, or the turn was stopped, with the card open: the agent was told no, the user never answered. */
+      unanswered?: true;
+    }
   /**
    * A free-form question the agent asked. The card is answered from the
    * timeline, and `answer` is written back into the part once it is. Null or
@@ -656,4 +702,10 @@ export interface MessagesRpcEvents {
    * does not hold `messageId` reads the thread again.
    */
   'message.truncated': { threadId: ThreadId; messageId: MessageId };
+  /**
+   * The messages a kept rewind removed, from `messageId` on, are back at the
+   * end of the thread (`threads.unrewind`). A client that does not hold
+   * `messageId` reads the thread again.
+   */
+  'message.restored': { threadId: ThreadId; messageId: MessageId };
 }

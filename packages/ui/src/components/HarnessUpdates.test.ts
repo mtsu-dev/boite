@@ -77,6 +77,19 @@ test('failed updates retain their reason and retry and unknown releases keep the
   expect(blind.querySelector('[data-testid="harness-update-row-blind"]')).toBeNull();
 });
 
+test('Check for updates says where each agent stands, in words on its row', async () => {
+  const local = await machine('local', 'This PC');
+  await showProviders(local);
+  expect(row('opencode').textContent).not.toContain('Up to date');
+  document.querySelector<HTMLButtonElement>('[data-testid="harness-updates-check"]')!.click();
+  await settle();
+  expect(row('opencode').querySelector('[data-testid="harness-update-current"]')?.textContent).toBe('Up to date');
+  expect(row('grok').querySelector('[data-testid="harness-update-unknown"]')?.textContent).toBe('Checks by itself');
+  // A release out keeps its arrow and its Update button, the row's own answer.
+  expect(row('claude').textContent).toContain('2.1.267 → 2.1.278');
+  expect(row('claude').querySelector('[data-testid="harness-update-current"]')).toBeNull();
+});
+
 test('the Machines page lists no agent and starts no agent check of its own', async () => {
   const local = await machine('local', 'This PC');
   const load = vi.spyOn(local, 'loadHarnessUpdates');

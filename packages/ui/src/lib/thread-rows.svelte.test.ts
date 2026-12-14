@@ -23,11 +23,21 @@ test('project work delegated by a mochi is listed while conversation helpers sta
     const helper = { ...child, id: 'helper', parentThreadId: ordinary.id };
     const privateChild = { ...child, id: 'personal', projectId: null };
     const hidden = [{ ...child, id: 'archived', archived: true }, { ...child, id: 'incognito', incognito: true as const }];
-    const grouped = threadsByProject([bot, child, ordinary, helper, privateChild, ...hidden]);
+    const grouped = threadsByProject([bot, child, ordinary, helper, privateChild, ...hidden]).groups;
     expect(grouped.get(sample.projectId!)?.map(thread => thread.id)).toEqual([child.id, ordinary.id]);
     expect(grouped.has(null as never)).toBe(false);
-    expect(threadsByProject([{ ...child, parentIsBot: true }]).get(sample.projectId!)?.map(thread => thread.id)).toEqual([child.id]);
+    expect(threadsByProject([{ ...child, parentIsBot: true }]).groups.get(sample.projectId!)?.map(thread => thread.id)).toEqual([child.id]);
   } finally { store.detach(); client.close(); }
+});
+
+test('a thread put off until later leaves its project list for the snoozed rows, soonest back first, and an archived one is in neither', () => {
+  const sample = { id: 'a', projectId: 'p', parentThreadId: null, archived: false, snoozedUntil: null } as never as Parameters<typeof threadsByProject>[0][number];
+  const later = { ...sample, id: 'later', snoozedUntil: 2_000 };
+  const sooner = { ...sample, id: 'sooner', snoozedUntil: 1_000 };
+  const archived = { ...sample, id: 'archived', archived: true, snoozedUntil: 500 };
+  const { groups, snoozed } = threadsByProject([sample, later, sooner, archived]);
+  expect(groups.get('p')?.map(thread => thread.id)).toEqual(['a']);
+  expect(snoozed.get('p')?.map(thread => thread.id)).toEqual(['sooner', 'later']);
 });
 
 test('a load tick patches its row and leaves the project lists alone', async () => {

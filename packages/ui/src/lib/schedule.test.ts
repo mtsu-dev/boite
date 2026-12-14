@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AgentRoutine } from '@boite/contracts';
-import { describeSchedule, localZone, previewNext, routineName, routineState } from './schedule';
+import { describeSchedule, localZone, nextWakeLine, previewNext, routineName, routineState, routineTitle } from './schedule';
+import { setLocaleSetting } from './i18n.svelte';
 
 const zone = localZone();
 // Tuesday 2026-10-06, 10:00 local.
@@ -47,4 +48,14 @@ test('a routine names itself from its first words and says where it stands', () 
   expect(routineState(routine)).toEqual({ kind: 'next', text: 'Next: today at 10:01 AM' });
   expect(routineState({ ...routine, enabled: false, nextAt: null }).kind).toBe('paused');
   expect(routineState({ ...routine, lastScheduledAt: now, nextAt: null }).kind).toBe('done');
+});
+
+test('the next wake reads its time first, without the closing period of a name, and the morning brief in the language of the moment', async () => {
+  expect(nextWakeLine({ label: 'Sum up the build status.', at: now + 60_000 })).toBe('Next: today at 10:01 AM, Sum up the build status');
+  expect(nextWakeLine({ label: 'Morning brief', at: now + 24 * 3_600_000 })).toMatch(/^Next: tomorrow at 10:00 AM, Morning brief$/);
+  await setLocaleSetting('fr');
+  try {
+    expect(routineTitle('Morning brief')).not.toBe('Morning brief');
+    expect(nextWakeLine({ label: 'Morning brief', at: now + 60_000 })).toMatch(/^Prochain réveil : .*10.01.*, /);
+  } finally { await setLocaleSetting('system'); }
 });

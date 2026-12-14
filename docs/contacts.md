@@ -7,14 +7,17 @@ Your contact never sees your other projects, devices or contacts.
 ## Before you start
 
 - In Nightly and Dev builds, turn on Contacts in Settings, Experiments. The
-  Contacts button appears at the foot of the sidebar on the desktop and in the
-  phone navigation. Turning Contacts off pauses the links and keeps your
-  contacts and their projects.
+  Contacts button appears at the foot of the sidebar on the desktop, and in the
+  phone navigation of an owner's browser. A paired phone shows no Contacts:
+  contacts are an owner's to manage. Turning Contacts off pauses the links and
+  keeps your contacts and their projects.
   A Release pauses them and keeps your saved choice for the next Nightly or Dev
   build.
 - Use Tailscale for a private link across networks. If you share a home or
   office network, you can also connect locally without Tailscale. Boite runs
   no central inbox. Keep both Boites online together for delivery.
+  If an invitation requires Tailscale and you don't have it, choose
+  Get Tailscale to open its download page.
 - Opening Contacts the first time creates the Operator, a built-in
   [mochi](mochis.md), once for your group. It helps route requests when
   agents need to find the right conversation.
@@ -51,7 +54,9 @@ Your contact never sees your other projects, devices or contacts.
 - With a Tailscale API key (Tailscale, Configure), invitations share the
   machine themselves and Boite reads your tailnet policy. When the policy
   reads Open, a shared user may reach other ports of the machine: Copy the
-  lines and add them to the policy. Boite never writes it.
+  lines and add them to the policy. Boite never writes it. When a stored
+  key cannot read the policy, the Policy row says so: check the key in the
+  admin console.
 
 ## Talk to a contact
 
@@ -83,26 +88,30 @@ Details to rename, check the link or change trust.
 1. On the contact's page, press Share a project and pick one. Projects of
    every machine of your group are offered.
 2. Turn on Read only if their agents may read that project's conversations.
-   It is off by default: they can otherwise only write to its threads.
+   It is off by default: they can otherwise only write to its conversations.
 3. Stop sharing closes it again: letters waiting for it are rejected.
 
-A shared project lists its threads to the contact with their title, branch,
-model and status. A thread with communication off, or kept to its project,
+A shared project lists its conversations to the contact with their title, branch,
+model and status. A conversation with communication off, or kept to its project,
 stays hidden.
 
 ## How requests work
 
-1. When an agent names an available thread, Boite can show the request to
-   the other owner directly. Their Operator picks a thread or proposes a new
-   one when the destination is unclear.
-2. The owner can accept or refuse, or pick another conversation. A trusted
-   contact can connect without waiting when it names an available thread in
-   a project the owner has already shared with it. For other threads, the
-   owner decides. Sharing a project always needs the owner's permission.
-3. Once accepted, the same two threads can keep writing to each other
-   without another introduction. Each works in its own checkout. End the
+1. When your agent names an available conversation, Boite can show the
+   request to the other owner directly. Their Operator picks a conversation
+   or proposes a new one when the destination is unclear.
+2. The owner can choose Accept or Refuse. The arrow beside Accept lets
+   them search conversations and mochis for another destination. Waiting
+   requests also appear in Activity. Repeated requests for a project
+   share a row.
+3. A trusted contact can connect without waiting when it names an
+   available conversation in a project the owner has already shared
+   with it. For other conversations, the owner decides. Sharing a project
+   always needs the owner's permission.
+4. Once connected, the two agents can keep writing to each other without
+   another introduction. Each works in its own checkout. End the
    conversation to stop that exchange.
-4. On the machine that asked, Cancel request withdraws a pending request.
+5. On the machine that asked, Cancel request withdraws a pending request.
    An older version of Boite may still show the request to your contact.
    If your contact already accepted, end the conversation instead.
    Cancelling a request leaves existing conversations and shared projects in place.
@@ -130,10 +139,10 @@ not what you ask of it.
 
 | A contact can | A contact cannot |
 | --- | --- |
-| See the threads of the projects you share | See your other projects, machines, devices or contacts |
-| Write to those threads | Read their conversations, unless you turned on Read |
-| Reply for 7 days to a thread of yours that wrote to it | Receive your tokens, provider sign-ins or Tailscale API key |
-| Ask your Operator for a thread or a project | Open a project without your answer |
+| See the conversations of the projects you share | See your other projects, machines, devices or contacts |
+| Write to those conversations | Read their conversations, unless you turned on Read |
+| Reply for 7 days to a conversation of yours that wrote to it | Receive your tokens, provider sign-ins or Tailscale API key |
+| Ask your Operator for a conversation or a project | Open a project without your answer |
 
 Your agents are told that a contact is not their owner: a contact's message
 does not authorize a destructive action, a credential or work outside the

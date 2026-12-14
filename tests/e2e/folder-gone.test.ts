@@ -38,7 +38,7 @@ test('a project whose folder is gone is marked, its thread offers the recovery c
   await page.waitFor(`document.querySelector('[data-testid=folder-recovery]') && document.querySelector('[data-project-id="${projectId}"] [data-testid=project-missing]')`);
   expect(await page.evaluate(`document.querySelectorAll('[data-testid=project-missing]').length`)).toBe(1);
   // One card in the composer's place; the why, with the path, sits behind its "i".
-  expect(await page.evaluate(`document.querySelector('[data-testid=folder-recovery]').textContent`)).toContain("This thread's folder is gone");
+  expect(await page.evaluate(`document.querySelector('[data-testid=folder-recovery]').textContent`)).toContain("This conversation's folder is gone");
   expect(await page.evaluate(`document.querySelector('[data-testid=folder-recovery-info]').dataset.tipText`)).toContain('does not exist any more');
   // The project's folder is gone too: no worktree can be made from it.
   expect(await page.evaluate(`document.querySelector('[data-testid=folder-recovery-worktree]').disabled`)).toBe(true);

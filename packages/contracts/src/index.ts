@@ -1,3 +1,5 @@
+import type { DesignRpcMethods, DesignRpcEvents } from './design';
+export * from './design';
 import type { AgentsRpcMethods, AgentsRpcEvents } from './agents';
 import type { AgentMailRpcMethods } from './agent-mail';
 import type { ComposerRpcMethods, ComposerRpcEvents } from './composer';
@@ -61,6 +63,7 @@ import type { TerminalsRpcEvents, TerminalsRpcMethods } from './terminals';
 import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared-projects';
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
 import type { ThreadFolderRpcMethods } from './thread-folder';
+import type { ThreadSnoozeRpcMethods } from './thread-snooze';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -83,6 +86,7 @@ export * from './plugin-source';
 export * from './projects';
 export * from './threads';
 export * from './thread-folder';
+export * from './thread-snooze';
 export * from './rewind';
 export * from './thread-moves';
 export * from './owner-thread';
@@ -147,7 +151,7 @@ export const PROTOCOL_VERSION = 2 as const;
 export { IMAGE_MIME_TYPES, IMAGE_MAX_EDGE, ATTACHMENT_MAX_BYTES, ATTACHMENTS_PER_TURN, ATTACHMENTS_TOTAL_MAX_BYTES, RPC_MAX_FRAME_BYTES } from './attachment-limits.ts';
 export type { ImageMimeType } from './attachment-limits.ts';
 
-export { PREVIEW_REFERENCES_PER_TURN, previewReferencesError, previewPrompt } from './preview';
+export { PREVIEW_REFERENCES_PER_TURN, DESIGN_PIN_REFERENCES_PER_TURN, isDesignPinReference, previewReferencesError, previewPrompt } from './preview';
 export { extractToolPatches, previewToolOutputs, previewToolPart, projectToolDiffs, toolFamily, toolInputDiff, TOOL_OUTPUT_INLINE_CHARS, TOOL_OUTPUT_PREVIEW_CHARS, type ToolFamily } from './message-preview';
 export { BINARY_PATCH_VERIFY_BUDGET, checkGitBinaryHunk, isGitBase85Line, type BinaryHunkStatus } from './git-binary';
 export { previewThinkingPart, ThoughtTitleScan, thoughtTitle, THINKING_INLINE_CHARS, THINKING_PREVIEW_CHARS } from './thought-title.ts';
@@ -159,6 +163,7 @@ export { nativeAgentsOfTool, collectNativeAgents } from './native-agents.ts';
 export { collectProcessAgents, processAgentCommand } from './process-agents.ts';
 
 export interface RpcMethods extends
+  DesignRpcMethods,
   ComposerRpcMethods,
   AgentsRpcMethods,
   AgentMailRpcMethods,
@@ -176,6 +181,7 @@ export interface RpcMethods extends
   ProjectsRpcMethods,
   ThreadsRpcMethods,
   ThreadFolderRpcMethods,
+  ThreadSnoozeRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,
@@ -216,6 +222,7 @@ export type RpcParams<M extends RpcMethodName> = RpcMethods[M]['params'];
 export type RpcResult<M extends RpcMethodName> = RpcMethods[M]['result'];
 
 export interface RpcEvents extends
+  DesignRpcEvents,
   ComposerRpcEvents,
   AgentsRpcEvents,
   WorkflowsRpcEvents,
@@ -282,7 +289,7 @@ export {
   type BuildKind, type ExperimentId, type ExperimentalSetting, type FeatureStage, type FinishedExperimentId, type SettingExperimentId,
 } from './experiments.ts';
 export {
-  AGENT_DAILY_BUDGET, AGENT_NOTIFY, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES,
+  AGENT_DAILY_BUDGET, AGENT_NAME_MAX, AGENT_NOTIFY, AGENT_PICTURE_CODE, AGENT_PICTURE_MAX_BYTES, AGENT_PICTURE_TYPES,
   AGENT_PROJECTS_MAX, AGENT_SETTING_KEYS, AGENT_STATUSES, AGENT_WATCH_MINUTES, isAgentPicture, type AgentNotify,
   agentModelRoute, agentSettingAnswerText, agentSettingProposal, agentSettingValue, builtinSettingRefusal, checkAgentSettingRequest, normalizeAgentSetting, settledAgentSetting,
   type AgentSettingApplyParams, type AgentSettingAsk, type AgentSettingChoice, type AgentSettingContext, type AgentSettingKey, type AgentSettingReading,

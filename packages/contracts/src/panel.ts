@@ -17,11 +17,12 @@ export type PanelSurface =
   | { kind: 'files'; path?: string }
   | { kind: 'diff'; path?: string }
   | { kind: 'browser'; url: string; artifact?: { path: string; port: number } }
+  | { kind: 'design'; slug?: string; frameId?: string }
   | { kind: 'trace' }
   | { kind: 'tasks' }
   | { kind: 'workflow'; runId?: string };
 
-export const PANEL_SURFACE_KINDS = ['file', 'files', 'diff', 'browser', 'trace', 'tasks', 'workflow'] as const;
+export const PANEL_SURFACE_KINDS = ['file', 'files', 'diff', 'browser', 'design', 'trace', 'tasks', 'workflow'] as const;
 
 export interface PanelRpcMethods {
   /**

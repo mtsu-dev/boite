@@ -3,14 +3,15 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-The eight experiments include [Work details](conversations.md#follow-work-as-it-happens),
-the [new thread background](#new-thread-background),
+The nine experiments include [Work details](conversations.md#follow-work-as-it-happens),
+the [new conversation background](#new-conversation-background),
+[Design canvas](design.md),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
 [automatic goals](goals.md#automatic-goals), session import,
 [background compaction](context.md) and the
 [live device stream](devices.md#live-device-stream). With session import on,
 Import a session, in the command palette and a project's menu, opens a Claude
-Code or Codex session started outside Boite as a thread.
+Code or Codex session started outside Boite as a conversation.
 
 ## Where they exist
 
@@ -50,16 +51,16 @@ Dev only.
   back on. Same as the computer, or Same as followed by the machine name,
   restores them all. A machine switch affects every window connected to it.
 
-## New thread background
+## New conversation background
 
-An animated scene plays behind the empty new thread screen, drawn in thin
+An animated scene plays behind the empty new conversation screen, drawn in thin
 dark lines around the heading and the message box: a wire tunnel, a tunnel of
 characters, contour lines or a belt of wire crates. It follows your theme and
 accent colour, and stays dim around the heading so the words remain easy to
 read.
 
-1. In Settings, Experiments, turn on New thread background.
-2. In Settings, Appearance, pick it under New thread background: Off,
+1. In Settings, Experiments, turn on New conversation background.
+2. In Settings, Appearance, pick it under New conversation background: Off,
    Random or one of the four scenes. Random draws a scene each time the
    screen opens, and may draw the same one again.
 

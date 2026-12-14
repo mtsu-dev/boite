@@ -31,14 +31,16 @@ then around an `adb` on your PATH.
    then opens on it.
 2. Press Show on the card "This agent controls a device on" your machine.
    Nothing is captured before that. Hide stops it again.
-3. To open one yourself, press **+** in the Device surface, then Open on the
-   device you want. A platform that is missing says why.
+3. To open one yourself, press Open on the device you want in the Device
+   surface. Once a device is open, **+** lists the others. A platform that is
+   missing says what to install and names the machine that needs it, which
+   matters on a paired phone; press Refresh once it is installed.
 4. On Android, tap or drag on the screen. The bar under it has Back, Home,
    Recent apps, Rotate, Power button, Enter and a delete key. Rotate works on
    an emulator, and on a phone with the live device stream.
 
 On a computer, click the screen, then type. Escape is Back, and the wheel
-scrolls. A phone uses the text field under the screen instead.
+scrolls. Press Escape twice to give the keyboard back to the app. A phone uses the text field under the screen instead.
 
 iOS Simulators are view only in the panel: the agent drives them itself.
 
@@ -73,9 +75,9 @@ get a notification for the request.
 
 Settings, Machines and updates has two lists:
 
-- Windows agents may see: the apps each project may capture without asking. Remove
+- Windows that agents may see: the apps each project may capture without asking. Remove
   one and the next capture asks again.
-- Windows agents never see: names or paths no agent may capture, even with your
+- Windows that agents never see: names or paths no agent may capture, even with your
   permission. Password managers and the Windows sign-in and lock screens are
   always on it.
 

@@ -4,7 +4,7 @@
   import { androidApp, appUpdater, showAppUpdateUi, type AppUpdater, type UpdateChannel } from '../lib/app-update.svelte';
   import { appUpdateInstall } from '../lib/app-update-install.svelte';
   import { updateEverything, type PartState } from '../lib/update-everything.svelte';
-  import { listedName, workspace } from '../lib/workspace.svelte';
+  import { listedName, machineName, workspace } from '../lib/workspace.svelte';
   import { bytes, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import ChannelChoice from './ChannelChoice.svelte';
@@ -26,7 +26,6 @@
   const uid = $props.id();
   let checking = $state(false);
   const app = $derived(native ? updater.snapshot : null);
-  const appError = $derived(app?.phase === 'error' || (app?.phase === 'ready' && app.error !== null));
   const supported = $derived(app?.supported === true);
   /** In a browser, Boite is the machine the page shows. */
   const current = $derived(supported ? app!.currentVersion : workspace.active.core?.version ?? '');
@@ -51,11 +50,17 @@
   const appStartable = $derived(supported && ['available', 'ready', 'error'].includes(app!.phase) && app!.version !== null);
   const canUpdate = $derived(!busy && (restarts ? !updateEverything.localBusy : appStartable || othersStartable));
   const connected = $derived(workspace.machines.some((machine) => machine.store.connection === 'ready'));
+  /** With no updater of its own, the card speaks for the machine the page shows: out of reach, it says so rather than "Up to date". */
+  const shown = $derived(workspace.machines.find((machine) => machine.store === workspace.active));
+  const unreached = $derived(!supported && shown !== undefined && workspace.active.connection !== 'ready');
   /** The core this window's shell started: `autoInstallUpdates` is its setting. */
   const local = $derived(workspace.machines.find((machine) => machine.store.localCore)?.store);
   const autoShown = $derived(supported && local?.owner === true && local.settings !== null && local.settings !== undefined);
   /** The admin policy of this computer decides the app's updates: `off` checks nothing, any value holds the automatic install. */
   const appPolicy = $derived(lockedBy(local?.policy, 'updates.app') ? local?.policy?.values.updates?.app ?? null : null);
+  /** The policy turns the app's updates off: a state the card states, not a failed check. */
+  const policyOff = $derived(supported && appPolicy === 'off');
+  const appError = $derived(!policyOff && (app?.phase === 'error' || (app?.phase === 'ready' && app?.error !== null)));
 
   async function toggleAuto(input: HTMLInputElement) {
     if (!local || !await local.saveSettings({ autoInstallUpdates: input.checked })) input.checked = local?.settings?.autoInstallUpdates === true;
@@ -67,7 +72,9 @@
    * one available here, where its button is.
    */
   function status(): string {
+    if (policyOff) return strings.appUpdate.policyOff;
     if (othersStartable && (!app || !app.supported || app.phase === 'current' || app.phase === 'idle')) return strings.harnessUpdates.availableShort;
+    if (unreached) return fill(strings.machines.offlineLine, { machine: machineName(shown!) });
     if (!app) return strings.serverUpdate.current;
     if (!app.supported) return strings.appUpdate.unsupported;
     switch (app.phase) {
@@ -77,13 +84,13 @@
         return app.total === null
           ? fill(strings.appUpdate.downloaded, { received: bytes(app.received) })
           : fill(strings.appUpdate.downloading, { received: bytes(app.received), total: bytes(app.total) });
-      case 'ready': return app.error ?? strings.updateAll.ready;
+      case 'ready': return updater.errorShown ?? strings.updateAll.ready;
       // On Android nothing waits for agents: the system's own dialog confirms.
       case 'waiting': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.waiting;
       case 'installing': return androidApp() ? strings.appUpdate.androidInstalling : strings.appUpdate.installing;
       case 'current': return strings.serverUpdate.current;
       case 'blocked': return fill(strings.appUpdate.blocked, { version: app.version ?? '' });
-      case 'error': return app.error ?? strings.appUpdate.failed;
+      case 'error': return updater.errorShown ?? strings.appUpdate.failed;
       default: return strings.appUpdate.idle;
     }
   }
@@ -133,15 +140,18 @@
       {#if found}<ArrowRight size={13} aria-hidden="true" /><span class="number target" data-testid="updates-found">{found}</span>{/if}
     </p>
     {#if supported}
-      <ChannelChoice channel={app!.channel} disabled={app!.phase === 'waiting' || app!.phase === 'installing'} onchoose={choose} />
+      <!-- The policy that turns app updates off holds the channel too: the shell checks neither. -->
+      <span class="channel-box">
+        <ChannelChoice channel={app!.channel} disabled={app!.phase === 'waiting' || app!.phase === 'installing' || appPolicy === 'off'} onchoose={choose} />
+        {#if appPolicy === 'off'}<PolicyLock store={local!} keys={['updates.app']} />{/if}
+      </span>
     {/if}
   </div>
   <div class="line">
     <p class="status" class:offer={!appError && (app?.phase === 'available' || app?.phase === 'ready' || othersStartable)}
       class:error={appError} role="status" aria-live="polite" data-testid="app-update-status">
       <span>{status()}</span>
-      {#if appPolicy === 'off'}<PolicyLock store={local!} keys={['updates.app']} />{/if}
-      {#if supported && updater.lastCheckedAt !== null && app!.phase !== 'checking'}<span class="subtle">{fill(strings.appUpdate.lastChecked, { time: time(updater.lastCheckedAt) })}</span>{/if}
+      {#if supported && !policyOff && updater.lastCheckedAt !== null && app!.phase !== 'checking'}<span class="subtle">{fill(strings.appUpdate.lastChecked, { time: time(updater.lastCheckedAt) })}</span>{/if}
       {#if appError && supported}<a class="changelog" href={manualDownload} target="_blank" rel="noopener noreferrer" data-testid="app-update-manual"><span class="ui-label">{strings.appUpdate.manualDownload}</span><ExternalLink size={12} /></a>
       {:else if found}<a class="changelog" href={`${RELEASES}/tag/v${encodeURIComponent(found)}`} target="_blank" rel="noopener noreferrer" data-testid="app-update-changelog"><span class="ui-label">{strings.appUpdate.changelog}</span><ExternalLink size={12} /></a>{/if}
     </p>
@@ -198,6 +208,7 @@
 </section>
 
 <style>
+  .channel-box { display: inline-flex; align-items: center; }
   .updates { display: grid; gap: 10px; padding: 16px 20px; }
   .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-width: 0; }
   p { margin: 0; }
@@ -230,7 +241,7 @@
   .actions :global(.spinning) { animation: spin 1s linear infinite var(--loops); }
   :global(html[data-motion='reduced']) .actions :global(.spinning) { animation: none; }
   @media (prefers-reduced-motion: reduce) { .actions :global(.spinning) { animation: none; } }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .updates { padding: 14px 16px; }
     .actions { width: 100%; }
     .actions button { flex: 1; min-height: var(--touch-target); }

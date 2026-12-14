@@ -43,6 +43,8 @@ export const DEVICE_SECRET_FILE =
  * association scope checks are installed; see docs/internals/contacts.md for permissions.
  */
 export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>([
+  // Paired devices read existing designs and may only append new review pins (author: 'device') inside .boite/designs/<slug>/design.json; they cannot edit, resolve or remove pins, and device pins are quoted as untrusted data.
+  'design.list', 'design.get', 'design.annotate',
   // Paired apps share the owner's composer and its validated, content-addressed attachments.
   'composer.list', 'composer.put', 'composer.asset.put', 'composer.asset.get',
   'composer.listPage', 'composer.get', // Bounded and individual reads of the same composer records.
@@ -190,6 +192,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // moves. A fork in a worktree writes no more than `threads.create` with one,
   // which a device already reaches, and names no path either.
   'threads.rewind',
+  'threads.unrewind', // Puts back only what the device's own `/undo` took out of a thread it can already edit.
   'threads.fork',
   'threads.mergeBack', // A paired owner can return bounded conclusions to the recorded fork source.
   'threads.archive',
@@ -211,6 +214,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // device names a project it already lists, never a path, as for a move.
   'threads.recoverFolder',
   'threads.pin',
+  // Putting a thread off for later is list keeping, as a pin: it runs nothing and the owner can undo it.
+  'threads.snooze',
   'threads.markRead',
   'threads.subscribe',
   'threads.unsubscribe',
@@ -263,6 +268,8 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // is in its project or the core's worktrees (core workdir.ts). `files.write` stays the owner's.
   'git.status', // The changed paths and their counts, what the Changes list draws.
   'git.diff', // Both sides of one changed file against HEAD.
+  'files.changes', // Outside Git, the files the thread's agent changed, read from its own calls.
+  'files.changeDiff', // One of them: the file now and what it held before those calls.
   'files.list', // One directory of the thread's working tree, for the Files tree.
   'files.read', // One file of it: text inline, anything else through a short-lived ticket.
   // Read-only screens.
@@ -297,6 +304,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
 
 /** Push events must not bypass the read permissions enforced on RPC calls. */
 export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
+  'design.updated',
   'composer.updated', // Same metadata composer.list exposes, without attachment bytes or subscription routing.
   'composer.revision', // Point-read hint for a shared composer record.
   'sharedProjects.changed', // Direct delivery only to the connection's exact subscribed association and source.
@@ -321,7 +329,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'turn.started', 'turn.finished',
   'turn.switched', // An update to the divider of a turn the device already reads.
   'turn.toolCompleted',
-  'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated',
+  'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated', 'message.restored',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
   'secret.requested', 'secret.resolved', 'secret.held', // Names, reasons, refs and lifetimes, never a value.
   'scheduler.updated', 'accounts.updated', 'accounts.removed',
@@ -482,6 +490,15 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
+  ['design.list', 'designs stored under .boite/designs/ in its working directory'],
+  ['design.get', 'artboards, tokens and user pins of one design in its working directory'],
+  ['design.create', 'creating a design folder under .boite/designs/ in its working directory'],
+  ['design.save', 'updating layout, edges, tweaks and tokens of a design in its working directory'],
+  ['design.frame.write', 'adding or updating an artboard HTML file under .boite/designs/'],
+  ['design.frame.remove', 'removing an artboard from a design under .boite/designs/'],
+  ['design.annotate', 'adding or resolving design feedback pins inside its thread'],
+  ['design.import', 'converting a Figma, Claude Design or HTML export into .boite/designs/'],
+  ['design.extractSystem', 'reading CSS custom properties from stylesheets in its working directory'],
   ['panel.open', 'showing the user a file, a diff or a page instead of pasting it into the transcript'],
   ['browser.command', 'the headless browser its own conversation has on this machine, which it could start from its shell anyway; never another conversation\'s tabs'],
   ['devices.list', 'the simulators and emulators its SDK lists on this machine; adb and xcrun are already within its shell\'s reach'],
@@ -540,6 +557,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['threads.goal.track', "a reviewed goal on its own thread whose objective is the user's last prompt verbatim, when that prompt holds several requests; refused unless the user turned Automatic goals on"],
   ['git.status', 'what it changed in the working directory, without spawning a git of its own'],
   ['git.diff', 'both sides of one file, for the same reason'],
+  ['files.changes', 'outside Git, what it changed in the working directory, read from its own calls'],
+  ['files.changeDiff', 'both sides of one of those files'],
   ['files.list', 'one directory of the working directory it already runs in'],
   ['files.read', 'one file of it, text inline and anything else through a ticket'],
   // Diagnostics reach an agent anonymized, and only while the owner leaves agentLogAccess on (checked in diagnostics.ts).
@@ -600,7 +619,7 @@ export const APART_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>(
   'resident.view', 'resident.threads', 'resident.thread',
   'agent.where', 'agent.projects', 'agent.state', 'agent.settings',
   'threads.capabilities', 'threads.pullRequests', 'threads.tasks.get', 'threads.tasks.set', 'threads.tasks.change',
-  'files.list', 'files.read', 'git.status', 'git.diff', 'todos.list', 'questions.list', 'browser.command',
+  'files.list', 'files.read', 'git.status', 'git.diff', 'files.changes', 'files.changeDiff', 'todos.list', 'questions.list', 'browser.command',
 ]);
 
 /** What a pass run apart is told to do instead of the action it was refused. */
@@ -730,7 +749,7 @@ export function mayHearEvent(name: RpcEventName, principal: Principal, permissio
 }
 
 /** Events any socket hears only while it is subscribed to the thread they name. */
-export const SUBSCRIBED_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>(['collaboration.changed', 'delegation.changed', 'workflows.changed']);
+export const SUBSCRIBED_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>(['design.updated', 'collaboration.changed', 'delegation.changed', 'workflows.changed']);
 
 /** The thread an event is about, when its payload names one. */
 export function eventThreadId(payload: unknown): string | null {

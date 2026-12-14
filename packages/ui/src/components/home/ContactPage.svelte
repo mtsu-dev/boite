@@ -416,7 +416,7 @@
   :global(.settings .page) .stacked { flex-direction: column; align-items: stretch; gap: 12px; }
   @media (prefers-reduced-motion: reduce) { .name :global(svg) { transition: none; } }
   :global(html[data-motion='reduced']) .name :global(svg) { transition: none; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .who { margin-bottom: 20px; }
     nav button, .topics button { min-height: var(--touch-target); }
     .name :global(svg) { opacity: 1; }

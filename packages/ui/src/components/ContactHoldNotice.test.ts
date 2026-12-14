@@ -27,7 +27,7 @@ test('a thread held by contact mail names the contact and runs again once the ow
   client.holdForContactMail(thread.id, ['Chris']);
   await vi.waitFor(() => expect(notice()).not.toBeNull());
   // One line and its one button; who wrote and why sit behind the notice's "i".
-  expect(notice()!.textContent).toContain('Contact mail holds this thread');
+  expect(notice()!.textContent).toContain('Contact mail holds this conversation');
   expect(notice()!.textContent).not.toContain('Chris');
   notice()!.querySelector<HTMLButtonElement>('[data-testid=contact-hold-info]')!.click();
   flushSync();

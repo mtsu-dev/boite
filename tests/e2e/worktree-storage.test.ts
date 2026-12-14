@@ -41,7 +41,9 @@ test('owners choose storage in desktop and phone settings, with validation and e
   await mode('shared');
   // Each change saves by itself: a shared mode with no folder, then a relative one, are never sent.
   await page.type(id('worktree-storage-directory'), 'relative/path');
-  await page.waitFor(`document.querySelector('${id('worktree-storage')} [data-testid=save-status]')?.dataset.state === 'invalid'`);
+  // A folder is checked once its field is left, and refused under it (WorktreeStorageSetting).
+  await page.evaluate(`document.querySelector('${id('worktree-storage-directory')}').dispatchEvent(new Event('change', { bubbles: true }))`);
+  await page.waitFor(`document.querySelector('${id('worktree-storage-error')}') && document.querySelector('${id('worktree-storage-directory')}').getAttribute('aria-invalid') === 'true'`);
   expect(await page.evaluate(`${state}.settings.worktreeStorage.mode`)).toBe('project');
   await page.type(id('worktree-storage-directory'), 'D:\\Worktrees');
   await page.waitFor(`${state}.settings.worktreeStorage.mode === 'shared' && document.querySelector('${id('worktree-storage')} [data-testid=save-status]')?.dataset.state === 'saved'`);

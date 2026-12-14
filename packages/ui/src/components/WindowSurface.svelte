@@ -173,7 +173,7 @@
   .screen.stale { opacity: .55; }
   img { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px); object-fit: contain; pointer-events: none; -webkit-user-select: none; user-select: none; }
   footer { padding: 10px 16px max(12px, env(safe-area-inset-bottom)); }
-  @media (max-width: 720px) { footer { padding-inline: 12px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { footer { padding-inline: 12px; } }
   /* Last, so it outranks the desktop sizes of the same weight above. */
   @media (pointer: coarse) { .ui-chip { min-height: var(--touch-target); min-width: var(--touch-target); } .card button { min-height: var(--touch-target); } }
 </style>

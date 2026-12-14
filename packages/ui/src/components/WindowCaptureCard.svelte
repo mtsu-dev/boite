@@ -102,5 +102,5 @@
   .kind { flex: none; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .meta { display: flex; gap: 10px; font-size: var(--text-xs); color: var(--color-subtle); }
   .path { font-size: var(--text-xs); color: var(--color-muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  @media (max-width: 720px) { .thumb { width: 88px; height: 56px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .thumb { width: 88px; height: 56px; } }
 </style>

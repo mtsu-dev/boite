@@ -52,10 +52,11 @@ ${CONTROL_HELP}
   view check <file.html>         check at desktop and phone widths without
                                  publishing; save PNGs in the cwd
                                  (--script <checks.js>, --scheme dark|light)
-  preview <file.html>             open a local HTML artifact with its assets
-  preview-close <file.html>       stop serving a local HTML preview
-  open trace|tasks|changes|files|workflow [dir|run-id]
-  status                         git status of the working directory
+  preview <file.html>             open local HTML and its assets
+  preview-close <file.html>       stop the local preview
+  open trace|tasks|changes|files|workflow|design [dir|run-id|slug]
+  design help                    edit artboards
+  status                         git status in this folder
   server check|update|cancel      check or update this server, or cancel the
                                  pending update; no thread needed as owner
   server channel [stable|nightly] its channel; nightly needs --yes
@@ -214,7 +215,7 @@ ${BOT_HELP}
                                  drive a thread from outside it, as the owner
   --                             ends Boite's flags: the words after it are the command's`;
 
-export const DEFAULT_HELP = new Set(['bot', 'contacts', 'secret', 'team', 'view', 'window', 'workflow']);
+export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'secret', 'team', 'view', 'window', 'workflow']);
 const FAMILY_HELP = {
   browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', logs: 'LOGS_HELP',
   transcripts: 'TRANSCRIPTS_HELP',
@@ -246,6 +247,7 @@ export async function cliHelp([command, action]: string[], version = CORE_VERSIO
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];
   if (command === 'desktop') return (await import('./desktop-cli.ts')).DESKTOP_HELP;
   if (command === 'team') return (await (await families()).teamCli()).TEAM_HELP;
+  if (command === 'design') return (await (await families()).designCli()).DESIGN_HELP;
   const name = commandName(command);
   if (name === 'mochi' && action === 'mail') return (await families()).MAIL_HELP;
   const entries = usageEntries(name, commandName(action) || undefined);

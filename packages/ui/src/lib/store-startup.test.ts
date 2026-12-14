@@ -29,7 +29,14 @@ test('typing prepares without publishing or sending and Send claims the same wor
   const prepared = await client.call('drafts.prepare', params);
   expect(store.threads.some(row => row.id === prepared.threadId)).toBe(false);
   expect(callsOf(spy, 'turns.start')).toHaveLength(0);
-  expect(await store.submit('First prompt', choice)).toBe(true);
+  const original = store.draft;
+  await vi.waitFor(() => expect(store.preparedFolder(original)).toBe(params.preparationId));
+  const sending = store.submit('First prompt', choice, [image]);
+  flushSync();
+  const duringSend = store.preparedFolder(original);
+  expect(await sending).toBe(true);
+  expect(duringSend).toBe(params.preparationId);
+  expect(store.preparedFolder(original)).toBeNull();
   expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId: params.preparationId, subscribe: true });
   expect(store.openThread?.id).toBe(prepared.threadId);
 });
@@ -71,7 +78,8 @@ test('abandoning an in-flight preparation releases its exact id again after the 
   expect(store.threads.some(row => row.id === 'stale-thread')).toBe(false);
 });
 
-test('sending a draft after removing Drafts restores the project without claiming a stale preparation', async ({ ready }) => {
+// Drafts cannot leave Boite: the refused removal leaves the draft where it was, and its send lands there.
+test('removing Drafts is refused, and a draft sent after it lands in the drafts as before', async ({ ready }) => {
   visible();
   const { store, client } = await ready();
   const spy = vi.spyOn(client, 'call');
@@ -84,15 +92,14 @@ test('sending a draft after removing Drafts restores the project without claimin
   await vi.waitFor(() => expect(store.draftsProject?.id).toBe(first.projectId));
   // The draft has no project of its own: it lists under the drafts.
   expect(store.draftEntries.find(entry => entry.active)).toMatchObject({ projectId: first.projectId });
-  const oldPreparations = callsOf(spy, 'drafts.prepare').map(([, params]) => (params as RpcParams<'drafts.prepare'>).preparationId);
   await store.removeProject(first.projectId);
-  expect(store.draft).toMatchObject({ projectId: null });
+  expect(store.error).toContain('the drafts project cannot be removed');
+  expect(store.draftsProject?.id).toBe(first.projectId);
   expect(store.composerStates[DRAFT_STASH_KEY]?.text).toBe('Sort my photos');
+  store.error = null;
   expect(await store.submit('Sort my photos', store.draftChoice!)).toBe(true);
   const created = callsOf(spy, 'threads.create').at(-1)![1] as RpcParams<'threads.create'>;
   expect(created.projectId).toBe(first.projectId);
-  expect(created.projectId).toBe(store.draftsProject?.id);
-  expect(oldPreparations).not.toContain(created.preparationId);
   expect(store.error).toBeNull();
 });
 
@@ -242,12 +249,13 @@ test('pending preparation and uploads never hold Send', async ({ ready }) => {
   flushSync();
   await vi.waitFor(() => { expect(callsOf(spy, 'drafts.prepare')).toHaveLength(1); expect(callsOf(spy, 'attachments.upload')).toHaveLength(1); });
   expect(await store.submit('Send now', choice, [image])).toBe(true);
-  expect(callsOf(spy, 'threads.create')[0]![1]).not.toHaveProperty('preparationId');
   expect(callsOf(spy, 'turns.start')[0]![1]).toMatchObject({ attachments: [image] });
   const { preparationId } = callsOf(spy, 'drafts.prepare')[0]![1] as RpcParams<'drafts.prepare'>;
+  expect(callsOf(spy, 'threads.create')[0]![1]).toMatchObject({ preparationId });
   resolvePrepare({ preparationId, threadId: 'unused' });
   resolveUpload({ id: 'unused-upload' });
   await vi.waitFor(() => expect(callsOf(spy, 'attachments.release')).toContainEqual(['attachments.release', { ids: ['unused-upload'] }]));
+  expect(callsOf(spy, 'drafts.release')).not.toContainEqual(['drafts.release', { preparationId }]);
 });
 
 test('submitAndDraft preserves the new draft when creation hydration completes late', async ({ ready }) => {

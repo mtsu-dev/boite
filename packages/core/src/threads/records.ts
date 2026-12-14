@@ -5,6 +5,7 @@ import { backgroundWait, projectToolDiffs, pullRequestWatchWaits, threadActive, 
 import type { BackgroundTask, BackgroundWait, MessageId, MessagePart, MoveNotice, PluginActor, RpcParams, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { notFound } from '../errors.ts';
+import { runningWaited } from '../journal/turn-rows.ts';
 
 /** The journalled tool call a client names by message and tool id, in a thread it can read. */
 function journalledTool(core: Core, params: { threadId: ThreadId; messageId: MessageId; toolId: string }): Extract<MessagePart, { type: 'tool' }> {
@@ -89,6 +90,7 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     runningSince: busy ? core.journal.runningSince(thread.id) : null,
     // A watch still waiting on checks carries the request on, like a monitor.
     requestSince: busy || tasks.length > 0 || watches.some(pullRequestWatchWaits) ? core.journal.requestSince(thread.id) : null,
+    waited: busy ? runningWaited(core.journal.db, thread.id) : null,
     progress: busy ? core.threads?.progress?.get(thread.id) ?? null : null,
     backgroundWork: tasks.length === 0 ? null : { kinds: tasks.map(task => task.kind), since: Math.min(...tasks.map(task => task.startedAt)) },
     backgroundWait: wait,
@@ -108,6 +110,8 @@ export function withLoad(core: Core, thread: ThreadSummary, options?: { delegati
     recovery: core.threads?.resumes?.recoveryOf(thread) ?? null,
     pullRequestWatches: watches,
     wake: core.wakes?.of(thread.id) ?? null,
+    // Null, not absent, once it comes back, as above.
+    snoozedUntil: thread.archived ? null : core.snoozes?.of(thread.id) ?? null,
   };
 }
 

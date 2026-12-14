@@ -4,6 +4,7 @@ import { RpcFailure } from '../client';
 import { heardSettings } from '../experiments';
 import type {
   KeybindingCommand,
+  KeybindingEntry,
   Keybindings,
   PolicyState,
   RpcParams,
@@ -175,11 +176,11 @@ export class CoreSettings {
   }
 
   /**
-   * A chord for one command, null for none, or `default` to take the command
+   * The keys of one command (a chord, a list of keys), null for none, or `default` to take the command
    * out of the file. The refusal comes back for the row that asked, not as
    * the app's error.
    */
-  async setKeybinding(id: KeybindingCommand, chord: string | null | 'default'): Promise<string | null> {
+  async setKeybinding(id: KeybindingCommand, chord: KeybindingEntry | 'default'): Promise<string | null> {
     const client = this.ctx.client;
     if (!client) return strings.connection.unavailable;
     try {
@@ -219,8 +220,9 @@ export class CoreSettings {
   // Telemetry
   // -------------------------------------------------------------------------
 
-  telemetryState(): Promise<TelemetryState> {
-    return this.#telemetryCall('telemetry.state', {});
+  /** `toast` off for a read the user did not ask for, such as the quiet-moment question's (TelemetryAsk.svelte). */
+  telemetryState(toast = true): Promise<TelemetryState> {
+    return this.#telemetryCall('telemetry.state', {}, toast);
   }
 
   configureTelemetry(mode: TelemetryState['mode'], countChoice = true): Promise<TelemetryState> {
@@ -228,21 +230,22 @@ export class CoreSettings {
     return this.#telemetryCall('telemetry.configure', { mode, countChoice: countChoice && mode !== 'off' });
   }
 
+  /** The privacy card says a refusal of its own buttons beside them, without a toast. */
   retryTelemetryDeletion(): Promise<TelemetryState> {
-    return this.#telemetryCall('telemetry.retryForget', {});
+    return this.#telemetryCall('telemetry.retryForget', {}, false);
   }
 
   exportTelemetry(): Promise<Record<string, unknown>> {
-    return this.#telemetryCall('telemetry.export', {});
+    return this.#telemetryCall('telemetry.export', {}, false);
   }
 
-  async #telemetryCall<M extends 'telemetry.state' | 'telemetry.configure' | 'telemetry.retryForget' | 'telemetry.export'>(method: M, params: RpcParams<M>): Promise<RpcResult<M>> {
+  async #telemetryCall<M extends 'telemetry.state' | 'telemetry.configure' | 'telemetry.retryForget' | 'telemetry.export'>(method: M, params: RpcParams<M>, toast = true): Promise<RpcResult<M>> {
     const client = this.ctx.client;
     try {
       if (!client || !this.ctx.store.owner) throw new Error(strings.rightPanel.ownerOnly);
       return await client.call(method, params);
     } catch (error) {
-      if (this.ctx.client === client) this.ctx.fail(error);
+      if (toast && this.ctx.client === client) this.ctx.fail(error);
       throw error;
     }
   }

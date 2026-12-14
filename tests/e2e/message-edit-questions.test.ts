@@ -52,7 +52,7 @@ test('desktop and paired phone replace an edited message and silently skip a que
         await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
       }
-      await page.waitFor(`matchMedia('(max-width: 720px)').matches === ${mobile} && [...document.querySelectorAll('[data-testid=message-edit]')].at(-1)?.getBoundingClientRect().height > 0`);
+      await page.waitFor(`matchMedia('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)').matches === ${mobile} && [...document.querySelectorAll('[data-testid=message-edit]')].at(-1)?.getBoundingClientRect().height > 0`);
       await capture(page, `message-targets-${mobile ? 'phone' : 'desktop'}.png`);
       if (mobile) {
         const targets = await page.evaluate<{ editWidth: boolean; editHeight: boolean; inputHeight: number }>(`(() => {

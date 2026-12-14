@@ -7,7 +7,7 @@ export const strings = {
     filter: 'Loaded rows',
     filterHint: 'Filter the loaded rows',
     reading: 'Reading this directory',
-    empty: 'This directory is empty',
+    empty: "This conversation's folder is empty",
     noMatch: 'No loaded row matches',
     // A miss in the loaded rows offers a walk of the whole working directory, which a remote machine answers slowly.
     searchProject: 'Search the whole project',
@@ -23,7 +23,11 @@ export const strings = {
     readFailed: 'This file could not be read. {reason}',
     notFound: 'File not found',
     notFoundDetail: 'Boite looked for {path} in {folder}.',
+    notRegular: 'This file cannot be opened',
+    notRegularDetail: '{path} is not a regular file: a socket, a pipe or a device has no text to show.',
     writeFailed: 'This file could not be saved. {reason}',
+    writeDenied: 'Your account is not allowed to change it.',
+    readDenied: 'Your account is not allowed to read it.',
     readingFile: 'Reading this file',
     noFile: 'This tab carries no path',
     truncated: 'This file was cut short at its size limit, so what is below is not the whole file and cannot be saved.',
@@ -42,6 +46,7 @@ export const strings = {
     natural: '{width} x {height}',
     picture: 'The picture of this file',
     download: 'Download this file',
-    binary: 'Nothing here reads as text.'
+    binary: 'Nothing here reads as text.',
+    archive: 'A compressed file: download it to unpack it.'
   }
 } as const;

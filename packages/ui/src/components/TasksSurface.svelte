@@ -1,12 +1,12 @@
 <script lang="ts">
   import { ChevronRight, Circle, CircleCheck, CircleDot, Ellipsis, GitPullRequest, Plus, Repeat, Target, Trash2, X } from '@lucide/svelte';
-  import type { SharedBoardCommand, SharedProjectScope, Todo } from '@boite/contracts';
+  import { TODO_TEXT_MAX, type SharedBoardCommand, type SharedProjectScope, type Todo } from '@boite/contracts';
   import { secureId } from '../lib/secure-id';
   import { watchStatus } from '../lib/pull-request-watch';
   import InfoTip from './InfoTip.svelte';
   import GoalChecklist from './GoalChecklistLoader.svelte';
   import SurfaceHead from './SurfaceHead.svelte';
-  import { time } from '../lib/format';
+  import { count as countText, time } from '../lib/format';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { contextMenu } from '../lib/context-menu.svelte';
@@ -33,15 +33,19 @@
   let activityLabel = $derived(activity?.goal && !activity.loop ? strings.activity.goal : activity?.loop && !activity.goal ? strings.activity.loop : strings.tasks.goalSection);
   /** A `/goal2`'s reviews, newest first, with what each reviewer found: the bar keeps only their dots. */
   let verdicts = $derived([...(activity?.goal?.review?.verdicts ?? [])].reverse());
-  let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []) : []);
-  /** The head says what the board holds, by state, so its name on the door is not repeated. */
-  let headline = $derived.by(() => {
+  /** A card removed on the board leaves here too while its Undo is offered. */
+  let todos = $derived(thread?.projectId ? (store.todos[thread.projectId] ?? []).filter((todo) => !store.removingTodos.includes(todo.id)) : []);
+  /**
+   * The head says what the board holds, by state, so its name on the door is not repeated. An empty board leaves it
+   * blank: the Project todos section already says there is none.
+   */
+  let headParts = $derived.by(() => {
     const count = (status: Todo['status']) => todos.filter((todo) => todo.status === status).length;
-    const parts = ([['open', strings.tasks.headOpen], ['claimed', strings.tasks.headWaiting], ['done', strings.tasks.headDone]] as const)
-      .map(([status, text]) => [count(status), text] as const)
+    const parts = ([['open', strings.tasks.headOpen, strings.tasks.headOpen], ['claimed', strings.tasks.headWaiting, strings.tasks.headWaiting], ['done', strings.tasks.headDoneOne, strings.tasks.headDone]] as const)
+      .map(([status, one, many]) => [count(status), one, many] as const)
       .filter(([n]) => n > 0)
-      .map(([n, text]) => fill(text, { count: String(n) }));
-    return parts.length ? parts.join(', ') : strings.tasks.noTodos;
+      .map(([n, one, many]) => fill(n === 1 ? one : many, { count: String(n) }));
+    return parts;
   });
 
   // The project's list is the same for every thread of it, so it is read once
@@ -51,10 +55,13 @@
     if (id) void store.loadTodos(id);
   });
 
+  /** Over the core's limit the title stays in the field and the line under it says so; Enter and + add nothing. */
+  let tooLong = $derived(draft.trim().length > TODO_TEXT_MAX);
+
   async function add(): Promise<void> {
     const id = thread?.id;
     const text = draft.trim();
-    if (!id || text.length === 0) return;
+    if (!id || text.length === 0 || tooLong) return;
     draft = '';
     await store.addTodo(id, text);
   }
@@ -107,7 +114,8 @@
   }
 </script>
 
-<SurfaceHead><h2 class="ui-label head-line" data-testid="tasks-head">{headline}</h2></SurfaceHead>
+<!-- Each count shrinks on its own, its number first: a narrow strip reads "3 à f…, 1 fait", never "3 à faire, …". -->
+<SurfaceHead>{#if headParts.length}<h2 class="ui-label head-line" title={headParts.join(', ')} data-testid="tasks-head">{#each headParts as part, index (part)}{#if index}{' '}{/if}<span class="head-part">{part}{index < headParts.length - 1 ? ',' : ''}</span>{/each}</h2>{/if}</SurfaceHead>
 <div class="tasks-surface" data-testid="tasks-panel">
   <section>
     <button
@@ -148,7 +156,7 @@
               {#if listed.length > 0}
                 <div class="progress-row" data-testid="tasks-checklist-progress">
                   <progress max={listed.length} value={ticked} aria-hidden="true"></progress>
-                  <span class="meta ui-label">{fill(strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
+                  <span class="meta ui-label">{fill(ticked < 2 ? strings.activity.checklistCountOne : strings.activity.checklistCount, { done: String(ticked), total: String(listed.length) })}</span>
                 </div>
               {/if}
               <GoalChecklist {store} {checklist} dense />
@@ -317,6 +325,8 @@
             bind:value={draft}
             placeholder={strings.tasks.addPlaceholder}
             aria-label={strings.tasks.addPlaceholder}
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? `${sectionId}-too-long` : undefined}
             data-testid="todo-input"
           />
           <button
@@ -325,11 +335,16 @@
             title={strings.tasks.add}
             aria-label={strings.tasks.add}
             data-testid="todo-add"
-            disabled={draft.trim().length === 0}
+            disabled={draft.trim().length === 0 || tooLong}
           >
             <Plus size={13} strokeWidth={1.75} />
           </button>
         </form>
+        {#if tooLong}
+          <p class="too-long" id="{sectionId}-too-long" role="alert" data-testid="todo-too-long">
+            {fill(strings.tasks.tooLong, { max: countText(TODO_TEXT_MAX), count: countText(draft.trim().length) })}
+          </p>
+        {/if}
         {#each todos as todo (JSON.stringify([todo.shared?.sharedProjectId, todo.id]))}
           <div class="line todo" class:muted={todo.status === 'done'} data-testid="todo-row" data-status={todo.status}
             role="group" aria-label={todo.text} oncontextmenu={(event) => todoMenu(event, todo)} use:longPress>
@@ -421,7 +436,8 @@
 </div>
 
 <style>
-  .head-line { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 500; }
+  .head-line { display: flex; gap: .3em; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; color: var(--color-foreground); font-size: var(--text-sm); font-weight: 500; }
+  .head-part { min-width: 2.5ch; overflow: hidden; text-overflow: ellipsis; }
   .tasks-surface {
     display: flex;
     flex-direction: column;
@@ -724,6 +740,9 @@
     font-size: var(--text-sm);
   }
 
+  .composer input[aria-invalid='true'] { border-color: var(--color-danger); }
+  .too-long { margin: 0 0 6px; color: var(--color-danger); font-size: var(--text-xs); }
+
   /* As tall as its field: the small button looked disabled beside it. */
   .composer .add {
     flex: none;
@@ -773,7 +792,7 @@
     }
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer input { font-size: var(--text-md); }
   }
 </style>

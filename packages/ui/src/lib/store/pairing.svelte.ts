@@ -48,6 +48,17 @@ export class Pairing {
     this.deviceInvite = null;
   }
 
+  /** Closing the card: the link it showed, unused, lets nobody in from then on. A core from before that keeps it until it expires. */
+  cancelDeviceInvite(): void {
+    const invite = this.deviceInvite;
+    const client = this.ctx.client;
+    this.closeDeviceInvite();
+    if (!invite || !client) return;
+    client.call('group.cancelDevice', { url: invite.url }).catch((error: unknown) => {
+      if (client === this.ctx.client && !(error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound)) this.ctx.fail(error);
+    });
+  }
+
   /** Takes a phone or a browser out of the group, on every machine. */
   revokeDevice(id: string): Promise<boolean> {
     return this.#change((client) => client.call('group.revokeDevice', { id }));
@@ -107,8 +118,11 @@ export class Pairing {
     }
   }
 
-  /** True once the core answered; a refusal is the store's error and leaves the group as it was. */
-  async #change(work: (client: Client) => Promise<Group | null>): Promise<boolean> {
+  /**
+   * True once the core answered; a refusal is the store's error and leaves the group as it was. A caller that shows
+   * the refusal beside its own field takes it in `refused` instead.
+   */
+  async #change(work: (client: Client) => Promise<Group | null>, refused?: (error: unknown) => void): Promise<boolean> {
     const client = this.ctx.client;
     if (!client) return false;
     try {
@@ -119,7 +133,7 @@ export class Pairing {
       this.ungrouped = group === null;
       return true;
     } catch (error) {
-      if (client === this.ctx.client) this.ctx.fail(error);
+      if (client === this.ctx.client) { if (refused) refused(error); else this.ctx.fail(error); }
       return false;
     }
   }
@@ -128,8 +142,8 @@ export class Pairing {
     return this.#change((client) => client.call('group.create', { name }));
   }
 
-  joinGroup(invite: string): Promise<boolean> {
-    return this.#change((client) => client.call('group.join', { invite }));
+  joinGroup(invite: string, refused?: (error: unknown) => void): Promise<boolean> {
+    return this.#change((client) => client.call('group.join', { invite }), refused);
   }
 
   renameGroup(name: string): Promise<boolean> {

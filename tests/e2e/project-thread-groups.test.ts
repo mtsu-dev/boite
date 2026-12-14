@@ -77,8 +77,8 @@ for (const width of [1280, 390]) {
       await option('other');
       await page.waitFor(`!document.querySelector('${root} ${id('project-shelf-toggle')}') && document.querySelector('${root} [data-project-id="${empty}"]')`);
       if (width < 720) {
-        // A project's own switches stay on the desktop: the phone's panel holds the view and the groups.
-        expect(await page.evaluate(`document.querySelector('${menu} [data-value=merged], ${menu} [data-value="order:manual"]') === null`)).toBe(true);
+        // A project's own switches stay on the desktop: the phone's panel holds the view, the groups and the order.
+        expect(await page.evaluate(`document.querySelector('${menu} [data-value=merged]') === null && !!document.querySelector('${menu} [data-value="order:manual"]')`)).toBe(true);
         await shot('projects-visible');
       } else {
         await option('merged');

@@ -2,7 +2,7 @@ import { RELEASE_VERSION } from '../release';
 import { parseGroupRelayUrl, RpcErrorCode, type CoreInfo, type ListCursor, type Principal, type ThreadId, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, WsClient, type Client, type ClientState, type ObservableClient } from '../client';
 import { confirm } from '../confirm.svelte';
-import { deviceLabel, noteThisComputer } from '../device';
+import { deviceLabel, deviceName, noteThisComputer } from '../device';
 import { deviceKey } from '../device-key';
 import { clearStoredEndpoint, droppedSince, relayKeyFor, rememberDevice, revokeDeviceKey, forgetGroupOf, rememberSession, refreshLocalEnvironment, removeBrought, fromTauri, shellEndpointError, takeShellRestartGeneration, restartTauriCore, parsePairingLink, readEnvironments, removeEnvironment, revokeEnvironment, resolveEndpoint, servesThisPage, storeEndpoint, upsertEnvironment, type Endpoint, type StoredEnvironment } from '../endpoint';
 import { onboardingSeen } from '../onboarding';
@@ -12,7 +12,7 @@ import { reconcileRows, unlistedPanels } from '../thread-rows';
 import { work } from '../work-prefs.svelte';
 import { installStatesOf } from './accounts.svelte';
 import type { StoreContext } from './context';
-import { heardBuild } from '../experiments';
+import { heardBuild, isExperimentEnabled } from '../experiments';
 import { SETTINGS_TABS, type SettingsTab } from '../settings-tabs';
 import { retainRows, type SnapshotRead } from './snapshot-reads';
 import { applyThreadChanges, readThreadList } from './thread-list';
@@ -201,6 +201,7 @@ export class Connection {
             activityDemo: params.get('activity') === '1',
             folderGoneDemo: params.get('folderGone') === '1',
             uninstalled: params.get('uninstalled') === '1',
+            freeAgent: params.get('free') === '1',
             ...(params.get('version') ? { version: params.get('version')! } : {}),
             ...(params.get('coreid') ? { coreId: params.get('coreid')! } : {}),
             ...(params.get('principal') === 'session' ? { principal: 'session' as const } : {}),
@@ -250,6 +251,7 @@ export class Connection {
     const name = cut < 0 ? kind : kind.slice(0, cut);
     const path = cut < 0 ? '' : kind.slice(cut + 1);
     if (name === 'changes') panel.openChanges(path === '' ? undefined : path);
+    else if (name === 'design' && isExperimentEnabled('design')) panel.openDesign(path === '' ? undefined : path);
     else if (name === 'files') panel.openFiles(path === '' ? undefined : path);
     else if (name === 'file' && path !== '') panel.openFile(path);
     else if (name === 'tasks') panel.openTasks();
@@ -366,7 +368,8 @@ export class Connection {
       },
       clientName: desktopShell() ? 'shell' : 'pwa',
       version: UI_VERSION,
-      device: deviceLabel
+      device: deviceLabel,
+      deviceName
     });
     this.ctx.store.attach(client, this.startup.keepsPreview(endpoint));
     this.startup.attach(endpoint, client, startupThread !== undefined && !repairing, startupThread ?? null, knownCore);
@@ -596,7 +599,7 @@ export class Connection {
     try {
       const key = await deviceKey();
       if (this.ctx.client !== client) return;
-      await client.call('group.enrollDevice', { ...key.enroll(core.coreId), name: deviceLabel() ?? 'browser' });
+      await client.call('group.enrollDevice', { ...key.enroll(core.coreId), name: deviceName() ?? 'browser' });
       if (this.ctx.client !== client) return;
       this.environments = rememberDevice(url, core.coreId);
       this.startup.credential({ url, token: '', paired: true, signs: core.coreId }, client);

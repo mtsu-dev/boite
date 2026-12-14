@@ -21,6 +21,11 @@ export const strings = {
     via: 'via {name}',
     quotasFailed: 'Could not read the {name} limits: {error}',
     quotasEmpty: '{name} reports no limits yet.',
+    /** The gateway's known read failures, which the core states in English. */
+    quotasUnreachable: 'The configured API URL does not answer.',
+    quotasStatus: 'The gateway answered HTTP {status}.',
+    /** A URL field the browser would refuse, said under that field. */
+    badUrl: 'Enter a full address starting with http:// or https://.',
     /** An entry that stands for several gateway accounts, as their average. */
     averageOne: '{name} · 1 account',
     average: '{name} · {count} accounts',

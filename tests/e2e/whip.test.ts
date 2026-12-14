@@ -229,65 +229,13 @@ test('Whip desktop controls animate, release and respect reduced motion', async 
   expect(await page.evaluate(`getComputedStyle(document.getElementById('app')).transform`)).toBe('none');
 }, 45_000);
 
-test('Whip phone controls stay reachable with agents and disable mid-hit', async () => {
+test('the Whip stays off the phone, where its bare icon read as a list action', async () => {
   await enableWhip();
   await page.navigate(url);
   await page.waitFor(`document.querySelector('${button}')`);
-  button = '[data-testid=whip-button-mobile]';
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await mobileAction(page, 'mobile-activity');
-  await page.waitFor('document.querySelector("[data-testid=whip-button-mobile]")');
   await settled();
-  expect(await page.evaluate(`(() => {
-    const rect = document.querySelector('${button}').getBoundingClientRect();
-    const header = document.querySelector('[data-testid=mobile-header]').getBoundingClientRect();
-    return rect.left >= header.left && rect.right <= header.right && rect.top >= header.top && rect.bottom <= header.bottom && rect.width >= 44 && rect.height >= 44;
-  })()`)).toBe(true);
-  await page.screenshot(join(import.meta.dir, '.artifacts', 'whip-phone.png'));
-  // The phone control lives in a list's header (Activity here: the thread list's row is full); the bottom bar holds only the places.
-  expect(await page.evaluate(`!document.querySelector('[data-testid=mobile-tabs] [data-testid=whip-button-mobile]')`)).toBe(true);
-  // The phone's own Appearance page, as its settings row opens it.
-  await page.evaluate(`__boiteTest.workspace.active.showSettings('appearance')`);
-  await page.waitFor(`document.querySelector('${toggle}')`);
-  await page.navigate(url);
-  await mobileAction(page, 'mobile-activity');
-  await page.waitFor('document.querySelector("[data-testid=mobile-agents]")');
-  await settled();
-  expect(await page.evaluate(`(() => {
-    const whip = document.querySelector('${button}').getBoundingClientRect();
-    const agents = document.querySelector('[data-testid=mobile-agents]');
-    const tabs = document.querySelector('[data-testid=mobile-tabs]');
-    return tabs.contains(agents) && whip.width >= 44 && whip.height >= 44;
-  })()`)).toBe(true);
-  await page.screenshot(join(import.meta.dir, '.artifacts', 'whip-agents-phone.png'));
-  expect(await shake()).toBe(true);
-  await verifyRope('whip-rope-phone.png', true);
-  await mobileAction(page, 'mobile-activity');
-  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await page.click(button);
-  expect(await page.evaluate(`document.getElementById('app').getAnimations().length`)).toBe(0);
-  expect(await page.evaluate(`document.querySelector('[data-testid=whip-canvas]') === null`)).toBe(true);
-  // The phone's own Appearance page, as its settings row opens it.
-  await page.evaluate(`__boiteTest.workspace.active.showSettings('appearance')`);
-  await page.waitFor(`document.querySelector('${toggle}')`);
-  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-  // Switching the Whip off mid-hit stops the shake with the rope. The phone's
-  // Settings is a page over the list, so the hit starts from the list's header and
-  // its Appearance page opens while the shake still runs.
-  await mobileAction(page, 'mobile-activity');
-  expect(await page.evaluate(`(async () => {
-    const running = await ${crack()};
-    if (!running) return 'no shake';
-    __boiteTest.workspace.active.showSettings('appearance');
-    while (!document.querySelector('${toggle}') && running.playState === 'running') await new Promise(resolve => requestAnimationFrame(resolve));
-    if (running.playState !== 'running') return 'hit ended before the switch';
-    document.querySelector('${toggle}').click();
-    return 'cracked';
-  })()`)).toBe('cracked');
-  await mobileAction(page, 'mobile-activity');
-  await page.waitFor(`document.querySelector('${button}') === null`);
-  expect(await page.evaluate(`document.querySelector('[data-testid=whip-canvas]') === null`)).toBe(true);
-  expect(await page.evaluate(`document.getElementById('app').getAnimations().length`)).toBe(0);
-  expect(await page.evaluate('JSON.parse(localStorage.getItem("boite.features")).whip')).toBe(false);
+  expect(await page.evaluate(`document.querySelector('[data-testid=mobile-header]') !== null && document.querySelector('.whip') === null`)).toBe(true);
   expect(page.errors()).toEqual([]);
 }, 45_000);

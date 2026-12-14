@@ -101,6 +101,7 @@ import { FakeWorkflows } from './workflows';
 import { initialDesktopUpdate, initialServerUpdate } from './server-update';
 import { observeLog } from './logs';
 import { addGoalCard, agentTodos, followGoal, unlinkGoalCards } from './todos';
+import type { FakeDesignRecord } from './design';
 import { applyPolicy, lockedSettingsOf, policyFixture } from './policy';
 import type { FakeWorktree } from './worktrees';
 import { workflowThere, type DelegationRow } from './delegation-machine';
@@ -161,6 +162,11 @@ export interface FakeClientOptions {
   loadTickMs?: number;
   /** A fresh machine with no agents, accounts or projects, for the setup flow. */
   uninstalled?: boolean;
+  /**
+   * With `uninstalled`: OpenCode 2 is there with nobody signed in, as a fresh
+   * install finds it, and the test agent Echo stays. `?fake=1&uninstalled=1&free=1`.
+   */
+  freeAgent?: boolean;
   /** Adds a deterministic active team for visual checks on `?fake=1&team=1`. */
   delegationDemo?: boolean;
   /** That team's workflow is a fix and review loop in its second round instead, on `?fake=1&team=1&loop=1`. */
@@ -239,6 +245,7 @@ function tokenStream(): number | undefined {
 type Rest<F> = F extends (ctx: FakeContext, ...rest: infer R) => unknown ? R : never;
 
 export class FakeContext {
+  readonly designs = new Map<string, Map<string, FakeDesignRecord>>();
   readonly composerClientId = secureId();
   readonly composer: FakeComposerState;
   hasProtectedInput(threadId: ThreadId): boolean {
@@ -396,7 +403,7 @@ export class FakeContext {
   }
 
   speech: SpeechConfig = { engine: 'local', language: '', apiProvider: 'groq', fallback: false, executable: '', modelPath: '', model: FAKE_SPEECH_MODEL };
-  readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
+  readonly speechStatus: SpeechStatus = { revision: 'fake-voice', engine: 'local', ready: true, localReady: true, groqKeySet: false, openrouterKeySet: false, groqKeyState: 'unchecked', openrouterKeyState: 'unchecked', installing: false, downloadedBytes: 0, totalBytes: 0, error: null, canInstallRuntime: true, models: fakeSpeechModels(), downloading: null, runtimeOutdated: false };
   readonly speechRequests = new Map<string, symbol>();
   /** A file with one moved chord, one taken away, and one line the core refused. */
   keybindings: Keybindings = {
@@ -421,8 +428,11 @@ export class FakeContext {
   /** The request itself is kept beside its resolver, which is what `permissions.list` answers with. */
   readonly pendingPermissions = new Map<
     string,
-    { request: PermissionRequest; resolve: (decision: 'allow' | 'deny') => void }
+    /** `unanswered`: the turn was stopped with the card open, nobody denied it. */
+    { request: PermissionRequest; resolve: (decision: 'allow' | 'deny', unanswered?: boolean) => void }
   >();
+  /** The calls the user chose to always allow, per conversation, until its mode changes (`rememberedCall`). */
+  readonly alwaysAllowed = new Map<ThreadId, Set<string>>();
   /** Same shape for the questions: the request kept beside what settles it. */
   readonly pendingQuestions = new Map<
     string,
@@ -666,8 +676,9 @@ export class FakeContext {
       trace: os === 'windows' ? {
         os,
         mode: 'events',
+        reason: 'jobs',
         note: 'Job object completion port: every process this thread launched is reported exactly, including the ones its children launched.'
-      } : { os, mode: 'poll', note: 'direct children only; Job Objects are Windows-only' }
+      } : { os, mode: 'poll', reason: 'children', note: 'direct children only; Job Objects are Windows-only' }
     };
     this.scheduler = {
       running: [],

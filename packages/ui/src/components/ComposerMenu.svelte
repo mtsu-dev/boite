@@ -3,13 +3,15 @@
   import { floating } from '../lib/floating';
   import { fitMenu } from '../lib/menu-fit';
   import type { PaletteItem } from '../lib/palette';
+  import { moreBelow } from '../lib/scroll-cue';
+  import { phoneMedia } from '../lib/viewport';
 
   /**
    * The list that pops over the composer: the slash menu and the mention menu
    * are the same box with different rows. The composer owns the query, the
    * selection and the keyboard; this only draws, and closes the way the
-   * picker does. Each row is the label in mono, a hint greyed beside it, the
-   * description under it, and a heading where the caller says the group changes.
+   * picker does. Each row is the label in mono, a hint greyed beside it, its
+   * keys at the end, the description under it, and a heading where the caller says the group changes.
    */
   let {
     open,
@@ -45,6 +47,7 @@
   } = $props();
 
   const popover = new Closing();
+  const phone = phoneMedia();
   let list = $state<HTMLDivElement | undefined>(undefined);
 
   $effect(() => {
@@ -72,6 +75,7 @@
     use:popover.attach
     use:floating={{ anchor: () => list?.closest<HTMLElement>('[data-testid=composer]') ?? list?.parentElement ?? null, placement: 'top', sheet: false, matchWidth: true, cap: 420, fit: fitMenu }}
     onanimationend={popover.end}
+    {@attach moreBelow}
   >
     {#each items as item, index (item.id)}
       {@const title = heading(index)}
@@ -96,9 +100,13 @@
           {#if item.hint}
             <span class="hint">{item.hint}</span>
           {/if}
+          <!-- A chord as the palette draws it, at the row's end; a phone has no keys. -->
+          {#if item.keys && !phone.current}
+            <span class="kbd ui-label-box keys" data-testid="{kind}-keys"><span class="ui-label">{item.keys}</span></span>
+          {/if}
         </span>
         {#if item.description}
-          <span class="description ui-label">{item.description}</span>
+          <span class="description ui-label" title={item.description}>{item.description}</span>
         {/if}
       </button>
     {/each}
@@ -114,7 +122,8 @@
   /* Above the composer, in the overlay card every menu wears (app.css), with
      the same entrance. Eight rows fit, the rest scrolls; a shorter
      window gets a shorter list, or the list under the box when that side has
-     more room (`lib/menu-fit.ts`). */
+     more room (`lib/menu-fit.ts`). A list with more below fades at its fold
+     (`lib/scroll-cue.ts`), and a cut description keeps its whole text as its tooltip. */
   .menu {
     position: absolute;
     bottom: calc(100% + 6px);
@@ -180,9 +189,15 @@
   .head {
     display: flex;
     align-items: baseline;
+    align-self: stretch;
     gap: 8px;
     min-width: 0;
     max-width: 100%;
+  }
+
+  .keys {
+    flex: none;
+    margin-left: auto;
   }
 
   .name {

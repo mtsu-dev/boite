@@ -98,3 +98,13 @@ test('a small model is the user\'s own pick, on its own default level, and its l
   expect(store.saveSettings).toHaveBeenLastCalledWith({ goalTracker: null });
   expect(trigger('goal-tracker-model')!.textContent).toContain('Automatic');
 });
+
+test('with no Opus or Sol here, Automatic says it takes the conversation\'s model', async () => {
+  const store = render(null);
+  store.providers = [provider('echo', 'echo', 'Echo')];
+  store.accounts = [{ id: 'echo-main', providerId: 'echo', status: 'ok' }];
+  await settle();
+  trigger('goal-tracker-model')!.click();
+  await settle();
+  expect(rows()[0]).toBe('Automatic | The conversation\'s model');
+});

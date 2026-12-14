@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ExternalLink, Plus, TriangleAlert, X } from '@lucide/svelte';
+  import { ExternalLink, Folder, Plus, TriangleAlert, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { MCP_PRESETS, mcpEnvKey, mcpHttpOriginChanged, type McpOAuthConfig, type McpPreset, type McpPresetField, type McpScope, type McpServer, type McpServerInput, type McpTransport, type Os, type Project } from '@boite/contracts';
   import { errorText } from '../lib/errors';
@@ -10,19 +10,27 @@
   import SettingsSection from './SettingsSection.svelte';
   import SettingSwitch from './SettingSwitch.svelte';
 
-  let { server, preset, defaultName, projects, os, encrypted = true, onsave, oncancel }: {
+  let { server, preset, defaultName, projects, os, encrypted = true, needs = null, checkFolder, pickFolder, onsave, oncancel }: {
     server?: McpServer;
     preset?: McpPreset;
     defaultName?: string;
     projects: Project[];
     os: Os;
     encrypted?: boolean;
+    /** What the preset needs installed on the machine, said above its fields. */
+    needs?: string | null;
+    /** Whether a folder is there on the machine: a root directory that is not is refused before saving. */
+    checkFolder?: (path: string) => Promise<boolean>;
+    /** The system's folder dialog, given only when this window sits on the machine the server runs on. */
+    pickFolder?: (current: string) => Promise<string | null>;
     onsave: (input: McpServerInput) => Promise<void>;
     oncancel: () => void;
   } = $props();
 
   interface Entry { id: number; key: string; value: string; secret: boolean; savedKey?: string; prefix?: string }
   const t = strings.mcp;
+  /** The guide's MCP page, for a server that is not from the catalog. */
+  const GUIDE = 'https://github.com/mtsu-dev/boite/blob/main/docs/mcp.md';
   const start = untrack(() => ({ server, preset, defaultName }));
   const matchedPreset = start.preset ?? (start.server
     ? MCP_PRESETS.find(item => item.id === start.server!.id || item.id === start.server!.id.replace(/-\d+$/, ''))
@@ -55,6 +63,14 @@
       ...(secret ?? []).map(key => ({ id: ++sequence, key, value: '', secret: true, savedKey: key })),
       ...fields.filter(field => field.target === target).map(field => ({ id: ++sequence, key: field.key, value: '', secret: true, prefix: field.prefix })),
     ];
+  }
+
+  /** What a root directory looks like on the machine the server runs on. */
+  const folderExample = $derived(os === 'windows' ? 'C:\\Users\\you\\Projects' : os === 'macos' ? '/Users/you/Projects' : '/home/you/projects');
+
+  async function browseRoot(key: string) {
+    const picked = await pickFolder?.(presetArgs[key]?.trim() ?? '');
+    if (picked) { presetArgs[key] = picked; error = ''; }
   }
 
   function fieldLabel(field: McpPresetField): string {
@@ -94,6 +110,15 @@
   function setTransport(next: McpTransport): void {
     transport = next;
     customized = true;
+    error = '';
+  }
+
+  /** Escape leaves the form as Cancel does; a list or field that handles Escape itself keeps it. */
+  function keydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || pending) return;
+    event.preventDefault();
+    event.stopPropagation();
+    oncancel();
   }
 
   function customize(): void {
@@ -138,12 +163,32 @@
     selection = checked ? [...selection, projectId] : selection.filter(id => id !== projectId);
   }
 
+  /**
+   * The form checks its own fields: the Linux webview refuses a bad field
+   * without drawing any message, so Save looked dead. The first refused field
+   * takes the focus and the line under the form says what it needs.
+   */
+  function refusal(form: HTMLFormElement): string | null {
+    const control = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:invalid, textarea:invalid');
+    if (!control) return null;
+    const field = control.labels?.[0]?.querySelector('span')?.textContent?.trim() || control.getAttribute('aria-label') || control.placeholder || t.name;
+    control.focus();
+    return control.validity.typeMismatch && control.type === 'url' ? fill(t.urlInvalid, { field }) : fill(t.fieldMissing, { field });
+  }
+
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (pending) return;
+    const refused = refusal(event.currentTarget as HTMLFormElement);
+    if (refused !== null) { error = refused; return; }
     pending = true;
     error = '';
     try {
+      const root = !customized ? presetArgs['root']?.trim() : undefined;
+      if (root && fields.some(item => item.target === 'arg' && item.key === 'root') && checkFolder && !(await checkFolder(root))) {
+        error = fill(t.folderMissing, { path: root });
+        return;
+      }
       const vars = values(transport === 'stdio' ? env : [], server?.secretEnvKeys ?? [], key => mcpEnvKey(key, os));
       // A server that signs in gets its token from Boite: a saved Authorization header is dropped.
       const signsIn = transport === 'http' && oauth !== undefined;
@@ -168,12 +213,20 @@
 </script>
 
 <SettingsSection title={server ? fill(t.editServer, { name: server.name }) : preset ? fill(t.addPreset, { name: defaultName ?? preset.name }) : t.addCustom} testid="mcp-form">
-  <form onsubmit={save}>
+  <!-- A field being fixed clears the line that asked for it. -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions: Escape from any of its fields closes the form. -->
+  <form novalidate onsubmit={save} oninput={() => error = ''} onkeydown={keydown}>
+    {#if needs}<p class="needs" data-testid="mcp-form-needs">{needs}</p>{/if}
     {#if preset && !customized}
       {#each fields as field (field.key)}
         <label class="input-field">
           <span>{fieldLabel(field)}{#if !field.required} <small>{t.optional}</small>{/if}</span>
-          {#if field.target === 'arg'}
+          {#if field.target === 'arg' && field.key === 'root'}
+            <div class="folder-field">
+              <input required={field.required} placeholder={folderExample} spellcheck="false" bind:value={presetArgs[field.key]} />
+              {#if pickFolder}<button type="button" data-testid="mcp-root-browse" disabled={pending} onclick={() => void browseRoot(field.key)}><Folder size={15} /><span class="ui-label">{strings.brain.browse}</span></button>{/if}
+            </div>
+          {:else if field.target === 'arg'}
             <input required={field.required} bind:value={presetArgs[field.key]} />
           {:else}
             {@const entry = (field.target === 'header' ? headers : env).find(item => item.key === field.key)}
@@ -186,6 +239,7 @@
         <button type="button" onclick={customize}>{t.customize}</button>
       </div>
     {:else}
+      <a class="docs" href={matchedPreset?.docsUrl ?? GUIDE} target="_blank" rel="noreferrer" data-testid="mcp-form-docs">{t.docs}<ExternalLink size={13} /></a>
       <label class="input-field">
         <span>{t.name}</span>
         <input required maxlength={80} bind:value={name} />
@@ -200,7 +254,7 @@
       {#if transport === 'stdio'}
         <div class="launch-fields">
           <label class="input-field"><span>{t.command}</span><input required bind:value={command} /></label>
-          <label class="input-field"><span>{t.args}</span><textarea rows={2} placeholder={t.argsHint} bind:value={args}></textarea></label>
+          <label class="input-field"><span>{t.args}</span><textarea rows={Math.min(8, Math.max(2, args.split('\n').length))} placeholder={t.argsHint} bind:value={args}></textarea></label>
         </div>
       {:else}
         <label class="input-field"><span>{t.url}</span><input type="url" required bind:value={url} /></label>
@@ -215,7 +269,7 @@
               type={entry.secret ? 'password' : 'text'} autocomplete="off" bind:value={entry.value} />
             <label class="secret-toggle"><SettingSwitch checked={entry.secret} onchange={event => entry.secret = event.currentTarget.checked} />{t.secret}</label>
             {#if entry.savedKey && entry.secret && entry.value === '' && !originChanged}<span class="saved">{t.saved}</span>{/if}
-            <button type="button" class="icon-button small" aria-label={fill(t.removeEntry, { key: entry.key || t.key })} onclick={() => removeEntry(entry.id)}><X size={15} /></button>
+            <button type="button" class="icon-button small" aria-label={fill(t.removeEntry, { key: entry.key || t.key })} title={fill(t.removeEntry, { key: entry.key || t.key })} onclick={() => removeEntry(entry.id)}><X size={15} /></button>
           </div>
         {/each}
         <button type="button" class="ghost" onclick={addEntry}><Plus size={15} />{transport === 'stdio' ? t.addVariable : t.addHeader}</button>
@@ -254,10 +308,13 @@
 <style>
   form, fieldset, .input-field { display: grid; gap: var(--space-2); min-width: 0; }
   form { gap: var(--space-4); }
+  .needs { margin: 0; color: var(--color-subtle); font-size: var(--text-sm); }
   fieldset { border: 0; margin: 0; padding: 0; }
   legend, .input-field span { color: var(--color-foreground); font-size: var(--text-sm); font-weight: 550; }
   legend { padding: 0; margin-bottom: var(--space-2); }
   .input-field input, textarea, .entry > input { width: 100%; min-width: 0; }
+  .folder-field { display: flex; gap: var(--space-2); min-width: 0; }
+  .folder-field button { flex: none; }
   textarea { resize: vertical; }
   small { color: var(--color-subtle); font-weight: normal; }
   .launch-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-3); align-items: start; }
@@ -271,7 +328,7 @@
   .choices input, .project-picker input { accent-color: var(--color-accent); }
   .project-picker { display: grid; gap: var(--space-1); max-height: 176px; overflow: auto; }
   .project-picker label { min-height: var(--control-sm); overflow-wrap: anywhere; }
-  .preset-options a, button.ghost { display: inline-flex; gap: var(--space-1); align-items: center; justify-self: start; }
+  .preset-options a, .docs, button.ghost { display: inline-flex; gap: var(--space-1); align-items: center; justify-self: start; }
   .actions { justify-content: flex-end; }
   .error { margin: 0; color: var(--color-danger); overflow-wrap: anywhere; }
   @media (max-width: 560px) {

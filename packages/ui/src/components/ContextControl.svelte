@@ -12,6 +12,7 @@
    * The context's one form, desktop and phone: a small ring filled by what is
    * used and, from 70% used, the words "28% context left".
    * A hover or a click opens the details even when only the ring is shown.
+   * Tab only passes by: Enter or Space opens them, one Escape shuts them.
    */
   let { store }: { store: Store } = $props();
   let root = $state<HTMLDivElement>();
@@ -61,6 +62,8 @@
   /** The meter's name with its number, said on hover and to screen readers: a bare percent names nothing. */
   /** Compacted, not measured since: the ring shows no fill rather than the old, too high count. */
   const pending = $derived(context?.pending === true);
+  /** Nothing filled, measured or not: the outline alone says the meter is there. */
+  const empty = $derived(pending || !percent);
   const named = $derived(pending ? strings.thread.contextPending : left === null ? strings.thread.contextDetails : strings.thread.contextLeftNamed(String(left)));
   function hideLater() { clearTimeout(leave); leave = setTimeout(() => { if (!root?.contains(document.activeElement)) popup.hide(); }, 180); }
   onDestroy(() => clearTimeout(leave));
@@ -80,15 +83,15 @@
 
 <svelte:window onpointerdown={event => { if (event.target instanceof Node && !root?.contains(event.target)) popup.hide(); }} onkeydowncapture={closeOnEscape} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusin={show} onfocusout={hideLater}>
-  <button type="button" class="trigger ghost" data-testid="context-trigger" title={named} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
+<div class="context" bind:this={root} data-testid="context-meter" data-percent={percent ?? ''} data-level={contextLevel(percent)} data-pending={pending || undefined} data-empty={empty || undefined} onmouseenter={show} onmouseleave={hideLater} onfocusout={hideLater}>
+  <button type="button" class="trigger ghost" data-testid="context-trigger" title={[named, cacheLabel].filter(Boolean).join(', ')} aria-label={[named, cacheLabel].filter(Boolean).join(', ')} aria-expanded={popup.open} aria-haspopup="dialog" onclick={show}>
     <!-- A still ring filled by the share used, grey like the words, never the accent of a spinner. -->
     <svg class="ring" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle class="track" cx="7" cy="7" r="5.25" /><circle class="used" cx="7" cy="7" r="5.25" pathLength="100" stroke-dasharray="{percent ?? 0} 100" /></svg>
     {#if left !== null && left <= 30}
     <span class="percent ui-label" aria-hidden="true">{strings.thread.contextLeft(String(left))}</span>
     {#if cacheNow}
       <span class="cache-chip num" data-testid="prompt-cache" data-state={cacheNow.kind} class:low={cacheNow.kind !== 'cold' && cacheNow.secondsLeft <= 300} aria-hidden="true">
-        <Clock size={13} strokeWidth={1.75} /><span class="ui-label">{cacheNow.kind === 'cold' ? strings.thread.cacheCold : remaining(cacheNow.secondsLeft)}</span>
+        <Clock size={13} strokeWidth={1.75} /><span class="ui-label">{cacheNow.kind === 'cold' ? strings.thread.cacheColdChip : remaining(cacheNow.secondsLeft)}</span>
       </span>
     {/if}
     {/if}
@@ -104,17 +107,17 @@
   .num { font-variant-numeric: tabular-nums; }
   .context { position: relative; flex: none; color: var(--color-muted-foreground); }
   .trigger { display: flex; align-items: center; gap: 5px; height: var(--control-sm); padding: 0 8px; border-radius: var(--radius-md); color: inherit; }
-  @media (max-width: 720px) { .trigger { min-width: var(--touch-target); min-height: var(--touch-target); justify-content: center; padding: 0 6px; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .trigger { min-width: var(--touch-target); min-height: var(--touch-target); justify-content: center; padding: 0 6px; } }
   /* The ring and the words in neutral ink, grey however full until the window
      is nearly spent (90%), then the caution ink: never the accent, never a warning early. */
   .ring { flex: none; transform: rotate(-90deg); }
   .ring circle { fill: none; stroke: currentColor; stroke-width: 2; }
   .ring .track { opacity: .28; }
-  /* Pending: the empty track broken in four still quarters, nothing filled, until the agent measures the compacted context.
-     Four long arcs read as a value missing; a ring of small dots read as a spinner. */
-  [data-pending] .ring .track { opacity: .45; stroke-dasharray: 5.75 2.5; stroke-dashoffset: -1.25; }
+  /* Empty, before a first measurement or a compacted size: a solid outline in the words' ink, nothing filled.
+     A faint or broken one read as no meter at all. */
+  [data-empty] .ring .track { opacity: .7; }
   /* A zero-length dash with round caps still paints a dot. */
-  [data-pending] .ring .used { display: none; }
+  [data-empty] .ring .used { display: none; }
   .ring .used { stroke-linecap: round; }
   .percent { font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   [data-level='full'] .trigger { color: var(--color-caution); }

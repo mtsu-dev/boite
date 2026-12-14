@@ -9,8 +9,8 @@ with the account you already pay for, and shows its work in one app.
 | --- | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/setup) | Anthropic | Boite installs it | Install it yourself | From Boite |
 | [Codex](https://developers.openai.com/codex/cli) | OpenAI | Boite installs it | Install it yourself | From Boite |
-| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | From Boite |
-| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | From Boite |
+| [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
+| [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
 | Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | From Boite, with a Google account |
 | [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
@@ -20,9 +20,10 @@ with the account you already pay for, and shows its work in one app.
 
 ## Connect an agent
 
-1. With no agent connected, press Connect an AI under the message box and
+1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
-   step instead, such as Install or Sign in.
+   step instead, such as Install or Sign in. Until the agent is ready, the
+   row also says what it needs, such as a Claude plan or an Anthropic API key.
 2. Boite installs the agent when it can and tells you the download size
    first. Otherwise it opens the agent's own installer page.
 3. Follow the agent's sign-in prompts in the browser or in Boite's terminal.
@@ -31,7 +32,10 @@ with the account you already pay for, and shows its work in one app.
 4. Start a conversation and pick the agent and model under the message box.
 
 An agent you already use in a terminal shows up as ready, with your existing
-sign-in. [Accounts](accounts.md) explains how to add a second account for the
+sign-in. OpenCode needs no account at all for its free models: once it is
+installed, its row reads Ready · free models and a new conversation can start
+on it right away. Its Sign in button stays beside the row to add the models of
+your own plan or key. [Accounts](accounts.md) explains how to add a second account for the
 same agent.
 
 OpenCode 2 is on by default when you have made no choice in Providers. OpenCode
@@ -77,14 +81,19 @@ Every agent keeps its conversation when you close and reopen Boite, and you can
 
 Any agent that speaks the Agent Client Protocol (ACP) works. In Settings,
 Providers, fill the Local ACP command card with a name and the command that
-starts the agent. It then appears in the model picker like the others.
+starts the agent, then press Add provider. A field still empty is named
+under the form, and a command this machine cannot find is refused. The agent
+then appears in the model picker like the others.
 
 ## Hide an agent you do not use
 
 Each card in Settings, Providers has a switch. An agent that is turned off
 disappears from the model picker. Nothing is uninstalled and your sign-in stays.
-If you own the machine, press the turned-off provider label below the
-conversation to open Providers on a computer or phone.
+An agent turned on but not installed reads "Offered once installed" beside its
+switch: the picker lists it once it is installed.
+A conversation on an agent that is turned off shows Turn on below it, which
+turns the agent back on if you own the machine. You can also pick another
+model in the agent chip to continue.
 
 ## Going further
 

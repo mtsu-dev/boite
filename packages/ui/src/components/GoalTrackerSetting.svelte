@@ -35,7 +35,8 @@
     })
   );
   let items = $derived<MenuItem[]>([
-    { id: AUTO, label: strings.settings.goalTrackerAuto, hint: strings.settings.goalTrackerAutoHint, active: chosen === null },
+    // With neither family here, Automatic falls back on the conversation's own model.
+    { id: AUTO, label: strings.settings.goalTrackerAuto, hint: groups.some((group) => group.suggested !== null) ? strings.settings.goalTrackerAutoHint : strings.settings.goalTrackerAutoOwn, active: chosen === null },
     ...groups.flatMap(({ provider, suggested, models }) => [
       separator(`sep-${provider.id}`),
       ...models.map((model) => ({

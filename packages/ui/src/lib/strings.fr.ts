@@ -47,6 +47,7 @@ import { fr as drop } from './strings/fr/drop';
 import { fr as sidebar } from './strings/fr/sidebar';
 import { fr as threadMove } from './strings/fr/threadMove';
 import { fr as folderRecovery } from './strings/fr/folderRecovery';
+import { fr as snooze } from './strings/fr/snooze';
 import { fr as palette } from './strings/fr/palette';
 import { fr as imports } from './strings/fr/imports';
 import { fr as agentShape } from './strings/fr/agentShape';
@@ -70,6 +71,7 @@ import { fr as contextMode } from './strings/fr/contextMode';
 import { fr as delegation } from './strings/fr/delegation';
 import { fr as workflow } from './strings/fr/workflow';
 import { fr as composer } from './strings/fr/composer';
+import { fr as design } from './strings/fr/design';
 import { fr as rightPanel } from './strings/fr/rightPanel';
 import { fr as changes } from './strings/fr/changes';
 import { fr as tasks } from './strings/fr/tasks';
@@ -157,6 +159,7 @@ export const fr: Translation = {
   ...sidebar,
   ...threadMove,
   ...folderRecovery,
+  ...snooze,
   ...palette,
   ...imports,
   ...agentShape,
@@ -180,6 +183,7 @@ export const fr: Translation = {
   ...delegation,
   ...workflow,
   ...composer,
+  ...design,
   ...rightPanel,
   ...changes,
   ...tasks,

@@ -47,7 +47,7 @@
   } = $props();
 
   let rail = $state<HTMLElement | undefined>(undefined);
-  const phone = new MediaQuery('(max-width: 720px)');
+  const phone = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let dockVisible = $derived(phone.current ? kind === 'sidebar' && store.sidebarOpen : !store.sidebarCollapsed);
   const railPage = $derived(kind === 'agents-rail' ? 'agents' : 'chat');
   const agentsColumn = $derived(kind === 'agents-rail' && !drawer);
@@ -272,7 +272,7 @@
 
   /* The edge that drags the width, centred in the frame gap (ResizeHandle). */
   .resize { display: contents; }
-  @media (min-width: 721px) {
+  @media (min-width: 961px), (min-width: 721px) and (min-height: 501px), (min-width: 721px) and (pointer: fine) {
     /* Folding slides it out past the window's left edge and the chat card
        widens with it: a margin as wide as the list and its gap gives that room
        back, so the chat never jumps. App.svelte eases the card's own left gap
@@ -306,7 +306,7 @@
     /* Unfolding only (`wasFolded`): a list drawn open stands where it is. */
     @starting-style { .rail.was-folded:not(.collapsed) { opacity: 0; margin-left: calc(-1 * var(--slide-room)); } }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .rail.drawer {
       background: var(--color-surface);
       border-right: 1px solid var(--color-border);

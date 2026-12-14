@@ -56,7 +56,9 @@ export function lineCount(text: string, width: number, measure: (text: string) =
 /**
  * The longest run of whole words that fits `lines` lines at `width` with the
  * ellipsis after it, or the whole text when it fits. A first word too wide to
- * fit alone gives the whole text back, for the CSS ellipsis to cut.
+ * fit alone gives the whole text back, for the CSS ellipsis to cut. A next
+ * word too wide for any line is cut inside, so "Echo: averylongword" reads
+ * "Echo: averyl..." rather than "Echo...".
  */
 export function wordCut(text: string, width: number, lines: number, measure: (text: string) => number): string {
   if (lineCount(text, width, measure) <= lines) return text;
@@ -69,7 +71,20 @@ export function wordCut(text: string, width: number, lines: number, measure: (te
     if (lineCount(at(mid), width, measure) <= lines) low = mid;
     else high = mid - 1;
   }
-  return low === 0 ? text : at(low);
+  if (low === 0) return text;
+  const next = parts[low];
+  if (next === undefined || measure(next.trimEnd()) <= width) return at(low);
+  // Characters, not UTF-16 units: an emoji is never split in half.
+  const head = parts.slice(0, low).join('');
+  const chars = Array.from(next.trimEnd());
+  let keep = 0;
+  let most = chars.length - 1;
+  while (keep < most) {
+    const mid = Math.ceil((keep + most) / 2);
+    if (lineCount(head + chars.slice(0, mid).join('') + ELLIPSIS, width, measure) <= lines) keep = mid;
+    else most = mid - 1;
+  }
+  return keep === 0 ? at(low) : head + chars.slice(0, keep).join('') + ELLIPSIS;
 }
 
 function show(node: HTMLElement, text: string, shown: string): void {

@@ -106,8 +106,11 @@ export function toSummary(thread: Thread): ThreadSummary {
   return {
     ...rest,
     incognitoParent: rest.incognitoParent === true,
+    // As the core: an archived row is never put off.
+    ...(rest.snoozedUntil === undefined ? {} : { snoozedUntil: thread.archived ? null : rest.snoozedUntil }),
     lastUserMessageAt: thread.messages.filter(m => m.role === 'user').at(-1)?.createdAt ?? null,
     runningSince: busy && started.length > 0 ? Math.min(...started) : null,
+    waited: busy ? Math.max(0, ...thread.turns.filter(turn => turn.status === 'running').map(turn => turn.waited ?? 0)) : null,
     // A watch still waiting on checks carries the request on, like a monitor.
     requestSince: busy || tasks.length > 0 || (thread.pullRequestWatches ?? []).some(pullRequestWatchWaits) ? currentRequestSince(thread.turns) : null,
     backgroundWork: tasks.length === 0 ? null : { kinds: tasks.map(task => task.kind), since: Math.min(...tasks.map(task => task.startedAt)) },

@@ -41,5 +41,5 @@
 <style>
   .cold-panel { flex: none; max-width: 45%; }
   .cold-panel p { margin: 1rem; color: var(--color-muted-foreground); }
-  @media (max-width: 720px) { .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .cold-panel { position: absolute; inset: 0; width: 100% !important; max-width: none; z-index: 5; } }
 </style>

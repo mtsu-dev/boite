@@ -6,6 +6,7 @@ import { queueOrder, type SharedComputeJob, type SharedProjectRef, type Workflow
 import { holdAccountTurns, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { connect } from '../src/client.ts';
 import { unavailable } from '../src/errors.ts';
+import { computeBase } from '../src/contacts/compute-git.ts';
 import { sharedPermissionSupport } from '../src/contacts/compute-policy.ts';
 import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
@@ -699,6 +700,18 @@ test('a consent change during admission fences the captured worker before any pr
   expect(b.h.core.journal.db.query('SELECT COUNT(*) AS n FROM turns WHERE thread_id=?').get(record.job.worker!.threadId)).toEqual({n: 0});
   expect(b.h.core.procs.liveCount(record.job.worker!.threadId)).toBe(0);
 }, 30000);
+
+test('shared base verification checks ancestry without spawning filter discovery', async () => {
+  const {h, path, threadId, ref} = await side('base');
+  const base = await git(h, path, 'rev-parse', 'HEAD');
+  const spawn = spyOn(h.core.procs, 'spawn');
+  try {
+    await computeBase(h.core, threadId, ref.projectId, base);
+    const calls = spawn.mock.calls.filter(([id, cmd]) => id === threadId && cmd === 'git').map(([, , args]) => args);
+    expect(calls.some(args => args.includes('--is-ancestor'))).toBe(true);
+    expect(calls.filter(args => args.includes('config'))).toHaveLength(0);
+  } finally {spawn.mockRestore();}
+});
 
 test('shared checkout preparation and result inspection cannot execute host git hooks or filters', async () => {
   const {a, b, scope, enable} = await pair();

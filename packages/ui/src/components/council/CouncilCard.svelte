@@ -54,7 +54,7 @@
   </div>
   <div class="spread">
     {#if status}<span class="ui-chip {status.tone}" data-testid="council-card-status">{status.text}</span>{:else}<span></span>{/if}
-    <button type="button" class="small" onclick={() => store.panel.openCouncil(councilId)} data-testid="council-card-open">{labels.open}</button>
+    <button type="button" class="small" onclick={() => store.panel.openCouncil(councilId, council?.request ?? part.topic)} data-testid="council-card-open">{labels.open}</button>
   </div>
 </div>
 

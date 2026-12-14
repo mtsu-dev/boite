@@ -78,9 +78,9 @@ test('a reviewed goal sends its claim to a fresh reviewer and works on the findi
   const prompts = thread.messages.filter(m => m.role === 'user').map(m => m.parts[0]);
   // The first turn may start before or after the checklist is written; the second always follows its check.
   expect(prompts).toHaveLength(2);
-  expect(prompts[0]).toMatchObject({ type: 'text', text: '/goal2 Fix the parser', activity: { kind: 'goal', iteration: 1 } });
+  expect(prompts[0]).toMatchObject({ type: 'text', text: '/goal-reviewed Fix the parser', activity: { kind: 'goal', iteration: 1 } });
   expect(prompts[0]).not.toHaveProperty('activity.review');
-  expect(prompts[1]).toEqual({ type: 'text', text: '/goal2 Fix the parser', activity: { kind: 'goal', iteration: 2, review: { round: 1, feedback: '- The parser test fails: expected 2, got 3' }, checklist: { open: [], bounced: false } } });
+  expect(prompts[1]).toEqual({ type: 'text', text: '/goal-reviewed Fix the parser', activity: { kind: 'goal', iteration: 2, review: { round: 1, feedback: '- The parser test fails: expected 2, got 3' }, checklist: { open: [], bounced: false } } });
 });
 
 test('a reviewed goal stops for the user after five failed reviews, and each reply allows one more', async () => {

@@ -3,7 +3,7 @@
   import { COUNCIL_AUTHOR, COUNCIL_LEGACY_SUMMARY, COUNCIL_LIMITS, COUNCIL_MENTION_END, COUNCIL_OWNER, COUNCIL_SYSTEM, councilMention, councilOver, councilScore, councilTable, type CouncilPost, type ThreadId } from '@boite/contracts';
   import { councilRoom, faceOf, followCouncil } from '../../lib/council.svelte';
   import { errorText } from '../../lib/errors';
-  import { count, dayClock, fullTime } from '../../lib/format';
+  import { clockTime, count, fullTime } from '../../lib/format';
   import { hasKeyboard } from '../../lib/live-input';
   import type { PaletteItem } from '../../lib/palette';
   import { secureId } from '../../lib/secure-id';
@@ -114,7 +114,12 @@
   }
 
   // The composer. A message keeps its id until it lands, so a retry after a lost answer returns the same post.
-  let text = $state('');
+  // Its words are the salon thread's draft, kept as a conversation's are: past a closed panel, a stop and a restart.
+  const draftKey = $derived(council?.salonThreadId ?? null);
+  const text = $derived((draftKey && store.composerStates[draftKey]?.text) || '');
+  function write(value: string) {
+    if (draftKey) store.editComposerText(draftKey, value);
+  }
   let sending = $state(false);
   let field = $state<HTMLTextAreaElement>();
   let attempt: { id: string; text: string } | null = null;
@@ -126,20 +131,22 @@
 
   async function send() {
     const client = store.client;
-    if (!client || !canSend) return;
+    // Enter still reaches here while the machine is away: the field says why nothing went out.
+    if (!client || !ready) { if (live && body) error = labels.offline; return; }
+    if (!canSend) return;
     if (attempt?.text !== body) attempt = { id: secureId(), text: body };
     const draft = text;
     const post = attempt;
     sending = true;
     error = null;
-    text = '';
+    write('');
     try {
       await client.call('council.post', { councilId, text: post.text, id: post.id });
       attempt = null;
       pinned = true;
       void reader?.refresh();
     } catch (failure) {
-      text = draft;
+      write(draft);
       error = errorText(failure);
     } finally {
       sending = false;
@@ -174,7 +181,7 @@
     const before = text.slice(0, query.start);
     const after = text.slice(caret).replace(/^\S*/, '').replace(/^ /, '');
     const inserted = `@${member.handle} `;
-    text = `${before}${inserted}${after}`;
+    write(`${before}${inserted}${after}`);
     const at = before.length + inserted.length;
     caret = at;
     requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(at, at); });
@@ -185,7 +192,7 @@
     const end = field?.selectionEnd ?? text.length;
     const before = text.slice(0, start);
     const lead = before && !/\s$/.test(before) ? ' ' : '';
-    text = `${before}${lead}@${text.slice(end)}`;
+    write(`${before}${lead}@${text.slice(end)}`);
     const at = before.length + lead.length + 1;
     caret = at;
     dismissed = null;
@@ -222,11 +229,24 @@
   function measure() {
     if (scroller) pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 64;
   }
+  let placed = false;
   $effect(() => {
     void posts.length;
     void council?.status;
     void council?.roundsDone;
-    if (pinned && scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    if (!placed && posts.length > 0) {
+      placed = true;
+      // Opened on a long newest answer, the reader starts at its first line, not mid-sentence at its end.
+      const newest = [...scroller.querySelectorAll<HTMLElement>('[data-testid=council-post]')].at(-1);
+      const from = newest ? newest.getBoundingClientRect().top - scroller.getBoundingClientRect().top : 0;
+      if (newest && scroller.scrollHeight - scroller.scrollTop - from > scroller.clientHeight) {
+        scroller.scrollTop += from - 12;
+        pinned = false;
+        return;
+      }
+    }
+    if (pinned) scroller.scrollTop = scroller.scrollHeight;
   });
 </script>
 
@@ -245,7 +265,7 @@
           <span class="meta" data-testid="council-round">{fill(labels.round, { round: String(Math.max(council.round, 1)) })}</span>
         </div>
         {#if !over}
-          <button type="button" class="quiet small stop" disabled={!!acting} onclick={() => void act('stop')} data-testid="council-stop">
+          <button type="button" class="quiet small stop" title={labels.stop} aria-label={labels.stop} disabled={!!acting} onclick={() => void act('stop')} data-testid="council-stop">
             <Square size={11} fill="currentColor" /><span class="ui-label">{labels.stop}</span>
           </button>
         {/if}
@@ -261,7 +281,7 @@
       </ul>
     </header>
 
-    <div class="timeline" bind:this={scroller} onscroll={measure} data-testid="council-posts">
+    <div class="timeline scroll-edges" bind:this={scroller} onscroll={measure} data-testid="council-posts">
       {#if rounds.length === 0}<p class="placeholder" data-testid="council-empty">{labels.empty}</p>{/if}
       {#each rounds as { round, entries } (round)}
         <div class="divider fade" role="separator" data-testid="council-divider" data-round={round}><span>{divider(round)}</span></div>
@@ -280,7 +300,7 @@
                 <div class="who">
                   <b>{nameOf(post.author)}</b>
                   {#if member && !council.legacy}<span class="score" data-testid="council-post-score">· {councilScore(member.scores[post.round - 1], labels.table.noScore)}</span>{/if}
-                  <time datetime={new Date(post.createdAt).toISOString()} title={fullTime(post.createdAt)}>{dayClock(post.createdAt)}</time>
+                  <time datetime={new Date(post.createdAt).toISOString()} title={fullTime(post.createdAt)}>{clockTime(post.createdAt)}</time>
                 </div>
                 {#if own && post.to}<span class="to-one" data-testid="council-post-to">{fill(labels.toOne, { name: nameOf(post.to) })}</span>{/if}
                 {#if answered}<p class="reply-to" data-testid="council-post-reply">{fill(labels.replyTo, { name: nameOf(answered.author) })} · {excerpt(answered.text)}</p>{/if}
@@ -301,8 +321,8 @@
     </div>
 
     <footer class="foot">
-      <p class="typing" aria-live="polite" data-testid="council-status-line">{statusLine}</p>
       {#if live}
+        <p class="typing" aria-live="polite" data-testid="council-status-line">{statusLine}</p>
         {#if council.status === 'running'}
           <div class="controls">
             <button type="button" class="small ghost" title={labels.closeRoundHint} disabled={!!acting} onclick={() => void act('close')} data-testid="council-close-round">{labels.closeRound}</button>
@@ -313,7 +333,7 @@
           <textarea
             readonly={sending}
             bind:this={field}
-            bind:value={text}
+            bind:value={() => text, write}
             rows="1"
             placeholder={labels.placeholder}
             aria-label={labels.placeholder}
@@ -332,10 +352,20 @@
         </div>
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>
         {:else if tooLong}<p class="note error" role="alert" data-testid="council-error">{fill(labels.tooLong, { max: count(COUNCIL_LIMITS.postChars) })}</p>
+        {:else if body && !ready}<p class="note error" role="alert" data-testid="council-error">{labels.offline}</p>
         {:else if body}<p class="note" data-testid="council-reads">{target ? fill(labels.readsOne, { name: target.name }) : labels.readsAll}</p>{/if}
       {:else}
         {#if error}<p class="note error" role="alert" data-testid="council-error">{error}</p>{/if}
-        <p class="closed" data-testid="council-closed">{labels.over}</p>
+        <!-- One notice once it is over: why it ended, then that the salon takes no more messages. -->
+        <p class="closed" aria-live="polite" data-testid="council-closed">{statusLine} {labels.over}</p>
+        <!-- A message written before the end stays readable, to copy elsewhere, until it is cleared. -->
+        {#if text}
+          <div class="composer" data-testid="council-unsent">
+            <textarea readonly rows="1" value={text} aria-label={labels.unsent}></textarea>
+            <button type="button" class="small ghost" onclick={() => write('')} data-testid="council-unsent-clear">{strings.common.dismiss}</button>
+          </div>
+          <p class="note">{labels.unsent}</p>
+        {/if}
       {/if}
     </footer>
   {/if}
@@ -356,12 +386,25 @@
   :global(.in-strip) .title-row { flex: 1; min-width: 0; align-items: center; }
   :global(.in-strip) .titles { flex-direction: row; align-items: baseline; gap: 8px; }
   :global(.in-strip) .topic { font-size: var(--text-sm); -webkit-line-clamp: 1; line-clamp: 1; overflow-wrap: normal; }
+  :global(.in-strip) .topic { min-width: 3em; }
   :global(.in-strip) .meta { flex: none; }
+  /* The strip is the request's: Stop keeps its icon, its name in the tooltip. */
+  :global(.in-strip) .stop .ui-label { display: none; }
   .members { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
   .member { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 2px 8px 2px 2px; border: 1px solid var(--color-border); border-radius: var(--radius-full); font-size: var(--text-xs); }
   .member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+  /* Under the member chips a line scrolled out fades whole, as the conversation's does (MessageList.svelte), never cut through its letters.
+     The edges are flex items: they give back the gap the column puts after and before them. */
+  .timeline { --scroll-edge-top: 12px; --scroll-edge-bottom: 12px; }
+  @supports (animation-timeline: scroll()) {
+    .timeline.scroll-edges::before { --top-edge: calc(var(--scroll-edge) * 3); height: var(--top-edge); margin-bottom: calc(-1 * var(--top-edge) - 12px);
+      animation-range: var(--scroll-edge-top) calc(var(--scroll-edge-top) + var(--top-edge)); }
+    .timeline.scroll-edges::after { margin-top: calc(-1 * var(--scroll-edge) - 12px); }
+  }
+  /* A maximized panel keeps answers at the conversation's reading width. */
+  .timeline > *, .foot > * { width: 100%; max-width: var(--content); margin-inline: auto; }
   .divider { display: flex; align-items: center; gap: 8px; color: var(--color-muted-foreground); font-size: var(--text-xs); text-align: center; }
   .divider::before, .divider::after { content: ''; flex: 1; min-width: 12px; border-top: 1px solid var(--color-border); }
   .system { margin: 0; color: var(--color-subtle); font-size: var(--text-xs); text-align: center; }
@@ -399,7 +442,8 @@
     font: inherit;
     font-size: var(--text-sm);
   }
-  textarea::placeholder { color: var(--color-subtle); }
+  /* One line, cut with an ellipsis, however narrow the panel: a second line would be cut in half. */
+  textarea::placeholder { color: var(--color-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .send { flex: none; gap: 6px; }
   .send :global(.spinner) { animation: spin 1s linear infinite var(--loops); }
   .note { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-xs); }
@@ -411,7 +455,15 @@
   @keyframes arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) { .send :global(.spinner) { animation: none; } }
 
-  @media (max-width: 720px) {
+  /* A short window gives the answers no room of their own: the whole salon scrolls as one, nothing cut. */
+  @media (max-height: 520px) {
+    .salon { overflow-y: auto; }
+    .timeline { flex: none; min-height: auto; overflow: visible; }
+  }
+
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
+    /* The phone's panel is a sheet on the surface ground (RightPanel.svelte). */
+    .timeline { --scroll-edge-ground: var(--color-surface); }
     .members { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .member { flex: none; max-width: 70vw; }
     textarea { font-size: var(--text-md); min-height: var(--touch-target); }

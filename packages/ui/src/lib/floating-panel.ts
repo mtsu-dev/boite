@@ -1,4 +1,5 @@
 import type { SurfaceRect } from './browser-bridge';
+import { phoneLayout } from './viewport';
 
 type Options = { enabled: boolean; maximized: boolean };
 export const RESIZE_DIRECTIONS = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'] as const;
@@ -33,14 +34,14 @@ export function floatingPanel(node: HTMLElement, initial: Options) {
   const win = node.ownerDocument.defaultView!;
   function bounds(): SurfaceRect {
     const parent = node.parentElement!.getBoundingClientRect();
-    const inset = win.innerWidth <= 720 ? 0 : 8;
+    const inset = phoneLayout(win) ? 0 : 8;
     return { x: parent.x + inset, y: parent.y + inset, width: Math.max(1, parent.width - inset * 2), height: Math.max(1, parent.height - inset * 2) };
   }
   function paint() {
     if (!options.enabled) return;
     const room = bounds();
     rect = containPanel(rect ?? { x: room.x + room.width * .22, y: room.y + 24, width: room.width * .74, height: room.height * .84 }, room);
-    const shown = options.maximized || win.innerWidth <= 720 ? room : rect;
+    const shown = options.maximized || phoneLayout(win) ? room : rect;
     for (const key of ['x', 'y', 'width', 'height'] as const) node.style.setProperty(`--float-${key}`, `${shown[key]}px`);
   }
   function end() {
@@ -50,7 +51,7 @@ export function floatingPanel(node: HTMLElement, initial: Options) {
   }
   function down(event: PointerEvent) {
     suppressClick = false;
-    if (!options.enabled || options.maximized || win.innerWidth <= 720 || event.button !== 0 || !(event.target instanceof Element)) return;
+    if (!options.enabled || options.maximized || phoneLayout(win) || event.button !== 0 || !(event.target instanceof Element)) return;
     const handle = event.target.closest<HTMLElement>('[data-panel-move],[data-panel-resize]');
     if (!handle || !node.contains(handle) || !rect) return;
     // The whole title bar moves, including tab labels, but its controls,

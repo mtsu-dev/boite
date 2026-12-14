@@ -4,6 +4,7 @@ import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import { hostMark } from '../lib/machine-host';
+import { workspace } from '../lib/workspace.svelte';
 import ThreadCard from './ThreadCard.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -69,6 +70,12 @@ test('a parent row shows its pulsing subagent chip and elapsed clock on line one
   const chip = state?.querySelector<HTMLElement>('[data-testid=thread-subagents]');
   expect(chip?.dataset.count).toBe('1');
   expect(chip?.classList.contains('pulse')).toBe(true);
+});
+
+test('a right-to-left title reads in its own direction on its row', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  expect(document.querySelector('[data-testid=thread-row] .title')?.getAttribute('dir')).toBe('auto');
 });
 
 test('child question links stay out of sidebar thread rows', async () => {
@@ -396,7 +403,7 @@ test('a card unmounted with its rename open still writes the title typed so far'
   vi.spyOn(client, 'call').mockResolvedValue(null as never);
   const rename = vi.spyOn(store, 'rename').mockResolvedValue();
   await show(project, thread);
-  document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
   flushSync();
   const input = document.querySelector<HTMLInputElement>('[data-testid=thread-rename]')!;
   input.value = 'Typed before it left';
@@ -406,6 +413,47 @@ test('a card unmounted with its rename open still writes the title typed so far'
   mounted = undefined;
   await settle();
   expect(rename.mock.calls).toEqual([[thread.id, 'Typed before it left']]);
+});
+
+test('a double click opens the row without starting a rename, so the next keys never retitle it', async () => {
+  await connect();
+  const thread = store.threads.find(row => !row.archived && row.projectId)!;
+  const project = store.projects.find(row => row.id === thread.projectId)!;
+  vi.spyOn(client, 'call').mockResolvedValue(null as never);
+  const select = vi.spyOn(workspace, 'select').mockResolvedValue();
+  await show(project, thread);
+  const box = document.createElement('textarea');
+  box.dataset.testid = 'composer-input';
+  document.body.append(box);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  flushSync();
+  await settle();
+  expect(document.querySelector('[data-testid=thread-rename]')).toBeNull();
+  expect(select).toHaveBeenCalledWith(store, thread.id);
+  expect(document.activeElement).toBe(box);
+});
+
+test('a double click on the thread on screen gives its box the keyboard before the open answers', async () => {
+  await connect();
+  const thread = store.threads.find(row => !row.archived && row.projectId)!;
+  const project = store.projects.find(row => row.id === thread.projectId)!;
+  await store.open(thread.id);
+  const active = workspace.active;
+  workspace.active = store;
+  try {
+    // The open of the thread already shown reads it again: a round trip that a slow link stretches to seconds.
+    vi.spyOn(workspace, 'select').mockReturnValue(new Promise<void>(() => {}));
+    await show(project, thread);
+    const box = document.createElement('textarea');
+    box.dataset.testid = 'composer-input';
+    document.body.append(box);
+    document.querySelector<HTMLElement>('[data-testid=thread-row]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(box);
+  } finally {
+    workspace.active = active;
+  }
 });
 
 test('a list row ends its title line with its mark, then its one time, the way a phone row does', async () => {
@@ -506,4 +554,33 @@ test('an unreachable machine is said once: by the card head above, by its place,
   // Recent names the machine as a place, with its state: no second chip.
   const host = hostMark(machine.label, 'offline');
   expect(await showRow({ where: { project: project.name, host, text: `${project.name} ${host.text}` } })).toMatchObject({ chips: 0, places: 1 });
+});
+
+test('a middle click on a row keeps its release from pasting the primary selection into the message box', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  for (const type of ['mousedown', 'mouseup']) {
+    const event = new MouseEvent(type, { button: 1, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    expect(event.defaultPrevented, type).toBe(true);
+  }
+  const left = new MouseEvent('mouseup', { button: 0, bubbles: true, cancelable: true });
+  row.dispatchEvent(left);
+  expect(left.defaultPrevented).toBe(false);
+});
+
+test('a space typed on a row right after a character is more typing, not a press that opens the thread', async () => {
+  const { project, thread } = await connectBranched();
+  await show(project, thread);
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  const key = (key: string, type = 'keydown') => {
+    const event = new KeyboardEvent(type, { key, bubbles: true, cancelable: true });
+    row.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  expect(key(' ')).toBe(false);
+  expect(key('d')).toBe(false);
+  expect(key(' ')).toBe(true);
+  expect(key(' ', 'keyup')).toBe(true);
 });

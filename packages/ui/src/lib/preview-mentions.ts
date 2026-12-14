@@ -1,4 +1,4 @@
-import type { PreviewReference } from '@boite/contracts';
+import { isDesignPinReference, type PreviewReference } from '@boite/contracts';
 import { previewReferenceLabel } from './preview-comments';
 
 /** Native textarea edits shift intact mentions; editing a token makes it plain text. */
@@ -38,15 +38,16 @@ export function insertPreviewMention(text: string, references: PreviewReference[
 export type PreviewTextPart = { text: string; reference?: PreviewReference };
 
 export function restorePreviewMentions(text: string, references: PreviewReference[]) {
-  let value = { text, references: references.filter(reference => reference.mention) };
-  for (const reference of references.filter(reference => !reference.mention)) value = insertPreviewMention(value.text, value.references, reference);
-  return value;
+  const pinRefs = references.filter(isDesignPinReference);
+  let value = { text, references: references.filter(reference => !isDesignPinReference(reference) && reference.mention) };
+  for (const reference of references.filter(reference => !isDesignPinReference(reference) && !reference.mention)) value = insertPreviewMention(value.text, value.references, reference);
+  return { text: value.text, references: [...value.references, ...pinRefs] };
 }
 
 export function previewTextParts(text: string, references: PreviewReference[]): PreviewTextPart[] {
   const parts: PreviewTextPart[] = [];
   let at = 0;
-  for (const reference of [...references].filter(ref => ref.mention).sort((a, b) => a.mention!.start - b.mention!.start)) {
+  for (const reference of [...references].filter(ref => !isDesignPinReference(ref) && ref.mention).sort((a, b) => a.mention!.start - b.mention!.start)) {
     const range = reference.mention!;
     if (range.start < at || range.end > text.length || text[range.start] !== '@') continue;
     if (range.start > at) parts.push({ text: text.slice(at, range.start) });
@@ -55,6 +56,6 @@ export function previewTextParts(text: string, references: PreviewReference[]): 
   }
   if (at < text.length) parts.push({ text: text.slice(at) });
   // Messages written before inline mentions retain their clickable references.
-  for (const reference of references.filter(ref => !ref.mention)) parts.push({ text: ` ${previewReferenceLabel(reference)}`, reference });
+  for (const reference of references.filter(ref => !isDesignPinReference(ref) && !ref.mention)) parts.push({ text: ` ${previewReferenceLabel(reference)}`, reference });
   return parts;
 }

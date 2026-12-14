@@ -148,6 +148,11 @@ describe('projects', () => {
     const second = await client.call('projects.add', { path: harness.dataDir });
     expect(second.id).toBe(first.id);
     expect((await client.call('projects.list', {})).length).toBe(1);
+    // An archived project's folder added again brings the project back to the list.
+    await client.call('projects.archive', { projectId: first.id, archived: true });
+    const again = await client.call('projects.add', { path: harness.dataDir });
+    expect([again.id, again.archived]).toEqual([first.id, undefined]);
+    expect((await client.call('projects.list', {})).find((project) => project.id === first.id)?.archived).toBeUndefined();
   });
 });
 

@@ -8,8 +8,8 @@
 
   /**
    * The active machine's error as a card in the toasts' home (`toastSlot`), with Open thread
-   * when a thread failed. A minor error with no thread clears itself after
-   * five seconds.
+   * when a thread failed. A minor error with no thread, or a subagent's failure,
+   * clears itself after five seconds.
    */
   let { store, pairingScreen, onopen }: {
     store: Store;
@@ -56,9 +56,12 @@
   $effect(() => {
     const current = store;
     const error = current.error;
-    if (!error || current.errorSeverity !== 'minor' || current.errorThreadId) return;
+    // A subagent's failure stays on its row in Subagents, so its toast leaves as a minor one does.
+    const id = current.errorThreadId;
+    const subagent = id !== null && !!current.threads.find(thread => thread.id === id)?.parentThreadId;
+    if (!error || (!subagent && (current.errorSeverity !== 'minor' || id))) return;
     const timer = setTimeout(() => {
-      if (current.error === error && current.errorSeverity === 'minor') current.error = null;
+      if (current.error === error && current.errorThreadId === id && (subagent || current.errorSeverity === 'minor')) current.error = null;
     }, 5_000);
     return () => clearTimeout(timer);
   });

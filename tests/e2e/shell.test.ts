@@ -699,6 +699,22 @@ shellTest(
     }))()`);
     expect(inline).toBe('loaded');
 
+    // A stylesheet made at run time applies, as `style-src 'unsafe-inline'` says. xterm's DOM
+    // renderer (Draw terminals on the GPU off) sets the font, colours and cursor that way; a
+    // nonce added to style-src for index.html's own <style> turned 'unsafe-inline' off.
+    const sheet = await page?.evaluate<string>(`(() => {
+      const probe = document.createElement('div');
+      probe.id = 'csp-style-probe';
+      const style = document.createElement('style');
+      style.textContent = '#csp-style-probe { width: 7px; }';
+      document.body.append(probe, style);
+      const width = getComputedStyle(probe).width;
+      probe.remove();
+      style.remove();
+      return width;
+    })()`);
+    expect(sheet).toBe('7px');
+
     const fixture = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       fetch: () => new Response(Bun.file(join(ROOT, 'packages/ui/public/icons/icon-192.png')), { headers: { 'content-type': 'image/png' } }),
@@ -959,9 +975,9 @@ shellTest('the machine picker opens a folder on the selected core and reports a 
     await page?.click(testid('group-add-device'));
     await page?.waitFor(`(document.querySelector('[data-testid=add-device]')?.dataset.link ?? '').includes('#join=')`);
     const invite = await page!.evaluate<string>(`document.querySelector('[data-testid=add-device]').dataset.link`);
-    await page?.click(testid('add-device-close'));
+    // Closing the card would cancel its link: the card closes itself once the machine is in.
     await remoteClient.call('group.join', { invite });
-    await page?.waitFor(`document.querySelectorAll('[data-testid=machine-card]').length === 2`);
+    await page?.waitFor(`document.querySelectorAll('[data-testid=machine-card]').length === 2 && !document.querySelector('[data-testid=add-device]')`);
     await page?.click(testid('settings-back'));
     // One machine draws no machine button; the second one brings it back.
     await page?.waitFor(`document.querySelector('[data-testid=status-connection] [data-testid=machine-status]')`);

@@ -79,6 +79,33 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
       'packages/core/src/team-cli.ts',
       ],
     },
+  design: {
+    ui: [
+      'packages/ui/src/components/ComposerDesignPins.svelte',
+      'packages/ui/src/components/design/DesignArtboard.svelte',
+      'packages/ui/src/components/design/DesignBanners.svelte',
+      'packages/ui/src/components/design/DesignCarousel.svelte',
+      'packages/ui/src/components/design/DesignEdges.svelte',
+      'packages/ui/src/components/design/DesignEmptyState.svelte',
+      'packages/ui/src/components/design/DesignImportDialog.svelte',
+      'packages/ui/src/components/design/DesignInspector.svelte',
+      'packages/ui/src/components/design/DesignMinimap.svelte',
+      'packages/ui/src/components/design/DesignSurface.svelte',
+      'packages/ui/src/components/design/DesignToolbar.svelte',
+      'packages/ui/src/components/design/DesignZoom.svelte',
+      'packages/ui/src/lib/design/camera.svelte.ts',
+      'packages/ui/src/lib/design/frame-doc.ts',
+      'packages/ui/src/lib/design/io.ts',
+      'packages/ui/src/lib/design/view.ts',
+    ],
+    core: [
+      'packages/core/src/design/cli.ts',
+      'packages/core/src/design/extract-system.ts',
+      'packages/core/src/design/figma-kiwi.ts',
+      'packages/core/src/design/importers.ts',
+      'packages/core/src/design/store.ts',
+    ],
+  },
 };
 
 /** The directories that belong to one feature: a new file there must be listed above, or below with its reason. */
@@ -86,6 +113,7 @@ export const FEATURE_DIRECTORIES: Partial<Record<ExperimentId, string[]>> = {
   contacts: ['packages/ui/src/components/home', 'packages/ui/src/components/shared'],
   'draft-backdrop': ['packages/ui/src/components/backdrop', 'packages/ui/src/lib/backdrop'],
   teams: ['packages/ui/src/components/teams', 'packages/core/src/teams'],
+  design: ['packages/ui/src/components/design', 'packages/ui/src/lib/design', 'packages/core/src/design'],
 };
 
 /** Files of those directories that every build holds. */

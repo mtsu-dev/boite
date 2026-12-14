@@ -38,6 +38,8 @@ export interface Client {
   connect(admit?: () => boolean): Promise<CoreInfo>;
   call<M extends RpcMethodName>(method: M, params: RpcParams<M>, options?: CallOptions): Promise<RpcResult<M>>;
   on<E extends RpcEventName>(event: E, handler: EventHandler<E>): () => void;
+  /** Apply rows already received before a local action reads or changes them. */
+  flushRows?(): void;
   readonly state: ClientState;
   /** Who the core took this client for on the last hello; null before one. */
   readonly principal: Principal | null;
@@ -170,6 +172,8 @@ export interface WsClientOptions {
   version?: string;
   /** What this client runs on, read at every hello (`hello` `client.device`); null says nothing. */
   device?: () => string | null;
+  /** The name a device key joins the group under, shown in its list (`hello` `device.name`); null takes `device`. */
+  deviceName?: () => string | null;
   socketFactory?: SocketFactory;
   reconnect?: boolean;
   /** Milliseconds before reconnect attempt `n`, zero based. */

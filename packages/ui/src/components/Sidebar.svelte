@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import WindowList from './WindowList.svelte';
+  import ListDay from './ListDay.svelte';
+  import { dayDate } from '../lib/day-breaks';
   import { ChevronRight, Ellipsis, FolderPlus, FolderX, GripVertical, LoaderCircle, PanelRightClose, PanelRightOpen, UserPlus } from '@lucide/svelte';
   import BackgroundBrowser from './BackgroundBrowser.svelte';
   import type { Project, ThreadId, ThreadSummary } from '@boite/contracts';
@@ -10,6 +12,7 @@
   import { fill, strings } from '../lib/strings';
   import { projectName } from '../lib/format';
   import { compareRecent } from '../lib/thread-order';
+  import { recentDays } from '../lib/recent-days';
   import { rowPlaces } from '../lib/row-place';
   import { hostName, projectHomonyms } from '../lib/machine-host';
   import { projectRollup, threadState } from '../lib/thread-state';
@@ -19,9 +22,11 @@
   import { groupWorkingThread, recentPreferences } from '../lib/recent.svelte';
   import { dropKey as threadDropKey, takesDrop, threadDrag } from '../lib/thread-move.svelte';
   import { altAlone, sidebarRows } from '../lib/sidebar-rows.svelte';
-  import { projectMenu } from '../lib/project-menu';
+  import { projectMenu, renameProject } from '../lib/project-menu';
   import { work } from '../lib/work-prefs.svelte';
   import { machineFilter } from '../lib/machine-filter.svelte';
+  import { ProjectHold } from '../lib/project-hold.svelte';
+  import { ListFlip } from '../lib/list-flip';
   import { projectActivity, projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { projectDrag, startProjectDrag } from '../lib/project-drag.svelte';
   import { activeProject, archiveCount, projectListMap, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView, type ArchiveKind } from '../lib/project-threads.svelte';
@@ -46,14 +51,13 @@
   import { minuteClock } from '../lib/clock.svelte';
   import { doneFilter } from '../lib/inbox.svelte';
   import { needsAnAI } from '../lib/first-run';
-  import { listAbsent } from '../lib/list-absent';
+  import { listGone } from '../lib/list-absent';
   import { contactsRail, contactsShown } from '../lib/contacts-rail.svelte';
   import { contactsParts } from '../lib/contacts-entry';
   import SideHead from './agents/SideHead.svelte';
   import SidebarMochis from './SidebarMochis.svelte';
-  import { mochisListed } from '../lib/sidebar-mochis';
   let { store, browserBackground, onbrowser }: { store: Store; browserBackground?: boolean; onbrowser?: () => void } = $props();
-  const mobile = new MediaQuery('(max-width: 720px)');
+  const mobile = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
   let scrollRoot = $state<HTMLDivElement>();
   let savedScroll = 0;
   const measuredRows = new Map<string, Map<string, number>>();
@@ -89,6 +93,15 @@
   });
   const foldLabel = $derived(contactsRail.folded ? strings.contacts.rail.show : strings.contacts.rail.hide);
   $effect(() => { if (showRows && scrollRoot) void tick().then(() => { if (scrollRoot && showRows) scrollRoot.scrollTop = savedScroll; }); });
+  /** The open thread's id alone: a reply that updates the thread must not pull the list back to it. */
+  const openId = $derived(store.openThread?.id ?? null);
+  // A thread just opened, a first message's new one included, brings its row into view: at the narrowest window it
+  // could land under the fold. A row already in sight does not move.
+  $effect(() => {
+    const id = openId;
+    if (id === null) return;
+    void tick().then(() => scrollRoot?.querySelector(`[data-testid=thread-row][data-thread-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest' }));
+  });
   /** The clock the rows' times read: a minute's precision is all they show. */
   const now = $derived(minuteClock.now);
   let machines = $derived(workspace.machinesOr(store));
@@ -103,8 +116,14 @@
   const homonyms = $derived(projectHomonyms(all));
   /** An archived project leaves the list for the fold under it; its threads keep running. */
   let groups = $derived(projectView.sorted(all.filter(({ project }) => project.archived !== true)));
+  /** Holds the cards in place while the mouse is over the list (lib/project-hold.svelte.ts). */
+  const hold = new ProjectHold();
+  $effect(() => scrollRoot ? hold.follow(scrollRoot) : undefined);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold. Each stays a card when its grouping is off. */
-  let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  let sections = $derived(hold.apply(
+    projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking),
+    JSON.stringify([projectView.order, projectView.keys, recentPreferences.groupOtherProjects, recentPreferences.groupWorking, shownFilter])
+  ));
   /** The cards in drawn order, the folded sections included: Alt+digit skips the rows a folded section hides. */
   let activeGroups = $derived([...sections.working, ...sections.open, ...sections.paused]);
   /** The first card drawn, and the first open one: a prompt can lead either, the Working section sitting above the open cards. */
@@ -163,14 +182,21 @@
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
   let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
+  let snoozed = $derived(workspace.view === 'recent'
+    ? recentGroups
+        .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
+        .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
+    : []);
   let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
-  const listsFor = projectListMap();
+  const listsFor = projectListMap(hold);
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
   function cardRows(entry: ProjectEntry, attention: ThreadSummary[]): { shown: ThreadSummary[]; folded: ThreadSummary[]; open: boolean } {
     const owner = entry.machine.store;
-    const fold = foldQuiet(attention, thread => thread.pinned === true || threadState(thread, rowAsks(owner, thread.id)) !== null
-      || (owner === workspace.active && owner.openThread?.id === thread.id));
+    // Held, the rows above the fold stay those drawn until the pointer leaves.
+    const fold = hold.fold(projectKey(entry), attention, thread => thread.id, () => foldQuiet(attention, thread => thread.pinned === true
+      || threadState(thread, rowAsks(owner, thread.id)) !== null || (owner === workspace.active && owner.openThread?.id === thread.id)));
     const open = projectGroupOpen(entry, 'quiet') && fold.folded.length > 0;
     return open ? { shown: attention, folded: fold.folded, open } : { ...fold, open };
   }
@@ -178,6 +204,14 @@
   const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectGroupOpen(entry, 'done');
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
   let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
+  /** What the list draws, in order: a change slides the cards and rows from their old places (lib/list-flip.ts). */
+  const layout = $derived(workspace.view === 'recent'
+    ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
+    : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
+      activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; untrack(() => flip.measure(scrollRoot)); });
+  $effect(() => { void layout; untrack(() => flip.play(scrollRoot)); });
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
   function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
@@ -200,7 +234,7 @@
   $effect(() => {
     const limit = sidebarRows.held ? Infinity : 9;
     sidebarRows.update(workspace.view === 'recent'
-      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
+      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
       : projectRows(limit).concat(idleRows));
   });
   /** Alt down shows the rows' numbers and freezes where they lead; up, a lost focus or a hidden window lets them go. */
@@ -247,7 +281,7 @@
 <svelte:window onkeydown={altDown} onkeyup={altUp} onblur={() => sidebarRows.release()} />
 <svelte:document onvisibilitychange={() => { if (document.hidden) sidebarRows.release(); }} />
 
-<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listAbsent(workspace.machinesOr(store).map(machine => machine.store), mobile.current) && !mochisListed(workspace.machinesOr(store).map(machine => machine.store))} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
+<RailFrame {store} kind="sidebar" label={strings.sidebar.threads} testid="sidebar" drawer absent={listGone(store, mobile.current)} bind:scroller={scrollRoot} onscroll={() => { if (showRows && scrollRoot) savedScroll = scrollRoot.scrollTop; }}>
   {#snippet head()}
     {#if contactsSide}
       <SideHead {store} current="home">
@@ -284,8 +318,8 @@
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList items={attention} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
-        {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+        {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
       {#if doneFilter.shown}
@@ -293,7 +327,7 @@
           <RecentDone entries={recentGroups} {scrollRoot} {now} open header={false} onrows={rows => doneRows = rows} />
         </div>
       {/if}
-      {#if groups.length > 0 && recent.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
+      {#if groups.length > 0 && recent.length === 0 && snoozed.length === 0 && !recentGroups.some(entry => entry.project.archivedThreads)}<p class="none">
           {strings.sidebar.noThreads}
         </p>{/if}
       <div class="recent-folds">
@@ -301,6 +335,13 @@
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
             <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
+            </WindowList>
+          </RecentGroup>
+        {/if}
+        {#if snoozed.length > 0}
+          <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
+            <WindowList items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+              {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
@@ -356,14 +397,14 @@
               ondragstart={(event) => event.preventDefault()}
               aria-expanded={!collapsed}
               aria-controls="{controls}-body"
-              title={multi ? `${project.path} · ${machine.label}` : project.path}
               onclick={() => toggleProject(entry, lists, draftsHere.length)}
+              onkeydown={(event) => { if (event.key === 'F2' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); event.stopPropagation(); void renameProject(owner, project); } }}
             >
               {#if projectView.order === 'manual'}<GripVertical size={12} />{/if}<span class="mark"><ProjectTile {project} store={owner} size={18} /><span class="fold-caret" class:open={!collapsed} aria-hidden="true"><ChevronRight size={16} /></span></span
               >{#if multi}<span class="host" data-testid="project-host" class:away={owner.connection !== 'ready'}
                 title={`${machine.label} · ${strings.connection[owner.connection]}`} aria-label={machine.label}><MachineIcon icon={machine.icon} os={owner.core?.os} size={14} /></span>{/if}
               <span class="names">
-                <span class="name project-title ui-label" class:gone={project.missing === true}>{projectName(project)}</span>
+                <span class="name project-title ui-label" class:gone={project.missing === true} title={`${projectName(project)}\n${multi ? `${project.path} · ${machine.label}` : project.path}`}>{projectName(project)}</span>
                 {#if multi && homonyms.has(projectName(project))}<span class="host-name ui-label" data-testid="project-host-name" aria-hidden="true">{machine.label}</span>{/if}
               </span>
               {#if collapsed}<ProjectThreadCount {entry} />{/if}{#if project.missing === true}<span class="missing" data-testid="project-missing" title={strings.sidebar.projectMissing} aria-label={strings.sidebar.projectMissing}><FolderX size={13} aria-hidden="true" /></span>{/if}{#if rollup && !needsYou(rollup.kind) && rollup.kind !== 'done' && lists.working.length === 0}<ProjectRollup {rollup} />{/if}
@@ -407,7 +448,7 @@
                 <RecentDone kind="archived" entries={[entry]} {scrollRoot} {now} open={archivedOpen && !collapsed} header={false} cap={10}
                   onrows={doneObserver(entry, 'archived')} />
               </div>
-              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<p class="none">{strings.sidebar.noThreads}</p>{/if}
+              {#if lists.attention.length === 0 && lists.working.length === 0 && !project.archivedThreads && draftsHere.length === 0}<!-- svelte-ignore a11y_no_noninteractive_element_interactions --><p class="none" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>{strings.sidebar.noThreads}</p>{/if}
               </SharedProjectThreads>
             </div>
           </div>
@@ -636,7 +677,7 @@
       transform: translateY(4px);
     }
   }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .project-actions {
       opacity: 1;
     }

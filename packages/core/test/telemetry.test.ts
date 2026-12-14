@@ -8,6 +8,7 @@ import { linuxVersion, macosVersion, registerTelemetry, RELAY, relayFor, Telemet
 import relay, { buildBatch, type Env } from '../../../telemetry/src/index.ts';
 import { enhancedDetails, publicModel } from '../../contracts/src/telemetry.ts';
 import { thrown } from './settle.ts';
+import { RpcErrorCode } from '@boite/contracts';
 
 const cleanups: (() => Promise<void>)[] = [];
 test('the core test runner disables the production relay', () => {
@@ -223,6 +224,20 @@ test('retry keeps event UUIDs and opting out discards failed batches', async () 
   expect(requests).toHaveLength(3);
 });
 
+test('without a relay, a withdrawal shows no deletion it cannot send', async () => {
+  const f = fixture();
+  await f.telemetry.close();
+  const local = new Telemetry(f.host, '', f.send);
+  try {
+    await local.configure('enhanced');
+    await local.configure('off');
+    expect(local.state()).toEqual({ mode: 'off', configured: false, pendingDeletion: false });
+  } finally { await local.close(); }
+  const restarted = new Telemetry(f.host, '', f.send);
+  try { expect(restarted.state().pendingDeletion).toBe(false); } finally { await restarted.close(); }
+  expect(f.requests.filter(r => r.path === '/forget')).toEqual([]);
+});
+
 test('enhanced withdrawal persists deletion, retries after restart, and uses a new ID', async () => {
   let fail = true;
   const f = fixture(async path => Response.json({}, { status: path === '/forget' && fail ? 502 : 200 }));
@@ -289,6 +304,8 @@ test('export needs enhanced mode and an inert build never contacts a relay', asy
   await inert.flush();
   expect(inert.state().configured).toBe(false);
   expect(await thrown(inert.export())).toThrow('no relay');
+  // Unavailable, so the client is told the cause rather than the frame's generic internal error.
+  expect(await inert.export().then(() => null, (error: { code?: number }) => error.code)).toBe(RpcErrorCode.Unavailable);
   await inert.close();
   expect(f.requests).toEqual([]);
 });

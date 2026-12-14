@@ -81,7 +81,7 @@ test('OLED selects dark appearance, restores pure black on reload and preserves 
   expect(lightGround).toBe('#eff1f5');
   await palette('oled');
   expect(await page.evaluate(`localStorage.getItem('boite.theme')`)).toBe('dark');
-  expect(await page.evaluate(`document.querySelector('${id('theme-dark')}').getAttribute('aria-pressed')`)).toBe('true');
+  expect(await page.evaluate(`document.querySelector('${id('theme-dark')}').getAttribute('aria-checked')`)).toBe('true');
   expect(await page.evaluate(`document.querySelector('${id('palette-oled')}').getAttribute('aria-pressed')`)).toBe('true');
   for (const token of ['background', 'frame', 'code-background']) {
     expect(await page.evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-${token}').trim()`)).toBe('#000000');

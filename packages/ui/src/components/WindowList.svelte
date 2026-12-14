@@ -5,6 +5,7 @@
 
 <script lang="ts" generics="T">
   import { tick, untrack, type Snippet } from 'svelte';
+  import { isTab } from '../lib/focus';
   import { atOrBefore, reaches } from '../lib/message-window';
   import { subscribeScroll, type ScrollGeometry, type ScrollSubscription } from '../lib/scroll-coordinator';
   let { items, keyOf, row, scrollRoot, estimate = 40, active = true, whole = false, measurements = new Map<string, number>() }: {
@@ -161,7 +162,7 @@
     const index = keys.indexOf(slot.dataset.windowKey!);
     const choices = focusables(slot);
     let target: number | null = null, last = false;
-    if (event.key === 'Tab') {
+    if (isTab(event)) {
       if (!event.shiftKey && event.target === choices.at(-1) && index + 1 < items.length) target = index + 1;
       if (event.shiftKey && event.target === choices[0] && index > 0) { target = index - 1; last = true; }
     } else if (event.target instanceof HTMLButtonElement && !event.shiftKey) {

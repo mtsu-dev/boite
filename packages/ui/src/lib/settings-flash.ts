@@ -11,7 +11,11 @@ export function revealSettingsCard(id: string, flash: boolean, behavior: ScrollB
 /** The same for any element: a merged mochi's card leads to a routine of its settings this way. */
 export function revealElement(target: HTMLElement | null, flash: boolean, behavior: ScrollBehavior): boolean {
   if (!target) return false;
-  target.scrollIntoView({ behavior, block: 'start' });
+  // A card that already shows near the top of its page keeps the page's title whole above it.
+  const scroller = scrollerOf(target);
+  const top = scroller ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : Infinity;
+  if (scroller && scroller.clientHeight > 0 && top + Math.min(target.offsetHeight, scroller.clientHeight / 2) <= scroller.clientHeight) scroller.scrollTo({ top: 0, behavior });
+  else target.scrollIntoView({ behavior, block: 'start' });
   if (flash) {
     target.classList.remove('settings-flash');
     // Restart the animation when the same card is pointed at twice in a row.
@@ -32,8 +36,7 @@ export function revealElement(target: HTMLElement | null, flash: boolean, behavi
  */
 export function holdSettingsCard(id: string, ms = 2000): () => void {
   const target = document.getElementById(`settings-${id}`);
-  let scroller = target?.parentElement ?? null;
-  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const scroller = target ? scrollerOf(target) : null;
   if (!target || !scroller) return () => {};
   const box = scroller;
   const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
@@ -53,4 +56,11 @@ export function holdSettingsCard(id: string, ms = 2000): () => void {
   for (const name of events) window.addEventListener(name, release, true);
   frame = requestAnimationFrame(pin);
   return release;
+}
+
+/** The nearest ancestor that scrolls, or null. */
+function scrollerOf(target: HTMLElement): HTMLElement | null {
+  let scroller = target.parentElement;
+  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  return scroller;
 }

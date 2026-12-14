@@ -70,6 +70,8 @@
 /* A touch screen has no hover to reveal it: the bar sits above the diagram rather than over it. */
 @media (hover: none) {
   .md-diagram-bar { position: static; justify-content: flex-end; margin-bottom: 4px; padding: 0; background: none; opacity: 1; pointer-events: auto; }
+  /* A finger's target, as the rest of the phone's controls: 12 px words were hit in 34 by 18. */
+  .md-diagram-bar > button { min-width: var(--touch-target); min-height: var(--touch-target); }
 }
 
 /* A ```view block's page (lib/view-block.ts). The frame reaches past the
@@ -110,10 +112,15 @@ span.md-math[data-display].md-drawn {
 
 div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 
-/* The source stays as written, marked as unread; the tooltip says why. */
+/* The source stays as written, marked as unread; the tooltip says why. A
+   dotted 1px line in the danger color vanished against the dark bubble: a
+   wave reads as an error at any size, and the pointer says there is more. */
 .md-math-failed {
-  text-decoration: underline dotted var(--color-danger);
-  text-underline-offset: 3px;
+  text-decoration: underline wavy var(--color-danger);
+  text-decoration-thickness: 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+  cursor: help;
 }
 
 /* ```steps, ```options, ```bars and ```stats (lib/native-blocks.ts): drawn
@@ -130,8 +137,10 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 .md-native:focus-within > .md-diagram-bar { opacity: 1; pointer-events: auto; }
 /* A drawn native block has no outer box: its bar keeps its own slim row above
    the figure so it overlaps neither the block above nor the first bar/card below,
-   fading in on pointer hover or keyboard focus without shifting layout. */
-.md-native[data-view='diagram'] > .md-diagram-bar {
+   fading in on pointer hover or keyboard focus without shifting layout. Its
+   source keeps that row too: over the code's corner, Block and Copy hid the
+   end of its first line. */
+.md-native > .md-diagram-bar {
   position: static;
   justify-content: flex-end;
   margin-bottom: 4px;
@@ -207,7 +216,7 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
 
 /* A phone's column: a bar's track goes under its label and value. Options
    and stats wrap on their own (auto-fit). */
-@media (max-width: 720px) {
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
   .md-bar { grid-template-columns: minmax(0, 1fr) max-content; row-gap: 4px; }
   .md-bar-track { grid-row: 2; grid-column: 1 / -1; }
   .md-bar-note { grid-column: 1 / -1; }

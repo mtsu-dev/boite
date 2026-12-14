@@ -9,7 +9,8 @@
   import { tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { floating } from '../lib/floating';
-  import { strings } from '../lib/strings';
+  import { focusComposer } from '../lib/focus';
+  import { fill, strings } from '../lib/strings';
   import SheetHead from './SheetHead.svelte';
   import ChipNote from './ChipNote.svelte';
 
@@ -39,7 +40,9 @@
   let list = $state<HTMLDivElement | undefined>(undefined);
   let current = $derived(items.find((item) => item.id === active) ?? null);
   let Glyph = $derived(current?.icon);
-  let name = $derived(current ? `${strings.composer.mode}: ${current.label}` : strings.composer.mode);
+  let name = $derived(current ? fill(strings.composer.chipValue, { name: strings.composer.mode, value: current.label }) : strings.composer.mode);
+  /** Auto and No limits reach the whole computer: their chip keeps the caution ink at rest, not the muted one. */
+  let caution = $derived(active === 'bypassPermissions' || active === 'yolo');
 
   function rows(): HTMLButtonElement[] {
     return list ? [...list.querySelectorAll<HTMLButtonElement>('[data-row]:not(:disabled)')] : [];
@@ -49,7 +52,9 @@
     popover.show();
     await tick();
     // The keyboard lands on the live mode, so Enter keeps it and the arrows move from it.
-    (list?.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? rows()[0])?.focus({ preventScroll: true });
+    const live = list?.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? rows()[0];
+    live?.focus({ preventScroll: true });
+    live?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function close() {
@@ -81,6 +86,13 @@
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); void open(); }
       return;
     }
+    // A letter typed at the open list is the message going on: the list steps aside before the key lands, and the box
+    // takes it. Held here, the first words went nowhere and the next space picked a row.
+    if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      popover.hide();
+      if (!focusComposer({ typing: true })) trigger?.focus({ preventScroll: true });
+      return;
+    }
     const all = rows();
     if (all.length === 0) return;
     const here = all.indexOf(document.activeElement as HTMLButtonElement);
@@ -92,6 +104,8 @@
     else return;
     event.preventDefault();
     all[next]?.focus({ preventScroll: true });
+    // A short window scrolls the list: the row the keys reach comes into view.
+    all[next]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   /** A press, not a click: another chip's trigger stops its click from bubbling here. */
@@ -106,13 +120,13 @@
 
 <div class="permission" bind:this={root}>
   {#if readonly}
-    <button type="button" class="ui-chip trigger readonly" data-testid="composer-mode" title={hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
+    <button type="button" class="ui-chip trigger readonly" class:caution data-testid="composer-mode" title={note.open ? undefined : hint || name} aria-label={hint ? `${name}, ${hint}` : name} aria-expanded={note.open} bind:this={trigger} onclick={() => note.toggle()}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
     </button>
     {#if note.shown && hint}<ChipNote {note} anchor={() => trigger ?? null} text={hint} testid="composer-mode-note" />{/if}
   {:else}
-    <button type="button" class="ui-chip trigger" aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={hint || (current?.title ?? strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
+    <button type="button" class="ui-chip trigger" class:caution aria-haspopup="menu" aria-expanded={popover.open} aria-label={name} title={popover.open ? undefined : hint || (current ? fill(strings.composer.chipValue, { name: current.label, value: current.title }) : strings.composer.mode)} data-testid="composer-mode" {disabled} bind:this={trigger} onclick={toggle} {onkeydown}>
       {#if Glyph}<Glyph size={14} strokeWidth={1.75} />{/if}
       <span class="ui-label word" data-testid="composer-mode-value">{current?.label ?? ''}</span>
       <!-- The chevron the model chip has: all three read as controls that open. -->
@@ -122,7 +136,7 @@
 
   {#if popover.shown}
     <div class="popover" class:closing={popover.closing} role="menu" tabindex="-1" aria-label={strings.composer.mode} data-testid="composer-mode-menu" bind:this={list} {onkeydown}
-      use:popover.attach use:floating={{ anchor: () => trigger ?? null, placement: 'top', dismiss: () => popover.hide() }} onanimationend={popover.end}>
+      use:popover.attach use:floating={{ anchor: () => trigger ?? null, placement: 'top', cap: Infinity, dismiss: () => popover.hide() }} onanimationend={popover.end}>
       <SheetHead title={strings.composer.mode} />
       {#each items as item (item.id)}
         <button type="button" class="row" role="menuitemradio" aria-checked={item.id === active} data-row data-value={item.id} title={item.title} onclick={() => pick(item.id)}>
@@ -139,13 +153,15 @@
   .permission { position: relative; display: inline-flex; min-width: 0; }
   .trigger { cursor: pointer; height: var(--control-sm); }
   .trigger.readonly { cursor: default; }
+  .trigger.caution { color: var(--color-caution); }
   .trigger[aria-expanded='true'] { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); }
   @media (hover: hover) { .trigger:not(.readonly):hover { background: var(--control-glaze) var(--color-control-hover); color: var(--color-foreground); } }
   /* Every menu's one edge, radius, shadow and insets. Wide enough for a mode's line to stay whole, and each row a
-     block of two lines with more air around it than between its name and its line. */
+     block of two lines with more air around it than between its name and its line. As tall as the room above the
+     chip (`cap: Infinity`), so a phone held sideways shows all four; shorter, the rows keep their height and scroll. */
   .popover { display: flex; flex-direction: column; gap: var(--space-1); width: min(400px, calc(100vw - 24px)); padding: var(--overlay-pad); color: var(--color-foreground); background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); overflow-y: auto; animation: pop var(--dur-2) var(--ease-out-quint); }
   .popover.closing { animation-name: pop-out; pointer-events: none; }
-  .row { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: 52px; padding: 10px var(--overlay-row-pad); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-body); font-weight: 400; text-align: left; white-space: normal; }
+  .row { display: flex; flex: none; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: 52px; padding: 10px var(--overlay-row-pad); border: none; border-radius: var(--radius-sm); background: transparent; color: var(--color-foreground); font-size: var(--text-body); font-weight: 400; text-align: left; white-space: normal; }
   .row:hover, .row:focus-visible { background: var(--color-hover); }
   .row[aria-checked='true'] { background: var(--color-hover); }
   .glyph { display: inline-flex; flex: none; color: var(--color-muted-foreground); }
@@ -158,7 +174,13 @@
   /* The live mode's check is the one accent of the list. */
   .mark :global(svg) { color: var(--color-accent); }
 
-  @media (max-width: 720px) {
+  /* A phone held sideways: wider, tighter rows, each line on one line, so the four modes fit over the chip. */
+  @media (max-height: 480px) and (min-width: 721px) {
+    .popover { width: min(480px, calc(100vw - 24px)); }
+    .row { min-height: 0; padding-block: 6px; }
+  }
+
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .trigger { height: var(--touch-target); padding: 0 6px; }
     .popover { gap: var(--space-1); padding: var(--space-2); }
     .row { min-height: 56px; gap: var(--space-4); padding-inline: var(--space-3); font-size: var(--text-base); }

@@ -102,5 +102,5 @@
   form label.check { display: flex; align-items: center; } .check input { width: auto; } form button { justify-self: start; }
   ul { list-style: none; padding: 0; margin: 8px 0; } li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; padding-block: 8px; border-top: 1px solid var(--color-border); font-size: var(--text-xs); overflow-wrap: anywhere; } small { display: block; }
   .actions { display: flex; gap: 8px; } .error { color: var(--color-danger); font-size: var(--text-sm); }
-  @media (max-width: 720px) { button, label.check { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { button, label.check { min-height: var(--touch-target); } }
 </style>

@@ -55,7 +55,7 @@ test('the reason follows the app language, and mod reads as the Mac names it the
   const line = refusal('trace', 't');
   await setLocaleSetting('fr');
   try {
-    expect(explainKeybindingError(line).reason).toBe("Tenez Ctrl, Alt ou Win avec la touche. Une touche seule, ou avec Maj seulement, c'est de la frappe.");
+    expect(explainKeybindingError(line).reason).toBe("Tenez Ctrl, Alt ou Win avec la touche. Une touche seule, ou avec Maj seulement, sert à taper du texte.");
   } finally { await setLocaleSetting('en'); }
   expect(refusedKeys('mod+alt+k', true)).toEqual(['Cmd', 'Option', 'K']);
   expect(refusedKeys('mod+shift++', false)).toEqual(['Ctrl', 'Shift', '+']);

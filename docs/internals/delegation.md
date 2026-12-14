@@ -44,7 +44,7 @@ Subagents is one list and nothing else: the conversation's
 [workflow](workflows.md) runs, then the Boite subagents, then the provider's
 own. With nothing handed out it is empty. A run opens its graph in place and a
 subagent its conversation, each with a way back to the list. The header shows
-Off or Paused only in those states, Stop all while something runs, and the
+Off or Paused only in those states, Stop subagents while something runs, and the
 owner's gear. The tab opens from the side panel, the title's menu and the
 palette's "Show the subagents"; the header has no button for it. Workflows run
 with delegation off, and only a paused team holds them. Communication between
@@ -280,7 +280,7 @@ sent while the socket was down reach no client.
 
 ### Stop, pause and resume
 
-Stop all pauses the team and cancels queued and running children. Stopping or
+Stop subagents pauses the team and cancels queued and running children. Stopping or
 archiving the parent does the same. A parent turn that fails or that the system
 cuts (a provider error, an agent update) pauses nothing: the children keep
 working, and their results reach the parent at its next prompt. A team with
@@ -340,8 +340,7 @@ or the one `--project` names; a missing project is refused with that
 machine's project names. Its owner sees it in that machine's sidebar, where it
 belongs to no conversation of that machine.
 
-The machine that runs the child decides, through the same **Threads from the
-other machines** switch (`groupThreads`) as `thread new --machine`: while it is
+The machine that runs the child decides, through the same **Conversations from other machines** switch (`groupThreads`) as `thread new --machine`: while it is
 off the spawn is refused with the settings card to propose, and a letter from
 the parent is refused too. Stops, result pages and reports always pass. The
 parent's own gates apply first: subagents on and unpaused, the owner's
@@ -518,8 +517,8 @@ works.
 `machine`) prints the models of another machine of the group instead, read
 from it now, for the caller's provider and model, in the same format. They are
 the models a thread started there with `boite thread new --machine <name>
---model` can run on ([CLI](cli.md#commands)). That machine answers only while its **Threads
-from the other machines** switch (`groupThreads`) is on, and is refused with
+--model` can run on ([CLI](cli.md#commands)). That machine answers only while its **Conversations
+from other machines** switch (`groupThreads`) is on, and is refused with
 the settings hint otherwise; a machine whose Boite cannot list its models is
 reported too old.
 

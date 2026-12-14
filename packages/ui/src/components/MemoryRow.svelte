@@ -7,9 +7,9 @@
 
   /**
    * A memory stop or limit as one line of the thread: what was stopped, how
-   * much, and the way to the memory settings. The reason and every stopped
-   * process sit behind the "i". In the notification corner (MemoryCorner) it
-   * also puts itself away.
+   * much, the limit it crossed, and the way to the memory settings. Several
+   * stops list their processes behind the "i". In the notification corner
+   * (MemoryCorner) it also puts itself away.
    */
   let { event, events = [event], onconfigure, ondismiss }: { event: MemoryEvent; events?: MemoryEvent[]; onconfigure?: () => void; ondismiss?: () => void } = $props();
   function describeNotice(notice: MemoryEvent): string {
@@ -24,12 +24,12 @@
   const killed = $derived(event.kind === 'killed');
   /** A plain first line says what happened to the user's work; the process and its size follow, quieter. */
   const title = $derived(!killed ? undefined : events.length > 1 ? strings.resources.killCount(events.length) : strings.resources.killTitle);
-  /** One stop names its process and size; several keep their list behind the "i". */
-  const detail = $derived(!killed ? reason : events.length > 1 ? undefined
-    : [processOf(event), event.bytes !== undefined ? bytes(event.bytes) : null].filter(Boolean).join(', ') || undefined);
-  /** Several stops list each process and its size after the reason. */
-  const info = $derived(!killed ? undefined : events.length === 1 ? reason
-    : `${reason} ${events.map((stopped) => `${processOf(stopped) ?? strings.resources.unknown}${stopped.bytes !== undefined ? ` (${bytes(stopped.bytes)})` : ''}`).join(', ')}`);
+  /** One stop names its process and size, then the limit it crossed: why it happened is never hidden. */
+  const what = $derived(!killed || events.length > 1 ? '' : [processOf(event), event.bytes !== undefined ? bytes(event.bytes) : null].filter(Boolean).join(', '));
+  const detail = $derived(what ? `${what}. ${reason}` : reason);
+  /** Several stops list each process and its size behind the "i". */
+  const info = $derived(!killed || events.length === 1 ? undefined
+    : events.map((stopped) => `${processOf(stopped) ?? strings.resources.unknown}${stopped.bytes !== undefined ? ` (${bytes(stopped.bytes)})` : ''}`).join(', '));
 </script>
 
 {#snippet actions()}

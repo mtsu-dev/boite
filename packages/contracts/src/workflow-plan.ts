@@ -12,6 +12,8 @@ const SEGMENT = /^[A-Za-z0-9_-]+$/;
 /** `CONVERSATION_PROFILE_ID` of the contract index, repeated here: this module imports nothing at runtime but workflow limits. */
 const CONVERSATION_PROFILE = 'conversation';
 const RESERVED = new Set(['item', 'index', 'steps']);
+/** The fields a step may carry: a misspelled one would be dropped and the step run without it. */
+const STEP_FIELDS = ['id', 'task', 'title', 'after', 'forEach', 'when', 'output', 'repeat', 'model', 'effort', 'profile', 'context', 'worktree', 'machine', 'project', 'compute'];
 // One greedy class and the spaces trimmed after: `\s*` around a lazy group backtracks quadratically on a long run of spaces.
 const TEMPLATE = /\{\{([^{}]*)\}\}/g;
 
@@ -115,6 +117,8 @@ export function checkSteps(value: unknown, options: CheckOptions, field = 'steps
     if (typeof id !== 'string' || !STEP_ID.test(id)) fail(`${at}.id: expected a letter then up to 31 letters, digits, _ or -`);
     if (RESERVED.has(id)) fail(`${at}.id: "${id}" is reserved`);
     if (ids.has(id)) fail(`${at}.id: "${id}" is used twice`);
+    const unknown = Object.keys(raw).find(key => !STEP_FIELDS.includes(key));
+    if (unknown !== undefined) fail(`${at}.${unknown}: not a step field; expected one of ${STEP_FIELDS.join(', ')}`);
     ids.add(id);
     return { raw, at, id };
   });
@@ -280,6 +284,8 @@ export function checkPlan(value: unknown, options: CheckOptions): CheckedPlan {
   const name = text(value.name, 'name', 80);
   const steps = checkSteps(value.steps, options);
   const limits = checkLimits(value.limits, steps.some(s => s.compute !== undefined));
+  // Each step runs at least once: a plan whose steps alone pass the limit would fail its last ones at run time.
+  if (steps.length > limits.maxSteps) fail(`limits.maxSteps: the plan has ${steps.length} steps, over the limit of ${limits.maxSteps} executions per run; set "limits": { "maxSteps": ${steps.length} } or more, up to ${WORKFLOW_LIMITS.maxSteps}`);
   const explicitLimits = isRecord(value.limits) ? {
     ...(value.limits.maxConcurrent === undefined ? {} : {maxConcurrent: limits.maxConcurrent}),
     ...(value.limits.maxSteps === undefined ? {} : {maxSteps: limits.maxSteps}),

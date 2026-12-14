@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { RpcFailure } from './client';
 import { FakeClient } from './fake-client';
 import { Store } from './store.svelte';
+import { pickThreadAction } from './thread-menu';
 
 /** Holds every call to `method` (on `threadId` when given) until the test settles it; the rest go to the fake core. */
 function hold(client: FakeClient, method: string, threadId?: string) {
@@ -80,6 +81,21 @@ test('a pin shows before the core answers and is taken back on a refusal', async
     expect(store.threads.find((t) => t.id === 't-trace')?.pinned).toBe(false);
     expect(store.openThread?.pinned).toBe(false);
     expect(store.error).toContain('refused by the test');
+  } finally { store.detach(); client.close(); }
+});
+
+test('Unpin still works when only the open menu holds the pinned row', async () => {
+  const { store, client } = await ready();
+  try {
+    await store.pin('t-trace', true);
+    const row = store.threads.find(t => t.id === 't-trace')!;
+    expect(row.pinned).toBe(true);
+    expect(store.openThread?.id).not.toBe(row.id);
+    store.threads = store.threads.filter(t => t.id !== row.id);
+    const send = vi.spyOn(client, 'call');
+    pickThreadAction(store, row, 'pin', { rename() {} });
+    expect(send).toHaveBeenCalledWith('threads.pin', { threadId: row.id, pinned: false });
+    await vi.waitFor(() => expect(store.threads.find(t => t.id === row.id)?.pinned).toBe(false));
   } finally { store.detach(); client.close(); }
 });
 

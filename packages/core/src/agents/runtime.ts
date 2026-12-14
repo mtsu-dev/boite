@@ -104,6 +104,8 @@ interface Pending { facts: HeldFact[]; events: HeldEvent[] }
 const PENDING = 'agents:pending:';
 const BUDGET_NOTED = 'agents:budget-noted:';
 const HOUR = 3_600_000;
+/** The request id prefix of a turn the owner started (a Run now, a trigger Test, the turn a change of theirs asks for): today's wakes leave it out (store.ts). */
+export const OWNER_REQUEST = 'run-';
 /** Facts that arrive within this delay join one turn, so a burst wakes the agent once. */
 export const NOTICE_BATCH_MS = 30_000;
 /** Facts for automatic event wakes in a rolling hour; past it, the rest are dropped with a line in its thread. */
@@ -464,7 +466,7 @@ export class AgentRuntime {
     if (back.length) this.#save(agentId, { ...pending, facts: [...back, ...pending.facts] });
   }
 
-  /** An event that waits for the thread to be free, replacing one held under the same key. */
+  /** A turn the owner's change asks for (`AgentStore.#wakeSoon`), waiting for the thread to be free, replacing one held under the same key. */
   queue(agentId: string, key: string, event: Omit<AgentWake, 'kind' | 'requestId'>): void {
     const pending = this.#held(agentId);
     pending.events = [...pending.events.filter(e => e.key !== key), { key, label: event.label, prompt: event.prompt, at: Date.now() }];
@@ -707,7 +709,7 @@ export class AgentRuntime {
       if (agent.status !== 'active') continue;
       const event = pending.events[0];
       if (event) {
-        const attempt = this.attempt(agent, { kind: 'event', label: event.label, prompt: event.prompt, requestId: `event-${agentId.slice(-40)}-${event.at}` });
+        const attempt = this.attempt(agent, { kind: 'event', label: event.label, prompt: event.prompt, requestId: `${OWNER_REQUEST}event-${agentId.slice(-40)}-${event.at}` });
         if (attempt.held === 'busy' || attempt.held === 'paused' || attempt.held === 'off') continue;
         this.#save(agentId, { ...this.#held(agentId), events: this.#held(agentId).events.filter(e => e !== event && e.key !== event.key) });
         continue;

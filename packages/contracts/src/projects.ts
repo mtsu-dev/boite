@@ -61,6 +61,14 @@ export interface Project {
    */
   doneThreads?: number;
   /**
+   * The latest user activity among `archivedThreads`: the last user message,
+   * or creation time without one. The recent order reads it beside the
+   * visible threads, so archiving or finishing the newest conversation leaves
+   * the project where it was. Absent when none and from a core older than
+   * this field.
+   */
+  archivedActivityAt?: Timestamp;
+  /**
    * The project's folder is gone from the disk: deleted, moved or renamed
    * since it was added. Read on every answer like `repository`, and
    * `project.updated` follows when it changes. A thread cannot start there
@@ -96,6 +104,19 @@ export type ProjectIcon =
   /** No image, but the folder reads as this stack. */
   | { kind: 'tech'; id: TechIconId };
 
+/**
+ * The `data` of the Refused error `projects.browse` and `projects.add` answer for a path they cannot take: `missing`
+ * when nothing is there, `not-a-folder` for a file, `unreadable` when the folder exists but cannot be read
+ * (permissions, say), `relative` for a path that does not start at the root, and `device-kept` for a folder a paired
+ * device may not add (Boite's data, the home folder or a parent of it, a folder that holds logins).
+ */
+export interface ProjectBrowseRefusedData {
+  field: 'path';
+  path: string;
+  reason: 'missing' | 'not-a-folder' | 'unreadable' | 'relative' | 'device-kept';
+  expected: string;
+}
+
 export interface ProjectsRpcMethods {
   /** Owner-only merged-PR visibility policy; absent defaults to enabled. Disabling reveals automatically hidden roots, retaining manual archives. */
   'projects.setAutoArchiveMergedPr': { params: { projectId: ProjectId; enabled: boolean }; result: Project };
@@ -110,12 +131,16 @@ export interface ProjectsRpcMethods {
    * project. `path` is absolute on that machine, checked there, and must be a
    * directory; `name` (1 to PROJECT_NAME_MAX after trimming) defaults to the
    * folder's name. A folder already registered answers that project. Paired
-   * devices may add too (`CoreInfo.features.deviceProjects`).
+   * devices may add too (`CoreInfo.features.deviceProjects`). A path it cannot
+   * take is refused with `ProjectBrowseRefusedData`.
    */
   'projects.add': { params: { path: string; name?: string }; result: Project };
   /** Change a project's display name without moving its folder. Trimmed names hold 1 to PROJECT_NAME_MAX code units. Paired devices may rename too. Refused for the system drafts project. */
   'projects.rename': { params: { projectId: ProjectId; name: string }; result: Project };
-  /** Folder navigation on the machine running this core, for the Add a project form: folder names only, never a file. Paired devices may browse too. */
+  /**
+   * Folder navigation on the machine running this core, for the Add a project form: folder names only, never a file.
+   * Paired devices may browse too. A path it cannot list is refused with `ProjectBrowseRefusedData`.
+   */
   'projects.browse': {
     params: { path?: string };
     result: { path: string; parent: string | null; directories: { name: string; path: string }[] };

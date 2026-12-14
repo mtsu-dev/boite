@@ -88,6 +88,10 @@ export class Drafts {
   #revision = 0;
   #assetIds = new Map<string, string>();
   #writeFailed = false;
+  /** Durable writes in a row that ran out of time: a loaded machine, not a refusal. */
+  #slowWrites = 0;
+  /** The failed write was named; the next is named only after a write lands again. */
+  #writeNoticed = false;
   #hydrated = $state(false);
   #durableReady = $state(false);
   /** A file the durable journal has never held: its bytes live nowhere else yet. */
@@ -277,6 +281,8 @@ export class Drafts {
     this.#storedAssetIds.clear();
     this.#failedEntries.clear();
     this.#failedBackups.clear();
+    this.#slowWrites = 0;
+    this.#writeNoticed = false;
     this.#choiceUnsaved.clear();
     this.saved = {};
   }
@@ -287,7 +293,7 @@ export class Drafts {
     const key = draftKey(s.draft);
     const input = this.ctx.composer.composerStates.draft;
     // An incognito draft is never set aside: leaving it lets its words go.
-    if (hasContent(input) && !s.draft.incognito) this.saved[key] = { draft: { ...s.draft }, choice: s.draftChoice, input: input!, parked: created() };
+    if ((hasContent(input) || input?.starting) && !s.draft.incognito) this.saved[key] = { draft: { ...s.draft }, choice: s.draftChoice, input: input!, parked: created() };
     else delete this.saved[key];
   }
 
@@ -408,7 +414,7 @@ export class Drafts {
   discard(id: string, options: { started?: boolean } = {}): void {
     const s = this.ctx.store;
     const input = s.draft && draftKey(s.draft) === id ? this.ctx.composer.composerStates.draft : this.saved[id]?.input;
-    if (!options.started && (!this.ctx.sync.admitDraftMutation(id) || (input?.sending && input.queued[0]?.request))) return;
+    if (!options.started && (!this.ctx.sync.admitDraftMutation(id) || input?.starting || (input?.sending && input.queued[0]?.request))) return;
     delete this.saved[id];
     if (s.draft && draftKey(s.draft) === id) {
       this.ctx.composer.composerStates.draft = empty();
@@ -437,19 +443,24 @@ export class Drafts {
     const s = this.ctx.store;
     const rows = new Map<string, DraftEntry & { createdAt: number }>();
     const row = (id: string, projectId: string | null, input: Input, active: boolean, createdAt: number) => {
+      if (input.starting) {
+        const text = input.starting.parts.find(part => part.type === 'text')?.text ?? '';
+        return { id, projectId, text, active, createdAt, queued: 'starting' as const };
+      }
       const head = input.queued[0]?.request ? input.queued[0] : undefined;
       return { id, projectId, text: input.text || head?.text || '', active, createdAt,
         queued: head?.request?.failed !== undefined ? { failed: head.request.failed } : head && input.sending ? 'starting' as const : head ? 'waiting' as const : null,
         ...(head?.request?.start ? { asked: true as const } : {}) };
     };
     for (const [id, entry] of Object.entries(this.saved)) {
-      if (hasContent(entry.input)) rows.set(id, row(id, entry.draft.projectId, entry.input, false, entry.draft.createdAt ?? 0));
+      if (hasContent(entry.input) || entry.input.starting) rows.set(id, row(id, entry.draft.projectId, entry.input, false, entry.draft.createdAt ?? 0));
     }
     if (s.draft) {
       // The open draft gets a row only once it holds something: an empty one is just the composer.
+      // An incognito one never does: it shows in no list (docs/conversations.md, Incognito).
       const id = draftKey(s.draft);
       const input = this.ctx.composer.composerStates.draft;
-      if (!input || !hasContent(input)) rows.delete(id);
+      if (!input || (!hasContent(input) && !input.starting) || s.draft.incognito) rows.delete(id);
       else rows.set(id, row(id, s.draft.projectId, input, true, s.draft.createdAt ?? 0));
     }
     // A draft with no project is sent to the drafts, so it is listed there once they exist.
@@ -532,7 +543,8 @@ export class Drafts {
     if (!this.#key) return;
     try {
       // Nothing typed into an incognito conversation or its draft reaches the device's storage.
-      const kept = source && !this.#incognito(source) ? withInFlight(source.input, this.#inFlight(source)) : null;
+      const held = source && !this.#incognito(source) ? this.#inFlight(source) : null;
+      const kept = source && !this.#incognito(source) ? withInFlight(source.input, held) : null;
       const input = kept && hasContent(kept) ? savedInput(kept, this.#assetId) : null;
       const value = input && source ? source.section === 'drafts' ? { draft: source.draft, input, parked: source.parked ?? 0, choice: source.choice ? $state.snapshot(source.choice) : null } : input : null;
       const stored = this.#storedAssetIds;
@@ -554,7 +566,8 @@ export class Drafts {
         const updatedAt = this.#revision = Math.max(Date.now(), this.#revision + 1);
         const entry = { section: source?.section ?? previous!.section, id: source?.id ?? previous!.id, value, serialized, assetRevision, backedUp: false };
         this.#entries.set(key, entry);
-        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null);
+        // A prompt on its way out leaves the core's box at once, as a cleared one does: the core may take its turn as the app dies.
+        if (!source || !this.#incognito(source)) this.ctx.sync.touched(entry.section, entry.id, value === null || !!held?.request);
         // Each atomic entry includes its own revision; null is a deletion tombstone.
         // The old complete v1 backup remains available throughout migration.
         const line = `${this.#key}:entry:${key}`;
@@ -635,8 +648,7 @@ export class Drafts {
   /** The prompt that left this composer's box and is still on its way to the core (`Composer.inFlight`). */
   #inFlight(source: Source): ReturnType<Composer['inFlight']> {
     if (source.section === 'inputs') return this.ctx.composer.inFlight(source.id);
-    const open = this.ctx.store.draft;
-    return open && draftKey(open) === source.id ? this.ctx.composer.inFlight(DRAFT_STASH_KEY) : null;
+    return this.ctx.composer.inFlight(DRAFT_STASH_KEY, source.input.starting);
   }
 
   #incognito(source: Source): boolean {
@@ -669,6 +681,8 @@ export class Drafts {
         await writeDraftJournal(next.key, next.value);
         if (next.key === this.#key) {
           this.#writeFailed = false;
+          this.#slowWrites = 0;
+          this.#writeNoticed = false;
           if (typeof indexedDB !== 'undefined') {
             const assets = journalAssets(next.value);
             if (assets.size !== this.#storedAssetIds.size || [...assets.keys()].some(id => !this.#storedAssetIds.has(id))) {
@@ -683,8 +697,15 @@ export class Drafts {
           }
         }
       }
-      catch {
-        if (next.key === this.#key) { this.#writeFailed = true; this.ctx.store.error = strings.errors.draftStorage; }
+      catch (error) {
+        if (next.key === this.#key) {
+          this.#writeFailed = true;
+          // A write that ran out of time goes again after a pause, as a late
+          // journal's read does; the synchronous backup holds the words
+          // meanwhile. Only a refusal, or a minute of them, is named, once.
+          if (slow(error) && ++this.#slowWrites < LATE_JOURNAL_ATTEMPTS) { this.#pending ??= next; this.#writeLater(); }
+          else if (!this.#writeNoticed) { this.#writeNoticed = true; this.ctx.store.error = strings.errors.draftStorage; }
+        }
       } finally { this.#writingAssets.clear(); this.#pruneAssets(); }
     }
   }
@@ -717,10 +738,10 @@ export function handOver(store: Store): Box | null {
 function withInFlight(input: Input, held: ReturnType<Composer['inFlight']>): Input {
   if (!held) return input;
   const { editing, ...prompt } = held;
-  if (!prompt.request && !hasContent({ ...input, queued: [] })) {
+  if (!prompt.request && !hasContent(input)) {
     return { ...input, text: prompt.text, attachments: prompt.attachments, previewReferences: prompt.previewReferences ?? [], editing: editing ?? null };
   }
-  return { ...input, queued: [prompt, ...input.queued.filter(item => item.id !== prompt.id)] };
+  return { ...input, paused: !prompt.request || input.paused, queued: [prompt, ...input.queued.filter(item => item.id !== prompt.id)] };
 }
 
 /** A draft's saved choice, or null for a default or a value that is not one. */

@@ -4,7 +4,7 @@
   import { moodOf, liveState, liveStep, waitingOn, type AgentsView } from '../../lib/agents.svelte';
   import { agentLifecycleItems, pickAgentLifecycle } from '../../lib/agent-menu';
   import { threadWait } from '../../lib/background';
-  import { dateTime } from '../../lib/schedule';
+  import { nextWakeLine } from '../../lib/schedule';
   import type { AgentPane } from '../../lib/store/layout.svelte';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -113,7 +113,7 @@
   <button type="button" class="ghost agent-head-identity" onclick={() => onpane('settings')} aria-label={fill(labels.settingsOf, { name: agent.name })}>
     <span class="agent-head-robot"><AgentAvatar kind="profile" id={agent.id} name={agent.name} avatar={agent.avatar} mood={moodOf(state)} size={onback ? 32 : 26} ring={!onback} lit={avatarLit({ open: true })} /></span>
     <span class="agent-head-text">
-      <span class="agent-head-name"><strong>{agent.name}</strong>{#if agent.builtin}<BuiltinBadge word />{/if}</span>
+      <span class="agent-head-name"><strong title={agent.name}>{agent.name}</strong>{#if agent.builtin}<BuiltinBadge word />{/if}</span>
       <span class="agent-live" data-state={state} aria-live="polite" data-testid="agent-live">
         <!-- One signal per state: the mark carries the hue, the words stay neutral (AgentRow.svelte). -->
         {#if state === 'working' || state === 'waiting' || state === 'error'}<StatusMark tone={state === 'working' ? 'running' : state} label={labels.state[state]} />{/if}
@@ -130,7 +130,7 @@
         {:else if state === 'paused' || state === 'archived'}
           <span class="agent-live-text">{labels.state[state]}</span>
         {:else if status?.nextWake}
-          <span class="agent-live-text">{fill(labels.nextWake, { name: status.nextWake.label, when: dateTime(status.nextWake.at, now) })}</span>
+          <span class="agent-live-text">{nextWakeLine(status.nextWake, now)}</span>
         {:else}
           <span class="agent-live-text">{agent.domain || labels.state.idle}</span>
         {/if}

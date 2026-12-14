@@ -47,5 +47,5 @@
   .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
   @media (prefers-reduced-motion: reduce) { .mail { animation: none; } }
   :global(html[data-motion='reduced']) .mail { animation: none; }
-  @media (max-width: 720px) { .buttons > button { min-height: var(--touch-target); } }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .buttons > button { min-height: var(--touch-target); } }
 </style>

@@ -4,10 +4,11 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Eight experiments exist today, all tagged `nightly`: a Nightly and a Dev
+Nine experiments exist today, all tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
-[Work details](../conversations.md#follow-work-as-it-happens) (`work-details`) and six
+[Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
+[Design canvas](../design.md) (`design`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
 `session-import`, `background-compaction` and `device-stream`.
@@ -20,7 +21,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | none today |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -92,8 +93,8 @@ nothing. In a build below their tag:
 
 The Experiments page shows them beside the app's switches and writes the
 setting on the machine picked above the page, as System does. `teams`,
-`session-import`, `work-details` and `draft-backdrop` stay an app's choice; the core gates
-its side of `teams` and `session-import` on its own version (`featureRuns`),
+`session-import`, `work-details`, `draft-backdrop` and `design` stay an app's choice; the core gates
+its side of `teams`, `session-import` and `design` on its own version (`featureRuns`),
 whatever an app reports.
 
 [Keep the prompt cache warm](prompt-cache.md#keeping-the-cache-warm)
@@ -108,8 +109,8 @@ run": the version in the hello (`info.version`) is enough.
 - `client-preferences.ts` normalizes the experiments an app reports with
   `effectiveExperiments` for the core's version. `threads/cards.ts` uses
   `checkSettingRequest` to refuse change cards for experiments unavailable
-  in that build. The core runs the Council in every build. Teams and session
-  import follow the core's version, and the four setting experiments read
+  in that build. The core runs the Council in every build. Teams, session
+  import and Design follow the core's version, and the four setting experiments read
   the machine settings in force. These gates work before any app reports.
 - The app (`packages/ui/src/lib/experiments.ts`) follows the version of its
   primary machine's core: the Store `followDesktopOf` names says it on every
@@ -134,7 +135,7 @@ run": the version in the hello (`info.version`) is enough.
 - The in-memory client (`lib/fake-client`) has a core version like the real
   one (`FakeClientOptions.version`, `?fake=1&version=2.0.0`). It gives the
   version to `checkSettingRequest`, uses `settingsInForce` for effective
-  settings and applies the build gate to new team work and imports.
+  settings and applies the build gate to new team work, Design and imports.
 
 ## Tagging and promoting a feature
 
@@ -193,8 +194,8 @@ each id there as on. The [Discord rich presence](presence.md) went this way on
 
 `FEATURE_CUTS` names the cuts in Release bundles. The UI loses
 the new thread background, Work details, Contacts screens, Teams screens, the automatic
-goal threshold control. The core loses the Teams runtime and the automatic
-goal implementation. The
+goal threshold control and the Design canvas. The core loses the Teams runtime, the automatic
+goal implementation and the Design store, importers and CLI. The
 Contacts core, session import, background compaction and device stream are
 gated at run time. The Whip, the Council, Mochis and the Discord rich presence ship in every
 build.
@@ -203,7 +204,7 @@ A packaged build knows its kind when it is compiled. `featureDefines(version)`
 turns the stamped version into `__BOITE_BUILD_KIND__` and one boolean per
 feature tagged `nightly` or `dev`, derived from `EXPERIMENT_STAGES`. The cuts
 use `__BOITE_HAS_WORK_DETAILS__`, `__BOITE_HAS_DRAFT_BACKDROP__`, `__BOITE_HAS_CONTACTS__`,
-`__BOITE_HAS_TEAMS__` and `__BOITE_HAS_AUTO_GOAL__`. Three builds receive the kind and flags:
+`__BOITE_HAS_TEAMS__`, `__BOITE_HAS_AUTO_GOAL__` and `__BOITE_HAS_DESIGN__`. Three builds receive the kind and flags:
 
 - the UI, through Vite's `define` (`packages/ui/vite.config.ts`), from the
   root `package.json`;
@@ -233,15 +234,15 @@ the feature's modules. Nothing else may import those modules: one static
 import elsewhere puts them back in every build.
 
 The UI entries are `lib/work-entry.ts`, `lib/backdrop-entry.svelte.ts`, `lib/contacts-entry.ts`,
-`lib/teams-entry.ts` and `lib/auto-goal-entry.ts`. Shared project rows and the
+`lib/teams-entry.ts`, `lib/auto-goal-entry.ts` and `lib/design-entry.ts`. Shared project rows and the
 Team card also use their flags in `lib/deferred-parts.ts`. The Whip, the
 Council and the Discord rich presence keep their lazy entries without build
 flags.
 
-The core builds the Teams store in its constructor and admits a prompt
-synchronously. `teams-entry.ts` and `auto-goal-entry.ts` put the flag before
-`require`, which Bun can drop the same way. `teams-entry.ts` also gates the
-dynamic import of `team-cli.ts`. The team tables and the code for reading and
+The core builds the Teams and Design stores in its constructor and admits a prompt
+synchronously. `teams-entry.ts`, `auto-goal-entry.ts` and `design-entry.ts` put the flag before
+`require`, which Bun can drop the same way. `teams-entry.ts` and `design-entry.ts` also gate the
+dynamic imports of `team-cli.ts` and `design/cli.ts`. The team tables and the code for reading and
 removing stored records ship in every build.
 
 ### The proof
@@ -381,7 +382,11 @@ keeps its size: a running scene compares the density at each frame, a still
 one listens to a `resolution` media query. The words of the
 empty screen (the pieces marked `data-backdrop-calm`) are measured, and the
 shader dims the scene in an oval around them. A device that asks for reduced
-motion gets one still frame. A phone keeps the draft mounted under its list
+motion gets one still frame. A page left alone for 30 seconds (no key, click,
+wheel or mouse move) slows the scene to a stop on its last frame, and the
+next of them sets it going again: an empty screen left open costs nothing.
+The window hidden, behind another application or at rest stops it too
+(`data-at-rest`, `lib/at-rest.ts`). A phone keeps the draft mounted under its list
 and its settings: `App.svelte` says so to `ChatView` (`covered`), which stops
 the loop there and starts it again on the way back, on a browser without
 `content-visibility` too. A

@@ -168,3 +168,22 @@ test('a stale presence rejection does not overwrite a newer reading or disable p
   stop2();
   stop3();
 });
+test('a pointer that stands still while the page changes under it is no use', () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const seen: boolean[] = [];
+  const stop = watchAttention((value) => seen.push(value));
+  const pointer = (x: number, y: number) => window.dispatchEvent(new MouseEvent('pointermove', { screenX: x, screenY: y }));
+  pointer(400, 300);
+  // WebKit sends a pointermove at the same place each time the content under a resting pointer moves (a ticking clock, a scroll).
+  for (let i = 0; i < ATTENTION_IDLE_MS / 1000; i++) {
+    vi.advanceTimersByTime(1000);
+    pointer(400, 300);
+  }
+  expect(seen).toEqual([true, false]);
+  // A pointer that moves is use again.
+  pointer(401, 300);
+  expect(seen).toEqual([true, false, true]);
+  stop();
+});
