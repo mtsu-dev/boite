@@ -454,7 +454,7 @@ A tab whose renderer dies stays open. The memory guard never stops one of the
 browser's processes by pid: the heaviest is mostly the renderer of the page
 someone watches or drives, and the helpers every tab shares (network service,
 storage, GPU) hold the pages' sessions. When the guard picks the browser, it
-unloads the page of the tab that has slept longest with `Page.crash`
+unloads the page of the tab that has slept longest by sending it to `chrome://kill`
 (`memoryRelief` in `browser.ts`, applied by `MemoryGuard`). A tab a command, a viewer, a recording or its
 conversation's running turn uses is never unloaded, nor a page or a window it
 opened, directly or not, while another of them is in use, even after the first

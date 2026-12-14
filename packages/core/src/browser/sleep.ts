@@ -144,12 +144,13 @@ export class TabSleep<T extends Sleeper> {
 
   /**
    * Ends the page's renderer for the memory guard; its next use loads it
-   * again. Resumed first: a frozen page can hold the crash back, and the
-   * reload of its next use then waits on a page that never answers.
+   * again. `chrome://kill` ends it at once: `Page.crash` crashes it, which
+   * writes a crash report and, on a loaded CI runner, left the page stalled.
+   * Resumed first, as a frozen page holds its renderer's tasks back.
    */
   unload(tab: T): void {
     void tab.page.send('Page.setWebLifecycleState', { state: 'active' }, 2000).catch(() => {})
-      .then(() => tab.page.send('Page.crash', {}, 2000)).catch(() => {});
+      .then(() => tab.page.send('Page.navigate', { url: 'chrome://kill' }, 2000)).catch(() => {});
   }
 
   /**

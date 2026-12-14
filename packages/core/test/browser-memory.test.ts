@@ -60,7 +60,7 @@ real('under memory pressure the guard spares the tab in use and sheds a sleeping
   // The page in use is the same document, still signed in: nothing of the browser it needs was stopped.
   expect(await evaluate(`[window.alive, ...${SIGNED_IN}]`, used)).toEqual(['same document', 'sid=test-session', 'test-token', 'test-user']);
   // The sleeping page loads again when next used, with its cookie and both storages.
-  expect(await evaluate(`[window.alive ?? 'reloaded', ...${SIGNED_IN}]`, idle)).toEqual(['reloaded', 'sid=test-session', 'test-token', 'test-user']);
+  expect(await evaluate(`[window.alive ?? 'reloaded', location.pathname, ...${SIGNED_IN}]`, idle)).toEqual(['reloaded', '/shop', 'sid=test-session', 'test-token', 'test-user']);
   expect(crashed).toHaveLength(1);
 
   // Still short, with only the tab in use left: the guard stops nothing of the browser.
