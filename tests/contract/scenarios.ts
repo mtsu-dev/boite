@@ -32,6 +32,7 @@ import { THREAD_SNOOZE_SCENARIOS } from './thread-snooze.ts';
 import { REWIND_SCENARIOS } from './rewind.ts';
 import { AGENT_CHANGES_SCENARIOS } from './agent-changes.ts';
 import { REASONING_SCENARIOS } from './reasoning.ts';
+import { BRAIN_SKILL_SCENARIOS } from './brain-skills.ts';
 import {
   GROUP_INVITE_PREFIX,
   PROJECT_NAME_MAX,
@@ -341,6 +342,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...STATE_SCENARIOS,
   ...PRESENCE_SCENARIOS,
   ...BOITE_INSTRUCTION_SCENARIOS,
+  ...BRAIN_SKILL_SCENARIOS,
   ...ANNOUNCEMENTS_SCENARIOS,
   ...MESSAGE_SEARCH_SCENARIOS,
   ...NOTEBOOK_SCENARIOS,
