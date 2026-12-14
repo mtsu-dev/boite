@@ -961,9 +961,10 @@ Scrolling up or navigating with the keyboard releases that follow.
 ran, with one line of its output and what remains unchecked, plus an optional
 capture snapshot. The core (`publishProof`, `packages/core/src/artifacts.ts`)
 cites the newest message of the calling thread, the running turn included,
-holding a completed command whose output contains the trimmed line; in that
+holding a completed command with the trimmed line as one of its output lines
+(the whole line, so `0 errors` never cites `10 errors`); in that
 message the last such command wins. A line no command printed fails with
-`no tool output of this thread contains "<line>"`. The older form
+`no tool output of this thread has the line "<line>"`. The older form
 `proof <message-id> <output-line> <unchecked> [capture]` still names its
 message: with three words, the CLI tries the first as a message of this thread
 and, when the core answers that it is none, proves the three words as the new

@@ -116,7 +116,7 @@ export class JobWakes {
     // A workflow step or a reviewer answers its run once; a delegated agent's next turn answers its parent.
     if (thread.parentThreadId && !this.#core.delegation.delegated(threadId)) return ignored('a workflow step or a reviewer answers its run once');
     if (this.threads.machineMoves.state(threadId)?.status === 'moved') return ignored('the thread moved to another machine');
-    if (this.#core.coordination.heldByUser(threadId)) return ignored('the thread is paused');
+    if (this.#held(threadId)) return ignored('the thread is paused');
     const record = this.#load();
     const entry: Entry = record[threadId] ? { pending: [...record[threadId].pending], seen: [...record[threadId].seen] } : { pending: [], seen: [] };
     if (entry.seen.includes(job)) {
@@ -167,8 +167,7 @@ export class JobWakes {
       if (thread.status === 'idle' || thread.status === 'error') this.#soon(threadId, JOB_WAKE_TIMING.settleMs);
       return null;
     }
-    // Stop pauses the thread's coordination until the user writes; the owner's pause stays.
-    if (this.#core.coordination.heldByUser(threadId)) { this.#cancel(threadId, 'the thread is paused'); return null; }
+    if (this.#held(threadId)) { this.#cancel(threadId, 'the thread is paused'); return null; }
     if (this.threads.machineMoves.state(threadId)?.status === 'moved') { this.#drop(threadId, 'the thread moved to another machine'); return null; }
     if (this.threads.machineMoves.blocked(threadId)) return null;
     const jobs = entry.pending.map(wake => wake.job);
@@ -220,6 +219,16 @@ export class JobWakes {
     const timer = this.#timers.get(threadId);
     if (timer !== undefined) { clearTimeout(timer); this.#timers.delete(threadId); }
     if (entry.pending.length) this.#log('info', threadId, `BoiteOS job wakes are dropped: ${reason}`, 'dropped', entry.pending.map(wake => wake.job).join(','));
+  }
+
+  /** Stop (`stop-work.ts`): the pending wakes go, and new ones are ignored until the user writes. */
+  stopped(threadId: ThreadId): void {
+    this.#cancel(threadId, 'the thread was stopped');
+  }
+
+  /** The owner's pause, or Stop until the user's next prompt, even with coordination off. */
+  #held(threadId: ThreadId): boolean {
+    return this.#core.coordination.heldByUser(threadId) || this.threads.backgroundLosses.held(threadId);
   }
 
   /** Stop or the owner paused the thread: its pending wakes go, and an unpause does not bring them back. */

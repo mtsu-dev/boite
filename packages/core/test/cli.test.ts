@@ -540,12 +540,12 @@ describe('proof', () => {
   });
 
   test('without a message ID it cites the newest output holding the line', async () => {
-    const run = await boite(['proof', ' 12 pass ', 'Windows unchecked.', '--json']);
+    const run = await boite(['proof', ' 12 pass, 0 fail ', 'Windows unchecked.', '--json']);
     expect([run.code, run.err]).toEqual([0, '']);
     expect(cited(run.out)).toEqual(['newer']);
-    expect((JSON.parse(run.out) as Message).parts[0]).toMatchObject({ type: 'text', text: '```\nbun test a.test.ts\n12 pass\n```\n\nWindows unchecked.' });
+    expect((JSON.parse(run.out) as Message).parts[0]).toMatchObject({ type: 'text', text: '```\nbun test a.test.ts\n12 pass, 0 fail\n```\n\nWindows unchecked.' });
     // A first word that is no message of this thread is the line, and the third word the capture.
-    const captured = await boite(['proof', 'commit', 'Windows unchecked.', 'src/a.ts', '--json']);
+    const captured = await boite(['proof', 'nothing to commit', 'Windows unchecked.', 'src/a.ts', '--json']);
     expect([captured.code, captured.err]).toEqual([0, '']);
     expect(cited(captured.out)).toEqual(['other']);
     expect((JSON.parse(captured.out) as Message).parts.some(part => part.type === 'file' && part.source === 'src/a.ts')).toBe(true);
@@ -562,7 +562,10 @@ describe('proof', () => {
   test('a line no command printed fails naming what was searched', async () => {
     const run = await boite(['proof', '13 pass', 'Windows unchecked.']);
     expect(run.code).toBe(1);
-    expect(run.err).toStartWith('error: artifacts.prove.line: no tool output of this thread contains "13 pass"');
+    expect(run.err).toStartWith('error: artifacts.prove.line: no tool output of this thread has the line "13 pass"');
+    // Part of a line is no line: "0 fail" is not proved by "10 fail".
+    const part = await boite(['proof', '0 fail', 'Windows unchecked.']);
+    expect(part.err).toStartWith('error: artifacts.prove.line: no tool output of this thread has the line "0 fail"');
     const usage = await boite(['proof', 'just a line']);
     expect([usage.code, usage.err.split('\n')[0]]).toEqual([2, 'boite proof <output-line> <unchecked> [capture]']);
   });

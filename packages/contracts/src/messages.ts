@@ -495,7 +495,7 @@ export function chatPreviewSizeProblem(value: unknown): { field: 'previewMax'; e
 /**
  * What `artifacts.prove` cites. Without `messageId` the core cites the newest
  * message of the thread, the running turn included, holding a completed
- * command whose output contains `line` (`proofMessage`).
+ * command with `line` as one of its output lines (`proofMessage`).
  */
 export interface ProofSource { threadId: ThreadId; messageId?: MessageId; line: string; unchecked: string; path?: string }
 
@@ -520,10 +520,10 @@ function proofLine(line: unknown): string {
   return line.trim();
 }
 
-/** A completed command whose output contains the line, exactly: the parts a proof may cite. */
+/** A completed command with the line as one of its output lines: the parts a proof may cite. */
 function citedCommands(parts: readonly MessagePart[], line: string): { part: Extract<MessagePart, { type: 'tool' }>; command: string }[] {
   return parts.flatMap(part => {
-    if (part.type !== 'tool' || (part.status !== 'done' && part.status !== 'error') || !part.output?.includes(line)) return [];
+    if (part.type !== 'tool' || (part.status !== 'done' && part.status !== 'error') || !part.output?.split(/\r?\n/).some(output => output.trim() === line)) return [];
     const command = recordedCommand(part);
     return command ? [{ part, command }] : [];
   });
@@ -531,12 +531,12 @@ function citedCommands(parts: readonly MessagePart[], line: string): { part: Ext
 
 /**
  * The message a proof without a message ID cites: the first of `newestFirst`
- * holding a completed command whose output contains the trimmed line.
+ * holding a completed command with the trimmed line as one of its output lines.
  */
 export function proofMessage<M extends Pick<Message, 'id' | 'parts'>>(line: string, newestFirst: Iterable<M>): M {
   const wanted = proofLine(line);
   for (const message of newestFirst) if (citedCommands(message.parts, wanted).length) return message;
-  throw new ProofInputError('line', `no tool output of this thread contains ${JSON.stringify(wanted)}; every completed command of its messages was searched, the running turn included`);
+  throw new ProofInputError('line', `no tool output of this thread has the line ${JSON.stringify(wanted)}; every completed command of its messages was searched, the running turn included`);
 }
 
 /**
@@ -571,7 +571,7 @@ export interface MessagesRpcMethods {
   /**
    * Publish a line of a completed tool's output and optionally a snapshot from
    * the thread's checkout. Without `messageId`, the newest message of the
-   * thread whose command output contains the line is cited.
+   * thread with the line as one of its command output lines is cited.
    */
   'artifacts.prove': { params: ProofSource; result: Message };
   /**

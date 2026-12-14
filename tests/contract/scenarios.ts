@@ -757,12 +757,12 @@ export const SCENARIOS: Record<string, Scenario> = {
     const { messages } = await env.call('threads.get', { threadId });
     const commands = messages.filter(entry => entry.parts.some(part => part.type === 'tool'));
     same(commands.length, 2, 'messages holding a command');
-    const proof = await env.call('artifacts.prove', { threadId, line: '  stream ', unchecked: 'Windows remains unchecked.' });
+    const proof = await env.call('artifacts.prove', { threadId, line: '  streamed ', unchecked: 'Windows remains unchecked.' });
     const part = proof.parts.find(entry => entry.type === 'text' && entry.proof === true);
     same(part?.type === 'text' ? part.proofSource?.messageId : undefined, commands[1]!.id, 'the cited message');
-    check(part?.type === 'text' && part.text.includes('echo streamed\nstream\n'), 'the proof omitted its command or trimmed line');
+    check(part?.type === 'text' && part.text.includes('echo streamed\nstreamed\n'), 'the proof omitted its command or trimmed line');
     const missing = await env.call('artifacts.prove', { threadId, line: 'invented', unchecked: 'Windows.' }).then(() => null, (error: unknown) => error);
-    check(missing instanceof Error && missing.message.includes('no tool output of this thread contains "invented"'), `the refusal does not say what was searched: ${String(missing)}`);
+    check(missing instanceof Error && missing.message.includes('no tool output of this thread has the line "invented"'), `the refusal does not say what was searched: ${String(missing)}`);
     same([failure(missing).code, failure(missing).data.field], [RpcErrorCode.InvalidParams, 'line'], 'the refusal');
   },
   'questions.ask refuses empty text, too many options and a non-boolean multiple': async (env) => {

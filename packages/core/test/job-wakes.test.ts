@@ -104,6 +104,39 @@ test('a pause drops the wakes a busy thread kept, and an archive drops them too'
   expect(harness!.core.journal.listTurns(threadId)).toHaveLength(1);
 });
 
+test('with coordination off, Stop drops the kept wakes and ignores new ones until the user writes', async () => {
+  JOB_WAKE_TIMING.settleMs = 50;
+  const { client, threadId } = await thread();
+  harness!.core.coordination.configure(threadId, { ...harness!.core.coordination.config(threadId), mode: 'off' });
+  const first = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+  await client.call('turns.start', { threadId, prompt: 'work [sleep:500]' });
+  expect(await client.call('threads.jobWake', { threadId, job: 'j1', text: 'done' })).toEqual({ outcome: 'queued' });
+  await client.call('turns.stop', { threadId });
+  await first;
+  expect(harness!.core.jobWakes.pending(threadId)).toEqual([]);
+  expect(await client.call('threads.jobWake', { threadId, job: 'j2', text: 'done' })).toEqual({ outcome: 'ignored', reason: 'the thread is paused' });
+  await Bun.sleep(300);
+  expect(harness!.core.journal.listTurns(threadId)).toHaveLength(1);
+  const next = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+  await client.call('turns.start', { threadId, prompt: 'go on' });
+  await next;
+  expect((await client.call('threads.jobWake', { threadId, job: 'j3', text: 'done' })).outcome).toBe('started');
+});
+
+test('a delegated agent with a queued wake is not retired before its wake turn', async () => {
+  JOB_WAKE_TIMING.settleMs = 50;
+  const { client, threadId: root } = await thread();
+  const { threadId } = await echoThread(harness!, client);
+  const core = harness!.core;
+  core.journal.putThread({ ...core.threads.require(threadId), parentThreadId: root });
+  core.journal.db.query("INSERT INTO delegated_agents VALUES (?, ?, 'seed', 'seed', 'echo', 'test')").run(threadId, root);
+  await client.call('turns.start', { threadId: root, prompt: 'parent [sleep:1500]' });
+  await client.call('turns.start', { threadId, prompt: 'work [sleep:240]' });
+  expect(await client.call('threads.jobWake', { threadId, job: 'j1', text: 'result' })).toEqual({ outcome: 'queued' });
+  await waitFor(() => core.journal.listTurns(threadId).some(turn => turn.execution?.operation === 'background' && turn.status === 'done'), 5_000);
+  expect(core.jobWakes.pending(threadId)).toEqual([]);
+});
+
 test('a queued wake survives a core restart, opens on the next core, and its job id stays taken', async () => {
   JOB_WAKE_TIMING.settleMs = 50;
   JOB_WAKE_TIMING.startDelayMs = 50;

@@ -52,14 +52,17 @@ boite threads job-wake <thread-id> <job-id>      # wake text on stdin, at most 1
   (`JOB_WAKE_TEXT_MAX`) with a note. A busy thread keeps its wakes until
   `turn.finished`, then gets one turn carrying every pending job, oldest
   first; past 20 pending jobs a job is named without its text.
-- **Holds**, as for scheduled wakes (`scheduled-wakes.ts`): the user's pause
-  or Stop drops pending wakes and ignores new ones; a blocked machine move
+- **Holds**: the user's pause, or Stop until the user's next prompt (the
+  `background-loss-hold:` setting, so coordination off holds too), drops
+  pending wakes and ignores new ones; a blocked machine move
   keeps them until the move fails or the next turn end; an agent turn held by
   `AgentRuntime.admit` waits for `whenAdmitted`; an archive or a removal drops
   the thread's entry, ids included.
 - **Delegated agents.** A delegated child's wake turn is a `background` turn,
   so its answer goes to its parent like its pull request watch's turn does,
-  quiet while it watches a pull request (`delegation/results.ts`). A workflow
+  quiet while it watches a pull request (`delegation/results.ts`). A child
+  with a pending wake is not retired until its wake turn ends
+  (`delegation/retirement.ts`). A workflow
   step or a reviewer is ignored: its run reads its one answer.
 - **Logs.** Each step is a `core.logs` record with source `turns` and event
   `job-wake.taken`, `.started`, `.duplicate`, `.ignored`, `.held`, `.failed`,
