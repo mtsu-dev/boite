@@ -140,7 +140,8 @@ so an agent can plan the next phase after reading the first one.
 A step with `"checkpoint": true` that ends done holds every step that depends
 on it, directly or not, and the run's end: those steps stay waiting and the run
 stays running, even when the checkpoint is its last step. Steps that do not
-depend on it go on. In a run the agent started, the conversation then gets one
+depend on it go on, and a step failing among them fails the run only once the
+checkpoint is continued and the steps after it have run. In a run the agent started, the conversation then gets one
 turn for the checkpoints that came to hold since its last notice
 (`checkpointsNoticed` records each), after any failure notice:
 the step's output or result, the steps waiting behind it, the steps still

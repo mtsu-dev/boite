@@ -16,6 +16,7 @@ import {
   shapeMismatch,
   skipWorkflowStep,
   workflowComplete,
+  workflowHeld,
   workflowInstance,
   workflowLevels,
   workflowPassed,
@@ -458,7 +459,7 @@ export class FakeWorkflows {
     if (!run.nodes.some(node => node.status === 'running')) {
       const failure = run.nodes.find(node => node.status === 'failed') ?? run.nodes.find(node => broken(node.status));
       // The fake has no parent turn to wait for: the summary counts as handed back at once.
-      if (failure && was === 'running') Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now, delivered: true });
+      if (failure && was === 'running' && !run.nodes.some(node => workflowHeld(run, node))) Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now, delivered: true });
       else if (!failure && workflowComplete(run)) Object.assign(run, { status: 'done', error: null, finishedAt: now, delivered: true });
     }
     this.#save(run);

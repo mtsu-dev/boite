@@ -128,6 +128,24 @@ test('a checkpoint with nothing after it keeps the run open for more steps, and 
   expect(node(get(), 'second').instances[0]!.task).toBe('Second did: First..');
 });
 
+test('a failure elsewhere waits for a held checkpoint, so the steps after it still run once it continues', async () => {
+  scripted(task => `did: ${task}`);
+  const { h, owner, threadId } = await setup();
+  const run = await owner.call('workflows.start', { threadId, requestId: 'fails', plan: { name: 'Side fails', steps: [
+    { id: 'side', profile: 'fast', task: 'Side.' },
+    { id: 'each', profile: 'fast', forEach: 'side', task: 'Each {{item}}.' },
+    { id: 'scan', profile: 'fast', task: 'Scan.', checkpoint: true },
+    { id: 'report', profile: 'fast', after: ['scan'], task: 'Report.' },
+  ] } });
+  const get = () => h.core.workflows.get(threadId, run.id);
+  await waitFor(() => node(get(), 'each').status === 'failed' && node(get(), 'scan').status === 'done');
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(get().status).toBe('running');
+  await owner.call('workflows.control', { threadId, runId: run.id, action: 'continue' });
+  await waitFor(() => get().status === 'failed', 3000);
+  expect(node(get(), 'report').status).toBe('done');
+});
+
 test('a checkpoint holds only outside a loop or on the step that closes it, and a loop step does not change', async () => {
   scripted(task => task === 'Review.' ? '```json\n{"verdict": "APPROVE"}\n```' : 'ok');
   const { h, owner, threadId } = await setup();

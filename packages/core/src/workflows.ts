@@ -2,7 +2,7 @@ import { threadActive } from '@boite/contracts';
 import { createHash } from 'node:crypto';
 import {
   DEFAULT_WORKFLOW_LIMITS, WORKFLOW_LIMITS, applyWorkflowEdit, checkPlan, checkSteps, checkWorkflowEdit,
-  openWorkflowNode, settleWorkflowNodes, shapeMismatch, workflowComplete,
+  openWorkflowNode, settleWorkflowNodes, shapeMismatch, workflowComplete, workflowHeld,
   workflowInstance, workflowLevels, workflowPassed, workflowValues,
 } from '@boite/contracts';
 import type {
@@ -477,7 +477,8 @@ export class Workflows {
       // The step that failed names the run's failure, not one stopped because of it.
       const failure = run.nodes.find(node => node.status === 'failed') ?? run.nodes.find(node => broken(node.status));
       // A paused run fails only once resumed, where retry is offered; one with every step done is over either way.
-      if (failure && was === 'running') Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now });
+      // A held checkpoint defers the failure too: once continued, the steps after it run as they would have without it.
+      if (failure && was === 'running' && !run.nodes.some(node => workflowHeld(run, node))) Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now });
       // A held checkpoint keeps the run open: its conversation may still add steps before it continues.
       else if (!failure && workflowComplete(run)) Object.assign(run, { status: 'done', error: null, finishedAt: now });
       changed ||= run.status !== was;
