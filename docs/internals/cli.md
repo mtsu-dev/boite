@@ -1264,6 +1264,36 @@ or `--details` to print the full run. `delegate list` also keeps results out
 of its summary. Use `delegate result` for a bounded page or `--details` on
 the list for the result previews.
 
+## Design canvas
+
+The [Design panel](../design.md) reads the conversation's working directory.
+Use a path inside that directory for file imports. Only the owner can delete
+a design. Agents can remove a frame and resolve feedback.
+
+For a Figma URL, set `FIGMA_TOKEN` in the shell running the command. The CLI
+sends it only for URL imports. An explicit `--token` overrides it and may
+appear in process listings. Local file imports need no token.
+
+Updating a frame keeps its live URL unless you supply a new `--file`.
+If the design changes while linking frames, retry the link against the latest
+version. Extracting from a project with no CSS variables leaves existing
+design tokens in place.
+
+```sh
+boite design help
+boite design list
+boite design create <title> [--slug <slug>] [--from-project]
+boite design open [slug] [--frame <id>]
+boite design inspect <slug>
+boite design delete <slug>
+boite design frame add <slug> <id> [title] [--title <t>] [--width <w>] [--height <h>] [--device desktop|tablet|mobile|none] [--file <path>]
+boite design frame link <slug> <from-id> <to-id> [--label <text>]
+boite design frame remove <slug> <id>
+boite design import <path|url> [--slug <slug>] [--title <t>] [--kind figma-file|claude-design|figma-api|html] [--token <token>]
+boite design extract [slug] [--slug <slug>]
+boite design resolve <slug> <pin-id> [--reopen]
+```
+
 ## State
 
 `boite state` reads what the user sees in Boite, read-only, so an agent asked

@@ -51,4 +51,5 @@ export const SETTING_HELP: Readonly<Record<string, string>> = {
   "experiment.background-compaction": "Automatic compactions run on a copy of the conversation while the agent keeps working, and the conversation moves to it when it is ready. Applies to this machine. Not ready for everyday use.",
   "experiment.device-stream": "The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use.",
   "experiment.work-details": "Preview progress from the conversation list. Open the activity button to see tasks, logs and captures.",
+  "experiment.design": "A multi-artboard canvas in the right panel to review HTML screens, adjust shared CSS tokens, import from Figma or Claude Design, and pin feedback to chat. Not ready for everyday use.",
 };

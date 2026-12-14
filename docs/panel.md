@@ -16,7 +16,8 @@ that runs it.
    at its foot fades out.
    An empty panel shows a card per surface with its letter in the corner;
    with the pointer or the keyboard in the panel, that letter opens it: B the
-   Browser, D the Device panel, M Messages.
+   Browser, D the Device panel, M Messages, and G the [Design canvas](design.md)
+   when it is turned on in [Experiments](experiments.md).
 3. Press **+** in the tab strip to open another surface beside the first.
    The active tab shows its name and a close button. The other
    tabs show their icon, named when you point at them. A middle click closes

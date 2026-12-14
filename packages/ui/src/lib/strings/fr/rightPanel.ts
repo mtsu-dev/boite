@@ -3,6 +3,7 @@ import type { Translation } from '../../i18n.svelte';
 export const fr: Translation = {
 
   rightPanel: {
+    design: 'Design',
     backToChat: 'Revenir à la discussion',
     resize: 'Redimensionner le panneau. Double-clic pour la largeur par défaut, encore pour la vôtre',
     hide: 'Masquer le panneau',
@@ -30,6 +31,7 @@ export const fr: Translation = {
     noPanelMatch: 'Aucun panneau ne correspond',
     hiddenPanel: 'Cette liste masque {name}.',
     roles: {
+      design: 'Examiner les maquettes et envoyer les annotations dans la conversation',
       board: 'Les tâches de tout le projet, en colonnes', tasks: 'Objectif, boucle, tâches et suivis de cette conversation',
       trace: 'Les programmes que lance cette conversation', messages: 'Ce que cet agent et les autres agents se sont écrit',
       coordination: "Laisser d'autres agents trouver cette conversation et lui écrire",

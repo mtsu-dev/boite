@@ -117,6 +117,7 @@ them, so an agent's edit is undone by the next session.
 |---|---|
 | `boite-prove-it` | Check a change in proportion to its size, then put the proof in the answer: the deciding line, an attached capture or clip, or a `boite view` page. |
 | `boite-visual` | Pick the drawing from the reader's question, draw it with `boite view`, and send a standalone HTML file with `boite attach` when the user wants one to keep. |
+| `boite-design` | Create, import, edit and open multi-artboard UI mockups in `.boite/designs/` with `boite design`, and resolve user pin feedback. Listed to coding threads; omitted for mochis and read-only council members. |
 | `boite-council` | The commands that ask several AIs to review a request alone and read-only, their defaults and their guards; members, efforts and what to do with the answers stay with the user's instructions ([council](council.md)). Listed to every thread but a council's member. |
 | `boite-report-issue` | Read the app's anonymized logs, explain what failed, then draft a GitHub issue the user publishes ([trace](trace.md#structured-diagnostics)). Listed with the `boite logs problems` line only while agents may read diagnostics (`agentLogAccess`, on unless the owner turns it off). |
 

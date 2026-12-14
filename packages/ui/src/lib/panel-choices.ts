@@ -14,7 +14,7 @@ export const CUSTOMIZE = 'customize';
 
 /** The full list's groups, in order. A kind no group names joins the last. */
 const GROUPS: { name: () => string; ids: string[] }[] = [
-  { name: () => strings.rightPanel.groups.work, ids: ['changes', 'files', 'agent-browser', 'device'] },
+  { name: () => strings.rightPanel.groups.work, ids: ['changes', 'files', 'design', 'agent-browser', 'device'] },
   { name: () => strings.rightPanel.groups.agents, ids: ['desk', 'agents', 'messages'] },
   { name: () => strings.rightPanel.groups.tools, ids: ['tasks', 'trace'] }
 ];
@@ -78,6 +78,7 @@ const formerly = (id: string, name: string) => fill(FORMERLY[id]!(), { name });
 const ROLES: Record<string, () => string> = {
   changes: () => strings.rightPanel.roles.changes,
   files: () => strings.rightPanel.roles.files,
+  design: () => strings.rightPanel.roles.design,
   'agent-browser': () => strings.rightPanel.roles.browser,
   device: () => strings.rightPanel.roles.device,
   desk: () => strings.rightPanel.roles.desk,

@@ -87,6 +87,7 @@ import { folderRecoveryMethods, seedFolderGoneDemo } from './fake-client/folder-
 import { threadSnoozeMethods } from './fake-client/thread-snooze';
 import { spawnMethods } from './fake-client/spawn';
 import { todoMethods } from './fake-client/todos';
+import { designMethods } from './fake-client/design';
 import { checkSurface, workdirMethods } from './fake-client/workdir';
 import { browserMethods } from './fake-client/browser';
 import { devicesMethods } from './fake-client/devices';
@@ -758,6 +759,7 @@ export class FakeClient implements ObservableClient {
       ...groupMethods(ctx),
       ...contactMethods(ctx),
       ...todoMethods(ctx),
+      ...designMethods(ctx),
       ...workdirMethods(ctx, () => methods),
       ...browserMethods(ctx),
       ...devicesMethods(ctx),

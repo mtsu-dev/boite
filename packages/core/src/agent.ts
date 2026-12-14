@@ -10,7 +10,7 @@
  */
 
 import { delimiter } from 'node:path';
-import { AGENT_ENV, PANEL_SURFACE_KINDS, agentTaskLimitProblem, applyAgentTaskChange } from '@boite/contracts';
+import { AGENT_ENV, PANEL_SURFACE_KINDS, validDesignId, validDesignSlug, agentTaskLimitProblem, applyAgentTaskChange, experimentRefusal } from '@boite/contracts';
 import type { AgentTask, AgentWhere, PanelSurface, RpcParams, ThreadActivity, ThreadId, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { refused } from './errors.ts';
@@ -21,6 +21,7 @@ import { registerTodoMethods } from './todos.ts';
 import { existingInside, registerWorkdirMethods, resolveInside } from './workdir.ts';
 import { publishArtifact, publishProof, readArtifact } from './artifacts.ts';
 import { checkView, publishView, viewBlock } from './views.ts';
+import { CORE_VERSION } from './version.ts';
 
 /** More than a plan, and the tasks surface stops being readable anyway. */
 const TASK_STATUSES: readonly AgentTask['status'][] = ['pending', 'in_progress', 'completed'];
@@ -153,7 +154,7 @@ function checkLine(line: unknown): number | undefined {
  * that is http or https. The path answered is the relative one, so every
  * client resolves it against the same working directory.
  */
-export function checkSurface(cwd: string, surface: PanelSurface): PanelSurface {
+export function checkSurface(cwd: string, surface: PanelSurface, version = CORE_VERSION): PanelSurface {
   const kind = (surface as { kind?: unknown } | null | undefined)?.kind;
   if (typeof kind !== 'string' || !(PANEL_SURFACE_KINDS as readonly string[]).includes(kind)) {
     throw refused(`panel.open does not know the surface ${String(kind)}`, { kind, expected: [...PANEL_SURFACE_KINDS] });
@@ -194,6 +195,23 @@ export function checkSurface(cwd: string, surface: PanelSurface): PanelSurface {
     if (runId === undefined || runId === null) return { kind };
     if (typeof runId !== 'string' || !/^wfr_[A-Za-z0-9_-]{1,64}$/.test(runId)) throw refused(`panel.open workflow runId: expected a run id from boite workflow list, got ${String(runId)}`, { runId });
     return { kind, runId };
+  }
+  if (kind === 'design') {
+    const denied = experimentRefusal('design', version);
+    if (denied) throw refused(denied, { kind });
+    const slug = (asked as { slug?: unknown }).slug;
+    const frameId = (asked as { frameId?: unknown }).frameId;
+    if (slug !== undefined && slug !== null && !validDesignSlug(slug)) {
+      throw refused(`panel.open design slug is invalid: ${String(slug)}`, { slug });
+    }
+    if (frameId !== undefined && frameId !== null && !validDesignId(frameId)) {
+      throw refused(`panel.open design frameId is invalid: ${String(frameId)}`, { frameId });
+    }
+    return {
+      kind,
+      ...(typeof slug === 'string' ? { slug } : {}),
+      ...(typeof frameId === 'string' ? { frameId } : {}),
+    };
   }
   return { kind: kind as 'trace' | 'tasks' };
 }
@@ -288,7 +306,7 @@ export function registerAgentMethods(core: Core): void {
   });
   core.router.register('panel.open', async (params) => {
     const thread = core.threads.require(params.threadId);
-    const surface = checkSurface(thread.cwd, params.surface);
+    const surface = checkSurface(thread.cwd, params.surface, core.version);
     // One browser per conversation: a page opens as a new tab of the browser
     // its agent drives, and every client brings that tab forward on its own.
     if (surface.kind === 'browser') {
@@ -310,7 +328,7 @@ export function registerAgentMethods(core: Core): void {
     // A decision card's Review: a page opens as a tab like `open`, a file or the changes on the conversation's panel.
     const target = question?.open !== undefined ? { kind: 'browser' as const, url: question.open.url } : question?.decision?.review;
     if (target === undefined) throw refused(`questions.openPage: ${params.questionId} is not a pending question with a page`, { questionId: params.questionId });
-    const surface = checkSurface(thread.cwd, target);
+    const surface = checkSurface(thread.cwd, target, core.version);
     if (surface.kind !== 'browser') {
       core.bus.emit('panel.requested', { threadId: thread.id, surface, at: Date.now() });
       return { ok: true } as const;
@@ -359,6 +377,7 @@ export function registerAgentMethods(core: Core): void {
     core.desktops.release(threadId);
     core.agents.forget(threadId, removed);
     core.subscribers.closeAgents(threadId);
+    core.designs.unwatchThread(threadId);
   };
   // Committed events only: a rolled-back archive or removal keeps the thread's windows, agent and sockets.
   core.bus.onCommitted((name, payload) => {
