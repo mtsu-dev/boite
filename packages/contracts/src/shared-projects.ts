@@ -27,6 +27,8 @@ export interface ContactCapabilities {
    * dialing the Bots host itself.
    */
   guestSeat?: 1;
+  /** Can confirm a lost contact.move receipt over the surviving link. */
+  moveCheck?: 1;
 }
 
 /**

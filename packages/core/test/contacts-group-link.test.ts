@@ -109,6 +109,94 @@ test('a full host leaves the hand unacknowledged and retries the missing convers
   expect(relations.of(cId)).toHaveLength(MAX_RELATIONS);
 }, 60000);
 
+test('removing a member link withdraws only the project grants it brought to an independent host link', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  a.core.contacts.groupLink.sweep = () => {};
+  await botsHome(a, aClient, x, xId);
+  const own = await project(x, xClient, 'own');
+  const shared = await project(a, aClient, 'shared');
+  x.core.contacts.grantHere({ coreId: cId, projectId: own.id });
+  a.core.contacts.grantHere({ coreId: cId, projectId: shared.id });
+  const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
+  const contact = a.core.contacts.find(cId)!;
+  const hand = { action: 'hand', prepare: true, contact, requests: [], relations: [] };
+  const { mergeId } = await x.core.contacts.groupLink.handed(member, hand) as { mergeId: string };
+  expect(x.core.contacts.find(cId)?.grants).toMatchObject([{ projectId: own.id }]);
+  const commit = () => x.core.contacts.groupLink.handed(member, { ...hand, moved: mergeId });
+  await commit();
+  expect(x.core.contacts.find(cId)?.grants).toHaveLength(2);
+  await waitFor(() => c.core.contacts.find(xId)?.offers.length === 2);
+  await x.core.contacts.groupLink.handed(member, { action: 'cancel', contact: cId, admission: contact.addedAt });
+  expect(x.core.contacts.find(cId)?.grants).toMatchObject([{ projectId: own.id }]);
+  await waitFor(() => c.core.contacts.find(xId)?.offers.length === 1);
+  expect(c.core.contacts.find(xId)?.offers).toMatchObject([{ projectId: own.id }]);
+  await x.core.contacts.groupLink.handed(member, hand);
+  expect(await thrown(commit())).toThrow('merge changed');
+  expect(x.core.contacts.find(cId)?.grants).toMatchObject([{ projectId: own.id }]);
+}, 30000);
+
+test('an ask with a lost receipt waits for identity migration before an independent host retries it', async () => {
+  const { a, x, c, aClient, xClient, cClient, xId, cId } = await setup();
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  const local = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha');
+  remoteOn(a, local);
+  await contactsBotOf(c, cClient);
+  const real = a.core.coordination.request.bind(a.core.coordination);
+  let beforeMove = 0;
+  a.core.coordination.request = async (peer, op, payload) => {
+    if (op === 'contact.move') {
+      await x.core.contacts.requests.tell(cId, () => peerOf(x, cId), () => false);
+      beforeMove = c.core.contacts.requests.list().filter(row => row.direction === 'in').length;
+    }
+    const reply = await real(peer, op, payload);
+    if (op === 'contact.ask') throw new Error('test: lost ask receipt');
+    return reply;
+  };
+  const { id } = await aClient.call('collaboration.ask', { threadId: local, contact: a.core.contacts.find(cId)!.name, text: 'Ready to move?' });
+  const copies = () => c.core.contacts.requests.list().filter(row => row.remoteId === id);
+  await waitFor(() => copies().length === 1);
+  expect(requestOn(a, id)?.pendingSend).toBe(true);
+  await botsHome(a, aClient, x, xId);
+  await waitFor(() => !a.core.contacts.has(cId), 15000);
+  expect(beforeMove).toBe(1);
+  await waitFor(() => requestOn(x, id)?.status === 'pending' && !requestOn(x, id)?.pendingSend);
+  expect(copies()).toMatchObject([{ coreId: xId }]);
+}, 40000);
+
+test('a contact without move receipts can finish an interrupted merge when no delivery is in doubt', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  const move = c.core.contacts.groupLink.moved.bind(c.core.contacts.groupLink);
+  c.core.contacts.groupLink.moved = async (peer, payload) => {
+    const { card, signature } = payload as { card?: unknown; signature?: unknown };
+    return move(peer, { card, signature }); // Older contacts ignore mergeId and expect a card even on a check.
+  };
+  const real = a.core.coordination.request.bind(a.core.coordination);
+  let lost = false;
+  a.core.coordination.request = async (peer, op, payload) => {
+    if (op === 'contact.hand' && (payload as { action?: string }).action === 'hand') {
+      const offer = payload as { contact: { capabilities: unknown } };
+      offer.contact.capabilities = { groupLink: 1, contactsBot: 1 };
+    }
+    const reply = await real(peer, op, payload);
+    if (op === 'contact.move') {
+      lost = true;
+      throw new Error('test: lost move reply');
+    }
+    return reply;
+  };
+  await botsHome(a, aClient, x, xId);
+  await waitFor(() => lost, 10000);
+  a.core.contacts.groupLink.sweep(true);
+  await waitFor(() => !a.core.contacts.has(cId), 5000);
+  expect(c.core.contacts.has(aId)).toBe(false);
+  expect(c.core.contacts.has(xId)).toBe(true);
+}, 30000);
+
 test('a contact with two links stores an unacknowledged message once even if the move receipt is lost', async () => {
   const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
   await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });

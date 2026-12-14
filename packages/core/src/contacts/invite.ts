@@ -175,6 +175,7 @@ export const CONTACT_CAPABILITIES = {
   contactsBot: 1,
   groupLink: 1,
   guestSeat: 1,
+  moveCheck: 1,
 } as const satisfies ContactCapabilities;
 
 /** Validated capability flags from a signed `contact.sync` payload. */

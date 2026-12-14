@@ -36,7 +36,7 @@ import { checkRemoteContact } from '../coordination-lookup.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { handedContact, mergeGrants, rememberMove, confirmedMove, type Handed } from './handover.ts';
+import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberMove, confirmedMove, type Handed } from './handover.ts';
 import { tellBot } from './bot.ts';
 import { ContactBotHome } from './bot-home.ts';
 import { contactFace } from './face.ts';
@@ -54,8 +54,6 @@ export const GROUP_LETTER_TTL_MS = 7 * 24 * 3_600_000;
 const MOVE_INPUT = 'boite-contact-move\n';
 /** Contacts handed to this Bots host whose first hello has not come yet. */
 const INCOMING = 'contacts:incoming';
-/** As the Bots host: which member handed each contact it took, at which admission, so a late cancel still finds it. */
-const HANDED = 'contacts:handed';
 /** As a member: the cancels of removed contacts each other machine has not acknowledged yet. */
 const CANCELS = 'contacts:hand-cancels';
 /** How long a removed contact's cancel is offered again to a machine that does not answer. */
@@ -223,7 +221,8 @@ export class ContactGroupLink {
     // This member dials the contact: a contact that takes it lets the Bots host have that seat, and dial it here.
     const guest = contact.role === 'guest' && contact.url !== undefined;
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
-    const answer = await this.#core.coordination.request(host, 'contact.hand', { action: 'hand', contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) }) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string; mergeId?: string } | null;
+    const offer = { action: 'hand', prepare: true, mail: !!this.#store.messages.preview(contact.coreId), contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
+    const answer = await this.#core.coordination.request(host, 'contact.hand', offer) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string; mergeId?: string } | null;
     if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
     // A previous move may have lost the receipt for a batch. Resume the
     // copy between group members even while the outside contact is away.
@@ -255,6 +254,12 @@ export class ContactGroupLink {
       throw error;
     }
     if (moved?.ok !== true) throw refused('contact.move: waiting for the contact to follow the host');
+    if (answer?.mergeId && !answer.held) {
+      if (changed() || this.#store.find(contact.coreId)?.addedAt !== contact.addedAt) return;
+      const committed = await this.#core.coordination.request(host, 'contact.hand', { ...offer, moved: answer.mergeId }) as typeof answer;
+      if (!committed?.held || committed.mergeId !== answer.mergeId) throw refused('contact.hand: the merge changed');
+      return this.#store.messages.transfer(contact, host, committed.inbox, release);
+    }
     // The contact waits for the Bots host's hello: the member lets go once the Bots host reached it.
     if (seated && moved?.seat === 'guest') {
       try { await this.#core.coordination.request(host, 'contact.hand', { action: 'dial', contact: contact.coreId }); }
@@ -437,7 +442,7 @@ export class ContactGroupLink {
     if (action !== 'hand') throw invalidParams('hand.action: expected hand, messages, answer, forwarded, withdraw, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
-    const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
+    const raw = payload as MoveOffer & { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
     // The member dials the contact there: this host takes that seat once the contact agreed.
     const seat = raw.seat === undefined ? undefined : contactUrl(raw.seat?.url, 'hand.seat.url');
     const contact = handedContact(self, raw.contact, peer.coreId);
@@ -450,11 +455,15 @@ export class ContactGroupLink {
     let mergeId: string | undefined;
     let followed = false;
     if (held) {
-      const { hand, retry } = this.#merge(peer.coreId, contact, requests, raw.relations === undefined ? undefined : relations);
+      const hand = await prepareMerge(this.#core, peer.coreId, contact, held, raw, requests);
       mergeId = hand.mergeId;
-      // A separate link alone cannot prove that the contact rekeyed messages from this member.
-      followed = mergeId === undefined || (retry && await this.#confirmed(contact.coreId, mergeId));
+      followed = !mergeId || hand.followed === true;
+      // A member predating prepare cannot send the second snapshot. An uncertain send must stay with it.
+      if (!followed && raw.prepare !== true && requests.some(row => row.pendingSend || row.pendingCancel)) throw refused('contact.hand: update the member before moving pending requests');
+      if (followed || raw.prepare !== true) this.#merge(hand, contact, requests, raw.relations === undefined ? undefined : relations);
+      else this.#store.relations.checkRoom(relations.map(row => ({ ...row, coreId: held.coreId, contact: held.name })));
     } else {
+      if (raw.moved !== undefined) throw refused('contact.hand: the merge changed');
       // A seat this host already dialed may have moved the contact: a new hand of it keeps the resume (`#resume`).
       const before = this.#incoming().find(entry => entry.contact.coreId === contact.coreId && entry.url === seat && entry.dialed === true);
       const incoming = this.#incoming().filter(entry => entry.contact.coreId !== contact.coreId && live(entry));
@@ -505,10 +514,12 @@ export class ContactGroupLink {
     if (!Number.isSafeInteger(raw?.admission)) throw invalidParams('hand.admission: expected the addedAt of the removed contact');
     const admission = raw!.admission as number;
     this.#drop(peer.coreId, coreId, admission);
-    const handed = this.#handed();
+    const handed = hands(this.#core);
     const taken = handed.find(entry => entry.coreId === coreId && entry.from === peer.coreId && entry.admission === admission);
     if (taken) {
-      this.#core.journal.setSetting(HANDED, handed.filter(entry => entry !== taken));
+      const record = this.#store.find(coreId);
+      if (record && taken.mergedInto === record.addedAt) this.#grants(taken, record, []);
+      saveHands(this.#core, handed.filter(entry => entry !== taken));
       if (taken.mergedInto === undefined && this.#store.find(coreId)?.addedAt === admission) {
         this.#core.log('info', `contacts: ${peer.name}'s owner removed ${this.#store.find(coreId)!.name}, which this Mochis host took from it: removed here too`, { source: 'contacts' });
         this.#store.remove(coreId);
@@ -516,8 +527,6 @@ export class ContactGroupLink {
     }
     return { ok: true };
   }
-
-  #handed(): Handed[] { return (this.#core.journal.getSetting(HANDED) as Handed[] | undefined) ?? []; }
 
   /** The hand of `coreId` that `from` gave at `admission` is off: neither a dial nor a hello commits it any more. */
   #drop(from: string, coreId: string, admission: number): void {
@@ -636,42 +645,33 @@ export class ContactGroupLink {
     this.#adoptRequests(record, entry.requests);
     const relationIds = this.#adoptRelations(record, entry.relations ?? []);
     const taken: Handed = { coreId, from: entry.from, admission: entry.contact.addedAt, grants: record.grants, relationIds };
-    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), taken].slice(-256));
+    saveHands(this.#core, [...hands(this.#core).filter(item => item.coreId !== coreId), taken]);
     this.#store.members.mark(this.#store.members.holdersOf(coreId));
     this.#store.arm();
     if (record.role === 'guest') this.#store.dial(record);
     this.#store.relisten();
   }
 
-  /** Recover a lost move reply over the host's own authenticated link. */
-  async #confirmed(coreId: string, id: string): Promise<boolean> {
-    const peer = this.#store.peers().find(row => row.coreId === coreId && !this.#store.isRelayPeer(row));
-    if (!peer || this.#store.linkOf(coreId) !== 'connected') return false;
-    try {
-      const reply = await this.#core.coordination.request(peer, 'contact.move', { check: id }) as { confirmed?: boolean };
-      return reply?.confirmed === true;
-    } catch { return false; }
+  #grants(hand: Handed, record: StoredContact, offered: StoredContact['grants']): void {
+    const holders = this.#store.members.holdersOf(record.coreId);
+    const grants = mergeGrants(hand, record.grants, offered);
+    this.#store.put({ ...record, grants, syncPending: (record.syncPending ?? 0) + 1 });
+    this.#store.members.mark(new Set([...holders, ...this.#store.members.holdersOf(record.coreId)]));
+    this.#store.flush(record.coreId);
   }
 
   /** The host already holds that contact: what the member had is added to it. */
-  #merge(from: string, contact: StoredContact, requests: StoredRequest[], relations?: HandedRelation[]) {
-    const record = this.#store.find(contact.coreId)!;
-    const handed = this.#handed();
-    let hand = handed.find(item => item.coreId === contact.coreId && item.from === from &&
-      item.admission === contact.addedAt && (item.mergedInto ?? item.admission) === record.addedAt);
-    const retry = hand?.mergeId !== undefined;
-    if (!hand) {
-      hand = { coreId: contact.coreId, from, admission: contact.addedAt, mergedInto: record.addedAt };
-      handed.push(hand);
-    }
-    if (hand.mergedInto !== undefined) hand.mergeId ??= crypto.randomUUID();
+  #merge(expected: Handed, contact: StoredContact, requests: StoredRequest[], relations?: HandedRelation[]) {
+    // Checking a receipt can yield to a cancellation or a fresh admission. Read the current grant and relation provenance.
+    const record = this.#store.find(contact.coreId);
+    const handed = hands(this.#core);
+    const hand = handed.find(row => row.coreId === expected.coreId && row.from === expected.from &&
+      row.admission === expected.admission && row.mergeId === expected.mergeId);
+    if (!hand || !record || (hand.mergedInto ?? hand.admission) !== record.addedAt) throw refused('contact.hand: the merge changed');
+    if (expected.followed) hand.followed = true;
     // A full conversation list may delay the hand, but must never delay a revocation.
-    const holders = this.#store.members.holdersOf(contact.coreId);
-    const grants = mergeGrants(hand, record.grants, contact.grants);
-    this.#store.put({ ...record, grants, syncPending: (record.syncPending ?? 0) + 1 });
-    this.#core.journal.setSetting(HANDED, handed.slice(-256));
-    this.#store.members.mark(new Set([...holders, ...this.#store.members.holdersOf(contact.coreId)]));
-    this.#store.flush(contact.coreId);
+    this.#grants(hand, record, contact.grants);
+    saveHands(this.#core, handed);
     this.#adoptRequests(record, requests);
     if (relations) {
       const previous = new Set(hand.relationIds);
@@ -681,10 +681,9 @@ export class ContactGroupLink {
       const added = this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
       if (closed.size || added.length) {
         hand.relationIds = [...previous].filter(id => current.has(id)).concat(added);
-        this.#core.journal.setSetting(HANDED, handed.slice(-256));
+        saveHands(this.#core, handed);
       }
     }
-    return { hand, retry };
   }
 
   #adoptRequests(contact: StoredContact, moved: StoredRequest[]): void {

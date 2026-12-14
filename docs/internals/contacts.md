@@ -553,10 +553,12 @@ sequenceDiagram
      that was already stale, removes the contact there too, with the grants
      it came with. The host tracks grants by machine and project. A retry
      removes grants withdrawn on the member, preserves independent grants,
-     and skips grants that the host revoked after the first copy.
+     and skips grants that the host revoked after the first copy. A fresh
+     owner grant has a new `grantedAt` and takes effect on the next hand.
      If the host already had its own link, `mergedInto` records
-     that link's admission for retries. A late cancellation of
-     the member's hand leaves the independent link intact. The contact keeps
+     that link's admission for retries. Cancelling the member's hand
+     withdraws the grants it brought and preserves the host's own link
+     and independent grants. The contact keeps
      its own record of the Mochis host, as after any removal. A contact
      whose name does not resolve from the group (Funnel on another tailnet,
      the group on Headscale) moves this way, since only the Mochis host has to
@@ -573,18 +575,26 @@ sequenceDiagram
      show why the link stayed; the Contacts page shows only the member
      (`heldBy`).
 5. A separate link to the Mochis host still requires a signed `contact.move`
-   before the member can copy messages. The contact moves its message history
-   to the host's identity before acknowledging. If that reply is lost, the
+   before the member can copy messages. On a direct move, the contact
+   moves its history to the host's identity before acknowledging. A guest
+   seat acknowledges the reservation first. The host's hello commits that
+   seat and moves the history before the member starts copying.
+   For an independent link the member sends `prepare` on the first hand.
+   The host checks capacity and returns a merge id. It imports the snapshot
+   only when the member returns that id after the move, so a queued agent
+   request can only be retried under the new identity. If the move reply is lost, the
    host asks the contact over its own link with `contact.move { check }`
    and the random identifier of that hand. The contact confirms only a
    completed move to that host at the same admission. It keeps the last
-   256 receipts in `contacts:move-receipts`. A message whose original receipt
-   was lost then matches its retry under the host's identity.
+   256 receipts in `contacts:move-receipts`. A request or message whose original
+   receipt was lost then matches its retry under the host's identity.
+   For a contact without `moveCheck`, the host can also resume on a live
+   link if the member has no messages or outstanding sends or cancellations.
 6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the
    Mochis host's own threads, which the old host kept at its alias, go back to
-   their plain id), flags,
+   their plain id), messages, flags,
    the 7-day reply window, revoked projects, gateway mailboxes and the letters
    it holds. Then it drops the old link. The member forgets the contact only
    after that answer, keeping its flags; its relations with that contact now

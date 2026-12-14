@@ -335,21 +335,25 @@ test('a grant revoked on either side during the inbox copy stays revoked on retr
   const first = await project(a, aClient, 'first');
   const second = await project(a, aClient, 'second');
   const third = await project(a, aClient, 'third');
+  const renewed = await project(a, aClient, 'renewed');
   const shared = await project(a, aClient, 'independent');
   await xClient.call('contacts.grant', { coreId: cId, machine: aId, projectId: shared.id });
-  for (const p of [first, second, shared]) a.core.contacts.grantHere({ coreId: cId, projectId: p.id, readThreads: true });
+  for (const p of [first, second, shared, renewed]) a.core.contacts.grantHere({ coreId: cId, projectId: p.id, readThreads: true });
   a.core.contacts.messages.receive(cId, { id: 'line', text: 'Ready' });
   intercept(a, 'messages', async send => {
     const reply = await send();
     x.core.contacts.revoke({ coreId: cId, machine: aId, projectId: first.id });
     a.core.contacts.revoke({ coreId: cId, projectId: second.id });
     a.core.contacts.revoke({ coreId: cId, projectId: shared.id });
+    x.core.contacts.revoke({ coreId: cId, machine: aId, projectId: renewed.id });
+    a.core.contacts.revoke({ coreId: cId, projectId: renewed.id });
+    a.core.contacts.grantHere({ coreId: cId, projectId: renewed.id });
     a.core.contacts.grantHere({ coreId: cId, projectId: third.id });
     return reply;
   });
   await moveTo([a, x], a, x, aClient, c);
   expect(x.core.contacts.find(cId)?.grants).toMatchObject([
-    { projectId: shared.id, readThreads: false }, { projectId: third.id, readThreads: false },
+    { projectId: shared.id, readThreads: false }, { projectId: renewed.id, readThreads: false }, { projectId: third.id, readThreads: false },
   ]);
 }, 60000);
 
