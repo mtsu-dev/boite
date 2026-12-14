@@ -271,7 +271,7 @@ jobs:
 
   # The arm64 Mac's suite took 13 min 23 s to 14 min 57 s of its job's 15 in
   # the merge queue and ran out of it there (2026-12-02): it runs in two
-  # shards like the Intel Mac's, under the name the ruleset requires.
+  # shards under the name the ruleset requires.
   macos-arm64-core:
     name: Core tests (macOS arm64)
     needs: [changes, core-macos-arm64-1, core-macos-arm64-2]
@@ -286,40 +286,49 @@ jobs:
           [ "$RESULTS" = 'success success' ]
 
   core-macos-x64-1:
-    name: Core tests (macOS x64) 1/2
+    name: Core tests (macOS x64) 1/3
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
     runs-on: macos-15-intel
     timeout-minutes: 15
     env:
-      BOITE_TEST_SHARD: 1/2
+      BOITE_TEST_SHARD: 1/3
     steps: *core-steps
 
   core-macos-x64-2:
-    name: Core tests (macOS x64) 2/2
+    name: Core tests (macOS x64) 2/3
     needs: changes
     if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
     runs-on: macos-15-intel
     timeout-minutes: 15
     env:
-      BOITE_TEST_SHARD: 2/2
+      BOITE_TEST_SHARD: 2/3
     steps: *core-steps
 
-  # The Intel Mac's suite took 13 min 55 s of its job's 15 (2026-11-20): it runs
-  # in two shards and reports under the name the ruleset requires, failing
-  # unless both passed (shardJobs in scripts/ci/required-checks.ts).
+  core-macos-x64-3:
+    name: Core tests (macOS x64) 3/3
+    needs: changes
+    if: needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"')
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      BOITE_TEST_SHARD: 3/3
+    steps: *core-steps
+
+  # Keep the required check name and fail unless all three Intel shards pass
+  # (shardJobs in scripts/ci/required-checks.ts).
   macos-x64-core:
     name: Core tests (macOS x64)
-    needs: [changes, core-macos-x64-1, core-macos-x64-2]
+    needs: [changes, core-macos-x64-1, core-macos-x64-2, core-macos-x64-3]
     if: ${{ !cancelled() && needs.changes.outputs.core == 'true' && contains(needs.changes.outputs.coreRunners, '"os":"macos-15-intel"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
-          RESULTS: ${{ needs.core-macos-x64-1.result }} ${{ needs.core-macos-x64-2.result }}
+          RESULTS: ${{ needs.core-macos-x64-1.result }} ${{ needs.core-macos-x64-2.result }} ${{ needs.core-macos-x64-3.result }}
         run: |
-          echo "Core tests (macOS x64) 1/2 and 2/2: $RESULTS"
-          [ "$RESULTS" = 'success success' ]
+          echo "Core tests (macOS x64) 1/3, 2/3 and 3/3: $RESULTS"
+          [ "$RESULTS" = 'success success success' ]
 
   # The native protection fixtures run beside the Windows core shards rather
   # than before them, one job per userspace helper: the SDK build here, with

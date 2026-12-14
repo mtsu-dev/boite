@@ -141,12 +141,12 @@ reports its own name (`Desktop`), never the inner ones. So:
   publishes it. No ruleset requires it.
 - A job skipped because its dependency failed counts as passed in a ruleset, so
   the ruleset requires every job of each needs chain (`Plan`, `Build UI`).
-- A check split into shards after the ruleset required it keeps its name on a
-  job of its own: `Core tests (macOS x64)` needs `Core tests (macOS x64) 1/2`
-  and `2/2` (and `Core tests (macOS arm64)` its own two), runs after them whatever their result (`!cancelled()`) on the
-  same plan output, and fails unless both passed, so a failed, timed out or
-  cancelled shard fails it. The ruleset requires that job and not its shards
-  (`shardJobs` in the script).
+- Each Mac suite keeps its required check name on a separate job.
+  `Core tests (macOS x64)` needs all three Intel shards and
+  `Core tests (macOS arm64)` needs both Arm shards. Each check follows the
+  same plan as its shards and runs after them (`!cancelled()`). It fails if
+  any shard fails, times out, skips or is cancelled. Only the combined check
+  is required (`shardJobs` in the script).
 
 `bun scripts/ci/required-checks.ts` prints the names a pull request
 reports. Its tests pin all of them, refuse a matrix or an expression in a name,
@@ -189,7 +189,7 @@ desktop legs are Linux x64 and macOS ARM64; warm/full runs use both
 architectures of each OS. The core suite follows the same rule for its Intel
 Mac: a group runs it on Linux x64/ARM64, Windows and macOS ARM64, and warm/full
 runs add `Core tests (macOS x64)` on `macos-15-intel` (`coreRunners` in
-`changes.ts`), in two shards. That job took 322 to 409 s a PR on a scarce runner (2026-10-17);
+`changes.ts`), in three shards. That job took 322 to 409 s a PR on a scarce runner (2026-10-17);
 an Intel-only core failure now shows on the main push.
 
 `desktop.yml` holds the desktop builds: the Windows installer job and one job
@@ -501,8 +501,9 @@ bun scripts/ci/core-shards.ts refresh <run id> [<run id> ...]
 
 The first record (2026-11-17) was rebuilt from three runs' logs before the
 runner printed seconds, replaying its four workers from each file's end time.
-The Linux arm64 suite stays single, off the longest path. Both Mac suites run
-in two shards, each under one check (see [Check names](#check-names)). The
+The Linux arm64 suite stays single, off the longest path. The arm64 Mac runs
+two shards and the Intel Mac runs three, each with a 15-minute limit
+(see [Check names](#check-names)). The
 arm64 Mac's took 13 min 23 s to 14 min 57 s of its job's 15 in the merge queue
 and ran out of it there, cut in its last file (run 46922391743, 2026-12-02).
 The Intel Mac's on 2026-11-20 took 13 min

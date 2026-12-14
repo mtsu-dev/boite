@@ -132,7 +132,7 @@ const CORE_QUEUE: CoreRunner[] = [
   { os: 'windows-2025', name: 'Windows x64', shards: 2 },
   { os: 'macos-15', name: 'macOS arm64', shards: 2 },
 ];
-export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 2 }];
+export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 3 }];
 
 // `queue` gates a merge in the merge queue, `warm` follows it on main, `full`
 // is a release or a manual run. Main runs the extra portable architectures,

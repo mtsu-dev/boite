@@ -65,36 +65,44 @@ test('every job a needs chain runs through is in the list, so a skip after a fai
   }
 });
 
-// The Mac core suites run in two shards each, past the 15 minutes of one job,
-// under the one name the ruleset already requires (docs/internals/ci.md#check-names).
+// Each Mac suite keeps the one name the ruleset requires (docs/internals/ci.md#check-names).
 test('a sharded check reports through one job of its name, which fails unless every shard passed', () => {
   const ci = loadWorkflow('ci.yml');
   const shards = shardJobs(ci.jobs);
-  expect([...shards]).toEqual([
-    ['core-macos-arm64-1', 'macos-arm64-core'], ['core-macos-arm64-2', 'macos-arm64-core'],
-    ['core-macos-x64-1', 'macos-x64-core'], ['core-macos-x64-2', 'macos-x64-core'],
-  ]);
+  const suites = {
+    arm64: ['core-macos-arm64-1', 'core-macos-arm64-2'],
+    x64: ['core-macos-x64-1', 'core-macos-x64-2', 'core-macos-x64-3'],
+  };
+  expect([...shards.keys()]).toEqual(Object.values(suites).flat());
   const names = requiredChecks(files);
-  for (const arch of ['arm64', 'x64']) {
+  for (const [arch, ids] of Object.entries(suites)) {
     type Step = { run?: string; env?: Record<string, string> };
-    const [first, second] = [`core-macos-${arch}-1`, `core-macos-${arch}-2`];
-    const job = ci.jobs[`macos-${arch}-core`] as Job & { steps: Step[] };
+    const check = `macos-${arch}-core`;
+    const job = ci.jobs[check] as Job & { steps: Step[] };
     expect(job.name).toBe(`Core tests (macOS ${arch})`);
-    expect(job.needs).toEqual(['changes', first, second]);
-    // It runs whenever its shards do, after them, even when one failed, timed out or was cancelled.
-    for (const shard of [first, second]) expect(job.if).toBe(`\${{ !cancelled() && ${ci.jobs[shard]!.if} }}`);
+    expect(names).toContain(job.name!);
+    expect(job.needs).toEqual(['changes', ...ids]);
+    for (const id of ids) {
+      const shard = ci.jobs[id]!;
+      expect(shards.get(id)).toBe(check);
+      expect(names).not.toContain(shard.name!);
+      expect(shard).toMatchObject({ needs: 'changes', 'timeout-minutes': 15 });
+      expect(job.if).toBe(`\${{ !cancelled() && ${shard.if} }}`);
+    }
     expect(job.steps).toHaveLength(1);
     const [step] = job.steps;
-    expect(step!.env).toEqual({ RESULTS: `\${{ needs.${first}.result }} \${{ needs.${second}.result }}` });
+    expect(step!.env).toEqual({ RESULTS: ids.map(id => `\${{ needs.${id}.result }}`).join(' ') });
     const exit = (results: string) => Bun.spawnSync(['bash', '-c', step!.run!], { env: { PATH: process.env.PATH, RESULTS: results }, stdout: 'pipe', stderr: 'pipe' }).exitCode;
-    expect(exit('success success')).toBe(0);
-    // A failed, timed out (cancelled), skipped or missing shard fails the check.
-    for (const results of ['failure success', 'success failure', 'cancelled success', 'success cancelled', 'skipped success', 'success skipped', 'success', '']) {
-      expect(exit(results), results).not.toBe(0);
+    const passed = ids.map(() => 'success');
+    expect(exit(passed.join(' '))).toBe(0);
+    expect(exit(passed.slice(1).join(' '))).not.toBe(0);
+    expect(exit('')).not.toBe(0);
+    for (const index of ids.keys()) {
+      for (const result of ['failure', 'cancelled', 'skipped', '']) {
+        const results = passed.with(index, result).join(' ');
+        expect(exit(results), results).not.toBe(0);
+      }
     }
-    // The shards themselves are left out of the ruleset; the names stay those pinned above.
-    expect(names).toContain(`Core tests (macOS ${arch})`);
-    for (const name of [`Core tests (macOS ${arch}) 1/2`, `Core tests (macOS ${arch}) 2/2`]) expect(names).not.toContain(name);
   }
 });
 
