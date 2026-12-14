@@ -121,3 +121,32 @@ test('schema 49 gains lazy statistics without rewriting historical messages', ()
   journal.db.query("UPDATE messages SET parts = '[]' WHERE id = 'historical'").run();
   expect(journal.threadStats('thread')).toEqual({ compactions: 0, prompts: 0 });
 });
+
+test('the tables that grow with history keep the indexes they shipped with', () => {
+  // Each one is built by a read of the whole table at the first start of the release that adds it,
+  // before the core listens: past the 30 s health check of a server update on a large journal.
+  const indexes = journal.db.query("SELECT tbl_name AS tbl, name FROM sqlite_schema WHERE type = 'index' AND tbl_name IN ('messages', 'part_blobs', 'events') ORDER BY 1, 2").all();
+  expect(indexes).toEqual([
+    ...['events_agents', 'events_by_thread', 'events_questions_answered', 'events_questions_asked', 'events_thread_memory'].map(name => ({ tbl: 'events', name })),
+    ...['messages_artifacts', 'messages_by_thread', 'messages_by_turn', 'messages_user_time', 'sqlite_autoindex_messages_1'].map(name => ({ tbl: 'messages', name })),
+    ...['part_blobs_thread', 'sqlite_autoindex_part_blobs_1'].map(name => ({ tbl: 'part_blobs', name })),
+  ]);
+});
+
+test('messages naming an upload are tracked by triggers and carried over from the index that listed them', () => {
+  const file = (id: string): Message['parts'] => [{ type: 'file', name: 'a.bin', mimeType: 'application/octet-stream', data: `upload:${id}:3` }];
+  const tracked = () => (journal.db.query('SELECT message_id FROM message_uploads ORDER BY 1').all() as { message_id: string }[]).map(row => row.message_id);
+  // A journal of the release that built `messages_uploads` at startup.
+  journal.putMessage(message('old-upload', file('00000000-0000-4000-8000-000000000001')));
+  journal.putMessage(message('old-text', [{ type: 'text', text: 'hello' }]));
+  journal.db.exec(`DROP TRIGGER message_uploads_insert; DROP TRIGGER message_uploads_update; DROP TRIGGER message_uploads_delete; DROP TABLE message_uploads;
+    CREATE INDEX messages_uploads ON messages (id) WHERE instr(parts, '"upload:') > 0`);
+  journal.close(); journal = new Journal(join(dir, 'journal.db'));
+  expect(tracked()).toEqual(['old-upload']);
+  expect(journal.db.query("SELECT 1 FROM sqlite_schema WHERE name = 'messages_uploads'").get()).toBeNull();
+  journal.putMessage(message('new-upload', file('00000000-0000-4000-8000-000000000002')));
+  journal.putMessage(message('old-text', file('00000000-0000-4000-8000-000000000003')));
+  expect(tracked()).toEqual(['new-upload', 'old-text', 'old-upload']);
+  journal.db.query("DELETE FROM messages WHERE id = 'old-upload'").run();
+  expect(tracked()).toEqual(['new-upload', 'old-text']);
+});
