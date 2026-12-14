@@ -218,3 +218,18 @@ async function within<R>(promise: Promise<R>, ms: number): Promise<R | null> {
     return await Promise.race([promise, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
   } finally { clearTimeout(timer); }
 }
+
+/**
+ * The tabs that can share a tab's renderer, the tab first: a window and the
+ * page that opened it, through any chain of openers. Chrome keeps a window of
+ * the same site in its opener's process, so unloading one unloads the other.
+ */
+export function linked<T extends { engine: unknown; targetId: string; opener?: string }>(tab: T, tabs: Iterable<T>): T[] {
+  const others = [...tabs].filter(each => each !== tab && each.engine === tab.engine);
+  const group = [tab];
+  for (let i = 0; i < group.length; i++) {
+    const at = group[i]!;
+    for (const each of others) if (!group.includes(each) && (each.opener === at.targetId || at.opener === each.targetId)) group.push(each);
+  }
+  return group;
+}

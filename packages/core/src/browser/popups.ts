@@ -111,7 +111,8 @@ export class BrowserPopups {
     return this.joining.window(threadId, async () => {
       // Attachment can fail if the conversation was archived while it ran.
       const tab = await this.tabs.attach(engine, threadId, info.targetId, info.url, end).catch(() => null).finally(() => { release(); end(); });
-      if (!tab) await shut();
+      if (tab) tab.opener = info.openerId;
+      else await shut();
     });
   }
 

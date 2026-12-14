@@ -72,3 +72,44 @@ real('under memory pressure the guard spares the tab in use and sheds a sleeping
   expect(await evaluate('window.alive', used)).toBe('same document');
   expect(crashed).toHaveLength(1);
 }, 150_000);
+
+// A window and the page that opened it share a renderer when they show the same
+// site: unloading the sleeping one would reload the one in use.
+for (const watched of ['opener', 'window'] as const) {
+  real(`under memory pressure the guard keeps a sleeping tab that shares a renderer with the watched ${watched}`, async () => {
+    const { harness, owner, agent, threadId } = browserFixture;
+    const browser = harness.core.browser;
+    browser.sleepAfterMs = 300;
+    const opener = (await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } })).tabId!;
+    await agent.call('browser.command', { threadId, tabId: opener, action: { kind: 'click', selector: '#pop' } });
+    let popup: string | undefined;
+    for (const end = Date.now() + 10_000; popup === undefined && Date.now() < end; await Bun.sleep(50)) {
+      popup = ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: Array<{ url: string; tabId: string }> }).tabs.find(tab => tab.url === url('/popup'))?.tabId;
+    }
+    expect(await evaluate('opener.document.title', popup!)).toBe('Fixture');
+    const [used, idle] = watched === 'opener' ? [opener, popup!] : [popup!, opener];
+    await evaluate(SIGN_IN, used);
+    await owner.call('threads.subscribe', { threadId });
+    await picture(owner.call('browser.remoteFrame', { threadId, tabId: used, maxWidth: 300, quality: 40 }));
+    for (const end = Date.now() + 30_000; !browser.asleep(idle) && Date.now() < end;) await Bun.sleep(50);
+    expect(browser.asleep(idle)).toBe(true);
+    browser.sleepAfterMs = 600_000;
+
+    const procs = harness.core.procs;
+    harness.core.settings.set({ memoryProtection: true, memoryReserveMb: 256 });
+    const machine = procs.platform.machineMemory.bind(procs.platform);
+    procs.platform.machineMemory = () => ({ totalBytes: machine()?.totalBytes ?? 8 * 1024 ** 3, availableBytes: 1 });
+    const stopped: unknown[] = [];
+    const off = harness.core.bus.onAny((name, payload) => {
+      if (name === 'resources.memory' && (payload as { kind: string }).kind === 'killed') stopped.push(payload);
+    });
+    try {
+      (procs as unknown as { sampleLoad(): void }).sampleLoad();
+    } finally {
+      procs.platform.machineMemory = machine;
+      off();
+    }
+    expect(stopped).toEqual([]);
+    expect(await evaluate('window.alive', used)).toBe('same document');
+  }, 90_000);
+}
