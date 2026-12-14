@@ -10,14 +10,13 @@ import { shareProfile } from './profile-share.ts';
 import { prepareLocalProxyKey, proxyKey, validateProxyKey as validateKey, writeProxyKey as writeKey } from './subscription-proxy-auth.ts';
 export { proxyKey, proxyKeyRevision } from './subscription-proxy-auth.ts';
 
-import { activeSubscriptionProxy, PROXY_KEY_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
+import { activeSubscriptionProxy, PROXY_KEY_ENV, PROXY_URL_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
 import { openCodeGatewayEnv } from './subscription-proxy/opencode.ts';
 import { ANTIGRAVITY } from './subscription-proxy/routes.ts';
 
 export { activeSubscriptionProxy, PROXY_PREFIX_ENV, proxyApiUrl, proxyRouteOf } from './subscription-proxy/config.ts';
 export { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from './subscription-proxy/catalog.ts';
 
-const PROXY_URL_ENV = 'BOITE_SUBSCRIPTION_PROXY_URL';
 const CODEX_CATALOG_ENV = 'BOITE_SUBSCRIPTION_PROXY_CODEX_CATALOG';
 const GROK = 'grok';
 
@@ -135,8 +134,13 @@ function antigravityGatewayEnv(core: Core, provider: ProviderDescriptor, proxy: 
   return { GEMINI_HOME: home, AGY_LLM_GATEWAY_URL: origin, AGY_LLM_GATEWAY_API_KEY: key };
 }
 
-/** Only addresses go on the command line; Codex reads the key from its environment. */
-export async function subscriptionProxyCodexArgs(args: string[], env: Record<string, string>): Promise<string[]> {
+/**
+ * Only addresses go on the command line; Codex reads the key from its
+ * environment. `remoteCompaction` declares the proxy's Responses route able to
+ * run Codex's remote compaction (`compaction_trigger` items), which Codex's own
+ * background compaction needs (`drivers/codex/async-compaction.ts`).
+ */
+export async function subscriptionProxyCodexArgs(args: string[], env: Record<string, string>, options: { remoteCompaction?: boolean } = {}): Promise<string[]> {
   const baseUrl = env[PROXY_URL_ENV];
   if (!baseUrl) return args;
   const provider = 'boite_subscription_proxy';
@@ -148,6 +152,7 @@ export async function subscriptionProxyCodexArgs(args: string[], env: Record<str
     `model_providers.${provider}.supports_websockets=true`,
     `model_providers.${provider}.requires_openai_auth=false`,
     `model_providers.${provider}.env_key="${PROXY_KEY_ENV}"`,
+    ...(options.remoteCompaction === true ? [`model_providers.${provider}.capabilities.remote_compaction="v2"`] : []),
   ];
   const catalog = env[CODEX_CATALOG_ENV];
   // An explicit Codex catalog replaces its bundled list. Older gateways keep

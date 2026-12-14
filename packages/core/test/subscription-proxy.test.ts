@@ -215,6 +215,10 @@ test('real RPC discovers gateway models, separates the key and restores native a
   expect(args).toContain('model_providers.boite_subscription_proxy.supports_websockets=true');
   expect(args).toContain(catalogArg);
   expect(args).toContain(routeArg);
+  // Codex's background compaction runs over remote compaction, which the proxy declares only when asked.
+  const remote = 'model_providers.boite_subscription_proxy.capabilities.remote_compaction="v2"';
+  expect(args).not.toContain(remote);
+  expect(await subscriptionProxyCodexArgs(['app-server'], codexEnv, { remoteCompaction: true })).toContain(remote);
   expect(paths.slice(-2)).toEqual(['/v1/codex/models', '/v1/codex/models']);
   expect(auth.slice(-2)).toEqual([`Bearer ${key}`, `Bearer ${key}`]);
   // Douane answers for the limits; this machine's own logins are not listed beside it.

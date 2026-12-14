@@ -3,6 +3,7 @@ import type { MediaAttachment, SessionContext, TurnContext } from '../types.ts';
 import { stringify } from '../tool-text.ts';
 import type { CodexItem, CodexThreadOpened, CodexTokenUsage, ToolView } from './protocol.ts';
 import { AGENT_OWN_MODEL, COMMAND_TOOL_NAME, FILE_CHANGE_TOOL_NAME, SLEEP_TOOL_NAME } from './protocol.ts';
+import { asyncCompactionArgs } from './async-compaction.ts';
 import { answerText } from '../../attachments.ts';
 export { questionTextOf } from '../../attachments.ts';
 
@@ -246,8 +247,11 @@ export function imageInputsOf(attachments: ImageAttachment[]): { type: 'image'; 
  * then, so a change reaches the running app-server with the next prompt. The
  * permission mode is, unlike the ACP driver's key: Codex takes the
  * `approvalPolicy` and `sandbox` pair on `thread/start` and `thread/resume` and
- * has no call that changes it on a live thread. The compaction limit has the
- * same restriction: a change reopens the session before its next turn.
+ * has no call that changes it on a live thread. The compaction limit and
+ * Codex's own background compaction have the same restriction: a change
+ * reopens the session before its next turn. The background compaction's start
+ * share is not in here: the window it is worked out from becomes known after
+ * the first turn, and reopening for it would cost a restart.
  */
 export function sessionKey(ctx: SessionContext): string {
   return JSON.stringify({
@@ -256,6 +260,7 @@ export function sessionKey(ctx: SessionContext): string {
     permissionMode: ctx.thread.permissionMode,
     contextMode: ctx.thread.contextMode ?? null,
     autoCompactTokens: ctx.autoCompactTokens?.() ?? null,
+    ownBackgroundCompaction: asyncCompactionArgs(ctx.provider, ctx.accountEnv, ctx.backgroundCompaction?.(), null).length > 0,
     accountId: ctx.account.id,
     providerId: ctx.provider.id,
     env: ctx.accountEnv,

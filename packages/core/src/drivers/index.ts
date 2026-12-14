@@ -10,6 +10,7 @@ import type {
   ThreadId,
 } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
+import { compactsInBackground } from './codex/async-compaction.ts';
 import { CODEX_MEDIA } from './codex/protocol.ts';
 import { echoDriver } from './echo.ts';
 import { lazyDriver } from './lazy.ts';
@@ -32,7 +33,7 @@ const DRIVERS = new Map<Protocol, Driver>([
   ],
   [
     'codex-appserver',
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA } }),
+    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA, ownBackgroundCompaction: compactsInBackground } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],

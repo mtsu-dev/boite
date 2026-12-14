@@ -59,7 +59,7 @@ agent keeps its own behaviour.
 | Shortest cache compacted before it expires | A conversation whose prompt cache lives less is left alone by that moment. 1 h by default, so Claude's 5 minute cache and OpenAI's 30 minute one wait for your next message; Any lifetime compacts before every cache. |
 
 - With a token limit, As soon as the agent has finished and While the agent
-  waits on background work wait until 85% of it, and at least 64,000 tokens.
+  waits on background work wait until 80% of it, and at least 64,000 tokens.
   Before the prompt cache expires does not depend on the limit, only on its
   own smallest context and shortest cache.
 - Compaction defaults by agent type keeps separate settings for
@@ -78,7 +78,7 @@ automatic compaction then runs on a copy of the session when one can start,
 and otherwise compacts the conversation as usual. With a copy,
 no compaction shows in the conversation, which stays free and takes the
 summary once it is ready, behind a small divider. With a token limit, the copy
-also starts once the conversation reaches 85% of it, while you keep working. It works with Claude and Codex; OpenCode 2 uses its
+also starts once the conversation reaches 80% of it, while you keep working. It works with Claude; Codex and OpenCode 2 use their
 own. Copies spend the same account and are not counted in usage.
 
 ### Resuming after a long pause

@@ -770,8 +770,11 @@ async function runTurn(turnId: string, text: string): Promise<void> {
 function handle(method: string, raw: unknown): unknown {
   const params = (raw ?? {}) as Record<string, unknown>;
   switch (method) {
-    case 'initialize':
+    case 'initialize': {
       log('initialize');
+      // Codex's own background compaction and the remote compaction it needs, as launched.
+      const background = process.argv.filter(arg => arg.startsWith('features.async_compaction.') || arg.endsWith('.capabilities.remote_compaction="v2"'));
+      if (background.length > 0) log(`background-compaction ${background.join(' ')}`);
       experimentalApi = (params['capabilities'] as Record<string, unknown> | null)?.['experimentalApi'] === true;
       if (process.env['CODEX_FAKE_INIT_EXIT']) {
         // What osd's launcher does when it refuses to start the agent: one line, then its own code.
@@ -802,6 +805,7 @@ function handle(method: string, raw: unknown): unknown {
         platformFamily: process.platform === 'win32' ? 'windows' : 'unix',
         platformOs: process.platform === 'win32' ? 'windows' : 'linux',
       };
+    }
     case 'account/rateLimits/read':
       log(`account/rateLimits/read ${JSON.stringify(params)}`);
       afterAnswer = rateLimitsRead;

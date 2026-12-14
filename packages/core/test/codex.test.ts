@@ -1774,6 +1774,24 @@ describe('codex driver', () => {
     expect(fakeLog()).not.toContain('turn/interrupt');
   });
 
+  test('with background compaction on, Codex compacts in the background by itself and the switch reopens the session', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    const launched = () => fakeLog().split('\n').filter(line => line.startsWith('background-compaction'));
+    const run = async () => expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    await run();
+    // No window known yet: Codex starts at its own share of it.
+    expect(launched()).toEqual(['background-compaction features.async_compaction.enabled=true']);
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    await client.call('settings.set', { backgroundCompaction: false });
+    await run();
+    expect(launched()).toHaveLength(1);
+    await client.call('settings.set', { backgroundCompaction: true });
+    await run();
+    // 80% of the 200 000 limit is 40% of a 400 000 window.
+    expect(launched().at(-1)).toBe('background-compaction features.async_compaction.enabled=true features.async_compaction.model_async_compact_threshold_percent=40');
+    expect(fakeLog().split('\n').filter(line => line === 'initialize')).toHaveLength(3);
+  });
+
   test('native plan tools are enabled on new and resumed sessions and populate activity', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     for (let i = 0; i < 2; i++) {

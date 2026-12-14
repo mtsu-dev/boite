@@ -182,6 +182,12 @@ export interface DriverCapabilities {
    * pause (`threads/auto-compact.ts`).
    */
   stepSwap?: boolean;
+  /**
+   * The agent compacts in the background by itself while the thread's
+   * `backgroundCompaction` setting is on, for this provider and account
+   * environment: the core makes no copy of the thread (`threads/background-compact.ts`).
+   */
+  ownBackgroundCompaction?(provider: ProviderDescriptor, accountEnv: Record<string, string>): boolean;
 }
 
 /**

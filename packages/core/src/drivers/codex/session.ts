@@ -30,6 +30,7 @@ import { CodexRpc } from './rpc.ts';
 import { CodexSkillCommands } from './skills.ts';
 import { resumeThread, ThreadLostError } from './resume.ts';
 import { threadConfig } from './config.ts';
+import { asyncCompactionArgs } from './async-compaction.ts';
 import { sessionMcp } from '../mcp.ts';
 import { updateTurnSettings } from './live-settings.ts';
 import { CodexTurn } from './turn.ts';
@@ -411,7 +412,9 @@ export class CodexSession {
   async #initialize(ctx: SessionContext, executable: string, args: string[]): Promise<CodexRpc> {
     this.#initializing = true;
     try {
-      args = await subscriptionProxyCodexArgs(args, ctx.accountEnv);
+      // Codex's own background compaction, read once per process: a changed limit or switch reopens it (`sessionKey`).
+      const background = asyncCompactionArgs(ctx.provider, ctx.accountEnv, ctx.backgroundCompaction?.(), ctx.thread.context?.window ?? null);
+      args = [...await subscriptionProxyCodexArgs(args, ctx.accountEnv, { remoteCompaction: background.length > 0 }), ...background];
       for (let attempt = 1; ; attempt += 1) {
         if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
         this.#exitCode = null;
