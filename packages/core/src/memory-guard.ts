@@ -1,8 +1,9 @@
 import type { MemoryEvent, MemoryState, MemoryStatus, Settings } from '@boite/contracts';
 import { totalmem } from 'node:os';
 import type { Bus } from './bus.ts';
-import { decideMemory, initialMemoryPolicy, REPEATED_STOPS, type MemoryProcess } from './memory-guard-logic.ts';
+import { decideMemory, initialMemoryPolicy, REPEATED_STOPS, type MemoryProcess, type MemoryShed } from './memory-guard-logic.ts';
 import { resolveMemoryLimits } from './memory-limits.ts';
+import { MemoryReliefs } from './memory-relief.ts';
 import { calmThrottle, decideThrottle, type ThrottlePolicy } from './memory-throttle-logic.ts';
 import type { CgroupMemory } from './platform/linux-cgroup.ts';
 import type { ProcessPlatform } from './platform/types.ts';
@@ -14,6 +15,8 @@ export class MemoryGuard {
   #enabled = true;
   #limits: ReturnType<typeof resolveMemoryLimits> | null = null;
   readonly #throttles = new Map<string, ThrottlePolicy>();
+  /** Scopes never stopped by pid: they shed memory their own way (`memory-relief.ts`). */
+  readonly reliefs = new MemoryReliefs();
 
   readonly #bus: Bus;
   readonly #platform: ProcessPlatform;
@@ -43,11 +46,13 @@ export class MemoryGuard {
     }
   }
 
-  sample(agentBytes: number, processes: MemoryProcess[], kill: (process: MemoryProcess) => boolean): void {
+  /** `kill` stops the victim, or what its scope chose in its place, and says what that was; false when nothing was stopped. */
+  sample(agentBytes: number, processes: MemoryProcess[], kill: (process: MemoryProcess) => boolean | MemoryShed): void {
     if (this.#limits === null) return;
     const at = Date.now();
     this.#agentBytes = agentBytes;
     if (!this.#enabled) return;
+    this.reliefs.protect(processes);
     const result = decideMemory(this.policy, {
       at, agentBytes, processes,
       availableBytes: this.#platform.machineMemory()?.availableBytes ?? null,
@@ -67,10 +72,10 @@ export class MemoryGuard {
       source: 'memory-guard', event: 'memory.left-running', threadId: process.threadId, data: { pid: process.pid, mb: Math.round(process.bytes / 1048576) },
     });
     for (const { process: victim, reason, limitBytes } of result.kills) {
-      if (kill(victim)) this.#bus.emit('resources.memory', {
-        threadId: victim.threadId, kind: 'killed', pid: victim.pid, exe: victim.exe,
-        bytes: victim.bytes, reason, limitBytes, state: this.state, at,
-      });
+      const stopped = this.reliefs.shed(victim) ?? kill(victim);
+      if (stopped === false) continue;
+      const what = stopped === true ? { pid: victim.pid, exe: victim.exe, bytes: victim.bytes } : stopped;
+      this.#bus.emit('resources.memory', { threadId: victim.threadId, kind: 'killed', ...what, reason, limitBytes, state: this.state, at });
     }
   }
 

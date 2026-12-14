@@ -33,6 +33,7 @@ import {
   type Turn,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
+import type { MemoryRelief } from './memory-relief.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
 import { machineName } from './paths.ts';
@@ -148,6 +149,38 @@ export class AgentBrowser {
   /** The renderer processes of the tab's browser, which a test kills as the memory guard does. */
   async rendererPids(tabId: string): Promise<number[]> {
     return ((await this.#tabs.get(tabId)?.engine.cdp.send<{ processInfo: Array<{ type: string; id: number }> }>('SystemInfo.getProcessInfo'))?.processInfo ?? []).filter(process => process.type === 'renderer').map(process => process.id);
+  }
+
+  /**
+   * What the memory guard may take of the agent browser (`procs.ts`). Stopping
+   * one of its processes by pid took the largest, which is mostly the renderer
+   * of the page someone watches or drives, or a helper every tab shares (the
+   * network service, storage, the GPU), whose loss reloads pages and can sign
+   * them out. The guard unloads the page of the tab that has slept longest
+   * instead, which loads again on its next use (`sleep.ts`) with the
+   * profile's cookies and storage, kept by the browser process. A tab in use
+   * is never unloaded. Its renderer can hold another page of the same site
+   * that a popup opened beside it: that page loads again too.
+   */
+  readonly memoryRelief: MemoryRelief = {
+    spare: () => this.#spareTab() !== undefined,
+    shed: () => {
+      const tab = this.#spareTab();
+      if (tab === undefined) return null;
+      // Counted as unloaded now, so the next sample does not pick it again before the browser reports it.
+      this.#sleep.crashed(tab);
+      void tab.page.send('Page.crash', {}, 2000).catch(() => {});
+      return { exe: `${tab.engine.profile} browser tab` };
+    },
+  };
+
+  #spareTab(): Tab | undefined {
+    let oldest: Tab | undefined;
+    for (const tab of this.#tabs.values()) {
+      if (tab.engine.hosted || !this.#sleep.spare(tab)) continue;
+      if (oldest === undefined || tab.sleep.usedAt < oldest.sleep.usedAt) oldest = tab;
+    }
+    return oldest;
   }
 
   /** What keeps a tab awake with no command running: a viewer, a recording. Its conversation's running turn does too, for a while (`sleep.ts`). */

@@ -142,6 +142,15 @@ export class TabSleep<T extends Sleeper> {
     clearTimeout(tab.sleep.timer);
   }
 
+  /**
+   * Whether the memory guard may unload the tab's page: it sleeps, and no
+   * command, viewer, recording or running turn of its conversation uses it.
+   */
+  spare(tab: T): boolean {
+    const state = tab.sleep;
+    return state.asleep && !state.crashed && !state.dropped && state.uses === 0 && !this.#held(tab) && !this.#turnHolds(tab);
+  }
+
   drop(tab: T): void {
     tab.sleep.dropped = true;
     clearTimeout(tab.sleep.timer);
