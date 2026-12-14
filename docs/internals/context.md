@@ -648,7 +648,13 @@ start of a step:
   with `Continue the current task.`. Providers that accept images receive the
   newest images after the fork point within the turn's attachment limits.
   Other images in the included history stay as references. The tail is sent
-  once, with the swap;
+  once, with the swap. Claude sends it whole instead: once the old CLI's run
+  ended, the source transcript's entries after the fork entry are appended to
+  the copy's transcript, the first re-parented on its last entry and all
+  renamed to it, without the note of the hook that stopped the run
+  (`drivers/claude/splice.ts`), and the first message is only
+  `SPLICED_STEP_PROMPT`. A tool call without its result, a fork entry off the
+  source's chain or a missing file splices nothing, and the text tail goes;
 - `null` instead, whenever the copy failed, ran out of time or no longer
   matches: the driver goes on, and its own blocking compaction handles the
   limit.
@@ -686,7 +692,10 @@ divider. The thread's next prompt then carries what was said after the fork
 point in a `<recent-history>` block before the request (`tailInput` in
 `continuation.ts`). Images after the fork point share that prompt's attachment
 count and byte limits. The `compaction-tail:<thread>` marker clears once a turn
-that carried it ends `done`. The `autoCompact` moments govern these idle
+that carried it ends `done`. A driver with `DriverCapabilities.spliceTail`
+(Claude) appends the source's transcript entries after the fork to the copy's
+at the swap, as above; the marker then points after the last turn, so the next
+prompt goes alone and the history the session holds ends there. The `autoCompact` moments govern these idle
 pauses only.
 
 A driver with `stepSwap` keeps a finished copy for the step that reaches the

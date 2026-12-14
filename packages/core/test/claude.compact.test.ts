@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { answerEach, assistant, calls, claudeThread, harness, init, queries, runTurn, scripted, sdk, streamEvent, success, toolResult, useClaudeHarness } from './fixtures/claude-query.ts';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { waitFor } from './harness.ts';
+import { SPLICED_STEP_PROMPT } from '../src/continuation.ts';
 import { STEP_HOOK_TIMEOUT_S } from '../src/drivers/claude/step.ts';
 import { claudePrecomputes, forgetPrecompute, isPrecompute } from '../src/drivers/claude/precompute.ts';
 import { ClaudeTurn } from '../src/drivers/claude/turn.ts';
@@ -439,6 +442,35 @@ test.each(['a result before its delta', 'a result before its first snapshot', 'w
       { event: 'PostToolBatch', output: { continue: false, stopReason: expect.any(String) } },
     ]);
     expect((await client.call('threads.get', { threadId })).sessionId).toBe('sess-copy');
+  } finally { client.close(); }
+});
+
+test('with the transcripts on disk, the copy takes the source\'s entries after its fork and goes on with no text tail', async () => {
+  const client = await harness.connect();
+  try {
+    const { threadId, finished } = await stepThread(client);
+    const thread = harness.core.journal.getThread(threadId)!;
+    const config = harness.core.accounts.require(thread.accountId).isolationDir!;
+    const folder = join(config, 'projects', thread.cwd.replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(folder, { recursive: true });
+    const line = (entry: object): string => `${JSON.stringify(entry)}\n`;
+    // What the CLIs wrote: the source's second batch after the fork entry, the copy's summary.
+    writeFileSync(join(folder, 'sess-main.jsonl'), [
+      { type: 'user', uuid: 'entry-1', parentUuid: null, sessionId: 'sess-main', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: '1' }] } },
+      { type: 'assistant', uuid: 'call-2', parentUuid: 'entry-1', sessionId: 'sess-main', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tool-2', name: 'Bash', input: { command: 'echo 2' } }] } },
+      { type: 'user', uuid: 'entry-2', parentUuid: 'call-2', sessionId: 'sess-main', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-2', content: '2' }] } },
+    ].map(line).join(''));
+    writeFileSync(join(folder, 'sess-copy.jsonl'), line({ type: 'user', uuid: 'copy-summary', parentUuid: null, sessionId: 'sess-copy', isCompactSummary: true, message: { role: 'user', content: 'summary' } }));
+    stepTurn({ first: 175_000, second: 200_500 });
+    expect(await runTurn(client, threadId, 'work')).toBe('done');
+    const resumed = calls.filter(call => call.options.resume === 'sess-copy' && call.prompts.length > 0);
+    expect(resumed.map(call => call.prompts[0])).toEqual([SPLICED_STEP_PROMPT]);
+    const copy = readFileSync(join(folder, 'sess-copy.jsonl'), 'utf8').trim().split('\n').map(text => JSON.parse(text) as { uuid: string; parentUuid: string | null; sessionId: string });
+    expect(copy.map(entry => [entry.uuid, entry.parentUuid, entry.sessionId])).toEqual([
+      ['copy-summary', null, 'sess-copy'], ['call-2', 'copy-summary', 'sess-copy'], ['entry-2', 'call-2', 'sess-copy'],
+    ]);
+    await waitFor(() => finished.length > 0);
+    expect(finished).toEqual(['done']);
   } finally { client.close(); }
 });
 

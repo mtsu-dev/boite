@@ -11,6 +11,7 @@ import type {
 } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
 import { claudePrecomputes } from './claude/precompute.ts';
+import { spliceClaudeTail } from './claude/splice.ts';
 import { compactsInBackground } from './codex/async-compaction.ts';
 import { CODEX_MEDIA } from './codex/protocol.ts';
 import { echoDriver } from './echo.ts';
@@ -24,7 +25,7 @@ const DRIVERS = new Map<Protocol, Driver>([
     lazyDriver('claude-sdk', () => import('./claude.ts').then(module => module.createClaudeDriver({
       loadQuery: () => import('@anthropic-ai/claude-agent-sdk/core').then(sdk => sdk.query),
     // Declared here, not read from the module: the core checks it before the driver loads.
-    })), { titles: true, prepare: true, sideQuestion: true, capabilities: { stepSwap: true, ownBackgroundCompaction: claudePrecomputes } }),
+    })), { titles: true, prepare: true, sideQuestion: true, capabilities: { stepSwap: true, ownBackgroundCompaction: claudePrecomputes, spliceTail: spliceClaudeTail } }),
   ],
   [
     'acp',

@@ -35,6 +35,7 @@ import { PROMPT_EFFORT } from './config.ts';
 import type { ClaudeSession } from './session.ts';
 import { claudeProgress } from './progress.ts';
 import { type BlockEntry, type ToolEntry, writesProgressAsThinking } from './turn-entries.ts';
+import { spliceClaudeTail } from './splice.ts';
 
 /** What the CLI answers a `resume` whose transcript is gone (CLI 2.1.282, probed offline). */
 const MISSING_SESSION = /^No conversation found with session ID: /;
@@ -229,9 +230,12 @@ export class ClaudeTurn extends TurnParts {
     this.#swap = null;
     const { prompt: _prompt, attachments: _attachments, continuation: _continuation, ...kept } = this.ctx;
     const generation = (kept.thread.sessionGeneration ?? 0) + 1;
+    // The old CLI's run is over: its transcript holds the batch the tail ends with.
+    const spliced = swap.splice !== undefined && spliceClaudeTail(kept.accountEnv, kept.thread.cwd, swap.splice.from, swap.sessionId);
+    if (swap.splice !== undefined) kept.log(spliced ? 'info' : 'warn', spliced ? 'claude: the compacted session took what came after its fork whole' : 'claude: what came after the fork could not join the compacted session\'s transcript; it goes as text');
     // Keep the same turn context with the compacted session and its tail as the prompt.
     this.ctx = {
-      ...kept, prompt: swap.tail, attachments: swap.attachments, sessionId: swap.sessionId, resumeAt: null,
+      ...kept, prompt: spliced ? swap.splice!.prompt : swap.tail, attachments: spliced ? [] : swap.attachments, sessionId: swap.sessionId, resumeAt: null,
       // The CLI resuming the copy restores the totals the copy's compaction left; a copy that
       // reported none leaves the new generation with no finished turn yet (`sessionUsage`).
       sessionBefore: swap.totals ?? { costUsd: 0, tokens: 0 },
