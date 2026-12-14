@@ -280,6 +280,11 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       for (const hand of records) if (hand.waiting) hand.waiting.since -= HANDOVER_HOLD_MS;
       saveHands(x.core, records);
       expect(pendingHands(x.core, cId)).toEqual([]);
+      // The member's next retry refreshes the ids, not the deadline.
+      const before = retries.length;
+      a.core.contacts.groupLink.sweep(true);
+      await waitFor(() => retries.length > before, 10000);
+      expect(pendingHands(x.core, cId)).toEqual([]);
       return;
     }
     await waitFor(() => !a.core.contacts.has(cId), 10000);

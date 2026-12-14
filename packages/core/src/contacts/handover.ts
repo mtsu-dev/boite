@@ -46,7 +46,7 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
   if (offer.prepare === true) {
     // The contact can switch to this link before the member returns with the receipt.
     hand.waiting = {
-      since: Date.now(),
+      since: hand.waiting?.since ?? Date.now(), // A retry refreshes the ids, never the deadline.
       answer: requests.filter(row => row.direction === 'out').map(row => row.id),
       cancel: requests.flatMap(row => row.direction === 'in' && typeof row.remoteId === 'string' ? [row.remoteId] : []),
       close: relations.map(row => row.id),

@@ -3,7 +3,7 @@ import type { CoordinationBridgeResponse, RpcEvents } from '@boite/contracts';
 import type { Connection } from './router.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
 import { RpcErrorCode } from '@boite/contracts';
-import { firstAnswer, MAX_ANSWER, PeerBusy, REQUEST_MS } from './coordination-wire.ts';
+import { firstAnswer, MAX_ANSWER, PeerBusy, PeerHeld, REQUEST_MS } from './coordination-wire.ts';
 
 /**
  * Where a relayed request goes: an owner app's connection, or a contact's
@@ -121,19 +121,20 @@ export async function askContact<T>(peer: { name: string; url: string; viaClient
  * Once `signal` aborts, the attempts stopped for that reason and the relay is
  * not asked in their place. `moving`: a thread move, which waits out a signed
  * quota refusal (`threads/move-machine.ts`), so that refusal is kept from
- * whichever route heard it and never spent again through the relay.
+ * whichever route heard it and never spent again through the relay. A signed
+ * handover hold (`PeerHeld`) is kept the same way for every request.
  */
 export async function askMember<T>(routes: readonly string[], moving: boolean, relays: () => boolean, attempt: (url: string | null) => Promise<T>, signal?: AbortSignal): Promise<T> {
   try { return await firstAnswer(routes, attempt); }
   catch (error) {
     signal?.throwIfAborted();
     const errors = error instanceof AggregateError ? error.errors : [error];
-    const direct = (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
-    if (!relays() || (moving && direct instanceof PeerBusy)) throw direct;
+    const direct = errors.find(reason => reason instanceof PeerHeld) ?? (moving ? errors.find(reason => reason instanceof PeerBusy) : undefined) ?? errors[0] ?? new Error('peer unreachable');
+    if (!relays() || direct instanceof PeerHeld || (moving && direct instanceof PeerBusy)) throw direct;
     // When the relay fails too, why the addresses did comes first, or the relay's word hides it.
     try { return await attempt(null); }
     catch (relayed) {
-      if (moving && relayed instanceof PeerBusy) throw relayed;
+      if (relayed instanceof PeerHeld || (moving && relayed instanceof PeerBusy)) throw relayed;
       const both = `${messageOf(direct)}; through the owner app: ${messageOf(relayed)}`;
       throw relayed instanceof RpcFailure ? new RpcFailure(relayed.code, both, relayed.data) : new Error(both, { cause: relayed });
     }

@@ -19,6 +19,7 @@ import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
 import { policedRoutes } from '../src/coordination-group.ts';
 import { askMember } from '../src/coordination-bridge.ts';
+import { PeerHeld } from '../src/coordination-wire.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -350,4 +351,14 @@ test('a local network guest follows its host\'s private address on the sync, and
   expect(await repairedOrigin('guest', 'http://100.101.102.103:4317', true)).toEqual({ url: 'http://100.101.102.103:4317', lan: false });
   expect(await thrown(repairedOrigin('guest', 'http://192.168.1.30:4317'))).toThrow('url: expected https, or http to a tailnet name');
   expect(await thrown(repairedOrigin('guest', 'http://192.168.7.30:4317', true))).toThrow('192.168.7.30 is on a private network this machine is not on now');
+});
+
+test('a handover hold keeps its type through the member routes and the owner app relay', async () => {
+  const relayed: (string | null)[] = [];
+  const held = (url: string | null) => { relayed.push(url); return Promise.reject(new PeerHeld()); };
+  expect(await thrown(askMember(['http://a'], false, () => true, held))).toThrow(PeerHeld);
+  // A signed hold on a direct route is not spent again through the relay.
+  expect(relayed).toEqual(['http://a']);
+  const viaRelay = (url: string | null) => Promise.reject(url ? new Error('down') : new PeerHeld());
+  expect(await thrown(askMember(['http://a'], false, () => true, viaRelay))).toThrow(PeerHeld);
 });
