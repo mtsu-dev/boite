@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentContact, AgentLetter, Contact, ContactInvite, ContactLanState, ContactRequest, ContactSettings, ContactsState, ContactTailscale, CoordinationPeer, ModelTier, RpcParams, RpcResult } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
-import { PeerRefusal, ROUTE } from '../coordination-wire.ts';
+import { PeerHeld, PeerRefusal, ROUTE } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { seal, type Sealing } from '../group/seal.ts';
@@ -762,9 +762,10 @@ export class ContactStore implements LinkedContacts {
       if (this.find(coreId)?.syncPending === version) this.#mutate(coreId, entry => { delete entry.syncPending; });
     }
     await this.messages.flush(coreId, peer);
-    await this.requests.tell(coreId, peer, () => this.#closed);
+    const held = await this.requests.tell(coreId, peer, () => this.#closed);
     // A grant can change while this flush awaited sync/answers; send its queued revision now.
     await this.#core.sharedProjects.flush(coreId);
+    if (held) throw new PeerHeld(); // The flush retries what the contact's host held for a handover.
   }
 
   // -- Join: the host's side.

@@ -591,10 +591,17 @@ sequenceDiagram
    The host checks a lost reply this way only on a retry, and only when
    either link reports `moveCheck`. The member also keeps the commit id in
    `contacts:move-commits`, so it can repeat a commit the contact already
-   confirmed. Between the move and the commit, the host answers the
+   confirmed, and forgets it on release or when the host says the merge
+   changed. Between the move and the commit, the host answers the
    contact's answer, cancellation or close for an id of the prepared
-   snapshot with a signed 503. The contact keeps it queued and retries
-   after the import.
+   snapshot with a signed 503 (`contact handover in progress`), and does
+   the same for a letter or receipt it would refuse. The contact keeps
+   that item queued, sends the items behind it, and retries. Such an id
+   arriving over the host's own link proves the contact followed, so the
+   member's next hand commits even for a contact without `moveCheck`. The
+   host holds for 15 minutes at most, and only while the member is still
+   in the group. A committed retry releases the member even when the
+   contact is offline.
 6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the

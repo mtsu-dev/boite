@@ -36,7 +36,7 @@ import { checkRemoteContact } from '../coordination-lookup.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberCommit, pendingCommit, rememberMove, confirmedMove, type Handed } from './handover.ts';
+import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberCommit, pendingCommit, forgetCommit, offerHand, rememberMove, confirmedMove, type Handed } from './handover.ts';
 import { tellBot } from './bot.ts';
 import { ContactBotHome } from './bot-home.ts';
 import { contactFace } from './face.ts';
@@ -223,7 +223,7 @@ export class ContactGroupLink {
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
     const confirmed = pendingCommit(this.#core, contact, host.coreId);
     const offer = { action: 'hand', prepare: true, moved: confirmed, contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
-    const answer = await this.#core.coordination.request(host, 'contact.hand', offer) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string; mergeId?: string } | null;
+    const answer = await offerHand(this.#core, host, offer, contact.coreId, confirmed);
     if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
     // A previous move may have lost the receipt for a batch. Resume the
     // copy between group members even while the outside contact is away.
@@ -235,9 +235,9 @@ export class ContactGroupLink {
       return true;
     };
     const release = () => { if (!changed()) this.#release(contact.coreId, host.coreId); };
-    if (confirmed && (!answer?.held || answer.mergeId !== confirmed)) throw refused('contact.hand: the merge changed');
     if (answer?.held === true) {
-      await this.#store.messages.transfer(contact, host, answer.inbox, answer.linked === true ? release : undefined);
+      // A committed merge needs no live link there: the contact already follows the host.
+      await this.#store.messages.transfer(contact, host, answer.inbox, answer.linked === true || answer.mergeId ? release : undefined);
       if (answer.linked === true || answer.mergeId) return;
     }
     const raw = answer?.card as Partial<MoveCard> | undefined;
@@ -308,6 +308,7 @@ export class ContactGroupLink {
    */
   #release(coreId: string, host: string): void {
     if (!this.#store.has(coreId)) return;
+    forgetCommit(this.#core, coreId);
     this.#store.messages.forget(coreId);
     const holders = this.#store.members.holdersOf(coreId);
     this.#store.drop(coreId);

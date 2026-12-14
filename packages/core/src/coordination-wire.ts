@@ -77,6 +77,10 @@ export type RequestOptions = { ms?: number; signal?: AbortSignal };
 
 /** The peer signed a refusal: asking again would get the same one. */
 export class PeerRefusal extends Error {}
+/** What a host signs, with a 503, for a contact's operation that waits for a group handover to commit. */
+export const HANDOVER_HELD = 'contact handover in progress';
+/** The peer signed that this operation waits for a handover there: later items of the same queue may still go. */
+export class PeerHeld extends Error { constructor() { super(`peer request failed: ${HANDOVER_HELD}`); } }
 /** The peer answered, signed, that it removed this core from its group. */
 export class PeerGone extends Error {}
 /** What a peer signs when this core spent its requests for the minute (`coordination-peer.ts`). */
@@ -144,6 +148,7 @@ export function settle(url: string | null, publicKey: string, nonce: string, sta
     const wait = (reply as { retryMs?: unknown }).retryMs;
     throw new PeerBusy(typeof wait === 'number' && Number.isFinite(wait) ? Math.min(Math.max(Math.ceil(wait), 0), RATE_WINDOW_MS) : RATE_WINDOW_MS);
   }
+  if (status === 503 && reply.error === HANDOVER_HELD) throw new PeerHeld();
   if (status < 200 || status >= 300) throw new Error('peer request failed');
   return { url, result: reply.result };
 }

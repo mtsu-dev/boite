@@ -9,7 +9,7 @@
  */
 import { CONTACT_REQUEST_WANTS, type AgentContact, type AgentLetter, type ContactRelation, type ContactRequest, type ContactRequestWant, type CoordinationPeer, type RpcParams } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
-import { PeerRefusal } from '../coordination-wire.ts';
+import { PeerHeld, PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -686,9 +686,11 @@ export class ContactRequests {
 
   // -- Telling the contact: asks, answers and ended relations, retried until heard.
 
-  async tell(coreId: string, peer: () => CoordinationPeer, closed: () => boolean): Promise<void> {
+  /** True when the contact's host held an item for a handover: it stays queued and the next items still go. */
+  async tell(coreId: string, peer: () => CoordinationPeer, closed: () => boolean): Promise<boolean> {
+    let held = false;
     for (const queued of this.list().filter(entry => entry.coreId === coreId && entry.pendingSend)) {
-      if (closed()) return;
+      if (closed()) return held;
       // Read again after each send: an ask cancelled meanwhile never leaves, and an answer goes as it stands now.
       const request = this.list().find(entry => entry.id === queued.id && entry.coreId === coreId && entry.direction === queued.direction);
       if (!request?.pendingSend || (request.direction === 'out' && request.status !== 'pending')) continue;
@@ -711,9 +713,10 @@ export class ContactRequests {
           });
         }
       } catch (error) {
+        if (error instanceof PeerHeld) { held = true; continue; }
         if (!(error instanceof PeerRefusal)) throw error;
         // The contact's own contacts are off: the ask or answer stays queued for when they are on again.
-        if (contactsOffWord(error.message)) return;
+        if (contactsOffWord(error.message)) return held;
         refusal = error.message;
       }
       const requests = this.list();
@@ -729,12 +732,13 @@ export class ContactRequests {
     }
     // Cancels after asks: an ask sent while it was cancelled is withdrawn right behind it.
     for (const request of this.list().filter(entry => entry.coreId === coreId && entry.direction === 'out' && entry.pendingCancel)) {
-      if (closed()) return;
+      if (closed()) return held;
       try { await this.#core.coordination.request(peer(), 'contact.cancel', { id: request.id }); }
       catch (error) {
+        if (error instanceof PeerHeld) { held = true; continue; }
         if (!(error instanceof PeerRefusal)) throw error;
         // Contacts off there: told when they are on again. An older core refuses the operation: its copy stays for its owner.
-        if (contactsOffWord(error.message)) return;
+        if (contactsOffWord(error.message)) return held;
       }
       const requests = this.list();
       const current = requests.find(entry => entry.id === request.id && entry.coreId === coreId && entry.direction === 'out');
@@ -743,10 +747,15 @@ export class ContactRequests {
       this.save(requests);
     }
     for (const id of this.#store.relations.untold(coreId)) {
-      if (closed()) return;
+      if (closed()) return held;
       // An older core refuses the operation: it keeps no relation to end.
-      try { await this.#core.coordination.request(peer(), 'contact.relation', { id, ended: true }); } catch (error) { if (!(error instanceof PeerRefusal)) throw error; }
+      try { await this.#core.coordination.request(peer(), 'contact.relation', { id, ended: true }); }
+      catch (error) {
+        if (error instanceof PeerHeld) { held = true; continue; }
+        if (!(error instanceof PeerRefusal)) throw error;
+      }
       this.#store.relations.told(coreId, id);
     }
+    return held;
   }
 }

@@ -1,5 +1,6 @@
-import type { ContactGrant } from '@boite/contracts';
+import type { ContactGrant, CoordinationPeer } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
+import { PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { checkBox } from '../group/seal.ts';
@@ -16,7 +17,7 @@ export interface Handed {
   mergeId?: string;
   followed?: true;
   relationIds?: string[];
-  waiting?: { answer: string[]; cancel: string[]; close: string[] };
+  waiting?: { since: number; answer: string[]; cancel: string[]; close: string[] };
   grants?: (ContactGrant & { independent?: true })[];
 }
 
@@ -45,6 +46,7 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
   if (offer.prepare === true) {
     // The contact can switch to this link before the member returns with the receipt.
     hand.waiting = {
+      since: Date.now(),
       answer: requests.filter(row => row.direction === 'out').map(row => row.id),
       cancel: requests.flatMap(row => row.direction === 'in' && typeof row.remoteId === 'string' ? [row.remoteId] : []),
       close: relations.map(row => row.id),
@@ -56,17 +58,39 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
   return hand;
 }
 
-/** Only an unknown decision for this admission's prepared snapshot needs to wait. */
+/** A member that never commits (it left the group, an older contact lost the move reply) stops holding the contact's queue. */
+export const HANDOVER_HOLD_MS = 15 * 60_000;
+
+/** The prepared hands of this contact's current admission still waiting for their commit. */
+export function pendingHands(core: Core, coreId: string): Handed[] {
+  const admission = core.contacts.find(coreId)?.addedAt;
+  if (admission === undefined) return [];
+  const now = Date.now();
+  return hands(core).filter(hand => hand.coreId === coreId && hand.mergedInto === admission && hand.waiting !== undefined &&
+    now - hand.waiting.since < HANDOVER_HOLD_MS && core.group.peers().some(peer => peer.coreId === hand.from));
+}
+
+/**
+ * Only an unknown decision for this admission's prepared snapshot needs to wait.
+ * It came over the host's own link under the host's identity, so it also proves
+ * the contact followed: the member's next hand commits even when an older
+ * contact cannot answer `contact.move { check }`.
+ */
 export function awaitingImport(core: Core, coreId: string, operation: string, payload: unknown): boolean {
   const kind = operation === 'contact.answer' ? 'answer' : operation === 'contact.cancel' ? 'cancel' : operation === 'contact.relation' ? 'close' : null;
   if (!kind) return false;
   const id = (payload as { id?: unknown } | null)?.id;
   if (typeof id !== 'string') return false;
-  const admission = core.contacts.find(coreId)?.addedAt;
-  if (admission === undefined || !hands(core).some(hand => hand.coreId === coreId && hand.mergedInto === admission && hand.waiting?.[kind].includes(id))) return false;
-  if (kind === 'close') return !core.contacts.relations.of(coreId).some(row => row.id === id);
-  return !core.contacts.requests.list().some(row => row.coreId === coreId &&
-    (kind === 'answer' ? row.direction === 'out' && row.id === id : row.direction === 'in' && row.remoteId === id));
+  const hand = pendingHands(core, coreId).find(row => row.waiting![kind].includes(id));
+  if (!hand) return false;
+  const known = kind === 'close' ? core.contacts.relations.of(coreId).some(row => row.id === id)
+    : core.contacts.requests.list().some(row => row.coreId === coreId &&
+      (kind === 'answer' ? row.direction === 'out' && row.id === id : row.direction === 'in' && row.remoteId === id));
+  if (known) return false;
+  const records = hands(core);
+  const stored = records.find(row => row.coreId === hand.coreId && row.from === hand.from && row.admission === hand.admission && row.mergeId === hand.mergeId);
+  if (stored && !stored.followed) { stored.followed = true; saveHands(core, records); }
+  return true;
 }
 
 /** Recover a lost move reply over the host's own authenticated link. */
@@ -124,6 +148,23 @@ export function rememberCommit(core: Core, contact: StoredContact, host: string,
   const { coreId, addedAt } = contact;
   const kept = commits(core).filter(entry => entry.coreId !== coreId);
   core.journal.setSetting(COMMITS, [...kept, { coreId, addedAt, host, id }].slice(-256));
+}
+
+export function forgetCommit(core: Core, coreId: string): void {
+  const kept = commits(core).filter(entry => entry.coreId !== coreId);
+  if (kept.length !== commits(core).length) core.journal.setSetting(COMMITS, kept);
+}
+
+export interface HandAnswer { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string; mergeId?: string }
+
+/** Send a hand. A host that lost the merge a kept commit names (the contact was removed and admitted again there) gets a fresh prepare next. */
+export async function offerHand(core: Core, host: CoordinationPeer, offer: object, coreId: string, confirmed: string | undefined): Promise<HandAnswer | null> {
+  const changed = () => { forgetCommit(core, coreId); return refused('contact.hand: the merge changed'); };
+  let answer: HandAnswer | null;
+  try { answer = await core.coordination.request(host, 'contact.hand', offer) as HandAnswer | null; }
+  catch (error) { throw confirmed && error instanceof PeerRefusal && error.message.includes('the merge changed') ? changed() : error; }
+  if (confirmed && (!answer?.held || answer.mergeId !== confirmed)) throw changed();
+  return answer;
 }
 
 export function pendingCommit(core: Core, contact: StoredContact, host: string): string | undefined {

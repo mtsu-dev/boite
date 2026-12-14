@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import type { CoordinationPeer } from '@boite/contracts';
 import { memberThreadId } from '../src/contacts/member-address.ts';
 import { moveInput } from '../src/contacts/group-link.ts';
+import { hands, HANDOVER_HOLD_MS, pendingHands, saveHands } from '../src/contacts/handover.ts';
 import { MAX_RELATIONS } from '../src/contacts/relations.ts';
 import { botMoveId } from '../src/contacts/bot-home.ts';
 import { contactsBot } from '../src/contacts/bot.ts';
@@ -273,6 +274,12 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       expect(retries[0]).toBe(false);
       expect(a.core.contacts.has(cId)).toBe(true);
       expect(x.core.contacts.find(cId)?.grants).toEqual([]);
+      // The host holds the contact's queue only for a while: a member that never commits stops holding it.
+      expect(pendingHands(x.core, cId)).toHaveLength(1);
+      const records = hands(x.core);
+      for (const hand of records) if (hand.waiting) hand.waiting.since -= HANDOVER_HOLD_MS;
+      saveHands(x.core, records);
+      expect(pendingHands(x.core, cId)).toEqual([]);
       return;
     }
     await waitFor(() => !a.core.contacts.has(cId), 10000);
@@ -282,6 +289,60 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
     expect(x.core.contacts.find(cId)?.grants).toMatchObject([{ projectId: shared.id }]);
   }, 30000);
 }
+
+test('an older contact that lost the move reply proves the move with a held answer, and its letter waits for the commit', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
+  const aThread = await thread(aClient, (await project(a, aClient, 'alpha')).id, 'Alpha');
+  const cThread = await thread(cClient, (await project(c, cClient, 'mine')).id, 'Guest');
+  remoteOn(a, aThread);
+  remoteOn(c, cThread);
+  await contactsBotOf(c, cClient);
+  const { id } = await aClient.call('collaboration.ask', { threadId: aThread, contact: a.core.contacts.find(cId)!.name, text: 'Ready?' });
+  const incoming = () => c.core.contacts.requests.list().find(row => row.remoteId === id);
+  await waitFor(() => !!incoming() && !requestOn(a, id)?.pendingSend);
+  const relation = { id: 'crel_open', requestId: 'creq_open' };
+  a.core.contacts.relations.add({ ...relation, coreId: cId, contact: 'Guest', local: { threadId: aThread, title: 'Alpha' }, remote: c.core.coordination.describe(cThread) });
+  c.core.contacts.relations.add({ ...relation, coreId: aId, contact: 'Team', local: { threadId: cThread, title: 'Guest' }, remote: a.core.coordination.describe(aThread) });
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  const move = c.core.contacts.groupLink.moved.bind(c.core.contacts.groupLink);
+  c.core.contacts.groupLink.moved = async (peer, payload) => {
+    const { card, signature } = payload as { card?: unknown; signature?: unknown };
+    return move(peer, { card, signature });
+  };
+  const tell = () => c.core.contacts.requests.tell(xId, () => peerOf(c, xId), () => false);
+  const real = a.core.coordination.request.bind(a.core.coordination);
+  let lost = false;
+  let held: boolean | undefined;
+  let letter: string | undefined;
+  a.core.coordination.request = async (peer, op, payload) => {
+    const offer = payload as { action?: string; contact: { capabilities: unknown } };
+    if (op === 'contact.hand' && offer.action === 'hand') offer.contact.capabilities = { groupLink: 1, contactsBot: 1 };
+    const reply = await real(peer, op, payload);
+    if (op === 'contact.move' && !lost) {
+      lost = true;
+      const flush = c.core.contacts.flush;
+      c.core.contacts.flush = () => {};
+      try {
+        c.core.contacts.requests.settle(incoming()!.id, false, undefined, 'Private', 'owner');
+        held = await tell();
+        letter = (await c.core.coordination.send({ threadId: cThread, to: { coreId: xId, threadId: memberThreadId(aId, aThread) }, text: 'During the move', requestId: crypto.randomUUID() })).id;
+      } finally { c.core.contacts.flush = flush; }
+      throw new Error('test: move reply lost');
+    }
+    return reply;
+  };
+  await botsHome(a, aClient, x, xId);
+  await waitFor(() => lost && letter !== undefined, 10000);
+  expect(held).toBe(true);
+  expect(incoming()?.pendingSend).toBe(true);
+  // The held answer proved the move: the member's next hand commits without contact.move { check }.
+  a.core.contacts.groupLink.sweep(true);
+  await waitFor(() => !a.core.contacts.has(cId), 10000);
+  await tell();
+  await waitFor(() => requestOn(x, id)?.status === 'refused', 10000);
+  await waitFor(() => letters(a, aThread).some(row => row.id === letter), 20000);
+}, 40000);
 
 test('a contact with two links stores an unacknowledged message once even if the move receipt is lost', async () => {
   const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
