@@ -15,6 +15,8 @@ export interface ThreadWait {
   detail?: string | null;
   label: string;
   since: number | null;
+  /** The delegated agents it waits on, to add up the time they have worked. */
+  children?: WorkingChildren;
 }
 
 export function namedWait(what: string, since: number | null): ThreadWait {
@@ -48,7 +50,7 @@ export function threadWait(thread: ThreadSummary | null, store: Requests & RowSo
   if (threadActive(thread.status)) return null;
   if (state === 'delegating' && children !== null) {
     const words = strings.app.rail;
-    return { label: children.count === 1 ? words.subagentsOne : fill(words.subagentsMany, { count: String(children.count) }), since: children.since };
+    return { label: children.count === 1 ? words.subagentsOne : fill(words.subagentsMany, { count: String(children.count) }), since: children.since, children };
   }
   if (thread.backgroundWait?.state === 'waiting') return namedWait(thread.backgroundWait.for, thread.backgroundWait.since);
   const { active: watches, paused } = pullRequestWait(thread.pullRequestWatches);

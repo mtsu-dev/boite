@@ -1520,7 +1520,11 @@ path, checking the original name, MIME type and size. Completed copies stay
 local when a thread moves. History falls back to a file-unavailable line.
 Cancel can also remove an unreferenced completed file. The cleanup timer
 reclaims copies older than ten minutes unless a message, answer, draft or
-queue still references them. There is no cross-connection resume.
+queue still references them. Triggers on `messages` keep the ids of messages
+naming an upload in `message_uploads`, so that check reads a few rows. An
+index on `messages` served it first: building it read every message at the
+first start of the release, 199 s on a 25 GB journal, and each server update
+rolled back at its 30 s health check. There is no cross-connection resume.
 
 A turn accepts fifty attachments. Inline files weigh at most 5 MB each and
 10 MB together. Incognito drafts and shared workers stay inline. Existing

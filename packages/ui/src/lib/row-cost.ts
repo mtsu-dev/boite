@@ -238,15 +238,18 @@ export class SliceWarmth {
  * message's text; a gap row is what `gapHeight` makes of its missing messages.
  */
 export class RowEstimates {
-  readonly #taken = new WeakMap<TimelineRow, number>();
+  readonly #taken = new WeakMap<TimelineRow | TimelineRow['message'], number>();
   constructor(private readonly gapHeight: (count: number) => number) {}
 
   of(row: TimelineRow): number {
     if (row.gap) return this.gapHeight(row.gap.count);
-    let known = this.#taken.get(row);
+    // Staging a prompt rebuilds the rows locally. Keep the same estimate for
+    // each unchanged message above it so the visible window starts in place.
+    const key = row.first && row.last && !row.failures ? row.message : row;
+    let known = this.#taken.get(key);
     if (known === undefined) {
       known = rowEstimate(row, row.first && row.last ? estimateSlot(row.message) : ESTIMATE);
-      this.#taken.set(row, known);
+      this.#taken.set(key, known);
     }
     return known;
   }

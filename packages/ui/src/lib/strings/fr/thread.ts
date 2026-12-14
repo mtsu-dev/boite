@@ -69,6 +69,7 @@ export const fr: Translation = {
     workOf: 'Suivi de {title}',
     workHint: 'Voir les étapes, les journaux et les résultats',
     workWait: 'En attente depuis {time}',
+    workTotal: '{time} au total',
     workEnded: 'Aucun travail en cours',
     workLog: 'Étapes et journaux',
     workResults: 'Captures et résultats',

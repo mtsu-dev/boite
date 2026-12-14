@@ -69,6 +69,8 @@ export const strings = {
     workOf: 'Work details for {title}',
     workHint: 'Open steps, logs and results',
     workWait: 'Wait time {time}',
+    /** Delegated agents' working time added up. */
+    workTotal: '{time} in total',
     workEnded: 'No active work',
     workLog: 'Steps and logs',
     workResults: 'Captures and results',

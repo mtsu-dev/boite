@@ -12,7 +12,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { Activity, X } from '@lucide/svelte';
-  import { threadActive, type ThreadSummary } from '@boite/contracts';
+  import { childrenWorked, threadActive, type ThreadSummary } from '@boite/contracts';
   import { threadWait } from '../lib/background';
   import { Closing } from '../lib/closing.svelte';
   import { secondClock } from '../lib/clock.svelte';
@@ -51,7 +51,9 @@
       thread.status === 'error' ? strings.sidebar.state.error : strings.thread.workEnded));
   const detail = $derived(wait ? wait.detail : progress?.detail?.trim());
   const since = $derived(ready && live ? thread.runningSince ?? wait?.since ?? progress?.since : null);
-  const spent = $derived(since == null ? null : elapsed(secondClock.now - since));
+  /** Several agents at work add up their time: the oldest one's clock alone says little. */
+  const worked = $derived(since === wait?.since && wait?.children && wait.children.count > 1 ? childrenWorked(wait.children, secondClock.now) : null);
+  const spent = $derived(worked !== null ? fill(strings.thread.workTotal, { time: elapsed(worked) }) : since == null ? null : elapsed(secondClock.now - since));
 
   // The trigger can disappear without a pointerleave or blur between turns.
   $effect(() => {

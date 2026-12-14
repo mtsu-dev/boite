@@ -25,7 +25,9 @@ The chat shows Starting agent while the agent launches, then Working for once
 it starts working. The startup timer counts the current turn.
 Numbered lists in replies keep counting across blank lines between items and
 start at the first number written.
-Your message stays near the top while the reply fits below it. When the reply
+When you send a message, the chat scrolls straight to it and leaves the
+previous exchange just above the screen. Scroll up to read it again.
+Your message stays at the top while the reply fits below it. When the reply
 outgrows that space, the chat follows the latest text until you scroll up.
 Scrolled up, the chat shows Jump to newest, or how many messages arrived
 meanwhile, between the conversation and the message box, never over its last
@@ -70,6 +72,7 @@ buttons. See [how devices share experiments](experiments.md#how-the-switches-wor
 
 Point at the pulse icon on an active conversation or focus it with Tab to
 preview the current step, elapsed time and any known reason for a wait.
+While several subagents work, the time is their working time added up.
 Click or tap the icon to open that conversation with Work details pinned.
 You can also open Work details from the conversation header.
 

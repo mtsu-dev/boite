@@ -197,7 +197,7 @@ export function pickThreadAction(store: Store, thread: ThreadSummary, action: st
   switch (action) {
     case 'open': void workspace.select(store, thread.id); return true;
     case 'open-tab': openInTab(store, thread.id); return true;
-    case 'pin': void store.pin(thread.id, !thread.pinned); return true;
+    case 'pin': void store.pin(thread.id, undefined, thread); return true;
     case 'done': void markDone(store, thread); return true;
     case 'archive': void archiveThread(store, thread.id); return true;
     case 'make-project': void makeFolderProject(store, thread); return true;

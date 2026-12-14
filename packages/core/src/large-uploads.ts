@@ -162,7 +162,7 @@ function retainedUploads(db: Database): Set<string> {
   const ids = new Set<string>();
   const references = db.query<{ data: string }, []>(`
     SELECT json_extract(p.value, '$.data') AS data
-    FROM messages m INDEXED BY messages_uploads, json_each(m.parts) p
+    FROM message_uploads u CROSS JOIN messages m ON m.id = u.message_id, json_each(m.parts) p
     WHERE instr(m.parts, '"upload:') > 0 AND json_extract(p.value, '$.type') = 'file'
     UNION ALL SELECT json_extract(attachment, '$.data') FROM composer_assets WHERE bytes = 0 AND id IN (
       SELECT json_extract(a.value, '$.assetId') FROM composer_records r, json_each(r.value, '$.input.attachments') a

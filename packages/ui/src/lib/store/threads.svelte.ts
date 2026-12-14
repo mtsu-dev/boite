@@ -677,13 +677,16 @@ export class Threads {
     }
   }
 
-  async pin(threadId: ThreadId, pinned: boolean): Promise<void> {
+  async pin(threadId: ThreadId, pinned?: boolean, menuRow?: ThreadSummary): Promise<void> {
     const client = this.ctx.client;
     const clientGeneration = this.ctx.clientGeneration;
     if (!client) return;
     try {
-      const shown = [this.threads.find((t) => t.id === threadId), this.openThread?.id === threadId ? this.openThread : null];
-      const summary = await pinWhile(shown, pinned, () => client.call('threads.pin', { threadId, pinned }));
+      // Apply earlier rows before the menu or shortcut reads the flag and flips it locally.
+      client.flushRows?.();
+      const shown = [this.rowOf(threadId), this.openThread?.id === threadId ? this.openThread : null];
+      const next = pinned ?? !(shown[0] ?? shown[1] ?? menuRow)?.pinned;
+      const summary = await pinWhile(shown, next, () => client.call('threads.pin', { threadId, pinned: next }));
       if (!this.ctx.currentClient(client, clientGeneration)) return;
       this.upsertThread(summary);
       const open = this.openThread;

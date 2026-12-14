@@ -117,6 +117,26 @@ export class BottomEdge {
   }
 }
 
+/** Re-read the destination every frame as the local prompt lands and rows are measured. */
+export function liftPrompt(box: HTMLElement, target: () => number, moved: (top: number, finished: boolean) => void) {
+  let from = box.scrollTop;
+  const token = getComputedStyle(box).getPropertyValue('--dur-3').trim();
+  const duration = parseFloat(token) * (token.endsWith('ms') ? 1 : 1000) || 0;
+  let started: number | undefined;
+  const step = (now: number) => {
+    started ??= now;
+    const progress = duration > 1 ? Math.min(1, (now - started) / duration) : 1;
+    box.scrollTop = from + (target() - from) * (1 - (1 - progress) ** 5);
+    moved(box.scrollTop, progress === 1);
+    if (progress < 1) frame = requestAnimationFrame(step);
+  };
+  let frame = requestAnimationFrame(step);
+  return {
+    shift(delta: number) { from += delta; },
+    stop() { cancelAnimationFrame(frame); }
+  };
+}
+
 const GLIDE_MS = 380;
 
 /** The glide "Jump to latest" starts, on the app's ease-out-quint. */
