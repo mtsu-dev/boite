@@ -7,6 +7,14 @@ export function assertLocalContact(ctx: FakeContext): void {
   if (ctx.policy.values.network?.lan === false) throw policyRefusal(ctx, 'network.lan');
 }
 
+/** URL has already normalized IPv4 and compressed bracketed IPv6 literals. */
+function allowsPlainHttp(host: string): boolean {
+  if (host.startsWith('[')) return host === '[::1]' || host.startsWith('[fd7a:115c:a1e0:');
+  if (!/^[\d.]+$/.test(host) || host === '127.0.0.1') return true;
+  const [first, second] = host.split('.').map(Number);
+  return first === 100 && second !== undefined && second >= 64 && second <= 127;
+}
+
 /** Mirrors repairedOrigin without making DNS queries or inspecting the machine's adapters. */
 export function repairContactOrigin(ctx: FakeContext, contact: Contact, raw: string): void {
   const data = { field: 'url' };
@@ -18,6 +26,11 @@ export function repairContactOrigin(ctx: FakeContext, contact: Contact, raw: str
   if (url.protocol === 'http:' && /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+(?:\.\d+){1,2}$/.test(url.hostname)) {
     if (!contact.lan || !url.port) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, data, message: 'url: expected a private address with a port for a local contact' });
     assertLocalContact(ctx);
-  } else delete contact.lan;
+  } else {
+    if (url.protocol === 'http:' && !allowsPlainHttp(url.hostname)) {
+      throw new RpcFailure({ code: RpcErrorCode.InvalidParams, data, message: 'url: expected https, or http to a tailnet name or address, or numeric loopback' });
+    }
+    delete contact.lan;
+  }
   contact.url = url.origin;
 }

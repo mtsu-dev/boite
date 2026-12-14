@@ -36,6 +36,20 @@ test('a local invite names the LAN policy and file that blocked it', async () =>
   await expect(client.call('contacts.join', { link })).rejects.toMatchObject(blocked);
 });
 
+test('repairing a contact address over plain HTTP accepts only tailnet and loopback IP literals outside the LAN', async () => {
+  const { client } = await fake();
+  const { coreId } = await client.call('contacts.join', { link: FAKE_CONTACT_INVITE });
+  for (const url of ['http://203.0.113.4:8080', 'http://[2001:db8::4]:8080', 'http://100.128.0.1']) {
+    await expect(client.call('contacts.update', { coreId, url })).rejects.toMatchObject({
+      code: RpcErrorCode.InvalidParams, data: { field: 'url' },
+    });
+  }
+  for (const url of ['http://100.64.0.1', 'http://[fd7a:115c:a1e0::4]', 'http://127.0.0.1', 'http://[::1]', 'https://203.0.113.4']) {
+    await client.call('contacts.update', { coreId, url });
+    expect((await client.call('contacts.get', {})).contacts.find(row => row.coreId === coreId)?.url).toBe(url);
+  }
+});
+
 test('a Release applies the Contacts switch hold to contact operations', async () => {
   const client = new FakeClient({ delayMs: 0, version: '2.0.0' });
   clients.push(client);

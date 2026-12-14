@@ -3,7 +3,7 @@
  * link and its checks, the private listener that answers the contact routes
  * alone, and two cores linked by a local network invitation.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
@@ -17,6 +17,7 @@ import { CONTACT_LAN_ROUTES, checkLanReach, lanOrigin, lanRequestAllowed, lanSee
 import { CONTACT_LINK_ROUTE } from '../src/contacts/link-hello.ts';
 import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
+import { policedRoutes } from '../src/coordination-group.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -293,6 +294,15 @@ test('LAN policy covers joining, repairs, active links and retries on both ends'
   expect(guest.core.contacts.links.dialing(hostId)).toBeUndefined();
   const peer = guest.core.contacts.peers().find(entry => entry.coreId === hostId)!;
   expect((await rejection(guest.core.coordination.request(peer, 'directory', {}))).reason).toMatchObject(blocked.rpc);
+  // A member's advertised routes can outlive a policy change. Keep the tailnet route usable.
+  const local = 'http://192.168.1.30:4317';
+  const tailnet = 'http://100.64.0.2:4317';
+  const routes = spyOn(guest.core.group, 'routes').mockReturnValue([local, tailnet]);
+  try {
+    expect(policedRoutes(guest.core, peer, 'contact.message')).toEqual([tailnet]);
+    expect(() => policedRoutes(guest.core, peer, 'contact.message', local)).toThrow('network.lan');
+    expect(policedRoutes(guest.core, peer, 'contact.message', tailnet)).toEqual([tailnet]);
+  } finally { routes.mockRestore(); }
   lanSeen.interfaces = () => HOME;
   lanSeen.sys = null;
   const repair = gc.call('contacts.update', { coreId: hostId, url: 'http://192.168.1.30:4317' });

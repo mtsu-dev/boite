@@ -206,8 +206,10 @@ private listener in `contacts/lan.ts` serves only contact join, link and
 message routes while a local invitation or hosting contact needs it.
 Both network policies, the owner's switch and the listening address apply.
 Disabling `network.lan` disconnects local contacts on both hosts and guests.
-It blocks local invitations, joins and private address changes. Enabling
-it again resumes local links without another invitation.
+It blocks local invitations, joins and private address changes. Group
+requests skip private IPv4 addresses, including retries scheduled before
+the change. Other routes, such as Tailscale, remain available. Enabling
+the policy again resumes local links without another invitation.
 The guest checks the destination against a directly attached private
 network. There is no discovery broadcast. The ordinary contact signatures
 and sealing still apply. The local network can see addresses and timing.

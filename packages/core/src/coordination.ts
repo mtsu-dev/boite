@@ -857,7 +857,7 @@ export class Coordination {
       if (url !== null) {
         // A contact's name is checked again at each request: its DNS answer may have left the tailnet since the join.
         if (contact) await checkTailnetName(url, 'contact.url');
-        policedRoutes(this.#core, peer, operation);
+        policedRoutes(this.#core, peer, operation, url);
         return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact, ms, signal);
       }
       const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature }, ms, signal);
