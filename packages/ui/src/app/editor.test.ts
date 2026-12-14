@@ -5,6 +5,7 @@ import { restoreThread } from '../lib/archive';
 import { store } from '../lib/store.svelte';
 import { openWorkbench, query, test, treePaths, type, waitFor } from '../test/app';
 import { appViews } from '../lib/app-views';
+import { pickMarkdownView } from '../lib/markdown-view.svelte';
 
 vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 
@@ -12,6 +13,11 @@ vi.mock('@tauri-apps/plugin-opener', () => import('../test/opener'));
 beforeAll(async () => {
   await appViews.RightPanel.load();
 }, 60_000);
+
+// These tests type in the editor: the Markdown files they open show their source, not their page.
+beforeAll(() => {
+  for (const path of ['README.md', 'docs/guide/tree.md', 'docs/guide/editor.md']) pickMarkdownView(`file:${path}`, 'source');
+});
 
 test('the file tree lists the root, expands a directory on click and opens a file on its own tab', async () => {
   await openWorkbench();

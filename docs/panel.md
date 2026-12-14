@@ -92,6 +92,11 @@ and message this conversation ([coordination](coordination.md)).
   limit opens read only. An
   unsaved edit stays with its tab when you switch tabs or conversations, close
   the panel or restart the app, and closing the tab asks first.
+- A Markdown file opens as its rendered page. The pencil in the head shows
+  its source to edit, the eye goes back to the page, and the columns button
+  shows the source and the page side by side, stacked when the panel is
+  narrow. The page follows unsaved edits and scrolls with the source. A file
+  opened at a line starts side by side so the line shows.
 - An image opens fitted to the panel; one smaller than the panel opens at its
   own size. The wheel zooms, a drag pans, and the
   bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link

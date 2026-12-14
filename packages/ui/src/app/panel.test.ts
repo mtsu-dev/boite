@@ -186,7 +186,8 @@ test('the panel query switch also names a directory to open the tree on and a fi
   await mountOnFake('/?fake=1&panel=file:docs/guide/editor.md');
   await waitFor(() => document.querySelector('[data-testid=file-panel]') !== null);
   expect(store.panel.active?.path).toBe('docs/guide/editor.md');
-  await waitFor(() => query<HTMLTextAreaElement>('[data-testid=file-text]').value.includes('# The editor'));
+  // A Markdown file opens as its page.
+  await waitFor(() => document.querySelector('[data-testid=file-preview] #the-editor')?.textContent === 'The editor');
   store.panel.closeAll();
 });
 

@@ -19,7 +19,11 @@
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
-  import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
+  import { codeLanguage, highlightCode } from '../lib/code-highlight';
+  import { isMarkdown, MarkdownTab } from '../lib/markdown-view.svelte';
+  import FileLines from './FileLines.svelte';
+  import MarkdownFile from './MarkdownFile.svelte';
+  import MarkdownViewButtons from './MarkdownViewButtons.svelte';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -101,6 +105,10 @@
   let highlight = $derived(
     surface.line !== undefined && surface.line >= 1 && surface.line <= lineCount ? surface.line : null
   );
+
+  /** A Markdown file opens as its page; the head's two buttons show its source, alone or beside the page. */
+  let markdown = $derived(content?.kind === 'text' && isMarkdown(path ?? '', language));
+  const tab = new MarkdownTab(untrack(() => surface.id), untrack(() => surface.line));
 
   function directory(full: string): string {
     const cut = full.lastIndexOf('/');
@@ -326,15 +334,6 @@
     offset = node.scrollTop;
   });
 
-  // The same line in the read-only view a paired device gets.
-  let lineList = $state<HTMLOListElement | undefined>(undefined);
-  $effect(() => {
-    const line = highlight;
-    const list = lineList;
-    if (line === null || !list) return;
-    list.querySelector<HTMLElement>(`[data-line="${line}"]`)?.scrollIntoView?.({ block: 'center' });
-  });
-
   // The picture follows the panel's width: a fitted one is fitted again.
   $effect(() => {
     const node = viewport;
@@ -347,6 +346,52 @@
   });
 </script>
 
+{#snippet source()}
+  {#if !store.owner}
+    <!-- A paired device only reads. -->
+    <FileLines text={draft} {colored} {highlight} />
+  {:else}
+  <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
+    <div class="gutter" aria-hidden="true">
+      <div class="numbers" style="transform: translateY({-offset}px)">
+        {#each Array.from({ length: lineCount }, (_, index) => index + 1) as at (at)}
+          <span class="num" class:on={at === highlight} data-testid="file-line" data-line={at}>{at}</span>
+        {/each}
+      </div>
+    </div>
+    {#if highlight !== null}
+      <div
+        class="band"
+        data-testid="file-highlight"
+        data-line={highlight}
+        style="top: calc(var(--pad) + {(highlight - 1) * LINE - offset}px)"
+      ></div>
+    {/if}
+    <div class="editor" class:colored={colored !== null}>
+      {#if colored !== null}
+        <div class="paint" aria-hidden="true">
+          <!-- highlightCode escapes the file and emits only token spans. -->
+          <pre class="code-syntax" data-testid="file-syntax" data-language={language}
+            style:transform={`translate(${-horizontal}px, ${-offset}px)`}>{@html colored.join('\n')}<br /></pre>
+        </div>
+      {/if}
+      <textarea
+      class="text mono"
+      data-own-scroll
+      wrap="off"
+      spellcheck="false"
+      aria-label={strings.files.editorLabel}
+      data-testid="file-text"
+      readonly={readOnly}
+      bind:this={area}
+      bind:value={() => draft, edit}
+      onkeydown={onEditorKey}
+      onscroll={() => { offset = area?.scrollTop ?? 0; horizontal = area?.scrollLeft ?? 0; }}
+    ></textarea>
+    </div>
+  </div>
+  {/if}
+{/snippet}
 
 <div class="file-surface" data-testid="file-panel" data-path={path ?? ''} data-kind={content?.kind ?? ''}>
   <SurfaceHead>
@@ -409,11 +454,13 @@
             {fill(strings.files.natural, { width: String(natural.width), height: String(natural.height) })}
           </span>
         {:else if content.kind === 'text' && (content.language || language)}
-          <span class="meta ui-label" class:gone={brief} data-testid="file-language">{content.language ?? language}</span>
+          <span class="meta ui-label" class:gone={brief} class:beside-views={markdown} data-testid="file-language">{content.language ?? language}</span>
         {/if}
         <span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>
       </span>
     {/if}
+
+    {#if markdown}<MarkdownViewButtons {tab} {readOnly} />{/if}
 
     {#if mentionable}
       <button
@@ -452,7 +499,7 @@
         onclick={() => void save()}
       >
         <Save size={13} strokeWidth={1.75} />
-        <span class="ui-label" class:gone={brief}>{saving ? strings.files.saving : strings.common.save}</span>
+        <span class="ui-label" class:gone={brief} class:beside-views={markdown}>{saving ? strings.files.saving : strings.common.save}</span>
       </button>
     {/if}
   </SurfaceHead>
@@ -471,59 +518,7 @@
     {:else if readOnly}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
-    {#if !store.owner}
-    <!-- A paired device only reads: no editor, and lines that wrap to the
-         panel's width, each under its own number, so a phone never scrolls sideways. -->
-    <ol class="lines mono" data-testid="file-lines" aria-label={strings.files.editorLabel} bind:this={lineList}>
-      {#each draft.split('\n') as text, index (index)}
-        <li class="line" class:on={index + 1 === highlight} data-testid="file-line" data-line={index + 1}>
-          <span class="line-number" aria-hidden="true">{index + 1}</span>
-          <!-- highlightCode escapes the file and emits only token spans. -->
-          <span class="line-text code-syntax">{#if colored?.[index] !== undefined}{@html colored[index]}{:else}{codeRow(text)}{/if}</span>
-        </li>
-      {/each}
-    </ol>
-    {:else}
-    <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
-      <div class="gutter" aria-hidden="true">
-        <div class="numbers" style="transform: translateY({-offset}px)">
-          {#each Array.from({ length: lineCount }, (_, index) => index + 1) as at (at)}
-            <span class="num" class:on={at === highlight} data-testid="file-line" data-line={at}>{at}</span>
-          {/each}
-        </div>
-      </div>
-      {#if highlight !== null}
-        <div
-          class="band"
-          data-testid="file-highlight"
-          data-line={highlight}
-          style="top: calc(var(--pad) + {(highlight - 1) * LINE - offset}px)"
-        ></div>
-      {/if}
-      <div class="editor" class:colored={colored !== null}>
-        {#if colored !== null}
-          <div class="paint" aria-hidden="true">
-            <!-- highlightCode escapes the file and emits only token spans. -->
-            <pre class="code-syntax" data-testid="file-syntax" data-language={language}
-              style:transform={`translate(${-horizontal}px, ${-offset}px)`}>{@html colored.join('\n')}<br /></pre>
-          </div>
-        {/if}
-        <textarea
-        class="text mono"
-        data-own-scroll
-        wrap="off"
-        spellcheck="false"
-        aria-label={strings.files.editorLabel}
-        data-testid="file-text"
-        readonly={readOnly}
-        bind:this={area}
-        bind:value={() => draft, edit}
-        onkeydown={onEditorKey}
-        onscroll={() => { offset = area?.scrollTop ?? 0; horizontal = area?.scrollLeft ?? 0; }}
-      ></textarea>
-      </div>
-    </div>
-    {/if}
+    {#if markdown}<MarkdownFile {tab} text={draft} {store} threadId={threadId ?? undefined} {source} />{:else}{@render source()}{/if}
   {:else if content.kind === 'image'}
     <!-- The picture is placed by hand: `object-fit` would hide the numbers the
          zoom, the pan and the 1:1 button all work on. -->
@@ -624,6 +619,12 @@
   }
 
   .details { display: contents; }
+
+  /* A phone's head has no room for the two view buttons beside the type and
+     Save's word: the buttons already say Markdown, and Save keeps its icon. */
+  @container right-panel (width < 480px) {
+    :global(.panel-toolbar) .beside-views { display: none; }
+  }
 
   /* The desktop tab already names the file. Stack its details before they
      can push the final action past the edge of a narrow panel. */
@@ -758,52 +759,6 @@
      continues (the edge thumbs only show near an edge). */
   :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
   :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
-
-  /* ------------------------------------------------- the read-only line view */
-
-  .lines {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    padding: 6px 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    list-style: none;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface-2);
-    font-size: var(--text-xs);
-    line-height: 1.6;
-  }
-
-  .line {
-    display: flex;
-    align-items: flex-start;
-  }
-
-  .line.on {
-    background: var(--color-selection);
-  }
-
-  .line-number {
-    flex: none;
-    width: 44px;
-    padding-right: 8px;
-    text-align: right;
-    color: var(--color-subtle);
-    font-variant-numeric: tabular-nums;
-    user-select: none;
-  }
-
-  .line.on .line-number { color: var(--color-foreground); font-weight: 600; }
-
-  .line-text {
-    flex: 1;
-    min-width: 0;
-    padding-right: 10px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    tab-size: 2;
-  }
 
   /* ------------------------------------------------------------- the picture */
 
