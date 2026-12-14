@@ -596,8 +596,7 @@ sequenceDiagram
    contact's answer, cancellation or close for an id of the prepared
    snapshot with a signed 503 (`contact handover in progress`), and does
    the same for any letter or receipt it would refuse, since the grants
-   and relations behind its target arrive with the commit; a letter to the
-   member's own thread proves the move like a held id. A contact that
+   and relations behind its target arrive with the commit. A contact that
    hears the hold on its link does not ask the host's address again. The
    contact keeps that item queued, sends the items behind
    it, and retries. A close waits behind the acceptance that opens its

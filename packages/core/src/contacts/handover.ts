@@ -5,7 +5,6 @@ import type { Core } from '../core.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { checkBox } from '../group/seal.ts';
 import { checkSigningKey } from './invite.ts';
-import { memberLocalThreadId } from './member-address.ts';
 import type { StoredRequest } from './requests.ts';
 import type { StoredContact } from './store.ts';
 
@@ -96,15 +95,10 @@ function preparedHands(core: Core, coreId: string): Handed[] {
  * A letter or receipt the host would refuse waits while a hand is pending: the
  * contact re-keyed it to this host, but the member's grants and relations
  * behind its target (the member's, this host's or another member's thread)
- * arrive only with the commit. A letter to the member's thread at its address
- * here proves the contact followed, like a held decision.
+ * arrive only with the commit.
  */
-export function heldLetter(core: Core, coreId: string, operation: string, payload: unknown): boolean {
-  if (operation !== 'deliver' && operation !== 'receipt') return false;
-  const pending = pendingHands(core, coreId);
-  const thread = operation === 'deliver' ? (payload as { to?: { threadId?: unknown } } | null)?.to?.threadId : undefined;
-  for (const hand of preparedHands(core, coreId)) if (typeof thread === 'string' && memberLocalThreadId(hand.from, thread) !== null) followed(core, hand);
-  return pending.length > 0;
+export function heldLetter(core: Core, coreId: string, operation: string): boolean {
+  return (operation === 'deliver' || operation === 'receipt') && pendingHands(core, coreId).length > 0;
 }
 
 /**
@@ -125,15 +119,10 @@ export function awaitingImport(core: Core, coreId: string, operation: string, pa
     : core.contacts.requests.list().some(row => row.coreId === coreId &&
       (kind === 'answer' ? row.direction === 'out' && row.id === id : row.direction === 'in' && row.remoteId === id));
   if (known) return false;
-  followed(core, hand);
-  return pendingHands(core, coreId).some(row => row.mergeId === hand.mergeId && row.from === hand.from);
-}
-
-/** The member's next hand commits: the contact spoke to this host under the identity it took over. */
-function followed(core: Core, hand: Handed): void {
   const records = hands(core);
   const stored = records.find(row => row.coreId === hand.coreId && row.from === hand.from && row.admission === hand.admission && row.mergeId === hand.mergeId);
   if (stored && !stored.followed) { stored.followed = true; saveHands(core, records); }
+  return pendingHands(core, coreId).some(row => row.mergeId === hand.mergeId && row.from === hand.from);
 }
 
 /** Recover a lost move reply over the host's own authenticated link. */
