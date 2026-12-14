@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appMark } from '../lib/app-update.svelte';
   import { needsYou, rowAsks } from '../lib/status-order';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import WindowList from './WindowList.svelte';
   import MobileTabs from './MobileTabs.svelte';
   import ThreadHeader from './ThreadHeader.svelte';
@@ -10,6 +10,7 @@
   import MobileConnect from './MobileConnect.svelte';
   import type { Store } from '../lib/store.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
+  import { ListFlip } from '../lib/list-flip';
   import { fill, strings } from '../lib/strings';
   import { count, projectName } from '../lib/format';
   import { mobileOverlay } from '../lib/mobile-history';
@@ -50,7 +51,7 @@
   import { projectKey, projectView, type ProjectEntry } from '../lib/project-view.svelte';
   import { activeProject, archiveCount, projectSections, projectGroupOpen, toggleProjectGroup, toggleProject, projectThreadView } from '../lib/project-threads.svelte';
   import { workingThread } from '../lib/recent.svelte';
-  import { compareEntries, compareRecent } from '../lib/thread-order';
+  import { compareEntries, compareRecent, lastActivity } from '../lib/thread-order';
   import { rowPlaces, type RowPlace } from '../lib/row-place';
   import { feedWhere } from '../lib/feed-row';
   import { hostMark, hostName, projectHomonyms } from '../lib/machine-host';
@@ -168,6 +169,13 @@
   let threadViews = $derived(headerList === 'threads' && store.page === 'chat' && !recover && groups.length > 0);
   /** At work on top when working grouping is on, open, then paused; idle projects go to their fold, as on the desktop. */
   let sections = $derived(projectSections(groups, recentPreferences.groupOtherProjects, recentPreferences.groupWorking));
+  /** What decides the cards' and rows' places: a change slides them from where they were (lib/list-flip.ts), a search excepted. */
+  const layout = $derived(JSON.stringify([workspace.view, ...[sections.working, sections.open, sections.paused].flatMap(list => list.map(group => [
+    projectKey(group), group.machine.store.threadsOf(group.project.id).map(thread => [thread.id, thread.status, thread.pinned, thread.unread, lastActivity(thread)])
+  ]))]));
+  const flip = new ListFlip();
+  $effect.pre(() => { void layout; untrack(() => flip.measure(query ? undefined : scrollRoot)); });
+  $effect(() => { void layout; untrack(() => flip.play(query ? undefined : scrollRoot)); });
   let shelved = $derived(allProjects.filter(({ project }) => project.archived === true));
   let selected = $derived(projectView.selected(groups));
   let draftOwner = $derived(listScreen === 'threads' && workspace.view === 'recent' && selected ? selected.machine.store : store);
@@ -438,7 +446,7 @@
         {@const folded = !query && group.machine.store.isCollapsed(group.project.id)}
         {@const rollup = folded && group.machine.store.connection === 'ready' ? projectRollup(group.machine.store.threadsOf(group.project.id), thread => rowAsks(group.machine.store, thread.id)) : null}
         {#if !query || groupRows.length > 0 || doneOpen || archivedOpen}
-        <section class="project-group" class:inactive={!activeProject(group)} class:folded data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id}>
+        <section class="project-group" class:inactive={!activeProject(group)} class:folded data-testid="mobile-project-group" data-project-id={group.project.id} data-machine-id={group.machine.id} data-project-key={projectKey(group)}>
           <div class="project-heading" data-row-edge>
             <!-- The tile and the name fold the project, as its header does on the desktop; the counters and menus beside them keep their own action.
                  A search lists every match, folded or not, as the desktop's search does: the header folds again once it is cleared. -->

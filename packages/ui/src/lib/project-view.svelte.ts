@@ -3,10 +3,14 @@ import type { Machine } from './workspace.svelte';
 import { lastActivity } from './thread-order';
 
 export interface ProjectEntry { machine: Machine; project: Project }
-/** Imported conversations can be older than the project that received them. */
+/**
+ * When the user last worked in the project: its listed conversations, and the archived ones through
+ * `archivedActivityAt`, so finishing or archiving the newest one leaves the project where it was.
+ * Imported conversations can be older than the project that received them.
+ */
 export function projectActivity(entry: ProjectEntry): number {
   const threads = entry.machine.store.threadsOf(entry.project.id);
-  return threads.reduce((latest, thread) => Math.max(latest, lastActivity(thread)), 0);
+  return threads.reduce((latest, thread) => Math.max(latest, lastActivity(thread)), entry.project.archivedActivityAt ?? 0);
 }
 export function projectKey(entry: ProjectEntry): string {
   const core = entry.machine.store.core ?? entry.machine.store.startupProjectIdentity;

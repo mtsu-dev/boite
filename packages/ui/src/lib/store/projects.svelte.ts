@@ -1,4 +1,5 @@
-import { RpcErrorCode, type Project, type ProjectId } from '@boite/contracts';
+import { RpcErrorCode, type Project, type ProjectId, type ThreadSummary } from '@boite/contracts';
+import { lastActivity } from '../thread-order';
 import { RpcFailure, wasDropped } from '../client';
 import { strings } from '../strings';
 import { work } from '../work-prefs.svelte';
@@ -492,6 +493,18 @@ export class Projects {
     if (index >= 0) this.projects[index] = project;
     else this.projects = [...this.projects, project];
     this.ctx.connection.startup.heard('projects', project.id);
+  }
+
+  /**
+   * A conversation leaving the list for the archive keeps its activity in its project (`archivedActivityAt`) before
+   * the core says so, so the project does not drop down the recent order and come back while the archive is sent.
+   */
+  keepActivity(row: ThreadSummary): void {
+    if (!row.projectId || row.incognito) return;
+    const at = lastActivity(row);
+    const index = this.projects.findIndex((p) => p.id === row.projectId);
+    const project = this.projects[index];
+    if (project && (project.archivedActivityAt ?? 0) < at) this.projects[index] = { ...project, archivedActivityAt: at };
   }
 
   /** Whether a thread's project is put away, so the landing never picks it. */
