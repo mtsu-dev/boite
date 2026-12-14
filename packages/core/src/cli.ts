@@ -31,6 +31,8 @@ export { USAGE } from './cli-help.ts';
 /** Command implementations share one lazy boundary (cli-families.ts). */
 const families = () => import('./cli-families.ts');
 
+const PROOF_USAGE = 'boite proof <output-line> <unchecked> [capture]';
+
 export interface CliIo {
   out(text: string): void;
   err(text: string): void;
@@ -310,12 +312,20 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       ], message);
     },
     proof: async () => {
-      if (rest.length < 3 || rest.length > 4) throw new Usage('boite proof <message-id> <output-line> <unchecked> [capture]');
-      const [messageId, line, unchecked, capture] = rest;
-      const message = await client.call('artifacts.prove', {
-        threadId, messageId: messageId!, line: line!, unchecked: unchecked!,
+      if (rest.length < 2 || rest.length > 4) throw new Usage(PROOF_USAGE);
+      const prove = (messageId: string | undefined, [line, unchecked, capture]: string[]) => client.call('artifacts.prove', {
+        threadId, ...(messageId === undefined ? {} : { messageId }), line: line!, unchecked: unchecked!,
         ...(capture === undefined ? {} : { path: absolute(io.cwd, capture) }),
       });
+      // The older form names its message first; the core says whether that word is one of this thread's messages.
+      const older = rest.length > 2 && /^[\w-]+$/.test(rest[0]!);
+      if (rest.length === 4 && !older) throw new Usage(PROOF_USAGE);
+      const message = older ? await prove(rest[0], rest.slice(1)).catch(async (error: unknown) => {
+        // Only the core's "not a message of this thread" names the message it looked for.
+        const rpc = (error as { rpc?: { data?: { messageId?: unknown } } }).rpc;
+        if (rest.length === 3 && rpc?.data?.messageId === rest[0]) return prove(undefined, rest);
+        throw error;
+      }) : await prove(undefined, rest);
       print([`proof: ${message.id}`], message);
     },
     delegate: async () => {

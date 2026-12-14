@@ -8,7 +8,8 @@
 import { isAbsolute, resolve } from 'node:path';
 import { RpcErrorCode } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
-import { Usage } from './cli-args.ts';
+import { ShortUsage, Usage } from './cli-args.ts';
+import { GUESSED_COMMANDS } from './cli-commands.ts';
 
 interface Io {
   out(text: string): void;
@@ -26,7 +27,11 @@ export async function pluginCommand(client: CoreClient, io: Io, threadId: string
   } catch (error) {
     // No plugin provides it: a usage error like any other unknown command.
     const rpc = (error as { rpc?: { code?: number; data?: { field?: unknown } } }).rpc;
-    if (rpc?.code === RpcErrorCode.InvalidParams && rpc.data?.field === 'name') throw new Usage(`unknown command ${name}: ${(error as Error).message}`);
+    if (rpc?.code === RpcErrorCode.InvalidParams && rpc.data?.field === 'name') {
+      const meant = Object.hasOwn(GUESSED_COMMANDS, name) ? GUESSED_COMMANDS[name] : undefined;
+      if (meant) throw new ShortUsage(`unknown command ${name}: it is ${meant}`);
+      throw new Usage(`unknown command ${name}: ${(error as Error).message}`);
+    }
     throw error;
   }
   if (result.stdout) io.out(result.stdout);

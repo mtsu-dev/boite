@@ -747,6 +747,22 @@ export const SCENARIOS: Record<string, Scenario> = {
     check(proof.parts.some(entry => entry.type === 'text' && entry.proof === true && entry.text.includes('streamed') && entry.text.includes(source.unchecked)), 'the proof omitted its line or remaining scope');
     check((await env.call('threads.get', { threadId })).messages.some(entry => entry.id === proof.id), 'the proof was not stored');
   },
+  'artifacts.prove without a message cites the newest command output holding the line': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    await finishedTurn(env, threadId, '[tool-stream]');
+    await finishedTurn(env, threadId, '[tool-stream]');
+    const { messages } = await env.call('threads.get', { threadId });
+    const commands = messages.filter(entry => entry.parts.some(part => part.type === 'tool'));
+    same(commands.length, 2, 'messages holding a command');
+    const proof = await env.call('artifacts.prove', { threadId, line: '  stream ', unchecked: 'Windows remains unchecked.' });
+    const part = proof.parts.find(entry => entry.type === 'text' && entry.proof === true);
+    same(part?.type === 'text' ? part.proofSource?.messageId : undefined, commands[1]!.id, 'the cited message');
+    check(part?.type === 'text' && part.text.includes('echo streamed\nstream\n'), 'the proof omitted its command or trimmed line');
+    const missing = await env.call('artifacts.prove', { threadId, line: 'invented', unchecked: 'Windows.' }).then(() => null, (error: unknown) => error);
+    check(missing instanceof Error && missing.message.includes('no tool output of this thread contains "invented"'), `the refusal does not say what was searched: ${String(missing)}`);
+    same([failure(missing).code, failure(missing).data.field], [RpcErrorCode.InvalidParams, 'line'], 'the refusal');
+  },
   'questions.ask refuses empty text, too many options and a non-boolean multiple': async (env) => {
     const setup = await echo(env);
     const { id: threadId } = await thread(env, setup);
