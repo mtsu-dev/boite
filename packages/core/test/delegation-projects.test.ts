@@ -122,7 +122,7 @@ test('archived mochi project children count in their project while ordinary suba
   await s.client.call('threads.archive', { threadId: child.thread.id, onlyIfIdle: true });
   const project = s.projects[0]!;
   expect(updates.at(-1)).toMatchObject({ archivedThreads: 1, doneThreads: 1 });
-  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toEqual({ archived: 1, done: 1 });
+  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toMatchObject({ archived: 1, done: 1 });
   expect((await s.client.call('threads.list', { projectId: project.id, includeArchived: true })).some(t => t.id === child.thread.id && t.archived && t.doneAt)).toBe(true);
   const ordinary = await s.client.call('threads.create', { projectId: project.id, ...s.agent.selection, model: 'echo' });
   await s.client.call('delegation.configure', { threadId: ordinary.id, config: { ...DEFAULT_DELEGATION_CONFIG, enabled: true } });
@@ -130,14 +130,14 @@ test('archived mochi project children count in their project while ordinary suba
   expect(sub.thread.parentIsBot).toBeUndefined();
   await waitFor(() => s.h.core.threads.require(sub.thread.id).status === 'idle');
   await s.client.call('threads.archive', { threadId: sub.thread.id });
-  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toEqual({ archived: 1, done: 1 });
+  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toMatchObject({ archived: 1, done: 1 });
   // Changing Done to Archived also updates the project without an archive-state transition.
   await s.client.call('threads.archive', { threadId: child.thread.id });
-  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toEqual({ archived: 1, done: 0 });
+  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toMatchObject({ archived: 1, done: 0 });
   expect(updates.at(-1)?.doneThreads).toBeUndefined();
   await s.client.call('threads.archive', { threadId: child.thread.id, archived: false });
   await s.client.call('threads.archive', { threadId: child.thread.id });
-  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toEqual({ archived: 1, done: 0 });
+  expect(s.h.core.journal.archivedThreadCounts().get(project.id)).toMatchObject({ archived: 1, done: 0 });
   expect(updates.at(-1)).toMatchObject({ archivedThreads: 1 });
   // A reconnect does not list the archived bot, but its restored worker still identifies its parent.
   await s.client.call('threads.archive', { threadId: s.threadId });

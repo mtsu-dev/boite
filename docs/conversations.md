@@ -177,6 +177,12 @@ name what it does. Under Sort by, on desktop and phone, choose Last activity or
 Custom order; with Custom order, drag a project on a desktop, or use the arrows
 beside its name on a phone.
 
+A project keeps its place when you mark one of its conversations done or
+archive it. On a desktop, the projects and conversations stay where they are
+while the mouse is over the list or one of its menus, so a click never moves
+what you are about to click; once the mouse leaves, they slide to their new
+places.
+
 A conversation with a pull request keeps its last badge on this device. When you
 reopen Boite, the badge can appear as soon as the conversation is listed, and Boite
 updates it when it checks again.

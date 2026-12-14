@@ -61,6 +61,14 @@ export interface Project {
    */
   doneThreads?: number;
   /**
+   * The latest user activity among `archivedThreads`: the last user message,
+   * or creation time without one. The recent order reads it beside the
+   * visible threads, so archiving or finishing the newest conversation leaves
+   * the project where it was. Absent when none and from a core older than
+   * this field.
+   */
+  archivedActivityAt?: Timestamp;
+  /**
    * The project's folder is gone from the disk: deleted, moved or renamed
    * since it was added. Read on every answer like `repository`, and
    * `project.updated` follows when it changes. A thread cannot start there
