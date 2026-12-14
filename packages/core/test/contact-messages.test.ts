@@ -57,6 +57,7 @@ test('the unread limit still acknowledges a retry and frees space on read', asyn
   const status = () => a.core.contacts.messages.history({ coreId: bid }).messages[0]?.status;
   await ac.call('contacts.message', { coreId: bid, requestId: next.id, text: next.text });
   await send(0);
+  expect((await ac.call('contacts.history', { coreId: bid })).messages[0]).toMatchObject({ status: 'pending', inboxFull: true });
   let elapsed = 0;
   for (const delay of [30, 60, 120, 240, 300]) {
     const before = attempts;
@@ -73,6 +74,7 @@ test('the unread limit still acknowledges a retry and frees space on read', asyn
   await send(elapsed + 300_000);
   expect(attempts).toBe(7);
   expect(status()).toBe('delivered');
+  expect((await ac.call('contacts.history', { coreId: bid })).messages[0]).not.toHaveProperty('inboxFull');
   expect(messages.receive(aid, next)).toEqual({ id: next.id });
   expect(messages.preview(aid)?.unread).toBe(1);
 });

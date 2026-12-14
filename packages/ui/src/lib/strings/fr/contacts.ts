@@ -31,6 +31,7 @@ export const fr: Translation = {
       ending: 'Fermer la conversation',
       status: {
         pending: 'En attente de connexion',
+        inboxFull: 'Sa boîte est pleine',
         sending: 'Envoi en cours',
         delivered: 'Remis',
         rejected: 'Refusé',

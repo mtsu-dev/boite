@@ -557,6 +557,8 @@ export interface ContactMessage {
   text: string;
   at: Timestamp;
   status: 'pending' | 'sending' | 'delivered' | 'rejected' | 'cancelled';
+  /** The recipient last asked this sender to wait for space. */
+  inboxFull?: true;
 }
 export interface ContactsState {
   self: { coreId: string; machine: string };

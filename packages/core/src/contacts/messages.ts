@@ -26,6 +26,7 @@ export class ContactMessages {
   /** After an inbox-full receipt, repeated flushes must not immediately resend the same text. */
   readonly #busy = new Map<string, { seq: number; delay: number; until: number }>();
   readonly #moves = new Map<string, { id: string; addedAt: number; until: number }>();
+  readonly #sent = new Map<string, { host: string; inbox: string; addedAt: number; after: number }>();
 
   constructor(core: Core) { this.#core = core; }
 
@@ -81,6 +82,10 @@ export class ContactMessages {
     this.#contact(coreId);
     const messages = this.#db.query(`SELECT ${FIELDS} FROM contact_messages WHERE peer=? AND seq<? ORDER BY seq DESC LIMIT ?`)
       .all(coreId, before === undefined ? Number.MAX_SAFE_INTEGER : cursor(before), PAGE + 1) as ContactMessage[];
+    const busy = this.#busy.get(coreId);
+    if (busy) for (const row of messages) {
+      if (row.seq === busy.seq && row.status === 'pending') row.inboxFull = true;
+    }
     return { more: messages.length > PAGE, messages: messages.slice(0, PAGE).reverse() };
   }
 
@@ -157,13 +162,13 @@ export class ContactMessages {
         status = 'rejected';
       }
       if (store.isClosed) return;
-      if (this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(status, row.seq).changes) store.changed();
+      if (!this.#db.query('UPDATE contact_messages SET status=? WHERE seq=?').run(status, row.seq).changes) return;
       if (status === 'pending') {
         const delay = busy?.seq === row.seq ? Math.min(300_000, busy.delay * 2) : 30_000;
         this.#busy.set(coreId, { seq: row.seq, delay, until: now() + delay });
-        return;
-      }
-      this.#busy.delete(coreId);
+      } else this.#busy.delete(coreId);
+      store.changed();
+      if (status === 'pending') return;
     }
   }
 
@@ -190,24 +195,30 @@ export class ContactMessages {
   }
 
   /** Keep the source until the destination acknowledged every batch, including new arrivals during the move. */
-  async transfer(contact: Pick<Contact, 'coreId' | 'addedAt'>, host: CoordinationPeer, inbox: string | undefined, after: number, release?: () => void): Promise<number> {
+  async transfer(contact: Pick<Contact, 'coreId' | 'addedAt'>, host: CoordinationPeer, inbox: string | undefined, release?: () => void): Promise<void> {
+    const sent = this.#sent.get(contact.coreId);
+    let after = sent && sent.host === host.coreId && sent.inbox === inbox && sent.addedAt === contact.addedAt ? sent.after : 0;
     while (!this.#core.contacts.isClosed && this.#core.contacts.find(contact.coreId)?.addedAt === contact.addedAt && this.#core.group.roleOf('botsHome') === host.coreId) {
       const messages = this.batch(contact.coreId, after);
       if (!messages.length) {
         release?.();
-        return after;
+        return;
       }
       const ack = await this.#core.coordination.request(host, 'contact.hand', { action: 'messages', contact: contact.coreId, inbox, messages }) as { ok?: unknown } | null;
       if (ack?.ok !== true) throw refused('contact.hand: waiting for the host to store private messages');
       after = messages.at(-1)!.seq;
+      if (inbox) this.#sent.set(contact.coreId, { host: host.coreId, inbox, addedAt: contact.addedAt, after });
     }
     throw refused('contact.hand: the group or contact changed during the transfer');
   }
 
   beginMove(from: string, coreId: string, addedAt: number) {
-    const id = crypto.randomUUID();
     for (const [key, move] of this.#moves) if (move.until < Date.now()) this.#moves.delete(key);
-    this.#moves.set(`${from}/${coreId}`, { id, addedAt, until: Date.now() + 300_000 });
+    const key = `${from}/${coreId}`;
+    const previous = this.#moves.get(key);
+    // Reoffers can resume only while this host still holds the same inbox.
+    const id = previous?.addedAt === addedAt ? previous.id : crypto.randomUUID();
+    this.#moves.set(key, { id, addedAt, until: Date.now() + 300_000 });
     return id;
   }
 
@@ -235,6 +246,7 @@ export class ContactMessages {
   }
 
   forget(coreId: string) {
+    this.#sent.delete(coreId);
     this.#busy.delete(coreId);
     for (const key of this.#moves.keys()) if (key.endsWith(`/${coreId}`)) this.#moves.delete(key);
     this.#db.query('DELETE FROM contact_messages WHERE peer=?').run(coreId);

@@ -449,6 +449,19 @@ test.each(['sender', 'recipient'])('a queued message waits while the %s policy d
   expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('delivered');
 });
 
+test('a full inbox explains the pending send until the recipient reads', async () => {
+  const { gateway, outside } = await routedClients();
+  const coreId = 'core-outside';
+  const peer = contactState(fakeCore(coreId)!).contacts.find(row => row.coreId === 'core-gateway')!;
+  peer.latest = { text: 'Previous', at: 1, unread: 2000 };
+  await gateway.call('contacts.message', { coreId, text: 'Hello', requestId: 'full' });
+  const latest = async () => (await gateway.call('contacts.history', { coreId })).messages[0];
+  expect(await latest()).toMatchObject({ status: 'pending', inboxFull: true });
+  await outside.call('contacts.read', { coreId: 'core-gateway', through: 2000 });
+  expect((await latest())?.status).toBe('delivered');
+  expect(await latest()).not.toHaveProperty('inboxFull');
+});
+
 test('reconnecting flushes private messages once, skipping cancelled messages', async () => {
   const { gateway, outside } = await routedClients();
   const request = { coreId: 'core-outside', text: 'Ready?', requestId: 'first' };

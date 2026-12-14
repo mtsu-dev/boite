@@ -172,6 +172,7 @@ const HEAD_START_MS = 1000;
  * its own, and whichever answers first counts.
  */
 export async function firstAnswer<T>(routes: readonly string[], send: (url: string) => Promise<T>, headStartMs = HEAD_START_MS): Promise<T> {
+  if (!routes.length) throw new Error('peer unreachable');
   const first = send(routes[0]!);
   if (routes.length === 1) return first;
   let timer: ReturnType<typeof setTimeout> | undefined;

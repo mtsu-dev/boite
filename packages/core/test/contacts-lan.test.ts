@@ -18,6 +18,7 @@ import { CONTACT_LINK_ROUTE } from '../src/contacts/link-hello.ts';
 import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
 import { policedRoutes } from '../src/coordination-group.ts';
+import { askMember } from '../src/coordination-bridge.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection, thrown } from './settle.ts';
@@ -302,6 +303,15 @@ test('LAN policy covers joining, repairs, active links and retries on both ends'
     expect(policedRoutes(guest.core, peer, 'contact.message')).toEqual([tailnet]);
     expect(() => policedRoutes(guest.core, peer, 'contact.message', local)).toThrow('network.lan');
     expect(policedRoutes(guest.core, peer, 'contact.message', tailnet)).toEqual([tailnet]);
+    routes.mockReturnValue([local]);
+    const filtered = policedRoutes(guest.core, peer, 'contact.message')!;
+    expect(filtered).toEqual([]);
+    const attempts: (string | null)[] = [];
+    const send = async (url: string | null) => { attempts.push(url); return 'sent'; };
+    expect(await askMember(filtered, false, () => true, send)).toBe('sent');
+    expect(attempts).toEqual([null]);
+    expect(await thrown(askMember(filtered, false, () => false, send))).toThrow('peer unreachable');
+    expect(attempts).toEqual([null]);
   } finally { routes.mockRestore(); }
   lanSeen.interfaces = () => HOME;
   lanSeen.sys = null;

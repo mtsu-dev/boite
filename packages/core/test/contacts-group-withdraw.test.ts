@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { botView } from '../src/contacts/bot.ts';
+import { botView, contactsBot } from '../src/contacts/bot.ts';
 import type { CoreClient } from '../src/client.ts';
 import { invalidParams } from '../src/errors.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
@@ -264,6 +264,53 @@ test('a cancellation between the handover snapshot and release reaches the new h
   expect(requestOn(a, id)?.status).toBe('cancelled');
   await waitFor(() => incoming('During the move')[0]?.status === 'cancelled', 10000);
   expect(requestOn(x, id)?.status).toBe('cancelled');
+}, 60000);
+
+test('a contact withdraws an incoming request after the snapshot and before the move', async () => {
+  const { a, x, c, aClient, cClient, aId } = await setup(cores);
+  const cThread = await thread(cClient, (await project(c, cClient, 'mine')).id, 'Guest work');
+  const bot = await contactsBotOf(c, cClient);
+  const { id } = await cClient.call('collaboration.ask', { threadId: cThread, text: 'Still needed?' });
+  await cClient.call('contacts.bot.forward', { threadId: bot.threadId, id, contact: c.core.contacts.find(aId)!.name, want: 'share' });
+  const received = (side: TestCore) => side.core.contacts.requests.list().find(row => row.direction === 'in' && row.remoteId === id);
+  await waitFor(() => received(a)?.status === 'pending', 10000);
+  const saved = x.core.contacts.requests.save.bind(x.core.contacts.requests);
+  let reopened = false;
+  x.core.contacts.requests.save = rows => {
+    if (rows.some(row => row.remoteId === id && row.status === 'pending')) reopened = true;
+    saved(rows);
+  };
+  intercept(a, 'hand', async send => {
+    const reply = await send();
+    if (received(a)?.status === 'pending') {
+      await cClient.call('contacts.cancelRequest', { id });
+      await waitFor(() => received(a)?.status === 'cancelled', 10000);
+    }
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(received(x)?.status).toBe('cancelled');
+  expect(reopened).toBe(false);
+}, 60000);
+
+test('an accepted request and the relation it creates between snapshot and move reach the host', async () => {
+  const { a, x, c, aClient, cClient, aId, cId, ids: [id], incoming } = await asked(['Can we talk?', 'Later']);
+  const mine = await project(c, cClient, 'mine');
+  const cThread = await thread(cClient, mine.id, 'Guest work');
+  await cClient.call('contacts.update', { coreId: aId, trusted: true });
+  c.core.contacts.grant({ coreId: aId, projectId: mine.id });
+  remoteOn(c, cThread);
+  const send = a.core.coordination.request.bind(a.core.coordination);
+  a.core.coordination.request = async (peer, method, params, options) => {
+    if (method === 'contact.move' && requestOn(a, id)?.status === 'pending') {
+      await cClient.call('contacts.bot.connect', { threadId: contactsBot(c.core)!.threadId, id: incoming('Can we talk?')[0]!.id, target: cThread });
+      await waitFor(() => requestOn(a, id)?.status === 'accepted', 10000);
+    }
+    return send(peer, method, params, options);
+  };
+  await moveTo([a, x], a, x, aClient, c);
+  expect(x.core.contacts.relations.of(cId).map(row => row.requestId)).toEqual([id]);
+  expect(requestOn(x, id)?.status).toBe('accepted');
 }, 60000);
 
 test('a withdrawal received before the second host imports the snapshot wins', async () => {

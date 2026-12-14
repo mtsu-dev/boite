@@ -417,7 +417,7 @@ export function contactMethods(ctx: FakeContext, sendLetter: FakeMethods['collab
       const contact = contactOf(contactState(ctx), coreId);
       checkMessageId(requestId);
       const pending = inbox(contact).find(row => row.direction === 'out' && row.id === requestId && row.status === 'pending');
-      if (pending) { pending.status = 'cancelled'; changed(); }
+      if (pending) { pending.status = 'cancelled'; delete pending.inboxFull; changed(); }
       return { cancelled: !!pending };
     },
     'contacts.get': async () => {

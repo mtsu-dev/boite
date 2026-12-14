@@ -38,7 +38,11 @@ export function deliverMessages(ctx: FakeContext, contact: Contact, remote: Fake
   if (!pending?.length) return;
   for (const row of pending) {
     const copy = inbox(peer).find(message => message.direction === 'in' && message.id === row.id);
-    if (!copy && (peer.latest?.unread ?? 0) >= CONTACT_UNREAD_LIMIT) break;
+    if (!copy && (peer.latest?.unread ?? 0) >= CONTACT_UNREAD_LIMIT) {
+      row.inboxFull = true;
+      break;
+    }
+    delete row.inboxFull;
     if (!copy) appendMessage(remote, peer, { ...row, direction: 'in', status: 'delivered', at: remote.now() });
     row.status = copy && copy.text !== row.text ? 'rejected' : 'delivered';
   }

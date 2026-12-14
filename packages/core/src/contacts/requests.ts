@@ -300,6 +300,49 @@ export class ContactRequests {
     };
   }
 
+  /**
+   * An ask this host's bot sent through the member (`holder`, `host-asks.ts`)
+   * comes back with the contact as the member's copy, under the same id. The
+   * host's record takes over what the copy knows: still to send, or the
+   * contact's answer. One withdrawn here that the copy may have sent is
+   * cancelled at the contact from here, and the holder no longer needs to
+   * hear it. The asks the copy decided are returned, for their threads to
+   * hear. `requests` is changed in place.
+   */
+  reconcile(requests: StoredRequest[], moved: StoredRequest[]): StoredRequest[] | null {
+    const decided: StoredRequest[] = [];
+    let changed = false;
+    for (const copy of moved) {
+      const kept = requests.find(row => row.id === copy.id && row.coreId === copy.coreId && row.direction === copy.direction);
+      if (!kept) continue;
+      if (kept.holder === undefined && !kept.throughHost) {
+        // A second snapshot can settle a pending copy. Never roll back a decision made here.
+        if (kept.status !== 'pending' || copy.status === 'pending') continue;
+        const { askedBy: _by, ...updated } = copy;
+        requests[requests.indexOf(kept)] = { ...updated, contact: kept.contact };
+        if (kept.direction === 'in') withdrawOwnerCards(this.#core, kept.id, true);
+        changed = true;
+        continue;
+      }
+      if (copy.direction !== 'out') continue;
+      changed = true;
+      const holder = kept.holder;
+      delete kept.holder; delete kept.pendingHolder; delete kept.holderAdmission; delete kept.throughHost;
+      if (kept.status === 'cancelled') {
+        const left = kept.cancelTo?.filter(coreId => coreId !== holder) ?? [];
+        if (left.length > 0) kept.cancelTo = left; else delete kept.cancelTo;
+        // pendingSend can mean the holder lost the receipt after the contact stored the ask.
+        if (copy.status === 'pending' || copy.pendingCancel || copy.status === 'accepted') kept.pendingCancel = true;
+      }
+      if (kept.status !== 'pending') continue;
+      if (copy.status === 'pending') { if (copy.pendingSend) kept.pendingSend = true; continue; }
+      const { status, decidedBy, decidedAt, reason, project, relation } = copy;
+      Object.assign(kept, { status, decidedAt: decidedAt ?? Date.now() }, decidedBy ? { decidedBy } : {}, reason ? { reason } : {}, project ? { project } : {}, relation ? { relation } : {});
+      if (copy.status !== 'cancelled') decided.push(kept);
+    }
+    return changed ? decided : null;
+  }
+
   /** Keep local threads' copies so the owner can still withdraw them after the contact moves. */
   handOver(coreId: string, host: string): void {
     const self = this.#core.coordination.card().coreId;

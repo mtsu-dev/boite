@@ -79,6 +79,7 @@ test('the host can finish copying a partial inbox while the contact is offline',
   const real = a.core.coordination.request.bind(a.core.coordination);
   let interrupted = false;
   let offlineMove = false;
+  const copied: number[] = [];
   a.core.coordination.request = async (peer, operation, payload) => {
     const action = operation === 'contact.hand' && (payload as { action?: string }).action;
     if (action === 'messages' && !interrupted && x.core.contacts.messages.preview(cId)?.unread === 5) {
@@ -90,6 +91,7 @@ test('the host can finish copying a partial inbox while the contact is offline',
       throw new Error('test: old link offline');
     }
     const result = await real(peer, operation, payload);
+    if (action === 'messages') copied.push((payload as { messages: unknown[] }).messages.length);
     if (interrupted && action === 'hand') return { ...result as object, linked: false };
     return result;
   };
@@ -98,6 +100,7 @@ test('the host can finish copying a partial inbox while the contact is offline',
   a.core.contacts.groupLink.sweep(true);
   await waitFor(() => offlineMove || x.core.contacts.messages.preview(cId)?.unread === 6, 10000);
   expect(x.core.contacts.messages.preview(cId)?.unread).toBe(6);
+  expect(copied).toEqual([5, 1]);
 }, 40000);
 
 test('a contact without groupLink stays on its member, which still opens its projects to it', async () => {

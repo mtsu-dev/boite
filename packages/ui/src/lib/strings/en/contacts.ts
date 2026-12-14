@@ -30,6 +30,7 @@ export const strings = {
       ending: 'End conversation',
       status: {
         pending: 'Waiting for connection',
+        inboxFull: 'Their inbox is full',
         sending: 'Sending',
         delivered: 'Delivered',
         rejected: 'Refused',

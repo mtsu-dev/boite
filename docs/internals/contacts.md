@@ -225,7 +225,8 @@ be cancelled until transmission starts. An interrupted send retains its
 id on reconnect. A receipt acknowledges storage, independently of reading.
 At 2,000 unread incoming messages per contact, the inbox returns
 `{ busy: true }` for new ids. The sender puts the message back in the
-pending queue. It retries in order after 30 seconds, doubling the wait up
+pending queue. Its history marks the waiting message with `inboxFull`
+until the next attempt. It retries in order after 30 seconds, doubling the wait up
 to five minutes while the inbox stays full. The delay applies only to
 that message and resets on restart.
 The receiver still acknowledges an identical retry of a stored message, including
@@ -233,8 +234,11 @@ the one that filled the inbox. Reading releases space without deleting mail.
 Removing the contact forgets the local history. During a group move the old
 holder waits for the Mochis host to acknowledge each batch before release.
 If a transfer stalls, the two group members resume the copy even while
-the outside contact is offline. The old holder keeps its copy until it
-also has confirmation that the link moved. The other owner keeps their
+the outside contact is offline. A retry with the same inbox token skips
+acknowledged batches. A new token starts over with duplicate suppression.
+The old holder reoffers requests and relations that arrived or settled
+during the copy, including withdrawals. It keeps its copy until the link
+has moved and the host has the latest decisions. The other owner keeps their
 history under the new contact identity.
 
 Agent conversations use the existing coordination journal. The owning core
