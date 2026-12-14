@@ -206,3 +206,39 @@ test('the hooks card and a hook line in the thread at desktop and phone widths',
   await capture('brain-hooks-desktop-fr.png');
   await page.evaluate(`localStorage.removeItem('boite.locale')`);
 }, 30_000);
+
+test('skills in each agent list the missing ones and Link fills an agent at desktop and phone widths', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.evaluate(`localStorage.removeItem('boite.locale')`);
+  await page.navigate(`${origin}/?fake=1&open=recent`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
+  await page.click(id('nav-settings'));
+  await page.click(id('settings-tab-brain'));
+  await page.waitFor(`document.querySelector('${id('brain-page')}')?.getAttribute('aria-busy') === 'false'`);
+  await page.type(id('brain-path'), '/work/shared-brain');
+  await page.click(id('brain-save'));
+  await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}').length === 4`);
+  const rows = () => page.evaluate<string[]>(`[...document.querySelectorAll('${id('brain-skill-row')}')].map(row => row.textContent.replace(/\\s+/g, ' ').trim())`);
+  expect((await rows())[3]).toContain('pi 0/2');
+  expect(await page.evaluate(`document.querySelector('${id('brain-skill-links')}').open`)).toBe(true);
+  await page.click(`${id('brain-skill-row')}:nth-of-type(4) ${id('brain-skill-missing')} summary`);
+  await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}')[3].querySelector('${id('brain-skill-missing')}').open`);
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('brain-skill-row')}')[3].querySelectorAll('li')].map(item => item.textContent)`)).toEqual(['code-review', 'focus']);
+  await page.evaluate(`document.querySelector('${id('brain-skill-links')}').scrollIntoView({ block: 'center' })`);
+  await capture('brain-skills-desktop.png');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await page.waitFor(`document.querySelector('${id('brain-skill-links')}')`);
+  expect(await page.evaluate('document.documentElement.scrollWidth <= 390')).toBe(true);
+  // The phone layout draws the page again: the missing names open again there.
+  await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}').length === 4`);
+  await page.evaluate(`const missing = document.querySelectorAll('${id('brain-skill-row')}')[3].querySelector('${id('brain-skill-missing')}'); if (!missing.open) missing.querySelector('summary').click()`);
+  await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}')[3].querySelector('${id('brain-skill-missing')}').open`);
+  await page.evaluate(`document.querySelector('${id('brain-skill-links')}').scrollIntoView({ block: 'start' })`);
+  await capture('brain-skills-phone.png');
+  await page.click(id('brain-skill-link-pi'));
+  await page.waitFor(`document.querySelector('${id('brain-skill-link-pi')}') === null`);
+  expect((await rows())[3]).toContain('pi 2/2');
+  expect(await page.evaluate(`document.querySelector('${id('brain-skill-links')} summary').textContent`)).toContain('3/4');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
+}, 30_000);
