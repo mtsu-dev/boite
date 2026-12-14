@@ -87,6 +87,10 @@
   </label>
   <!-- The microphone and its test belong to dictation: they show while it is on. -->
   {#if voice.current.enabled}
+  <label class="switch-row">
+    <span class="text"><span class="ui-label">{strings.speech.rawAudio}</span><span class="hint" id="{uid}-raw">{strings.speech.rawAudioHint}</span></span>
+    <input type="checkbox" role="switch" aria-describedby="{uid}-raw" data-testid="voice-raw-audio" checked={voice.current.rawAudio} onchange={(event) => voice.setRawAudio(event.currentTarget.checked)} />
+  </label>
   <div class="switch-row microphone-row">
     <span class="text ui-label">{strings.speech.microphone}</span>
     <div class="picker">

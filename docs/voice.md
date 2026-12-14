@@ -1,8 +1,15 @@
 # Voice notes and dictation
 
-The button beside Send follows the model you choose. A colored waveform
-records a voice note when the model accepts audio. A microphone turns your
-speech into text for other models and for answers to questions.
+The button beside Send records your voice. With Raw audio on (the default),
+a model that accepts audio gets the recording itself as a voice note, so it
+hears your tone and emphasis as well as the words; the button shows a
+waveform. Other models, answers to questions and every model with Raw audio
+off get the transcript; the button shows a microphone.
+
+Raw audio is a switch in Settings, Voice, kept on this device. It applies to
+any model whose driver reports audio input, not to one model: Boite asks the
+conversation's computer which audio formats the chosen model accepts and
+records in one of them. With Raw audio off it does not ask.
 
 ## Record a voice note
 

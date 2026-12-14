@@ -4,6 +4,8 @@ export const fr: Translation = {
   speech: {
     enabled: 'Notes vocales et dictée',
     enabledHint: 'Afficher le bouton vocal à côté du bouton Envoyer sur cet appareil.',
+    rawAudio: 'Audio brut',
+    rawAudioHint: 'Joindre l\'enregistrement au lieu de le transcrire quand le modèle accepte le son. Le modèle entend votre ton en plus de vos mots.',
     microphone: 'Microphone', microphoneNamed: 'Microphone : {input}',
     defaultMicrophone: 'Micro par défaut du système',
     microphoneNumber: 'Microphone {number}',
@@ -13,7 +15,7 @@ export const fr: Translation = {
     stopMicrophoneTest: 'Arrêter le test',
     inputLevel: 'Niveau sonore du micro',
     microphoneTestHint: 'Parlez pour vérifier le niveau. Ce test reste sur votre appareil.',
-    heading: 'Voix', description: 'Enregistrez deux minutes au maximum. Les modèles qui acceptent le son reçoivent une note vocale. Les autres reçoivent le texte dicté.',
+    heading: 'Voix', description: 'Enregistrez deux minutes au maximum. Avec Audio brut, les modèles qui acceptent le son reçoivent l\'enregistrement. Les autres reçoivent le texte dicté.',
     note: 'Note vocale', startNote: 'Enregistrer une note vocale', stopNote: 'Arrêter et joindre la note vocale', recordingNote: 'Enregistrement de la note vocale',
     playNote: 'Écouter la note vocale', pauseNote: 'Mettre en pause', playFailed: 'Lecture impossible',
     start: 'Dicter', stop: 'Terminer la dictée', listening: 'Écoute', opening: 'Attente du micro', transcribing: 'Transcription',
