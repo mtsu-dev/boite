@@ -456,9 +456,9 @@ someone watches or drives, and the helpers every tab shares (network service,
 storage, GPU) hold the pages' sessions. When the guard picks the browser, it
 unloads the page of the tab that has slept longest with `Page.crash`
 (`memoryRelief` in `browser.ts`, applied by `MemoryGuard`). A tab a command, a viewer, a recording or its
-conversation's running turn uses is never unloaded, nor a window or the page
-that opened it while the other is in use, since Chrome can run both in one
-renderer (`linked` in `browser/sleep.ts`); with only such tabs left,
+conversation's running turn uses is never unloaded, nor a page or a window it
+opened, directly or not, while another of them is in use, even after the first
+page closed: Chrome can run them in one renderer (`linked` in `browser/sleep.ts`); with only such tabs left,
 the guard counts the browser as protected and logs `memory.nothing-killable`
 for `system:browser`. On 2026-12-14 the old rule killed the renderer of a
 watched tab three times in six seconds on a machine under its reserve.

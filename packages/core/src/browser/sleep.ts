@@ -220,16 +220,12 @@ async function within<R>(promise: Promise<R>, ms: number): Promise<R | null> {
 }
 
 /**
- * The tabs that can share a tab's renderer, the tab first: a window and the
- * page that opened it, through any chain of openers. Chrome keeps a window of
- * the same site in its opener's process, so unloading one unloads the other.
+ * The tabs that can share a tab's renderer, the tab first: a page and the
+ * windows it opened, directly or not, even after some of them closed. Chrome
+ * keeps a window of the same site in its opener's process, so unloading one
+ * unloads the others.
  */
-export function linked<T extends { engine: unknown; targetId: string; opener?: string }>(tab: T, tabs: Iterable<T>): T[] {
-  const others = [...tabs].filter(each => each !== tab && each.engine === tab.engine);
-  const group = [tab];
-  for (let i = 0; i < group.length; i++) {
-    const at = group[i]!;
-    for (const each of others) if (!group.includes(each) && (each.opener === at.targetId || at.opener === each.targetId)) group.push(each);
-  }
-  return group;
+export function linked<T extends { engine: unknown; targetId: string; family?: string }>(tab: T, tabs: Iterable<T>): T[] {
+  const family = tab.family ?? tab.targetId;
+  return [tab, ...[...tabs].filter(each => each !== tab && each.engine === tab.engine && (each.family ?? each.targetId) === family)];
 }

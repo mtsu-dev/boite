@@ -73,21 +73,26 @@ real('under memory pressure the guard spares the tab in use and sheds a sleeping
   expect(crashed).toHaveLength(1);
 }, 150_000);
 
-// A window and the page that opened it share a renderer when they show the same
-// site: unloading the sleeping one would reload the one in use.
-for (const watched of ['opener', 'window'] as const) {
+// A page and the windows it opened share a renderer when they show the same
+// site: unloading a sleeping one would reload the one in use. Two windows stay
+// together after the page that opened them closed.
+for (const watched of ['opener', 'window', 'sibling window'] as const) {
   real(`under memory pressure the guard keeps a sleeping tab that shares a renderer with the watched ${watched}`, async () => {
     const { harness, owner, agent, threadId } = browserFixture;
     const browser = harness.core.browser;
     browser.sleepAfterMs = 300;
     const opener = (await agent.call('browser.command', { threadId, action: { kind: 'open', url: url() } })).tabId!;
-    await agent.call('browser.command', { threadId, tabId: opener, action: { kind: 'click', selector: '#pop' } });
-    let popup: string | undefined;
-    for (const end = Date.now() + 10_000; popup === undefined && Date.now() < end; await Bun.sleep(50)) {
-      popup = ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: Array<{ url: string; tabId: string }> }).tabs.find(tab => tab.url === url('/popup'))?.tabId;
+    await evaluate("window.open('/popup?one', 'one'); window.open('/popup?two', 'two'); true", opener);
+    const windows: Record<string, string | undefined> = {};
+    for (const end = Date.now() + 10_000; !(windows.one && windows.two) && Date.now() < end; await Bun.sleep(50)) {
+      for (const tab of ((await agent.call('browser.command', { threadId, action: { kind: 'status' } })).value as { tabs: Array<{ url: string; tabId: string }> }).tabs) {
+        if (tab.url.startsWith(url('/popup?'))) windows[tab.url.slice(tab.url.indexOf('?') + 1)] = tab.tabId;
+      }
     }
-    expect(await evaluate('opener.document.title', popup!)).toBe('Fixture');
-    const [used, idle] = watched === 'opener' ? [opener, popup!] : [popup!, opener];
+    const [one, two] = [windows.one!, windows.two!];
+    expect(await evaluate('opener.document.title', one)).toBe('Fixture');
+    if (watched === 'sibling window') await agent.call('browser.command', { threadId, tabId: opener, action: { kind: 'close' } });
+    const [used, idle] = watched === 'opener' ? [opener, one] : watched === 'window' ? [one, opener] : [two, one];
     await evaluate(SIGN_IN, used);
     await owner.call('threads.subscribe', { threadId });
     await picture(owner.call('browser.remoteFrame', { threadId, tabId: used, maxWidth: 300, quality: 40 }));
