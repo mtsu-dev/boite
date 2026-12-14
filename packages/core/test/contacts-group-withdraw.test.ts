@@ -328,6 +328,31 @@ test('a late refusal replaces the pending request already imported by the host d
   expect(requestOn(x, id)).toMatchObject({ status: 'refused', reason: 'Private' });
 }, 60000);
 
+test('a grant revoked on either side during the inbox copy stays revoked on retry', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, cId } = await setup(cores);
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  const first = await project(a, aClient, 'first');
+  const second = await project(a, aClient, 'second');
+  const third = await project(a, aClient, 'third');
+  const shared = await project(a, aClient, 'independent');
+  await xClient.call('contacts.grant', { coreId: cId, machine: aId, projectId: shared.id });
+  for (const p of [first, second, shared]) a.core.contacts.grantHere({ coreId: cId, projectId: p.id, readThreads: true });
+  a.core.contacts.messages.receive(cId, { id: 'line', text: 'Ready' });
+  intercept(a, 'messages', async send => {
+    const reply = await send();
+    x.core.contacts.revoke({ coreId: cId, machine: aId, projectId: first.id });
+    a.core.contacts.revoke({ coreId: cId, projectId: second.id });
+    a.core.contacts.revoke({ coreId: cId, projectId: shared.id });
+    a.core.contacts.grantHere({ coreId: cId, projectId: third.id });
+    return reply;
+  });
+  await moveTo([a, x], a, x, aClient, c);
+  expect(x.core.contacts.find(cId)?.grants).toMatchObject([
+    { projectId: shared.id, readThreads: false }, { projectId: third.id, readThreads: false },
+  ]);
+}, 60000);
+
 test.each(['a new', 'an existing', 'a simultaneous'])('a conversation ended during the inbox copy stays closed on retry with %s link', async link => {
   const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup(cores);
   const linked = link !== 'a new';

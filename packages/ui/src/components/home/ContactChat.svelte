@@ -234,7 +234,7 @@
             <time datetime={new Date(row.at).toISOString()}>{clockTime(row.at, now)}</time>
             {#if row.direction === 'out'}
               {#if status === 'delivered'}<CheckCheck size={14} />{:else if failed}<CircleAlert size={13} />{:else if status !== 'cancelled'}<Clock size={12} />{/if}
-              {status === 'pending' && row.inboxFull ? labels.status.inboxFull : labels.status[status]}
+              {row.inboxFull ? labels.status.inboxFull : labels.status[status]}
               {#if row.status === 'pending'}<button class="ghost" type="button" onclick={() => void cancel(row.id)}>{labels.stop}</button>{/if}
             {/if}
           </div>

@@ -65,8 +65,8 @@ The number beside Contacts counts unread direct messages. If the latest
 page shows only your own messages, choose **Earlier messages** to read
 older replies. Once you have 2,000 unread messages from someone, new
 messages wait on their machine until you read some. The sender sees
-"Their inbox is full" and can still
-cancel the waiting message. While both machines are online, Boite retries
+"Their inbox is full" and can cancel the waiting message until another
+machine in the group starts taking over delivery. While both machines are online, Boite retries
 automatically. Retries start 30 seconds apart and slow to once every
 five minutes if the inbox stays full. You can still read your history
 if the other person switches to an older version of Boite.

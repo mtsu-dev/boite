@@ -56,6 +56,13 @@ export class ContactRelations {
     return this.addMany([input])[0]!;
   }
 
+  /** Check the incoming hand before replacing its waiting entry or publishing the contact. */
+  checkRoom(inputs: NewRelation[]): void {
+    if (!inputs.length) return;
+    const staged = this.list();
+    if (staged.length + inputs.length > MAX_RELATIONS) for (const input of inputs) this.#append(staged, input);
+  }
+
   /** Stage a whole hand before saving. A full host must leave the member free to retry the same batch. */
   addMany(inputs: NewRelation[]): ContactRelation[] {
     const relations = this.list();

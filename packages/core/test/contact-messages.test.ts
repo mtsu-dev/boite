@@ -95,7 +95,7 @@ test('a late inbox-full reply cannot make an outgoing message cancellable after 
   };
   await messages.flush(bid, () => peer);
   expect((await ac.call('contacts.cancelMessage', mail)).cancelled).toBe(false);
-  expect(messages.history({ coreId: bid }).messages[0]?.status).toBe('sending');
+  expect(messages.history({ coreId: bid }).messages[0]).toMatchObject({ status: 'sending', inboxFull: true });
 });
 
 test('two owners can talk without any thread, model or project grant', async () => {

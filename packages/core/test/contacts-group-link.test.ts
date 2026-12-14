@@ -90,10 +90,16 @@ test('a full host leaves the hand unacknowledged and retries the missing convers
   const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
   const moved = { id: 'crel_move', requestId: 'creq_move', local: { threadId: source, title: 'Alpha' }, remote };
   const second = { ...moved, id: 'crel_second', requestId: 'creq_second', local: { threadId: 'other', title: 'Other' } };
+  const shared = await project(a, aClient, 'shared');
+  a.core.contacts.grantHere({ coreId: cId, projectId: shared.id });
+  await x.core.contacts.groupLink.handed(member, { action: 'hand', contact: a.core.contacts.find(cId), requests: [], relations: [] });
+  expect(x.core.contacts.find(cId)?.grants).toHaveLength(1);
+  a.core.contacts.revoke({ coreId: cId, projectId: shared.id });
   const hand = () => x.core.contacts.groupLink.handed(member, {
     action: 'hand', contact: a.core.contacts.find(cId), requests: [], relations: [moved, second],
   });
   expect(await thrown(hand())).toThrow('at most 64 relations');
+  expect(x.core.contacts.find(cId)?.grants).toHaveLength(0);
   expect(relations.find(moved.id)).toBeUndefined();
   expect(relations.find(second.id)).toBeUndefined();
   relations.end(row => row.id === 'existing-0', 'Free a slot', false);
@@ -102,6 +108,54 @@ test('a full host leaves the hand unacknowledged and retries the missing convers
   expect(relations.find(second.id)?.local.threadId).toBe(memberThreadId(aId, 'other'));
   expect(relations.of(cId)).toHaveLength(MAX_RELATIONS);
 }, 60000);
+
+test('a contact with two links stores an unacknowledged message once even if the move receipt is lost', async () => {
+  const { a, x, c, aClient, xClient, cClient, aId, xId, cId } = await setup();
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => x.core.contacts.linked(cId), 10000);
+  const real = a.core.coordination.request.bind(a.core.coordination);
+  let lost = false;
+  a.core.coordination.request = async (peer, op, payload) => {
+    const reply = await real(peer, op, payload);
+    if (op === 'contact.message') throw new Error('test: message receipt lost');
+    if (op === 'contact.move') {
+      lost = true;
+      throw new Error('test: move receipt lost');
+    }
+    return reply;
+  };
+  await aClient.call('contacts.message', { coreId: cId, requestId: 'once', text: 'Ready to move' });
+  await waitFor(() => c.core.contacts.messages.preview(aId)?.unread === 1);
+  await botsHome(a, aClient, x, xId);
+  await waitFor(() => lost || !a.core.contacts.has(cId), 15000);
+  if (lost) a.core.contacts.groupLink.sweep(true);
+  await waitFor(() => !a.core.contacts.has(cId) && x.core.contacts.messages.history({ coreId: cId }).messages[0]?.status === 'delivered', 15000);
+  const unread = (id: string) => c.core.contacts.messages.preview(id)?.unread ?? 0;
+  expect(unread(aId) + unread(xId)).toBe(1);
+  expect(unread(xId)).toBe(1);
+  expect(lost).toBe(true);
+}, 50000);
+
+test('a full host leaves the incoming contact intact until it can commit the relations', async () => {
+  const { a, x, c, aClient, cClient, aId, xId, cId } = await setup();
+  a.core.contacts.groupLink.sweep = () => {};
+  await botsHome(a, aClient, x, xId);
+  const member = x.core.group.peers().find(peer => peer.coreId === aId)!;
+  const link = x.core.contacts.groupLink;
+  const remote = c.core.coordination.describe(await thread(cClient, (await project(c, cClient, 'mine')).id, 'Guest'));
+  const row = { id: 'moving', requestId: 'request', local: { threadId: 'source', title: 'Source' }, remote };
+  await link.handed(member, { action: 'hand', contact: a.core.contacts.find(cId), requests: [], relations: [row] });
+  for (let i = 0; i < MAX_RELATIONS; i++) {
+    x.core.contacts.relations.add({ coreId: cId, contact: 'Guest', requestId: 'old-' + i, local: { threadId: 'old-' + i, title: 'Local' }, remote });
+  }
+  expect(() => link.commit(cId)).toThrow('at most 64 relations');
+  expect(x.core.contacts.has(cId)).toBe(false);
+  expect(link.incoming(cId)).toBeDefined();
+  x.core.contacts.relations.end(entry => entry.requestId === 'old-0', 'Free a slot', false);
+  link.commit(cId);
+  expect(x.core.contacts.has(cId)).toBe(true);
+  expect(x.core.contacts.relations.find(row.id)).toBeDefined();
+}, 40000);
 
 test('the host can finish copying a partial inbox while the contact is offline', async () => {
   const { a, x, aClient, xId, cId } = await setup();

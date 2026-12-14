@@ -237,16 +237,18 @@ Removing the contact forgets the local history. During a group move the old
 holder waits for the Mochis host to acknowledge each batch before release.
 It records outgoing messages in flight in `contact_handoffs` before sending
 the batch. A late busy receipt on the old link cannot make those messages
-cancellable there, since the host may already have delivered them.
+cancellable there, since the host may already have delivered them. The
+sender still sees the full-inbox notice while waiting to retry.
 If a transfer stalls, the two group members resume the copy even while
 the outside contact is offline. A retry with the same inbox token skips
 acknowledged batches. A new token starts over with duplicate suppression.
-The old holder compares requests and conversations with its original copy
+The old holder compares grants, requests and conversations with its original copy
 before moving the link and again before deleting local data. If anything
 changed, it sends a fresh copy. The host applies late decisions to pending
 requests and notifies the asking thread once, even if the holder also
 forwards the same answer. If the conversations would exceed the limit of
 64 per contact, the host refuses the batch without adding any of them.
+It checks capacity before replacing a waiting entry with a new contact.
 The member keeps its copy and retries after space opens up.
 The host remembers which conversations came from that member in this
 transfer, so a retry can close one the member ended without reopening one
@@ -549,8 +551,11 @@ sequenceDiagram
      handed each contact it took, at which admission (`contacts:handed`): a
      cancel that comes after it took the contact, on an answer to its ask
      that was already stale, removes the contact there too, with the grants
-     it came with. If the host already had its own link, `mergedInto` records
-     that link's admission for conversation retries. A late cancellation of
+     it came with. The host tracks grants by machine and project. A retry
+     removes grants withdrawn on the member, preserves independent grants,
+     and skips grants that the host revoked after the first copy.
+     If the host already had its own link, `mergedInto` records
+     that link's admission for retries. A late cancellation of
      the member's hand leaves the independent link intact. The contact keeps
      its own record of the Mochis host, as after any removal. A contact
      whose name does not resolve from the group (Funnel on another tailnet,
@@ -567,7 +572,15 @@ sequenceDiagram
      list (below), so the Mochis host's Contacts mochi and `boite contacts view`
      show why the link stayed; the Contacts page shows only the member
      (`heldBy`).
-5. When it can, the contact re-keys everything to the Mochis host: the record
+5. A separate link to the Mochis host still requires a signed `contact.move`
+   before the member can copy messages. The contact moves its message history
+   to the host's identity before acknowledging. If that reply is lost, the
+   host asks the contact over its own link with `contact.move { check }`
+   and the random identifier of that hand. The contact confirms only a
+   completed move to that host at the same admission. It keeps the last
+   256 receipts in `contacts:move-receipts`. A message whose original receipt
+   was lost then matches its retry under the host's identity.
+6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the
    Mochis host's own threads, which the old host kept at its alias, go back to

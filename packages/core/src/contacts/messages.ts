@@ -85,7 +85,7 @@ export class ContactMessages {
       .all(coreId, before === undefined ? Number.MAX_SAFE_INTEGER : cursor(before), PAGE + 1) as ContactMessage[];
     const busy = this.#busy.get(coreId);
     if (busy) for (const row of messages) {
-      if (row.seq === busy.seq && row.status === 'pending') row.inboxFull = true;
+      if (row.seq === busy.seq && (row.status === 'pending' || row.status === 'sending')) row.inboxFull = true;
     }
     return { more: messages.length > PAGE, messages: messages.slice(0, PAGE).reverse() };
   }

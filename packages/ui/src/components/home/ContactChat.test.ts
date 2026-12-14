@@ -119,16 +119,16 @@ test('an older core with no private inbox is never asked for one', async ({ read
   expect(calls.mock.calls.filter(([method]) => method === 'contacts.history' || method === 'contacts.read')).toEqual([]);
 });
 
-test('a full inbox explains the wait without hiding cancellation', async ({ ready }) => {
+test.for(['pending', 'sending'] as const)('a full inbox explains the wait for a %s message', async (status, { ready }) => {
   const { store, client } = await ready({ delayMs: 0 });
   workspace.active = store;
   const view = contactsOf(store);
   await view.refresh();
   const contact = view.state!.contacts[0]!;
-  inboxOf(client, [{ ...waiting, inboxFull: true }]);
+  inboxOf(client, [{ ...waiting, status, inboxFull: true }]);
   component = mount(ContactChat, { target: document.body, props: { view, contact, now: at, draft: new ContactDraft() } });
   await vi.waitFor(() => { flushSync(); expect(chat().querySelector('.stamp')?.textContent).toContain('Their inbox is full'); });
-  expect(chat().querySelector('.stamp button')?.textContent).toBe(strings.contacts.chat.stop);
+  expect(chat().querySelector('.stamp button')?.textContent).toBe(status === 'pending' ? strings.contacts.chat.stop : undefined);
 });
 
 test('a message handed over before the link dropped reads Delivery unconfirmed, and Sending while the contact is connected', async ({ ready }) => {

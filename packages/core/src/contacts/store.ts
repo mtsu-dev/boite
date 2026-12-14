@@ -236,8 +236,8 @@ export class ContactStore implements LinkedContacts {
   }
 
   /** Forgets a contact's record and link, nothing else: it moved to another core (`group-link.ts`). */
-  drop(coreId: string): void {
-    this.unlink(coreId);
+  drop(coreId: string, keepLinkForReply = false): void {
+    if (!keepLinkForReply) this.unlink(coreId);
     this.#save(this.list().filter(entry => entry.coreId !== coreId));
   }
 
