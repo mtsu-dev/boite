@@ -614,9 +614,9 @@ export class ClaudeSession {
   }
 
   #noteSystem(message: Extract<SDKMessage, { type: 'system' }>): void {
+    this.#startDeadline.note(message);
     if (message.subtype === 'init') {
       this.#spawnedAt = null;
-      this.#startDeadline.clear();
       this.#totals.started(message.claude_code_version);
       this.#fastMode.note(message.fast_mode_state);
     }
