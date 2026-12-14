@@ -251,6 +251,8 @@ export class ContactGroupLink {
     let moved: { ok?: boolean; seat?: unknown } | null;
     try { moved = await this.#core.coordination.request(peer, 'contact.move', { card, signature, mergeId: answer?.mergeId, ...(seated ? { seat: 'guest' } : {}) }) as typeof moved; }
     catch (error) {
+      // An older contact that lost the move reply already left this link: say why the member keeps it, and keep trying.
+      if (answer?.mergeId) { this.#stuck.set(contact.coreId, { host: host.coreId, tries: 1, until: 0, reason: `${contact.name} did not take the move; if it runs an older Boite it may already follow the Mochis host, and the move completes once it answers there or updates` }); this.#store.changed(); }
       if (!(error instanceof PeerRefusal)) throw error;
       if (error.message.startsWith('unreachable')) this.#unreachable(contact.coreId, host.coreId, guest && !seat ? older(contact.name, error.message) : error.message);
       throw error;

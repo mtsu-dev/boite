@@ -66,14 +66,16 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
  * later without the contact losing a decision.
  */
 export const HANDOVER_HOLD_MS = 7 * 24 * 60 * 60_000;
+/** An older contact (no `moveCheck`, so no `PeerHeld`) stops its whole queue on a 503: it is held only briefly. */
+export const OLDER_HOLD_MS = 15 * 60_000;
 
 /** The prepared hands of this contact's current admission still waiting for their commit. */
 export function pendingHands(core: Core, coreId: string): Handed[] {
-  const admission = core.contacts.find(coreId)?.addedAt;
-  if (admission === undefined) return [];
-  const now = Date.now();
-  return hands(core).filter(hand => hand.coreId === coreId && hand.mergedInto === admission && hand.waiting !== undefined &&
-    now - hand.waiting.since < HANDOVER_HOLD_MS && core.group.peers().some(peer => peer.coreId === hand.from));
+  const held = core.contacts.find(coreId);
+  if (!held) return [];
+  const limit = Date.now() - (held.capabilities?.moveCheck === 1 ? HANDOVER_HOLD_MS : OLDER_HOLD_MS);
+  return hands(core).filter(hand => hand.coreId === coreId && hand.mergedInto === held.addedAt && hand.waiting !== undefined &&
+    hand.waiting.since > limit && core.group.peers().some(peer => peer.coreId === hand.from));
 }
 
 /** A letter or receipt the host would refuse waits only when it names a thread of a member whose hand is pending. */
