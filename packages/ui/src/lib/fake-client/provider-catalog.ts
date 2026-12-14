@@ -1,5 +1,5 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
-import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelection, threadActive, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
+import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
@@ -57,10 +57,13 @@ export function threadModel(ctx: FakeContext, thread: Pick<Thread, 'providerId' 
   return resolveModelSelection(modelsOf(ctx, thread.providerId, thread.accountId), thread.model)?.model;
 }
 
-export function checkSpeed(ctx: FakeContext, providerId: string, accountId: string, model: string | null, speed: string | null): void {
-  if (speed === null) return;
+/** As the core: the tier the speed names, which is `priority` for a `fast` the model no longer lists. */
+export function checkSpeed(ctx: FakeContext, providerId: string, accountId: string, model: string | null, speed: string | null): string | null {
+  if (speed === null) return null;
   const models = modelsOf(ctx, providerId, accountId);
-  if (!resolveModelSelection(models, model)?.model.speeds?.some(option => option.id === speed)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model does not offer this speed' });
+  const tier = tierOf(resolveModelSelection(models, model)?.model.speeds, speed);
+  if (tier === null) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model does not offer this speed' });
+  return tier;
 }
 
 /** The protocols whose models and speed tiers come from the agent, as in the core. */

@@ -14,7 +14,7 @@ import { messageOf } from '../../errors.ts';
 import { PROXY_PREFIX_ENV } from '../../subscription-proxy.ts';
 import { isAntigravity } from '../antigravity.ts';
 import type { SessionContext } from '../types.ts';
-import { AGENT_OWN_MODEL, agentModelsOf, categoryOption, effortOption, modelsFrom, plainObject, selectValues, type AgentModels } from './models.ts';
+import { AGENT_DEFAULT_EFFORT, AGENT_OWN_MODEL, agentModelsOf, categoryOption, effortOption, modelsFrom, plainObject, selectValues, type AgentModels } from './models.ts';
 import { isGrok } from './protocol.ts';
 import { antigravityPlan } from './antigravity-selection.ts';
 import { categoryValue, listedModelPlan } from './control-options.ts';
@@ -67,8 +67,6 @@ const MODE_CANDIDATES: Record<PermissionMode, readonly string[]> = {
 
 /** How long to wait before each new try of a model the agent takes without listing it: 3.25 s in all. */
 const INJECTED_MODEL_RETRY_MS: readonly number[] = [250, 500, 1000, 1500];
-/** The effort value OpenCode 2 lists beside its levels for "the model's own". */
-const AGENT_DEFAULT_EFFORT = 'default';
 
 /** Mode ids are spelled every way there is: match without case, `_` or `-`. */
 function normalizeModeId(id: string): string {

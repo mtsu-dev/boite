@@ -68,6 +68,10 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
   reports no limit is not offered there.
 - Refresh quotas asks the providers again. A failed read keeps the last
   reading, dimmed and labelled Last successful reading.
+- Behind Douane, an allowance with a ceiling, such as a monthly budget on an
+  API key, shows a bar like a window: what is left, in percent or as an
+  amount (3.2 of 20 USD left), and its reset when the gateway gives one. A balance
+  with no ceiling stays a line of text.
 - Pin model quotas puts a card over the app with the limits of the model in
   use. The button shows once Boite has read a limit.
 - With a banked Claude or Codex reset, Use reset consumes the one closest to

@@ -1,4 +1,4 @@
-import { resolveModelSelection } from '@boite/contracts';
+import { resolveModelSelection, tierOf } from '@boite/contracts';
 /*
  * `boite thread new --machine`: an agent starts a thread on another machine
  * of its group. The caller's core checks the caller as for a thread of its
@@ -145,8 +145,9 @@ export function agentHere(core: Core, start: Pick<GroupStart, 'agent'>, machine:
     const levels = listed.effort?.levels.map(level => level.id) ?? [];
     if (effort !== null && !levels.includes(effort)) throw refused(`${name} has no "${effort}" level on ${machine}; expected ${levels.join(', ') || 'none'}`, { field: 'agent.effort' });
     const tiers = listed.speeds?.map(tier => tier.id) ?? [];
-    if (speed !== null && !tiers.includes(speed)) throw refused(`${name} has no "${speed}" tier on ${machine}; expected ${tiers.join(', ') || 'none'}`, { field: 'agent.speed' });
-    return { providerId, accountId: account.id, model: listed.id, effort, speed, permissionMode };
+    const tier = tierOf(listed.speeds, speed);
+    if (speed !== null && tier === null) throw refused(`${name} has no "${speed}" tier on ${machine}; expected ${tiers.join(', ') || 'none'}`, { field: 'agent.speed' });
+    return { providerId, accountId: account.id, model: listed.id, effort, speed: tier, permissionMode };
   }
   const kept = listed !== undefined;
   return { providerId, accountId: account.id, ...(kept ? { model: listed.id } : {}), effort: kept ? effort : null, speed: kept ? speed : null, permissionMode };

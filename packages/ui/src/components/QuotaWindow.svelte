@@ -9,9 +9,10 @@
    * One limit window as every quota view lists it: its translated name and
    * what is left, the bar, then when it resets. `owner` names the bar for a
    * screen reader; `busy` greys it while the next reading loads and `stale`
-   * dims a reading that is not a fresh one.
+   * dims a reading that is not a fresh one. `detail` replaces the share left
+   * with an amount, for a credit counted in its own unit.
    */
-  let { limit, owner, busy = false, stale = false }: { limit: QuotaWindow; owner: string; busy?: boolean; stale?: boolean } = $props();
+  let { limit, owner, busy = false, stale = false, detail }: { limit: QuotaWindow; owner: string; busy?: boolean; stale?: boolean; detail?: string } = $props();
 
   let left = $derived(remainingPercent(limit.usedPercent));
   let name = $derived(quotaWindowName(limit.label));
@@ -19,7 +20,7 @@
 
 <div class="window" data-tone={quotaTone(limit.usedPercent)} data-window-id={limit.id}>
   <span class="window-name">{name}</span>
-  <span class="window-left">{fill(strings.quotas.remaining, { percent: tenth(left) })}</span>
+  <span class="window-left">{detail ?? fill(strings.quotas.remaining, { percent: tenth(left) })}</span>
   <span class="track" class:stale role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} aria-label="{owner} {name}" aria-busy={busy}><span class="fill" style:width="{left}%"></span></span>
   {#if limit.resetsAt !== null}<small class="reset" title={exactTime(limit.resetsAt)}><RotateCcw size={11} aria-hidden="true" /><span class="ui-label">{fill(strings.quotas.resets, { time: quotaResetTime(limit.resetsAt) })}</span></small>{/if}
 </div>
