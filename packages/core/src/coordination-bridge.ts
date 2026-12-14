@@ -110,7 +110,8 @@ export async function askContact<T>(peer: { name: string; url: string; viaClient
   catch (error) {
     // The bridge words its failures for an owner's app; a hosted contact's route is its own link.
     if (contact && peer.viaClient && error instanceof RpcFailure && error.code === RpcErrorCode.Unavailable) throw unavailable(`${peer.name} did not answer on its link to this machine; its core dials again by itself`);
-    if (!contact || peer.viaClient || !link) throw error;
+    // A signed hold or quota refusal came over the link: the address would only hear it again.
+    if (!contact || peer.viaClient || !link || error instanceof PeerHeld || error instanceof PeerBusy) throw error;
     return attempt(peer.url);
   }
 }

@@ -595,8 +595,10 @@ sequenceDiagram
    changed. Between the move and the commit, the host answers the
    contact's answer, cancellation or close for an id of the prepared
    snapshot with a signed 503 (`contact handover in progress`), and does
-   the same for a letter or receipt it would refuse that names a thread of
-   that member. The contact keeps that item queued, sends the items behind
+   the same for any letter or receipt it would refuse, since the grants
+   and relations behind its target arrive with the commit. A contact that
+   hears the hold on its link does not ask the host's address again. The
+   contact keeps that item queued, sends the items behind
    it, and retries. A close waits behind the acceptance that opens its
    relation. Such an id
    arriving over the host's own link proves the contact followed, so the

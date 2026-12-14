@@ -18,7 +18,7 @@ import { CONTACT_LINK_ROUTE } from '../src/contacts/link-hello.ts';
 import { announcedOrigin, repairedOrigin } from '../src/contacts/origin.ts';
 import { ROUTE } from '../src/coordination-wire.ts';
 import { policedRoutes } from '../src/coordination-group.ts';
-import { askMember } from '../src/coordination-bridge.ts';
+import { askContact, askMember } from '../src/coordination-bridge.ts';
 import { PeerHeld } from '../src/coordination-wire.ts';
 import { extraNetwork } from '../src/server/extra-listeners.ts';
 import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -361,4 +361,9 @@ test('a handover hold keeps its type through the member routes and the owner app
   expect(relayed).toEqual(['http://a']);
   const viaRelay = (url: string | null) => Promise.reject(url ? new Error('down') : new PeerHeld());
   expect(await thrown(askMember(['http://a'], false, () => true, viaRelay))).toThrow(PeerHeld);
+  // A contact that dials its host hears the hold on its link and does not ask the address again.
+  const asked: (string | null)[] = [];
+  const overLink = (url: string | null) => { asked.push(url); return Promise.reject(url ? new Error('down') : new PeerHeld()); };
+  expect(await thrown(askContact({ name: 'Host', url: 'http://h' }, true, true, overLink))).toThrow(PeerHeld);
+  expect(asked).toEqual([null]);
 });

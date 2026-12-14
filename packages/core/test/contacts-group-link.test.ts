@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import type { CoordinationPeer } from '@boite/contracts';
 import { memberThreadId } from '../src/contacts/member-address.ts';
 import { moveInput } from '../src/contacts/group-link.ts';
-import { awaitingImport, hands, HANDOVER_HOLD_MS, OLDER_HOLD_MS, pendingHands, saveHands } from '../src/contacts/handover.ts';
+import { awaitingImport, hands, heldLetter, HANDOVER_HOLD_MS, OLDER_HOLD_MS, pendingHands, saveHands } from '../src/contacts/handover.ts';
 import { MAX_RELATIONS } from '../src/contacts/relations.ts';
 import { botMoveId } from '../src/contacts/bot-home.ts';
 import { contactsBot } from '../src/contacts/bot.ts';
@@ -306,6 +306,9 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       expect(x.core.contacts.find(cId)?.grants).toEqual([]);
       // The host holds the contact's queue only for a while: a member that never commits stops holding it.
       expect(pendingHands(x.core, cId)).toHaveLength(1);
+      // Letters and receipts re-keyed to the host wait for the member's grants and relations.
+      expect(heldLetter(x.core, cId, 'receipt')).toBe(true);
+      expect(heldLetter(x.core, cId, 'deliver')).toBe(true);
       // An older contact stops its whole queue on a hold: it is held only while the member keeps preparing.
       const age = (ms: number, last: boolean) => {
         const records = hands(x.core);
@@ -331,6 +334,7 @@ for (const interruption of ['prepare', 'move reply', 'commit'] as const) {
       expect(pendingHands(x.core, cId)).toEqual([]);
       await retry();
       expect(pendingHands(x.core, cId)).toEqual([]);
+      expect(heldLetter(x.core, cId, 'receipt')).toBe(false);
       // The member says why it keeps the contact instead of only logging it.
       await waitFor(() => a.core.contacts.groupLink.stuck(cId)?.includes('older Boite') === true, 10000);
       // An id from the prepared snapshot that arrives after the hold still proves the move, without a hold.

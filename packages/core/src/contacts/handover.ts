@@ -5,7 +5,6 @@ import type { Core } from '../core.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { checkBox } from '../group/seal.ts';
 import { checkSigningKey } from './invite.ts';
-import { memberLocalThreadId } from './member-address.ts';
 import type { StoredRequest } from './requests.ts';
 import type { StoredContact } from './store.ts';
 
@@ -92,11 +91,14 @@ function preparedHands(core: Core, coreId: string): Handed[] {
     core.group.peers().some(peer => peer.coreId === hand.from));
 }
 
-/** A letter or receipt the host would refuse waits only when it names a thread of a member whose hand is pending. */
-export function heldLetter(core: Core, coreId: string, operation: string, payload: unknown): boolean {
-  const body = payload as { to?: { threadId?: unknown }; fromThreadId?: unknown } | null;
-  const thread = operation === 'deliver' ? body?.to?.threadId : operation === 'receipt' ? body?.fromThreadId : undefined;
-  return typeof thread === 'string' && pendingHands(core, coreId).some(hand => memberLocalThreadId(hand.from, thread) !== null);
+/**
+ * A letter or receipt the host would refuse waits while a hand is pending: the
+ * contact re-keyed it to this host, but the member's grants and relations
+ * behind its target (the member's, this host's or another member's thread)
+ * arrive only with the commit.
+ */
+export function heldLetter(core: Core, coreId: string, operation: string): boolean {
+  return (operation === 'deliver' || operation === 'receipt') && pendingHands(core, coreId).length > 0;
 }
 
 /**

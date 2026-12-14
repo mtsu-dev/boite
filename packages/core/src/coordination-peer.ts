@@ -150,8 +150,8 @@ export class PeerDesk {
         if (contact) {
           try { result = await this.contact(currentPeer, envelope.operation, envelope.payload, false, request.signal); }
           catch (error) {
-            // A letter or receipt for a member thread the host has not imported yet would be rejected for good.
-            if (!(error instanceof RpcFailure) || !heldLetter(this.#core, peer.coreId, envelope.operation, envelope.payload)) throw error;
+            // A letter or receipt the host cannot place before the commit would be rejected for good.
+            if (!(error instanceof RpcFailure) || !heldLetter(this.#core, peer.coreId, envelope.operation)) throw error;
             return this.#signed({ nonce: envelope.nonce, error: HANDOVER_HELD }, 503, sealing);
           }
         }
