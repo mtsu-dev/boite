@@ -285,7 +285,7 @@
   form textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; max-height: 130px; line-height: 1.5; padding: 6px; background: transparent; border: 0; box-shadow: none; outline: none; font: inherit; }
   form button { border-radius: 50%; }
   .earlier { display: block; margin: auto; }
-  @media (max-width: 720px) {
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     form button, .topic button { width: var(--touch-target); height: var(--touch-target); }
     .stamp button, .earlier, .topic button { min-height: var(--touch-target); }
     form textarea { font-size: 16px; }
