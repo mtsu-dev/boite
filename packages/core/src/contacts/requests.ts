@@ -748,6 +748,8 @@ export class ContactRequests {
     }
     for (const id of this.#store.relations.untold(coreId)) {
       if (closed()) return held;
+      // The acceptance that opens this relation goes first, or the host would open it after the close.
+      if (this.list().some(row => row.coreId === coreId && row.pendingSend && row.relation?.id === id)) continue;
       // An older core refuses the operation: it keeps no relation to end.
       try { await this.#core.coordination.request(peer(), 'contact.relation', { id, ended: true }); }
       catch (error) {

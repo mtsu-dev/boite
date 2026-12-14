@@ -5,6 +5,7 @@ import type { Core } from '../core.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { checkBox } from '../group/seal.ts';
 import { checkSigningKey } from './invite.ts';
+import { memberLocalThreadId } from './member-address.ts';
 import type { StoredRequest } from './requests.ts';
 import type { StoredContact } from './store.ts';
 
@@ -58,8 +59,13 @@ export async function prepareMerge(core: Core, from: string, contact: StoredCont
   return hand;
 }
 
-/** A member that never commits (it left the group, an older contact lost the move reply) stops holding the contact's queue. */
-export const HANDOVER_HOLD_MS = 15 * 60_000;
+/**
+ * A held item no longer blocks a current contact's queue, and an older
+ * contact's first held id proves the move, so the hold lasts as long as a
+ * contact's queued work does: a member asleep after the move still commits
+ * later without the contact losing a decision.
+ */
+export const HANDOVER_HOLD_MS = 7 * 24 * 60 * 60_000;
 
 /** The prepared hands of this contact's current admission still waiting for their commit. */
 export function pendingHands(core: Core, coreId: string): Handed[] {
@@ -68,6 +74,13 @@ export function pendingHands(core: Core, coreId: string): Handed[] {
   const now = Date.now();
   return hands(core).filter(hand => hand.coreId === coreId && hand.mergedInto === admission && hand.waiting !== undefined &&
     now - hand.waiting.since < HANDOVER_HOLD_MS && core.group.peers().some(peer => peer.coreId === hand.from));
+}
+
+/** A letter or receipt the host would refuse waits only when it names a thread of a member whose hand is pending. */
+export function heldLetter(core: Core, coreId: string, operation: string, payload: unknown): boolean {
+  const body = payload as { to?: { threadId?: unknown }; fromThreadId?: unknown } | null;
+  const thread = operation === 'deliver' ? body?.to?.threadId : operation === 'receipt' ? body?.fromThreadId : undefined;
+  return typeof thread === 'string' && pendingHands(core, coreId).some(hand => memberLocalThreadId(hand.from, thread) !== null);
 }
 
 /**

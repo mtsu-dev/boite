@@ -10,6 +10,7 @@ import { contactsBotOf } from './contacts-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { botsHome, letters, named, project, remoteOn, requestOn, setup as groupSetup, storedBy, thread } from './contacts-group-fixture.ts';
 import { thrown } from './settle.ts';
+import { PeerHeld } from '../src/coordination-wire.ts';
 
 const cores: TestCore[] = [];
 afterEach(async () => {
@@ -231,6 +232,35 @@ test.each(['answer', 'cancel', 'close'])('a contact can %s between move and comm
     expect(x.core.contacts.relations.find('crel_open')).toBeUndefined();
     expect(c.core.contacts.relations.untold(xId)).toEqual([]);
   }
+}, 30000);
+
+test('a close waits behind the held acceptance that opens its relation', async () => {
+  const { c, xClient, cClient, xId } = await setup();
+  await cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link });
+  await waitFor(() => c.core.contacts.linked(xId), 10000);
+  const remote = await thread(cClient, (await project(c, cClient, 'mine')).id, 'Guest');
+  const relation = { id: 'crel_new', requestId: 'creq_new', coreId: xId, contact: 'Team', local: { threadId: remote, title: 'Guest' }, remote: { ...c.core.coordination.describe(remote), coreId: xId } };
+  c.core.contacts.relations.add(relation);
+  const rows = c.core.contacts.requests.list();
+  rows.push({ id: 'creq_new', remoteId: 'creq_remote', direction: 'in', coreId: xId, contact: 'Team', text: 'Talk?', from: relation.remote,
+    status: 'accepted', createdAt: Date.now(), decidedAt: Date.now(), decidedBy: 'owner', pendingSend: true, relation } as never);
+  c.core.contacts.requests.save(rows);
+  c.core.contacts.relations.end(row => row.id === 'crel_new', 'Done');
+  const sent: string[] = [];
+  let hold = true;
+  c.core.coordination.request = async (_peer, op) => {
+    sent.push(op);
+    if (op === 'contact.answer' && hold) throw new PeerHeld();
+    return { ok: true } as never;
+  };
+  const tell = () => c.core.contacts.requests.tell(xId, () => peerOf(c, xId), () => false);
+  expect(await tell()).toBe(true);
+  expect(sent).toEqual(['contact.answer']);
+  expect(c.core.contacts.relations.untold(xId)).toEqual(['crel_new']);
+  hold = false;
+  expect(await tell()).toBe(false);
+  expect(sent).toEqual(['contact.answer', 'contact.answer', 'contact.relation']);
+  expect(c.core.contacts.relations.untold(xId)).toEqual([]);
 }, 30000);
 
 for (const interruption of ['prepare', 'move reply', 'commit'] as const) {

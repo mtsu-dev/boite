@@ -18,7 +18,7 @@ import { receiveProject } from './contacts/project-relay.ts';
 import { redactSharedText, redactSharedContact } from './contacts/file-policy.ts';
 import { machineSettingChanged, readMachineSetting } from './threads/group-spawn.ts';
 import { policedRoutes } from './coordination-group.ts';
-import { awaitingImport, pendingHands } from './contacts/handover.ts';
+import { awaitingImport, heldLetter } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
 
 /** What the desk reads of the coordination it answers for. */
@@ -151,8 +151,7 @@ export class PeerDesk {
           try { result = await this.contact(currentPeer, envelope.operation, envelope.payload, false, request.signal); }
           catch (error) {
             // A letter or receipt for a member thread the host has not imported yet would be rejected for good.
-            const letter = envelope.operation === 'deliver' || envelope.operation === 'receipt';
-            if (!letter || !(error instanceof RpcFailure) || !pendingHands(this.#core, peer.coreId).length) throw error;
+            if (!(error instanceof RpcFailure) || !heldLetter(this.#core, peer.coreId, envelope.operation, envelope.payload)) throw error;
             return this.#signed({ nonce: envelope.nonce, error: HANDOVER_HELD }, 503, sealing);
           }
         }

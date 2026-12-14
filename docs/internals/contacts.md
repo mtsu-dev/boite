@@ -595,12 +595,15 @@ sequenceDiagram
    changed. Between the move and the commit, the host answers the
    contact's answer, cancellation or close for an id of the prepared
    snapshot with a signed 503 (`contact handover in progress`), and does
-   the same for a letter or receipt it would refuse. The contact keeps
-   that item queued, sends the items behind it, and retries. Such an id
+   the same for a letter or receipt it would refuse that names a thread of
+   that member. The contact keeps that item queued, sends the items behind
+   it, and retries. A close waits behind the acceptance that opens its
+   relation. Such an id
    arriving over the host's own link proves the contact followed, so the
    member's next hand commits even for a contact without `moveCheck`. The
-   host holds for 15 minutes at most, and only while the member is still
-   in the group. A committed retry releases the member even when the
+   host holds for 7 days at most, like other queued contact work, and
+   only while the member is still in the group. A retry keeps the
+   original deadline. A committed retry releases the member even when the
    contact is offline.
 6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
