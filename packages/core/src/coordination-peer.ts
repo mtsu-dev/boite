@@ -18,6 +18,7 @@ import { receiveProject } from './contacts/project-relay.ts';
 import { redactSharedText, redactSharedContact } from './contacts/file-policy.ts';
 import { machineSettingChanged, readMachineSetting } from './threads/group-spawn.ts';
 import { policedRoutes } from './coordination-group.ts';
+import { awaitingImport } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
 
 /** What the desk reads of the coordination it answers for. */
@@ -142,6 +143,10 @@ export class PeerDesk {
         if (!member && envelope.operation.startsWith('setting.')) throw refused('operation: only a machine of this core\'s group reads or announces its settings');
         if (!member && envelope.operation.startsWith('bot.')) throw refused('operation: only a machine of this core\'s group looks after projects here');
         if (!member && envelope.operation.startsWith('team.')) throw refused('operation: only a machine of this core\'s group takes part in its teams');
+        // A signed 503 leaves even an older contact's decision queued. A 400 would discard it.
+        if (contact && awaitingImport(this.#core, peer.coreId, envelope.operation, envelope.payload)) {
+          return this.#signed({ nonce: envelope.nonce, error: 'contact handover in progress' }, 503, sealing);
+        }
         if (contact) result = await this.contact(currentPeer, envelope.operation, envelope.payload, false, request.signal);
         else if (envelope.operation === 'contact.route') result = await this.#core.coordination.mailboxes.handle(currentPeer, envelope.payload);
         else if (envelope.operation === 'contact.hand') result = await this.#core.contacts.groupLink.handed(currentPeer, envelope.payload);

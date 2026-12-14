@@ -588,8 +588,13 @@ sequenceDiagram
    completed move to that host at the same admission. It keeps the last
    256 receipts in `contacts:move-receipts`. A request or message whose original
    receipt was lost then matches its retry under the host's identity.
-   For a contact without `moveCheck`, the host can also resume on a live
-   link if the member has no messages or outstanding sends or cancellations.
+   The host checks a lost reply this way only on a retry, and only when
+   either link reports `moveCheck`. The member also keeps the commit id in
+   `contacts:move-commits`, so it can repeat a commit the contact already
+   confirmed. Between the move and the commit, the host answers the
+   contact's answer, cancellation or close for an id of the prepared
+   snapshot with a signed 503. The contact keeps it queued and retries
+   after the import.
 6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the

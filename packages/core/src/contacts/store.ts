@@ -44,6 +44,7 @@ import { contactHello, CONTACT_LINK_ROUTE, HELLO_INPUT, type ContactSocketData }
 import { ContactLinks, type LinkSocket } from './link.ts';
 import { checkedContactOffers, contactOffers } from './offers.ts';
 import { contactFace, groupFace, watchGroupFace } from './face.ts';
+import { nextGrantTime } from './handover.ts';
 import { ContactGroupLink, GROUP_LETTER_TTL_MS } from './group-link.ts';
 import { ContactHostAsks } from './host-asks.ts';
 import { ContactHeld } from './held.ts';
@@ -562,7 +563,7 @@ export class ContactStore implements LinkedContacts {
     const contact = this.#mutate(params.coreId, entry => {
       const existing = entry.grants.find(grant => grant.projectId === project.projectId && grant.machine === member.coreId);
       if (existing) Object.assign(existing, { readThreads: params.readThreads ?? existing.readThreads, name: project.name });
-      else entry.grants.push({ projectId: project.projectId, readThreads: params.readThreads ?? false, grantedAt: Date.now(), machine: member.coreId, name: project.name });
+      else entry.grants.push({ projectId: project.projectId, readThreads: params.readThreads ?? false, grantedAt: nextGrantTime(this.#core), machine: member.coreId, name: project.name });
       entry.syncPending = (entry.syncPending ?? 0) + 1;
     });
     this.members.mark([member.coreId]);
@@ -578,7 +579,7 @@ export class ContactStore implements LinkedContacts {
       if (!automatic) this.#core.journal.deleteSetting(this.#policyKey(params.coreId, project.id));
       const existing = entry.grants.find(grant => grant.projectId === project.id && !grant.machine);
       if (existing) existing.readThreads = params.readThreads ?? existing.readThreads;
-      else entry.grants.push({ projectId: project.id, readThreads: params.readThreads ?? false, grantedAt: Date.now() });
+      else entry.grants.push({ projectId: project.id, readThreads: params.readThreads ?? false, grantedAt: nextGrantTime(this.#core) });
       entry.syncPending = (entry.syncPending ?? 0) + 1;
     });
     this.flush(contact.coreId);
@@ -710,8 +711,6 @@ export class ContactStore implements LinkedContacts {
 
   asked(coreId: string, payload: unknown, from: AgentContact): { id: string } { return this.requests.asked(coreId, payload, from); }
   answered(coreId: string, payload: unknown, threads: AgentContact[], relation?: { id: unknown; thread: AgentContact }): { ok: true } { return this.requests.answered(coreId, payload, threads, relation); }
-
-  // -- Telling the contact: grants, asks and answers, retried until heard.
 
   /** Every contact hears this core's sync again: its Contacts bot came, went or changed. */
   announce(): void {

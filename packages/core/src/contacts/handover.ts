@@ -16,6 +16,7 @@ export interface Handed {
   mergeId?: string;
   followed?: true;
   relationIds?: string[];
+  waiting?: { answer: string[]; cancel: string[]; close: string[] };
   grants?: (ContactGrant & { independent?: true })[];
 }
 
@@ -25,30 +26,47 @@ export function saveHands(core: Core, records: Handed[]) {
   core.journal.setSetting(HANDED, records.slice(-256));
 }
 
-export interface MoveOffer { prepare?: unknown; moved?: unknown; mail?: unknown }
+export interface MoveOffer { prepare?: unknown; moved?: unknown }
 
 /** A second link is not a receipt. Keep the member as sole sender until the outside contact has switched identities. */
-export async function prepareMerge(core: Core, from: string, contact: StoredContact, held: StoredContact, offer: MoveOffer, requests: StoredRequest[]): Promise<Handed> {
+export async function prepareMerge(core: Core, from: string, contact: StoredContact, held: StoredContact, offer: MoveOffer, requests: StoredRequest[], relations: { id: string }[]): Promise<Handed> {
   const { coreId, addedAt: admission } = contact;
   const records = hands(core);
-  const hand = records.find(item => item.coreId === coreId && item.from === from &&
+  let hand = records.find(item => item.coreId === coreId && item.from === from &&
     item.admission === admission && (item.mergedInto ?? admission) === held.addedAt);
   if (offer.moved !== undefined && offer.moved !== hand?.mergeId) throw refused('contact.hand: the merge changed');
+  if (hand && (hand.mergedInto === undefined || hand.followed)) return hand;
+  const retry = !!hand?.mergeId;
   if (!hand) {
-    const created = { coreId, from, admission, mergedInto: held.addedAt, mergeId: crypto.randomUUID() };
-    saveHands(core, [...records, created]);
-    return created;
+    hand = { coreId, from, admission, mergedInto: held.addedAt };
+    records.push(hand);
   }
-  if (hand.mergedInto === undefined || hand.followed) return hand;
-  if (!hand.mergeId) {
-    hand.mergeId = crypto.randomUUID();
-    saveHands(core, records);
+  hand.mergeId ??= crypto.randomUUID();
+  if (offer.prepare === true) {
+    // The contact can switch to this link before the member returns with the receipt.
+    hand.waiting = {
+      answer: requests.filter(row => row.direction === 'out').map(row => row.id),
+      cancel: requests.flatMap(row => row.direction === 'in' && typeof row.remoteId === 'string' ? [row.remoteId] : []),
+      close: relations.map(row => row.id),
+    };
   }
-  // Older contacts cannot confirm a lost reply. Only resume on a live independent link when nothing could be replayed.
-  const legacy = contact.capabilities?.moveCheck !== 1 && offer.mail === false &&
-    !requests.some(row => row.pendingSend || row.pendingCancel) && core.contacts.linkOf(coreId) === 'connected';
-  if (offer.moved === hand.mergeId || legacy || await checkMove(core, coreId, hand.mergeId)) hand.followed = true;
+  saveHands(core, records);
+  const canCheck = held.capabilities?.moveCheck === 1 || contact.capabilities?.moveCheck === 1;
+  if (offer.moved === hand.mergeId || (retry && canCheck && await checkMove(core, coreId, hand.mergeId))) hand.followed = true;
   return hand;
+}
+
+/** Only an unknown decision for this admission's prepared snapshot needs to wait. */
+export function awaitingImport(core: Core, coreId: string, operation: string, payload: unknown): boolean {
+  const kind = operation === 'contact.answer' ? 'answer' : operation === 'contact.cancel' ? 'cancel' : operation === 'contact.relation' ? 'close' : null;
+  if (!kind) return false;
+  const id = (payload as { id?: unknown } | null)?.id;
+  if (typeof id !== 'string') return false;
+  const admission = core.contacts.find(coreId)?.addedAt;
+  if (admission === undefined || !hands(core).some(hand => hand.coreId === coreId && hand.mergedInto === admission && hand.waiting?.[kind].includes(id))) return false;
+  if (kind === 'close') return !core.contacts.relations.of(coreId).some(row => row.id === id);
+  return !core.contacts.requests.list().some(row => row.coreId === coreId &&
+    (kind === 'answer' ? row.direction === 'out' && row.id === id : row.direction === 'in' && row.remoteId === id));
 }
 
 /** Recover a lost move reply over the host's own authenticated link. */
@@ -59,6 +77,14 @@ async function checkMove(core: Core, coreId: string, id: string): Promise<boolea
     const reply = await core.coordination.request(peer, 'contact.move', { check: id }) as { confirmed?: boolean };
     return reply?.confirmed === true;
   } catch { return false; }
+}
+
+/** A re-grant is a distinct owner decision even when the wall clock repeats or goes backwards. */
+export function nextGrantTime(core: Core): number {
+  const key = 'contacts:last-grant';
+  const next = Math.max(Date.now(), ((core.journal.getSetting(key) as number | undefined) ?? 0) + 1);
+  core.journal.setSetting(key, next);
+  return next;
 }
 
 /** Reconcile only the grants this hand supplied. A missing grant on the host stays revoked on replay. */
@@ -87,6 +113,21 @@ export function mergeGrants(hand: Handed, current: ContactGrant[], offered: Cont
     return grant;
   });
   return grants;
+}
+
+/** The member can repeat a confirmed commit even if the contact cannot answer receipt checks. */
+const COMMITS = 'contacts:move-commits';
+interface Commit { coreId: string; addedAt: number; host: string; id: string }
+const commits = (core: Core) => (core.journal.getSetting(COMMITS) as Commit[] | undefined) ?? [];
+
+export function rememberCommit(core: Core, contact: StoredContact, host: string, id: string): void {
+  const { coreId, addedAt } = contact;
+  const kept = commits(core).filter(entry => entry.coreId !== coreId);
+  core.journal.setSetting(COMMITS, [...kept, { coreId, addedAt, host, id }].slice(-256));
+}
+
+export function pendingCommit(core: Core, contact: StoredContact, host: string): string | undefined {
+  return commits(core).find(row => row.coreId === contact.coreId && row.addedAt === contact.addedAt && row.host === host)?.id;
 }
 
 /** On the outside contact, a move receipt belongs to the existing host link that absorbed the old identity. */

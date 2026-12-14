@@ -36,7 +36,7 @@ import { checkRemoteContact } from '../coordination-lookup.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberMove, confirmedMove, type Handed } from './handover.ts';
+import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberCommit, pendingCommit, rememberMove, confirmedMove, type Handed } from './handover.ts';
 import { tellBot } from './bot.ts';
 import { ContactBotHome } from './bot-home.ts';
 import { contactFace } from './face.ts';
@@ -221,7 +221,8 @@ export class ContactGroupLink {
     // This member dials the contact: a contact that takes it lets the Bots host have that seat, and dial it here.
     const guest = contact.role === 'guest' && contact.url !== undefined;
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
-    const offer = { action: 'hand', prepare: true, mail: !!this.#store.messages.preview(contact.coreId), contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
+    const confirmed = pendingCommit(this.#core, contact, host.coreId);
+    const offer = { action: 'hand', prepare: true, moved: confirmed, contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
     const answer = await this.#core.coordination.request(host, 'contact.hand', offer) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown; inbox?: string; mergeId?: string } | null;
     if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
     // A previous move may have lost the receipt for a batch. Resume the
@@ -234,9 +235,10 @@ export class ContactGroupLink {
       return true;
     };
     const release = () => { if (!changed()) this.#release(contact.coreId, host.coreId); };
+    if (confirmed && (!answer?.held || answer.mergeId !== confirmed)) throw refused('contact.hand: the merge changed');
     if (answer?.held === true) {
       await this.#store.messages.transfer(contact, host, answer.inbox, answer.linked === true ? release : undefined);
-      if (answer.linked === true) return;
+      if (answer.linked === true || answer.mergeId) return;
     }
     const raw = answer?.card as Partial<MoveCard> | undefined;
     const card: MoveCard = { ...checkCard(raw, 'hand.card'), url: contactUrl(raw?.url, 'hand.card.url'), ...(raw?.internet === undefined ? {} : { internet: contactUrl(raw.internet, 'hand.card.internet') }), ...(raw?.proof === 1 ? { proof: 1 as const } : {}) };
@@ -255,6 +257,7 @@ export class ContactGroupLink {
     }
     if (moved?.ok !== true) throw refused('contact.move: waiting for the contact to follow the host');
     if (answer?.mergeId && !answer.held) {
+      rememberCommit(this.#core, contact, host.coreId, answer.mergeId);
       if (changed() || this.#store.find(contact.coreId)?.addedAt !== contact.addedAt) return;
       const committed = await this.#core.coordination.request(host, 'contact.hand', { ...offer, moved: answer.mergeId }) as typeof answer;
       if (!committed?.held || committed.mergeId !== answer.mergeId) throw refused('contact.hand: the merge changed');
@@ -455,7 +458,7 @@ export class ContactGroupLink {
     let mergeId: string | undefined;
     let followed = false;
     if (held) {
-      const hand = await prepareMerge(this.#core, peer.coreId, contact, held, raw, requests);
+      const hand = await prepareMerge(this.#core, peer.coreId, contact, held, raw, requests, relations);
       mergeId = hand.mergeId;
       followed = !mergeId || hand.followed === true;
       // A member predating prepare cannot send the second snapshot. An uncertain send must stay with it.
@@ -518,7 +521,10 @@ export class ContactGroupLink {
     const taken = handed.find(entry => entry.coreId === coreId && entry.from === peer.coreId && entry.admission === admission);
     if (taken) {
       const record = this.#store.find(coreId);
-      if (record && taken.mergedInto === record.addedAt) this.#grants(taken, record, []);
+      if (record && taken.mergedInto === record.addedAt) {
+        this.#grants(taken, record, []);
+        this.#store.relations.end(row => row.coreId === coreId && !!taken.relationIds?.includes(row.id), 'Member removed the contact');
+      }
       saveHands(this.#core, handed.filter(entry => entry !== taken));
       if (taken.mergedInto === undefined && this.#store.find(coreId)?.addedAt === admission) {
         this.#core.log('info', `contacts: ${peer.name}'s owner removed ${this.#store.find(coreId)!.name}, which this Mochis host took from it: removed here too`, { source: 'contacts' });
@@ -681,9 +687,10 @@ export class ContactGroupLink {
       const added = this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
       if (closed.size || added.length) {
         hand.relationIds = [...previous].filter(id => current.has(id)).concat(added);
-        saveHands(this.#core, handed);
       }
     }
+    delete hand.waiting;
+    saveHands(this.#core, handed);
   }
 
   #adoptRequests(contact: StoredContact, moved: StoredRequest[]): void {
@@ -714,9 +721,10 @@ export class ContactGroupLink {
   #adoptRelations(contact: StoredContact, relations: HandedRelation[]): string[] {
     const withdrawn = new Set(this.#store.requests.list().filter(request => request.direction === 'out' && request.coreId === contact.coreId && request.status === 'cancelled').map(request => request.id));
     const live = relations.filter(row => !withdrawn.has(row.requestId));
+    const existing = new Set(this.#store.relations.of(contact.coreId).map(row => row.id));
     const added = this.#store.relations.addMany(live.map(row => ({ ...row, coreId: contact.coreId, contact: contact.name })));
     for (const row of relations) if (withdrawn.has(row.requestId)) this.#store.relations.withdrawn(contact.coreId, row.id);
-    return added.flatMap((row, i) => row.id === live[i]!.id ? [row.id] : []);
+    return added.flatMap((row, i) => row.id === live[i]!.id && !existing.has(row.id) ? [row.id] : []);
   }
 
   /**

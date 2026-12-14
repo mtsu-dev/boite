@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { botView, contactsBot } from '../src/contacts/bot.ts';
 import type { CoreClient } from '../src/client.ts';
 import { invalidParams } from '../src/errors.ts';
@@ -346,8 +346,11 @@ test('a grant revoked on either side during the inbox copy stays revoked on retr
     a.core.contacts.revoke({ coreId: cId, projectId: second.id });
     a.core.contacts.revoke({ coreId: cId, projectId: shared.id });
     x.core.contacts.revoke({ coreId: cId, machine: aId, projectId: renewed.id });
+    const original = a.core.contacts.find(cId)!.grants.find(row => row.projectId === renewed.id)!.grantedAt;
     a.core.contacts.revoke({ coreId: cId, projectId: renewed.id });
-    a.core.contacts.grantHere({ coreId: cId, projectId: renewed.id });
+    const clock = spyOn(Date, 'now').mockReturnValue(original);
+    try { a.core.contacts.grantHere({ coreId: cId, projectId: renewed.id }); }
+    finally { clock.mockRestore(); }
     a.core.contacts.grantHere({ coreId: cId, projectId: third.id });
     return reply;
   });
