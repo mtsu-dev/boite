@@ -487,7 +487,8 @@ test('the host can finish copying a partial inbox while the contact is offline',
   await botsHome(a, aClient, x, xId);
   await waitFor(() => interrupted, 15000);
   a.core.contacts.groupLink.sweep(true);
-  await waitFor(() => offlineMove || x.core.contacts.messages.preview(cId)?.unread === 6, 10000);
+  // The host stores the batch before the member hears its answer: wait for the answer too.
+  await waitFor(() => offlineMove || copied.length === 2, 10000);
   expect(x.core.contacts.messages.preview(cId)?.unread).toBe(6);
   expect(copied).toEqual([5, 1]);
 }, 40000);
