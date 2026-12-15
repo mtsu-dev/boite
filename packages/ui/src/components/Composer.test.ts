@@ -4225,6 +4225,7 @@ test('a loading tile removed before its read ends stays gone once the read lands
   await waitFor(() => chips().length === 0);
   release!();
   await read;
+  flushSync();
   expect(chips()).toEqual([]);
   expect(input().value).toBe('Look at  ');
   // Undo back past the removal brings the tile back as the read left it: loaded, its reference beside it.
