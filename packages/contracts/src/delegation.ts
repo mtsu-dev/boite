@@ -1,7 +1,7 @@
 import type { ContextPreset, ContextRequest } from './context-mode';
 import type { AgentLetter } from './coordination';
 import type { AccountId, ProviderId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
-import type { MediaInput, ModelAlias, SpeedTier } from './providers';
+import { tierOf, type MediaInput, type ModelAlias, type SpeedTier } from './providers';
 import type { ThreadSummary } from './threads';
 import type { Turn } from './turns';
 import type { Usage } from './usage';
@@ -82,7 +82,7 @@ export function matchSpeed(speeds: readonly SpeedTier[] | null | undefined, want
   const query = wanted.trim().toLowerCase();
   if (!query || !speeds) return null;
   const by = (name: (speed: SpeedTier) => string) => speeds.find(speed => name(speed).trim().toLowerCase() === query);
-  return (by(speed => speed.id) ?? by(speed => speed.label) ?? by(speedName))?.id ?? null;
+  return (by(speed => speed.id) ?? by(speed => speed.label) ?? by(speedName))?.id ?? tierOf(speeds, query);
 }
 /** How a tier is written for an agent: its id, with the label in front when the label says something else, as `Fast (priority)`. */
 export function speedName(speed: SpeedTier): string {

@@ -422,11 +422,15 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
       : { compatibility: { reasoningField: 'reasoning_content' } }),
   });
   expect(catalog['qwen/qwen-alias']).toEqual({ name: 'qwen/qwen-alias', limit: { context: 8192, output: 4096 } });
-  expect(catalog['qwen/qwen-invalid']).toEqual({ name: 'qwen/qwen-invalid' });
+  // An empty level list with no valid budget is a model that takes no effort: OpenCode 2 loses the levels it invents.
+  expect(catalog['qwen/qwen-invalid']).toEqual({ name: 'qwen/qwen-invalid', ...(providerId === 'opencode' ? {} : { variants: [] }) });
   expect(catalog['qwen/qwen-effort-only']).toEqual({ name: 'qwen/qwen-effort-only',
     ...(providerId === 'opencode'
-      ? { reasoning: true, interleaved: { field: 'reasoning_content' } }
-      : { compatibility: { reasoningField: 'reasoning_content' } }),
+      ? { reasoning: true, interleaved: { field: 'reasoning_content' }, variants: {
+        high: { reasoningEffort: 'high' },
+        none: { disabled: true }, minimal: { disabled: true }, low: { disabled: true }, medium: { disabled: true }, xhigh: { disabled: true }, max: { disabled: true },
+      } }
+      : { compatibility: { reasoningField: 'reasoning_content' }, variants: [{ id: 'high', settings: { reasoningEffort: 'high' } }] }),
   });
   // OpenCode 1 requires both limits when the block is present; OpenCode 2 accepts each independently.
   for (const [id, limit] of [
@@ -750,6 +754,56 @@ test('Claude gateway models retain Fable capabilities and only fold the Claude r
   expect(merged?.speeds).toBeUndefined();
   expect(merged?.effort?.levels.map(level => level.id)).toEqual(['low', 'high']);
   expect(merged?.aliases).toEqual([{ id: 'claude/claude-fable-5-2' }]);
+});
+
+for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerId} offers the effort levels the gateway lists instead of its own generic ones`, async () => {
+  gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
+    return Response.json({ data: [
+      { id: 'opencode_go/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', supported_endpoint_types: ['openai'],
+        thinking: { levels: ['none', 'low', 'high', 'xhigh', 'max'] } },
+      { id: 'mistral/mistral-small', supported_endpoint_types: ['openai'], capabilities: { effort: false } },
+      { id: 'openrouter/unknown', supported_endpoint_types: ['openai'], thinking: null, reasoning_efforts: null },
+    ] });
+  } });
+  harness = await startTestCore({ settings: { subscriptionProxy: config(`http://127.0.0.1:${gateway.port}/v1`) } });
+  const provider = harness.core.providers.require(providerId);
+  const models = await readSubscriptionProxyModels(harness.core, provider);
+  // The picker knows the scale before any session opens, and no level is preset: the model keeps its own.
+  expect(models).toEqual([
+    { id: 'douane/opencode_go/deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash', effort: { levels: [
+      { id: 'none', label: 'None' }, { id: 'low', label: 'Low' }, { id: 'high', label: 'High' }, { id: 'xhigh', label: 'Extra high' }, { id: 'max', label: 'Max' },
+    ] } },
+    { id: 'douane/mistral/mistral-small', name: 'mistral/mistral-small' },
+    { id: 'douane/openrouter/unknown', name: 'openrouter/unknown' },
+  ]);
+  const injected = JSON.parse(subscriptionProxyEnv(harness.core, provider)['OPENCODE_CONFIG_CONTENT']!);
+  const catalog = injected[providerId === 'opencode' ? 'provider' : 'providers'].douane.models;
+  if (providerId === 'opencode-v2') {
+    expect(catalog['opencode_go/deepseek-v4.1-flash'].variants).toEqual(['none', 'low', 'high', 'xhigh', 'max'].map(id => ({ id, settings: { reasoningEffort: id } })));
+    expect(catalog['mistral/mistral-small']).toEqual({ name: 'mistral/mistral-small', variants: [] });
+  } else {
+    expect(catalog['opencode_go/deepseek-v4.1-flash']).toMatchObject({ reasoning: true, variants: {
+      none: { reasoningEffort: 'none' }, low: { reasoningEffort: 'low' }, high: { reasoningEffort: 'high' }, xhigh: { reasoningEffort: 'xhigh' }, max: { reasoningEffort: 'max' },
+      minimal: { disabled: true }, medium: { disabled: true },
+    } });
+    expect(catalog['mistral/mistral-small']).toEqual({ name: 'mistral/mistral-small' });
+  }
+  // A model the gateway says nothing about keeps what OpenCode gives it.
+  expect(catalog['openrouter/unknown']).toEqual({ name: 'openrouter/unknown' });
+});
+
+test('a catalog that names its speed tiers twice, under their old ids too, offers each tier once', () => {
+  const tiers = (row: Record<string, unknown>) => modelCapabilities(row).speeds?.map(tier => `${tier.id}:${tier.label}`);
+  // Codex 0.177 `model/list`: the tiers, and the same ones as the older list spelled them.
+  expect(tiers({ serviceTiers: [{ id: 'priority', name: 'Fast' }, { id: 'ultrafast', name: 'Ultrafast' }], additionalSpeedTiers: ['fast', 'ultrafast'] }))
+    .toEqual(['priority:Fast', 'ultrafast:Ultrafast']);
+  expect(tiers({ serviceTiers: [{ id: 'priority', name: 'Fast' }], additionalSpeedTiers: ['fast'] })).toEqual(['priority:Fast']);
+  // A gateway that declares both spellings of the one tier.
+  expect(tiers({ capabilities: { speed: { options: [{ id: 'priority', label: 'Fast' }, { id: 'fast', label: 'Fast' }] } }, service_tiers: [{ id: 'priority', name: 'Fast' }] }))
+    .toEqual(['priority:Fast']);
+  // An older catalog lists only the extra tiers, and a service tier list that names none leaves them standing.
+  expect(tiers({ additionalSpeedTiers: ['fast'] })).toEqual(['fast:Fast']);
+  expect(tiers({ service_tiers: ['default'], additional_speed_tiers: ['standard', 'fast'] })).toEqual(['fast:Fast']);
 });
 
 test('malformed speed metadata leaves the field unknown while an empty tier list refuses proxy fallback', () => {

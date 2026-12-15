@@ -205,6 +205,11 @@ export class BackgroundLosses {
     else this.core.journal.deleteSetting(KEY + threadId);
   }
 
+  /** Stopped and not prompted since: what holds a BoiteOS job wake when coordination is off (`job-wakes.ts`). */
+  held(threadId: ThreadId): boolean {
+    return this.core.journal.getSetting(HOLD_KEY + threadId) === true;
+  }
+
   /** Stop holds recovery until a regular prompt, even when coordination is off. */
   hold(threadId: ThreadId): boolean {
     this.core.journal.setSetting(HOLD_KEY + threadId, true);

@@ -1,6 +1,6 @@
 /** A thread's working directory: files, git, the panel and published artifacts. */
 import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, experimentRefusal, validDesignId, validDesignSlug, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
-  VIEW_MAX_BYTES, VIEW_TITLE_MAX, chatPreviewSizeProblem, deviceBound, proofPart, viewDocument, viewTitleOf,
+  VIEW_MAX_BYTES, VIEW_TITLE_MAX, chatPreviewSizeProblem, deviceBound, proofMessage, proofPart, viewDocument, viewTitleOf,
   type FileContent, type FileEntry, type GitChange, type GitDiff, type GitStatus, type Message, type MessagePart, type PanelSurface, type Thread, type ToolDocument } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { FAKE_CHANGES, FAKE_DIFFS, FAKE_MEDIA, FAKE_MEDIA_PATHS, fakeBytes, fakeLanguage } from './files';
@@ -330,11 +330,13 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
     'artifacts.publish': params => publish(params.threadId, params.path, []),
     'artifacts.prove': async (params) => {
       const { threadId, messageId } = params;
-      const message = ctx.thread(threadId).messages.find(entry => entry.id === messageId);
-      if (!message) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `message ${messageId} is not a message of thread ${threadId}`, data: { messageId } });
+      const messages = ctx.thread(threadId).messages;
       let proof: MessagePart;
       try {
-        proof = proofPart(params, message.parts);
+        // As the core: without a message ID, the newest message whose command output holds the line.
+        const message = messageId === undefined ? proofMessage(params.line, [...messages].reverse()) : messages.find(entry => entry.id === messageId);
+        if (!message) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `message ${messageId} is not a message of thread ${threadId}`, data: { messageId } });
+        proof = proofPart({ ...params, messageId: message.id }, message.parts, { latest: messageId === undefined });
       } catch (error) {
         if (error instanceof ProofInputError) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: error.message, data: { field: error.field } });
         throw error;

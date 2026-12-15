@@ -6,8 +6,8 @@
   import Notice from './Notice.svelte';
   import { errorText } from '../lib/errors';
   import { exactTime } from '../lib/format';
-  import { ArrowUp, Brain, Check, ChevronRight, FileText, Folder, GitBranch, Puzzle, RefreshCw, Sparkles, TriangleAlert } from '@lucide/svelte';
-  import { RpcErrorCode, type BrainConfig, type BrainStatus, type RpcResult } from '@boite/contracts';
+  import { ArrowUp, Brain, Check, ChevronRight, FileText, Folder, GitBranch, Link2, Puzzle, RefreshCw, Sparkles, TriangleAlert } from '@lucide/svelte';
+  import { RpcErrorCode, type BrainConfig, type BrainSkillHarness, type BrainStatus, type RpcResult } from '@boite/contracts';
   import { RpcFailure } from '../lib/client';
   import HooksCard from './HooksCard.svelte';
   import BoiteInstructionsCard from './BoiteInstructionsCard.svelte';
@@ -116,6 +116,19 @@
       if (refusal) pathError = refusal;
       else error = failure(cause);
     }
+    finally { if (current === revision) busy = false; }
+  }
+
+  /** Link the brain's skills missing from one agent's own skills folder; the core leaves what is already there. */
+  async function linkSkills(harness: BrainSkillHarness) {
+    const client = store.client;
+    if (!client || busy) return;
+    const current = revision;
+    busy = true; error = '';
+    try {
+      const next = await client.call('brain.linkSkills', { harness });
+      if (current === revision) status = next;
+    } catch (cause) { if (current === revision) error = failure(cause); }
     finally { if (current === revision) busy = false; }
   }
 
@@ -295,6 +308,34 @@
             {/each}
           </details>
       {/if}
+      <!-- An older core sends no skill rows: nothing shows. -->
+      {#if status.skills?.length}
+        {@const complete = status.skills.filter(row => !row.missing.length).length}
+        <details class="global-links" data-testid="brain-skill-links" open={complete < status.skills.length}>
+          <summary>{t.skillLinks}<span>{complete}/{status.skills.length}</span></summary>
+          <p class="links-hint">{t.skillLinksHint}</p>
+          {#each status.skills as row (row.harness)}
+            <div class="link-row skill-row" data-testid="brain-skill-row">
+              <span>{row.name}</span>
+              <span class="skill-count" class:error={!!row.error} class:short={row.missing.length > 0}>{#if !row.missing.length}<Check size={14} />{/if}{row.present}/{row.total}</span>
+              {#if row.missing.length}
+                <button type="button" class="small" disabled={busy} aria-label={fill(t.linkSkillsLabel, { count: String(row.missing.length), agent: row.name })} onclick={() => void linkSkills(row.harness)} data-testid="brain-skill-link-{row.harness}"><Link2 /><span class="ui-label">{t.linkSkills}</span></button>
+              {/if}
+              <code>{row.path}</code>
+              {#if row.missing.length}
+                <details class="missing" data-testid="brain-skill-missing">
+                  <summary><ChevronRight size={14} class="fold-caret" /><span class="ui-label">{fill(t.skillsMissing, { count: String(row.missing.length) })}</span></summary>
+                  <ul>{#each row.missing as name (name)}<li>{name}</li>{/each}</ul>
+                </details>
+              {/if}
+              {#if row.error}
+                {#if row.remedy === 'windows-developer-mode'}<p class="error">{t.skillsWindows}</p>{/if}
+                <details class="link-error"><summary>{t.linkErrorDetails}</summary><p class="error">{row.error}</p></details>
+              {/if}
+            </div>
+          {/each}
+        </details>
+      {/if}
       <SettingField title={t.boiteGuide} help={t.boiteGuideHint} hint={config.enabled ? undefined : t.needsEnabled}>
         {#snippet actions()}<SyncMark {store} key="brain:boiteGuide" />{/snippet}
         {#snippet control(attributes)}
@@ -390,6 +431,18 @@
   .link-row { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 12px 0; border-top: 1px solid var(--color-border); }
   .link-row code, .link-row p, .link-row .link-error { grid-column: 1 / -1; margin: 0; }
   .link-row > span:nth-child(2):not(.error) { color: var(--color-muted-foreground); }
+  .links-hint { margin: 8px 0 12px; }
+  /* Name, count, then Link when skills are missing; the path and the missing names span the row. */
+  .skill-row { grid-template-columns: 1fr auto auto; align-items: center; }
+  .skill-row > span:first-child { font-weight: 500; }
+  .skill-count { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+  /* With no Link beside it, the count still ends at the row's edge. */
+  .skill-count:not(.short) { grid-column: 2 / -1; justify-self: end; }
+  .skill-row > span.skill-count.short:not(.error) { color: var(--color-foreground); font-weight: 600; }
+  .skill-row .missing { grid-column: 1 / -1; }
+  .skill-row .missing summary { display: flex; align-items: center; gap: 6px; width: fit-content; cursor: pointer; list-style: none; color: var(--color-muted-foreground); }
+  .skill-row .missing ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+  .skill-row .missing li { padding: 2px 8px; font-size: var(--text-xs); background: var(--color-surface-2); border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
   .interval-value { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .interval-value input { width: 78px; }
   .folder-form { padding: 24px; margin-top: 16px; background: var(--color-surface); border-radius: var(--radius-lg); }
