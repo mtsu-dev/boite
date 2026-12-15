@@ -45,8 +45,9 @@ read as progress, not as answers, and stay in view. The scene holds the height
 of the tallest part seen at its width, so the segments do not move between
 parts. A local voice download in progress keeps the demonstration on dictation.
 Dictation ends with a draft to review; switching shows the next provider's
-answer. While playing, a scene has a still inner accent ring (a pulse over the
-whole picture repainted it every frame and held WebKit near a core) and
+answer. While playing, a scene has a still inner accent ring around the
+picture alone, not the playback row under it (a pulse over the whole picture
+repainted it every frame and held WebKit near a core) and
 hover/focus pause/replay controls; touch always shows controls. Pause holds the
 scene and its loop until resumed. Step dots provide progress.
 

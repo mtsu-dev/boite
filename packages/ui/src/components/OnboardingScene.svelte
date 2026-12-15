@@ -201,20 +201,25 @@
 
 <style>
   /* The frame's padding leaves room for the glow without moving the scene off the text column. */
-  figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 4px; border-radius: calc(var(--radius-lg) + 6px); container-type: inline-size; }
-  /* An inner accent glow while the scene plays, so it reads as an animation and not a picture. */
-  figure::after { content: ''; position: absolute; inset: 0; z-index: 3; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
+  figure { position: relative; margin: 8px -10px 0; padding: 8px 10px 0; container-type: inline-size; }
+  /*
+   * An inner accent ring while the scene plays, so it reads as an animation and not a picture.
+   * It rings the picture alone: around the whole figure it also took in the playback row,
+   * empty while the pointer is elsewhere, and its foot ran into the row under the scene.
+   */
+  .hold { position: relative; }
+  .hold::after { content: ''; position: absolute; inset: -8px -10px; z-index: 3; border-radius: calc(var(--radius-lg) + 6px); pointer-events: none; box-shadow: inset 0 0 0 1px var(--color-edge); opacity: 0; transition: opacity var(--dur-3) var(--ease-out-quint); }
   /* It holds still: pulsing over the whole picture, it repainted it on every frame and kept WebKit near a core. */
-  figure.playing::after { opacity: 1; }
-  /* Reserve a small row for playback so controls never cover the illustration: hidden, they rise no further than their margin. */
-  .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 2px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
+  figure.playing .hold::after { opacity: 1; }
+  /* Reserve a small row for playback, under the ring, so controls never cover the illustration: hidden, they rise no further than their margin. */
+  .controls { position: relative; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 28px; margin-top: 10px; opacity: 0; transform: translateY(-2px); transition: opacity var(--dur-2) var(--ease-out-quint), transform var(--dur-2) var(--ease-out-quint); }
   .controls > button { width: 28px; height: 28px; color: var(--color-muted-foreground); }
   .controls > button:hover { color: var(--color-foreground); }
   figure:hover .controls, figure:focus-within .controls, figure.paused .controls { opacity: 1; transform: none; }
   /* Without a pointer that hovers, the controls stay in view. */
   @media (hover: none) { .controls { opacity: 1; transform: none; } }
   /* A chained demo's parts stay in view: they are its progress, the pause and replay beside them still wait for the pointer. */
-  .controls:has(.chapters) { opacity: 1; transform: none; height: auto; margin-top: 6px; }
+  .controls:has(.chapters) { opacity: 1; transform: none; height: auto; }
   .controls:has(.chapters) > button { opacity: 0; transition: opacity var(--dur-2) var(--ease-out-quint); }
   figure:hover .controls > button, figure:focus-within .controls > button, figure.paused .controls > button { opacity: 1; }
   @media (hover: none) { .controls:has(.chapters) > button { opacity: 1; } }
