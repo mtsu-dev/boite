@@ -46,7 +46,7 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
       entry('meta-1', 'Muse Code subscription', null, []),
     ] },
     // API keys: a monthly budget counted in percent, a spending cap in dollars and a daily request allowance.
-    { providerId: 'mistral', name: 'Mistral', display: 'accounts', entries: [
+    { providerId: 'mistral-studio', name: 'Mistral', display: 'accounts', entries: [
       entry('mistral-1', 'Mistral · studio key', 'Vibe', [], { credits: [
         { id: 'mistral-vibe-monthly', label: 'Vibe Code monthly quota', unit: '%', remaining: 62, limit: null, used: 38, resetsAt: now + 11 * 24 * 3600_000 },
       ] }),
