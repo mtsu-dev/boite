@@ -100,11 +100,16 @@ for (const back of ['arrow', 'system'] as const) test(`Contacts goes back to the
   await settle();
   const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid=mobile-${id}]`)!;
   const current = () => document.querySelector('[data-testid=mobile-tabs] [aria-current=page]')?.getAttribute('data-testid');
-  for (const place of ['conversations', 'activity', 'limits', 'agents']) {
+  for (const [place, viaSettings] of [['conversations'], ['activity'], ['limits'], ['agents'], ['agents', true]] as const) {
     button(place).click(); await settle();
     expect(current()).toBe(`mobile-${place}`);
     button('contacts').click(); await settle();
     expect([store.page, current()]).toEqual(['home', undefined]);
+    if (viaSettings) {
+      button('settings').click(); await settle();
+      expect(store.page).toBe('settings');
+      store.showHome(); await settle(); // App.leaveSettings returns to Contacts.
+    }
     if (back === 'system') expect(answerBack()).toBe(true);
     else button('contacts-leave').click();
     await settle();
