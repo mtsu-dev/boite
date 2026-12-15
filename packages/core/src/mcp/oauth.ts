@@ -508,7 +508,9 @@ export class McpOAuth {
     const tokens = this.#live(id);
     if (tokens === undefined) return null;
     if (tokens.accessToken !== token) return tokens.accessToken;
-    return this.#renew(id, token, true);
+    // A background renewal it joined may fail for a while and keep the token that was just refused.
+    const next = await this.#renew(id, token, true);
+    return next === token ? null : next;
   }
 
   /** One renewal per server at a time: the requests that need it wait for the same one. */
@@ -550,6 +552,9 @@ export class McpOAuth {
       this.#schedule(id);
       return saved.accessToken;
     } catch (error) {
+      // Signed out or in again meanwhile: the refusal or the failure was about tokens that are gone.
+      const latest = this.#records().get(id);
+      if (latest?.lost || latest?.tokens?.refreshToken !== tokens.refreshToken) return this.#live(id)?.accessToken ?? null;
       if (error instanceof protocol.OAuthError && ['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(error.code ?? '')) {
         this.#lose(id);
         return null;
@@ -669,6 +674,7 @@ export class McpOAuth {
   close(final = true): void {
     if (final) this.#closed = true;
     for (const id of [...this.#pending.keys(), ...this.#starting.keys()]) this.#cancel(id);
-    for (const id of [...this.#renewals.keys()]) this.#unschedule(id);
+    // A pause of the policy keeps the pace of the retries: turning MCP back on does not renew sooner.
+    for (const id of [...this.#renewals.keys()]) this.#unschedule(id, final);
   }
 }
