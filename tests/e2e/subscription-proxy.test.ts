@@ -116,7 +116,7 @@ test('disabled mode retains the native glance; Douane brings its quota bars and 
   // Limits shows Douane's own entries, grouped by provider, instead of its dashboard.
   await openLimitsTab(page);
   await page.waitFor('document.querySelectorAll("[data-testid=gateway-quotas]").length === 6');
-  expect(await page.evaluate('Array.from(document.querySelectorAll("[data-testid=gateway-quotas]"), group => group.dataset.provider)')).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral', 'openrouter']);
+  expect(await page.evaluate('Array.from(document.querySelectorAll("[data-testid=gateway-quotas]"), group => group.dataset.provider)')).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral-studio', 'openrouter']);
   expect(await page.text('[data-testid=gateway-quotas][data-provider=meta]')).toContain('Muse Code subscription');
   expect(await page.evaluate('document.querySelectorAll("[data-testid=gateway-quotas][data-provider=meta] [role=meter]").length')).toBe(0);
   await expectNativeOpenCodeGo();
