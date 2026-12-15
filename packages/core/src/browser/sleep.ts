@@ -143,14 +143,28 @@ export class TabSleep<T extends Sleeper> {
   }
 
   /**
-   * Ends the page's renderer for the memory guard; its next use loads it
-   * again. `chrome://kill` ends it at once: `Page.crash` crashes it, which
-   * writes a crash report and, on a loaded CI runner, left the page stalled.
-   * Resumed first, as a frozen page holds its renderer's tasks back.
+   * Ends the renderer of a spare tab and the tabs that share it (`linked`) for
+   * the memory guard; their next use loads them again. They count as unloaded
+   * at once, so the guard's next sample does not pick them again. The page is
+   * resumed first, as a frozen page holds its renderer's tasks back, then
+   * sent to `chrome://kill`, which ends it at once: `Page.crash` crashed it,
+   * writing a crash report, and on a loaded CI runner left the page stalled.
+   * It holds each tab's turn: a use that comes meanwhile waits, and finds the
+   * pages asleep as they were, not ended.
    */
-  unload(tab: T): void {
-    void tab.page.send('Page.setWebLifecycleState', { state: 'active' }, 2000).catch(() => {})
-      .then(() => tab.page.send('Page.navigate', { url: 'chrome://kill' }, 2000)).catch(() => {});
+  unload(tabs: T[]): Promise<void> {
+    for (const tab of tabs) this.crashed(tab);
+    const page = tabs[0]!.page;
+    const run = async () => {
+      await page.send('Page.setWebLifecycleState', { state: 'active' }, this.stepMs).catch(() => {});
+      if (tabs.every(tab => tab.sleep.uses === 0 && !this.#held(tab) && !this.#turnHolds(tab))) {
+        await page.send('Page.navigate', { url: 'chrome://kill' }, this.stepMs).catch(() => {});
+        return;
+      }
+      await page.send('Page.setWebLifecycleState', { state: 'frozen' }, this.stepMs).catch(() => {});
+      for (const tab of tabs) Object.assign(tab.sleep, { crashed: false, asleep: true });
+    };
+    return tabs.reduceRight<() => Promise<void>>((next, tab) => () => this.#queue(tab, next), run)();
   }
 
   /**

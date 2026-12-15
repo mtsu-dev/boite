@@ -74,6 +74,8 @@ export class MemoryGuard {
     for (const { process: victim, reason, limitBytes } of result.kills) {
       const stopped = this.reliefs.shed(victim) ?? kill(victim);
       if (stopped === false) continue;
+      // A scope's own relief frees something new each time: no repeat of the same process to give up on.
+      if (stopped !== true) this.policy.repeats.delete(victim.threadId);
       const what = stopped === true ? { pid: victim.pid, exe: victim.exe, bytes: victim.bytes } : stopped;
       this.#bus.emit('resources.memory', { threadId: victim.threadId, kind: 'killed', ...what, reason, limitBytes, state: this.state, at });
     }

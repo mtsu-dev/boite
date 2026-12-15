@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 import { decideMemory, initialMemoryPolicy, type MemorySample } from '../src/memory-guard-logic.ts';
 import { MemoryGuard, memoryNotice } from '../src/memory-guard.ts';
 import { Bus } from '../src/bus.ts';
@@ -52,9 +52,17 @@ describe('memory policy', () => {
     expect({ sheds, kills }).toEqual({ sheds: 1, kills: 0 });
     expect(events).toContainEqual(expect.objectContaining({ kind: 'killed', threadId: 'system:browser', exe: 'default browser tab', reason: 'machine' }));
     expect(events).not.toContainEqual(expect.objectContaining({ kind: 'killed', pid: 11 }));
+    // Still short, it goes on unloading one sleeping tab per pause, past the three stops that give up on one process.
+    try {
+      for (let i = 1; i <= 5; i++) {
+        setSystemTime(new Date(Date.now() + 4000));
+        guard.sample(750 * MB, browser(), () => { kills++; return true; });
+      }
+    } finally { setSystemTime(); }
+    expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
     spare = false;
     guard.sample(750 * MB, browser(), () => { kills++; return true; });
-    expect({ sheds, kills }).toEqual({ sheds: 1, kills: 0 });
+    expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
     expect(events).toContainEqual(expect.objectContaining({ event: 'memory.nothing-killable', threadId: 'system:browser' }));
     bus.dispose();
   });
