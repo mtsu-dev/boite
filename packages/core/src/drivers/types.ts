@@ -189,12 +189,8 @@ export interface DriverCapabilities {
    * pause (`threads/auto-compact.ts`).
    */
   stepSwap?: boolean;
-  /**
-   * The agent compacts in the background by itself while the thread's
-   * `backgroundCompaction` setting is on, for this provider and account
-   * environment: the core makes no copy of the thread (`threads/background-compact.ts`).
-   */
-  ownBackgroundCompaction?(provider: ProviderDescriptor, accountEnv: Record<string, string>): boolean;
+  /** The running session owns background compaction from the start of the band. */
+  ownBackgroundCompaction?(threadId: ThreadId): boolean;
   /**
    * Appends what came after `from` in the source session's own transcript to
    * session `into`'s, entries whole (`drivers/claude/splice.ts`), for a swap

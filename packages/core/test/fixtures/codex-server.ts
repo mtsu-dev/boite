@@ -140,7 +140,8 @@ function hitLimitOnce(marker: string): boolean {
 /** The `model_provider` this process was started with, `openai` without one, as the real server reads it. */
 function providerOf(): string {
   const flag = process.argv.find(arg => arg.startsWith('model_provider='));
-  return flag === undefined ? 'openai' : JSON.parse(flag.slice('model_provider='.length)) as string;
+  if (flag !== undefined) return JSON.parse(flag.slice('model_provider='.length)) as string;
+  return JSON.parse(process.env['CODEX_FAKE_CONFIG'] ?? '{}').model_provider ?? 'openai';
 }
 
 /**
@@ -886,7 +887,7 @@ function handle(method: string, raw: unknown): unknown {
         `thread/start approvalPolicy=${textOf(params['approvalPolicy'])} sandbox=${textOf(params['sandbox'])} model=${textOf(params['model'])}${ephemeral ? ' ephemeral' : ''}`,
       );
       recordProvider(threadId);
-      const opened = { thread: threadRecord(), model: 'fake-codex', modelProvider: 'fake', serviceTier: null };
+      const opened = { thread: threadRecord(), model: 'fake-codex', modelProvider: providerOf(), serviceTier: null };
       const startupGate = process.env['CODEX_FAKE_STARTUP_GATE'];
       if (startupGate) return waitForGate(startupGate).then(() => opened);
       // `CODEX_FAKE_SLOW_START=<ms>`: an app-server slow to open its thread.
@@ -934,7 +935,7 @@ function handle(method: string, raw: unknown): unknown {
           throw new Error(`session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it.`);
         }
         // `CODEX_FAKE_RESUMED_MODEL`: the model the resumed session keeps, which can differ from what config/read names.
-        return { thread: threadRecord(), model: process.env['CODEX_FAKE_RESUMED_MODEL'] ?? 'fake-codex', modelProvider: 'fake', serviceTier: null };
+        return { thread: threadRecord(), model: process.env['CODEX_FAKE_RESUMED_MODEL'] ?? 'fake-codex', modelProvider: providerOf(), serviceTier: null };
       };
       // `CODEX_FAKE_RESUME_USAGE=1`: Codex sends its kept token info again soon after the thread resumes, before any turn.
       if (process.env['CODEX_FAKE_RESUME_USAGE'] === '1') setTimeout(() => { if (keptUsage()) notify('thread/tokenUsage/updated', { threadId, tokenUsage: keptUsage() }); log('resume usage sent'); }, 20);
