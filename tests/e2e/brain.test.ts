@@ -229,11 +229,11 @@ test('skills in each agent list the missing ones and Link fills an agent at desk
   await capture('brain-skills-desktop.png');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
   await page.waitFor(`document.querySelector('${id('brain-skill-links')}')`);
-  expect(await page.evaluate('document.documentElement.scrollWidth <= 390')).toBe(true);
   // The phone layout draws the page again: the missing names open again there.
   await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}').length === 4`);
   await page.evaluate(`const missing = document.querySelectorAll('${id('brain-skill-row')}')[3].querySelector('${id('brain-skill-missing')}'); if (!missing.open) missing.querySelector('summary').click()`);
   await page.waitFor(`document.querySelectorAll('${id('brain-skill-row')}')[3].querySelector('${id('brain-skill-missing')}').open`);
+  expect(await page.evaluate('document.documentElement.scrollWidth <= 390')).toBe(true);
   await page.evaluate(`document.querySelector('${id('brain-skill-links')}').scrollIntoView({ block: 'start' })`);
   await capture('brain-skills-phone.png');
   await page.click(id('brain-skill-link-pi'));

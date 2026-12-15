@@ -18,6 +18,7 @@ import { sweepMergedPrFixtures } from './merged-pr-archive';
 import { autoTitle } from './titles';
 import { resumedAccountSession } from './account-sessions';
 import type { FakeContext } from './context';
+import { fakeJobWakesPrompted } from './job-wakes';
 
 export async function stopTurn(ctx: FakeContext, threadId: ThreadId): Promise<boolean> {
   pauseActivity(ctx, ctx.thread(threadId));
@@ -60,7 +61,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
   assertFakeMachineWritable(thread);
   const refusal = refuseTurn(ctx, thread, queuedTurn);
   if (refusal) throw refusal;
-  if (!automatic && !operation) cancelFakeMachineMoveForInput(ctx, thread);
+  if (!automatic && !operation) { cancelFakeMachineMoveForInput(ctx, thread); fakeJobWakesPrompted(ctx, threadId); }
   // The agent names what it takes on its first turn, the way the echo driver
   // does: the list is the agent's, so it only exists once one has run.
   if (thread.commands.length === 0) {

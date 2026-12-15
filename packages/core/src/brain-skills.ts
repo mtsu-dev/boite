@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, symlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { BrainEntry, BrainSkillCoverage, BrainSkillHarness } from '@boite/contracts';
 import { messageOf } from './errors.ts';
-import type { BrainProfiles } from './brain-links.ts';
+import { profileFolders, profilePath, type BrainProfiles } from './brain-links.ts';
 
 /** A harness's own skills folder, and what shows it is used on this machine. */
 export interface SkillTarget { harness: BrainSkillHarness; name: string; path: string; profile: string; command: string }
@@ -17,16 +17,11 @@ function present(path: string): boolean {
 }
 
 /**
- * Where each harness lists skills by itself: the same profile folders and
- * overrides as the global AGENTS.md links (`brain-links.ts`).
+ * Where each harness lists skills by itself: the `skills` folder in the
+ * profile folder the global AGENTS.md links use (`profileFolders`).
  */
-export function skillTargets({ home, env }: BrainProfiles): SkillTarget[] {
-  const base = (key: string, fallback: string) => env[key] || fallback;
-  const claude = base('CLAUDE_CONFIG_DIR', join(home, '.claude'));
-  const codex = base('CODEX_HOME', join(home, '.codex'));
-  const opencode = join(base('XDG_CONFIG_HOME', join(home, '.config')), 'opencode');
-  const pi = base('PI_CODING_AGENT_DIR', join(home, '.pi', 'agent'));
-  const grok = base('GROK_HOME', join(home, '.grok'));
+export function skillTargets(profiles: BrainProfiles): SkillTarget[] {
+  const { claude, codex, opencode, pi, grok } = profileFolders(profiles);
   return [
     { harness: 'claude', name: 'Claude Code', profile: claude, path: join(claude, 'skills'), command: 'claude' },
     { harness: 'codex', name: 'Codex', profile: codex, path: join(codex, 'skills'), command: 'codex' },
@@ -49,9 +44,9 @@ export function brainSkillFolders(root: string, entries: readonly BrainEntry[]):
 }
 
 /** Whether the owner uses that harness here: its profile folder exists, or its command is on the PATH. */
-function used(target: SkillTarget, env: BrainProfiles['env']): boolean {
+function used(target: SkillTarget, profiles: BrainProfiles): boolean {
   if (present(target.profile)) return true;
-  return Bun.which(target.command, { PATH: env['PATH'] ?? env['Path'] ?? '' }) !== null;
+  return Bun.which(target.command, { PATH: profilePath(profiles) }) !== null;
 }
 
 /** Per-harness coverage of the brain's skills, with the last Link error of each kept until its next Link. */
@@ -62,7 +57,7 @@ export class BrainSkillLinks {
 
   status(root: string, entries: readonly BrainEntry[]): BrainSkillCoverage[] {
     const skills = brainSkillFolders(root, entries);
-    return skillTargets(this.profiles).filter(target => used(target, this.profiles.env)).map(target => this.#coverage(target, skills));
+    return skillTargets(this.profiles).filter(target => used(target, this.profiles)).map(target => this.#coverage(target, skills));
   }
 
   #coverage(target: SkillTarget, skills: Map<string, string>): BrainSkillCoverage {

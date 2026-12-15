@@ -537,6 +537,7 @@ describe('proof', () => {
     tool('older', turn.id, 'bun test', 'bun test v1\n 12 pass, 0 fail\n');
     tool('newer', turn.id, 'bun test a.test.ts', ' 12 pass, 0 fail\nRan 12 tests');
     tool('other', turn.id, 'git status', 'nothing to commit');
+    tool('single', turn.id, 'bun run check', 'PASS');
   });
 
   test('without a message ID it cites the newest output holding the line', async () => {
@@ -549,6 +550,13 @@ describe('proof', () => {
     expect([captured.code, captured.err]).toEqual([0, '']);
     expect(cited(captured.out)).toEqual(['other']);
     expect((JSON.parse(captured.out) as Message).parts.some(part => part.type === 'file' && part.source === 'src/a.ts')).toBe(true);
+  });
+
+  test('a one-word line with a capture is retried as the line once the core finds no such message', async () => {
+    const run = await boite(['proof', 'PASS', 'Windows unchecked.', 'src/a.ts', '--json']);
+    expect([run.code, run.err]).toEqual([0, '']);
+    expect(cited(run.out)).toEqual(['single']);
+    expect((JSON.parse(run.out) as Message).parts.some(part => part.type === 'file' && part.source === 'src/a.ts')).toBe(true);
   });
 
   test('the older form still names its message', async () => {

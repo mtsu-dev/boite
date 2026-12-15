@@ -234,6 +234,10 @@ exists in any form, a dangling link included. Missing names are sorted.
 | pi | `~/.pi/agent/skills` | `PI_CODING_AGENT_DIR` |
 | Grok | `~/.grok/skills` | `GROK_HOME` |
 
+Both these folders and the Global AGENTS.md links derive from
+`profileFolders` in `packages/core/src/brain-links.ts`, so an override added
+there applies to both.
+
 A harness gets a row only when its profile folder exists or its command
 (`claude`, `codex`, `opencode`, `pi`, `grok`) is on the core's `PATH`.
 The field appears once a brain folder is connected, independent of automatic

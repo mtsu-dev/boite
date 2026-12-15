@@ -1,4 +1,4 @@
-import { JOB_WAKE_ID_MAX, JOB_WAKE_SEEN, JOB_WAKE_TEXT_MAX, type JobWakeResult, type ThreadId, type ThreadSummary, type Turn } from '@boite/contracts';
+import { JOB_WAKE_ID_MAX, JOB_WAKE_PENDING_MAX, JOB_WAKE_SEEN, jobWakePrompt, jobWakeText, type JobWakeResult, type ThreadId, type ThreadSummary, type Turn } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
 import { isAgentHeld } from '../agents/runtime.ts';
@@ -15,8 +15,6 @@ export const JOB_WAKE_TIMING = { settleMs: 300, startDelayMs: 3_000 };
 const KEY = 'job-wakes';
 /** The conversation's label for the turn a job wake opens (`chat.wakeJobEnded` in the UI). */
 export const JOB_WAKE_LABEL = 'Job ended';
-/** Jobs whose text one busy thread keeps; past it, a job is named without its text. */
-const PENDING_MAX = 20;
 /** A BoiteOS job id: letters, digits and `._:-`. */
 const JOB_ID = /^[\w.:-]+$/;
 
@@ -123,10 +121,10 @@ export class JobWakes {
       this.#log('info', threadId, `BoiteOS job ${job} ended again; its wake was already taken`, 'duplicate', job);
       return { outcome: 'duplicate' };
     }
-    const body = capped(text.trim());
+    const body = jobWakeText(text.trim());
     if (body.length === 0) return ignored('empty text');
     entry.seen = [...entry.seen, job].slice(-JOB_WAKE_SEEN);
-    entry.pending.push({ job, text: entry.pending.length < PENDING_MAX ? body : '', at: Date.now() });
+    entry.pending.push({ job, text: entry.pending.length < JOB_WAKE_PENDING_MAX ? body : '', at: Date.now() });
     record[threadId] = entry;
     this.#save(record);
     this.#log('info', threadId, `BoiteOS job ${job} ended; its wake is taken`, 'taken', job, { bytes: Buffer.byteLength(body) });
@@ -173,7 +171,7 @@ export class JobWakes {
     const jobs = entry.pending.map(wake => wake.job);
     try {
       // Taken off the record in the commit that queues its turn: a core that dies under the start neither loses it nor sends it twice.
-      const turn = this.threads.startTurn(threadId, { prompt: wakePrompt(entry.pending, this.#core.delegation.delegated(threadId)), display: JOB_WAKE_LABEL },
+      const turn = this.threads.startTurn(threadId, { prompt: jobWakePrompt(entry.pending, this.#core.delegation.delegated(threadId)), display: JOB_WAKE_LABEL },
         { kind: 'background' }, { persistAdmission: () => this.#consume(threadId, jobs) });
       this.#log('info', threadId, `Turn ${turn.id} opens on ${jobs.length === 1 ? `BoiteOS job ${jobs[0]}` : `BoiteOS jobs ${jobs.join(', ')}`}`, 'started', jobs.join(','), { turnId: turn.id, jobs: jobs.length });
       return turn;
@@ -200,13 +198,14 @@ export class JobWakes {
   }
 
   /** The thread's pending wakes go; the job ids it took stay, so a retry is still a duplicate. */
-  #cancel(threadId: ThreadId, reason: string): void {
+  #cancel(threadId: ThreadId, reason: string): boolean {
     const record = this.#load();
     const entry = record[threadId];
-    if (!entry?.pending.length) return;
+    if (!entry?.pending.length) return false;
     record[threadId] = { pending: [], seen: entry.seen };
     this.#save(record);
     this.#log('info', threadId, `BoiteOS job wakes are cancelled: ${reason}`, 'cancelled', entry.pending.map(wake => wake.job).join(','));
+    return true;
   }
 
   /** The thread is over here: its pending wakes and the ids it took go. */
@@ -221,9 +220,9 @@ export class JobWakes {
     if (entry.pending.length) this.#log('info', threadId, `BoiteOS job wakes are dropped: ${reason}`, 'dropped', entry.pending.map(wake => wake.job).join(','));
   }
 
-  /** Stop (`stop-work.ts`): the pending wakes go, and new ones are ignored until the user writes. */
-  stopped(threadId: ThreadId): void {
-    this.#cancel(threadId, 'the thread was stopped');
+  /** Stop (`stop-work.ts`): the pending wakes go, and new ones are ignored until the user writes. Whether one went. */
+  stopped(threadId: ThreadId): boolean {
+    return this.#cancel(threadId, 'the thread was stopped');
   }
 
   /** The owner's pause, or Stop until the user's next prompt, even with coordination off. */
@@ -271,24 +270,4 @@ function valid(value: Record<string, unknown>): Record_ {
     };
   }
   return record;
-}
-
-/** At most `JOB_WAKE_TEXT_MAX` bytes of UTF-8, with a note on what was cut. */
-export function capped(text: string): string {
-  const bytes = Buffer.from(text, 'utf8');
-  if (bytes.byteLength <= JOB_WAKE_TEXT_MAX) return text;
-  const note = `\n[cut: ${bytes.byteLength - JOB_WAKE_TEXT_MAX} more bytes]`;
-  return bytes.subarray(0, JOB_WAKE_TEXT_MAX).toString('utf8').replace(/�+$/, '') + note;
-}
-
-/** What the agent reads: one section per job, oldest first. */
-export function wakePrompt(pending: readonly Pending[], delegated: boolean): string {
-  const one = pending.length === 1;
-  return [
-    one
-      ? 'A BoiteOS job this thread started ended; BoiteOS has marked it read. Act on its result, or end your turn if you already have it.'
-      : `${pending.length} BoiteOS jobs this thread started ended; BoiteOS has marked them read. Act on their results, or end your turn if you already have them.`,
-    ...pending.map(wake => `\nJob ${wake.job}:\n${wake.text || `(its text is left out: more than ${PENDING_MAX} jobs ended while this thread was busy)`}`),
-    ...(delegated ? ['\nYour answer to this turn goes to your parent\'s conversation, as your answers to its tasks do.'] : []),
-  ].join('\n');
 }

@@ -394,12 +394,12 @@ export class BrainStore {
     if (!SKILL_HARNESSES.includes(harness)) throw invalidParams(`brain.linkSkills.harness ${String(harness)}: expected one of ${SKILL_HARNESSES.join(', ')}`, { field: 'harness' });
     const { path } = this.config();
     if (!path) throw refused('brain.linkSkills: connect a brain folder first; its skills are what gets linked');
-    const listed = (await this.status()).skills?.some(row => row.harness === harness);
-    if (!listed) {
+    const entries = this.current(path).entries;
+    if (!this.skillLinks.status(path, entries).some(row => row.harness === harness)) {
       const target = skillTargets(this.#profiles).find(candidate => candidate.harness === harness)!;
       throw refused(`brain.linkSkills: ${target.profile} does not exist and ${target.name} is not installed on this machine`, { field: 'harness' });
     }
-    this.skillLinks.link(harness, path, this.current(path).entries);
+    this.skillLinks.link(harness, path, entries);
     return this.status();
   }
 

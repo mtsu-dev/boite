@@ -4,7 +4,7 @@ import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
-import { fakeJobWake } from './job-wakes';
+import { fakeJobWake, fakeJobWakesStopped } from './job-wakes';
 import { dismissMergedPr } from './merged-pr-archive';
 import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
 import { assertIdleFamily } from './completion';
@@ -753,7 +753,9 @@ export function threadMethods(ctx: FakeContext) {
       if (cancelLimitRetry(thread, 'the user stopped the thread') || plannedRetry) { thread.retry = null; ctx.touch(thread); }
       const unwatched = thread.pullRequestWatches?.length ?? 0;
       if (unwatched > 0) { thread.pullRequestWatches = []; ctx.emit('thread.updated', structuredClone(toSummary(thread))); }
-      const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0;
+      // As the core's `stopThreadWork`: a dropped job wake counts as stopped work.
+      const wakeDropped = fakeJobWakesStopped(ctx, thread.id);
+      const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0 || wakeDropped;
       // As the core: Stop on an idle thread ends what it still runs in the background.
       if (!stopped && (thread.background?.length ?? 0) > 0) {
         ctx.setBackground(thread, [], 'session-ended');

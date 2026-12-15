@@ -2,10 +2,10 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AGENT_ENV, JOB_WAKE_SEEN, type Turn } from '@boite/contracts';
+import { AGENT_ENV, JOB_WAKE_SEEN, jobWakePrompt, jobWakeText, type Turn } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { Core } from '../src/core.ts';
-import { JOB_WAKE_TIMING, capped, wakePrompt } from '../src/threads/job-wakes.ts';
+import { JOB_WAKE_TIMING } from '../src/threads/job-wakes.ts';
 import { echoThread, removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 
 let harness: TestCore | undefined;
@@ -123,6 +123,20 @@ test('with coordination off, Stop drops the kept wakes and ignores new ones unti
   expect((await client.call('threads.jobWake', { threadId, job: 'j3', text: 'done' })).outcome).toBe('started');
 });
 
+test('Stop on an idle thread whose wake is still queued reports it stopped', async () => {
+  // The wake waits past the turn end, so the thread is idle with it still queued.
+  JOB_WAKE_TIMING.settleMs = 60_000;
+  const { client, threadId } = await thread();
+  const first = client.next('turn.finished', turn => turn.threadId === threadId, 10_000);
+  await client.call('turns.start', { threadId, prompt: 'work [sleep:300]' });
+  expect(await client.call('threads.jobWake', { threadId, job: 'j1', text: 'done' })).toEqual({ outcome: 'queued' });
+  await first;
+  await waitFor(() => !harness!.core.threads.isBusy(threadId));
+  expect(harness!.core.jobWakes.pending(threadId)).toEqual(['j1']);
+  expect(await client.call('turns.stop', { threadId })).toMatchObject({ stopped: true });
+  expect(harness!.core.jobWakes.pending(threadId)).toEqual([]);
+});
+
 test('a delegated agent with a queued wake is not retired before its wake turn', async () => {
   JOB_WAKE_TIMING.settleMs = 50;
   const { client, threadId: root } = await thread();
@@ -184,9 +198,9 @@ test('boite threads job-wake prints one outcome line, and refuses the agent envi
 
 test('the wake text is capped and a delegated agent is told where its answer goes', () => {
   const long = 'x'.repeat(20_000);
-  const cut = capped(long);
+  const cut = jobWakeText(long);
   expect(Buffer.byteLength(cut)).toBeLessThan(8 * 1024 + 64);
   expect(cut).toEndWith('[cut: 11808 more bytes]');
-  expect(wakePrompt([{ job: 'j1', text: 'ok', at: 0 }], true)).toContain('goes to your parent\'s conversation');
+  expect(jobWakePrompt([{ job: 'j1', text: 'ok' }], true)).toContain('goes to your parent\'s conversation');
   expect(JOB_WAKE_SEEN).toBe(200);
 });

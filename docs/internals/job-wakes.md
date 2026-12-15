@@ -49,12 +49,15 @@ boite threads job-wake <thread-id> <job-id>      # wake text on stdin, at most 1
   in the UI strings). Its prompt opens with "A BoiteOS job this thread started
   ended; BoiteOS has marked it read. Act on its result, or end your turn if
   you already have it." followed by `Job <id>:` and the text, cut at 8 KiB
-  (`JOB_WAKE_TEXT_MAX`) with a note. A busy thread keeps its wakes until
-  `turn.finished`, then gets one turn carrying every pending job, oldest
-  first; past 20 pending jobs a job is named without its text.
+  of UTF-8 (`JOB_WAKE_TEXT_MAX`) with a note. A busy thread keeps its wakes
+  until `turn.finished`, then gets one turn carrying every pending job, oldest
+  first; past 20 pending jobs (`JOB_WAKE_PENDING_MAX`) a job is named without
+  its text. The cut and the prompt are `jobWakeText` and `jobWakePrompt` in
+  `packages/contracts/src/job-wakes.ts`, shared with the fake client.
 - **Holds**: the user's pause, or Stop until the user's next prompt (the
   `background-loss-hold:` setting, so coordination off holds too), drops
-  pending wakes and ignores new ones; a blocked machine move
+  pending wakes and ignores new ones (a Stop that drops one reports
+  `stopped`); a blocked machine move
   keeps them until the move fails or the next turn end; an agent turn held by
   `AgentRuntime.admit` waits for `whenAdmitted`; an archive or a removal drops
   the thread's entry, ids included.
