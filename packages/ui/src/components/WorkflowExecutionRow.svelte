@@ -9,9 +9,10 @@
   import { workspace } from '../lib/workspace.svelte';
   import AgentExecutionRow from './AgentExecutionRow.svelte';
 
-  let { store, node, profiles, step, instance, compact = false, showOutcome = false, titleAside }: {
+  /** `held`: a checkpoint holding its live run, said on its card whatever else the card shows. */
+  let { store, node, profiles, step, instance, compact = false, showOutcome = false, held = false, titleAside }: {
     store: Store; node: WorkflowNode; profiles: DelegationProfile[]; step?: WorkflowStepPlan;
-    instance?: WorkflowInstance; compact?: boolean; showOutcome?: boolean; titleAside?: Snippet;
+    instance?: WorkflowInstance; compact?: boolean; showOutcome?: boolean; held?: boolean; titleAside?: Snippet;
   } = $props();
 
   const execution = $derived(instance ?? node.instances.find(entry => entry.providerId != null) ?? node.instances[0]);
@@ -33,7 +34,7 @@
 
 <AgentExecutionRow title={instance?.label || (instance && instance.key !== node.id ? instance.key : stepTitle(node))} subtitle={step?.model}
   route={route ? executionRoute(executionStore, route) : null} {context} {requested}
-  mark={workflowTone(status)} outcome={showOutcome || status === 'skipped' ? strings.workflow.stepStatus[status] : null}
+  mark={workflowTone(status)} outcome={held ? strings.workflow.held : showOutcome || status === 'skipped' ? strings.workflow.stepStatus[status] : null}
   {status} {...timing} {tokens} {compact} {titleAside}
   effortTestId="workflow-effort" contextTestId="workflow-context" tokensTestId="workflow-node-tokens">
   {#snippet chips()}{#if pendingRoute}<span class="ui-label">{strings.workflow.routeRequested}</span>{/if}{/snippet}

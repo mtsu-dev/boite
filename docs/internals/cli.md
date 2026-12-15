@@ -627,6 +627,7 @@ boite delegate result <thread-id> <turn-id> [offset] [--limit <characters>]
 boite delegate stop [thread-id|council-id]
 boite delegate resume [thread-id]
 boite workflow help|check|run|list|extend|pause|resume|stop|retry
+boite workflow edit|skip|continue <run-id> ...
 boite workflow show <run-id> [<step-or-execution>|--details]
 boite workflow output|templates|save|start
 boite help
