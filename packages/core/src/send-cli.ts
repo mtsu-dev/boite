@@ -6,9 +6,11 @@
  *   letter, which also answers the question a child waits on (`delegate send`);
  * - for a mochi, a thread of its projects: its direction (`thread send`);
  * - any other thread: a coordination letter (`threads send`).
- * The core alone knows whether two threads are parent and child: the
- * delegation letter is tried first, and its refusal naming `toThreadId`
- * means they are not. `threads send|reply`, `delegate send` and `thread send` still work.
+ * The core alone knows whether two threads are parent and child: for a bare
+ * thread id the delegation letter is tried first, and its refusal naming
+ * `toThreadId` means they are not. `<machine>/<thread-id>` takes it only for a
+ * child running on that machine, so a wrong machine never reaches a child here.
+ * `threads send|reply`, `delegate send` and `thread send` still work.
  */
 import { RpcErrorCode, type AgentLetter } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
@@ -25,7 +27,8 @@ export interface SendRoutes {
   thread(words: string[]): Promise<void>;
 }
 
-const LETTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Thread ids start with `thr_`; anything else without a machine is a letter id (a UUID, a group bot's `gb-...`). */
+const letterId = (bare: string) => !bare.includes('/') && !bare.startsWith('thr_');
 const machineKey = (name: string) => name.replace(/\s+/g, '-').toLowerCase();
 
 /** The core refused a delegation letter because the two threads are not parent and child. */
@@ -46,7 +49,7 @@ export async function sendCommand(client: CoreClient, threadId: string, rest: st
     print(delegateLetterLines(letter), letter);
   };
 
-  if (LETTER_ID.test(bare)) {
+  if (letterId(bare)) {
     const view = await client.call('collaboration.get', { threadId });
     const incoming = (letter: AgentLetter) => letter.id === bare && letter.to.threadId === threadId;
     if (view.messages.some(letter => incoming(letter) && letter.to.coreId === view.self.coreId)) return routes.threads(['reply', bare, text]);
@@ -56,12 +59,20 @@ export async function sendCommand(client: CoreClient, threadId: string, rest: st
   }
 
   const { target, machine } = targetOf(bare);
-  try {
-    return await delegate(target);
-  } catch (error) {
-    if (!unlinked(error, target)) throw error;
+  if (machine === undefined || await childOn(client, threadId, target, machine)) {
+    try {
+      return await delegate(target);
+    } catch (error) {
+      if (!unlinked(error, target)) throw error;
+    }
   }
   return await mochiThread(client, threadId, target, machine) ? routes.thread(['send', bare, text]) : routes.threads(['send', to, text]);
+}
+
+/** Whether `target` is a direct child of this thread running on `machine`. */
+async function childOn(client: CoreClient, threadId: string, target: string, machine: string): Promise<boolean> {
+  const { agents } = await client.call('delegation.get', { threadId });
+  return agents.some(child => child.thread.id === target && child.machine !== undefined && machineKey(child.machine.name) === machineKey(machine));
 }
 
 /**
@@ -80,5 +91,7 @@ async function mochiThread(client: CoreClient, threadId: string, target: string,
   if (there.length === 0) return false;
   const { agents } = await client.call('collaboration.directory', { threadId });
   const found = agents.find(agent => agent.threadId === target && machineKey(agent.machine) === machineKey(machine));
-  return !found || there.some(project => project.name === found.project);
+  // A project of another machine is listed as `<machine>/<name>`; the directory names it bare.
+  const bareName = (name: string) => name.slice(name.indexOf('/') + 1);
+  return !found || there.some(project => bareName(project.name) === found.project);
 }

@@ -61,7 +61,7 @@ interface Pending {
   reject: (error: Error) => void;
 }
 
-class RpcCallError extends Error {
+export class RpcCallError extends Error {
   constructor(readonly rpc: RpcError) {
     super(rpc.message);
     this.name = 'RpcCallError';

@@ -63,6 +63,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   const [command, action] = parsed.positional;
   if (isControlCommand(parsed)) return true;
   if (command === 'projects') return true;
+  // `boite send` from a terminal queues the owner's prompt in the thread it names.
+  if (command === 'send') return true;
   // What the user sees is the owner's own to read from a terminal: no thread is needed.
   if (command === 'state') return true;
   // BoiteOS names the thread a job of it ended for: `threads job-wake <thread-id> <job-id>`.
@@ -86,7 +88,7 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
                                  from a thread that is not a mochi's, any thread
                                  boite threads lists, by its address there
   thread send <id> <text> [--request-id <id>]
-                                 queue the owner's prompt, or send an agent's message
+                                 queue the owner's prompt in a thread
   thread done <id>               put a thread that is not at work in Done
                                  (without <id>: this one, once this turn ends)
   thread stop|archive|unarchive|remove <id>   (remove: owner only)
