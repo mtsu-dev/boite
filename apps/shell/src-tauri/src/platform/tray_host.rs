@@ -16,7 +16,7 @@ pub(crate) fn present() -> bool { true }
 /// such as KDE, XFCE or waybar, or GNOME with its extension, draws the icons.
 #[cfg(target_os = "linux")]
 fn status_notifier_host() -> bool {
-    use gio::glib::{ToVariant, VariantTy};
+    use gio::glib::{prelude::ToVariant, VariantTy};
     let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else { return false };
     bus.call_sync(
         Some("org.kde.StatusNotifierWatcher"),
