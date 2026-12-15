@@ -81,11 +81,11 @@ pick_release() {
 # Writes the chosen release of channel $1 to $2: the tag on the first line, then its asset names.
 release_of() {
   if [ "$1" = stable ]; then
-    fetch "$api_base/releases/latest" "$tmp/release-$1.json" 2>/dev/null ||
+    fetch "$api_base/releases/latest" "$tmp/release-$1.json" ||
       return 1
     pick_release first < "$tmp/release-$1.json" > "$2"
   else
-    fetch "$api_base/releases?per_page=20" "$tmp/release-$1.json" 2>/dev/null ||
+    fetch "$api_base/releases?per_page=20" "$tmp/release-$1.json" ||
       return 1
     pick_release nightly < "$tmp/release-$1.json" > "$2"
   fi
@@ -327,6 +327,7 @@ main() {
   case "$channel" in stable | nightly) ;; *) fail "BOITE_CHANNEL must be stable or nightly, not $channel" ;; esac
 
   detect_system
+  command -v awk >/dev/null 2>&1 || fail "needs awk to read release information; found none"
   choose_kind
   tmp=$(mktemp -d 2>/dev/null || mktemp -d -t boite-install)
   trap cleanup EXIT

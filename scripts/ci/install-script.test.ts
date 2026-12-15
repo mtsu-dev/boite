@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 const SCRIPT = join(import.meta.dir, '..', 'install', 'install.sh');
 const PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const PWSH = Bun.which('pwsh');
+const AWK = Bun.which('awk');
 const STABLE = 'v2.0.0';
 const NIGHTLY = 'v2.1.0-nightly.20261214.1';
 const DRAFT = 'v2.1.0-nightly.20261215.1';
@@ -140,7 +141,7 @@ const cases: { os: string; arch: string; args: string[]; kind: string; linux: bo
   { os: 'macos', arch: 'arm64', args: [], kind: 'aarch64.dmg', linux: false },
 ];
 
-describe.skipIf(!POSIX)('install.sh', () => {
+describe.skipIf(!POSIX || !AWK)(AWK ? 'install.sh' : 'install.sh (missing awk on PATH)', () => {
   for (const channel of ['stable', 'nightly'] as const) {
     for (const item of cases) {
       test.skipIf(item.linux && !LINUX)(`${channel} ${item.os} ${item.arch} ${item.args.join(' ')} picks ${item.kind}`, async () => {
@@ -211,10 +212,14 @@ describe.skipIf(!POSIX)('install.sh', () => {
     expect(result.stderr).toContain('--nightly takes the newest nightly');
   });
 
-  test('an unknown option names the expected ones', async () => {
-    const result = await run('ok', 'macos', 'arm64', ['--beta']);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toBe('boite-install: unknown option --beta; expected --nightly, --appimage, --dry-run or --help\n');
+  test('a missing downloader names curl and wget on both channels', async () => {
+    const path = mkdtempSync(join(scratch, 'no-download-'));
+    for (const name of ['sh', 'mktemp', 'rm', 'awk']) symlinkSync(Bun.which(name)!, join(path, name));
+    for (const args of [[], ['--nightly']]) {
+      const result = await run('ok', 'macos', 'arm64', args, { env: { PATH: path } });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toBe('boite-install: needs curl or wget to download; found neither\n');
+    }
   });
 
   // macOS with hdiutil and ditto mocked: the old app stays in place until the new one is complete.
@@ -249,6 +254,22 @@ describe.skipIf(!POSIX)('install.sh', () => {
       expect(readdirSync(mac.apps)).toEqual(['Boite.app']);
     });
   }
+});
+
+describe.skipIf(!POSIX)('install.sh', () => {
+  test('missing awk stops before the glibc check', async () => {
+    const path = mkdtempSync(join(scratch, 'no-awk-'));
+    symlinkSync(Bun.which('sh')!, join(path, 'sh'));
+    const result = await run('ok', 'linux', 'x64', ['--dry-run'], { env: { PATH: path } });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe('boite-install: needs awk to read release information; found none\n');
+  });
+
+  test('an unknown option names the expected ones', async () => {
+    const result = await run('ok', 'macos', 'arm64', ['--beta']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toBe('boite-install: unknown option --beta; expected --nightly, --appimage, --dry-run or --help\n');
+  });
 
   // A cut in the last line once ran `main` without its arguments, so a piped --dry-run installed for real.
   test('a download cut short runs nothing', async () => {
