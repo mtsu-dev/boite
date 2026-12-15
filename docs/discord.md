@@ -21,9 +21,9 @@ project names. Private conversations are never counted. When you turn the
 switch off or close the app, the status goes away.
 
 Turn on Show whips cracked today to add how many times you cracked the Whip
-today, on every machine, after the tokens: `4.2M tokens burned today - 12
-whips`. The count starts again at midnight. Every crack is still kept: Usage,
-Whip shows them per day, conversation and model ([usage](usage.md#the-whip)).
+today, on every machine, after the tokens: `4.2M tokens today - 12 whips`.
+The count starts again at midnight. Every crack is still kept: Usage, Whip
+shows them per day, conversation and model ([usage](usage.md#the-whip)).
 Like project names, the choice is kept by the app you set it in. The switch
 shows while the Whip is on in Settings, Appearance.
 

@@ -172,7 +172,7 @@ list arrives. No model, account or thread title is ever shown:
 | None | Idle | the day's tokens |
 | Names hidden | `2 agents - 3 sub agents` | `4.2M tokens burned today` |
 | Names shown | `2 agents - 3 sub agents on boite +1` | `4.2M tokens burned today` |
-| Whips shown | as above | `4.2M tokens burned today - 12 whips` |
+| Whips shown | as above | `4.2M tokens today - 12 whips` (no "burned", to fit the card) |
 
 The words are fixed English (`WORDS` in `activity.ts`) and the token count
 uses English compact notation (`4.2M`), whatever language the app speaks:

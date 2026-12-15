@@ -33,7 +33,8 @@ const WORDS = {
   whip: '1 whip',
   whips: '{count} whips',
   whipsToday: '{whips} today',
-  tokensAndWhips: '{tokens} - {whips}',
+  // Without burned, so the joined line fits the width of a Discord card.
+  tokensAndWhips: '{tokens} tokens today - {whips}',
   button: 'Get Boite',
 } as const;
 
@@ -60,8 +61,8 @@ function whipCount(count: number): string {
 
 /** The second line: the day's tokens, its whips when they are shown, or both. */
 function secondLine(tokensToday: number | null, whipsToday: number | null): string | null {
-  const tokens = tokensToday !== null ? fill(WORDS.tokensToday, { tokens: tokenCount.format(tokensToday) }) : null;
-  if (whipsToday === null) return tokens;
+  const tokens = tokensToday !== null ? tokenCount.format(tokensToday) : null;
+  if (whipsToday === null) return tokens === null ? null : fill(WORDS.tokensToday, { tokens });
   const whips = whipCount(whipsToday);
   return tokens === null ? fill(WORDS.whipsToday, { whips }) : fill(WORDS.tokensAndWhips, { tokens, whips });
 }
