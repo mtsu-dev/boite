@@ -1,8 +1,9 @@
 # Releasing
 
 This guide owns release channels, artifact layout and signing. Run build
-commands from the repository root. [Development](development.md) owns local
-setup and test commands; [portability](portability.md) records platform limits.
+commands from the repository root. [Build from source](building.md) owns the
+prerequisites of a build and where its files land; [development](development.md)
+owns test commands; [portability](portability.md) records platform limits.
 
 [CI and publication](ci.md) covers automated checks, draft releases, Docker
 images and the daily nightly schedule.
@@ -150,10 +151,9 @@ The shell passes Tauri's resource directory to the core through `BOITE_UI_DIR`,
 so the installed core can serve the phone UI from the macOS application bundle
 and Linux package. Windows workers are required only by the Windows shell.
 Neither form of the sidecar needs a separately installed Bun runtime.
-Linux builds also need `xdg-utils`, alongside the WebKitGTK and appindicator
-development packages. The Debian package declares `xdg-utils` for opening links.
-Install `patchelf` too. The shell build wrapper selects it from PATH for
-linuxdeploy. On ARM64 it preserves the compiled Bun sidecar, whose ELF load
+[Build from source](building.md#linux) lists the Linux build packages. The
+Debian package declares `xdg-utils` for opening links. The shell build wrapper
+selects `patchelf` from PATH for linuxdeploy. On ARM64 it preserves the compiled Bun sidecar, whose ELF load
 segments break after an RPATH rewrite. The exception checks that the sidecar
 only needs glibc libraries; CI compares the packaged core with the original.
 The AppImage bundler downloads AppRun and linuxdeploy from GitHub releases on
@@ -180,10 +180,7 @@ macOS requires 13.0 or newer and includes the JIT entitlements needed by the
 ad-hoc signed bundle when Developer ID/notarization credentials are absent.
 
 A shell executable with no installer, for a quick look at the window:
-
-```bash
-bun run --cwd apps/shell tauri build --no-bundle
-```
+[the build](building.md#the-build).
 
 ## The bundle overlay
 
