@@ -4,8 +4,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// scripts/install/install.sh driven through --dry-run against a local copy of the GitHub API and downloads.
+// scripts/install/install.sh and install.ps1 driven through their dry runs against a local copy of the GitHub API
+// and downloads. The PowerShell cases need pwsh on PATH, which GitHub's Ubuntu runners have.
 const SCRIPT = join(import.meta.dir, '..', 'install', 'install.sh');
+const PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
+const PWSH = Bun.which('pwsh');
 const STABLE = 'v2.0.0';
 const NIGHTLY = 'v2.1.0-nightly.20261214.1';
 const DRAFT = 'v2.1.0-nightly.20261215.1';
@@ -17,7 +20,7 @@ type Variant = 'ok' | 'badsum' | 'gaps' | 'nostable';
 function assetNames(tag: string, variant: Variant): string[] {
   const version = tag.slice(1);
   let kinds = KINDS;
-  if (variant === 'gaps' && tag === STABLE) kinds = kinds.filter(kind => !['aarch64.AppImage', 'arm64.deb', 'amd64.deb'].includes(kind));
+  if (variant === 'gaps' && tag === STABLE) kinds = kinds.filter(kind => !['aarch64.AppImage', 'arm64.deb', 'amd64.deb', 'x64-setup.exe'].includes(kind));
   if (variant === 'gaps' && tag !== STABLE) kinds = kinds.filter(kind => !['x64.dmg', 'amd64.deb'].includes(kind));
   const names = kinds.map(kind => `Boite_${version}_${kind}`);
   return [...names, ...names.map(name => `${name}.sig`), `boite-server_${version}_x64.zip`, 'latest.json', 'SHA256SUMS.txt'];
@@ -219,5 +222,46 @@ describe.skipIf(!POSIX)('install.sh', () => {
       expect(result.stdout).toBe('');
       expect(readdirSync(result.home)).toEqual([]);
     }
+  });
+});
+
+async function runPs1(variant: Variant, args: string[]) {
+  const env: Record<string, string | undefined> = { ...process.env };
+  delete env.BOITE_CHANNEL;
+  const child = Bun.spawn([PWSH!, '-NoProfile', '-NonInteractive', '-File', PS1, ...args], {
+    env: { ...env, BOITE_INSTALL_API_BASE: `${base}/${variant}/api`, BOITE_INSTALL_DOWNLOAD_BASE: `${base}/${variant}/dl`, BOITE_INSTALL_ARCH: 'x64' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { stdout, stderr, code };
+}
+
+describe.skipIf(!PWSH)('install.ps1', () => {
+  for (const channel of ['stable', 'nightly'] as const) {
+    test(`${channel} picks the x64 installer and checks it`, async () => {
+      const result = await runPs1('ok', ['-DryRun', '-Silent', ...(channel === 'nightly' ? ['-Nightly'] : [])]);
+      expect(result.code).toBe(0);
+      const tag = channel === 'stable' ? STABLE : NIGHTLY;
+      const file = `Boite_${tag.slice(1)}_x64-setup.exe`;
+      expect(result.stdout).toContain(`boite-install: channel ${channel}, release ${tag}\n`);
+      expect(result.stdout).toContain(`boite-install: file ${file} for windows x64\n`);
+      expect(result.stdout).toContain(`boite-install: url ${base}/ok/dl/${tag}/${file}\n`);
+      expect(result.stdout).toContain(`boite-install: sha256 checked: ${sha(content(tag, file))}\n`);
+      expect(result.stdout).toMatch(new RegExp(`would run: "\\S+${file.replaceAll('.', '\\.')}" /S\\n`));
+    });
+  }
+
+  test('a checksum mismatch aborts', async () => {
+    const result = await runPs1('badsum', ['-DryRun']);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('boite-install: checksum mismatch for Boite_2.0.0_x64-setup.exe');
+    expect(result.stdout).not.toContain('would run');
+  });
+
+  test('a stable release without the installer names -Nightly', async () => {
+    const result = await runPs1('gaps', ['-DryRun']);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain(`boite-install: the stable release ${STABLE} has no *_x64-setup.exe for windows x64; -Nightly finds it in the newest nightly`);
   });
 });
