@@ -58,10 +58,12 @@ describe('memory policy', () => {
         setSystemTime(new Date(Date.now() + 4000));
         guard.sample(750 * MB, browser(), () => { kills++; return true; });
       }
+      expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
+      // Past the pause again, with nothing left to spare: the guard stops no browser process.
+      spare = false;
+      setSystemTime(new Date(Date.now() + 4000));
+      guard.sample(750 * MB, browser(), () => { kills++; return true; });
     } finally { setSystemTime(); }
-    expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
-    spare = false;
-    guard.sample(750 * MB, browser(), () => { kills++; return true; });
     expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
     expect(events).toContainEqual(expect.objectContaining({ event: 'memory.nothing-killable', threadId: 'system:browser' }));
     bus.dispose();
