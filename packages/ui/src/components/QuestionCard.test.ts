@@ -91,6 +91,14 @@ test('Answer with nothing picked waits as an outline whose tooltip says what ena
   flushSync();
   expect(document.activeElement).toBe(options()[0]);
   expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // The same keypad key navigates with NumLock off and picks a number with it on.
+  options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'Numpad1', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(options()[1]);
+  expect(options()[1]?.getAttribute('aria-checked')).toBe('true');
+  options()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Numpad1', bubbles: true }));
+  flushSync();
+  expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
   // One Tab stop for the group: the choice picked.
   expect(options().map(option => option.tabIndex)).toEqual(options().map((_, at) => at === 0 ? 0 : -1));
   // A pick lights Answer as the primary.

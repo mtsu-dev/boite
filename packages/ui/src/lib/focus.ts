@@ -124,12 +124,12 @@ export function stepChoice(event: KeyboardEvent, pick = true): void {
 }
 
 /**
- * The choice 1 to 9 a key names: its physical key on the top row or the
- * keypad, with Shift or without, so a layout whose digits need Shift (French
- * AZERTY) picks as well. Null for any other key.
+ * The top row picks by position with or without Shift (French AZERTY).
+ * The keypad picks only when it types a digit, since NumLock off turns
+ * the same keys into navigation keys.
  */
 export function choiceDigit(event: KeyboardEvent): string | null {
-  const physical = /^(?:Digit|Numpad)([1-9])$/.exec(event.code ?? '')?.[1];
+  const physical = /^Digit([1-9])$/.exec(event.code)?.[1];
   if (physical !== undefined) return physical;
   return /^[1-9]$/.test(event.key) ? event.key : null;
 }

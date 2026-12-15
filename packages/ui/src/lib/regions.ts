@@ -36,16 +36,14 @@ export function reachable(element: HTMLElement | null | undefined): HTMLElement 
   return element;
 }
 
-/** The element of a region the keyboard lands on: the open row, the last message, the message box, the active tab. */
-function landing(region: Region, root: HTMLElement): HTMLElement | null {
+/** The composer handles its own focus. Other regions land on the open row, last message, active tab or tour button. */
+function landing(region: Exclude<Region, 'composer'>, root: HTMLElement): HTMLElement | null {
   switch (region) {
     case 'sidebar': {
       return first(root, '[data-testid=thread-row][aria-current=page]') ?? first(root, '[data-testid=thread-row], [data-testid=project-row]');
     }
     case 'conversation':
       return reachable([...root.querySelectorAll<HTMLElement>('[data-testid=message]')].at(-1) ?? root.querySelector<HTMLElement>('[data-testid=timeline]'));
-    case 'composer':
-      return root.querySelector<HTMLElement>('[data-testid=composer-input]') ?? root;
     case 'panel':
       return first(root, '[role=tab][aria-selected=true]') ?? first(root, '[role=tab], button');
     case 'tour':

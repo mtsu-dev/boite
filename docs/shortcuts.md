@@ -39,7 +39,9 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 1. Alt+Down opens the next conversation in the list, and the keyboard lands
    in its message box. Alt+Up goes back. While a menu or the search is open,
    its arrows stay its own, and so do a text field's other than the message
-   box.
+   box. On a Mac, Option+Up and Option+Down in the message box switch
+   conversations instead of moving by paragraph unless you reassign the
+   shortcuts in [Settings, Keyboard](#change-a-shortcut).
 2. Alt+Shift+Down opens the next conversation waiting for you. Press it
    again to reach its request, then Tab to its buttons and Enter. In an empty
    message box, Enter allows and Escape denies; 1 to 9 pick a choice of a
