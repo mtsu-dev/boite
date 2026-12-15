@@ -23,11 +23,20 @@ persist immediately and remain editable there.
 
 Localized miniatures use real provider marks and theme tokens. Scenes play
 within four seconds, conversation demos within five, then rest 2.4 s on their
-last frame and play again, like a GIF. A scene runs only while it is on screen
-in a shown window: one scrolled out of view or behind a hidden window holds its
-frame and starts where it stopped. Reduced motion does not stop the scenes,
-which are the tour's pictures; their timing comes from
-`--dur-demo-step` and `--dur-demo-word`, which reduced motion leaves alone. The conversation screen chains three parts,
+last frame and play again, like a GIF, while seen (owner's verdict of
+2026-10-16). A scene and its loop run only while the scene is on screen
+(`IntersectionObserver`), the page is visible and the window is not at rest:
+`<html data-at-rest>` (`lib/at-rest.ts`) marks a window behind another
+application, as the shell reports it, or left alone for two minutes. One
+scrolled out of view, behind a hidden or unfocused window, or left alone holds
+its frame, schedules no `REST_MS` or `CHAPTER_REST_MS` timer and starts where
+it stopped once seen again (`OnboardingScene.test.ts`, with fake timers). The
+system's reduced motion setting does not stop the scenes, which are the tour's
+pictures; their timing comes from `--dur-demo-step` and `--dur-demo-word`,
+which reduced motion leaves alone. The app's own Reduce animations switch
+(Settings, Appearance, `data-motion='reduced'`) does: each scene shows its last
+frame, offers no pause or replay, and runs no timer, so a chained demo stays on
+its part until a segment is picked. The conversation screen chains three parts,
 agent switching, dictation and diffs, as one demonstration: under the scene a
 segment per part fills while it plays, the part's sentence replaces the one
 under the title, and 1.4 s after a part ends the next one starts, the last

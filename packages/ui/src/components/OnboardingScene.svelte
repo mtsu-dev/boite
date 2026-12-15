@@ -3,6 +3,7 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import BoiteMark from './BoiteMark.svelte';
   import { strings } from '../lib/strings';
+  import { stilled } from '../lib/motion';
   import { untrack, type Snippet } from 'svelte';
 
   type Scene = 'welcome' | 'agents' | 'voice' | 'panel' | 'usage' | 'reach' | 'quiet';
@@ -19,11 +20,14 @@
   let figure = $state<HTMLElement>();
   let stage = $state<HTMLDivElement>();
   /**
-   * On screen in a shown window. Off it the scene holds where it is, so a tour
-   * opened behind the window's reveal or scrolled past starts when it is seen
-   * and costs nothing while nobody looks.
+   * On screen in a shown window someone is using (`data-at-rest`, lib/at-rest.ts:
+   * not hidden, not behind another application, not left alone). Off it the
+   * scene holds where it is and its loop waits, so it costs nothing while
+   * nobody looks and starts where it stopped when seen again.
    */
   let seen = $state(false);
+  /** Reduce animations (Settings, Appearance): the scene shows its last frame and never replays by itself. */
+  let still = $state(stilled());
   /** The last animation ended: the final frame rests, then the scene plays again, like a GIF. */
   let finished = $state(false);
   const REST_MS = 2400;
@@ -43,15 +47,21 @@
     const node = figure;
     if (!node) return;
     let onScreen = typeof IntersectionObserver !== 'function';
-    const update = () => { seen = onScreen && document.visibilityState === 'visible'; };
+    const root = document.documentElement;
+    const update = () => {
+      seen = onScreen && document.visibilityState === 'visible' && !root.hasAttribute('data-at-rest');
+      still = stilled();
+    };
     const observer = onScreen ? null : new IntersectionObserver((entries) => { onScreen = entries.some((entry) => entry.isIntersecting); update(); });
     observer?.observe(node);
+    const stamps = new MutationObserver(update);
+    stamps.observe(root, { attributes: true, attributeFilter: ['data-at-rest', 'data-motion'] });
     update();
     document.addEventListener('visibilitychange', update);
-    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', update); };
+    return () => { observer?.disconnect(); stamps.disconnect(); document.removeEventListener('visibilitychange', update); };
   });
   $effect(() => {
-    if (!finished || !seen || paused) return;
+    if (!finished || !seen || paused || still) return;
     const next = onend;
     const timer = next ? setTimeout(next, CHAPTER_REST_MS) : setTimeout(() => { replay++; }, REST_MS);
     return () => clearTimeout(timer);
@@ -157,7 +167,7 @@
       {/if}
 {/snippet}
 
-<figure data-testid="onboarding-scene" data-scene={scene} bind:this={figure} class:paused class:held={!seen} class:playing={seen && !paused && !finished}>
+<figure data-testid="onboarding-scene" data-scene={scene} bind:this={figure} class:paused class:still class:held={!seen && !still} class:playing={seen && !paused && !finished && !still}>
   <!-- A chained demo stacks its other parts, unseen, in the same cell: the tallest sets the height, so the segments never move. -->
   <div class="hold" class:chained={!!chapters}>
   <!-- Each other part, still and unseen, only lends its height. -->
@@ -182,8 +192,10 @@
         {/each}
       </div>
     {/if}
+    {#if !still}
     <button class="ghost icon" aria-pressed={paused} aria-label={paused ? t.resume : t.pause} title={paused ? t.resume : t.pause} data-testid="onboarding-animation-pause" onclick={() => paused = !paused}>{#if paused}<Play size={14} />{:else}<Pause size={14} />{/if}</button>
     <button class="ghost icon" aria-label={t.play} title={t.play} data-testid="onboarding-animation-replay" onclick={() => { paused = false; replay++; }}><RotateCcw size={14} /></button>
+    {/if}
   </div>
 </figure>
 
@@ -350,6 +362,8 @@
   .notification strong { font-size: var(--text-xs); }
   .notification > :global(svg:last-child) { color: var(--color-success); }
   :is(.paused, .held) .stage, :is(.paused, .held) .stage :global(*) { animation-play-state: paused !important; }
+  /* Reduce animations: every part jumps to where it ends, the picture a GIF shows on its last frame. */
+  .still .stage, .still .stage :global(*), .still .fill { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
   @keyframes first { 0%, 45% { opacity: 1; } 53%, 100% { opacity: 0; } }
   @keyframes second { 0%, 48% { opacity: 0; } 58%, 100% { opacity: 1; } }
   @keyframes later { 0%, 65% { opacity: 0; transform: translateY(4px); } 76%, 100% { opacity: 1; transform: none; } }
@@ -383,7 +397,7 @@
   }
   /*
    * The scenes are the tour's pictures, played like a GIF even when the system
-   * asks for less motion: they move only on screen and the pause stays one
-   * click away.
+   * asks for less motion: they move only while seen and the pause stays one
+   * click away. Only the app's own Reduce animations switch stills them.
    */
 </style>
