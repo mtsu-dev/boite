@@ -74,7 +74,7 @@ describe('Always in a folder, on a running core', () => {
   let root: string;
   beforeEach(async () => {
     harness = await startTestCore();
-    root = mkdtempSync(join(harness.dataDir, 'folders-'));
+    root = realpathSync(mkdtempSync(join(harness.dataDir, 'folders-')));
     mkdirSync(join(root, 'reports'));
     mkdirSync(join(root, 'reportsbis'));
     mkdirSync(join(root, 'private'));
@@ -138,8 +138,11 @@ describe('Always in a folder, on a running core', () => {
     symlinkSync(join(root, 'private'), join(root, 'reports', 'elsewhere'));
     const { client, threadId } = await openEchoThread(harness);
     await grant(client, threadId);
-    // `deeplink/..` is private, not reports: the link is followed before `..`.
+    // Runtimes disagree on whether `deeplink/..` is private or reports. Neither spelling gets a grant.
     expect(await cardsFor(client, threadId, `${join(root, 'reports', 'deeplink')}/../f.pdf`)).toBe(1);
+    expect(offeredFolder(`${join(root, 'reports', 'deeplink')}/../f.pdf`)).toBeNull();
+    mkdirSync(join(root, 'reports', 'real'));
+    expect(await cardsFor(client, threadId, `${join(root, 'reports', 'real')}/../f.pdf`)).toBe(0);
     expect(await cardsFor(client, threadId, join(root, 'reports', 'dangling', 'f.pdf'))).toBe(1);
     expect(await cardsFor(client, threadId, join(root, 'reports', 'elsewhere', 'new', 'sub', 'f.pdf'))).toBe(1);
     expect(await cardsFor(client, threadId, `${join(root, 'reports', 'new')}/../../private/f.pdf`)).toBe(1);

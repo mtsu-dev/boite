@@ -1961,10 +1961,12 @@ test('fake Always in a folder lets the same tool read inside it, not beside it, 
   expect(beside?.folder).toBe('/workspace/reportsbis');
   await client.call('permissions.answer', { requestId: beside!.id, decision: 'deny' });
   await client.settled();
-  expect(await read('/root/q4.pdf')).toEqual([expect.not.objectContaining({ folder: expect.anything() })]);
-  const [home] = await client.call('permissions.list', { threadId });
-  await client.call('permissions.answer', { requestId: home!.id, decision: 'deny' });
-  await client.settled();
+  for (const path of ['/root/q4.pdf', '/Users/test/q4.pdf', 'c:/uSeRs\\test/q4.pdf']) {
+    const homes = await read(path);
+    expect(homes).toEqual([expect.not.objectContaining({ folder: expect.anything() })]);
+    await client.call('permissions.answer', { requestId: homes[0]!.id, decision: 'deny' });
+    await client.settled();
+  }
   await client.call('threads.update', { threadId, permissionMode: 'acceptEdits' });
   await client.call('threads.update', { threadId, permissionMode: 'default' });
   expect(await read('/workspace/reports/q5.pdf')).toHaveLength(1);

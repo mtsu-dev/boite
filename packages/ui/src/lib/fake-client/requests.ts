@@ -18,7 +18,8 @@ const windowsPath = (path: string): boolean => /^[a-zA-Z]:[\\/]|^\\\\/.test(path
 function fakeFolder(path: string): string | null {
   const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   const folder = cut <= 0 ? null : path.slice(0, cut);
-  if (folder === null || /^[a-zA-Z]:$/.test(folder) || /^(\/home\/[^/]+|\/root|[a-zA-Z]:\\Users\\[^\\]+)$/.test(folder)) return null;
+  if (folder === null || /^[a-zA-Z]:$/.test(folder) || /^(\/(home|Users)\/[^/]+|\/root)$/.test(folder)) return null;
+  if (/^[a-z]:[\\/]users[\\/][^\\/]+$/i.test(folder)) return null;
   return folder;
 }
 

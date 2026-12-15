@@ -1820,9 +1820,9 @@ A later request of the same tool passes without a card when `pathInside`
 (contracts) holds for its path in the granted folder: whole segments after
 normalisation, `..` resolved, never above the root; on Windows both separators
 and any case, the root a drive or a share. The core first follows the call's
-path on disk (`realReach`): its deepest existing part through the system's
-realpath, which follows each link before a `..`, then the names still to be
-made. A `..` among those names, a dangling or looping link, or an unreadable
+path on disk (`realReach`). It only steps back over a directory verified by
+`lstat`, then resolves the deepest existing part and appends the names still
+to be made. A `..` across a link or missing name, a dangling or looping link, or an unreadable
 folder makes the path ambiguous: no folder is offered and no grant covers it,
 so a link inside the folder that points out of it asks again. Cards already waiting
 that the new grant covers resolve `allow` at once, as identical calls do for a

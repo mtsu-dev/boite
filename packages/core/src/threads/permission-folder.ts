@@ -1,44 +1,53 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, sep } from 'node:path';
 import { pathInside } from '@boite/contracts';
 
 const WINDOWS = process.platform === 'win32';
 
 /**
  * The absolute path a file tool reaches, a relative one read from the conversation's folder; null for an empty one.
- * Its `..` stay: only the disk can say where one leads once a link stands before it.
+ * Keep parent steps until the disk can tell whether they cross a link.
  */
 export function reachedPath(cwd: string, named: string): string | null {
   if (named.trim().length === 0) return null;
   return isAbsolute(named) ? named : `${cwd}${sep}${named}`;
 }
 
-/** Is there an entry at `path`, even a link that leads nowhere? */
-function present(path: string): boolean {
+/** Inspect the entry itself, including links that lead nowhere. */
+function entry(path: string) {
   try {
-    lstatSync(path);
-    return true;
+    return lstatSync(path);
   } catch {
-    return false;
+    return null;
   }
 }
 
 /**
  * Where a path really lands: its deepest existing part through the system's
- * realpath, which follows each link before a `..`, then the names still to be
- * made. Null when that is ambiguous: a `..` among those names, or an entry that
+ * realpath, then the names still to be made. Null when that is ambiguous:
+ * a parent step across a link or missing directory, or an entry that
  * exists yet does not resolve (a dangling or looping link, an unreadable folder).
  */
 export function realReach(path: string): string | null {
   const missing: string[] = [];
   let existing = path;
+  // Some runtimes collapse link/.. before following the link. Only step
+  // back over a directory we know is real, never a link or a missing name.
+  if (path.includes('..')) {
+    const { root } = parse(path);
+    existing = root;
+    for (const part of path.slice(root.length).split(WINDOWS ? /[\\/]/ : '/')) {
+      if (part === '..' && !entry(existing)?.isDirectory()) return null;
+      existing = join(existing, part);
+    }
+  }
   for (;;) {
     try {
       const real = realpathSync.native(existing);
-      return missing.includes('..') ? null : join(real, ...missing.reverse());
+      return join(real, ...missing.reverse());
     } catch {
-      if (present(existing)) return null;
+      if (entry(existing)) return null;
       const parent = dirname(existing);
       if (parent === existing) return null;
       missing.push(basename(existing));
