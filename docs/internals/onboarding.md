@@ -5,7 +5,9 @@ two on a phone ([below](#on-a-phone)). It is a card beside the workspace, not
 a modal ([below](#beside-the-workspace)), and asks nothing about analytics:
 that question comes later, on its own ([analytics.md](analytics.md)).
 It waits for a connected core. Animated miniatures with SVG controls explain the features without
-calling live providers, reading quotas or navigating away from the tour.
+calling live providers, reading quotas or navigating away from the tour. The
+scenes never show real data; the one real block is kept apart from them
+([below](#on-this-computer)).
 
 Tour controls use the same settings functions as the Settings page. Choices
 persist immediately and remain editable there.
@@ -42,6 +44,23 @@ hover/focus pause/replay controls; touch always shows controls. Pause holds the
 scene and its loop until resumed. Step dots provide progress.
 
 The last screen's button, "Let's Boite", closes the tour.
+
+## On this computer
+
+Under the Conversation screen's scene, `OnboardingFound.svelte` lists what the
+connected core found, from the `providers.list` and `accounts.list` the Store
+already holds: no call of its own. One row per turned-on agent that is
+installed or has an account, signed-in agents first, at most four, then "+N".
+A row is signed in when an account reads `ok`; it shows the account's identity
+through `PrivateText` (blurred until pointed at), the agent's own login before
+an isolated one, else "Signed in". Any other status, or an installed agent with
+no account, reads "Not signed in", and for the owner the row is a button to
+Settings, Providers. An absent agent has no row. With none found, one line says
+so and opens the same page. A paired device reads the rows without buttons.
+The core reads a missing identity in the background once a client lists the
+accounts ([accounts](accounts.md#what-the-core-checks)), so the address
+arrives on its own. `?fake=1&uninstalled=1&found=1` shows one signed-in and one
+signed-out agent.
 
 In the shell the card starts under the title bar, so the window can be dragged,
 minimized or closed during the tour.

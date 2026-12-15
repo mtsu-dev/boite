@@ -15,7 +15,7 @@ stays editable in Settings afterwards.
 | --- | --- | --- |
 | Welcome | One conversation per task, agents working in the background; on a computer, Ctrl+K and where the shortcuts are | Language and theme |
 | First, which one are you? | Two plain answers | A preset of settings (below) |
-| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes | Optional local dictation download (not in the Linux app, which has no microphone access) |
+| Conversation | One short demo in three parts: switching agent, dictating, reviewing changes; under it, On this computer lists the agents Boite found and whether each is signed in | Optional local dictation download (not in the Linux app, which has no microphone access); an agent not signed in opens Settings, Providers |
 | Usage | A subscription limit and when it resets | Nothing |
 | Reach | Following a conversation from your phone | Nothing |
 | Quiet | Agents that do not take over the screen or speakers | Notifications, close to tray, focus guard, mute |
