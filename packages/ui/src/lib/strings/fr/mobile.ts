@@ -27,6 +27,7 @@ export const fr: Translation = {
     pairAgain: 'Rajouter',
     settingsPhone: 'Notifications',
     settingsLeave: 'Retour',
+    contactsLeave: 'Retour',
     settingsBack: 'Retour aux réglages',
     /** Activity's second line: why the thread is listed. */
     feed: { needs: 'En attente de vous :', run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Marquer les actus lues', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },

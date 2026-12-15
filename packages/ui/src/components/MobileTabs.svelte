@@ -1,36 +1,38 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Bot, Gauge, MessageSquare, UsersRound } from '@lucide/svelte';
+  import { Bot, Gauge, Inbox, MessageSquare } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { experimentOn } from '../lib/experiments.svelte';
-  import { contactsShown } from '../lib/contacts-rail.svelte';
   import { workspace } from '../lib/workspace.svelte';
-  import { inbox } from '../lib/inbox.svelte';
   import { followAgentDirectories } from '../lib/agent-directory.svelte';
   import { agentsAtWork, subagentsAtWork, threadsAtWork, workCountLabel } from '../lib/work-counts';
   import { quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
   import { limitsNotice } from '../lib/limits-meter';
   import { minuteClock } from '../lib/clock.svelte';
+  import Deferred from './Deferred.svelte';
+  import { parts } from '../lib/deferred-parts';
 
   /**
    * The phone's places, along the bottom edge where a thumb rests, the
    * desktop rail's in the same order. A new conversation is the list header's
    * "+". A conversation, a draft and an open keyboard hide the bar; the list's
    * header names the machine. Up to four places, spread evenly: Threads, Limits,
-   * Contacts and Bots. Limits is the accounts' quotas, the rail foot's glance as a
-   * place. Activity is the header's inbox, beside Settings' gear: both are pages
+   * Activity and Bots. Limits is the accounts' quotas, the rail foot's glance as a
+   * place. Contacts is the header's button beside Settings' gear: both are pages
    * with their way back, not places.
    */
-  let { store, screen, navigate, inert = false }: {
+  let { store, screen, waiting, navigate, inert = false }: {
     store: Store;
     screen: 'chat' | 'threads' | 'activity' | 'limits';
-    navigate: (screen: 'threads' | 'limits') => void;
+    /** Conversations waiting on the user on every machine, what contacts ask included: Activity carries their count. */
+    waiting: number;
+    navigate: (screen: 'threads' | 'activity' | 'limits') => void;
     /** Out of reach, to the keyboard and assistive tech too: under a conversation sliding in over it. */
     inert?: boolean;
   } = $props();
   const bots = $derived(experimentOn('resident-agents'));
-  const current = $derived(store.page === 'agents' ? 'agents' : store.page === 'home' ? 'contacts' : screen === 'activity' ? null : screen);
+  const current = $derived(store.page === 'agents' ? 'agents' : store.page === 'home' ? null : screen);
   const page = (place: string) => current === place ? 'page' as const : undefined;
 
   /** The bots at work on every machine, as the desktop's switch counts them: the waiting colour once one needs the user. */
@@ -67,12 +69,10 @@
   <button type="button" class="tab" data-testid="mobile-limits" aria-current={page('limits')} aria-label={limitsLabel} onclick={() => navigate('limits')}>
     <span class="glyph"><Gauge size={20} />{#if meter}<span class="dot limit" class:out={meter.kind === 'out'} data-testid="mobile-limits-notice" data-limit={meter.kind}></span>{/if}</span><span class="name ui-label">{strings.mobile.limits}</span>
   </button>
-  {#if contactsShown(store)}
-    {@const unread = inbox.contactsUnread}
-    <button type="button" class="tab" data-testid="mobile-contacts" data-preload-view="home" aria-current={page('contacts')} aria-label={unread ? `${strings.contacts.heading}, ${fill(strings.contacts.chat.unread, { count: String(unread) })}` : undefined} onclick={() => store.showHome()}>
-      <span class="glyph"><UsersRound size={20} />{#if unread}<span class="badge quiet" data-testid="mobile-contacts-unread">{tally(unread)}</span>{/if}</span><span class="name ui-label">{strings.contacts.heading}</span>
-    </button>
-  {/if}
+  <button type="button" class="tab" data-testid="mobile-activity" aria-current={page('activity')} aria-label={waiting ? `${strings.mobile.activity}, ${fill(strings.mobile.waitingElsewhere, { count: String(waiting) })}` : undefined} aria-describedby="mobile-activity-news" onclick={() => navigate('activity')}>
+    <span class="glyph"><Inbox size={20} />{#if waiting}<span class="badge" data-testid="mobile-activity-waiting">{tally(waiting)}</span>{/if}<!-- Unread news: a dot, never part of the count. -->
+      <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="mobile-activity-news" hidden={waiting > 0} place="tab" />{/snippet}</Deferred></span><span class="name ui-label">{strings.mobile.activity}</span>
+  </button>
   {#if bots}
     <button type="button" class="tab" data-testid="mobile-agents" data-preload-view="agents" aria-current={page('agents')} aria-label={atWork.count ? `${strings.agents.heading}, ${fill(atWork.waiting ? strings.sidebar.surfaceWaiting : strings.sidebar.surfaceWorking, { count: String(atWork.count) })}` : undefined} onclick={() => store.showAgents()}>
       <span class="glyph"><Bot size={20} />{#if atWork.count}<span class="dot" class:working={!atWork.waiting} data-testid="mobile-agents-at-work" data-waiting={atWork.waiting}></span>{/if}</span><span class="name ui-label">{strings.agents.heading}</span>
@@ -115,8 +115,6 @@
     }
     /* The threads at work: the same count in the accent the working rows' arc wears. */
     .badge.work { color: var(--color-accent); }
-    /* Unread contact messages: the same count, muted, since nothing waits on a decision. */
-    .badge.quiet { color: var(--color-muted-foreground); }
     /* Their subagents at work: a second number in the same count, the accent lightened, as on the rail. */
     .badge .helpers { color: color-mix(in oklch, var(--color-accent) 60%, var(--color-foreground)); }
     .badge.pair { display: flex; gap: 4px; }

@@ -142,7 +142,7 @@ test('phone navigates conversations, activity and settings without a sidebar', a
   await navigateMobile('mobile-activity');
   await page.waitFor(`document.querySelector('[data-testid=mobile-header] strong')?.textContent === 'Activity' && !document.querySelector('[data-testid=mobile-list] h1')`);
   await capture('mobile-activity.png');
-  // The accounts' limits hold Activity's old place on the bar.
+  // The accounts' limits are a place of the bar, beside Activity.
   await navigateMobile('mobile-limits');
   await page.waitFor(`document.querySelector('[data-testid=mobile-header] strong')?.textContent === 'Limits' && document.querySelector('[data-testid=mobile-limits-page] [data-testid=quota-overview]')`);
   await capture('mobile-limits.png');

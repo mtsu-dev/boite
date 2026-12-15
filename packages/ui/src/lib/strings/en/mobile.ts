@@ -29,6 +29,8 @@ export const strings = {
     settingsPhone: 'Notifications',
     /** Settings' arrow on a phone: back to the place it was opened from. */
     settingsLeave: 'Back',
+    /** Contacts' arrow on a phone: back to the list it was opened from. */
+    contactsLeave: 'Back',
     settingsBack: 'Back to settings',
     /** Activity's second line: why the thread is listed. `updates` heads what the user reads, under what needs them. */
     feed: { needs: 'Needs you', run: 'Wants to run:', helperAsks: '{title} needs you', updates: 'Done by their agent', markAllRead: 'Mark news as read', verb: { answer: 'Answer', review: 'Review', deny: 'Deny', skip: 'Skip' } },

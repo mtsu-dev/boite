@@ -27,10 +27,10 @@ export async function toMobileList(page: BrowserPage): Promise<void> {
   await page.waitFor(`document.querySelector('${activeTabs}')`);
 }
 
-/** The list header's buttons, beside its places: Settings' gear and Activity's inbox. */
-const headerDestinations = new Set(['mobile-settings', 'mobile-activity']);
+/** The list header's buttons, beside its places: Settings' gear and Contacts. */
+const headerDestinations = new Set(['mobile-settings', 'mobile-contacts']);
 
-/** Navigate through the phone's bottom bar, from a conversation too; Settings and Activity are the list header's. */
+/** Navigate through the phone's bottom bar, from a conversation too; Settings and Contacts are the list header's. */
 export async function mobileAction(page: BrowserPage, destination: string): Promise<void> {
   await toMobileList(page);
   await page.click(headerDestinations.has(destination) ? `[data-testid=mobile-header] [data-testid=${destination}]` : `${activeTabs} [data-testid=${destination}]`);
