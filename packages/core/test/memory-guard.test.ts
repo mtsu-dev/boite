@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 import { decideMemory, initialMemoryPolicy, type MemorySample } from '../src/memory-guard-logic.ts';
 import { MemoryGuard, memoryNotice } from '../src/memory-guard.ts';
 import { Bus } from '../src/bus.ts';
@@ -36,6 +36,36 @@ describe('memory policy', () => {
     guard.applySettings(DEFAULT_SETTINGS);
     guard.sample(400 * MB, processes, kill);
     expect(kills).toBe(2);
+    bus.dispose();
+  });
+  test('a scope with its own relief is never stopped by pid: it sheds what it can spare, and is protected when it has nothing', () => {
+    const bus = new Bus();
+    const events: unknown[] = [];
+    const guard = new MemoryGuard(bus, { ...createPosixPlatform('linux'), machineMemory: () => ({ totalBytes: 32 * 1024 ** 3, availableBytes: 0 }) });
+    bus.onAny((name, payload) => { if (name === 'resources.memory' || name === 'core.log') events.push(payload); });
+    let spare = true, sheds = 0, kills = 0;
+    guard.reliefs.set('system:browser', { spare: () => spare, shed: () => { sheds++; return { exe: 'default browser tab' }; } });
+    guard.applySettings(DEFAULT_SETTINGS);
+    // The renderer of the tab in use is the browser's largest process, as on the machine where a watched page was killed three times.
+    const browser = () => [child(10, 50 * MB, false, 'system:browser'), child(11, 700 * MB, false, 'system:browser')];
+    guard.sample(750 * MB, browser(), () => { kills++; return true; });
+    expect({ sheds, kills }).toEqual({ sheds: 1, kills: 0 });
+    expect(events).toContainEqual(expect.objectContaining({ kind: 'killed', threadId: 'system:browser', exe: 'default browser tab', reason: 'machine' }));
+    expect(events).not.toContainEqual(expect.objectContaining({ kind: 'killed', pid: 11 }));
+    // Still short, it goes on unloading one sleeping tab per pause, past the three stops that give up on one process.
+    try {
+      for (let i = 1; i <= 5; i++) {
+        setSystemTime(new Date(Date.now() + 4000));
+        guard.sample(750 * MB, browser(), () => { kills++; return true; });
+      }
+      expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
+      // Past the pause again, with nothing left to spare: the guard stops no browser process.
+      spare = false;
+      setSystemTime(new Date(Date.now() + 4000));
+      guard.sample(750 * MB, browser(), () => { kills++; return true; });
+    } finally { setSystemTime(); }
+    expect({ sheds, kills }).toEqual({ sheds: 6, kills: 0 });
+    expect(events).toContainEqual(expect.objectContaining({ event: 'memory.nothing-killable', threadId: 'system:browser' }));
     bus.dispose();
   });
   test('a reserve above the free memory reads as crossed even with no agent running', () => {

@@ -1,6 +1,6 @@
 /** `boite delegate spawn --machine`. The sealed, retryable protocol is in docs/internals/delegation.md. */
 import { createHash, randomUUID } from 'node:crypto';
-import { CONVERSATION_PROFILE_ID, delegationReply } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, delegationReply, tierOf } from '@boite/contracts';
 import type { AgentLetter, CoordinationPeer, ContextPreset, ContextRequest, DelegatedAgent, DelegationConfig, DelegationResultPage, RpcParams, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
@@ -777,9 +777,9 @@ export class RemoteDelegation {
     }
     const levels = listed.effort?.levels.map(level => level.id) ?? [];
     if (strict && effort !== null && !levels.includes(effort)) throw refused(`${name} has no "${effort}" level on ${here}; expected ${levels.join(', ') || 'none'}`, { field: 'effort', expected: levels });
-    const tiers = listed.speeds?.map(tier => tier.id) ?? [];
-    if (strict && speed !== null && !tiers.includes(speed)) throw refused(`${name} has no "${speed}" tier on ${here}; expected ${tiers.join(', ') || 'none'}`, { field: 'speed', expected: tiers });
-    return { providerId, accountId: account.id, model: listed.id, effort: selection?.effort && levels.includes(selection.effort) ? selection.effort : listed.effort?.default ?? null, speed: strict ? speed : null };
+    const tiers = listed.speeds?.map(tier => tier.id) ?? [], tier = tierOf(listed.speeds, speed);
+    if (strict && speed !== null && tier === null) throw refused(`${name} has no "${speed}" tier on ${here}; expected ${tiers.join(', ') || 'none'}`, { field: 'speed', expected: tiers });
+    return { providerId, accountId: account.id, model: listed.id, effort: selection?.effort && levels.includes(selection.effort) ? selection.effort : listed.effort?.default ?? null, speed: strict ? tier : null };
   }
 
   /** `delegation.letter`: the parent on another machine steers its child here or answers its question. */
