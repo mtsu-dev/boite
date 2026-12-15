@@ -38,7 +38,7 @@ export const strings = {
       bot: 'With {bot}', owner: 'Waiting for your answer on the Contacts page',
       sent: 'Sent to {contact}, waiting for its answer', sentUnnamed: 'Sent, waiting for an answer',
       touch: 'Answered: write to', opened: 'Answered: {contact} opened {project}', answered: 'Answered',
-      refused: 'Refused: {reason}', refusedPlain: 'Refused',
+      refused: 'Refused: {reason}', refusedPlain: 'Refused', cancelled: 'Cancelled',
       /** A settled request of a contact, on the mochi's thread. */
       linked: 'Put in touch with {thread}', shared: 'Opened {project}',
       /** What it asks for. */

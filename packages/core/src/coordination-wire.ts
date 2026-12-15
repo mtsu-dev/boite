@@ -11,7 +11,7 @@ import { CLOCK_ERROR, ClockRefusal } from './peer-clock.ts';
 import { funnelFetch } from './contacts/public-dns.ts';
 
 /** What one core asks another. */
-export type Operation = 'directory' | 'deliver' | 'receipt' | 'search' | 'read' | 'group.sync' | 'group.push' | 'contact.sync' | 'contact.ask' | 'contact.answer' | 'contact.relation' | 'contact.project' | 'contact.route'
+export type Operation = 'directory' | 'deliver' | 'receipt' | 'search' | 'read' | 'group.sync' | 'group.push' | 'contact.sync' | 'contact.message' | 'contact.ask' | 'contact.answer' | 'contact.relation' | 'contact.cancel' | 'contact.project' | 'contact.route'
   /** `contact.hand`: between members, a contact's link handed to the group's Bots host; `contact.move`: the old member tells the contact (`contacts/group-link.ts`). */
   | 'contact.hand' | 'contact.move'
   /** Between members of a group, for a contact one of them is linked to (`contacts/members.ts`). */
@@ -77,6 +77,10 @@ export type RequestOptions = { ms?: number; signal?: AbortSignal };
 
 /** The peer signed a refusal: asking again would get the same one. */
 export class PeerRefusal extends Error {}
+/** What a host signs, with a 503, for a contact's operation that waits for a group handover to commit. */
+export const HANDOVER_HELD = 'contact handover in progress';
+/** The peer signed that this operation waits for a handover there: later items of the same queue may still go. */
+export class PeerHeld extends Error { constructor() { super(`peer request failed: ${HANDOVER_HELD}`); } }
 /** The peer answered, signed, that it removed this core from its group. */
 export class PeerGone extends Error {}
 /** What a peer signs when this core spent its requests for the minute (`coordination-peer.ts`). */
@@ -144,6 +148,7 @@ export function settle(url: string | null, publicKey: string, nonce: string, sta
     const wait = (reply as { retryMs?: unknown }).retryMs;
     throw new PeerBusy(typeof wait === 'number' && Number.isFinite(wait) ? Math.min(Math.max(Math.ceil(wait), 0), RATE_WINDOW_MS) : RATE_WINDOW_MS);
   }
+  if (status === 503 && reply.error === HANDOVER_HELD) throw new PeerHeld();
   if (status < 200 || status >= 300) throw new Error('peer request failed');
   return { url, result: reply.result };
 }
@@ -172,6 +177,7 @@ const HEAD_START_MS = 1000;
  * its own, and whichever answers first counts.
  */
 export async function firstAnswer<T>(routes: readonly string[], send: (url: string) => Promise<T>, headStartMs = HEAD_START_MS): Promise<T> {
+  if (!routes.length) throw new Error('peer unreachable');
   const first = send(routes[0]!);
   if (routes.length === 1) return first;
   let timer: ReturnType<typeof setTimeout> | undefined;

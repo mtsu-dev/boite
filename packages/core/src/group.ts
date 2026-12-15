@@ -31,7 +31,7 @@ import { type CoordinationPeer, type Group, type GroupInvite, type Principal } f
 import { boundedBody, PeerGone } from './coordination-wire.ts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused, RpcFailure } from './errors.ts';
-import { advertisedAddresses, probeTailnet, tailnetAddress, ticketAddresses, type Tailnet } from './group/addresses.ts';
+import { advertisedAddresses, probeTailnet, tailnetAddress, ticketAddresses, type ExtraReach, type Tailnet } from './group/addresses.ts';
 import { admissionInput, checkAddress, checkCard, checkRoster, clockOf, CORE_ENTRIES_MAX, DEVICE_ENTRIES_MAX, digestOf, homeOf, liveCores, liveDeviceKeys, memberOrigins, mergeRosters, groupName, homeGone, liveRole, peerOf, reachOf, withRole, type GroupRole } from './group/roster.ts';
 import { deviceAdmissionInput, SERVED_ORIGINS_MAX, type DeviceKeyEntry } from './group/device-keys.ts';
 import type { CoreCard, CoreEntry, DeviceEntry, Roster } from './group/roster.ts';
@@ -91,9 +91,7 @@ export class GroupStore {
   readonly #good = new Map<string, string>();
   private tailnet: Tailnet | null = null;
   #tailnetAt = 0;
-  #onTailnet = false;
-  /** The private LAN addresses a listener answers on, published after the tailnet ones. */
-  #onLan: string[] = [];
+  #reach: ExtraReach = { tailnet: false, lan: [] };
   #timer: ReturnType<typeof setInterval> | null = null;
   #ticks = 0;
   #ticking = false;
@@ -282,12 +280,16 @@ export class GroupStore {
     this.tailnet = await probeTailnet(this.tailnet, stale);
   }
 
-  /** A member answers on its tailnet address and its private LAN ones; a core a contact dials, on its tailnet address; any other core opens nothing. */
+  /** Contact-only LAN listeners never appear among the addresses published to the group. */
   #listen(member: boolean): void {
-    const wanted = member || this.core.contacts?.wantsTailnet() === true;
-    const lan = this.lan.addresses(member && this.core.network.lanAllowed());
-    ({ tailnet: this.#onTailnet, lan: this.#onLan } = this.core.network.also({ tailnet: wanted && this.tailnet !== null ? this.tailnet.ip : null, lan }));
+    const { network, contacts } = this.core;
+    const tailnet = member || contacts?.wantsTailnet() ? this.tailnet?.ip ?? null : null;
+    const lan = this.lan.listeners(member && network.lanAllowed(), contacts?.wantsLan() === true && network.contactsLanAllowed?.() === true);
+    this.#reach = network.also({ tailnet, ...lan });
   }
+
+  /** The private LAN addresses a local network contact reaches this core on now. */
+  contactsLan(): string[] { return [...(this.#reach.contacts ?? [])]; }
 
   /** Contacts changed: the tailnet listener follows. The network changed (`probe`): the addresses, the firewall and the published entry too, now rather than at the next tick. */
   relisten(probe = false): void { if (this.#closed || !this.#live) return; if (probe) { this.lan.stale(); this.#listen(this.roster !== null); this.#background(this.#refresh().then(() => this.syncPending())); } else this.#listen(this.roster !== null); }
@@ -302,7 +304,7 @@ export class GroupStore {
       publicKey,
       box,
       boxSig: this.core.coordination.signature(boxSigningInput(coreId, box)).toString('base64'),
-      addresses: advertisedAddresses({ ...endpoint, tailnet: this.#onTailnet, lan: this.#onLan, publicUrl: this.core.settings.get().publicUrl }, this.tailnet),
+      addresses: advertisedAddresses({ ...endpoint, tailnet: this.#reach.tailnet, lan: this.#reach.lan, publicUrl: this.core.settings.get().publicUrl }, this.tailnet),
       os: currentOs(),
     };
   }
@@ -318,7 +320,7 @@ export class GroupStore {
     if (!this.#live) return ticketAddresses([...(this.roster?.cores.find((core) => core.coreId === this.selfId())?.addresses ?? []), ...served]);
     const ip = tailnetAddress();
     const tailnet = ip === null ? null : { ip, name: null };
-    const listening = { ...this.core.boundEndpoint(), tailnet: this.#onTailnet && ip === this.tailnet?.ip, lan: this.#onLan, publicUrl: this.core.settings.get().publicUrl };
+    const listening = { ...this.core.boundEndpoint(), tailnet: this.#reach.tailnet && ip === this.tailnet?.ip, lan: this.#reach.lan, publicUrl: this.core.settings.get().publicUrl };
     return ticketAddresses([...advertisedAddresses(listening, tailnet), ...served]);
   }
 

@@ -72,6 +72,12 @@ export class LanGate {
     return this.#stops.length > 0;
   }
 
+  /** Read the interfaces once, even when both groups and contacts need listeners. */
+  listeners(member: boolean, contacts: boolean): { lan: string[]; contacts: string[] } {
+    const addresses = this.addresses(member || contacts);
+    return { lan: member ? addresses : [], contacts: contacts ? addresses : [] };
+  }
+
   /**
    * The addresses to listen on now. `wanted` false (no group, or the policy
    * forbids the LAN) stops the watch. On Windows the first call, or the first
@@ -83,6 +89,22 @@ export class LanGate {
     this.#watch();
     if (this.#due) this.#read();
     return this.#adapters === undefined ? [] : privateLanAddresses(this.interfaces(), this.#adapters, this.sys);
+  }
+
+  /**
+   * What `addresses` would answer, without watching or reading anything: `closed` when the machine has private
+   * addresses that the firewall does not let the core through on yet (Windows).
+   */
+  peek(): { addresses: string[]; closed: boolean } {
+    const all = privateLanAddresses(this.interfaces(), null, this.sys);
+    if (this.#adapters === null) return { addresses: all, closed: false };
+    const open = this.#adapters === undefined ? [] : privateLanAddresses(this.interfaces(), this.#adapters, this.sys);
+    return { addresses: open, closed: all.length > 0 && open.length === 0 };
+  }
+
+  /** Once the firewall reading in flight, if any, ended. */
+  settled(): Promise<void> {
+    return this.#reading ?? Promise.resolve();
   }
 
   /** The network changed: closed at once, until a reading says which networks are private now. */

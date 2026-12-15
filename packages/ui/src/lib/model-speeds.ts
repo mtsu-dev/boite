@@ -1,4 +1,4 @@
-import { resolveModelSelection, type ModelInfo } from '@boite/contracts';
+import { resolveModelSelection, tierOf, type ModelInfo } from '@boite/contracts';
 import type { Choice, PickPatch } from './store.svelte';
 import { strings } from './strings';
 
@@ -9,17 +9,17 @@ const rank = (id: string) => id === 'fast' || id === 'priority' ? 0 : id === 'ul
 export function speedControl(models: ModelInfo[], choice: Choice | null): { speeds: Speed[]; speed: string | null; pick: (id: string | null) => PickPatch } {
   const selection = resolveModelSelection(models, choice?.model, choice?.effort);
   const model = selection?.model;
-  if (model?.speeds?.length) return {
-    speeds: [...model.speeds].sort((a, b) => rank(a.id) - rank(b.id)),
-    speed: choice?.speed ?? null,
-    pick: speed => ({ speed }),
-  };
+  if (model?.speeds?.length) {
+    const speeds = [...model.speeds].sort((a, b) => rank(a.id) - rank(b.id));
+    // A choice saved under a tier's older id is on that tier.
+    return { speeds, speed: tierOf(speeds, choice?.speed) ?? choice?.speed ?? null, pick: speed => ({ speed }) };
+  }
   const suffix = /[-_:](ultrafast|fast)$/i;
   const baseId = model?.id.replace(suffix, '');
   const base = models.find(entry => entry.id === baseId);
   const variants = base ? models.filter(entry => suffix.test(entry.id) && entry.id.replace(suffix, '') === base.id) : [];
   const speeds = variants.sort((a, b) => Number(/ultrafast$/i.test(a.id)) - Number(/ultrafast$/i.test(b.id)))
-    .map(entry => ({ id: entry.id, label: /ultrafast$/i.test(entry.id) ? 'Ultrafast' : strings.effortLevels.fast }));
+    .map(entry => ({ id: entry.id, label: /ultrafast$/i.test(entry.id) ? strings.effortLevels.ultrafast : strings.effortLevels.fast }));
   return {
     speeds,
     speed: speeds.some(entry => entry.id === model?.id) ? model!.id : null,

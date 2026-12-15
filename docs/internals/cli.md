@@ -559,7 +559,8 @@ boite answer <id> <question-id> <option|text ...> [--text <note>] [--skip]
 boite permissions [<id>]         pending tool permissions
 boite allow|deny <id> <request-id>
 boite attach <file>               publish a file snapshot in chat, at most 512 MB
-boite proof <message-id> <output-line> <unchecked> [capture]
+boite proof <output-line> <unchecked> [capture]
+                                  publish a command's line, the newest output holding it, and what stays unchecked
 boite view <file.html>            draw the page where a line ![title](file.html) of the answer places it, else at its end (--title <text>)
 boite view check <file.html>      check without publishing; save PNGs at desktop/phone widths (--script checks.js, --scheme dark|light)
 boite view help                   the rules of a page: layout, the app's look, theme, motion, checks
@@ -635,6 +636,11 @@ boite help
 Use `boite <command> help`, `boite <command> --help` or `boite help <command>`
 for help without a core connection. Add `--json` for a JSON object with a
 `help` field. Use `--` before a literal argument that looks like a flag or help.
+Two guesses agents make get the right command in a one-line error instead of
+the generic one: `boite council`, when no plugin provides that command, names
+`boite delegate council` (`GUESSED_COMMANDS`, `packages/core/src/cli-commands.ts`),
+and `boite thread show --full` names `boite threads read <thread>`
+(`packages/core/src/cli-args.ts`).
 
 A `<thread>` is `thr_x`, `<machine>/thr_x`, `<core-id>/thr_x` or a unique
 core-id prefix before the slash. A leading `@`, as the composer writes a
@@ -952,6 +958,19 @@ cards. Publishing a file does not end the turn.
 Folding an earlier card keeps a reader following the newest output at the bottom.
 Scrolling up or navigating with the keyboard releases that follow.
 
+`proof <output-line> <unchecked> [capture]` publishes a command the thread
+ran, with one line of its output and what remains unchecked, plus an optional
+capture snapshot. The core (`publishProof`, `packages/core/src/artifacts.ts`)
+cites the newest message of the calling thread, the running turn included,
+holding a completed command with the trimmed line as one of its output lines
+(the whole line, so `0 errors` never cites `10 errors`); in that
+message the last such command wins. A line no command printed fails with
+`no tool output of this thread has the line "<line>"`. The older form
+`proof <message-id> <output-line> <unchecked> [capture]` still names its
+message: with three words, the CLI tries the first as a message of this thread
+and, when the core answers that it is none, proves the three words as the new
+form. With a message ID, the line must come from exactly one command of it.
+
 Clicking an image opens the zoomable viewer. For other files in the desktop app,
 clicking the name or icon saves it in the system's Downloads folder and opens it.
 The shell's attachment commands open only
@@ -1260,7 +1279,7 @@ model, and `send`,
 [Workflows](workflows.md) run a JSON plan of such children: `workflow help`
 prints the whole format, `workflow run` starts it and opens it in the panel,
 and the results come back as one message when the run ends. `workflow show`
-lists execution states. Pass a step ID or execution key to read its result,
+(or `workflow status`, the same command) lists execution states. Pass a step ID or execution key to read its result,
 or `--details` to print the full run. `delegate list` also keeps results out
 of its summary. Use `delegate result` for a bounded page or `--details` on
 the list for the result previews.

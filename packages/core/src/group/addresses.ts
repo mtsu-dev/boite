@@ -167,6 +167,8 @@ export interface ExtraAddresses {
   tailnet: string | null;
   /** Private LAN addresses, for a phone or a computer on the same network: a member's only. */
   lan: readonly string[];
+  /** Private LAN addresses a local network contact dials: a listener there answers the contact routes alone, unless `lan` has it too. */
+  contacts?: readonly string[];
 }
 
 /** Which of them a client that dials them reaches, through a listener of their own or the main one. */
@@ -174,6 +176,8 @@ export interface ExtraReach {
   tailnet: boolean;
   /** The LAN addresses with a listener of their own. */
   lan: string[];
+  /** The `contacts` addresses a contact reaches, through a listener of their own, a member's or the main one. */
+  contacts?: string[];
 }
 
 /** What the server alone can do for the group: answer on more addresses (`server/extra-listeners.ts`). */
@@ -182,4 +186,6 @@ export interface NetworkSink {
   also(wanted: ExtraAddresses): ExtraReach;
   /** Whether LAN listeners may open at all: no `--host` or `--lan`, not bound everywhere, policy `network.lan` and `network.groups` on. */
   lanAllowed(): boolean;
+  /** Whether a local network contact may reach this core: no `--host`, policy `network.lan` and `network.contacts` on. Bound everywhere counts. */
+  contactsLanAllowed?(): boolean;
 }
