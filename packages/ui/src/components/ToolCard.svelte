@@ -466,7 +466,8 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     max-height: 260px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
   }

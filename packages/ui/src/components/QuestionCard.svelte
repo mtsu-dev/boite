@@ -353,9 +353,9 @@
   /* Pressed under its room, the choices alone give way and scroll: the
      question over them and the pair under them stay whole. */
   .question.docked { min-height: 0; }
-  .question.docked > .options { flex: 0 1 auto; min-height: calc(var(--touch-target) + 4px); overflow-y: auto; overscroll-behavior: contain; }
+  .question.docked > .options { flex: 0 1 auto; min-height: calc(var(--touch-target) + 4px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   /* A question of many lines gives way after the choices: it scrolls under its first line. */
-  .question.docked > :global(.decision-head) { flex: 0 1 auto; min-height: var(--dock-row, var(--control)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .question.docked > :global(.decision-head) { flex: 0 1 auto; min-height: var(--dock-row, var(--control)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   /* A list that runs past its edge fades it, whether the budget or a tighter cap cut it (app.css `.scroll-edges`). */
   .docked .options { --scroll-edge-ground: var(--decision-fill, var(--color-composer-surface)); }
   .docked .options.scroll-edges::before { margin-bottom: calc(-1 * var(--scroll-edge) - 2px); }

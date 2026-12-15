@@ -191,7 +191,7 @@
   }
 
   /* A section's tip: its rows' tips one after another, each led by the row it explains. */
-  .info-bubble:has(.gathered) { max-width: min(420px, calc(100vw - 24px)); max-height: min(60vh, 520px); overflow-y: auto; }
+  .info-bubble:has(.gathered) { max-width: min(420px, calc(100vw - 24px)); max-height: min(60vh, 520px); overflow-x: hidden; overflow-y: auto; }
   .lead, .gathered { display: block; }
   .lead + .gathered, .gathered + .gathered { margin-top: var(--space-2); }
   .gathered strong { font-weight: 600; }

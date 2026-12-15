@@ -246,7 +246,7 @@
   @keyframes dock-out { to { opacity: 0; transform: translateX(12px); } }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 16px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   header button { margin-left: auto; }
-  .screen { flex: 1; overflow-y: auto; min-height: 0; padding: 8px 20px 16px; }
+  .screen { flex: 1; overflow-x: hidden; overflow-y: auto; min-height: 0; padding: 8px 20px 16px; }
   h1 { font-size: var(--text-lg); line-height: 1.35; margin: 0 0 6px; }
   p { margin: 0; }
   .lead, .detail { color: var(--color-muted-foreground); font-size: var(--text-base); line-height: 1.6; }

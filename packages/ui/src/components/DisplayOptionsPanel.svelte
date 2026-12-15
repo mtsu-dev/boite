@@ -283,6 +283,7 @@
   .panel {
     width: min(256px, calc(100vw - 24px));
     max-height: min(640px, calc(100dvh - 80px));
+    overflow-x: hidden;
     overflow-y: auto;
     padding: 6px;
     display: flex;

@@ -678,7 +678,7 @@
     min-height: 0;
     padding: 0 0 0 var(--frame-gap);
   }
-  .pages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding-bottom: 12px; overflow-y: auto; }
+  .pages { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding-bottom: 12px; overflow-x: hidden; overflow-y: auto; }
 
   /* The thread list's head: same height, size and inset, so the switch reads as one column changing.
      It leads back to the threads (SideHead.svelte's back title), so it only lights under the pointer. */
@@ -743,7 +743,8 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     animation: fade var(--dur-2) var(--ease-out-quint);
   }
 

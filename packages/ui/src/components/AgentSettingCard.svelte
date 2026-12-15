@@ -206,12 +206,12 @@
      each, so the pair under them stays whole even on a small phone. */
   .agent-setting-card.docked { min-height: 0; }
   .agent-setting-card.docked > :global(*) { flex: none; }
-  .agent-setting-card.docked > .reason { flex: 0 1 auto; min-height: 1lh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .agent-setting-card.docked > .reason { flex: 0 1 auto; min-height: 1lh; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   /* Its label, one row and its padding: the content would otherwise floor it at the whole list. */
   .agent-setting-card.docked > .delta.projects { flex: 0 1000 auto; min-height: calc(1lh + 6px + var(--control-sm) + 16px); }
   /* Shorter still (a phone with its keyboard up), the card scrolls whole (ThreadDecision) and its pair sticks to the foot. */
   .agent-setting-card.docked > :global(.decision-actions) { position: sticky; bottom: 0; z-index: 1; background: var(--decision-fill, var(--color-composer-surface)); }
-  .docked .delta.projects > .rows { flex: 0 1000 auto; min-height: var(--control-sm); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .docked .delta.projects > .rows { flex: 0 1000 auto; min-height: var(--control-sm); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 
   .head { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .head .muted { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -242,7 +242,8 @@
   .proposed-text .text {
     margin: 0;
     max-height: 12lh;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 8px 10px;
     border-radius: var(--radius-sm);
     background: var(--color-surface-2);

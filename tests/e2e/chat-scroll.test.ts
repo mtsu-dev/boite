@@ -566,3 +566,40 @@ test('the way back to the latest message stands under the timeline, never over i
     expect(await page.evaluate<number>(`document.querySelector('[data-testid=composer-strip]').getBoundingClientRect().height`)).toBe(0);
   }
 }, 60_000);
+
+// A touchpad stroke is never perfectly vertical and its sideways events reach the list: lists that only
+// scroll down must not drift sideways, even when a child is wider than the list.
+for (const phone of [false, true]) {
+  const name = phone ? 'phone' : 'desktop';
+  test(`a diagonal wheel never scrolls the conversation or the project list sideways on ${name}`, async () => {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    const lists = phone ? [timeline] : [timeline, '[data-testid=sidebar] .scroll'];
+    for (const list of lists) {
+      const point = await page.evaluate<{ x: number; y: number }>(`(() => {
+        const list = document.querySelector('${list}');
+        const wide = document.createElement('div');
+        wide.dataset.wide = '';
+        wide.style.cssText = 'width: 3000px; height: 3000px; flex: none';
+        (list.querySelector('.column') ?? list).append(wide);
+        list.scrollTop = 0;
+        const r = list.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()`);
+      // The sideways event first; the downward one after it proves the list has handled both.
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX: 240, deltaY: 0 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY: 120 });
+      await page.waitFor(`document.querySelector('${list}').scrollTop > 0`);
+      const scrolled = await page.evaluate<{ left: number; top: number }>(`(() => {
+        const list = document.querySelector('${list}');
+        const left = list.scrollLeft;
+        // Read before removing: a narrower list clamps its offset back to zero.
+        list.querySelector('[data-wide]').remove();
+        return { left, top: list.scrollTop };
+      })()`);
+      expect({ list, left: scrolled.left }).toEqual({ list, left: 0 });
+    }
+  }, 30_000);
+}

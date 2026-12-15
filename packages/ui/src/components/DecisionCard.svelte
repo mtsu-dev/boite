@@ -133,7 +133,7 @@
   .decision-card.docked { min-height: 0; }
   .decision-card.docked > :global(*) { flex: none; }
   .decision-card.docked > .goes { flex: 0 1000 auto; min-height: calc(2lh + 4px); display: flex; flex-direction: column; }
-  .decision-card.docked > .goes > ul { flex: 0 1 auto; min-height: 1lh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .decision-card.docked > .goes > ul { flex: 0 1 auto; min-height: 1lh; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   /* Shorter still (a phone with its keyboard up), the card scrolls whole (ThreadDecision) and its pair sticks to the foot. */
   .decision-card.docked > :global(.decision-actions) { position: sticky; bottom: 0; z-index: 1; background: var(--decision-fill, var(--color-composer-surface)); }
 

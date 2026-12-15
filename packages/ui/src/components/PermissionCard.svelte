@@ -170,7 +170,7 @@
   .state { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--color-muted-foreground); font-size: var(--text-sm); white-space: nowrap; }
   .dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-full); background: var(--color-live); }
   .state :global(.info-tip) { flex: none; }
-  .state :global(.info-bubble) { font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
+  .state :global(.info-bubble) { font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-x: hidden; overflow-y: auto; }
   /* A subagent's ask over its parent's composer: who asks, and the way in. */
   .asker { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 8px 4px 14px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .asker > :global(svg) { flex: none; }
@@ -179,7 +179,7 @@
   /* The agent's own words for the call, first: three lines at most, the rest in the raw input. */
   .why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; padding: 0 14px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 20px; overflow-wrap: anywhere; }
   /* The command whole in a code block: wrapped at its spaces (CommandWords), about seven lines, then it scrolls. */
-  .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
+  .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
   .command:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .change { margin: 0 12px 12px; min-width: 0; }
   /* The choices belong to the card: its foot, under a hairline. */

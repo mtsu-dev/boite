@@ -827,7 +827,7 @@
   }
   .boot.long { max-width: 360px; padding: 0 24px; text-align: center; }
 
-  .wide-recovery { flex: 1; min-width: 0; display: flex; overflow-y: auto; padding: 16px 24px; }
+  .wide-recovery { flex: 1; min-width: 0; display: flex; overflow-x: hidden; overflow-y: auto; padding: 16px 24px; }
   .notice {
     flex: 1;
     min-width: 0;
