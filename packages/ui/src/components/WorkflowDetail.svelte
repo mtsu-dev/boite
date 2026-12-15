@@ -88,7 +88,7 @@
 
     {#if executions.length > 1}
       <p class="section-label">{strings.workflow.items}</p>
-      <div class="instances" role="listbox" aria-label={strings.workflow.items} bind:this={instancesList} onkeydown={instanceKey}>
+      <div class="instances" role="listbox" tabindex="-1" aria-label={strings.workflow.items} bind:this={instancesList} onkeydown={instanceKey}>
         {#each executions as entry (entry.id)}
           <button type="button" class="instance" class:chosen={entry.id === chosen?.id} role="option" aria-selected={entry.id === chosen?.id} tabindex={entry.id === chosen?.id ? 0 : -1} data-testid="workflow-instance" data-round={entry.round} onclick={() => (picked = entry.id)}>
             {#if loop}<span class="round ui-label">{fill(strings.workflow.round, { round: String(entry.round), max: String(loop.max) })}</span>{/if}
