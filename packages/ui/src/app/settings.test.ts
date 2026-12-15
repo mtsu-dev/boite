@@ -340,6 +340,10 @@ test('the gear opens Settings on its home: a tile per page under its family, the
   // The page opens at the card that holds the setting and lights it, as a link from a conversation does.
   await waitFor(() => document.getElementById(`settings-${store.settingsSection?.id}`)?.classList.contains('settings-flash') === true);
   await waitFor(() => document.querySelector('[data-testid=settings-search-results]') === null);
+  // Found from the keyboard, the setting takes it: its card's first control, past the info tip.
+  const card = document.getElementById(`settings-${store.settingsSection?.id}`)!;
+  await waitFor(() => card.contains(document.activeElement));
+  expect((document.activeElement as HTMLElement).classList.contains('info-tip')).toBe(false);
   expect(field.value).toBe('');
   expect(query('[data-testid=settings-tab-appearance]').getAttribute('aria-current')).toBe('page');
 
