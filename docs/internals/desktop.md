@@ -493,7 +493,9 @@ process and no library: Xvfb has both extensions. Bun encodes the JPEG.
 A play stops, its buttons released, when the instruction is done, at the
 timeout, when the agent's turn ends, on `boite desktop stop`, when the
 conversation is archived, when the setting goes off, when the policy turns the
-desktop off, and when the core stops. One play runs per conversation at a time.
+desktop off, and when the core stops. A stop that comes while a frame is
+being captured sends no frame: neither the warmup nor the observation goes
+out. One play runs per conversation at a time.
 The model failing to answer for 10 s fails the play.
 
 ### Key and refusals
@@ -506,6 +508,12 @@ the journal; a file others can read is refused, never used. It is sent as a
 bearer header and nowhere else: not in the settings, the status, a log or an
 error. A server refusing it (HTTP 401 or 403, or close code 4401) fails the
 play naming the field `key`; no server at the address names `dexterPointerUrl`.
+A Release or Nightly build, where this Dev experiment does not run, refuses to
+save a key (field `key`); it still answers whether one is saved and removes it.
+
+With no virtual desktop on the machine, `desktop.status` gives the pointer as
+unavailable with the reason the desktop gives, the same words `desktop.point`
+is refused with.
 
 `desktop.point` is an agent method for the agent's own conversation. It is
 refused with the setting off, off Linux, under an execution policy (as the rest

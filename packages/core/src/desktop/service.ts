@@ -83,6 +83,9 @@ const isTools = (value: DesktopTools | VirtualDesktopSupport): value is DesktopT
 type Backend = { kind: 'x11'; tools: DesktopTools } | { kind: 'windows' | 'session'; desktops: HiddenDesktops } | { kind: 'macos' };
 const isBackend = (value: Backend | VirtualDesktopSupport): value is Backend => 'kind' in value;
 
+/** Why `point` cannot run on a machine without a virtual desktop: the refusal and the status say the same. */
+const noDesktop = (support: VirtualDesktopSupport) => `no virtual desktop on this machine: ${support.reason}`;
+
 /** Where macOS keeps an app a bare name may mean. */
 const MACOS_APP_FOLDERS = ['/Applications', '/System/Applications', '/System/Applications/Utilities', '/Applications/Utilities'];
 
@@ -339,7 +342,7 @@ export class VirtualDesktops {
       session: session ? this.#describe(session) : null,
       backend,
       ...(computerUse ? { computerUse } : {}),
-      ...(this.pointer.enabled() ? { pointer: this.pointer.status(session?.kind ?? null) } : {}),
+      ...(this.pointer.enabled() ? { pointer: this.pointer.status(session?.kind ?? null, support.available ? null : noDesktop(support)) } : {}),
     };
   }
 
@@ -352,7 +355,7 @@ export class VirtualDesktops {
       throw refused('this conversation runs under execution protection: what its desktop starts would run outside it', { threadId: thread.id });
     }
     const support = await this.#support();
-    if (!support.available) throw refused(`no virtual desktop on this machine: ${support.reason}`, { threadId: thread.id });
+    if (!support.available) throw refused(noDesktop(support), { threadId: thread.id });
     const session = this.#sessions.get(thread.id);
     return this.pointer.point(thread.id, session && !session.stopping ? session : null, params);
   }

@@ -232,7 +232,10 @@ export async function playPointer(options: PlayOptions): Promise<DesktopPointRes
     if (capture.x < 0 || capture.y < 0 || capture.x + capture.w > display.w || capture.y + capture.h > display.h) {
       throw new PointerError(`the Dexter server asked for ${capture.w}x${capture.h} at (${capture.x}, ${capture.y}), outside the ${display.w}x${display.h} desktop`);
     }
-    link.send({ type: 'warmup', jpeg: await desktop.frame(capture) });
+    const warmup = await desktop.frame(capture);
+    // A capture takes time: a stop meanwhile (the owner turned Dexter off) sends no frame.
+    if (signal.aborted) throw new PointerError('stopped before the warmup frame was sent');
+    link.send({ type: 'warmup', jpeg: warmup });
     await link.expect(['warmup_done'], 'warmup_done', limits.warmupMs, signal);
     sessionId = crypto.randomUUID().replaceAll('-', '');
     link.sessionId = sessionId;
@@ -283,6 +286,7 @@ async function play(link: Link, config: ServerConfig, capture: Rect, desktop: Po
       await player.tick(frame);
       const sample = player.observe(frame, await desktop.position());
       const jpeg = await desktop.frame(capture);
+      if (signal.aborted) return result('stopped');
       const sent = link.send({ type: 'obs', sessionId, jpeg, state: sample.state, frameId: frame, t: capturedAt, request: sample.request });
       if (sent) frames++;
       else if (sample.request) player.requestDropped();

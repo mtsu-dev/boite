@@ -12,7 +12,7 @@
  * play and never returned, logged or put in an error.
  */
 import type { DesktopPointerStatus, DesktopPointResult, RpcParams, RpcResult, Settings, Turn, VirtualDesktopKind } from '@boite/contracts';
-import { DESKTOP_POINT, dexterServerUrl } from '@boite/contracts';
+import { DESKTOP_POINT, dexterServerUrl, experimentStartRefusal } from '@boite/contracts';
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Connection } from '../../router.ts';
@@ -89,6 +89,9 @@ export class DexterPointer {
       rmSync(path, { force: true });
       return { keySaved: false };
     }
+    // A build where the experiment does not run keeps no new key; one saved before can still be answered and removed.
+    const notHere = experimentStartRefusal('dexter-pointer', this.#core.version);
+    if (notHere) throw refused(notHere, { field: 'key' });
     if (typeof key !== 'string' || !validKey(key)) throw invalidParams('key: expected the server key, 1 to 4096 printable characters without spaces', { field: 'key' });
     if (connection && connection.encrypted !== true) throw refused('desktop.pointerKey: a key travels only over an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
     const temp = `${path}.${process.pid}.tmp`;
@@ -98,9 +101,9 @@ export class DexterPointer {
   }
 
   /** What `desktop.status` reports while the setting is on. */
-  status(kind: VirtualDesktopKind | null): DesktopPointerStatus {
+  status(kind: VirtualDesktopKind | null, desktopProblem: string | null = null): DesktopPointerStatus {
     const url = this.#url();
-    const reason = this.#problem(kind, url);
+    const reason = this.#problem(kind, url, desktopProblem);
     return { available: reason === null, ...(reason ? { reason } : {}), url, keySaved: this.#keySaved() };
   }
 
@@ -109,9 +112,10 @@ export class DexterPointer {
     return typeof raw === 'string' ? dexterServerUrl(raw) : null;
   }
 
-  #problem(kind: VirtualDesktopKind | null, url: string | null): string | null {
+  #problem(kind: VirtualDesktopKind | null, url: string | null, desktopProblem: string | null = null): string | null {
     if (!this.enabled()) return SETTING_OFF;
     if (this.#platform !== 'linux' || (kind !== null && kind !== 'x11')) return LINUX_ONLY;
+    if (desktopProblem) return desktopProblem;
     if (url === null) return NO_URL;
     return null;
   }

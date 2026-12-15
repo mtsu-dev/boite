@@ -7,7 +7,7 @@
  * plays on one, behind BOITE_E2E_DEXTER=1.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, statSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSettingsPatch, RpcErrorCode } from '@boite/contracts';
@@ -16,6 +16,7 @@ import { decode, encode } from '../src/desktop/pointer/protocol.ts';
 import { playPointer, PointerError, type PointerDesktop } from '../src/desktop/pointer/client.ts';
 import type { MouseCommand } from '../src/desktop/pointer/player.ts';
 import { DexterPointer, KEY_FILE, LINUX_ONLY } from '../src/desktop/pointer/service.ts';
+import { VirtualDesktops } from '../src/desktop/service.ts';
 import { displayNumber, readCookie } from '../src/platform/x11-pointer.ts';
 import { DESKTOP_HELP } from '../src/desktop-cli.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
@@ -176,6 +177,24 @@ describe('a play against a fake Dexter server', () => {
     expect(fake.releases()).toBe(1);
   });
 
+  test('a stop during a frame capture sends no frame: neither the warmup nor an observation', async () => {
+    for (const at of [1, 2]) {
+      const server = serve([{ rows: move(0.5, 0.5, 60) }]);
+      const fake = fakeDesktop();
+      const stop = new AbortController();
+      const frame = fake.desktop.frame;
+      let captures = 0;
+      // The owner turns Dexter off while the desktop is being captured.
+      fake.desktop.frame = async rect => { if (++captures === at) stop.abort(); return await frame(rect); };
+      const ended = await play(server.url, fake.desktop, { signal: stop.signal }).then(result => result.end, (error: Error) => error.message);
+      expect(ended).toBe(at === 1 ? 'stopped before the warmup frame was sent' : 'stopped');
+      // What was sent reaches the server after the play returns.
+      await Bun.sleep(150);
+      expect(server.received.map(message => message['type'])).not.toContain(at === 1 ? 'warmup' : 'obs');
+      expect(fake.releases()).toBe(1);
+    }
+  });
+
   test('a wrong key is refused naming `key`, no server naming `dexterPointerUrl`', async () => {
     const server = serve([], { key: 'the-right-key' });
     const fake = fakeDesktop();
@@ -264,6 +283,30 @@ describe('settings, key and service', () => {
     const result = await pointer.point('thr', x11, { threadId: 'thr', instruction: 'Click OK', timeoutSeconds: 5 });
     expect(result.end).toBe('complete');
     expect(fake.closed()).toBe(true);
+  });
+
+  test('a Release or Nightly build saves no key for this Dev experiment, but still answers and removes', () => {
+    for (const version of ['2.0.0', '2.0.0-nightly.20261215.1']) {
+      const core = fakeCore({});
+      (core as { version: string }).version = version;
+      const pointer = new DexterPointer(core, { platform: 'linux' });
+      expect(() => pointer.saveKey({ key: KEY })).toThrow(expect.objectContaining({ code: RpcErrorCode.Refused, data: expect.objectContaining({ field: 'key' }) }));
+      expect(existsSync(join(dir, KEY_FILE))).toBe(false);
+      expect(pointer.saveKey({})).toEqual({ keySaved: false });
+      expect(pointer.saveKey({ key: null })).toEqual({ keySaved: false });
+      rmSync(dir, { recursive: true, force: true });
+      dir = '';
+    }
+  });
+
+  test('status says the pointer is unavailable when the machine has no virtual desktop, with the desktop\'s reason', async () => {
+    harness = await startTestCore({ settings: { dexterPointer: true, dexterPointerUrl: 'ws://192.0.2.10:8765/ws' } });
+    (harness.core as { desktops: VirtualDesktops }).desktops = new VirtualDesktops(harness.core, { tempRoot: harness.dataDir, platform: 'linux', tools: () => ({ available: false, reason: 'missing xvfb' }), pointer: { platform: 'linux' } });
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const status = await owner.call('desktop.status', { threadId });
+    expect(status.pointer).toMatchObject({ available: false, reason: 'no virtual desktop on this machine: missing xvfb' });
+    owner.close();
   });
 
   test('agentDesktop: false in the machine policy refuses point', async () => {
