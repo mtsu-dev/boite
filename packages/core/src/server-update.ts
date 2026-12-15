@@ -130,7 +130,7 @@ export class ServerUpdates {
       const settled = settleChannel(this.#core.dataDir, this.#core.version);
       if (settled.message) {
         this.#core.logs.record(settled.failed ? 'warn' : 'info', settled.message,
-          { source: 'updates', event: 'server-update.moved', data: { from: this.#core.version, channel: settled.channel } });
+          { source: 'updates', event: settled.channel === 'nightly' ? 'server-update.consent' : 'server-update.moved', data: { from: this.#core.version, channel: settled.channel } });
       }
       this.#moving = settled.moving;
       this.#move({ mode: 'systemd', channel: settled.channel, choosesChannel: true, movedToRelease: settled.moved });
