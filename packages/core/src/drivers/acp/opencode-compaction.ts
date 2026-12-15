@@ -1,4 +1,5 @@
 import { openCodeCompactionBuffer } from '../../providers/opencode.ts';
+import { openCodeSpeedModel } from '../../subscription-proxy/opencode.ts';
 import type { ProbeFilter, SessionContext } from '../types.ts';
 import { AGENT_OWN_MODEL } from './models.ts';
 
@@ -34,9 +35,13 @@ function resolutionKeys(ctx: SessionContext): string[] {
   return [`${scope}\0thread\0${ctx.thread.id}`, `${scope}\0folder\0${ctx.thread.cwd}`];
 }
 
-/** The model the thread runs: the one it names, else what its own model last resolved to in its folder. */
+/**
+ * The model the thread runs: the one it names (the gateway twin of its speed,
+ * which OpenCode reports as its model), else what its own model last resolved
+ * to in its folder.
+ */
 function resolvedModel(caches: CompactionCaches, ctx: SessionContext): string | null {
-  if (ctx.thread.model !== AGENT_OWN_MODEL) return ctx.thread.model;
+  if (ctx.thread.model !== AGENT_OWN_MODEL) return openCodeSpeedModel(ctx.accountEnv, ctx.thread.model, ctx.thread.speed ?? null);
   for (const key of resolutionKeys(ctx)) {
     const resolved = caches.resolvedModels.get(key);
     if (resolved !== undefined && resolved.cwd === ctx.thread.cwd) return resolved.model;

@@ -4,6 +4,7 @@ import type { ClientContext, SessionConfigOption } from '@agentclientprotocol/sd
 import type { MessagePart } from '@boite/contracts';
 import { SessionControls, type ControlTarget } from '../src/drivers/acp/controls.ts';
 import { AcpSession } from '../src/drivers/acp/session.ts';
+import { noteCompactionModel, wantedCompactionBuffer } from '../src/drivers/acp/opencode-compaction.ts';
 import { AcpTurn } from '../src/drivers/acp/turn.ts';
 import type { SessionContext, TurnContext } from '../src/drivers/types.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
@@ -63,6 +64,19 @@ test('an OpenCode gateway model at a speed tier runs as the twin the gateway blo
   await controls.applyConfig(ctx);
   // The tier moves the session once each way; an unchanged pick sends nothing again.
   expect(sent).toEqual([['session/set_config_option', 'gateway/a/model@priority'], ['session/set_config_option', 'gateway/a/model']]);
+});
+
+test('OpenCode 2 keeps the compaction limit of a gateway model at a speed tier, whose window it reports under the twin', () => {
+  const config = { providers: { gateway: { models: { 'a/model': {}, 'a/model@priority': { modelID: 'a/model', body: { service_tier: 'priority' } } } } } };
+  const ctx = {
+    provider: { id: 'opencode-v2' }, account: { id: 'account' },
+    thread: { id: 'thread', cwd: '/work', model: 'gateway/a/model', speed: 'priority' },
+    accountEnv: { BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/', OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
+    autoCompactTokens: () => 100_000,
+  } as unknown as SessionContext;
+  const caches = { compactionWindows: new Map<string, number>(), resolvedModels: new Map() };
+  noteCompactionModel(caches, ctx, 'gateway/a/model@priority', 200_000);
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
 });
 
 for (const stopped of [false, true]) {
