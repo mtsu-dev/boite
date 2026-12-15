@@ -73,6 +73,25 @@ test('a renamed or removed conversation keeps the name it was whipped under, and
   expect(device.models.reduce((sum, entry) => sum + entry.count, 0)).toBe(1);
 });
 
+test('a last turn on the default model names no model, and every model reaches the page to be added across machines', async () => {
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client, 'Default');
+  const { journal } = harness.core;
+  const thread = journal.getThread(threadId)!;
+  const turn = routed(thread, 'turn_default', D0 - 5, 'unused');
+  journal.putTurn({ ...turn, execution: { ...turn.execution!, model: null } });
+  // A model picked after that turn is not what it ran.
+  journal.putThread({ ...journal.getThread(threadId)!, model: 'echo-picked' });
+  recordWhip(harness.core, threadId, D0 + 1);
+  expect(whipStats(harness.core, EDGES, false).models).toEqual([{ providerId: thread.providerId, model: null, count: 1 }]);
+
+  for (let index = 0; index < 11; index += 1) {
+    journal.putTurn(routed(thread, `turn_${index}`, D0 + index, `echo-${index}`));
+    recordWhip(harness.core, threadId, D0 + 100 + index);
+  }
+  expect(whipStats(harness.core, EDGES, false).models).toHaveLength(12);
+});
+
 test('whips.record and whips.stats refuse what is not a thread or ascending edges', async () => {
   const client = await harness.connect();
   expect(await thrown(client.call('whips.record', { threadId: 'thr_missing' }))).toThrow('no thread thr_missing');

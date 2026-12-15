@@ -17,7 +17,8 @@ function routeOf(db: Database, thread: { id: ThreadId; providerId: string; model
   const execution = row === null ? null : readExecution(row.execution);
   if (execution === null) return { providerId: thread.providerId, model: thread.model };
   const route = turnRoute(execution, { provider_id: thread.providerId, model: thread.model });
-  return { providerId: route.provider_id, model: route.model ?? thread.model };
+  // A turn on the default model reads null, as in the usage, even if another model is picked since.
+  return { providerId: route.provider_id, model: route.model };
 }
 
 function readExecution(text: string): { providerId?: unknown; model?: unknown } | null {
@@ -83,8 +84,8 @@ export function whipStats(core: Core, edges: number[], visibleOnly: boolean): Wh
     lastAt: row.last_at,
   }));
   const models: WhipModelCount[] = (db.query(`SELECT provider_id, model, COUNT(*) AS count FROM whips
-      WHERE at >= ? AND at < ? AND provider_id IS NOT NULL GROUP BY provider_id, model ORDER BY count DESC, provider_id, model LIMIT ?`)
-    .all(from, to, WHIP_RANKING) as { provider_id: string; model: string | null; count: number }[])
+      WHERE at >= ? AND at < ? AND provider_id IS NOT NULL GROUP BY provider_id, model ORDER BY count DESC, provider_id, model`)
+    .all(from, to) as { provider_id: string; model: string | null; count: number }[])
     .map(row => ({ providerId: row.provider_id, model: row.model, count: row.count }));
   const total = times.length;
   const attributed = named.reduce((sum, row) => sum + row.count, 0);

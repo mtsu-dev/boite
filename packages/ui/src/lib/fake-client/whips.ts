@@ -120,7 +120,7 @@ export function whipMethods(ctx: FakeContext): Pick<FakeMethods, 'whips.record' 
         total: inRange.length,
         unattributed: inRange.length - attributed,
         threads: ranked.slice(0, WHIP_RANKING),
-        models: [...models.values()].sort((a, b) => b.count - a.count).slice(0, WHIP_RANKING),
+        models: [...models.values()].sort((a, b) => b.count - a.count),
         allTime: cracks.length,
         lastAt: cracks.length > 0 ? Math.max(...cracks.map(crack => crack.at)) : null,
       };

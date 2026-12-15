@@ -46,7 +46,7 @@ export interface WhipStats {
   unattributed: number;
   /** The most whipped conversations of the range, most first, `WHIP_RANKING` at most. */
   threads: WhipThreadCount[];
-  /** The most whipped models of the range, most first, `WHIP_RANKING` at most. */
+  /** Every model whipped in the range, most first: machines add theirs before a page keeps `WHIP_RANKING`. */
   models: WhipModelCount[];
   /** Every crack this core ever kept, the range aside. */
   allTime: number;

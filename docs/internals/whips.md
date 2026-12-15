@@ -44,8 +44,9 @@ app), and answers:
 - `buckets`, the cracks between each pair of edges, and their `total`;
 - `threads`, the ten conversations with the most cracks, the latest crack
   first among equals, each named by its latest row in the range;
-- `models`, the ten provider and model pairs with the most cracks; cracks
-  with no conversation have no model;
+- `models`, every provider and model pair with its cracks, most first, so
+  the page adds machines before keeping ten; cracks with no conversation
+  have no model;
 - `unattributed`, the cracks that name no conversation the caller may see;
 - `allTime` and `lastAt` over the whole table.
 

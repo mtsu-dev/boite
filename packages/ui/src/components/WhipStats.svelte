@@ -44,6 +44,9 @@
     const at = dayEdges(days);
     // Another range is another set of days: an answer over the old ones would draw the wrong columns.
     if (at[0] !== edges[0] || at.length !== edges.length) parts = new Map();
+    // A machine left out of the scope leaves the tally and its failure line with it.
+    else if ([...parts.keys()].some(machine => !from.includes(machine))) parts = new Map([...parts].filter(([machine]) => from.includes(machine)));
+    if ([...failed.keys()].some(machine => !from.includes(machine))) failed = new Map([...failed].filter(([machine]) => from.includes(machine)));
     edges = at;
     reading = true;
     void Promise.all(from.map(async (machine) => {

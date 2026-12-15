@@ -631,3 +631,30 @@ test('the Whip button shows the cracks per day, the most whipped conversation an
   expect(document.querySelector('[data-testid=whip-stats]')).toBeNull();
   expect(document.querySelector('[data-testid=usage-total]')).not.toBeNull();
 });
+
+test('the Whip tally of one machine leaves out the machines the menu no longer reads', async () => {
+  const machine = (id: string, count: number) => {
+    const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'whips.stats'
+      ? { edges: params.edges, buckets: params.edges.slice(1).map((_, index) => index === 0 ? count : 0), total: count, unattributed: count, threads: [], models: [], allTime: count, lastAt: null }
+      : history(params.edges, 'echo'));
+    return { id, label: id, store: Object.assign(Object.create({}), store(call), { connection: 'ready' }) as Store };
+  };
+  const here = machine('here', 3);
+  const other = machine('other', 7);
+  workspace.machines = [here, other];
+  try {
+    mounted = page({ store: here.store });
+    await settle();
+    click('[data-testid=usage-whips]');
+    await settle();
+    const total = () => document.querySelector('[data-testid=whip-total]')?.textContent;
+    expect(total()).toBe('10');
+    click('[data-testid=usage-machine-filter]');
+    await settle();
+    click('[data-testid=usage-machine-filter-menu] [data-value="here"]');
+    await settle();
+    expect(total()).toBe('3');
+  } finally {
+    workspace.machines = [];
+  }
+});
