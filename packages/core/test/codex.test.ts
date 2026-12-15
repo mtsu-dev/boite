@@ -1774,6 +1774,51 @@ describe('codex driver', () => {
     expect(fakeLog()).not.toContain('turn/interrupt');
   });
 
+  test('with background compaction on, Codex compacts in the background by itself and the switch reopens the session', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    const launched = () => fakeLog().split('\n').filter(line => line.startsWith('background-compaction'));
+    const run = async () => expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    await run();
+    // Until the window is known the core keeps its copy, even on a warm session.
+    expect(launched()).toEqual([]);
+    const owns = () => getDriver('codex-appserver').capabilities?.ownBackgroundCompaction?.(threadId);
+    expect(owns()).toBe(false);
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    await run();
+    // 80% of the 200 000 limit is 40% of a 400 000 window.
+    const launch = 'background-compaction features.async_compaction.enabled=true features.async_compaction.model_async_compact_threshold_percent=40';
+    expect(launched()).toEqual([launch]);
+    expect(owns()).toBe(true);
+    await run();
+    expect(launched()).toEqual([launch]);
+    await client.call('settings.set', { backgroundCompaction: false });
+    await run();
+    expect(owns()).toBe(false);
+    await client.call('settings.set', { backgroundCompaction: true });
+    await run();
+    expect(launched()).toEqual([launch, launch]);
+    expect(fakeLog().split('\n').filter(line => line === 'initialize')).toHaveLength(4);
+  });
+
+  test('a provider selected in the Codex config keeps the core copy', async () => {
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model_provider: 'custom' });
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(getDriver('codex-appserver').capabilities?.ownBackgroundCompaction?.(threadId)).toBe(false);
+  });
+
+  test('through the subscription proxy, Codex keeps its blocking compaction and the core its own copy', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    const provider = harness!.core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.env = { ...profile.env, BOITE_SUBSCRIPTION_PROXY_URL: 'http://127.0.0.1:9/v1' };
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(fakeLog()).toContain('boite_subscription_proxy');
+    expect(fakeLog()).not.toContain('remote_compaction');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('background-compaction'))).toEqual([]);
+  });
+
   test('native plan tools are enabled on new and resumed sessions and populate activity', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     for (let i = 0; i < 2; i++) {

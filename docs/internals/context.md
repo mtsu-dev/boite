@@ -264,11 +264,11 @@ before the cache lapses, from its own floor (below). A mochi's own thread takes 
 not selected, from the same floor ([A mochi's cold wake](#a-mochis-cold-wake)). Without a limit, the optional `turn-end` and
 `background` moments compact at each selected moment. With one, they apply
 once the context nears it, from the size where a
-[background copy](#background-compaction) would start: 85% of the limit and at
+[background copy](#background-compaction) would start: 80% of the limit and at
 least 64 000 tokens (`nearLimit` in `threads/background-compact.ts`). Below
 that size they wait; at the limit itself, the limit compacts as above, whatever
 the moments. A limit of 200 000 with `background` selected compacts from
-170 000 tokens at the first answer that leaves a command or a monitor running,
+160 000 tokens at the first answer that leaves a command or a monitor running,
 so the compaction fills a wait instead of blocking the turn that crosses 200 000.
 
 A background copy keeps priority over these moments: a running copy is waited
@@ -618,7 +618,7 @@ works with the `autoCompact` rule above and does nothing without one. Like
 `deviceStream`, the common switch stays on its machine.
 
 The copy is OpenCode 2's background compaction, ported
-(`threads/background-compact.ts`). Once the context passes 85% of the limit
+(`threads/background-compact.ts`). Once the context passes 80% of the limit
 (and at least 64 000 tokens, `nearLimit`) while still below it, the core forks
 the thread's native session at that point and runs `/compact` on the fork,
 outside the thread. The thread stays free: the turn, the user and its agents
@@ -689,14 +689,20 @@ count and byte limits. The `compaction-tail:<thread>` marker clears once a turn
 that carried it ends `done`. The `autoCompact` moments govern these idle
 pauses only.
 
+A driver with `stepSwap` keeps a finished copy for the step that reaches the
+limit, unless a turn like the last would reach it: when the context at a
+pause plus what the last done turn added on the same session (its growth,
+compaction, keepalive and copy turns aside) reaches the limit, the pause takes
+the copy the same way (`BackgroundCompaction.ready`).
+
 | Driver | Inside a long turn | The copy |
 |---|---|---|
 | echo | Swaps to the copy at the step boundary that reaches the limit (`stepSwap`), after each `[tool]`. | Names the fork after the checkpoint entry. |
 | Claude | Swaps to the copy at the tool batch that reaches the limit (`stepSwap`): the `PostToolBatch` hook hands the core the last tool result entry, and on a swap returns `continue: false`, which ends the CLI's run before its next request. The same turn then reopens the CLI on the copy with the tail as its first message. When the CLI's own threshold (the same limit) passes first, its `PreCompact(auto)` hook blocks the native compaction and interrupts the CLI for the same swap, but only for a copy the core hands over; otherwise the native compaction runs. | Resumes at the checkpoint with `resumeSessionAt` and `forkSession`, then compacts: inside a turn, at the last tool result entry. |
-| Codex | Native blocking compaction in the turn, copy at the pause. | `forkSession` at the turn's checkpoint, then compacts the fork. |
+| Codex | With the setting on, a token limit and a known context window, Boite starts Codex's own background compaction (`features.async_compaction`, `drivers/codex/async-compaction.ts`) at 80% of the limit as a share of the window. Codex takes its summary at the next step once ready. The percentage is part of the session key, so the first reported window or a changed percentage reopens a warm app-server before the next turn. | Only a running session launched with a threshold and reporting the built-in OpenAI provider on start or resume owns compaction from 80% of the limit. Idle moments then leave it alone until the limit itself, where the normal fallback still runs. Below 80%, with no known window or limit, on another provider (including one set in Codex's configuration), or through the subscription proxy, Boite can still fork at the turn's checkpoint and compact the fork. The proxy does not declare remote compaction: no background compaction started through it in a live check before the gateway answered 429 on 2026-12-14. |
 | OpenCode 1 | Native blocking compaction in the turn. | No fork in ACP: the pause has no copy to take, and the compaction above runs there. |
 | OpenCode 2 | OpenCode's own background compaction, inside its loop. | No Boite copy: the setting turns OpenCode's own `experimental.background_compaction` on or off in `OPENCODE_CONFIG_CONTENT` for the thread's type, off written too so a profile cannot outrank it, for the processes started afterwards. |
-| pi | With the setting on, Boite's extension (`drivers/pi/compaction.ts`, written as `pi-compaction.mjs` and loaded with `--extension`, so also under `--no-extensions`) compacts inside pi's run. At each `turn_end` from 85% of the limit (at least 64 000 tokens), with no copy running, it starts pi's `compact` on everything before that turn's assistant entry, the anchor, with the credentials of `ctx.modelRegistry.getApiKeyAndHeaders`, and does not wait. At the `turn_end` that reaches the limit it waits for the copy, 5 minutes at most, and appends its compaction entry `{summary, firstKeptEntryId: anchor}`, keeping the entries from the anchor whole. pi's own `threshold` compaction (`session_before_compact`) takes a ready copy instead of summarizing; an `overflow` is left to pi. The divider pi draws for the copy is marked `background: true`; any other compaction drops the copy. A Stop cancels the copy: it follows the running operation's abort signal, and an aborted `turn_end` or `agent_settled` drops it, so the end of an aborted turn is no boundary. | No core fork, pi has no `forkSession`: the extension makes the copy inside pi's session. It reads `BOITE_COMPACTION`, `{tokens, background, ratios}` from the effective policy and `BACKGROUND_COMPACT`; a changed value restarts pi at the thread's next idle turn. It drops a copy when the context grew past the tail limit or lost its anchor, and stops after two failures until the next compaction. |
+| pi | With the setting on, Boite's extension (`drivers/pi/compaction.ts`, written as `pi-compaction.mjs` and loaded with `--extension`, so also under `--no-extensions`) compacts inside pi's run. At each `turn_end` from 80% of the limit (at least 64 000 tokens), with no copy running, it starts pi's `compact` on everything before that turn's assistant entry, the anchor, with the credentials of `ctx.modelRegistry.getApiKeyAndHeaders`, and does not wait. At the `turn_end` that reaches the limit it waits for the copy, 5 minutes at most, and appends its compaction entry `{summary, firstKeptEntryId: anchor}`, keeping the entries from the anchor whole. pi's own `threshold` compaction (`session_before_compact`) takes a ready copy instead of summarizing; an `overflow` is left to pi. The divider pi draws for the copy is marked `background: true`; any other compaction drops the copy. A Stop cancels the copy: it follows the running operation's abort signal, and an aborted `turn_end` or `agent_settled` drops it, so the end of an aborted turn is no boundary. | No core fork, pi has no `forkSession`: the extension makes the copy inside pi's session. It reads `BOITE_COMPACTION`, `{tokens, background, ratios}` from the effective policy and `BACKGROUND_COMPACT`; a changed value restarts pi at the thread's next idle turn. It drops a copy when the context grew past the tail limit or lost its anchor, and stops after two failures until the next compaction. |
 | Muse, other ACP | Native blocking compaction in the turn. | None: the compaction above runs as before. |
 
 The copy is dropped, and the compaction above runs as usual, at the limit or
@@ -705,8 +711,13 @@ at a selected `turn-end` or `background` moment near it, when:
 - the thread changed session, generation, agent, account, model or folder,
   was rewound, archived or compacted, or its context shrank because the agent
   compacted by itself;
-- the thread grew by more than 30 000 tokens, or a quarter of the limit, since
-  the copy started;
+- the copy's summary plus what the thread added since the copy started would
+  not land below 80% of the limit, where the next copy would start (`fits`),
+  or the thread grew by the whole limit while the copy still ran; a summary of
+  unknown size keeps a fixed bound, 30 000 tokens or a quarter of the limit.
+  A copy that finishes too large counts as a failure (below), and the thread
+  checks its moments again at once, since its limit may have passed while the
+  copy ran;
 - background work is running at the swap, since the new session would lose
   it or hear its result without its context: a background shell or a native
   subagent of the agent, a Boite child still at work (here or on another

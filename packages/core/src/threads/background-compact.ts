@@ -16,15 +16,17 @@ import { removeTranscripts } from './transcript-purge.ts';
 /**
  * The `backgroundCompaction` setting's bounds. A copy starts once the context
  * reaches `startRatio` of the `autoCompact` token limit and at least
- * `minTokens`, at a step boundary or at the end of a turn; it is used only
- * while what the thread added since the copy (its tail) stays within
- * `tailTokens` and `tailShare` of the limit. A thread stops trying after
- * `maxFailures` copies in a row failed, until its next swap or a restart. A
- * copy still running `timeoutMs` after it started is dropped and stopped,
- * which also ends the wait of a step that reached the limit. Mutable so a test
- * can change them.
+ * `minTokens`, at a step boundary or at the end of a turn. Once it is ready,
+ * it is used only while its summary plus what the thread added since the copy
+ * (its tail) stays below `startRatio` of the limit (`fits`); a copy whose
+ * agent named no summary size falls back to a tail within `tailTokens` and
+ * `tailShare` of the limit, which pi's extension also applies. A thread stops
+ * trying after `maxFailures` copies in a row failed, until its next swap or a
+ * restart. A copy still running `timeoutMs` after it started is dropped and
+ * stopped, which also ends the wait of a step that reached the limit. Mutable
+ * so a test can change them.
  */
-export const BACKGROUND_COMPACT = { startRatio: 0.85, minTokens: 64_000, tailTokens: 30_000, tailShare: 0.25, maxFailures: 2, timeoutMs: 300_000 };
+export const BACKGROUND_COMPACT = { startRatio: 0.8, minTokens: 64_000, tailTokens: 30_000, tailShare: 0.25, maxFailures: 2, timeoutMs: 300_000 };
 
 /**
  * Whether a context of `tokens` has entered the band below `limit` where a
@@ -123,6 +125,8 @@ export class BackgroundCompaction {
   readonly #carrying = new Map<ThreadId, TurnId>();
   /** The latest context a running turn's step boundaries reported: an agent may report the thread's own only once its turn ends. */
   readonly #boundaries = new Map<ThreadId, Boundary>();
+  /** The context at the end of the thread's last done turn, and how much that turn added (`ready`). */
+  readonly #ends = new Map<ThreadId, { generation: number; tokens: number; growth: number }>();
   #closed = false;
 
   readonly #core: Core;
@@ -143,6 +147,7 @@ export class BackgroundCompaction {
       this.#failures.delete(threadId);
       this.#carrying.delete(threadId);
       this.#boundaries.delete(threadId);
+      this.#ends.delete(threadId);
     });
   }
 
@@ -165,6 +170,7 @@ export class BackgroundCompaction {
   turnFinished(thread: ThreadSummary, turn: Turn): void {
     // The turn's final result is the thread's context from now on.
     if (this.#boundaries.get(thread.id)?.turnId === turn.id) this.#boundaries.delete(thread.id);
+    if (turn.status === 'done') this.#noteEnd(thread, turn);
     if (this.#carrying.get(thread.id) === turn.id) {
       this.#carrying.delete(thread.id);
       if (turn.status === 'done') this.#core.journal.deleteSetting(`${COMPACTION_TAIL_PREFIX}${thread.id}`);
@@ -193,10 +199,29 @@ export class BackgroundCompaction {
   /**
    * Whether a finished copy waits for the thread's next pause. A driver that
    * swaps inside a turn keeps it for the step that reaches the limit, as
-   * OpenCode keeps its precomputed summary until it is due.
+   * OpenCode keeps its precomputed summary until it is due, unless a next turn
+   * that grows as much as the last one would reach the limit: the pause is
+   * the cheaper place to swap.
    */
   ready(thread: ThreadSummary): boolean {
-    return this.#copies.get(thread.id)?.ready != null && !swapsInTurn(this.#core, thread);
+    if (this.#copies.get(thread.id)?.ready == null) return false;
+    if (!swapsInTurn(this.#core, thread)) return true;
+    const limit = this.limit(thread);
+    const tokens = this.#contextTokens(thread);
+    const end = this.#ends.get(thread.id);
+    const growth = end !== undefined && end.generation === (thread.sessionGeneration ?? 0) ? end.growth : 0;
+    return limit !== null && tokens !== null && tokens + growth >= limit;
+  }
+
+  /** Records the context a done turn ended on and how much it added since the last one on the same session. */
+  #noteEnd(thread: ThreadSummary, turn: Turn): void {
+    const operation = turn.execution?.operation;
+    const tokens = contextTokens(thread.context);
+    if (tokens === null || operation === 'compact' || operation === 'keepalive' || operation === 'background') return;
+    const generation = thread.sessionGeneration ?? 0;
+    const previous = this.#ends.get(thread.id);
+    const growth = previous !== undefined && previous.generation === generation ? Math.max(0, tokens - previous.tokens) : 0;
+    this.#ends.set(thread.id, { generation, tokens, growth });
   }
 
   /**
@@ -233,18 +258,24 @@ export class BackgroundCompaction {
    * context's size: the thread never shows a compaction turn, and `due` swaps
    * the copy in as soon as it is ready (`AutoCompaction.recheck`). A prompt
    * sent meanwhile runs on the original session, and the copy waits for the
-   * next pause, its tail carried as after any copy. False when no copy can
-   * start: the thread compacts the usual way.
+   * next pause, its tail carried as after any copy. An agent already compacting
+   * in the background owns the pause until the limit. False asks the thread
+   * to compact the usual way.
    */
   startIdle(thread: ThreadSummary): boolean {
     if (this.#copies.has(thread.id) || !this.enabled(thread)) return false;
+    const limit = this.limit(thread);
+    const tokens = contextTokens(thread.context);
+    // Leave the native summary alone below the limit, even without a checkpoint
+    // or while background work prevents a swap. At the limit retain the fallback.
+    if (limit !== null && tokens !== null && this.#ownBackground(thread, tokens, limit)) return tokens < limit;
     // A swap would be refused while that work runs, and the copy wasted.
     if (this.#backgroundWork(thread.id)) return false;
     const turn = this.#core.journal.lastTurn(thread.id, true);
     if (turn === null || turn.status !== 'done') return false;
     const source = this.#source(thread, turn);
     if (source === null) return false;
-    return this.#launch(thread, this.limit(thread), source.tokens, source.checkpoint, { turnId: turn.id, afterPart: null }, true);
+    return this.#launch(thread, limit, source.tokens, source.checkpoint, { turnId: turn.id, afterPart: null }, true);
   }
 
   /**
@@ -423,7 +454,7 @@ export class BackgroundCompaction {
     const tokens = at.tokens;
     // Less than when the copy started: the agent compacted by itself.
     if (tokens !== null && tokens < source.tokens) return 'the context shrank';
-    if (tokens !== null && tokens - source.tokens > tailLimit(limit)) return 'too much happened since the copy';
+    if (tokens !== null && !fits(limit, tokens - source.tokens, copy.ready)) return NO_ROOM;
     return null;
   }
 
@@ -454,7 +485,7 @@ export class BackgroundCompaction {
    */
   #launch(thread: ThreadSummary, limit: number | null, tokens: number, checkpoint: { sessionId: string; entry: string }, anchor: TailAnchor, idle = false): boolean {
     if (this.#closed || this.#core.stopping) return false;
-    if (!idle && (limit === null || tokens >= limit || !nearLimit(tokens, limit))) return false;
+    if (!idle && (limit === null || tokens >= limit || !nearLimit(tokens, limit) || this.#ownBackground(thread, tokens, limit))) return false;
     if (thread.archived || thread.incognito || thread.sessionId !== checkpoint.sessionId || (thread.sessionResumeAt ?? null) !== null) return false;
     if ((this.#failures.get(thread.id) ?? 0) >= BACKGROUND_COMPACT.maxFailures || this.threads.compactRefusal(thread) !== null) return false;
     const provider = this.#core.providers.get(thread.providerId);
@@ -479,6 +510,14 @@ export class BackgroundCompaction {
     this.#core.log('info', `thread ${thread.id}: background compaction started at ${tokens}${limit === null ? '' : ` of ${limit}`} tokens${anchor.afterPart === null ? '' : ' inside a turn'}${idle ? ' for an idle moment' : ''}`, { source: provider.id, threadId: thread.id });
     copy.settled = this.#run(thread, copy, provider, account, checkpoint).catch(() => undefined);
     return true;
+  }
+
+  /** With no native threshold in effect, or below it, the copy is Boite's. */
+  #ownBackground(thread: ThreadSummary, tokens: number, limit: number): boolean {
+    if (tokens < BACKGROUND_COMPACT.startRatio * limit) return false;
+    const provider = this.#core.providers.get(thread.providerId);
+    if (provider === undefined) return false;
+    try { return getDriver(provider.protocol).capabilities?.ownBackgroundCompaction?.(thread.id) === true; } catch { return false; }
   }
 
   /** Where the copy forks the session: the end of `turn`, in the driver's own terms. Null when it cannot. */
@@ -562,7 +601,14 @@ export class BackgroundCompaction {
     copy.handle = null;
     const current = this.#core.journal.getThread(thread.id);
     const stale = current === null ? 'the thread is gone' : !this.enabled(current) ? 'the setting is off' : this.#stale(current, copy, this.limit(current));
-    if (stale !== null) { this.#drop(thread.id, stale); return; }
+    if (stale !== null) {
+      // Counted, so a summary too large to ever fit stops new copies and the thread compacts the usual way.
+      if (stale === NO_ROOM) this.#failures.set(thread.id, (this.#failures.get(thread.id) ?? 0) + 1);
+      this.#drop(thread.id, stale);
+      // The limit may have passed while the copy ran: the thread's own moments decide again.
+      if (current !== null) this.threads.autoCompact.recheck(thread.id);
+      return;
+    }
     this.threads.autoCompact.recheck(thread.id);
   }
 
@@ -589,6 +635,7 @@ export class BackgroundCompaction {
       // Its process ends with the turn, and the native threshold has nothing to do in a compaction.
       warmProcessMinutes: 0,
       autoCompactTokens: () => null,
+      backgroundCompaction: undefined,
       // Nothing the copy reports belongs to the thread: its commands, tasks and context are the thread's own.
       commands: () => undefined,
       background: () => undefined,
@@ -756,7 +803,19 @@ export class BackgroundCompaction {
   }
 }
 
-/** The most a thread may add after its copy started for the copy to stay usable. */
-function tailLimit(limit: number | null): number {
-  return limit === null ? BACKGROUND_COMPACT.tailTokens : Math.min(BACKGROUND_COMPACT.tailTokens, BACKGROUND_COMPACT.tailShare * limit);
+const NO_ROOM = 'the summary and what came after it would not fit under the limit';
+
+/**
+ * Whether a copy still leaves room once taken: its summary (`postTokens`)
+ * plus the `tail` the thread added since the copy lands below `startRatio` of
+ * the limit, where the next copy would start, so a swap is not followed by
+ * another at once. A tail as large as the limit leaves none; a copy still
+ * running has no size yet and goes on. A summary of unknown size, or no
+ * limit, keeps the fixed tail bound (`tailTokens`, `tailShare`).
+ */
+export function fits(limit: number | null, tail: number, ready: { postTokens: number | null } | null): boolean {
+  if (limit !== null && tail >= limit) return false;
+  if (ready === null) return true;
+  if (limit !== null && ready.postTokens !== null) return ready.postTokens + tail < BACKGROUND_COMPACT.startRatio * limit;
+  return tail <= (limit === null ? BACKGROUND_COMPACT.tailTokens : Math.min(BACKGROUND_COMPACT.tailTokens, BACKGROUND_COMPACT.tailShare * limit));
 }

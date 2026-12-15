@@ -246,16 +246,19 @@ export function imageInputsOf(attachments: ImageAttachment[]): { type: 'image'; 
  * then, so a change reaches the running app-server with the next prompt. The
  * permission mode is, unlike the ACP driver's key: Codex takes the
  * `approvalPolicy` and `sandbox` pair on `thread/start` and `thread/resume` and
- * has no call that changes it on a live thread. The compaction limit has the
- * same restriction: a change reopens the session before its next turn.
+ * has no call that changes it on a live thread. The compaction limit and
+ * Codex's own background compaction have the same restriction: a change
+ * reopens the session before its next turn. The first reported window gives
+ * Codex its start percentage, so a warm session reopens once to apply it.
  */
-export function sessionKey(ctx: SessionContext): string {
+export function sessionKey(ctx: SessionContext, asyncThresholdPercent: number | null): string {
   return JSON.stringify({
     cwd: ctx.thread.cwd,
     generation: ctx.thread.sessionGeneration ?? 0,
     permissionMode: ctx.thread.permissionMode,
     contextMode: ctx.thread.contextMode ?? null,
     autoCompactTokens: ctx.autoCompactTokens?.() ?? null,
+    asyncThresholdPercent,
     accountId: ctx.account.id,
     providerId: ctx.provider.id,
     env: ctx.accountEnv,

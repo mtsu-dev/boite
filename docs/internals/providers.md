@@ -1962,6 +1962,14 @@ takes. A second miss fails the turn with "Claude Code did not start within
 90 s". The deadline is not a setting: a user's `MCP_TIMEOUT` longer than 90 s
 is cut short.
 
+A resumed session whose context passed the CLI's own compaction threshold
+compacts before it says `system/init`: CLI 2.1.346 sends `system/status`
+`compacting` within a second, again every 30 s, and `init` only once the
+summary is written (67 s and 71 s on a large session, measured on
+2026-12-14). While that status says `compacting`, the deadline is held, and
+it starts again in full when the status clears, so a long summary is not
+taken for a CLI that never started.
+
 ## Claude's MCP servers on demand
 
 Claude Code starts every stdio server of the user's `mcpServers` with each
