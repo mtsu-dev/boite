@@ -147,6 +147,7 @@ export function codexComputerUseCallError(platform: CodexComputerUsePlatform, to
       if (field.required) return `arguments.${name}: required by ${tool}, expected ${expected(field.kind)}`;
       continue;
     }
+    if (name === 'element_index' && field.kind === 'string' && value === '') return 'arguments.element_index: expected a non-empty text';
     if (!fits(field.kind, value)) return `arguments.${name}: expected ${expected(field.kind)}`;
   }
   if (tool === 'click' && given['element_index'] === undefined && (given['x'] === undefined || given['y'] === undefined)) {

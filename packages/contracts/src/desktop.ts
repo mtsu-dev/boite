@@ -82,7 +82,7 @@ export interface VirtualDesktopApp {
 
 export interface VirtualDesktopSession {
   kind: VirtualDesktopKind;
-  /** The X display (`:3`), the hidden Windows desktop (`boite-<id>`), or `background` on macOS. */
+  /** The X display (`:3`), a hidden Windows desktop (`boite-<id>`), `session` for Codex Computer Use on Windows, or `background` on macOS. */
   display: string;
   width: number;
   height: number;

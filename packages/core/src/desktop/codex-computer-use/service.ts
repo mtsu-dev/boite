@@ -54,6 +54,7 @@ interface Session {
   starting: Promise<Broker> | null;
   startedAt: number;
   calls: number;
+  inFlight: number;
   idle: ReturnType<typeof setTimeout> | undefined;
   /** Approval cards still open, withdrawn by a close. */
   tickets: Set<{ withdraw(): void }>;
@@ -151,7 +152,7 @@ export class CodexComputerUse {
     this.#allowed(thread);
     session = this.#sessions.get(thread.id);
     if (!session) {
-      session = { broker: null, starting: null, startedAt: Date.now(), calls: 0, idle: undefined, tickets: new Set(), closing: null };
+      session = { broker: null, starting: null, startedAt: Date.now(), calls: 0, inFlight: 0, idle: undefined, tickets: new Set(), closing: null };
       this.#sessions.set(thread.id, session);
     }
     const current = session;
@@ -169,13 +170,14 @@ export class CodexComputerUse {
       throw error;
     }
     const broker = await this.#broker(thread.id, session, found);
-    clearTimeout(session.idle);
     const dir = this.#temp(thread.id);
     let approvals = 0;
     const approve: Approve = async (request) => {
       approvals++;
       return this.#approve(thread, session, request.message, request.toolTitle, request.toolParams);
     };
+    clearTimeout(session.idle);
+    session.inFlight++;
     try {
       const result = await broker.call(tool, args, approve, this.#callTimeoutMs);
       session.calls++;
@@ -183,7 +185,8 @@ export class CodexComputerUse {
     } catch (error) {
       throw refused(`Codex Computer Use ${tool} failed: ${messageOf(error)}`, { threadId: thread.id, tool });
     } finally {
-      if (this.#sessions.get(thread.id) === session && !session.closing) {
+      session.inFlight--;
+      if (session.inFlight === 0 && this.#sessions.get(thread.id) === session && !session.closing) {
         session.idle = setTimeout(() => { void broker.endTurn(); }, this.#turnIdleMs);
         session.idle.unref?.();
       }

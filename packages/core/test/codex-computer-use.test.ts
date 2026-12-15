@@ -21,7 +21,7 @@ import {
   type CodexComputerUseDetection, type CodexComputerUseInstall, type DetectFs, type DetectOptions,
 } from '../src/desktop/codex-computer-use/detect.ts';
 import { brokerResult, windowsResultContent } from '../src/desktop/codex-computer-use/results.ts';
-import { CodexComputerUse, type CodexComputerUseOptions } from '../src/desktop/codex-computer-use/service.ts';
+import { CALL_TIMEOUT_MS, CodexComputerUse, type CodexComputerUseOptions } from '../src/desktop/codex-computer-use/service.ts';
 import { DESKTOP_HELP, desktopCommand } from '../src/desktop-cli.ts';
 import { codexHostCommand } from '../src/desktop/launcher.ts';
 import { VirtualDesktops } from '../src/desktop/service.ts';
@@ -243,6 +243,9 @@ test('each tool\'s arguments are checked before the broker sees them, naming the
   expect(codexComputerUseCallError('macos', 'get_app_state', {})).toContain('arguments.app');
   expect(codexComputerUseCallError('macos', 'click', { app: 'TextEdit' })).toBe('arguments: click needs element_index, or both x and y');
   expect(codexComputerUseCallError('macos', 'click', { app: 'TextEdit', element_index: '3' })).toBeNull();
+  for (const tool of ['click', 'perform_secondary_action', 'set_value', 'select_text', 'scroll']) {
+    expect(codexComputerUseCallError('macos', tool, { app: 'TextEdit', element_index: '' })).toBe('arguments.element_index: expected a non-empty text');
+  }
   expect(codexComputerUseCallError('macos', 'scroll', { app: 'TextEdit', element_index: '3', direction: 'sideways' })).toContain('arguments.direction');
   expect(codexComputerUseCallError('windows', 'get_window_state', { window: { app: 'notepad' } })).toContain('arguments.window');
   expect(codexComputerUseCallError('windows', 'get_window_state', { window: { app: 'notepad', id: 7 } })).toBeNull();
@@ -332,7 +335,7 @@ describe('results', () => {
 // The service, the CLI and the brokers
 
 /** A fake `codex app-server --stdio`: logs each message, answers like the real one, asks one approval on click. */
-function fakeAppServer(dir: string, { procs }: TestCore['core']): { path: string; log: string } {
+function fakeAppServer(dir: string, { procs }: TestCore['core'], endFailures = 0): { path: string; log: string } {
   const log = join(dir, 'app-server.log');
   const path = join(dir, 'fake-codex.mjs');
   writeFileSync(path, `
@@ -343,6 +346,7 @@ const note = (value) => appendFileSync(LOG, JSON.stringify(value) + '\\n');
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
 note({ pid: process.pid, argv: process.argv.slice(2), env: { CODEX_HOME: process.env.CODEX_HOME, HOME: process.env.HOME } });
 const waiting = new Map();
+let attempts = 0;
 let buffer = '';
 const onMessage = (message) => {
   note(message);
@@ -350,8 +354,11 @@ const onMessage = (message) => {
   const { id, method, params } = message;
   if (method === 'initialize') send({ id, result: { userAgent: 'fake' } });
   else if (method === 'thread/start') send({ id, result: { thread: { id: 'thread-fake' } } });
-  else if (method === 'command/exec') send({ id, result: { exitCode: 0, stdout: '', stderr: '' } });
-  else if (method === 'mcpServer/tool/call') {
+  else if (method === 'command/exec') {
+    attempts++;
+    if (attempts === 2 && ${endFailures} === 2) send({ id, error: { message: 'busy' } });
+    else send({ id, result: { exitCode: attempts <= ${endFailures} ? 1 : 0, stdout: '', stderr: '' } });
+  } else if (method === 'mcpServer/tool/call') {
     const tool = params.tool;
     if (tool === 'list_apps') send({ id, result: { content: [{ type: 'text', text: 'TextEdit\\nCalculator' }] } });
     else if (tool === 'get_app_state') send({ id, result: { content: [{ type: 'text', text: '0 window\\n3 button Seven' }, { type: 'image', data: PNG, mimeType: 'image/png' }] } });
@@ -580,6 +587,43 @@ describe('boite desktop with Codex Computer Use', () => {
     await waitFor(() => !existsSync(home), 5000);
   }, 30_000);
 
+  test.each([1, 2])('macOS: retry turn-ended before the next tool after a failure (%i failed attempts)', async (failures) => {
+    harness.core.settings.set({ codexComputerUse: true });
+    const fake = fakeAppServer(scratch, harness.core, failures);
+    useComputerUse(async () => ({ available: true, platform: 'macos', version: 'test', codexPath: fake.path, appPath: scratch, clientPath: 'client', componentHome: scratch }), { turnIdleMs: 20 });
+    expect((await cli('list-apps')).code).toBe(0);
+    await waitFor(() => logLines(fake.log).some(line => line['method'] === 'command/exec'));
+    const next = await cli('list-apps');
+    const calls = logLines(fake.log).filter(line => line['method'] === 'mcpServer/tool/call' || line['method'] === 'command/exec');
+    expect(calls.slice(0, 3).map(line => line['method'])).toEqual(['mcpServer/tool/call', 'command/exec', 'command/exec']);
+    expect(calls[2]!['params']).toEqual(calls[1]!['params']);
+    if (failures === 1) {
+      expect(next.code).toBe(0);
+      expect(calls[3]!['params']).not.toEqual(calls[0]!['params']);
+    } else {
+      expect(next.error).toContain('command/exec');
+      expect(next.error).toContain('busy');
+      expect(calls).toHaveLength(3);
+    }
+  }, 30_000);
+
+  test('a rejected concurrent command cannot end the turn while an approval is pending', async () => {
+    harness.core.settings.set({ codexComputerUse: true });
+    const fake = fakeAppServer(scratch, harness.core);
+    useComputerUse(async () => ({ available: true, platform: 'macos', version: 'test', codexPath: fake.path, appPath: scratch, clientPath: 'client', componentHome: scratch }), { turnIdleMs: 20 });
+    await holdTurn();
+    const card = owner.next('permission.requested', (request: PermissionRequest) => request.threadId === threadId, 15_000);
+    const click = cli('click', '--app', 'TextEdit', '@3');
+    const request = await card;
+    expect((await cli('list-apps')).error).toContain('still running');
+    await Bun.sleep(60); // Keep the card open beyond the idle timeout.
+    harness.core.threads.answerPermission({ requestId: request.id, decision: 'allow' });
+    expect((await click).code).toBe(0);
+    await waitFor(() => logLines(fake.log).some(line => line['method'] === 'command/exec'));
+    const lines = logLines(fake.log);
+    expect(lines.findIndex(line => line['method'] === 'command/exec')).toBeGreaterThan(lines.findIndex(line => 'result' in line));
+  }, 30_000);
+
   test('a stop, the setting turned off or Boite stopping while detection runs: no broker starts', async () => {
     const sky = fakeSky(scratch);
     const found: CodexComputerUseDetection = { available: true, platform: 'windows', version: 'test', packagePath: sky.packagePath, helperPath: 'helper.exe', codexPath: 'codex.exe' };
@@ -657,6 +701,7 @@ describe('boite desktop with Codex Computer Use', () => {
 
     const apps = await cli('list-apps');
     expect(apps).toMatchObject({ code: 0, out: 'Notepad - notepad [running] - windows: 7 - notepad - "Untitled"\n' });
+    expect(logLines(sky.log)[0]).toMatchObject({ transport: { timeoutMs: CALL_TIMEOUT_MS } });
     expect(logLines(sky.log)[0]).toMatchObject({ transport: { helperCommand: join(scratch, 'helper.exe'), helperArgs: ['--parent-pid', expect.any(String)], helperEnv: { CODEX_CLI_PATH: join(scratch, 'codex.exe') } } });
 
     const state = await cli('window-state', '--app', 'notepad', '--window', '7');
