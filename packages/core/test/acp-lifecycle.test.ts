@@ -66,8 +66,12 @@ test('an OpenCode gateway model at a speed tier runs as the twin the gateway blo
   expect(sent).toEqual([['session/set_config_option', 'gateway/a/model@priority'], ['session/set_config_option', 'gateway/a/model']]);
 });
 
-test('OpenCode 2 keeps the compaction limit of a gateway model at a speed tier, whose window it reports under the twin', () => {
-  const config = { providers: { gateway: { models: { 'a/model': {}, 'a/model@priority': { modelID: 'a/model', body: { service_tier: 'priority' } } } } } };
+test('OpenCode 2 shares the compaction window across speeds of the same gateway model', () => {
+  const config = { providers: { gateway: { models: {
+    'a/model': {},
+    'a/model@priority': { modelID: 'a/model', body: { service_tier: 'priority' } },
+    'a/model@flex': { modelID: 'a/model', body: { service_tier: 'flex' } },
+  } } } };
   const ctx = {
     provider: { id: 'opencode-v2' }, account: { id: 'account' },
     thread: { id: 'thread', cwd: '/work', model: 'gateway/a/model', speed: 'priority' },
@@ -76,6 +80,10 @@ test('OpenCode 2 keeps the compaction limit of a gateway model at a speed tier, 
   } as unknown as SessionContext;
   const caches = { compactionWindows: new Map<string, number>(), resolvedModels: new Map() };
   noteCompactionModel(caches, ctx, 'gateway/a/model@priority', 200_000);
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
+  ctx.thread.speed = 'flex';
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
+  ctx.thread.speed = null;
   expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
 });
 

@@ -7,7 +7,7 @@ import { AGENT_OWN_MODEL } from './models.ts';
 export interface CompactionCaches {
   /**
    * OpenCode 2's compaction window per `provider\0account\0folder\0model`, the
-   * model the agent actually runs (`provider/model`) in the conversation's
+   * model the agent runs (gateway speed twins share one key) in the conversation's
    * folder, whose OpenCode configuration may set its own `limit.context` and
    * `limit.input`. Written as the last process there read it: the next process
    * on that model in that folder starts with its owner's limit.
@@ -35,13 +35,9 @@ function resolutionKeys(ctx: SessionContext): string[] {
   return [`${scope}\0thread\0${ctx.thread.id}`, `${scope}\0folder\0${ctx.thread.cwd}`];
 }
 
-/**
- * The model the thread runs: the one it names (the gateway twin of its speed,
- * which OpenCode reports as its model), else what its own model last resolved
- * to in its folder.
- */
+/** The model the thread runs: the one it names, else what its own model last resolved to in its folder. */
 function resolvedModel(caches: CompactionCaches, ctx: SessionContext): string | null {
-  if (ctx.thread.model !== AGENT_OWN_MODEL) return openCodeSpeedModel(ctx.accountEnv, ctx.thread.model, ctx.thread.speed ?? null);
+  if (ctx.thread.model !== AGENT_OWN_MODEL) return ctx.thread.model;
   for (const key of resolutionKeys(ctx)) {
     const resolved = caches.resolvedModels.get(key);
     if (resolved !== undefined && resolved.cwd === ctx.thread.cwd) return resolved.model;
@@ -60,7 +56,10 @@ export function wantedCompactionBuffer(caches: CompactionCaches, ctx: SessionCon
 export function noteCompactionModel(caches: CompactionCaches, ctx: SessionContext, model: string, window: number): void {
   if (model === '') return;
   if (ctx.thread.model === AGENT_OWN_MODEL) for (const key of resolutionKeys(ctx)) caches.resolvedModels.set(key, { cwd: ctx.thread.cwd, model });
-  if (window > 0) caches.compactionWindows.set(compactionModelKey(ctx, model), window);
+  // An injected speed twin copies the base model's limits. Keep that window across speed changes.
+  const base = ctx.thread.model;
+  const key = base && model !== base && model === openCodeSpeedModel(ctx.accountEnv, base, ctx.thread.speed ?? null) ? base : model;
+  if (window > 0) caches.compactionWindows.set(compactionModelKey(ctx, key), window);
 }
 
 /** A conversation archived, deleted or released resumes on its folder's resolution. */
