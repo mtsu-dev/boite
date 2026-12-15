@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh
 #   curl -fsSL https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.sh | sh -s -- --nightly --dry-run
 #
-# Options: --nightly (or BOITE_CHANNEL=nightly) takes the newest prerelease instead of the latest stable release;
+# Options: --nightly (or BOITE_CHANNEL=nightly) takes the newest nightly instead of the latest stable release;
 # --appimage installs the Linux AppImage in your home even where apt could install the .deb;
 # --dry-run downloads and checks the file, then prints the steps without installing anything.
 # Every line below sits in a function and the braced last line calls main, so a download cut short runs nothing.
@@ -42,8 +42,9 @@ fetch() {
 }
 
 # Reads GitHub release JSON on stdin and prints the tag, then one asset name per line, of the first release that
-# matches: any for "first", a published prerelease for "prerelease". Keys are found by their unescaped quotes, so
-# text inside release notes never matches.
+# matches: any for "first", a published nightly for "nightly". A nightly is a prerelease whose tag holds "-nightly.",
+# as the app's updater decides; a beta is a prerelease too. Keys are found by their unescaped quotes, so text inside
+# release notes never matches.
 pick_release() {
   awk -v want="$1" '
     function value(text) {
@@ -54,7 +55,7 @@ pick_release() {
     }
     function finish() {
       if (tag == "") return
-      if (want == "first" || (want == "prerelease" && draft == "false" && pre == "true")) {
+      if (want == "first" || (want == "nightly" && draft == "false" && pre == "true" && index(tag, "-nightly.") > 0)) {
         print tag
         printf "%s", assets
         found = 1
@@ -85,7 +86,7 @@ release_of() {
   else
     fetch "$api_base/releases?per_page=20" "$tmp/release-$1.json" 2>/dev/null ||
       return 1
-    pick_release prerelease < "$tmp/release-$1.json" > "$2"
+    pick_release nightly < "$tmp/release-$1.json" > "$2"
   fi
   [ -s "$2" ]
 }

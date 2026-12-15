@@ -13,6 +13,8 @@ const STABLE = 'v2.0.0';
 const NIGHTLY = 'v2.1.0-nightly.20261214.1';
 const DRAFT = 'v2.1.0-nightly.20261215.1';
 const OLDER = 'v2.1.0-nightly.20261213.1';
+// A beta is a prerelease too, listed first: the nightly channel must skip it.
+const BETA = 'v2.1.0-beta.1';
 const KINDS = ['amd64.deb', 'arm64.deb', 'amd64.AppImage', 'aarch64.AppImage', 'x64-setup.exe', 'aarch64.dmg', 'x64.dmg', 'aarch64.app.tar.gz', 'x64.app.tar.gz'];
 
 type Variant = 'ok' | 'badsum' | 'gaps' | 'nostable';
@@ -66,6 +68,7 @@ beforeAll(() => {
       }
       if (area === 'api' && rest.join('/') === 'releases') {
         const list = [
+          release(root, BETA, variant, { prerelease: true }),
           release(root, DRAFT, variant, { draft: true, prerelease: true }),
           release(root, NIGHTLY, variant, { prerelease: true }),
           ...(variant === 'nostable' ? [] : [release(root, STABLE, variant, { prerelease: false })]),

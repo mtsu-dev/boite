@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1 | iex
 #   iex "& { $(irm https://raw.githubusercontent.com/mtsu-dev/boite/main/scripts/install/install.ps1) } -Nightly -DryRun"
 #
-# -Nightly (or BOITE_CHANNEL=nightly) takes the newest prerelease instead of the latest stable release;
+# -Nightly (or BOITE_CHANNEL=nightly) takes the newest nightly instead of the latest stable release;
 # -Silent runs the installer without its pages (the NSIS /S flag);
 # -DryRun downloads and checks the installer, then prints the steps without running it.
 # BOITE_INSTALL_API_BASE, BOITE_INSTALL_DOWNLOAD_BASE and BOITE_INSTALL_ARCH exist for the tests only.
@@ -44,7 +44,8 @@ function Install-Boite {
       if ($Which -eq 'stable') { return Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "$apiBase/releases/latest" }
       $list = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "$apiBase/releases?per_page=20"
       # foreach, not the pipeline: Windows PowerShell 5.1 passes a JSON array down a pipe as one object.
-      foreach ($item in $list) { if ($item.prerelease -and -not $item.draft) { return $item } }
+      # A nightly's tag holds "-nightly.", as the app's updater decides; a beta is a prerelease too.
+      foreach ($item in $list) { if ($item.prerelease -and -not $item.draft -and $item.tag_name -like '*-nightly.*') { return $item } }
       return $null
     } catch {
       return $null
