@@ -206,6 +206,8 @@
     data-preload-thread={thread.id}
     data-status={thread.status}
     data-pinned={thread.pinned ? 'true' : undefined}
+    data-project-id={thread.projectId ?? undefined}
+    aria-current={open ? 'page' : undefined}
     title={tip}
     onclick={pick}
     onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}

@@ -41,6 +41,14 @@ test('the list carries every app command, the thread ones only while one is open
     'new-thread',
     'add-project',
     'import-session',
+    'region-next',
+    'region-previous',
+    'thread-next',
+    'thread-previous',
+    'waiting-next',
+    'waiting-previous',
+    'project-next',
+    'project-previous',
     'sidebar',
     'settings',
     'appearance',
@@ -80,6 +88,15 @@ test('the list carries every app command, the thread ones only while one is open
     'composer-effort',
     'composer-mode',
     'composer-attach',
+    'focus-composer',
+    'region-next',
+    'region-previous',
+    'thread-next',
+    'thread-previous',
+    'waiting-next',
+    'waiting-previous',
+    'project-next',
+    'project-previous',
     'sidebar',
     'settings',
     'appearance',
@@ -106,6 +123,8 @@ test('a phone showing its list is offered no command for the thread it left open
   expect(phone).toContain('rename');
   expect(phone).not.toContain('sidebar');
   expect(phone).not.toContain('keyboard');
+  // The moves round the window and the list are the desktop's, beside its sidebar.
+  for (const id of ['focus-composer', 'region-next', 'thread-next', 'waiting-next', 'project-next']) expect(phone).not.toContain(id);
   const list = appCommands(store, true, true).map(item => item.id);
   for (const id of ['pin', 'rename', 'find', 'copy-answer', 'stash', 'send-and-draft', 'composer-model', 'archive']) expect(list).not.toContain(id);
   expect(list).toContain('new-thread');

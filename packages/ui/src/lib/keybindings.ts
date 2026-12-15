@@ -66,6 +66,18 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, KeybindingEntry> = {
   'composer-effort': null,
   'composer-mode': null,
   'composer-attach': null,
+  // Back to the message box from anywhere; a terminal keeps Ctrl+L, its clear screen.
+  'focus-composer': [{ key: 'mod+l', when: 'outside-terminal' }],
+  // The desktop's key for the next pane of a window.
+  'region-next': 'f6',
+  'region-previous': 'shift+f6',
+  // Mod+Alt rather than Alt alone: on a Mac, Option with an arrow moves the caret in a text field.
+  'thread-previous': 'mod+alt+up',
+  'thread-next': 'mod+alt+down',
+  'waiting-previous': 'mod+alt+shift+up',
+  'waiting-next': 'mod+alt+shift+down',
+  'project-previous': 'mod+alt+pageup',
+  'project-next': 'mod+alt+pagedown',
   // The Nth thread of the sidebar, top to bottom as it is drawn.
   'thread-1': 'alt+1',
   'thread-2': 'alt+2',
@@ -360,10 +372,10 @@ function modifierNames(event: Modifiers, mac: boolean): string[] {
 
 /** The Keyboard page's sections. Every command sits in exactly one; a test holds that. */
 export const COMMAND_GROUPS: { id: 'general' | 'surfaces' | 'terminal' | 'thread' | 'jump' | 'theme'; commands: KeybindingCommand[] }[] = [
-  { id: 'general', commands: ['new-thread', 'palette', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session', 'zoom-wheel'] },
+  { id: 'general', commands: ['new-thread', 'palette', 'focus-composer', 'region-next', 'region-previous', 'sidebar', 'panel', 'settings', 'providers', 'appearance', 'add-project', 'pair', 'import-session', 'zoom-wheel'] },
   { id: 'surfaces', commands: ['terminal', 'browser', 'changes', 'files', 'tasks', 'trace', 'close-surface'] },
   { id: 'terminal', commands: ['terminal-new', 'terminal-split', 'terminal-split-vertical', 'terminal-close', 'terminal-find', 'terminal-history', 'terminal-previous-command', 'terminal-next-command', 'terminal-next-tab', 'terminal-previous-tab'] },
   { id: 'thread', commands: ['send-and-draft', 'stash', 'pin', 'rename', 'retitle', 'archive', 'reopen-thread', 'copy-answer', 'find', 'composer-model', 'composer-effort', 'composer-mode', 'composer-attach'] },
-  { id: 'jump', commands: ['thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },
+  { id: 'jump', commands: ['thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next', 'thread-1', 'thread-2', 'thread-3', 'thread-4', 'thread-5', 'thread-6', 'thread-7', 'thread-8', 'thread-9'] },
   { id: 'theme', commands: ['theme-dark', 'theme-light', 'theme-system'] }
 ];

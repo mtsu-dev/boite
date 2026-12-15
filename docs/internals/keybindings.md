@@ -132,7 +132,16 @@ A chord is modifiers, then one key, joined with `+`, case and spaces ignored.
 | `reopen-thread` | `mod+shift+t` | Restore the thread archived last and open it, by the core's archive time: one put away from another computer, the phone or an agent counts too, an automatic archive after a merged PR does not |
 | `copy-answer` | `mod+alt+c` | Copy the open thread's last answer |
 | `find` | `mod+f` | Search the open thread; Enter and Shift+Enter walk the matches, Escape closes |
+| `focus-composer` | `mod+l`, outside a terminal | The message box, from anywhere; a terminal keeps Ctrl+L, its clear screen |
+| `region-next`, `region-previous` | `f6`, `shift+f6` | The next or previous area on screen, round the list in `lib/regions.ts`: sidebar, conversation, message box, panel, tour card. Each root carries `data-region`; the keyboard lands on the open row, the last message, the box, the active tab, the tour's Next |
+| `thread-previous`, `thread-next` | `mod+alt+up`, `mod+alt+down` | The previous or next conversation row the sidebar draws (`drawnRows` in `lib/sidebar-rows.svelte.ts`), round the list, then the message box |
+| `waiting-previous`, `waiting-next` | `mod+alt+shift+up`, `mod+alt+shift+down` | The previous or next conversation marked waiting (a permission or a question, its own or a sub-agent's), in the sidebar's order then the rest; the open one waiting first takes the keyboard to its card |
+| `project-previous`, `project-next` | `mod+alt+pageup`, `mod+alt+pagedown` | The previous or next project the sidebar draws (`drawnProjects`): its newest conversation on screen, else its own row |
 | `thread-1` to `thread-9` | `alt+1` to `alt+9` | Open the thread in that row of the sidebar, counted from the top of what it shows |
+
+The moves take Mod with Alt: Option with an arrow moves the caret in a Mac's
+text field, and Ctrl with one does on every platform. The keys are one per
+command on every platform, since the table has no per-platform default.
 
 A digit chord matches the physical key too, so `alt+3` fires on a layout
 where the top row types another character without Shift. In a plain browser

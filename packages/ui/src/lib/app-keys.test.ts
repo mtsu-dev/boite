@@ -79,3 +79,44 @@ test('Ctrl+W closes the surface Ctrl+Shift+F just opened, from the message box w
   press('w');
   expect(store.panel.active?.kind).toBe('files');
 });
+
+/** A key pressed on whatever has the focus, run through the window's key handler. */
+function press(store: Parameters<typeof handleAppKey>[1]['store'], init: KeyboardEventInit): void {
+  const listener = (event: KeyboardEvent) => handleAppKey(event, { store, inShell: false, modal: false, quitHold: null });
+  window.addEventListener('keydown', listener);
+  (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  window.removeEventListener('keydown', listener);
+}
+
+test('F6 and Shift+F6 walk the regions on screen, each on its open row, last message, box or active tab', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `
+    <aside data-region="sidebar"><button data-testid="thread-row" data-thread-id="a"></button><button data-testid="thread-row" data-thread-id="b" aria-current="page"></button></aside>
+    <div data-region="conversation"><article data-testid="message">one</article><article data-testid="message">two</article></div>
+    <div data-region="composer" data-testid="composer"><textarea data-testid="composer-input"></textarea></div>
+    <aside data-region="panel"><button role="tab" aria-selected="false">x</button><button role="tab" aria-selected="true">y</button></aside>
+    <section data-region="tour" hidden><button data-testid="onboarding-next"></button></section>`;
+  const at = () => document.activeElement as HTMLElement;
+  press(store, { key: 'F6' });
+  expect(at().dataset.threadId).toBe('b');
+  press(store, { key: 'F6' });
+  expect(at().textContent).toBe('two');
+  press(store, { key: 'F6' });
+  expect(at().dataset.testid).toBe('composer-input');
+  press(store, { key: 'F6' });
+  expect(at().textContent).toBe('y');
+  // The tour is hidden: round to the sidebar.
+  press(store, { key: 'F6' });
+  expect(at().dataset.threadId).toBe('b');
+  press(store, { key: 'F6', shiftKey: true });
+  expect(at().textContent).toBe('y');
+});
+
+test('Ctrl+L takes the keyboard back to the message box from anywhere outside a terminal', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `<button id="elsewhere"></button><div data-testid="composer"><textarea data-testid="composer-input"></textarea></div>`;
+  document.getElementById('elsewhere')!.focus();
+  press(store, { key: 'l', ctrlKey: true });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect((document.activeElement as HTMLElement).dataset.testid).toBe('composer-input');
+});

@@ -246,3 +246,21 @@ describe('the named keys', () => {
     expect(label('mod+space')).toBe('Ctrl+Space');
   });
 });
+
+test('the keyboard-only moves have free defaults on every platform, none on Super, none on the caret keys', () => {
+  const moves = ['focus-composer', 'region-next', 'region-previous', 'thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next'] as const;
+  for (const mac of [false, true]) {
+    const table = resolveBindings({}, mac);
+    for (const id of moves) {
+      const [key] = table[id].keys;
+      expect(key, id).toBeDefined();
+      expect(key!.chord.meta, id).toBe(false);
+      // Option or Ctrl with an arrow alone moves the caret in a text field (a Mac's Option, everyone's Ctrl).
+      if (key!.chord.key.startsWith('arrow')) expect(key!.chord.mod && key!.chord.alt, id).toBe(true);
+      const others = KEYBINDING_COMMANDS.filter(other => other !== id && table[other].keys.some(bound => chordLabel(bound.chord, mac) === chordLabel(key!.chord, mac)));
+      expect(others, id).toEqual([]);
+    }
+  }
+  // Ctrl+L stays the shell's clear screen in a terminal.
+  expect(resolveBindings({}, false)['focus-composer'].keys[0]?.when).toBe('outside-terminal');
+});
