@@ -12,8 +12,8 @@ as a snapshot of `@ref` elements, then clicks, fills and reads them.
 - macOS: the apps run in the background among the user's own, and
   agent-desktop reaches only them.
 
-On Windows and macOS input is semantic only: see
-[Windows and macOS](#windows-and-macos).
+On [Windows and macOS](#windows-and-macos), agent-desktop uses only
+accessibility actions for input.
 
 On Windows and macOS the owner can turn on a second backend instead, the
 official [Codex Computer Use](#codex-computer-use) of the ChatGPT desktop app.
@@ -138,8 +138,8 @@ Apps on the desktop get this environment, which `env` prints:
 
 ## Windows and macOS
 
-Both share the user's session, so `boite desktop` keeps the agent to what an
-accessibility action does on the conversation's own apps:
+Both share the user's session. With agent-desktop, `boite desktop` limits
+input to accessibility actions on the conversation's own apps.
 
 - Passed: `snapshot`, `find`, `get`, `is`, `screenshot`, `click`,
   `right-click`, `set-value`, `clear`, `select`, `toggle`, `check`,
@@ -373,8 +373,8 @@ last until the conversation's broker stops.
 The Windows helper sends real input to the user's own desktop: while a
 command runs, it holds the mouse and keyboard. Boite ends the helper's turn,
 which gives them back, 15 seconds after the agent's last command, when the
-agent's turn finishes, and when the broker stops. A conversation's commands
-run one at a time: a second one waits on Windows and is refused on macOS.
+agent's turn finishes, and when the broker stops. On both Windows and macOS,
+the broker refuses a second command while one runs in the same conversation.
 On macOS the broker's turn ends the same way, through the client's own
 `turn-ended` command, with the component's CODEX_HOME; for an app inside an
 older ChatGPT bundle, a private CODEX_HOME in the broker's temporary folder
@@ -433,8 +433,11 @@ skipped.
   MIT-MAGIC-COOKIE-1 in a 0600 file. Another account on the machine cannot
   open it, read its apps or type into them. Xvfb listens on no TCP port.
 - Linux: the session bus listens on a socket in the desktop's 0700 folder.
-- Windows and macOS: input stays semantic and macOS commands stay on the
-  conversation's apps, as [above](#windows-and-macos).
+- On [Windows and macOS](#windows-and-macos), agent-desktop limits input to
+  accessibility actions. On macOS it targets only the conversation's apps.
+- [Codex Computer Use](#codex-computer-use) acts on the user's own apps.
+  On Windows it sends mouse and keyboard input to the user's desktop.
+  Boite shows the broker's app access requests on [permission cards](#approvals).
 - A conversation under an execution policy is refused: what its desktop starts
   would run outside that policy. A desktop already open when the policy comes
   is stopped first, its apps with it.
@@ -443,9 +446,10 @@ skipped.
   conversation first.
 - An archived conversation can read its status and stop its desktop, but not
   start one or run a program.
-- The [admin policy](enterprise.md) key `agentDesktop: false` refuses starting
-  a desktop, running a program and the agent-desktop download. `status` says
-  so, and `stop` still ends a desktop started before the file.
+- The [admin policy](enterprise.md) key `agentDesktop: false` blocks desktop
+  starts, program launches, the agent-desktop download and Codex Computer Use
+  commands. It also stops running brokers. `status` reports the restriction,
+  and `stop` can still close an existing desktop.
 
 ## Lifetime
 
