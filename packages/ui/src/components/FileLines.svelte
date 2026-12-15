@@ -40,9 +40,12 @@
   async function reveal(list: HTMLElement, line: number, block: 'center' | 'start', within = 0): Promise<void> {
     const token = ++reveals;
     const key = lineKey;
-    let above = 0;
-    for (let at = 1; at < line; at++) above += lineHeights.get(key(at)) ?? ROW;
-    list.scrollTop = block === 'center' ? above - list.clientHeight / 2 : above;
+    const seek = () => {
+      let above = 0;
+      for (let at = 1; at < line; at++) above += lineHeights.get(key(at)) ?? ROW;
+      list.scrollTop = block === 'center' ? above - list.clientHeight / 2 : above;
+    };
+    seek();
     const stop = () => { if (token === reveals) reveals++; };
     const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
     for (const input of inputs) list.addEventListener(input, stop, { passive: true });
@@ -53,7 +56,8 @@
         await frame();
         if (token !== reveals || !list.isConnected) return;
         const node = list.querySelector<HTMLElement>(`[data-line="${line}"]`);
-        if (!node) continue;
+        // A newly measured wrapped row can push the target out of the mounted range.
+        if (!node) { seek(); moved = true; continue; }
         const row = node.getBoundingClientRect();
         const view = list.getBoundingClientRect().top + list.clientTop;
         const off = row.top - view + (block === 'center' ? (row.height - list.clientHeight) / 2 : within * row.height);

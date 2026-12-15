@@ -97,3 +97,55 @@ test('a long file opened at its last line, then sent to another, centers each', 
   expect(row(12_000)).toBeNull();
   expect(rows().length).toBeLessThan(60);
 });
+
+test('a wrapped line can push the jump target out of the window, then stay half visible on rotation', async () => {
+  const observers: Observer[] = [];
+  class Observer implements ResizeObserver {
+    nodes = new Set<Element>();
+    constructor(readonly notify: ResizeObserverCallback) { observers.push(this); }
+    observe(node: Element) { this.nodes.add(node); }
+    unobserve(node: Element) { this.nodes.delete(node); }
+    disconnect() { this.nodes.clear(); }
+  }
+  vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(Observer);
+  let width = 390;
+  const wrapped = 8990;
+  const height = () => (width === 390 ? 80 : 40) * LINE;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this === list()) return new DOMRect(0, 0, width, VIEW);
+    const line = Number((this.dataset.windowKey ? this.firstElementChild as HTMLElement : this)?.dataset.line ?? 1);
+    const above = (line - 1) * LINE + (line > wrapped ? height() - LINE : 0);
+    return new DOMRect(0, PAD + above - (list()?.scrollTop ?? 0), width, line === wrapped ? height() : LINE);
+  });
+  function measure(node: Element) {
+    for (const observer of observers) {
+      if (observer.nodes.has(node)) observer.notify([{ target: node, contentRect: node.getBoundingClientRect() } as ResizeObserverEntry], observer);
+    }
+    flushSync();
+  }
+
+  const surface = open(12_000);
+  await vi.waitFor(() => expect(row(1)).not.toBeNull());
+  measure(list());
+  surface.line = 9000;
+  flushSync();
+  list().dispatchEvent(new Event('scroll'));
+  flushSync();
+  expect(row(9000)).not.toBeNull();
+  measure(row(wrapped)!.parentElement!);
+  expect(row(9000)).toBeNull();
+  await vi.waitFor(() => expect(row(9000)?.getBoundingClientRect().top).toBe((VIEW - LINE) / 2));
+
+  list().dispatchEvent(new Event('wheel'));
+  list().scrollTop = PAD + (wrapped - 1) * LINE + height() / 2;
+  await vi.waitFor(() => expect(row(wrapped)?.getBoundingClientRect().top).toBe(-height() / 2));
+  const previous = row(wrapped);
+  width = 780;
+  measure(list());
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  list().dispatchEvent(new Event('scroll'));
+  flushSync();
+  expect(row(wrapped)).not.toBe(previous);
+  measure(row(wrapped)!.parentElement!);
+  await vi.waitFor(() => expect(row(wrapped)?.getBoundingClientRect().top).toBe(-height() / 2));
+});
