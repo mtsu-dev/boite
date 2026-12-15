@@ -101,13 +101,14 @@ export function saveChannel(dataDir: string, channel: ServerChannel, version: st
 export interface Settled { channel: ServerChannel; moved: Moved | null; moving: Moved | null; consent: boolean; message: string | null; failed: boolean }
 
 /**
- * The rule, at every start of a managed server: a channel in force that is
- * Nightly without consent becomes Release, with the move under way saved in
- * the same write. It names no version, so whichever nightly first starts with
+ * The rule, at every start of a managed server: a Nightly build with no
+ * channel file becomes Release, with the move under way saved in the same
+ * write. It names no version, so whichever nightly first starts with
  * this code moves its owner. The marker follows, published once and never
  * replaced; a consent keeps Nightly, so a server whose owner confirmed later
  * never moves again. A stored Nightly without consent was written by hand and
- * counts as one: only the build's own Nightly, with no file, moves.
+ * counts as one; when that consent cannot be saved, Nightly stays in force for
+ * the run and the next start saves it.
  */
 export function settleChannel(dataDir: string, version: string, now = Date.now()): Settled {
   const stored = readChannel(dataDir);

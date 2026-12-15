@@ -239,17 +239,6 @@ step, an ordinary cancel and a dry run are never rerun
 ([boite (de nuit)](ci.md#boite-de-nuit)). A nightly still failed after that is
 not published, and the next night builds its commit again.
 
-### Nightly retention
-
-Once a nightly is published and the feed names it, the workflow deletes every
-published nightly release past the newest 30 (`scripts/ci/prune-nightlies.ts`).
-Stable releases, drafts and every tag stay. A v2.0.0 server looks for its
-update on GitHub's first page of 100 releases and refuses an answer past 4 MB.
-A nightly lists 26 assets, about 60 KB, so on 2026-12-14 that page reached
-5.5 MB and those servers could no longer check. With 30 nightlies it stays
-near 2 MB. Later cores, the desktop and the changelog read the channel feed or
-page through the listing, and need no older nightly release.
-
 Boite Dev remains a separate development install. It uses `com.boite.two.dev`,
 the product name Boite Dev and `boite2-dev`, with no automatic app updates.
 
@@ -284,6 +273,17 @@ The shell derives its channel from the identifier's `.dev` suffix and passes
 otherwise a development shell can adopt a stable core and journal. Stable and
 nightly share the regular WebView2 profile; Boite Dev has its own. Core adoption
 and version/hash checks belong to the [architecture](architecture.md).
+
+### Nightly retention
+
+Once a nightly is published and the feed names it, the workflow deletes every
+published nightly release past the newest 30 (`scripts/ci/prune-nightlies.ts`).
+Stable releases, drafts and every tag stay. A v2.0.0 server looks for its
+update on GitHub's first page of 100 releases and refuses an answer past 4 MB.
+A nightly lists 26 assets, about 60 KB, so on 2026-12-14 that page reached
+5.5 MB and those servers could no longer check. With 30 nightlies it stays
+near 2 MB. Later cores, the desktop and the changelog read the channel feed or
+page through the listing, and need no older nightly release.
 
 ## The release candidate
 
