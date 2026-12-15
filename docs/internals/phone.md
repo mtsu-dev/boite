@@ -9,10 +9,10 @@ the phone itself in Termux.
 
 ## Settings on a phone
 
-The bottom bar opens Threads, Activity and Mochis.
-Settings is a page, not a tab: the gear at the end of every list's header
-opens it, and its header's Back (or the system's back gesture) returns to the
-list it came from. With several machines, or while the link is down, the gear
+The bottom bar opens Threads, Limits, Activity and Mochis.
+Contacts and Settings are pages, not tabs: the Contacts button and the gear at
+the end of every list's header open them, and their header Back (or the
+system's back gesture) returns to the list it came from. With several machines, or while the link is down, the gear
 also wears the machine's dot and its name, and opens the machine settings.
 The thread list's header holds its `+` for a new thread and the project
 picker, whose last row adds a project for owner connections. A conversation
@@ -347,9 +347,12 @@ link scanned or pasted in the app asks nothing either: the owner just showed it.
 ## The app on the phone
 
 The browser uses mobile navigation at 720 px and below. A bar along the bottom edge
-(`MobileTabs.svelte`) holds the places: Conversations, Activity, a filled +
-that starts a thread, Mochis and Contacts when they are on, and Settings.
-Activity's tab counts the conversations waiting for you; Mochis counts the mochis
+(`MobileTabs.svelte`) holds the places: Conversations, Limits, Activity,
+and Mochis when they are on. Limits (`MobileLimits.svelte`) shows the accounts'
+quotas as Settings' Limits page reads them, and its tab wears the rail foot's
+dot (`limitsNotice`) once an account runs low or out. Activity's tab counts the
+conversations and contact requests waiting for you. Contacts, when they are on,
+is a button in the list header beside the gear, with its unread count. Mochis counts the mochis
 at work on every machine, as the desktop's switch does, in the waiting colour
 once one needs you. Conversations lists
 threads across connected machines. Activity lists waiting requests and unread

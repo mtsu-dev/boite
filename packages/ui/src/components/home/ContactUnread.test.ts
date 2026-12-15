@@ -8,7 +8,7 @@ import { inbox } from '../../lib/inbox.svelte';
 import { workspace } from '../../lib/workspace.svelte';
 import SidebarContacts from './SidebarContacts.svelte';
 import SidebarFoot from '../SidebarFoot.svelte';
-import MobileTabs from '../MobileTabs.svelte';
+import MobileNavigation from '../MobileNavigation.svelte';
 import ContactRequestNotice from './ContactRequestNotice.svelte';
 
 let components: ReturnType<typeof mount>[] = [];
@@ -48,12 +48,14 @@ async function connect(latest: () => NonNullable<ContactsState['contacts'][numbe
   return store;
 }
 
-test('what contacts wrote and the owner has not read counts quietly on Contacts, on the desktop rail and the phone tab', async () => {
+test('what contacts wrote and the owner has not read counts quietly on Contacts, on the desktop rail and the phone header\'s button', async () => {
+  // A phone, for the header: every media query answers yes.
+  vi.spyOn(window, 'matchMedia').mockImplementation(media => Object.assign(new EventTarget(), { media, matches: true, onchange: null, addListener() {}, removeListener() {} }) as never);
   let preview: { text: string; at: number; unread: number } | undefined = { text: 'See you at noon', at: Date.now(), unread: 3 };
   const store = await connect(() => preview);
   components.push(mount(ContactRequestNotice, { target: document.body, props: { store } }));
   components.push(mount(SidebarFoot, { target: document.body, props: { store } }));
-  components.push(mount(MobileTabs, { target: document.body, props: { store, screen: 'threads', waiting: 0, navigate: () => {} } }));
+  components.push(mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } }));
   await vi.waitFor(() => { flushSync(); expect(one('rail-contacts-unread')?.textContent).toBe('3'); });
   expect(inbox.contactsUnread).toBe(3);
   expect(one('mobile-contacts-unread')!.textContent).toBe('3');
