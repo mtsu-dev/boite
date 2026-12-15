@@ -2,9 +2,11 @@ import { afterEach, expect } from 'vitest';
 import { test } from '../test/fake-client';
 import { handleAppKey } from './app-keys';
 import { rightPanel } from './right-panel.svelte';
+import { inbox } from './inbox.svelte';
 
 afterEach(() => {
   rightPanel.over = false;
+  inbox.open = false;
   document.body.replaceChildren();
 });
 
@@ -197,4 +199,12 @@ test('Alt with an arrow stays a text field\'s own, the message box apart', async
   }
   document.getElementById('box')!.focus();
   expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(true);
+});
+
+test('Ctrl+L from Activity closes it, so a message box is there to take the keyboard', async ({ ready }) => {
+  const { store } = await ready();
+  inbox.open = true;
+  press(store, { key: 'l', ctrlKey: true });
+  expect(inbox.open).toBe(false);
+  expect(store.page).toBe('chat');
 });

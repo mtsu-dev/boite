@@ -9,6 +9,7 @@ import { drawnProjects, drawnRows, sidebarRows, stepAround } from './sidebar-row
 import { focusComposer, focusWithin } from './focus';
 import { reachable, stepRegion } from './regions';
 import { workspace } from './workspace.svelte';
+import { inbox } from './inbox.svelte';
 import { projectView } from './project-view.svelte';
 import { openTour } from './onboarding.svelte';
 import { fill, strings } from './strings';
@@ -185,7 +186,8 @@ const commandTable: readonly CommandDefinition[] = [
     if (open) { store.showChat(); store.findOpen = true; store.findRequest += 1; }
     else if (store.draft && store.page === 'chat') store.projectChoiceRequest += 1;
   } },
-  { id: 'focus-composer', label: () => strings.keyboard.commands.focusComposer, run: (store) => { if (store.page !== 'chat') store.showChat(); void tick().then(() => focusComposer({ typing: true })); } },
+  // Activity covers the chat with no message box: it closes first.
+  { id: 'focus-composer', label: () => strings.keyboard.commands.focusComposer, run: (store) => { inbox.open = false; if (store.page !== 'chat') store.showChat(); void tick().then(() => focusComposer({ typing: true })); } },
   { id: 'region-next', label: () => strings.keyboard.commands.regionNext, run: () => { stepRegion(1); } },
   { id: 'region-previous', label: () => strings.keyboard.commands.regionPrevious, run: () => { stepRegion(-1); } },
   { id: 'thread-previous', label: () => strings.keyboard.commands.threadPrevious, run: (store) => { stepThread(store, -1); } },
