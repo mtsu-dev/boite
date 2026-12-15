@@ -44,13 +44,15 @@ describe.skipIf(!live)('Codex Computer Use, live', () => {
         expect(button).toBeDefined();
         expect((await run('click', '--app', 'Calculator', `@${button}`)).code).toBe(0);
       } else {
-        expect((await run('launch', 'notepad')).code).toBe(0);
+        // The helper launches an executable name or a `list-apps` id, never a display name (those follow the system language).
+        expect((await run('launch', 'notepad.exe')).code).toBe(0);
         const windows = await run('list-windows');
-        const id = /^(\d+) - notepad/im.exec(windows.out)?.[1];
+        // Store Notepad lists as `<id> - Microsoft.WindowsNotepad_8wekyb3d8bbwe!App - "<title>"`.
+        const id = /^(\d+) - \S*notepad/im.exec(windows.out)?.[1];
         expect(id).toBeDefined();
-        const state = await run('window-state', '--app', 'notepad', '--window', id!);
+        const state = await run('window-state', '--app', 'notepad.exe', '--window', id!);
         expect(state.code).toBe(0);
-        expect((await run('click', '--app', 'notepad', '--window', id!, '--x', '50', '--y', '50')).code).toBe(0);
+        expect((await run('click', '--app', 'notepad.exe', '--window', id!, '--x', '50', '--y', '50')).code).toBe(0);
       }
       expect((await run('stop')).out).toContain('stopped');
       offAnswers();

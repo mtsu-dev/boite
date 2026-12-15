@@ -310,8 +310,8 @@ folder goes when the conversation is archived.
 
 `desktop/codex-computer-use/detect.ts` answers `{available: true, platform,
 version}` or `{available: false, reason}` in words for the owner. The answer
-is cached and checked again when a watched file changes (a few stats) or after
-ten minutes. The signature checks sit behind `ProcessPlatform.codeSignature`
+is cached and checked again when a watched file or one of the found broker's
+files changes (a few stats) or after ten minutes. The signature checks sit behind `ProcessPlatform.codeSignature`
 (`platform/code-signature.ts`).
 
 - macOS: the codex bundled in `/Applications/ChatGPT.app`, and the
@@ -319,12 +319,20 @@ ten minutes. The signature checks sit behind `ProcessPlatform.codeSignature`
   (or the older location inside ChatGPT.app). Both must be signed for Team ID
   `2DC432GLL2` (`codesign --verify --strict`, then `codesign -dv`), reached
   through no link, and the codex must report a `codex-cli` version.
-- Windows: the newest `@oai/sky` runtime under
-  `%LOCALAPPDATA%\OpenAI\Codex\runtimes\cua_node\<version>\bin\node_modules\@oai\sky`,
-  with its `package.json`, its two Windows modules and the helper for the
-  processor (`codex-computer-use.exe` or `codex-computer-use-arm64.exe`), and the
-  newest `OpenAI\Codex\bin\<dir>\codex.exe`. The helper and codex.exe must
-  pass Authenticode (`Valid`) with `O="OpenAI OpCo, LLC"` in the signer.
+- Windows: two sources, and the one with the higher `@oai/sky` version
+  wins (the Store package on a tie). The Microsoft Store (MSIX) package
+  `OpenAI.Codex`, whose install folder Windows PowerShell's
+  `Get-AppxPackage` reports, holds
+  `app\resources\cua_node\bin\node_modules\@oai\sky` and
+  `app\resources\codex.exe`. The per-user install holds the newest runtime
+  under
+  `%LOCALAPPDATA%\OpenAI\Codex\runtimes\cua_node\<version>\bin\node_modules\@oai\sky`
+  and the newest `OpenAI\Codex\bin\<dir>\codex.exe`; the Store app can
+  leave an old one there. The chosen `@oai/sky` needs its `package.json`, its
+  two Windows modules and the helper for the processor
+  (`codex-computer-use.exe` or `codex-computer-use-arm64.exe`). The helper and
+  codex.exe must pass Authenticode (`Valid`) with `O="OpenAI OpCo, LLC"` in
+  the signer.
 
 The home folder comes from the account (`os.userInfo()`), never from `HOME`
 or `USERPROFILE`, which an agent could set.

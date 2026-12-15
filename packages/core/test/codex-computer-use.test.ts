@@ -17,7 +17,7 @@ import { computerUseCall, computerUseHelp } from '../src/desktop/computer-use-cl
 import { acceptContent, appServerArgs } from '../src/desktop/codex-computer-use/app-server.ts';
 import {
   CodexComputerUseDetector, detectCodexComputerUse, MACOS_CLIENT_IN_APP, MACOS_CODEX_PATHS, OPENAI_SIGNER_ORGANIZATION, OPENAI_TEAM_ID,
-  SKY_CLIENT_MODULE, SKY_TRANSPORT_MODULE, windowsHelperName,
+  SKY_CLIENT_MODULE, SKY_TRANSPORT_MODULE, windowsHelperName, compareVersions, msixRootsScript,
   type CodexComputerUseDetection, type CodexComputerUseInstall, type DetectFs, type DetectOptions,
 } from '../src/desktop/codex-computer-use/detect.ts';
 import { brokerResult, windowsResultContent } from '../src/desktop/codex-computer-use/results.ts';
@@ -168,6 +168,49 @@ describe('detection', () => {
     delete noClient[`${sky}\\${SKY_CLIENT_MODULE.replaceAll('/', '\\')}`];
     expect(reasonOf(await detectCodexComputerUse(windowsOptions(noClient)))).toContain(`has no ${SKY_CLIENT_MODULE}`);
     expect(reasonOf(await detectCodexComputerUse(windowsOptions(windowsFiles(), { signature: async () => ({ valid: false, reason: 'the Authenticode status is HashMismatch' }) })))).toBe('signature check failed: the Authenticode status is HashMismatch');
+  });
+
+  test('Windows: the Store (MSIX) package counts too, and the newer @oai/sky wins', async () => {
+    const msixRoot = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1212.2500.0_x64__abc';
+    const msixSky = `${msixRoot}\\app\\resources\\cua_node\\bin\\node_modules\\@oai\\sky`;
+    const msixFiles = (version: string): Record<string, string> => ({
+      [`${msixSky}\\bin\\windows\\codex-computer-use.exe`]: 'mtime:40',
+      [`${msixSky}\\package.json`]: JSON.stringify({ name: '@oai/sky', version }),
+      [`${msixSky}\\${SKY_CLIENT_MODULE.replaceAll('/', '\\')}`]: '',
+      [`${msixSky}\\${SKY_TRANSPORT_MODULE.replaceAll('/', '\\')}`]: '',
+      [`${msixRoot}\\app\\resources\\codex.exe`]: 'mtime:40',
+    });
+    const commands: string[][] = [];
+    const store = (files: Record<string, string>) => windowsOptions(files, {
+      run: async (command, args) => {
+        commands.push([command, ...args]);
+        return { code: 0, stdout: `${msixRoot}\r\n`, stderr: '' };
+      },
+    });
+    const fromStore = { packagePath: msixSky, helperPath: `${msixSky}\\bin\\windows\\codex-computer-use.exe`, codexPath: `${msixRoot}\\app\\resources\\codex.exe` };
+
+    // Only the Store package, no per-user folder at all.
+    expect(await detectCodexComputerUse(store(msixFiles('0.8.6')))).toEqual({ available: true, platform: 'windows', version: '@oai/sky 0.8.6', ...fromStore });
+    expect(commands[0]![0]).toEndWith('powershell.exe');
+    expect(commands[0]!.at(-1)).toBe(msixRootsScript());
+    // Both: an old per-user runtime left behind loses to the newer package, and wins over an older one.
+    expect(await detectCodexComputerUse(store({ ...windowsFiles(), ...msixFiles('0.8.6') }))).toMatchObject({ version: '@oai/sky 0.8.6', ...fromStore });
+    expect(await detectCodexComputerUse(store({ ...windowsFiles(), ...msixFiles('0.4.1') }))).toMatchObject({ version: '@oai/sky 0.4.2', packagePath: skyAt('24.1.0') });
+    // A package that is not @oai/sky is skipped while another one passes.
+    expect(await detectCodexComputerUse(store({ ...windowsFiles(), ...msixFiles('0.8.6'), [`${msixSky}\\package.json`]: '{}' }))).toMatchObject({ version: '@oai/sky 0.4.2' });
+    expect(compareVersions('0.10.0', '0.9.9')).toBeGreaterThan(0);
+    expect(compareVersions('1.2.3', '1.2.3')).toBe(0);
+
+    // A Store update removes the old package folder: the cached answer is dropped.
+    const files = msixFiles('0.8.6');
+    const detector = new CodexComputerUseDetector(store(files));
+    await detector.get();
+    const queries = commands.length;
+    await detector.get();
+    expect(commands.length).toBe(queries);
+    delete files[`${msixSky}\\bin\\windows\\codex-computer-use.exe`];
+    expect(reasonOf(await detector.get())).toContain('the ChatGPT desktop app is not installed');
+    expect(commands.length).toBeGreaterThan(queries);
   });
 
   test('the answer is kept until a watched file changes', async () => {

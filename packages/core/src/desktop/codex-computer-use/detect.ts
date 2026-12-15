@@ -2,8 +2,10 @@
  * Whether this machine has OpenAI's official Codex Computer Use, and where:
  * the ChatGPT desktop app's bundled `codex` and the signed
  * `SkyComputerUseClient` on macOS, the `@oai/sky` runtime, its signed helper
- * and the signed `codex.exe` on Windows. Nothing is started or loaded here
- * but the signature checks and `codex --version`; every path is read through
+ * and the signed `codex.exe` on Windows, from the per-user install under
+ * %LOCALAPPDATA% or the Microsoft Store (MSIX) package, the newer `@oai/sky`
+ * of the two. Nothing is started or loaded here but the signature checks,
+ * `codex --version` and the package query; every path is read through
  * `DetectFs` and every command through `run`, so the tests give fakes.
  *
  * Ported from codex-computer-use-mcp (https://github.com/jellyfish-p/codex-computer-use-mcp,
@@ -16,6 +18,7 @@
 import type { CodexComputerUsePlatform } from '@boite/contracts';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import { windowsPowerShell } from '../../platform/code-signature.ts';
 import type { CodeSignatureCheck } from '../../platform/types.ts';
 
 /** The Team ID OpenAI signs its macOS apps with. */
@@ -35,6 +38,9 @@ export const MACOS_CLIENT_IN_APP = 'Contents/SharedSupport/SkyComputerUseClient.
 const WINDOWS_CODEX_ROOT = ['AppData', 'Local', 'OpenAI', 'Codex'];
 const SKY_PACKAGE = '@oai/sky';
 const SKY_IN_RUNTIME = ['bin', 'node_modules', '@oai', 'sky'];
+/** The Microsoft Store package of the ChatGPT desktop app, and where it keeps Codex and `@oai/sky` in its install folder. */
+export const MSIX_PACKAGE = 'OpenAI.Codex';
+const MSIX_RESOURCES = ['app', 'resources'];
 export const SKY_CLIENT_MODULE = 'dist/project/cua/sky_js/src/targets/windows/internal/computer_use_client.js';
 export const SKY_TRANSPORT_MODULE = 'dist/project/cua/sky_js/src/targets/windows/internal/helper_transport.js';
 
@@ -188,35 +194,86 @@ function newest(fs: DetectFs, root: string, file: (folder: string) => string): s
     .map(entry => entry.path);
 }
 
+/** A `@oai/sky` helper and the `codex.exe` installed beside it. */
+interface WindowsCandidate { helperPath: string; codexPath: string }
+
+/** The PowerShell script that prints the install folder of each `OpenAI.Codex` package, one per line. */
+export function msixRootsScript(): string {
+  // Like the signature check: Windows PowerShell's own Appx module, whatever PSModulePath a parent PowerShell 7 left.
+  return `$ErrorActionPreference = 'Stop'; Import-Module "$PSHOME/Modules/Appx/Appx.psd1"; Get-AppxPackage -Name '${MSIX_PACKAGE}' | ForEach-Object { [Console]::Out.WriteLine($_.InstallLocation) }`;
+}
+
+/** The install folders of the Store package; [] when it is missing or the query fails. */
+async function msixRoots(options: DetectOptions): Promise<string[]> {
+  const result = await options.run(windowsPowerShell(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', msixRootsScript()]).catch(() => null);
+  if (!result || result.code !== 0) return [];
+  return result.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => /^[a-z]:\\/i.test(line));
+}
+
+/** `1.10.0` after `1.9.3`; parts that are not numbers count as 0. */
+export function compareVersions(a: string, b: string): number {
+  const parts = (version: string) => version.split(/[.+-]/).slice(0, 3).map(part => Number.parseInt(part, 10) || 0);
+  const [left, right] = [parts(a), parts(b)];
+  for (let index = 0; index < 3; index++) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The `@oai/sky` folder that holds `helperPath` (`<sky>\bin\windows\<helper>`). */
+const skyFolder = (helperPath: string) => win32.dirname(win32.dirname(win32.dirname(helperPath)));
+
+/** The version of the official `@oai/sky` package at `folder`, or why it is not one. */
+function skyVersion(fs: DetectFs, folder: string): { version: string } | { reason: string } {
+  let manifest: unknown;
+  try { manifest = JSON.parse(fs.readText(win32.join(folder, 'package.json'))); } catch { return { reason: `the ${SKY_PACKAGE} package manifest in ${folder} could not be read` }; }
+  const { name, version } = (manifest ?? {}) as { name?: unknown; version?: unknown };
+  if (name !== SKY_PACKAGE || typeof version !== 'string' || version.length === 0) return { reason: `${folder} is not the official ${SKY_PACKAGE} package` };
+  return { version };
+}
+
 async function detectWindows(options: DetectOptions): Promise<CodexComputerUseDetection> {
   const { fs } = options;
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  const root = win32.join(options.home, ...WINDOWS_CODEX_ROOT);
-  if (!fs.exists(root)) return { available: false, reason: `the ChatGPT desktop app is not installed (no ${root})` };
   const helperName = windowsHelperName(options.arch);
-  const runtimes = win32.join(root, 'runtimes', 'cua_node');
-  const helpers = newest(fs, runtimes, folder => win32.join(folder, ...SKY_IN_RUNTIME, 'bin', 'windows', helperName));
-  if (helpers.length === 0) return { available: false, reason: 'Computer Use is not installed or not turned on in the ChatGPT app (Settings > Computer Use)' };
+  const candidates: WindowsCandidate[] = [];
+  // The Store package first: on a tie it is the install the ChatGPT app runs now.
+  for (const root of await msixRoots(options)) {
+    const helperPath = win32.join(root, ...MSIX_RESOURCES, 'cua_node', ...SKY_IN_RUNTIME, 'bin', 'windows', helperName);
+    const codexPath = win32.join(root, ...MSIX_RESOURCES, 'codex.exe');
+    if (fs.exists(helperPath) && fs.exists(codexPath)) candidates.push({ helperPath, codexPath });
+  }
+  const root = win32.join(options.home, ...WINDOWS_CODEX_ROOT);
+  const helpers = newest(fs, win32.join(root, 'runtimes', 'cua_node'), folder => win32.join(folder, ...SKY_IN_RUNTIME, 'bin', 'windows', helperName));
   const codexes = newest(fs, win32.join(root, 'bin'), folder => win32.join(folder, 'codex.exe'));
-  if (codexes.length === 0) return { available: false, reason: `the ChatGPT app's codex.exe is missing under ${win32.join(root, 'bin')}` };
+  if (helpers.length > 0 && codexes.length > 0) candidates.push({ helperPath: helpers[0]!, codexPath: codexes[0]! });
+  if (candidates.length === 0) {
+    if (!fs.exists(root)) return { available: false, reason: `the ChatGPT desktop app is not installed (no ${root} and no ${MSIX_PACKAGE} package)` };
+    if (helpers.length === 0) return { available: false, reason: 'Computer Use is not installed or not turned on in the ChatGPT app (Settings > Computer Use)' };
+    return { available: false, reason: `the ChatGPT app's codex.exe is missing under ${win32.join(root, 'bin')}` };
+  }
 
-  const helperPath = helpers[0]!;
-  const packageDir = win32.dirname(win32.dirname(win32.dirname(helperPath)));
-  const helper = canonicalInside(fs, helperPath, packageDir, '\\', same);
-  let manifest: unknown;
-  try { manifest = JSON.parse(fs.readText(win32.join(helper.root, 'package.json'))); } catch { throw new Error(`the ${SKY_PACKAGE} package manifest in ${helper.root} could not be read`); }
-  const { name, version } = (manifest ?? {}) as { name?: unknown; version?: unknown };
-  if (name !== SKY_PACKAGE || typeof version !== 'string' || version.length === 0) throw new Error(`${helper.root} is not the official ${SKY_PACKAGE} package`);
+  let chosen: (WindowsCandidate & { version: string }) | null = null;
+  let firstReason: string | null = null;
+  for (const candidate of candidates) {
+    const found = skyVersion(fs, skyFolder(candidate.helperPath));
+    if ('reason' in found) { firstReason ??= found.reason; continue; }
+    if (!chosen || compareVersions(found.version, chosen.version) > 0) chosen = { ...candidate, version: found.version };
+  }
+  if (!chosen) throw new Error(firstReason!);
+
+  const helper = canonicalInside(fs, chosen.helperPath, skyFolder(chosen.helperPath), '\\', same);
   for (const module of [SKY_CLIENT_MODULE, SKY_TRANSPORT_MODULE]) {
     if (!fs.exists(win32.join(helper.root, ...module.split('/')))) throw new Error(`the ${SKY_PACKAGE} package in ${helper.root} has no ${module}`);
   }
   let codexPath: string;
-  try { codexPath = fs.realpath(codexes[0]!); } catch { throw new Error(`${codexes[0]} could not be resolved`); }
-  if (!same(codexPath, codexes[0]!)) throw new Error(`${codexes[0]} is reached through a link, which Boite does not follow for Codex Computer Use`);
+  try { codexPath = fs.realpath(chosen.codexPath); } catch { throw new Error(`${chosen.codexPath} could not be resolved`); }
+  if (!same(codexPath, chosen.codexPath)) throw new Error(`${chosen.codexPath} is reached through a link, which Boite does not follow for Codex Computer Use`);
 
   await signed(options, helper.path, OPENAI_SIGNER_ORGANIZATION);
   await signed(options, codexPath, OPENAI_SIGNER_ORGANIZATION);
-  return { available: true, platform: 'windows', version: `${SKY_PACKAGE} ${version}`, packagePath: helper.root, helperPath: helper.path, codexPath };
+  return { available: true, platform: 'windows', version: `${SKY_PACKAGE} ${chosen.version}`, packagePath: helper.root, helperPath: helper.path, codexPath };
 }
 
 /** The platform names the contracts use. */
@@ -224,12 +281,20 @@ export function brokerPlatform(platform: NodeJS.Platform): CodexComputerUsePlatf
   return platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : null;
 }
 
+/** The found broker's own files: a Store update removes the old package folder, which moves these. */
+function foundStamp(fs: DetectFs, result: CodexComputerUseDetection): string {
+  if (!result.available) return '';
+  const paths = result.platform === 'windows' ? [result.helperPath, result.codexPath] : [result.codexPath, result.clientPath];
+  return paths.map(path => `${path}=${fs.mtime(path) ?? '-'}`).join('\n');
+}
+
 /**
- * One detection per core, run again only when a fingerprint path moved or
- * after `maxAgeMs`; calls meanwhile share the run in flight.
+ * One detection per core, run again only when a fingerprint path or the
+ * found broker's files moved, or after `maxAgeMs` (a first Store install);
+ * calls meanwhile share the run in flight.
  */
 export class CodexComputerUseDetector {
-  #cached: { fingerprint: string; at: number; result: CodexComputerUseDetection } | null = null;
+  #cached: { fingerprint: string; found: string; at: number; result: CodexComputerUseDetection } | null = null;
   #running: Promise<CodexComputerUseDetection> | null = null;
 
   constructor(private readonly options: DetectOptions, private readonly maxAgeMs = 10 * 60_000) {}
@@ -237,9 +302,9 @@ export class CodexComputerUseDetector {
   async get(): Promise<CodexComputerUseDetection> {
     const fingerprint = detectionFingerprint(this.options);
     const cached = this.#cached;
-    if (cached && cached.fingerprint === fingerprint && Date.now() - cached.at < this.maxAgeMs) return cached.result;
+    if (cached && cached.fingerprint === fingerprint && cached.found === foundStamp(this.options.fs, cached.result) && Date.now() - cached.at < this.maxAgeMs) return cached.result;
     this.#running ??= detectCodexComputerUse(this.options).then(result => {
-      this.#cached = { fingerprint, at: Date.now(), result };
+      this.#cached = { fingerprint, found: foundStamp(this.options.fs, result), at: Date.now(), result };
       return result;
     }).finally(() => { this.#running = null; });
     return this.#running;
