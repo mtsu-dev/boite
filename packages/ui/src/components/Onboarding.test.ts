@@ -498,6 +498,18 @@ test('the agents step says which agents this computer has, signed in with the ad
   expect(document.querySelector('[data-testid=onboarding-found-row][data-provider=claude] button')).toBeNull();
 });
 
+test('a free agent is ready after signed-in agents, without claiming a login or offering one', async () => {
+  await storeWith({ uninstalled: true, foundAgents: true, freeAgent: true });
+  await open();
+  await click('onboarding-dot-agents');
+
+  const rows = foundRows();
+  expect(rows.map(row => row.state)).toEqual(['signed-in', 'signed-in', 'ready', 'signed-out']);
+  expect(rows[2]).toMatchObject({ provider: 'opencode-v2', text: expect.stringContaining('Ready') });
+  const free = query('[data-testid=onboarding-found-row][data-provider=opencode-v2]');
+  expect(free.querySelector('button, [data-testid=onboarding-found-identity]')).toBeNull();
+});
+
 test('the agents step shows at most four agents, signed in first, then how many more', async () => {
   await open();
   await click('onboarding-dot-agents');

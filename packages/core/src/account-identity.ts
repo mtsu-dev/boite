@@ -1,6 +1,13 @@
-import type { AccountId } from '@boite/contracts';
+import type { AccountId, ProviderDescriptor } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { activeSubscriptionProxy } from './subscription-proxy.ts';
+
+/** Reading an identity starts the agent. Disabled providers and gateways use the file check alone. */
+export function readsIdentity(core: Core, provider: ProviderDescriptor, quiet: boolean): boolean {
+  return (!quiet || provider.auth.kind !== 'none')
+    && (provider.protocol === 'codex-appserver' || provider.protocol === 'claude-sdk')
+    && core.providers.enabled(provider.id) && !activeSubscriptionProxy(core, provider);
+}
 
 /**
  * Reads, in the background and once per core run, the identity of each account
@@ -33,9 +40,7 @@ export class IdentityReads {
       const account = this.#core.journal.getAccount(accountId);
       if (account === null || account.identity !== null || account.status === 'unauthenticated') continue;
       const provider = this.#core.providers.get(account.providerId);
-      if (provider === undefined || provider.auth.kind === 'none'
-        || (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk')
-        || !this.#core.providers.enabled(provider.id) || activeSubscriptionProxy(this.#core, provider)) continue;
+      if (provider === undefined || !readsIdentity(this.#core, provider, true)) continue;
       // A removal, an install gone or a reload in between: what the user did not ask for fails silently.
       await this.#core.accounts.verify(accountId, false, true).catch(() => {});
     }

@@ -61,10 +61,11 @@ Under the Conversation screen's scene, `OnboardingFound.svelte` lists what the
 connected core found, from the `providers.list` and `accounts.list` the Store
 already holds: no call of its own. One row per turned-on agent that is
 installed or has an account, signed-in agents first, at most four, then "+N".
-A row is signed in when an account reads `ok`; it shows the account's identity
+A row is signed in when an account reads `ok`. It shows the account's identity
 through `PrivateText` (blurred until pointed at), the agent's own login before
-an isolated one, else "Signed in". Any other status, or an installed agent with
-no account, reads "Not signed in", and for the owner the row is a button to
+an isolated one, else "Signed in". Next come installed agents that can run free
+models without a login (`freeOnly`). They show "Ready" without an address or a
+button. The remaining rows read "Not signed in". For the owner each is a button to
 Settings, Providers. An absent agent has no row. With none found, one line says
 so and opens the same page. A paired device reads the rows without buttons.
 The core reads a missing identity in the background once a client lists the

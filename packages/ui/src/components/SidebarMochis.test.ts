@@ -112,8 +112,8 @@ test('with no mochi on any machine the category is one row to the Mochis page an
   expect(home.store.page).toBe('agents');
 });
 
-test('a paired device with no mochi gets the row without the +', async () => {
-  const client = new FakeClient({ delayMs: 0, principal: 'session' });
+test.each([false, true])('a paired device cannot add a mochi (populated: %s)', async (agentsDemo) => {
+  const client = new FakeClient({ delayMs: 0, principal: 'session', agentsDemo });
   const store = new Store();
   store.attach(client);
   closers.push(() => { store.detach(); client.close(); });
@@ -126,7 +126,7 @@ test('a paired device with no mochi gets the row without the +', async () => {
   closers.push(() => { void unmount(view); });
   await settle();
 
-  expect(document.querySelector('[data-testid=sidebar-mochis-open]')).not.toBeNull();
+  expect(document.querySelector(agentsDemo ? '[data-testid=sidebar-mochis-toggle]' : '[data-testid=sidebar-mochis-open]')).not.toBeNull();
   expect(document.querySelector('[data-testid=sidebar-mochis-add]')).toBeNull();
 });
 

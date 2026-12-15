@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, ChevronRight } from '@lucide/svelte';
   import type { Account, ProviderSummary } from '@boite/contracts';
+  import { freeOnly } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import PrivateText from './PrivateText.svelte';
@@ -9,12 +10,12 @@
   /**
    * What the core found here, under the tour's scenes, which stay made up: one
    * row per agent that is installed or has an account, signed in first. An
-   * agent not signed in opens Settings, Providers; one that is absent shows nothing.
+   * agent needing a login opens Settings, Providers. Free models need no login.
    */
   let { store }: { store: Store } = $props();
 
   const ROWS = 4;
-  type Found = { provider: ProviderSummary; account: Account | null };
+  type Found = { provider: ProviderSummary; account: Account | null; state: 'signed-in' | 'ready' | 'signed-out' };
   /** The signed-in account to name: the agent's own login first, then any other. */
   function signedIn(accounts: Account[]): Account | null {
     const ok = accounts.filter(account => account.status === 'ok');
@@ -25,9 +26,11 @@
     for (const provider of store.offeredProviders) {
       const accounts = store.accountsOf(provider.id);
       if (!provider.available && accounts.length === 0) continue;
-      rows.push({ provider, account: signedIn(accounts) });
+      const account = signedIn(accounts);
+      const state = account ? 'signed-in' : provider.available && freeOnly(provider, accounts) ? 'ready' : 'signed-out';
+      rows.push({ provider, account, state });
     }
-    return [...rows.filter(row => row.account), ...rows.filter(row => !row.account)];
+    return ['signed-in', 'ready', 'signed-out'].flatMap(state => rows.filter(row => row.state === state));
   });
   const shown = $derived(found.slice(0, ROWS));
   const more = $derived(found.length - shown.length);
@@ -53,14 +56,15 @@
     {:else}
       <ul>
         {#each shown as row (row.provider.id)}
-          <li data-testid="onboarding-found-row" data-provider={row.provider.id} data-state={row.account ? 'signed-in' : 'signed-out'}>
-            {#if row.account}
+          <li data-testid="onboarding-found-row" data-provider={row.provider.id} data-state={row.state}>
+            {#if row.state !== 'signed-out'}
               <div class="row">
                 <ProviderLogo providerId={row.provider.id} size={16} />
                 <span class="name ui-label">{row.provider.name}</span>
                 <span class="state on">
                   <Check size={13} aria-hidden="true" />
-                  {#if row.account.identity}<span class="who" data-testid="onboarding-found-identity"><PrivateText text={row.account.identity} /></span>
+                  {#if row.state === 'ready'}<span class="ui-label">{strings.providerSettings.step.ready}</span>
+                  {:else if row.account?.identity}<span class="who" data-testid="onboarding-found-identity"><PrivateText text={row.account.identity} /></span>
                   {:else}<span class="ui-label">{strings.onboarding.found.signedIn}</span>{/if}
                 </span>
               </div>

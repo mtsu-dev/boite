@@ -410,7 +410,7 @@
             onclick={(event) => showList(event.currentTarget, toRead, 'unread')}><span class="ring" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toRead}</span><span class="ui-label number" aria-hidden="true">{count(toRead.length)}</span></button>
         {/if}
         </div>{/if}
-        {@render add()}
+        {#if store.owner}{@render add()}{/if}
       </div>
       <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">
         <ul class="list" use:reorder.track>

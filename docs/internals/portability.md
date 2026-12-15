@@ -92,10 +92,10 @@ open with its scene looping. Each figure is the `top` average over 20 s of the
 | AppImage, `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` | 163.6 | |
 | .deb, `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 34 | 20 |
 
-Turning compositing off helps the AppImage about as much but costs the .deb,
-and it drops accelerated CSS for every user, so the shell sets only the DMA-BUF
-variable and only inside an AppImage. The page side is the Reduce animations
-switch and the tour's rule to loop only while seen
+Turning compositing off helps the AppImage about as much but costs the .deb
+and drops accelerated CSS. The shell leaves compositing alone and disables
+DMA-BUF by default in AppImages and on the proprietary NVIDIA driver.
+The page also offers a Reduce animations switch and loops the tour only while visible
 ([onboarding](onboarding.md#the-screens)).
 
 ## Remaining gaps

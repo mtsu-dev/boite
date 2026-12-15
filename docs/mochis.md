@@ -6,8 +6,7 @@ projects, and tells you what matters. Teams put a few mochis and you in one
 chat.
 
 On desktop, Mochis lists the mochis and teams of every machine above your
-projects. Until you have one, a line under it says what a mochi is. Boite
-remembers whether you left it open or closed. Even when closed, its header
+projects. Boite remembers whether you left it open or closed. Even when closed, its header
 shows To do for requests and failures and To read for unread replies. A mochi
 can appear in both. Opening either list leaves the replies unread. Pick a name
 to open the conversation.
@@ -38,8 +37,8 @@ order within their group, which this device keeps; with the keyboard, the
 arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
-Before your first mochi, Mochis takes one row at the head of the sidebar:
-click it to open the Mochis page, or press its `+` to create one.
+Before your first mochi or team, Mochis takes one row at the head of the sidebar.
+Click it to open the Mochis page. Only the owner sees the `+` to create a mochi or team.
 
 What a mochi asks you (a question, a permission, a change to approve) is
 listed in Activity with your other conversations, on every machine. Answer opens

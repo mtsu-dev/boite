@@ -11,9 +11,9 @@ import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
 import { loginFolders, publishLoginCatalog } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
-import { IdentityReads } from './account-identity.ts';
+import { IdentityReads, readsIdentity } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
-import { activeSubscriptionProxy, subscriptionProxyEnv } from './subscription-proxy.ts';
+import { subscriptionProxyEnv } from './subscription-proxy.ts';
 import { agentEnv, hostAgentsEnabled, profileFor, resolveLaunch } from './providers/resolve.ts';
 import { providerLoginHome } from './providers/session-paths.ts';
 import { accountSessionStatus } from './account-session-status.ts';
@@ -274,10 +274,9 @@ export class AccountStore {
   async #verifyConnection(accountId: AccountId, signedIn: boolean, refusals = this.refusalsRecorded(accountId), quiet = false): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
-    if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
-    // The check starts the agent: for a provider turned off, the files answer alone.
-    if (!this.#core.providers.enabled(provider.id)) return this.check(accountId, signedIn, signedIn);
-    if (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk') return this.check(accountId, signedIn, signedIn);
+    if (!readsIdentity(this.#core, provider, quiet)) {
+      return quiet ? shownAccount(this.#core, account) : this.check(accountId, signedIn, signedIn);
+    }
     const profile = profileFor(provider);
     const launch = resolveLaunch(profile);
     if (!launch) throw refused(`${provider.name} is not installed`, { accountId, field: 'executable' });
@@ -297,7 +296,7 @@ export class AccountStore {
     } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered ??= this.refusalsRecorded(accountId); await operation.close(); }
     // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays; for the check that ends a sign-in, one recorded since the agent answered.
     return this.#core.providers.betweenReloads(() => {
-      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals, quiet);
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || !readsIdentity(this.#core, provider, quiet)) return this.#verifyConnection(accountId, signedIn, refusals, quiet);
       const kept = this.refusalsRecorded(accountId) !== (signedIn ? answered : refusals);
       if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
       if (quiet) return shownAccount(this.#core, this.require(accountId));
