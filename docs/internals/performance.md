@@ -1622,7 +1622,10 @@ limits expensive work while streaming, typing and scrolling:
   parenthesis remains. Finished Markdown markup
   has a four-million-character cache bound, highlighted code a
   two-million-character one shared by every view of the same text. A diff
-  document's rows are computed once per whitespace mode and kept with it.
+  document's rows are computed once per whitespace mode and kept with it. A
+  long inline diff opened in one column draws only the rows in its box through
+  `WindowList`, starting from the heights of the rows drawn before it opened so
+  the line in view stays put; split view and the Changes panel draw every row.
 - The composer uses `field-sizing: content` where supported. Elsewhere a key
   that only adds text the box still fits reads the box's height and writes
   none (`growHeight` in `lib/composer-size.ts`); a deletion, a paste over a
