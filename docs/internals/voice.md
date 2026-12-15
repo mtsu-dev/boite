@@ -11,8 +11,8 @@ Raw audio (`rawAudio` in the device's `boite.voice` preferences, on unless
 stored `false`) replaces dictation with a voice note for a model that accepts
 audio. `Dictation.svelte` then asks the thread's core `drafts.media` for the
 chosen model and records in a format it lists; the stopped recording becomes an
-attachment, never a transcription request. With Raw audio off, or when the
-model lists no audio format, it never asks and always dictates. The idle button
+attachment, never a transcription request. With Raw audio off it never asks
+and always dictates; when the answer lists no audio format, it dictates too. The idle button
 keeps the attach button's face in both modes; only its icon (waveform or
 microphone) and label say which one runs.
 
