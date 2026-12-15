@@ -65,6 +65,8 @@ for (const [name, size] of [['desktop', DESKTOP], ['phone', PHONE]] as const) {
       ['experiment-auto-goal', false],
       ['experiment-background-compaction', false],
       ['experiment-device-stream', false],
+      ['experiment-codex-computer-use', false],
+      ['experiment-dexter-pointer', false],
     ]);
     await capture(`dev-settings-${name}.png`);
     await page.evaluate(`localStorage.removeItem('boite.experiments.build')`);
