@@ -18,6 +18,17 @@ export class UnreadMessages {
     this.replyId = saved?.firstUnreadMessageId;
   }
 
+  /** Count the visible start of a new batch as read. Once a reply is unread, later arrivals keep its divider. */
+  seeArrivals(before: string | undefined, inView: (id: string) => boolean) {
+    if (!before || before !== this.seenLast) return;
+    const list = this.timeline();
+    const at = list.findIndex(message => message.id === before);
+    if (at < 0) return;
+    let seen = at;
+    while (seen + 1 < list.length && inView(list[seen + 1]!.id)) seen++;
+    if (seen > at) this.seenLast = list[seen]!.id;
+  }
+
   // Grouped calls and split paragraphs get one divider in the displayed order.
   private index = $derived.by(() => {
     const list = this.timeline();
