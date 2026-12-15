@@ -52,6 +52,17 @@ if (typeof Element.prototype.animate !== 'function') {
   };
 }
 
+// Since 31.1 jsdom knows only its mouse pointer, so capturing the pointer of a
+// dispatched touch or pen event throws NotFoundError; a browser saw that
+// pointer go down and captures it.
+for (const name of ['setPointerCapture', 'releasePointerCapture'] as const) {
+  const native = Element.prototype[name];
+  Element.prototype[name] = function capture(this: Element, pointerId: number) {
+    try { native.call(this, pointerId); }
+    catch (error) { if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error; }
+  };
+}
+
 vi.stubGlobal('matchMedia', (media: string) => ({
   media,
   matches: false,
