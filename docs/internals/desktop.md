@@ -374,8 +374,20 @@ The Windows helper sends real input to the user's own desktop: while a
 command runs, it holds the mouse and keyboard. Boite ends the helper's turn,
 which gives them back, 15 seconds after the agent's last command, when the
 agent's turn finishes, and when the broker stops. A conversation's commands
-run one at a time: a second one waits on Windows and is refused on macOS. On macOS the broker's turn ends the same way, through the
-client's own `turn-ended` command.
+run one at a time: a second one waits on Windows and is refused on macOS.
+On macOS the broker's turn ends the same way, through the client's own
+`turn-ended` command, with the component's CODEX_HOME; for an app inside an
+older ChatGPT bundle, a private CODEX_HOME in the broker's temporary folder
+whose `computer-use/` links to the verified app.
+
+While Codex Computer Use is the backend on Windows, `boite desktop run`
+starts apps on the user's own desktop (session kind `session`). A desktop
+made for the other backend goes before `status`, `start` or `run` use it:
+turned off, the user's desktop is dropped before agent-desktop could act on
+it without an approval card; turned on, a hidden desktop the broker cannot
+see is dropped. A stop, the setting turned off or the core stopping while
+detection runs closes the conversation's broker entry, and the command fails
+before any broker starts.
 
 ### Limits
 

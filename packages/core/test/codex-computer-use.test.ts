@@ -6,9 +6,9 @@
  * Nothing here runs OpenAI's code: codex-computer-use.live.test.ts does, behind BOITE_E2E_CODEX_CU=1.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, posix } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { AGENT_ENV, codexComputerUseCallError, RpcErrorCode, type PermissionRequest } from '@boite/contracts';
 import { runCli } from '../src/cli.ts';
 import { cliHelp } from '../src/cli-help.ts';
@@ -556,6 +556,78 @@ describe('boite desktop with Codex Computer Use', () => {
     await waitFor(() => !existsSync(started.env.CODEX_HOME), 5000);
     await owner.call('turns.stop', { threadId });
   }, 30_000);
+
+  test('macOS: an app inside an older ChatGPT bundle still gets turn-ended, through a private link to it', async () => {
+    harness.core.settings.set({ codexComputerUse: true });
+    const fake = fakeAppServer(scratch);
+    const appPath = join(scratch, 'ChatGPT.app', 'plugins', 'Codex Computer Use.app');
+    mkdirSync(appPath, { recursive: true });
+    useComputerUse(async () => ({ available: true, platform: 'macos', version: 'test', codexPath: fake.path, appPath, clientPath: join(scratch, 'client'), componentHome: null }));
+    expect((await cli('list-apps')).code).toBe(0);
+    const started = logLines(fake.log)[0] as { env: { CODEX_HOME: string } };
+    const home = join(dirname(started.env.CODEX_HOME), 'turn-ended-home');
+    expect(readlinkSync(join(home, 'computer-use', 'Codex Computer Use.app'))).toBe(appPath);
+    expect((await cli('stop')).out).toContain('stopped');
+    await waitFor(() => !alive(fake.log), 10_000);
+    const ended = logLines(fake.log).find(line => line['method'] === 'command/exec') as { params: { command: string[]; env: Record<string, string> } } | undefined;
+    expect(ended?.params.command[1]).toBe('turn-ended');
+    expect(ended?.params.env).toEqual({ CODEX_HOME: home });
+    // The link goes with the broker's temporary folder.
+    await waitFor(() => !existsSync(home), 5000);
+  }, 30_000);
+
+  test('a stop, the setting turned off or Boite stopping while detection runs: no broker starts', async () => {
+    const sky = fakeSky(scratch);
+    const found: CodexComputerUseDetection = { available: true, platform: 'windows', version: 'test', packagePath: sky.packagePath, helperPath: 'helper.exe', codexPath: 'codex.exe' };
+    let resume: ((value: CodexComputerUseDetection) => void) | null = null;
+    // Each round's first detection waits for the test; later ones (status) answer at once.
+    const computerUse = useComputerUse(() => resume === null ? new Promise(resolve => { resume = resolve; }) : Promise.resolve(found));
+    const desktops = (harness.core as { desktops: VirtualDesktops }).desktops;
+    const expected = { stop: 'stopped while it started', off: 'stopped while it started', shutdown: 'stopped while it started' };
+    for (const action of ['stop', 'off', 'shutdown'] as const) {
+      harness.core.settings.set({ codexComputerUse: true });
+      resume = null;
+      const pending = rejection(desktops.computerUseCall({ threadId, tool: 'list_apps', arguments: {} }));
+      await waitFor(() => resume !== null);
+      if (action === 'stop') await owner.call('desktop.stop', { threadId });
+      if (action === 'off') harness.core.settings.set({ codexComputerUse: false });
+      if (action === 'shutdown') await computerUse.closeAll();
+      resume!(found);
+      expect(String((await pending).reason)).toContain(expected[action]);
+      expect(logLines(sky.log)).toEqual([]);
+      expect((await computerUse.status(threadId)).broker).toBeNull();
+    }
+  });
+
+  test('Windows: turning Codex Computer Use off drops the user\'s own desktop before agent-desktop could act on it', async () => {
+    harness.core.settings.set({ codexComputerUse: true });
+    const sky = fakeSky(scratch);
+    const closed: string[] = [];
+    const core = harness.core as { desktops: VirtualDesktops };
+    core.desktops = new VirtualDesktops(harness.core, {
+      platform: 'win32', tempRoot: harness.dataDir,
+      agentDesktop: { path: async () => '/bin/echo', version: 'echo' } as never,
+      hiddenDesktops: async () => ({
+        privateFolder() {}, unsupported: () => null, processes: () => [],
+        create: (name: string) => ({ name, path: name, windowPids: () => [], close() { closed.push(name); } }),
+      }) as never,
+      computerUse: { detect: async () => ({ available: true, platform: 'windows', version: 'test', packagePath: sky.packagePath, helperPath: 'helper.exe', codexPath: 'codex.exe' }), tempRoot: harness.dataDir },
+    });
+    expect((await owner.call('desktop.start', { threadId })).session.kind).toBe('session');
+    harness.core.settings.set({ codexComputerUse: false });
+    const status = await owner.call('desktop.status', { threadId });
+    expect(status.backend).toBe('agent-desktop');
+    expect(status.session).toBeNull();
+    // agent-desktop now has no desktop to act on until one starts, and that one is hidden.
+    expect((await cli('list-windows')).error).toContain('no desktop yet');
+    expect((await owner.call('desktop.start', { threadId })).session.kind).toBe('windows');
+    // Back on: the hidden desktop goes, the next start is the user's own again.
+    harness.core.settings.set({ codexComputerUse: true });
+    expect((await owner.call('desktop.status', { threadId })).session).toBeNull();
+    expect(closed).toHaveLength(1);
+    expect((await owner.call('desktop.start', { threadId })).session.kind).toBe('session');
+    await owner.call('desktop.stop', { threadId });
+  });
 
   test('macOS: a model turn from the app-server ends the broker', async () => {
     harness.core.settings.set({ codexComputerUse: true });

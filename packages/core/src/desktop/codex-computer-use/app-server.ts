@@ -131,8 +131,8 @@ export interface AppServerOptions {
   process: BrokerProcess;
   workDir: string;
   clientPath: string;
-  /** CODEX_HOME for the client's `turn-ended`, where its `computer-use/` folder is; null skips it. */
-  componentHome: string | null;
+  /** CODEX_HOME for the client's `turn-ended`, where its `computer-use/` folder is. */
+  componentHome: string;
   clientName: string;
   version: string;
 }
@@ -261,7 +261,6 @@ export async function startAppServer(options: AppServerOptions): Promise<Broker>
     turnId = randomUUID();
     // The client's own zero-turn command takes the cursor away: Codex runs it, with the sender identity the client trusts.
     endTurnRunning = (async () => {
-      if (options.componentHome === null) return;
       await request('command/exec', {
         command: [options.clientPath, 'turn-ended', JSON.stringify({ type: 'agent-turn-complete', 'thread-id': threadId, 'turn-id': ended })],
         cwd: options.workDir,

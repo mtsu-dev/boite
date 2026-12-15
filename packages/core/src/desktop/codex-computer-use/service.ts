@@ -25,7 +25,7 @@ import {
   type ThreadSummary,
   type Turn,
 } from '@boite/contracts';
-import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -35,7 +35,7 @@ import { processPlatform } from '../../platform/index.ts';
 import { runCommand } from '../../run-command.ts';
 import { codexHostCommand } from '../launcher.ts';
 import { appServerArgs, appServerEnv, startAppServer, type Approve, type Broker, type BrokerProcess } from './app-server.ts';
-import { CodexComputerUseDetector, nodeDetectFs, type CodexComputerUseDetection, type CodexComputerUseInstall } from './detect.ts';
+import { CodexComputerUseDetector, MACOS_APP, nodeDetectFs, type CodexComputerUseDetection, type CodexComputerUseInstall } from './detect.ts';
 import { brokerResult } from './results.ts';
 import { startSkyHost } from './sky.ts';
 
@@ -123,7 +123,7 @@ export class CodexComputerUse {
   /** What `desktop.status` shows while the setting is on. */
   async status(threadId: string): Promise<CodexComputerUseStatus> {
     const session = this.#sessions.get(threadId);
-    return { support: await this.support(), broker: session ? { startedAt: session.startedAt, calls: session.calls } : null };
+    return { support: await this.support(), broker: session?.broker ? { startedAt: session.startedAt, calls: session.calls } : null };
   }
 
   /** Whether the next command of a conversation goes to the broker: the setting on, and the broker here. */
@@ -131,25 +131,42 @@ export class CodexComputerUse {
     return this.enabled() && (await this.support()).available;
   }
 
-  async call(thread: ThreadSummary, tool: string, args: Record<string, unknown>): Promise<CodexComputerUseResult> {
+  /** The setting, the policy, execution protection and the core stopping, checked again after every wait. */
+  #allowed(thread: ThreadSummary): void {
     if (!this.enabled()) throw refused(SETTING_OFF, { threadId: thread.id });
     if (this.#core.policy.agentDesktopOff()) throw refused(`no Codex Computer Use: ${POLICY_REASON}`, { threadId: thread.id });
     if (this.#core.procs.protection.policy(thread.id)) {
       throw refused('this conversation runs under execution protection: Codex Computer Use would act outside it', { threadId: thread.id });
     }
     if (this.#closed) throw refused('Boite is stopping', { threadId: thread.id });
-    const found = await this.#detect();
-    if (!found.available) throw refused(`no Codex Computer Use on this machine: ${found.reason}`, { threadId: thread.id });
-    const problem = codexComputerUseCallError(found.platform, tool, args);
-    if (problem) throw invalidParams(problem, { tool });
-    this.#subscribe();
+  }
 
+  async call(thread: ThreadSummary, tool: string, args: Record<string, unknown>): Promise<CodexComputerUseResult> {
+    this.#allowed(thread);
+    // Followed before detection, and the session registered before it: a stop, the setting
+    // turned off or the core stopping while detection runs closes it, and nothing starts.
+    this.#subscribe();
     let session = this.#sessions.get(thread.id);
     if (session?.closing) await session.closing;
+    this.#allowed(thread);
     session = this.#sessions.get(thread.id);
     if (!session) {
       session = { broker: null, starting: null, startedAt: Date.now(), calls: 0, idle: undefined, tickets: new Set(), closing: null };
       this.#sessions.set(thread.id, session);
+    }
+    const current = session;
+    const unused = () => { if (!current.broker && !current.starting && this.#sessions.get(thread.id) === current) this.#sessions.delete(thread.id); };
+    let found: CodexComputerUseDetection;
+    try {
+      found = await this.#detect();
+      if (this.#sessions.get(thread.id) !== current || current.closing) throw refused('Codex Computer Use was stopped while it started', { threadId: thread.id });
+      this.#allowed(thread);
+      if (!found.available) throw refused(`no Codex Computer Use on this machine: ${found.reason}`, { threadId: thread.id });
+      const problem = codexComputerUseCallError(found.platform, tool, args);
+      if (problem) throw invalidParams(problem, { tool });
+    } catch (error) {
+      unused();
+      throw error;
     }
     const broker = await this.#broker(thread.id, session, found);
     clearTimeout(session.idle);
@@ -315,6 +332,7 @@ export class CodexComputerUse {
       mkdirSync(codexHome, { mode: 0o700 });
       mkdirSync(workDir, { mode: 0o700 });
       writeFileSync(join(codexHome, 'config.toml'), '', { mode: 0o600 });
+      const componentHome = install.componentHome ?? legacyComponentHome(temp, install.appPath);
       const spawned = this.#core.procs.spawnPiped(SCOPE, install.codexPath, appServerArgs(workDir, install.clientPath, install.codexPath), {
         agentRoot: false, cwd: workDir, env: appServerEnv(codexHome, temp),
       });
@@ -322,7 +340,7 @@ export class CodexComputerUse {
         process: pipedProcess(spawned, () => rm(temp, { recursive: true, force: true })),
         workDir,
         clientPath: install.clientPath,
-        componentHome: install.componentHome,
+        componentHome,
         clientName: 'boite_desktop',
         version: this.#core.version,
       });
@@ -331,6 +349,19 @@ export class CodexComputerUse {
     const spawned = this.#core.procs.spawnPiped(SCOPE, command!, args, { agentRoot: false });
     return startSkyHost(pipedProcess(spawned, async () => {}));
   }
+}
+
+/**
+ * Older ChatGPT builds keep the app inside their bundle, where the client's
+ * `turn-ended` does not look: a private CODEX_HOME whose `computer-use/`
+ * links to the verified app lets it find it, as codex-computer-use-mcp does
+ * (`src/direct-broker.ts`, MIT, Thomas Mustier). It goes with `temp`.
+ */
+export function legacyComponentHome(temp: string, appPath: string): string {
+  const home = join(temp, 'turn-ended-home');
+  mkdirSync(join(home, 'computer-use'), { recursive: true, mode: 0o700 });
+  symlinkSync(appPath, join(home, 'computer-use', MACOS_APP));
+  return home;
 }
 
 /** A registry process as the brokers read it; its stop also removes what `cleanup` names. */

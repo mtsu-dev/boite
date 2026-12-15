@@ -320,6 +320,7 @@ export class VirtualDesktops {
   async status({ threadId }: RpcParams<'desktop.status'>, connection?: Connection): Promise<RpcResult<'desktop.status'>> {
     this.#thread(threadId, connection, true);
     const support = await this.#support();
+    await this.#dropStale(threadId);
     const session = this.#sessions.get(threadId);
     // Only while the setting is on: off, nothing of the ChatGPT app is looked at.
     const computerUse = this.computerUse.enabled() ? await this.computerUse.status(threadId) : undefined;
@@ -596,11 +597,25 @@ export class VirtualDesktops {
     }
   }
 
+  /**
+   * Windows: a desktop made for the other backend goes before anything uses it.
+   * The user's own desktop must never outlive Codex Computer Use, or agent-desktop
+   * would act on it without an approval card; a hidden desktop is out of the
+   * broker's sight once Codex Computer Use takes over.
+   */
+  async #dropStale(threadId: string): Promise<void> {
+    const session = this.#sessions.get(threadId);
+    if (!session || session.stopping || (session.kind !== 'windows' && session.kind !== 'session')) return;
+    if ((session.kind === 'session') === await this.computerUse.active()) return;
+    if (this.#sessions.get(threadId) === session && !session.stopping) await this.#teardown(threadId, session, 'its desktop backend changed');
+  }
+
   async #session(thread: ThreadSummary, width?: number, height?: number): Promise<Session> {
     // Before an open desktop is reused: one started before the protection came on would run programs outside it.
     if (this.#core.procs.protection.policy(thread.id)) {
       throw refused('this conversation runs under execution protection: what its desktop starts would run outside it', { threadId: thread.id });
     }
+    await this.#dropStale(thread.id);
     const open = this.#sessions.get(thread.id);
     if (open && !open.stopping) return open;
     if (this.#closed) throw refused('Boite is stopping', { threadId: thread.id });
