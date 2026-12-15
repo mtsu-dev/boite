@@ -56,8 +56,8 @@ test('a machine that joins the open Mochis category reads its desks without the 
   expect(agentDirectory(home.store).allDesks).toBe(true);
   expect(agentDirectory(away.store).allDesks).toBe(false);
   const homeReads = home.snapshots.length;
-  // No mochi yet: the category says so, as the phone's list does, and what a mochi is.
-  expect(document.querySelector('[data-testid=sidebar-mochis-none]')?.textContent).toBe('No mochis yet. A mochi keeps its name, memory and routines, and works on its own.');
+  // No mochi yet: one quiet row, what a mochi is under the pointer.
+  expect(document.querySelector('[data-testid=sidebar-mochis-open]')?.getAttribute('title')).toBe('No mochis yet. A mochi keeps its name, memory and routines, and works on its own.');
 
   // The group's other machine arrives after the category opened: its mochis list the threads they handle.
   workspace.machines = [home.machine, away.machine];
@@ -69,7 +69,8 @@ test('a machine that joins the open Mochis category reads its desks without the 
     ?.querySelectorAll('[data-testid=sidebar-mochi-desk] [data-testid=thread-row]').length ?? 0;
   await vi.waitFor(() => expect(desk()).toBeGreaterThan(0));
   expect(home.snapshots.length).toBe(homeReads);
-  expect(document.querySelector('[data-testid=sidebar-mochis-none]')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis-open]')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis-toggle]')).not.toBeNull();
 
   // It leaves: its reader goes with it, the other keeps its own.
   workspace.machines = [home.machine];
@@ -82,6 +83,51 @@ test('a machine that joins the open Mochis category reads its desks without the 
   projectThreadView.toggleFold('mochis');
   await settle();
   expect(agentDirectory(home.store).allDesks).toBe(false);
+});
+
+test('with no mochi on any machine the category is one row to the Mochis page and the owner\'s +, no count, fold or paragraph', async () => {
+  const home = await machine('home', false);
+  followDesktopOf(home.store);
+  setExperiment('resident-agents', true);
+  workspace.machines = [home.machine]; workspace.active = home.store;
+  const view = mount(SidebarMochis, { target: document.body, props: { store: home.store } });
+  closers.push(() => { void unmount(view); });
+  await settle();
+
+  const row = document.querySelector<HTMLButtonElement>('[data-testid=sidebar-mochis-open]')!;
+  expect(row.tagName).toBe('BUTTON');
+  expect(row.textContent?.trim()).toBe('Mochis');
+  expect(row.hasAttribute('aria-expanded')).toBe(false);
+  expect(document.querySelector('[data-testid=sidebar-mochis-toggle]')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis] .fold-count')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis] .fold-caret')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis] p')).toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis-add]')).not.toBeNull();
+
+  // A button, so Tab and Return reach the page as a click does.
+  row.focus();
+  expect(document.activeElement).toBe(row);
+  row.click();
+  flushSync();
+  expect(home.store.page).toBe('agents');
+});
+
+test('a paired device with no mochi gets the row without the +', async () => {
+  const client = new FakeClient({ delayMs: 0, principal: 'session' });
+  const store = new Store();
+  store.attach(client);
+  closers.push(() => { store.detach(); client.close(); });
+  await store.connect();
+  closers.push(agentDirectory(store).watch());
+  followDesktopOf(store);
+  setExperiment('resident-agents', true);
+  workspace.machines = [{ id: 'device', label: 'device', store }]; workspace.active = store;
+  const view = mount(SidebarMochis, { target: document.body, props: { store } });
+  closers.push(() => { void unmount(view); });
+  await settle();
+
+  expect(document.querySelector('[data-testid=sidebar-mochis-open]')).not.toBeNull();
+  expect(document.querySelector('[data-testid=sidebar-mochis-add]')).toBeNull();
 });
 
 test("a mochi of the group's other machine keeps its threads folded until the window opens it there, and folds them again once the window leaves it", async () => {

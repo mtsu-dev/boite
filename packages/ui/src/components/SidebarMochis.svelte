@@ -373,8 +373,25 @@
     onkeydown={(event) => keys(event, entry)} onpointerdown={(event) => reorder.start(event, entry.key)} />
 {/snippet}
 
+{#snippet add()}
+  <!-- Its tooltip leaves once the menu opens, never over the first item. -->
+  <button type="button" class="ghost icon small add" title={addOpen ? undefined : addLabel} aria-label={addLabel} aria-haspopup="menu"
+    aria-expanded={addOpen} bind:this={addButton}
+    data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
+{/snippet}
+
 <div class="sidebar-mochis" data-testid="sidebar-mochis" use:steady.track>
-  {#if botsOn}
+  {#if botsOn && entries.length === 0}
+    <!-- No mochi and no team on any machine: one quiet row to the Mochis page, whose empty state explains and creates. -->
+    <section class="category empty" aria-label={labels.heading} data-testid="sidebar-mochis-category">
+      <div class="category-head">
+        <button type="button" class="ghost empty-row" title={labels.none} data-testid="sidebar-mochis-open" onclick={() => workspace.showAgents(store)}>
+          <span class="glyph"><BotIcon size={14} aria-hidden="true" /></span><span class="label ui-label">{labels.heading}</span>
+        </button>
+        {#if store.owner}{@render add()}{/if}
+      </div>
+    </section>
+  {:else if botsOn}
     <section class="category" class:reordering={reorder.dragging !== null} aria-label={labels.heading} data-testid="sidebar-mochis-category">
       <div class="category-head">
         <FoldHeader label={labels.heading} count={entries.length} {open} controls={uid} testid="sidebar-mochis-toggle" hint={labels.hint}
@@ -393,25 +410,18 @@
             onclick={(event) => showList(event.currentTarget, toRead, 'unread')}><span class="ring" aria-hidden="true"></span><span class="ui-label word" aria-hidden="true">{labels.toRead}</span><span class="ui-label number" aria-hidden="true">{count(toRead.length)}</span></button>
         {/if}
         </div>{/if}
-        <!-- Its tooltip leaves once the menu opens, never over the first item. -->
-        <button type="button" class="ghost icon small add" title={addOpen ? undefined : addLabel} aria-label={addLabel} aria-haspopup="menu"
-          aria-expanded={addOpen} bind:this={addButton}
-          data-testid="sidebar-mochis-add" onclick={(event) => addMenu(event.currentTarget)}><Plus size={15} strokeWidth={1.75} /></button>
+        {@render add()}
       </div>
       <div id={uid} class="disclosure-fold" class:open inert={!open}><div class="cards">
-        {#if entries.length}
-          <ul class="list" use:reorder.track>
-            <!-- One keyed list, so a card pinned or unpinned moves with its focus instead of being drawn again. -->
-            {#each drawnCards as entry, at (entry.key)}
-              {#if at > 0 && at === order.pinned.length}<li class="zone-break" role="separator" aria-hidden="true" data-testid="sidebar-mochis-pinned-end"></li>{/if}
-              {@render card(entry)}
-            {/each}
-          </ul>
-          {#if order.folded.length}
-            <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
-          {/if}
-        {:else}
-          <p class="none" data-testid="sidebar-mochis-none">{labels.none}</p>
+        <ul class="list" use:reorder.track>
+          <!-- One keyed list, so a card pinned or unpinned moves with its focus instead of being drawn again. -->
+          {#each drawnCards as entry, at (entry.key)}
+            {#if at > 0 && at === order.pinned.length}<li class="zone-break" role="separator" aria-hidden="true" data-testid="sidebar-mochis-pinned-end"></li>{/if}
+            {@render card(entry)}
+          {/each}
+        </ul>
+        {#if order.folded.length}
+          <FoldMore count={order.folded.length} open={restingOpen} label={restingLabel(order.folded.length)} testid="sidebar-mochis-resting" ontoggle={() => { restingOpen = !restingOpen; }} />
         {/if}
       </div></div>
     </section>
@@ -445,7 +455,12 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
-  /* As the project list's empty line (Sidebar.svelte). */
-  .none { margin: 0; padding: 4px 10px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  /* Empty, the category is one row of the fold headers' height and ink, its icon where their caret sits. */
+  .category.empty { padding: 0; margin-bottom: 6px; }
+  .empty-row { width: auto; min-width: 0; height: auto; min-height: var(--row); justify-content: flex-start; gap: var(--fold-gap); padding: 8px var(--fold-inset); color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .empty-row:hover { color: var(--color-foreground); }
+  .empty-row .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .category.empty .category-head > .empty-row { grid-column: 1; grid-row: 1; justify-self: stretch; }
+  @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) { .empty-row { min-height: var(--touch-target); } }
   .reordering { cursor: grabbing; }
 </style>

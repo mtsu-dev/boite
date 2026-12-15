@@ -38,6 +38,9 @@ order within their group, which this device keeps; with the keyboard, the
 arrow keys, Home and End move the one in focus. A phone shows a Mochis tab in
 its bottom bar.
 
+Before your first mochi, Mochis takes one row at the head of the sidebar:
+click it to open the Mochis page, or press its `+` to create one.
+
 What a mochi asks you (a question, a permission, a change to approve) is
 listed in Activity with your other conversations, on every machine. Answer opens
 that mochi; Deny and Allow once settle a permission right in the list, and
