@@ -11,6 +11,7 @@ import { runAcpLogin, type AcpLoginRun } from './drivers/acp/login.ts';
 import { antigravityCertificates } from './drivers/antigravity.ts';
 import { loginFolders, publishLoginCatalog } from './account-login.ts';
 import { AccountOperations } from './account-operations.ts';
+import { IdentityReads } from './account-identity.ts';
 import { openCodeBackgroundCompaction } from './providers/opencode.ts';
 import { activeSubscriptionProxy, subscriptionProxyEnv } from './subscription-proxy.ts';
 import { agentEnv, hostAgentsEnabled, profileFor, resolveLaunch } from './providers/resolve.ts';
@@ -88,12 +89,16 @@ export class AccountStore {
   readonly #refusals = new Map<AccountId, number>();
   /** The share problems last logged per account, so a spawn repeats a warning only when it changed. */
   readonly #shareLog = new Map<AccountId, string>();
+  /** Background reads in `#checks`: they answer nobody, so an explicit check runs after them instead of sharing their answer. */
+  readonly #quietReads = new WeakSet<Promise<Account>>();
+  /** Identities read once per core run, after a client lists the accounts (`account-identity.ts`). */
+  readonly identities: IdentityReads;
 
   /** Checks, discovery, quota reads and resets: what removal stops and waits for. */
   readonly operations: AccountOperations;
 
   constructor(core: Core) {
-    this.#core = core; this.operations = new AccountOperations(core); }
+    this.#core = core; this.operations = new AccountOperations(core); this.identities = new IdentityReads(core); }
 
   list(): Account[] {
     return this.#core.journal.listAccounts();
@@ -251,18 +256,22 @@ export class AccountStore {
     return announceAccount(this.#core, next);
   }
 
-  /** `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for. */
-  async verify(accountId: AccountId, signedIn = false): Promise<Account> {
+  /**
+   * `signedIn`: right after a successful sign-in, which a check begun before it cannot answer for.
+   * `quiet`: unasked, so a failure stores nothing and tells nobody; it yields to any check already running.
+   */
+  async verify(accountId: AccountId, signedIn = false, quiet = false): Promise<Account> {
     const pending = this.#checks.get(accountId);
-    if (pending && !signedIn) return pending;
-    const check = () => this.#verifyConnection(accountId, signedIn);
+    if (pending && (quiet || (!signedIn && !this.#quietReads.has(pending)))) return pending;
+    const check = () => this.#verifyConnection(accountId, signedIn, undefined, quiet);
     const checking = pending ? pending.then(check, check) : check();
     const promise = checking.finally(() => { if (this.#checks.get(accountId) === promise) this.#checks.delete(accountId); });
+    if (quiet) this.#quietReads.add(promise);
     this.#checks.set(accountId, promise);
     return promise;
   }
 
-  async #verifyConnection(accountId: AccountId, signedIn: boolean, refusals = this.refusalsRecorded(accountId)): Promise<Account> {
+  async #verifyConnection(accountId: AccountId, signedIn: boolean, refusals = this.refusalsRecorded(accountId), quiet = false): Promise<Account> {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
     if (activeSubscriptionProxy(this.#core, provider)) return this.check(accountId, signedIn, signedIn);
@@ -288,9 +297,10 @@ export class AccountStore {
     } catch (error) { failed = { error }; result = { status: 'error', identity: null }; } finally { answered ??= this.refusalsRecorded(accountId); await operation.close(); }
     // Judged and stored in one step with no reload running or waiting; asked again when the setup, the gateway or the switch changed meanwhile. A sign-in refusal recorded since the check began is newer than its answer and stays; for the check that ends a sign-in, one recorded since the agent answered.
     return this.#core.providers.betweenReloads(() => {
-      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals);
+      if (JSON.stringify(this.#core.providers.get(provider.id)) !== JSON.stringify(provider) || activeSubscriptionProxy(this.#core, provider) || !this.#core.providers.enabled(provider.id)) return this.#verifyConnection(accountId, signedIn, refusals, quiet);
       const kept = this.refusalsRecorded(accountId) !== (signedIn ? answered : refusals);
       if (failed === null) return kept ? shownAccount(this.#core, this.require(accountId)) : this.#saveCheck(accountId, result, signedIn);
+      if (quiet) return shownAccount(this.#core, this.require(accountId));
       if (!kept) this.#saveCheck(accountId, result);
       throw refused(`connection check failed: ${messageOf(failed.error)}`, { accountId });
     });
@@ -787,6 +797,7 @@ export class AccountStore {
 
   /** Every login still running, killed with the core. */
   async closeLogins(): Promise<void> {
+    this.identities.close();
     await Promise.all([...this.#logins.keys()].map((accountId) => this.loginCancel(accountId)));
     await Promise.allSettled(this.#checks.values());
   }
