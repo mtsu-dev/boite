@@ -102,6 +102,7 @@ export function withKind<T extends VirtualDesktopSession | null>(session: T): T 
 
 function desktopLine(session: VirtualDesktopSession): string {
   if (session.kind === 'macos') return 'desktop: background of the user\'s session (macOS)';
+  if (session.kind === 'session') return 'desktop: the user\'s own session (Windows, Codex Computer Use)';
   return `desktop: ${session.kind === 'windows' ? `hidden ${session.display}` : session.display} ${session.width}x${session.height}`;
 }
 

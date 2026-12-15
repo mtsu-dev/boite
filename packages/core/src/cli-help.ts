@@ -38,9 +38,8 @@ ${CONTROL_HELP}
                                  user's Device panel, capture and drive it
   window help                    capture a desktop window (Unity, a game) as a PNG
                                  or a contact sheet, or show it in the Window panel
-  desktop help                   a desktop to run GUI apps and drive them: agent-desktop,
-                                 or Codex Computer Use from the ChatGPT app (Windows,
-                                 macOS) when the owner turns it on
+  desktop help                   a desktop for GUI apps, driven by agent-desktop or
+                                 the ChatGPT app's Codex Computer Use
   pr list|refresh                this conversation's linked pull requests
   pr link|unlink <url>           attach or remove a PR link; does not change GitHub
   pr watch [<url|number>]        wake on checks, reviews, comments, conflicts

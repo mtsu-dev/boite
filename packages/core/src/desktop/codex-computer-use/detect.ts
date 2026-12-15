@@ -93,8 +93,6 @@ export interface DetectOptions {
   run: DetectRun;
 }
 
-class NotFound extends Error {}
-
 /** The installed broker, or why there is none, in words for the person who would install it. */
 export async function detectCodexComputerUse(options: DetectOptions): Promise<CodexComputerUseDetection> {
   try {

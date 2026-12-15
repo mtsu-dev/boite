@@ -642,6 +642,19 @@ export const SCENARIOS: Record<string, Scenario> = {
     await refusedWith(env.call('desktop.run', { threadId, command: [], cwd: setup.projectPath }), RpcErrorCode.InvalidParams);
     await refusedWith(env.call('desktop.run', { threadId, command: ['true'], cwd: 'relative' }), RpcErrorCode.InvalidParams);
     same(await env.call('desktop.stop', { threadId }), { stopped: false }, 'a stop with no desktop');
+    // Codex Computer Use is off by default: agent-desktop is the backend and the broker is refused.
+    same([status.backend, status.computerUse], ['agent-desktop', undefined], 'the backend with Codex Computer Use off');
+    await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: [] as never }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
+    await env.call('settings.set', { codexComputerUse: true });
+    try {
+      // On, with no broker here (no ChatGPT app on a test machine): still agent-desktop, and status says why.
+      const on = await env.call('desktop.status', { threadId });
+      same([on.backend, on.computerUse?.support.available, on.computerUse?.broker], ['agent-desktop', false, null], 'Codex Computer Use on with no broker');
+      await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
+    } finally {
+      await env.call('settings.set', { codexComputerUse: false });
+    }
     // An archived conversation gets no agent-desktop: refused before any download.
     await env.call('threads.archive', { threadId, archived: true });
     await refusedWith(env.call('desktop.tool', { threadId }), RpcErrorCode.Refused);

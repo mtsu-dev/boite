@@ -334,7 +334,7 @@ export class CodexComputerUse {
 }
 
 /** A registry process as the brokers read it; its stop also removes what `cleanup` names. */
-function pipedProcess(spawned: ReturnType<Core['procs']['spawnPiped']>, cleanup: () => Promise<void>): BrokerProcess {
+export function pipedProcess(spawned: ReturnType<Core['procs']['spawnPiped']>, cleanup: () => Promise<void>): BrokerProcess {
   const { proc } = spawned;
   let stopped: Promise<void> | null = null;
   return {
