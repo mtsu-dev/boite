@@ -1,4 +1,4 @@
-import { nativeModelId, resolveModelSelection, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
+import { nativeModelId, resolveModelSelection, tierOf, type ModelFavorites, type ModelInfo, type ProviderId, type ProviderSummary } from '@boite/contracts';
 import { BUILT_IN_MODELS, DEFAULT_MODEL_NAMES, INITIAL_MODEL_DEFAULTS, writeModelDefaults, defaultEffortFor, resolveModelDefault, fallbackModelDefault, type ModelDefault, type ModelDefaults } from '../model-defaults';
 import { isNamedModel } from '../model-order';
 import { connected } from '../provider-setup';
@@ -727,7 +727,7 @@ export class Models {
       permissionMode: this.prefs.permissionMode,
       model,
       effort,
-      speed: resolveModelSelection(s.modelsOf(provider.id, account.id), model)?.model.speeds?.some(option => option.id === this.prefs.speed) ? this.prefs.speed : null
+      speed: tierOf(resolveModelSelection(s.modelsOf(provider.id, account.id), model)?.model.speeds, this.prefs.speed)
     };
   }
 

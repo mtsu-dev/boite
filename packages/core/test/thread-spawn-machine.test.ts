@@ -8,6 +8,7 @@ import type { CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import type { TurnContext, TurnResult } from '../src/drivers/types.ts';
 import { invalidParams } from '../src/errors.ts';
+import { agentHere } from '../src/threads/group-spawn.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 
@@ -330,10 +331,10 @@ const TWIN_MODELS: ModelInfo[] = [
 ];
 
 /** A second provider on the echo driver, signed in, that the calling thread does not run on. */
-async function twinProvider(h: TestCore, owner: CoreClient): Promise<void> {
+async function twinProvider(h: TestCore, owner: CoreClient, protocol = 'echo'): Promise<void> {
   const shipped = JSON.parse(readFileSync(join(import.meta.dir, '../src/providers/shipped/echo.json'), 'utf8')) as Record<string, unknown>;
   mkdirSync(join(h.dataDir, 'providers'), { recursive: true });
-  writeFileSync(join(h.dataDir, 'providers', 'twin.json'), JSON.stringify({ ...shipped, id: 'twin', name: 'Twin', shortName: 'Twin', models: TWIN_MODELS }));
+  writeFileSync(join(h.dataDir, 'providers', 'twin.json'), JSON.stringify({ ...shipped, id: 'twin', name: 'Twin', shortName: 'Twin', protocol, models: TWIN_MODELS }));
   expect((await owner.call('providers.reload', {})).rejected).toEqual([]);
   h.core.accounts.ensureDefaults();
 }
@@ -396,6 +397,15 @@ test('thread new --machine --model starts on that machine\'s model, read from it
   const strict = { from: { threadId, title: 'Family helper', projectId: 'p', project: 'test' }, project: 'notes', prompt: 'Brief', title: 'Brief', worktree: false, requestId: 'strict-1', agent: { providerId: 'twin', model: 'twin-c', effort: null, speed: null, permissionMode: 'default', strict: true } };
   expect(await thrown(request(peer, 'thread.start', strict))).toThrow('twin/twin-c is not a model of');
   expect(pc.core.journal.listThreads()).toHaveLength(before);
+});
+
+test('a strict start carrying an ACP agent\'s own level, saved when it was a level, starts on no level as it does here', async () => {
+  const pc = await startTestCore();
+  cores.push(pc);
+  await twinProvider(pc, await pc.connect(), 'acp');
+  const agent = { providerId: 'twin', model: 'twin-a', effort: 'default', speed: null, permissionMode: 'default', strict: true } as const;
+  expect(agentHere(pc.core, { agent }, 'pc')).toMatchObject({ model: 'twin-a', effort: null });
+  expect(() => agentHere(pc.core, { agent: { ...agent, effort: 'max' } }, 'pc')).toThrow('twin/twin-a has no "max" level on pc; expected low, high');
 });
 
 test('a member whose Boite has no model list is reported too old before anything starts there', async () => {

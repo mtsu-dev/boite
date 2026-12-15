@@ -60,6 +60,30 @@ On Windows, these links need Developer Mode. If Windows refuses them, press
 Win+R, open `ms-settings:developers`, turn on Developer Mode, accept the
 confirmation, then come back to Instructions and skills and press Try again.
 
+### Skills in each agent
+
+Skills in each agent shows one row per agent installed or set up on this
+machine (Claude Code, Codex, OpenCode, pi, Grok), with how many of the brain's
+skills sit in that agent's own skills folder, such as `0/38`. Each agent then
+finds them in a terminal too, without Boite. The block opens by itself while an
+agent misses some.
+
+- Open the missing count under a row to see the names of the missing skills.
+- Link creates the folder if needed and links each missing skill to its folder
+  in the brain, so edits and pulls reach the agent at once.
+- A folder or link already named like a skill counts as there: Link never
+  replaces or deletes it.
+- On Windows, if Windows refuses the links, turn on Developer Mode as above,
+  then press Link again.
+
+| Agent | Skills folder |
+| --- | --- |
+| Claude Code | `~/.claude/skills` |
+| Codex | `~/.codex/skills` |
+| OpenCode | `~/.config/opencode/skills` |
+| pi | `~/.pi/agent/skills` |
+| Grok | `~/.grok/skills` |
+
 ## Sync between computers
 
 Use a Git checkout with an upstream branch on each computer, with Git and its

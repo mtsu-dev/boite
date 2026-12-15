@@ -450,13 +450,26 @@ answered (`Target.getTargetInfo` for the tab, within 1 second), and a
 `browser.sleep-late` warning says when the page answered, or that it never did
 within 30 seconds.
 
-A tab whose renderer dies stays open. The memory guard stops the heaviest
-process of the browser when the machine runs short, and that can be a tab's
-renderer, asleep or not. Chromium reports it (`Target.targetCrashed`) and a
+A tab whose renderer dies stays open. The memory guard never stops one of the
+browser's processes by pid: the heaviest is mostly the renderer of the page
+someone watches or drives, and the helpers every tab shares (network service,
+storage, GPU) hold the pages' sessions. When the guard picks the browser, it
+unloads the page of the tab that has slept longest by sending it to `chrome://kill`
+(`memoryRelief` in `browser.ts`, applied by `MemoryGuard`). A tab a command, a viewer, a recording or its
+conversation's running turn uses is never unloaded, nor a page or a window it
+opened, directly or not, while another of them is in use, even after the first
+page closed: Chrome can run them in one renderer (`linked` in `browser/sleep.ts`); with only such tabs left,
+the guard counts the browser as protected and logs `memory.nothing-killable`
+for `system:browser`. On 2026-12-14 the old rule killed the renderer of a
+watched tab three times in six seconds on a machine under its reserve.
+A renderer that died for another reason is handled the same way.
+Chromium reports it (`Target.targetCrashed`) and a
 `browser.tab-crashed` warning names its status. Nothing answers for that page
 until it loads again: it is neither frozen nor woken, its screencast stops, and
 its next use, a command or a viewer's frame, reloads it in a new renderer, as
-Chrome reloads a discarded tab once it is shown.
+Chrome reloads a discarded tab once it is shown. The browser process keeps the
+profile's cookies, local storage and the tab's session storage across that
+reload (`browser-memory.test.ts`).
 
 A tab the desktop app hosts gets the same calls through the relay: `Page` and
 `Emulation` are among the domains an agent webview takes. The desktop's own

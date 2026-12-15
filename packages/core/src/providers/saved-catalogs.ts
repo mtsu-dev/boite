@@ -52,8 +52,10 @@ export function savedCatalogContext(core: Core, providerId: ProviderId, accountI
   const folder = provider.protocol === 'pi' ? configuredAgentDir(piLaunchEnv(core.accounts.profileEnv(account, provider))) : null;
   const piFile = folder !== null && !piPathFollowsCwd(folder) ? piModelsFile(resolve(folder)) : undefined;
   const piFolder = folder === null ? [] : [folder, piFile?.stamp ?? null];
+  // A list Codex or an ACP agent gave before `default` left the effort scale and `fast` merged into `priority` is read again.
+  const scales = provider.protocol === 'codex-appserver' || provider.protocol === 'acp' ? ['scales-2'] : [];
   const key = createHash('sha256')
-    .update(JSON.stringify([provider, executable, activeSubscriptionProxy(core, provider), login, ...piFolder]))
+    .update(JSON.stringify([provider, executable, activeSubscriptionProxy(core, provider), login, ...piFolder, ...scales]))
     .digest('base64url');
   return { key, piFile };
 }

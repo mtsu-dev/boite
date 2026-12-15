@@ -36,3 +36,19 @@ test('paired fake clients may read the manual menu without brain configuration a
     await expect(client.call('brain.status', {})).rejects.toThrow('owner');
   } finally { client.close(); }
 });
+
+test('the fake lists skill coverage per agent while a folder is connected, and Link fills one agent', async () => {
+  const client = new FakeClient({ delayMs: 0 });
+  try {
+    await client.connect();
+    expect((await client.call('brain.status', {})).skills).toBeUndefined();
+    const status = await client.call('brain.configure', { path: '/shared/brain', enabled: true });
+    expect(status.skills?.map(row => `${row.harness} ${row.present}/${row.total}`)).toEqual(['claude 2/2', 'codex 2/2', 'opencode 1/2', 'pi 0/2']);
+    const linked = await client.call('brain.linkSkills', { harness: 'pi' });
+    expect(linked.skills?.find(row => row.harness === 'pi')).toMatchObject({ present: 2, missing: [] });
+    // Switches keep what was linked.
+    expect((await client.call('brain.configure', { path: '/shared/brain', enabled: false })).skills?.find(row => row.harness === 'pi')?.present).toBe(2);
+    await expect(client.call('brain.linkSkills', { harness: 'grok' })).rejects.toThrow('not installed');
+    expect((await client.call('brain.configure', { path: null, enabled: false })).skills).toBeUndefined();
+  } finally { client.close(); }
+});

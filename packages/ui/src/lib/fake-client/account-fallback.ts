@@ -1,4 +1,4 @@
-import type { Account, Thread } from '@boite/contracts';
+import { tierOf, type Account, type Thread } from '@boite/contracts';
 import type { FakeContext } from './context';
 import { modelsOf } from './provider-catalog';
 
@@ -23,7 +23,7 @@ export function moveToAccount(ctx: FakeContext, thread: Thread, account: Account
   thread.accountId = account.id;
   thread.providerId = account.providerId;
   if (!listed?.effort?.levels.some((level) => level.id === thread.effort)) thread.effort = null;
-  if (!listed?.speeds?.some((speed) => speed.id === thread.speed)) thread.speed = null;
+  thread.speed = tierOf(listed?.speeds, thread.speed);
   thread.sessionId = null;
   thread.sessionGeneration = (thread.sessionGeneration ?? 0) + 1;
   thread.selectionVersion = (thread.selectionVersion ?? 0) + 1;

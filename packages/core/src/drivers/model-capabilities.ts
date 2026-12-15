@@ -14,7 +14,8 @@ function object(value: unknown): Row | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
 }
 
-function labelOf(id: string): string {
+/** The English word for an effort or speed id the row gave no label for. */
+export function effortLabel(id: string): string {
   if (id === 'xhigh') return 'Extra high';
   if (id === 'extra-low') return 'Extra low';
   return id[0]!.toUpperCase() + id.slice(1);
@@ -31,10 +32,23 @@ function choices(input: unknown, idKey: string): Map<string, EffortLevel & { mar
     const id = typeof value === 'string' ? value : row?.[idKey] ?? row?.id ?? row?.effort ?? row?.reasoning_effort;
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(id) || result.has(id)) continue;
     const description = text(row?.description, 2000);
-    result.set(id, { id, label: text(row?.label ?? row?.name, 200) ?? labelOf(id),
+    result.set(id, { id, label: text(row?.label ?? row?.name, 200) ?? effortLabel(id),
       ...(description ? { description } : {}), ...(row?.default === true ? { markedDefault: true } : {}) });
   }
   return result;
+}
+
+/** Effort ids from the least thinking to the most, as the providers that share them order them. */
+const EFFORT_ORDER = ['none', 'off', 'minimal', 'extra-low', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+/**
+ * A scale from the least effort to the most. An agent may list its levels in
+ * another order (OpenCode puts the ones its configuration adds after its own);
+ * a scale holding an id this order does not know is the provider's, and is kept.
+ */
+export function orderedEffort<Level extends { id: string }>(levels: Level[]): Level[] {
+  if (levels.some(level => !EFFORT_ORDER.includes(level.id))) return levels;
+  return [...levels].sort((a, b) => EFFORT_ORDER.indexOf(a.id) - EFFORT_ORDER.indexOf(b.id));
 }
 
 function normalizeEffort(row: Row, scale: unknown, declared: Row | undefined, adaptive: unknown, preferred: string | undefined): ModelInfo['effort'] {
@@ -55,20 +69,32 @@ function normalizeEffort(row: Row, scale: unknown, declared: Row | undefined, ad
   return { levels, default: typeof defaultEffort === 'string' ? defaultEffort : levels[0]!.id };
 }
 
+/** The tiers that mean "no speed-up": never offered as a choice. */
+const STANDARD_TIERS = ['default', 'standard'];
+
+/**
+ * A row's speed tiers. `service_tiers` is the list when it names one; the
+ * `additional_speed_tiers` of older catalogs are read only when it names none,
+ * since a newer catalog repeats its tiers there under their old ids. `fast` is
+ * the old id of `priority`: a row that lists both offers one tier, not two.
+ */
 function normalizeSpeeds(row: Row, speed: unknown): SpeedTier[] | null | undefined {
   if (speed === false) return null;
   const declared = object(speed)?.options ?? speed;
-  const sources = [declared, row.service_tiers ?? row.serviceTiers, row.additional_speed_tiers ?? row.additionalSpeedTiers];
-  const options = choices(sources[0], 'id');
-  for (const source of sources.slice(1)) {
-    for (const [id, tier] of choices(source, 'id')) {
+  const tiers = row.service_tiers ?? row.serviceTiers;
+  const legacy = row.additional_speed_tiers ?? row.additionalSpeedTiers;
+  const options = choices(declared, 'id');
+  const named = choices(tiers, 'id');
+  const sources = [named, ...([...named.keys()].some(id => !STANDARD_TIERS.includes(id)) ? [] : [choices(legacy, 'id')])];
+  for (const source of sources) {
+    for (const [id, tier] of source) {
       if (!options.has(id)) options.set(id, tier);
     }
   }
-  if (speed === true && !options.has('fast')) options.set('fast', { id: 'fast', label: 'Fast' });
-  const known = options.size > 0 || sources.some(list => Array.isArray(list) && list.length === 0);
-  options.delete('default');
-  options.delete('standard');
+  if (speed === true && !options.has('fast') && !options.has('priority')) options.set('fast', { id: 'fast', label: 'Fast' });
+  const known = options.size > 0 || [declared, tiers, legacy].some(list => Array.isArray(list) && list.length === 0);
+  for (const id of STANDARD_TIERS) options.delete(id);
+  if (options.has('priority')) options.delete('fast');
   if (!options.size) return known ? null : undefined;
   return [...options.values()].map(({ markedDefault: _, ...tier }) => tier);
 }
@@ -125,6 +151,8 @@ function fillEffort(native: DiscoveredModel, proxy: DiscoveredModel): ModelInfo[
   const levels = refusal?.adaptive ? effort.levels.filter(level => level.id !== 'ultrathink')
     : proxyAdaptive && !hasAdaptive ? [...effort.levels, proxyAdaptive] : effort.levels;
   if (!levels.length) return undefined;
+  // A scale with no default is the agent's to start: no level is made up for it.
+  if (effort.default === undefined) return { levels };
   return { levels, default: levels.some(level => level.id === effort.default) ? effort.default : levels[0]!.id };
 }
 

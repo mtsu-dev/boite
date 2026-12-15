@@ -183,6 +183,13 @@ remains by design, finding S1: a fire that fails for another reason keeps the
 wake with no timer armed until the thread's next turn end or the next core
 (`packages/core/src/threads/scheduled-wakes.ts:216`).
 
+BoiteOS job wakes (`packages/core/src/threads/job-wakes.ts`, [job wakes](job-wakes.md)):
+pending wakes per thread and the last 200 job ids taken, in the setting
+`job-wakes`. A free thread opens a `background` turn at once; a busy one
+keeps its wakes until its turn ends, then opens one turn for all of them.
+Each leaves the record inside the commit that queues its turn. The holds are
+the scheduled wakes' own, and a fire that fails waits the same way.
+
 ## 4. Cards: permissions, questions and secrets
 
 Owner: `packages/core/src/threads/cards.ts` (permissions and questions),
