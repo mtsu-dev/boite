@@ -3,7 +3,7 @@
   import { ChevronRight, RefreshCw } from '@lucide/svelte';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
-  import { quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
+  import { currentQuotaAccount, quotaReader, shownQuotas } from '../lib/quota-reader.svelte';
   import QuotaLoadState from './QuotaLoadState.svelte';
   import QuotaOverview from './QuotaOverview.svelte';
   import QuotaMachineScope from './QuotaMachineScope.svelte';
@@ -17,8 +17,7 @@
 
   let reader = $derived(quotaReader(store.endpointUrl ?? 'here', store.core));
   let rows = $derived(reader.rows === null ? null : shownQuotas(reader.rows, store.accounts, store.providers));
-  /** The row the open thread spends, as the glance marks it. */
-  let current = $derived(store.openThread && rows?.some((row) => row.accountId === store.openThread?.accountId) ? store.openThread.accountId : null);
+  let current = $derived(currentQuotaAccount(rows, store.openThread));
   /** A paired device reads what the core holds: forcing the providers is the owner's. */
   function read(refresh = false) {
     if (store.client) void reader.read(store.client, refresh && store.owner).catch(() => {});

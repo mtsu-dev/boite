@@ -63,6 +63,17 @@ test('a phone row shows its linked pull request under its title, a link outside 
   expect(row.querySelector('[data-testid=thread-headline] [data-testid=thread-pr], .headline [data-testid=thread-pr]')).toBeNull();
 });
 
+test('Limits marks the only gateway account serving the open conversation', async () => {
+  await onPhone();
+  await store.saveSettings({ subscriptionProxy: { enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' } });
+  await store.open(store.threads[0]!.id);
+  store.openThread = { ...store.openThread!, providerId: 'codex', accountId: 'a-codex' };
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'limits' } });
+  const account = '[data-testid=quota-provider][data-account-id="proxy:codex:codex-1"]';
+  await vi.waitFor(async () => { await settle(); expect(document.querySelector(account)).not.toBeNull(); });
+  expect(document.querySelector(`${account} [data-testid=quota-current]`)).not.toBeNull();
+});
+
 test('Activity gives each row its reason and its time, a sub-agent under its parent', async () => {
   await onPhone();
   workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
@@ -82,6 +93,7 @@ test('Activity gives each row its reason and its time, a sub-agent under its par
   // Activity is a page with its way back, not a place: the arrow, no inbox.
   expect(document.querySelector('[data-testid=mobile-activity-leave]')).not.toBeNull();
   expect(document.querySelector('[data-testid=mobile-activity]')).toBeNull();
+  expect(document.querySelector('[data-testid=mobile-tabs] [aria-current]')).toBeNull();
   const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]'));
   expect(rows.length).toBeGreaterThan(0);
   // Every row says where it comes from, its project; since when ends that place line, or an update's event word.

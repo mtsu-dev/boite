@@ -30,7 +30,7 @@
     inert?: boolean;
   } = $props();
   const bots = $derived(experimentOn('resident-agents'));
-  const current = $derived(store.page === 'agents' ? 'agents' : store.page === 'home' ? 'contacts' : screen === 'limits' ? 'limits' : 'threads');
+  const current = $derived(store.page === 'agents' ? 'agents' : store.page === 'home' ? 'contacts' : screen === 'activity' ? null : screen);
   const page = (place: string) => current === place ? 'page' as const : undefined;
 
   /** The bots at work on every machine, as the desktop's switch counts them: the waiting colour once one needs the user. */
