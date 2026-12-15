@@ -81,11 +81,12 @@ test('Ctrl+W closes the surface Ctrl+Shift+F just opened, from the message box w
 });
 
 /** A key pressed on whatever has the focus, run through the window's key handler. */
-function press(store: Parameters<typeof handleAppKey>[1]['store'], init: KeyboardEventInit): void {
+function press(store: Parameters<typeof handleAppKey>[1]['store'], init: KeyboardEventInit): boolean {
   const listener = (event: KeyboardEvent) => handleAppKey(event, { store, inShell: false, modal: false, quitHold: null });
   window.addEventListener('keydown', listener);
-  (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  const taken = !(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   window.removeEventListener('keydown', listener);
+  return taken;
 }
 
 test('F6 and Shift+F6 walk the regions on screen, each on its open row, last message, box or active tab', async ({ ready }) => {
@@ -119,4 +120,24 @@ test('Ctrl+L takes the keyboard back to the message box from anywhere outside a 
   press(store, { key: 'l', ctrlKey: true });
   await new Promise(resolve => setTimeout(resolve, 0));
   expect((document.activeElement as HTMLElement).dataset.testid).toBe('composer-input');
+});
+
+test('Alt with an arrow leaves an open menu, listbox, the palette and the slash list their own arrows', async ({ ready }) => {
+  const { store } = await ready();
+  const started = store.openThread?.id ?? null;
+  document.body.innerHTML = `
+    <aside data-region="sidebar"><button data-testid="thread-row" data-machine-id="nowhere" data-thread-id="a"></button></aside>
+    <div role="menu"><button id="item" role="menuitem"></button></div>
+    <div data-region="composer"><textarea id="box"></textarea><div role="listbox"></div></div>`;
+  document.getElementById('item')!.focus();
+  expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(false);
+  document.getElementById('box')!.focus();
+  expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(false);
+  store.paletteOpen = true;
+  document.body.querySelector<HTMLElement>('[data-testid=thread-row]')!.focus();
+  expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(false);
+  store.paletteOpen = false;
+  // With nothing of the kind open, the key is the move's.
+  expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(true);
+  expect(store.openThread?.id ?? null).toBe(started);
 });

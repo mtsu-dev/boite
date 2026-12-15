@@ -120,14 +120,14 @@ describe('the keyboard table', () => {
   });
 
   test('labels read the way the tooltips always did', () => {
-    const table = resolveBindings({ trace: 'alt+up', pair: 'f5', rename: 'mod+shift+,' });
+    const table = resolveBindings({ trace: 'alt+left', pair: 'f5', rename: 'mod+shift+,' });
     expect(chordLabel(table['new-thread'].chord!, false)).toBe('Ctrl+N');
     expect(chordLabel(table['new-thread'].chord!, true)).toBe('Cmd+N');
     expect(chordLabel(table.panel.chord!, false)).toBe('Ctrl+Alt+B');
     expect(chordLabel(table.panel.chord!, true)).toBe('Option+Cmd+B');
     expect(chordLabel(table.settings.chord!, false)).toBe('Ctrl+,');
     expect(chordLabel(table['send-and-draft'].chord!, false)).toBe('Ctrl+Enter');
-    expect(chordLabel(table.trace.chord!, false)).toBe('Alt+Up');
+    expect(chordLabel(table.trace.chord!, false)).toBe('Alt+Left');
     expect(chordLabel(table.pair.chord!, false)).toBe('F5');
     expect(chordLabel(table.rename.chord!, false)).toBe('Ctrl+Shift+,');
   });
@@ -247,7 +247,7 @@ describe('the named keys', () => {
   });
 });
 
-test('the keyboard-only moves have free defaults on every platform, none on Super, none on the caret keys', () => {
+test('the keyboard-only moves have free defaults on every platform, none on Super, none on a desktop\'s workspace keys', () => {
   const moves = ['focus-composer', 'region-next', 'region-previous', 'thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next'] as const;
   for (const mac of [false, true]) {
     const table = resolveBindings({}, mac);
@@ -255,12 +255,24 @@ test('the keyboard-only moves have free defaults on every platform, none on Supe
       const [key] = table[id].keys;
       expect(key, id).toBeDefined();
       expect(key!.chord.meta, id).toBe(false);
-      // Option or Ctrl with an arrow alone moves the caret in a text field (a Mac's Option, everyone's Ctrl).
-      if (key!.chord.key.startsWith('arrow')) expect(key!.chord.mod && key!.chord.alt, id).toBe(true);
+      // Ctrl with an arrow moves the caret by word, and GNOME takes Ctrl+Alt with Up or Down for its workspaces.
+      if (key!.chord.key.startsWith('arrow')) expect(key!.chord.mod || key!.chord.ctrl, id).toBe(false);
       const others = KEYBINDING_COMMANDS.filter(other => other !== id && table[other].keys.some(bound => chordLabel(bound.chord, mac) === chordLabel(key!.chord, mac)));
       expect(others, id).toEqual([]);
     }
   }
   // Ctrl+L stays the shell's clear screen in a terminal.
   expect(resolveBindings({}, false)['focus-composer'].keys[0]?.when).toBe('outside-terminal');
+});
+
+test('Alt with Up or Down walks the conversations, with Shift those waiting for the user', () => {
+  const table = resolveBindings({}, false);
+  const key = (init: KeyboardEventInit) => commandForKey(table, new KeyboardEvent('keydown', init), false);
+  expect(key({ key: 'ArrowDown', altKey: true })).toBe('thread-next');
+  expect(key({ key: 'ArrowUp', altKey: true })).toBe('thread-previous');
+  expect(key({ key: 'ArrowDown', altKey: true, shiftKey: true })).toBe('waiting-next');
+  expect(key({ key: 'ArrowUp', altKey: true, shiftKey: true })).toBe('waiting-previous');
+  expect(key({ key: 'PageDown', altKey: true, ctrlKey: true })).toBe('project-next');
+  // A terminal's own Ctrl+Up and Ctrl+Down stay its prompts.
+  expect(key({ key: 'ArrowUp', ctrlKey: true })).not.toBe('thread-previous');
 });

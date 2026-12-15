@@ -17,8 +17,8 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Shift+T | Reopen the conversation archived last |
 | F2 | Rename the open conversation (on a row of the sidebar, that row's conversation; on a project's card, that project) |
 | Alt+1 to Alt+9 | Go to the conversation in that row of the sidebar |
-| Ctrl+Alt+Up, Ctrl+Alt+Down | Previous or next conversation in the list, round to the other end |
-| Ctrl+Alt+Shift+Up, Ctrl+Alt+Shift+Down | Previous or next conversation waiting for you; on one that waits, first its request |
+| Alt+Up, Alt+Down | Previous or next conversation in the list, round to the other end |
+| Alt+Shift+Up, Alt+Shift+Down | Previous or next conversation waiting for you; on one that waits, first its request |
 | Ctrl+Alt+PageUp, Ctrl+Alt+PageDown | Previous or next project: its newest conversation in the list, or the project's own row |
 | Ctrl+L | Go to the message box (not in a terminal, where it clears the screen) |
 | F6, Shift+F6 | Next or previous area of the window: sidebar, conversation, message box, side panel, tour |
@@ -35,9 +35,10 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 
 ## Without a mouse
 
-1. Ctrl+Alt+Down opens the next conversation in the list, and the keyboard
-   lands in its message box. Ctrl+Alt+Up goes back.
-2. Ctrl+Alt+Shift+Down opens the next conversation waiting for you. Press it
+1. Alt+Down opens the next conversation in the list, and the keyboard lands
+   in its message box. Alt+Up goes back. While a menu or the search is open,
+   its arrows stay its own.
+2. Alt+Shift+Down opens the next conversation waiting for you. Press it
    again to reach its request, then Tab to its buttons and Enter. In an empty
    message box, Enter allows and Escape denies; 1 to 9 pick a choice of a
    question, with or without Shift.

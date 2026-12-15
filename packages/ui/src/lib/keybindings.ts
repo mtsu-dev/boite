@@ -71,11 +71,11 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, KeybindingEntry> = {
   // The desktop's key for the next pane of a window.
   'region-next': 'f6',
   'region-previous': 'shift+f6',
-  // Mod+Alt rather than Alt alone: on a Mac, Option with an arrow moves the caret in a text field.
-  'thread-previous': 'mod+alt+up',
-  'thread-next': 'mod+alt+down',
-  'waiting-previous': 'mod+alt+shift+up',
-  'waiting-next': 'mod+alt+shift+down',
+  // Alt alone: GNOME keeps Ctrl+Alt with an arrow for its workspaces. On a Mac the box gives up Option's caret moves.
+  'thread-previous': 'alt+up',
+  'thread-next': 'alt+down',
+  'waiting-previous': 'alt+shift+up',
+  'waiting-next': 'alt+shift+down',
   'project-previous': 'mod+alt+pageup',
   'project-next': 'mod+alt+pagedown',
   // The Nth thread of the sidebar, top to bottom as it is drawn.
