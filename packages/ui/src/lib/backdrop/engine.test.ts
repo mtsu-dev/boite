@@ -265,7 +265,7 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   running!.stop();
 });
 
-test('Reduce animations stills a running backdrop on one frame and turning it off plays it again', async () => {
+test('a page stilled by its own stamp holds a running backdrop on one frame, and plays it again once the stamp goes', async () => {
   const { gl, drawArrays } = fakeGl();
   makeCanvas(gl);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);

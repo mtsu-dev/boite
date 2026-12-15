@@ -92,8 +92,8 @@ ones it started. Turn the switch off on the same page to stop it.
   the file executable.
 - An empty window on the NVIDIA proprietary driver: Boite already sets
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` for you. A value you set yourself wins.
-- The window is slow or stutters: first turn on Reduce animations in
-  Settings, Appearance, which stills every animation, the Getting started
+- The window is slow or stutters: Boite stills its animations by itself
+  after a few seconds on a computer that cannot keep up, the Getting started
   pictures included. If it is still slow, start Boite with one of these
   variables set, from a terminal or in its launcher:
   - `WEBKIT_DISABLE_DMABUF_RENDERER=1` draws the window without the DMA-BUF

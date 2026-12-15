@@ -282,8 +282,6 @@ export const strings = {
     chatWidthComfortable: 'Comfortable',
     chatWidthWide: 'Wide',
     chatWidthFull: 'Full',
-    reduceMotion: 'Reduce animations',
-    reduceMotionHint: 'On this device, spinners, pulses and the Getting started pictures hold still, and panels open without sliding. When this is off, Boite follows your system setting except for the Getting started pictures, which keep playing.',
     backdrop: 'New conversation background',
     backdropHint: 'An animated scene behind the empty new conversation screen on this device. A device that asks for reduced motion gets a still picture.',
     backdropOff: 'Off',

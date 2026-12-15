@@ -35,8 +35,8 @@ its frame, schedules no `REST_MS` or `CHAPTER_REST_MS` timer and starts where
 it stopped once seen again (`OnboardingScene.test.ts`, with fake timers). The
 system's reduced motion setting does not stop the scenes, which are the tour's
 pictures; their timing comes from `--dur-demo-step` and `--dur-demo-word`,
-which reduced motion leaves alone. The app's own Reduce animations switch
-(Settings, Appearance, `data-motion='reduced'`) does: each scene shows its last
+which reduced motion leaves alone. A page that stilled itself on a slow
+computer (`lib/pace.ts`, `data-motion='reduced'`) does stop them: each scene shows its last
 frame, offers no pause or replay, and runs no timer, so a chained demo stays on
 its part until a segment is picked. The conversation screen chains three parts,
 agent switching, dictation and diffs, as one demonstration: under the scene a

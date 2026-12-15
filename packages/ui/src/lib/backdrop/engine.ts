@@ -556,7 +556,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, id: SceneId, options: B
     let themeChanged = false;
     let restChanged = false;
     for (const record of records) {
-      // Reduce animations (Settings, Appearance) stills the scene the same way the system setting does.
+      // A computer that cannot keep up (lib/pace.ts) stills the scene the same way the system setting does.
       if (record.attributeName === 'data-at-rest' || record.attributeName === 'data-motion') restChanged = true;
       else themeChanged = true;
     }

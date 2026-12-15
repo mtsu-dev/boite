@@ -80,6 +80,7 @@
   import { attentionCount, syncAppBadge } from './lib/badge';
   import { startViewport } from './lib/viewport';
   import { watchRest } from './lib/at-rest';
+  import { watchPace } from './lib/pace';
   import { watchLoopPhase } from './lib/loop-phase';
   import { WsClient } from './lib/client';
   import { watchAbsence, watchWake } from './lib/ws-client-utils';
@@ -288,7 +289,7 @@
 
   onMount(() => {
     const stopViewport = startViewport(), stopFullscreen = coverOnFullscreen();
-    const stopRest = watchRest();
+    const stopRest = watchRest(), stopPace = watchPace();
     const stopLoopPhase = watchLoopPhase();
     const stopInstall = listenForInstall();
     const stopAutoLink = agentAutoLink.start();
@@ -313,7 +314,7 @@
     navigator.serviceWorker?.addEventListener('message', notification);
     return () => {
       stopViewport(); stopFullscreen();
-      stopRest();
+      stopRest(); stopPace();
       stopLoopPhase();
       stopAutoLink();
       stopDesktopReport();

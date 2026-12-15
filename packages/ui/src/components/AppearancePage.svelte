@@ -24,10 +24,9 @@
   import { setFeature } from '../lib/features';
   import { experimentOn } from '../lib/experiments.svelte';
   import { backdropEntry } from '../lib/backdrop-entry.svelte';
-  import { readReducedMotion, setReducedMotion } from '../lib/motion';
 
   /**
-   * Visual choices only: language, theme, colours, widths, motion, the Whip, faces,
+   * Visual choices only: language, theme, colours, widths, the Whip, faces,
    * zoom and the buttons shown. What the app does (how a turn's changes show, where a window
    * starts, the terminal's renderer) lives under General, and the terminal's
    * cursor and the edge scrollbars under Advanced. `phone`: what a phone reads
@@ -95,7 +94,6 @@
   ]);
 
   let theme = $state<Theme>(untrack(() => readTheme()));
-  let reducedMotion = $state(untrack(() => readReducedMotion()));
 
   let chatWidth = $state<ChatWidth>(untrack(() => readChatWidth()));
   let widths = $derived<{ id: ChatWidth; label: string }[]>([
@@ -251,12 +249,6 @@
     {/if}
     <!-- The scene behind the empty new thread screen, offered while its experiment is on (lib/backdrop-entry.svelte.ts). -->
     {#if experimentOn('draft-backdrop') && backdropEntry.feature}{@const BackdropPicker = backdropEntry.feature.BackdropPicker}<BackdropPicker />{/if}
-    <SettingField id="settings-motion" title={strings.settings.reduceMotion} help={strings.settings.reduceMotionHint} helpTestid="setting-motion-info">
-      {#snippet control(attributes)}
-        <SettingSwitch {...attributes} data-testid="setting-motion" checked={reducedMotion}
-          onchange={(event) => { reducedMotion = event.currentTarget.checked; setReducedMotion(reducedMotion); }} />
-      {/snippet}
-    </SettingField>
     <SettingField id="settings-whip" title={strings.features.whip.title} hint={strings.features.whip.hint}>
       {#snippet control(attributes)}
         <SettingSwitch {...attributes} data-testid="setting-whip" checked={featureOn('whip')}

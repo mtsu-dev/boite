@@ -26,7 +26,7 @@
    * nobody looks and starts where it stopped when seen again.
    */
   let seen = $state(false);
-  /** Reduce animations (Settings, Appearance): the scene shows its last frame and never replays by itself. */
+  /** A computer that cannot keep up (lib/pace.ts): the scene shows its last frame and never replays by itself. */
   let still = $state(stilled());
   /** The last animation ended: the final frame rests, then the scene plays again, like a GIF. */
   let finished = $state(false);
@@ -369,7 +369,7 @@
   .notification strong { font-size: var(--text-xs); }
   .notification > :global(svg:last-child) { color: var(--color-success); }
   :is(.paused, .held) .stage, :is(.paused, .held) .stage :global(*) { animation-play-state: paused !important; }
-  /* Reduce animations: every part jumps to where it ends, the picture a GIF shows on its last frame. */
+  /* Stilled by lib/pace.ts: every part jumps to where it ends, the picture a GIF shows on its last frame. */
   .still .stage, .still .stage :global(*), .still .fill { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
   @keyframes first { 0%, 45% { opacity: 1; } 53%, 100% { opacity: 0; } }
   @keyframes second { 0%, 48% { opacity: 0; } 58%, 100% { opacity: 1; } }
@@ -405,6 +405,6 @@
   /*
    * The scenes are the tour's pictures, played like a GIF even when the system
    * asks for less motion: they move only while seen and the pause stays one
-   * click away. Only the app's own Reduce animations switch stills them.
+   * click away. Only a computer that cannot keep up stills them (lib/pace.ts).
    */
 </style>

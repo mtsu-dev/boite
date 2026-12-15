@@ -305,7 +305,6 @@
     ...(materialChoice ? [['appearance', 'theme', strings.settings.material] as [SettingsTab, string, string]] : []),
     ['appearance', 'theme', strings.settings.language],
     ['appearance', 'theme', strings.settings.clock],
-    ['appearance', 'theme', strings.settings.reduceMotion],
     ['appearance', 'theme', strings.features.whip.title],
     ...(experimentOn('draft-backdrop') ? [['appearance', 'theme', strings.settings.backdrop] as [SettingsTab, string, string]] : []),
     ['advanced', 'details', strings.features.edgeScrollbars.title],

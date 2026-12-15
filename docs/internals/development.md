@@ -1507,19 +1507,25 @@ file panel) keeps every wheel whatever the chord, and the edge scrollbars
 leave alone a wheel the zoom takes. The panel browser has separate zoom; plain
 browsers keep their native shortcut behavior.
 
-### Reduce animations
+### Slow computers
 
-Settings, Appearance, Reduce animations is a device preference, off by
-default, stored as `boite.motion` = `reduced` (`lib/motion.ts`). The boot
-script in `index.html` stamps `<html data-motion='reduced'>` before the first
-paint, like the theme; turning the switch off removes the attribute, so
-`prefers-reduced-motion` alone decides again. `styles/motion.css` gives the
-attribute the media query's cuts: zero durations, no transitions and
+There is no motion setting. `watchPace` (`lib/pace.ts`, started by
+`App.svelte`) times the frames of the 2 seconds that follow an
+`animationstart`. A measure whose median frame took more than 50 ms, under 20
+frames a second, is slow; two slow measures in a row stamp
+`<html data-motion='reduced'>` and end the watch. A measure that kept up
+rests the watch for 10 seconds. A measure that crosses a hidden page, a
+window at rest or a gap of more than a second is thrown away, and a driven
+browser (`navigator.webdriver`) is never judged. Nothing is stored: the next
+start measures afresh.
+
+`styles/motion.css` gives the attribute the cuts of
+`prefers-reduced-motion`: zero durations, no transitions and
 `--loops: paused` for every endless animation (`render-cost.test.ts`).
 `glides()` reads both, so scripted motion follows: the new conversation
-background (`lib/backdrop/engine.ts`) draws one still frame and restarts when
-the attribute goes. Unlike the system setting, the switch also stills the
-tour's scenes on their last frame ([onboarding](onboarding.md#the-screens)).
+background (`lib/backdrop/engine.ts`) draws one still frame. Unlike the
+system setting, the stamp also stills the tour's scenes on their last frame
+([onboarding](onboarding.md#the-screens)).
 
 ### File attachments
 

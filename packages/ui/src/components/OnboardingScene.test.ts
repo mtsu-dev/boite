@@ -5,7 +5,7 @@ import OnboardingScene from './OnboardingScene.svelte';
 /**
  * A tour scene plays like a GIF while seen: its last frame rests, then it
  * plays again. Nobody looking (a hidden page, a window at rest) holds the loop;
- * Reduce animations shows the last frame and runs no timer at all.
+ * A page stilled by its own stamp shows the last frame and runs no timer at all.
  */
 
 const REST_MS = 2400;
@@ -98,7 +98,7 @@ test('the loop waits while the page is hidden and resumes when it is shown', () 
   expect(stage()).not.toBe(first);
 });
 
-test('Reduce animations shows the last frame, offers no pause or replay and runs no timer, even in a chained demo', async () => {
+test('a stilled page shows the last frame, offers no pause or replay and runs no timer, even in a chained demo', async () => {
   document.documentElement.dataset['motion'] = 'reduced';
   const onend = vi.fn();
   const chapters = [{ id: 'agents', label: 'Switch' }, { id: 'voice', label: 'Dictate' }, { id: 'panel', label: 'Review' }] as const;
@@ -119,7 +119,7 @@ test('Reduce animations shows the last frame, offers no pause or replay and runs
   expect(stage()).toBe(first);
   expect(onend).not.toHaveBeenCalled();
 
-  // Turned off, the demo moves on again.
+  // The stamp gone, the demo moves on again.
   await stamp('data-motion', null);
   expect(figure().classList.contains('still')).toBe(false);
   rest(REST_MS);

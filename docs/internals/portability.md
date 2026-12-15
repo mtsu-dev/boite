@@ -95,8 +95,9 @@ open with its scene looping. Each figure is the `top` average over 20 s of the
 Turning compositing off helps the AppImage about as much but costs the .deb
 and drops accelerated CSS. The shell leaves compositing alone and disables
 DMA-BUF by default in AppImages and on the proprietary NVIDIA driver.
-The page also offers a Reduce animations switch and loops the tour only while visible
-([onboarding](onboarding.md#the-screens)).
+The page also stills its animations by itself when frames come too slowly
+([development](development.md#slow-computers)) and loops the tour only while
+visible ([onboarding](onboarding.md#the-screens)).
 
 ## Remaining gaps
 
