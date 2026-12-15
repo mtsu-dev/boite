@@ -13,6 +13,9 @@ export const fr: Translation = {
     max: 'Max',
     ultra: 'Ultra',
     ultrathink: 'Ultra',
-    fast: 'Rapide'
+    fast: 'Rapide',
+    priority: 'Rapide',
+    ultrafast: 'Ultra rapide',
+    flex: 'Économique'
   }
 };

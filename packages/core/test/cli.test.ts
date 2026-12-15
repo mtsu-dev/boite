@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_ENV, EXPERIMENT_STAGES, privateTerminalComposerId, RpcErrorCode, type ExperimentId, type FeatureStage } from '@boite/contracts';
+import { AGENT_ENV, EXPERIMENT_STAGES, privateTerminalComposerId, RpcErrorCode, type ExperimentId, type FeatureStage, type Message } from '@boite/contracts';
 import { placeLine, runCli, splitLine } from '../src/cli.ts';
 import { parse } from '../src/cli-args.ts';
 import { continuationInput } from '../src/continuation.ts';
@@ -379,7 +379,7 @@ describe('usage', () => {
     expect(help.code).toBe(0);
     expect(help.err).toContain('usage: boite');
     expect(help.err).toContain('projects recoveries');
-    expect(help.err).toContain('proof <message-id> <output-line> <unchecked> [capture]');
+    expect(help.err).toContain('proof <output-line> <unchecked> [capture]');
     expect(help.err).toContain('mochi new-session');
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
     // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes).
@@ -507,6 +507,76 @@ test('workflow show reports state and opens only the explicitly selected result'
   const details = JSON.parse((await boite(['workflow', 'show', run.id, '--details', '--json'])).out);
   expect(details.nodes).toHaveLength(2);
   expect(details.plan.name).toBe('Probe');
+  // `status` is the verb agents guess: the same command.
+  const status = await boite(['workflow', 'status', run.id, '--json']);
+  expect([status.code, status.err, JSON.parse(status.out)]).toEqual([0, '', shown]);
+  expect(JSON.parse((await boite(['workflow', 'status', run.id, '--details', '--json'])).out)).toEqual(details);
+});
+
+test('guessed commands name the right one in one line', async () => {
+  const full = await boite(['thread', 'show', threadId, '--full']);
+  expect([full.code, full.out, full.err]).toEqual([2, '', 'thread show has no --full; read the whole conversation with boite threads read <thread>\n']);
+  for (const args of [['council', 'Which cache is right?'], ['help', 'council']]) {
+    const council = await boite(args);
+    expect([args.join(' '), council.code, council.out, council.err]).toEqual([args.join(' '), 2, '', 'unknown command council: it is boite delegate council <request>\n']);
+  }
+});
+
+describe('proof', () => {
+  const tool = (id: string, turnId: string, command: string, output: string) => harness.core.journal.putMessage({
+    id, threadId, turnId, role: 'assistant', state: 'complete', createdAt: Date.now(),
+    parts: [{ type: 'tool', toolId: `call-${id}`, name: 'Bash', input: { command }, status: 'done', output }],
+  });
+  const cited = (out: string) => (JSON.parse(out) as Message).parts.flatMap(part => part.type === 'text' && part.proof ? [part.proofSource?.messageId] : []);
+
+  beforeEach(async () => {
+    const client = await harness.connect();
+    const finished = client.next('turn.finished', turn => turn.threadId === threadId);
+    const turn = await client.call('turns.start', { threadId, prompt: 'hello' });
+    await finished;
+    tool('older', turn.id, 'bun test', 'bun test v1\n 12 pass, 0 fail\n');
+    tool('newer', turn.id, 'bun test a.test.ts', ' 12 pass, 0 fail\nRan 12 tests');
+    tool('other', turn.id, 'git status', 'nothing to commit');
+    tool('single', turn.id, 'bun run check', 'PASS');
+  });
+
+  test('without a message ID it cites the newest output holding the line', async () => {
+    const run = await boite(['proof', ' 12 pass, 0 fail ', 'Windows unchecked.', '--json']);
+    expect([run.code, run.err]).toEqual([0, '']);
+    expect(cited(run.out)).toEqual(['newer']);
+    expect((JSON.parse(run.out) as Message).parts[0]).toMatchObject({ type: 'text', text: '```\nbun test a.test.ts\n12 pass, 0 fail\n```\n\nWindows unchecked.' });
+    // A first word that is no message of this thread is the line, and the third word the capture.
+    const captured = await boite(['proof', 'nothing to commit', 'Windows unchecked.', 'src/a.ts', '--json']);
+    expect([captured.code, captured.err]).toEqual([0, '']);
+    expect(cited(captured.out)).toEqual(['other']);
+    expect((JSON.parse(captured.out) as Message).parts.some(part => part.type === 'file' && part.source === 'src/a.ts')).toBe(true);
+  });
+
+  test('a one-word line with a capture is retried as the line once the core finds no such message', async () => {
+    const run = await boite(['proof', 'PASS', 'Windows unchecked.', 'src/a.ts', '--json']);
+    expect([run.code, run.err]).toEqual([0, '']);
+    expect(cited(run.out)).toEqual(['single']);
+    expect((JSON.parse(run.out) as Message).parts.some(part => part.type === 'file' && part.source === 'src/a.ts')).toBe(true);
+  });
+
+  test('the older form still names its message', async () => {
+    const run = await boite(['proof', 'older', '12 pass, 0 fail', 'Windows unchecked.', '--json']);
+    expect([run.code, run.err]).toEqual([0, '']);
+    expect(cited(run.out)).toEqual(['older']);
+    const wrong = await boite(['proof', 'older', 'Ran 12 tests', 'Windows unchecked.']);
+    expect([wrong.code, wrong.err]).toEqual([1, 'error: artifacts.prove.line: expected a line from exactly one completed command in this message\n']);
+  });
+
+  test('a line no command printed fails naming what was searched', async () => {
+    const run = await boite(['proof', '13 pass', 'Windows unchecked.']);
+    expect(run.code).toBe(1);
+    expect(run.err).toStartWith('error: artifacts.prove.line: no tool output of this thread has the line "13 pass"');
+    // Part of a line is no line: "0 fail" is not proved by "10 fail".
+    const part = await boite(['proof', '0 fail', 'Windows unchecked.']);
+    expect(part.err).toStartWith('error: artifacts.prove.line: no tool output of this thread has the line "0 fail"');
+    const usage = await boite(['proof', 'just a line']);
+    expect([usage.code, usage.err.split('\n')[0]]).toEqual([2, 'boite proof <output-line> <unchecked> [capture]']);
+  });
 });
 
 describe('where', () => {

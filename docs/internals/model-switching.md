@@ -198,7 +198,12 @@ Claude uses `supportsFastMode` and session-scoped `settings.fastMode`; a warm
 CLI applies changes through `applyFlagSettings` before the next prompt. If the
 CLI refuses the setting or keeps fast mode off, that turn resumes on a new
 process. Older Codex catalogs use
-`additionalSpeedTiers` when `serviceTiers` is absent.
+`additionalSpeedTiers` when `serviceTiers` names no tier beyond the standard
+one. A catalog that sends both names each tier twice, `priority` and its old
+id `fast`: `normalizeSpeeds` keeps `priority` alone, a choice saved as `fast`
+is sent and shown as `priority`, and the tier names come from the app's
+strings (`effortLevels.priority`, `ultrafast`, `flex`), not the catalog's
+English label.
 Native tiers cycle Fast before Ultrafast regardless of catalog order. When no
 native tier is advertised, a listed model and its `-fast`, `_fast` or `:fast`
 variant share the lightning control, as do `ultrafast` variants. Both ids must

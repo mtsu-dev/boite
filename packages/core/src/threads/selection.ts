@@ -1,9 +1,10 @@
 import { join } from 'node:path';
-import { resolveModelSelection } from '@boite/contracts';
+import { resolveModelSelection, tierOf } from '@boite/contracts';
 import type { AccountId, AgentProfile, AgentSelection, ModelInfo, Protocol, ProviderDescriptor, Thread } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { NativeMedia, PiCatalog } from '../drivers/types.ts';
 import { antigravityVariant } from '../drivers/acp/antigravity-catalog.ts';
+import { AGENT_DEFAULT_EFFORT } from '../drivers/acp/models.ts';
 import { isAntigravity } from '../drivers/antigravity.ts';
 import { agentEnv as piLaunchEnv, piAgentDir, piAgentDirFollowsCwd, piCatalogModels, piModelsFile, sessionDirOf } from '../drivers/pi/mapping.ts';
 import { AGENT_OWN_MODEL } from '../drivers/pi/protocol.ts';
@@ -227,6 +228,8 @@ export function checkEffort(
   if (effort === null) return null;
   const levels = selectionFor(provider, accountId, model)?.model?.effort?.levels ?? [];
   if (levels.some((level) => level.id === effort)) return effort;
+  // An ACP agent's own level was stored under the value the agent lists for it: it is "no effort".
+  if (provider.protocol === 'acp' && effort === AGENT_DEFAULT_EFFORT) return null;
   throw refused('the model does not offer this reasoning effort', {
     providerId: provider.id,
     model,
@@ -291,7 +294,8 @@ export function botDefaultModel(provider: ProviderDescriptor, accountId: Account
 export function checkSpeed(provider: ProviderDescriptor, accountId: string, model: string | null, speed: string | null): string | null {
   if (speed === null) return null;
   const options = selectionFor(provider, accountId, model)?.model?.speeds ?? [];
-  if (options.some(option => option.id === speed)) return speed;
+  const tier = tierOf(options, speed);
+  if (tier !== null) return tier;
   throw refused('the model does not offer this speed', { providerId: provider.id, model, speed, expected: options.map(option => option.id) });
 }
 

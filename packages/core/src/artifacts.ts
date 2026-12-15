@@ -2,7 +2,7 @@ import { open, mkdir, rename, unlink, readFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofPart, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
+import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_ROUTE, VIEW_ROUTE, ProofInputError, chatPreviewSizeProblem, proofMessage, proofPart, type ArtifactContent, type Message, type MessagePart, type RpcParams } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { existingInside, mediaOf } from './workdir.ts';
 import { invalidParams, notFound, refused } from './errors.ts';
@@ -98,13 +98,15 @@ export async function publishProof(core: Core, params: RpcParams<'artifacts.prov
   core.sharedAccess.denyTool(params.threadId);
   const { threadId, messageId } = params;
   core.threads.require(threadId);
-  const source = core.journal.getMessage(messageId, threadId);
-  if (!source) {
-    throw notFound(`message ${messageId} is not a message of thread ${threadId}`, { messageId });
-  }
   let proof: MessagePart;
   try {
-    proof = proofPart(params, source.parts);
+    const source = messageId === undefined
+      ? proofMessage(params.line, core.journal.walkMessages(threadId, { newestFirst: true }))
+      : core.journal.getMessage(messageId, threadId);
+    if (!source) {
+      throw notFound(`message ${messageId} is not a message of thread ${threadId}`, { messageId });
+    }
+    proof = proofPart({ ...params, messageId: source.id }, source.parts, { latest: messageId === undefined });
   } catch (error) {
     if (error instanceof ProofInputError) throw invalidParams(error.message, { field: error.field });
     throw error;
