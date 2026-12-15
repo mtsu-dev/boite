@@ -150,6 +150,7 @@ export async function startAppServer(options: AppServerOptions): Promise<Broker>
   let turnUsed = false;
   let ending: string | null = null;
   let endTurnRunning: Promise<void> | null = null;
+  let endFailure: string | null = null;
   let approve: Approve | null = null;
   let approvalRefusal: string | null = null;
   let callRunning = false;
@@ -257,18 +258,20 @@ export async function startAppServer(options: AppServerOptions): Promise<Broker>
   const endTurn = (): Promise<void> => {
     if (!turnUsed || ending !== null) return endTurnRunning ?? Promise.resolve();
     turnUsed = false;
-    const ended = turnId;
-    turnId = randomUUID();
     // The client's own zero-turn command takes the cursor away: Codex runs it, with the sender identity the client trusts.
-    endTurnRunning = (async () => {
-      await request('command/exec', {
-        command: [options.clientPath, 'turn-ended', JSON.stringify({ type: 'agent-turn-complete', 'thread-id': threadId, 'turn-id': ended })],
-        cwd: options.workDir,
-        env: { CODEX_HOME: options.componentHome },
-        sandboxPolicy: { type: 'dangerFullAccess' },
-        timeoutMs: TURN_END_TIMEOUT_MS - 1_000,
-      }, TURN_END_TIMEOUT_MS).catch(() => {});
-    })().finally(() => { endTurnRunning = null; });
+    endTurnRunning = request('command/exec', {
+      command: [options.clientPath, 'turn-ended', JSON.stringify({ type: 'agent-turn-complete', 'thread-id': threadId, 'turn-id': turnId })],
+      cwd: options.workDir,
+      env: { CODEX_HOME: options.componentHome },
+      sandboxPolicy: { type: 'dangerFullAccess' },
+      timeoutMs: TURN_END_TIMEOUT_MS - 1_000,
+    }, TURN_END_TIMEOUT_MS).then(result => {
+      if (!isObject(result) || result['exitCode'] !== 0) throw new Error('turn-ended did not exit successfully');
+      turnId = randomUUID();
+      endFailure = null;
+    }).catch((error: Error) => {
+      endFailure = `command/exec failed to end the previous turn: ${error.message}`;
+    }).finally(() => { endTurnRunning = null; });
     return endTurnRunning;
   };
 
@@ -297,10 +300,19 @@ export async function startAppServer(options: AppServerOptions): Promise<Broker>
       if (ending !== null) throw new Error(ending);
       if (callRunning) throw new Error('another Codex Computer Use command of this conversation is still running');
       callRunning = true;
-      approve = approveCall;
-      approvalRefusal = null;
       try {
         if (endTurnRunning) await endTurnRunning;
+        // Retry the same turn once before letting a new command act on the screen.
+        if (endFailure !== null) {
+          turnUsed = true;
+          await endTurn();
+          if (endFailure !== null) {
+            fail(endFailure);
+            throw new Error(endFailure);
+          }
+        }
+        approve = approveCall;
+        approvalRefusal = null;
         turnUsed = true;
         const raw = await request('mcpServer/tool/call', {
           threadId, server: 'computer-use', tool, arguments: args,

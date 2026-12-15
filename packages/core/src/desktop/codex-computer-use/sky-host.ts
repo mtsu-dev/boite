@@ -24,8 +24,8 @@ import { SKY_CLIENT_MODULE, SKY_TRANSPORT_MODULE } from './detect.ts';
 
 /** The meta key that tells the helper an app was approved before. */
 const APPROVED_APP_META_KEY = 'x-oai-cua-approved-app';
-/** How long the helper's transport waits on one request; the core bounds a whole call. */
-const HELPER_TIMEOUT_MS = 60_000;
+/** Match the core's CALL_TIMEOUT_MS so a request can span the whole approval wait. */
+const HELPER_TIMEOUT_MS = 10 * 60_000;
 const CLOSE_TIMEOUT_MS = 5_000;
 /** Messages that mean the helper itself is gone, not that it refused the call. */
 const TRANSPORT_FAILURE = /helper exited|helper .*timed out|client is closed|native pipe|transport/i;
