@@ -146,6 +146,26 @@ test('a request that names no contact waits for the mochi, which picks the conta
   await vi.waitFor(() => expect(changed).toContain('t-trace'));
 });
 
+test('a named thread asks the owner once, then receives the follow-up without a project grant', async () => {
+  const host = await fake({ coreId: 'core-host', coreName: 'host' });
+  const guest = await fake({ coreId: 'core-guest', coreName: 'guest' });
+  await host.call('contacts.join', { link: (await guest.call('contacts.invite', { share: false })).link });
+  for (const side of [host, guest]) {
+    await side.call('contacts.settings', { settings: { minTier: 2 } });
+    await side.call('agents.builtin.ensure', { kind: 'contacts' });
+  }
+  const ask = { threadId: 't-trace', target: 'core-host/t-trace', text: 'Which notes?' };
+  const first = await guest.call('collaboration.ask', ask);
+  const incoming = (await host.call('contacts.get', {})).requests.find(row => row.id === first.id);
+  expect(incoming).toMatchObject({ stage: 'owner', plan: { kind: 'connect', thread: { threadId: 't-trace' } } });
+  await host.call('contacts.decide', { id: first.id, accept: true });
+  const follow = await guest.call('collaboration.ask', { ...ask, text: 'And the appendix?' });
+  expect(follow.followUp?.letterId).toBeTruthy();
+  expect((await host.call('collaboration.get', { threadId: 't-trace' })).messages).toContainEqual(
+    expect.objectContaining({ id: follow.followUp!.letterId, text: 'And the appendix?' }));
+  expect((await host.call('contacts.get', {})).requests.some(row => row.text === 'And the appendix?')).toBe(false);
+});
+
 test('the fake Contacts mochi and a thread it starts for a contact cannot list owner windows', async () => {
   const host = await fake({ coreId: 'core-host', coreName: 'host' });
   const guest = await fake({ coreId: 'core-guest', coreName: 'guest' });

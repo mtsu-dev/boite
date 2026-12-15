@@ -98,3 +98,28 @@ export function privateLanAddresses(
   }
   return [...new Set(found)];
 }
+
+/**
+ * The private LAN networks this machine is on, as its own address and the
+ * netmask of each: the same adapters `privateLanAddresses` keeps. A contact's
+ * private address is dialed only inside one of them (`contacts/lan.ts`).
+ */
+export function privateLanSubnets(
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+  sys: SysNet | null = process.platform === 'linux' ? SYSFS : null,
+): { address: string; netmask: string }[] {
+  const real = (sys === null ? null : sysfsAdapters(sys)) ?? ((name: string) => !VIRTUAL.test(name));
+  const found: { address: string; netmask: string }[] = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (entries === undefined || !real(name)) continue;
+    for (const entry of entries) {
+      if ((entry.family === 'IPv4' || (entry.family as unknown) === 4) && !entry.internal && isPrivateV4(entry.address)) found.push({ address: entry.address, netmask: entry.netmask });
+    }
+  }
+  return found;
+}
+
+/** RFC 1918, written as four numbers: 10/8, 172.16/12, 192.168/16. */
+export function privateV4(address: string): boolean {
+  return isPrivateV4(address);
+}

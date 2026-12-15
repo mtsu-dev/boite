@@ -36,11 +36,11 @@ import { checkRemoteContact } from '../coordination-lookup.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
-import { checkBox } from '../group/seal.ts';
+import { hands, saveHands, prepareMerge, type MoveOffer, handedContact, mergeGrants, rememberCommit, pendingCommit, forgetCommit, offerHand, rememberMove, confirmedMove, type Handed } from './handover.ts';
 import { tellBot } from './bot.ts';
 import { ContactBotHome } from './bot-home.ts';
 import { contactFace } from './face.ts';
-import { checkCard, checkSigningKey, contactUrl } from './invite.ts';
+import { checkCard, contactUrl } from './invite.ts';
 import { ContactRefused, dialContact, dialDated, dialProven } from './link-hello.ts';
 import { memberThreadId } from './member-address.ts';
 import { MAX_RELATIONS } from './relations.ts';
@@ -54,8 +54,6 @@ export const GROUP_LETTER_TTL_MS = 7 * 24 * 3_600_000;
 const MOVE_INPUT = 'boite-contact-move\n';
 /** Contacts handed to this Bots host whose first hello has not come yet. */
 const INCOMING = 'contacts:incoming';
-/** As the Bots host: which member handed each contact it took, at which admission, so a late cancel still finds it. */
-const HANDED = 'contacts:handed';
 /** As a member: the cancels of removed contacts each other machine has not acknowledged yet. */
 const CANCELS = 'contacts:hand-cancels';
 /** How long a removed contact's cancel is offered again to a machine that does not answer. */
@@ -94,7 +92,6 @@ interface Owned { member: string; threadId: string }
 /** `url`: the member was the contact's guest, and this Bots host dials it there (a guest seat). */
 interface Incoming { from: string; at: number; contact: StoredContact; requests: StoredRequest[]; relations?: HandedRelation[]; url?: string; dialed?: true }
 
-interface Handed { coreId: string; from: string; admission: number }
 interface Cancel { coreId: string; admission: number; name: string; at: number; to: string[] }
 
 /** A hand still waiting for its contact, or a guest seat this host already dialed, which waits until it is resolved (`#resume`). */
@@ -174,7 +171,8 @@ export class ContactGroupLink {
     if (!host || !this.#bot.ready(host, force)) return;
     const now = Date.now();
     for (const contact of this.#store.list()) {
-      if (contact.capabilities?.groupLink !== 1) continue;
+      // A private LAN route belongs to this member's network. Keep it here and relay as for an unreachable host.
+      if (contact.lan || contact.capabilities?.groupLink !== 1) continue;
       if (this.#busy.has(contact.coreId)) { if (force) this.#again.add(contact.coreId); continue; }
       if (!force && (this.#next.get(contact.coreId) ?? 0) > now) continue;
       // A forced sweep (a roster change) does not cut a contact's wait for the same host it could not reach.
@@ -203,12 +201,18 @@ export class ContactGroupLink {
     // This member's own projects become the host's relayed ones: it still answers for them.
     const grants = contact.grants.map(grant => grant.machine ? grant : { ...grant, machine: self, name: grant.name ?? this.#core.journal.getProject(grant.projectId)?.name.slice(0, 200) ?? grant.projectId });
     const { role: _role, url: _url, fingerprint: _print, syncPending: _sync, announced: _announced, ...kept } = contact;
-    // A thread kept at a member's address here, as an earlier Bots host, goes as that member's own.
-    const requests = this.#store.requests.list().filter(request => request.coreId === contact.coreId).map(request => {
+    // Compare the journal snapshots before translating any member's thread addresses.
+    const snapshot = () => ({
+      grants: this.#store.find(contact.coreId)?.grants,
+      requests: this.#store.requests.list().filter(row => row.coreId === contact.coreId),
+      relations: this.#store.relations.of(contact.coreId),
+    });
+    const before = snapshot();
+    const requests = before.requests.map(request => {
       const owned = request.relation && this.#owner(request.relation.local.threadId);
       return owned ? { ...request, relation: { ...request.relation!, local: { ...request.relation!.local, threadId: owned.threadId }, member: owned.member } } : request;
     });
-    const relations = this.#store.relations.of(contact.coreId).flatMap(({ id, local, remote, requestId }) => {
+    const relations = before.relations.flatMap(({ id, local, remote, requestId }) => {
       const owned = this.#owner(local.threadId);
       if (owned) return [{ id, member: owned.member, local: { ...local, threadId: owned.threadId }, remote, requestId }];
       this.#core.log('warn', `contacts: relation ${id} with ${contact.name} stays behind, its thread's machine left the group`, { source: 'contacts' });
@@ -217,22 +221,48 @@ export class ContactGroupLink {
     // This member dials the contact: a contact that takes it lets the Bots host have that seat, and dial it here.
     const guest = contact.role === 'guest' && contact.url !== undefined;
     const seat = guest && contact.capabilities?.guestSeat === 1 ? { url: contact.url! } : undefined;
-    const answer = await this.#core.coordination.request(host, 'contact.hand', { action: 'hand', contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) }) as { card?: unknown; signature?: unknown; held?: unknown; linked?: unknown; seat?: unknown } | null;
-    if (answer?.held === true && answer.linked === true) { this.release(contact.coreId, host.coreId); return; }
+    const confirmed = pendingCommit(this.#core, contact, host.coreId);
+    const offer = { action: 'hand', prepare: true, moved: confirmed, contact: { ...kept, grants }, requests, relations, ...(seat ? { seat } : {}) };
+    const answer = await offerHand(this.#core, host, offer, contact.coreId, confirmed);
+    if (typeof answer?.inbox !== 'string' && this.#store.messages.preview(contact.coreId)) throw refused('contact.hand: update the Mochis host before moving private messages');
+    // Resume a batch whose receipt was lost, even with the contact away; a host with a separate link releases only on proof of
+    // the move. Reoffer before a stale card can open on the host, and check again before forgetting the source.
+    const changed = () => {
+      if (Bun.deepEquals(before, snapshot(), true)) return false;
+      this.#again.add(contact.coreId);
+      return true;
+    };
+    const release = () => { if (!changed()) this.#release(contact.coreId, host.coreId); };
+    if (answer?.held === true) {
+      // A committed merge needs no live link there: the contact already follows the host.
+      await this.#store.messages.transfer(contact, host, answer.inbox, answer.linked === true || answer.mergeId ? release : undefined);
+      if (answer.linked === true || answer.mergeId) return;
+    }
     const raw = answer?.card as Partial<MoveCard> | undefined;
     const card: MoveCard = { ...checkCard(raw, 'hand.card'), url: contactUrl(raw?.url, 'hand.card.url'), ...(raw?.internet === undefined ? {} : { internet: contactUrl(raw.internet, 'hand.card.internet') }), ...(raw?.proof === 1 ? { proof: 1 as const } : {}) };
     if (card.coreId !== host.coreId) throw invalidParams('hand.card.coreId: expected the Mochis host');
     const signature = text(answer?.signature, 'hand.signature', 200);
     const peer = this.#store.peers().find(entry => entry.coreId === contact.coreId && !this.#store.isRelayPeer(entry));
-    if (!peer) return;
+    if (!peer || changed()) return;
     // An older Bots host takes no seat: the contact dials it, as before.
     const seated = seat !== undefined && answer?.seat === 'guest';
-    let moved: { seat?: unknown } | null;
-    try { moved = await this.#core.coordination.request(peer, 'contact.move', { card, signature, ...(seated ? { seat: 'guest' } : {}) }) as typeof moved; }
+    let moved: { ok?: boolean; seat?: unknown } | null;
+    try { moved = await this.#core.coordination.request(peer, 'contact.move', { card, signature, mergeId: answer?.mergeId, ...(seated ? { seat: 'guest' } : {}) }) as typeof moved; }
     catch (error) {
+      // An older contact that lost the move reply already left this link: say why the member keeps it, and keep trying.
+      const unreachable = error instanceof PeerRefusal && error.message.startsWith('unreachable');
+      if (answer?.mergeId && !unreachable) this.#why(contact.coreId, host.coreId, `${contact.name} did not take the move; if it runs an older Boite it may already follow the Mochis host, and the move completes once it answers there or updates`);
       if (!(error instanceof PeerRefusal)) throw error;
-      if (error.message.startsWith('unreachable')) this.#unreachable(contact.coreId, host.coreId, guest && !seat ? older(contact.name, error.message) : error.message);
+      if (unreachable) this.#unreachable(contact.coreId, host.coreId, guest && !seat ? older(contact.name, error.message) : error.message);
       throw error;
+    }
+    if (moved?.ok !== true) throw refused('contact.move: waiting for the contact to follow the host');
+    if (answer?.mergeId && !answer.held) {
+      rememberCommit(this.#core, contact, host.coreId, answer.mergeId);
+      if (changed() || this.#store.find(contact.coreId)?.addedAt !== contact.addedAt) return;
+      const committed = await this.#core.coordination.request(host, 'contact.hand', { ...offer, moved: answer.mergeId }) as typeof answer;
+      if (!committed?.held || committed.mergeId !== answer.mergeId) throw refused('contact.hand: the merge changed');
+      return this.#store.messages.transfer(contact, host, committed.inbox, release);
     }
     // The contact waits for the Bots host's hello: the member lets go once the Bots host reached it.
     if (seated && moved?.seat === 'guest') {
@@ -242,17 +272,19 @@ export class ContactGroupLink {
         throw error;
       }
     }
-    this.release(contact.coreId, host.coreId);
+    await this.#store.messages.transfer(contact, host, answer?.inbox, release);
   }
 
   #unreachable(coreId: string, host: string, reason: string): void {
+    const before = this.#stuck.get(coreId), tries = before?.host === host ? before.tries + 1 : 1;
+    const until = Date.now() + Math.min(UNREACHABLE_RETRY_MS * 2 ** (tries - 1), UNREACHABLE_MAX_MS);
+    this.#next.set(coreId, until);
+    this.#why(coreId, host, reason, tries, until);
+  }
+  /** The other members read why (`held.ts`); a new host reads it even when the last one heard the same words. */
+  #why(coreId: string, host: string, reason: string, tries = 0, until = 0): void {
     const before = this.#stuck.get(coreId);
-    const tries = before?.host === host ? before.tries + 1 : 1;
-    const wait = Math.min(UNREACHABLE_RETRY_MS * 2 ** (tries - 1), UNREACHABLE_MAX_MS);
-    this.#stuck.set(coreId, { host, tries, reason: reason.slice(0, 300), until: Date.now() + wait });
-    this.#next.set(coreId, Date.now() + wait);
-    // The other members read why (`held.ts`).
-    // A new host reads the reason even when the last one heard the same words.
+    this.#stuck.set(coreId, { host, tries, reason: reason.slice(0, 300), until });
     if (before?.host !== host || before.reason !== reason.slice(0, 300)) this.#store.changed();
   }
 
@@ -274,13 +306,16 @@ export class ContactGroupLink {
    * The contact follows the Bots host now: this member forgets its record, the
    * requests and the relations that moved, keeps its flags and replies, and is
    * reached through the host from now on; the host's copy of the contact names
-   * the relations of its threads.
+   * the relations of its threads. Its own threads keep a copy for cancellations
+   * and answers through the host (`throughHost`, `answerHere`).
    */
-  release(coreId: string, host: string): void {
+  #release(coreId: string, host: string): void {
     if (!this.#store.has(coreId)) return;
+    forgetCommit(this.#core, coreId);
+    this.#store.messages.forget(coreId);
     const holders = this.#store.members.holdersOf(coreId);
     this.#store.drop(coreId);
-    this.#store.requests.save(this.#store.requests.list().filter(request => request.coreId !== coreId));
+    this.#store.requests.handOver(coreId, host);
     this.#store.relations.handOver(coreId);
     this.#store.members.mark([...holders, host]);
     this.#next.delete(coreId);
@@ -393,9 +428,15 @@ export class ContactGroupLink {
     // The answer to an ask this Bots host sent through the member, or to one of the member's own threads.
     if (action === 'answer') return this.#store.hostAsks.heldAnswer(peer, payload) ?? this.answerHere(payload);
     if (action === 'forwarded') return this.forwardedHere(peer, payload);
+    if (action === 'withdraw') return this.#store.hostAsks.withdrawn(peer, payload);
     if (action === 'bot') return this.#bot.coming(peer);
     if (action === 'holds') return this.#bot.holds();
     if (action === 'reoffer') return this.#bot.reoffered(peer, text((payload as { id?: unknown } | null)?.id, 'hand.id', 100));
+    if (action === 'messages') {
+      const batch = payload as { contact?: unknown; inbox?: unknown; messages?: unknown };
+      if (this.#core.group.roleOf('botsHome') !== this.#self()) throw refused('hand.messages: expected the Mochis host');
+      return this.#store.messages.adopt(peer.coreId, text(batch.contact, 'hand.contact', 100), batch.inbox, batch.messages);
+    }
     if (action === 'dial') return this.#take(peer, payload);
     if (action === 'cancel') return this.#cancel(peer, payload);
     // A Bots host asks before it dials a seat again: this member still holds the contact at the admission it handed.
@@ -405,21 +446,31 @@ export class ContactGroupLink {
       if (!Number.isSafeInteger(raw.admission)) throw invalidParams('hand.admission: expected the addedAt of the handed contact');
       return { handing: this.#store.find(coreId)?.addedAt === raw.admission };
     }
-    if (action !== 'hand') throw invalidParams('hand.action: expected hand, answer, forwarded, bot, holds, reoffer, dial, cancel or pending');
+    if (action !== 'hand') throw invalidParams('hand.action: expected hand, messages, answer, forwarded, withdraw, bot, holds, reoffer, dial, cancel or pending');
     const self = this.#self();
     if (this.#core.group.roleOf('botsHome') !== self) throw refused('contact.hand: this machine is not the group\'s Mochis host');
-    const raw = payload as { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
+    const raw = payload as MoveOffer & { contact?: Partial<StoredContact>; requests?: unknown; relations?: unknown; seat?: { url?: unknown } | null };
     // The member dials the contact there: this host takes that seat once the contact agreed.
     const seat = raw.seat === undefined ? undefined : contactUrl(raw.seat?.url, 'hand.seat.url');
-    const contact = this.#checkContact(raw.contact, peer.coreId);
+    const contact = handedContact(self, raw.contact, peer.coreId);
     if (contact.coreId === self || this.#core.group.peers().some(entry => entry.coreId === contact.coreId)) throw refused('hand.contact: that core is a machine of this group');
     if (!Array.isArray(raw.requests) || raw.requests.length > 256) throw invalidParams('hand.requests: expected up to 256 requests');
     const requests = (raw.requests as StoredRequest[]).filter(request => request?.coreId === contact.coreId && typeof request.id === 'string' && (request.direction === 'in' || request.direction === 'out'))
       .map(request => this.#placeRequest(request, peer.coreId));
     const relations = this.#checkRelations(raw.relations, contact, peer.coreId);
     const held = this.#store.find(contact.coreId);
-    if (held) this.#merge(contact, requests, relations);
-    else {
+    let mergeId: string | undefined;
+    let followed = false;
+    if (held) {
+      const hand = await prepareMerge(this.#core, peer.coreId, contact, held, raw, requests, relations);
+      mergeId = hand.mergeId;
+      followed = !mergeId || hand.followed === true;
+      // A member predating prepare cannot send the second snapshot. An uncertain send must stay with it.
+      if (!followed && raw.prepare !== true && requests.some(row => row.pendingSend || row.pendingCancel)) throw refused('contact.hand: update the member before moving pending requests');
+      if (followed || raw.prepare !== true) this.#merge(hand, contact, requests, raw.relations === undefined ? undefined : relations);
+      else this.#store.relations.checkRoom(relations.map(row => ({ ...row, coreId: held.coreId, contact: held.name })));
+    } else {
+      if (raw.moved !== undefined) throw refused('contact.hand: the merge changed');
       // A seat this host already dialed may have moved the contact: a new hand of it keeps the resume (`#resume`).
       const before = this.#incoming().find(entry => entry.contact.coreId === contact.coreId && entry.url === seat && entry.dialed === true);
       const incoming = this.#incoming().filter(entry => entry.contact.coreId !== contact.coreId && live(entry));
@@ -435,8 +486,9 @@ export class ContactGroupLink {
     const internet = this.#store.publicUrl();
     const card: MoveCard = { coreId: self, publicKey, box: this.#core.group.boxPublic(), url: await this.#store.selfUrl(false), machine: contactFace(this.#core), ...(internet ? { internet } : {}), proof: 1 };
     return {
-      card, signature: this.#core.coordination.signature(moveInput(peer.coreId, self, contact.coreId)).toString('base64'), held: held !== undefined,
-      linked: held !== undefined && this.#store.linkOf(contact.coreId) === 'connected', ...(seat && !held ? { seat: 'guest' } : {}),
+      inbox: this.#store.messages.beginMove(peer.coreId, contact.coreId, held?.addedAt ?? contact.addedAt),
+      card, signature: this.#core.coordination.signature(moveInput(peer.coreId, self, contact.coreId)).toString('base64'), held: followed, mergeId,
+      linked: followed && this.#store.linkOf(contact.coreId) === 'connected', ...(seat && !held ? { seat: 'guest' } : {}),
     };
   }
 
@@ -469,19 +521,22 @@ export class ContactGroupLink {
     if (!Number.isSafeInteger(raw?.admission)) throw invalidParams('hand.admission: expected the addedAt of the removed contact');
     const admission = raw!.admission as number;
     this.#drop(peer.coreId, coreId, admission);
-    const handed = this.#handed();
+    const handed = hands(this.#core);
     const taken = handed.find(entry => entry.coreId === coreId && entry.from === peer.coreId && entry.admission === admission);
     if (taken) {
-      this.#core.journal.setSetting(HANDED, handed.filter(entry => entry !== taken));
-      if (this.#store.find(coreId)?.addedAt === admission) {
+      const record = this.#store.find(coreId);
+      if (record && taken.mergedInto === record.addedAt) {
+        this.#grants(taken, record, []);
+        this.#store.relations.end(row => row.coreId === coreId && !!taken.relationIds?.includes(row.id), 'Member removed the contact');
+      }
+      saveHands(this.#core, handed.filter(entry => entry !== taken));
+      if (taken.mergedInto === undefined && this.#store.find(coreId)?.addedAt === admission) {
         this.#core.log('info', `contacts: ${peer.name}'s owner removed ${this.#store.find(coreId)!.name}, which this Mochis host took from it: removed here too`, { source: 'contacts' });
         this.#store.remove(coreId);
       }
     }
     return { ok: true };
   }
-
-  #handed(): Handed[] { return (this.#core.journal.getSetting(HANDED) as Handed[] | undefined) ?? []; }
 
   /** The hand of `coreId` that `from` gave at `admission` is off: neither a dial nor a hello commits it any more. */
   #drop(from: string, coreId: string, admission: number): void {
@@ -593,41 +648,67 @@ export class ContactGroupLink {
   commit(coreId: string, dialed?: Pick<Incoming, 'from' | 'contact'>): void {
     const entry = this.#incoming().find(item => item.contact.coreId === coreId && (dialed === undefined || (item.from === dialed.from && item.contact.addedAt === dialed.contact.addedAt)));
     if (!entry || this.#store.has(coreId)) return;
-    this.#core.journal.setSetting(INCOMING, this.#incoming().filter(item => item !== entry && item.contact.coreId !== coreId));
-    this.#core.journal.setSetting(HANDED, [...this.#handed().filter(item => item.coreId !== coreId), { coreId, from: entry.from, admission: entry.contact.addedAt }].slice(-256));
     const record = this.#record(entry.contact, entry.url);
+    this.#store.relations.checkRoom((entry.relations ?? []).map(row => ({ ...row, coreId, contact: record.name })));
+    this.#core.journal.setSetting(INCOMING, this.#incoming().filter(item => item.contact.coreId !== coreId));
     this.#store.put(record);
     this.#adoptRequests(record, entry.requests);
-    this.#adoptRelations(record, entry.relations ?? []);
+    const relationIds = this.#adoptRelations(record, entry.relations ?? []);
+    const taken: Handed = { coreId, from: entry.from, admission: entry.contact.addedAt, grants: record.grants, relationIds };
+    saveHands(this.#core, [...hands(this.#core).filter(item => item.coreId !== coreId), taken]);
     this.#store.members.mark(this.#store.members.holdersOf(coreId));
     this.#store.arm();
     if (record.role === 'guest') this.#store.dial(record);
     this.#store.relisten();
   }
 
-  /** The host already holds that contact: what the member had is added to it. */
-  #merge(contact: StoredContact, requests: StoredRequest[], relations: HandedRelation[]): void {
-    const record = this.#store.find(contact.coreId)!;
-    const grants = [...record.grants];
-    for (const grant of contact.grants) if (!grants.some(kept => kept.projectId === grant.projectId && kept.machine === grant.machine)) grants.push(grant);
+  #grants(hand: Handed, record: StoredContact, offered: StoredContact['grants']): void {
+    const holders = this.#store.members.holdersOf(record.coreId);
+    const grants = mergeGrants(hand, record.grants, offered);
     this.#store.put({ ...record, grants, syncPending: (record.syncPending ?? 0) + 1 });
+    this.#store.members.mark(new Set([...holders, ...this.#store.members.holdersOf(record.coreId)]));
+    this.#store.flush(record.coreId);
+  }
+
+  /** The host already holds that contact: what the member had is added to it. */
+  #merge(expected: Handed, contact: StoredContact, requests: StoredRequest[], relations?: HandedRelation[]) {
+    // Checking a receipt can yield to a cancellation or a fresh admission. Read the current grant and relation provenance.
+    const record = this.#store.find(contact.coreId);
+    const handed = hands(this.#core);
+    const hand = handed.find(row => row.coreId === expected.coreId && row.from === expected.from &&
+      row.admission === expected.admission && row.mergeId === expected.mergeId);
+    if (!hand || !record || (hand.mergedInto ?? hand.admission) !== record.addedAt) throw refused('contact.hand: the merge changed');
+    if (expected.followed) hand.followed = true;
+    // A full conversation list may delay the hand, but must never delay a revocation.
+    this.#grants(hand, record, contact.grants);
+    saveHands(this.#core, handed);
     this.#adoptRequests(record, requests);
-    this.#adoptRelations(record, relations);
-    this.#store.members.mark(this.#store.members.holdersOf(contact.coreId));
-    this.#store.flush(contact.coreId);
+    if (relations) {
+      const previous = new Set(hand.relationIds);
+      const current = new Set(relations.map(row => row.id));
+      const closed = new Set([...previous].filter(id => !current.has(id)));
+      if (closed.size) this.#store.relations.end(row => row.coreId === contact.coreId && closed.has(row.id), 'Conversation ended during handover');
+      const added = this.#adoptRelations(record, relations.filter(row => !previous.has(row.id)));
+      if (closed.size || added.length) {
+        hand.relationIds = [...previous].filter(id => current.has(id)).concat(added);
+      }
+    }
+    delete hand.waiting;
+    saveHands(this.#core, handed);
   }
 
   #adoptRequests(contact: StoredContact, moved: StoredRequest[]): void {
     const requests = this.#store.requests.list();
     // An ask the holder had not taken yet goes from here now (`host-asks.ts`), not at the next retry.
     if (requests.some(request => request.coreId === contact.coreId && request.pendingHolder)) queueMicrotask(() => this.#store.hostAsks.retry());
-    const decided = this.#reconcile(requests, moved);
+    const decided = this.#store.requests.reconcile(requests, moved);
     // The Bots host whose bot asked through the member is this core, or the next host: `askedBy` meant only the member.
     const added = moved.filter(request => !requests.some(kept => kept.id === request.id)).map(request => {
       const { askedBy: _by, ...rest } = request;
       return { ...rest, contact: contact.name };
     });
     if (added.length === 0 && !decided) return;
+    this.#store.hostAsks.applyWithdrawals(added);
     this.#store.requests.save([...requests, ...added]);
     this.#store.changed();
     if (decided) for (const request of decided) this.#store.requests.notify(this.#store.requests.view(request), contact.name, []);
@@ -637,35 +718,17 @@ export class ContactGroupLink {
   }
 
   /**
-   * An ask this host's bot sent through the member (`holder`, `host-asks.ts`)
-   * comes back with the contact as the member's copy, under the same id. The
-   * host's record takes over what the copy knows: still to send, or the
-   * contact's answer. The asks the copy decided are returned, for their
-   * threads to hear. `requests` is changed in place.
+   * The member's relations, each under its thread's address here; adding one
+   * tells that member (`relations.ts`). One made for an ask withdrawn here
+   * never starts, and the contact hears it ended.
    */
-  #reconcile(requests: StoredRequest[], moved: StoredRequest[]): StoredRequest[] | null {
-    const decided: StoredRequest[] = [];
-    let changed = false;
-    for (const copy of moved) {
-      const kept = requests.find(entry => entry.id === copy.id && entry.direction === 'out' && entry.coreId === copy.coreId && entry.holder !== undefined);
-      if (copy.direction !== 'out' || !kept) continue;
-      changed = true;
-      delete kept.holder; delete kept.pendingHolder; delete kept.holderAdmission;
-      if (kept.status !== 'pending') continue;
-      if (copy.status === 'pending') { if (copy.pendingSend) kept.pendingSend = true; continue; }
-      const { status, decidedBy, decidedAt, reason, project, relation } = copy;
-      Object.assign(kept, { status, decidedAt: decidedAt ?? Date.now() }, decidedBy ? { decidedBy } : {}, reason ? { reason } : {}, project ? { project } : {}, relation ? { relation } : {});
-      decided.push(kept);
-    }
-    return changed ? decided : null;
-  }
-
-  /** The member's relations, each under its thread's address here; adding one tells that member (`relations.ts`). */
-  #adoptRelations(contact: StoredContact, relations: HandedRelation[]): void {
-    for (const relation of relations) {
-      try { this.#store.relations.add({ ...relation, coreId: contact.coreId, contact: contact.name }); }
-      catch (error) { this.#core.log('warn', `contacts: a relation of ${contact.name} did not move here (${messageOf(error)})`, { source: 'contacts' }); }
-    }
+  #adoptRelations(contact: StoredContact, relations: HandedRelation[]): string[] {
+    const withdrawn = new Set(this.#store.requests.list().filter(request => request.direction === 'out' && request.coreId === contact.coreId && request.status === 'cancelled').map(request => request.id));
+    const live = relations.filter(row => !withdrawn.has(row.requestId));
+    const existing = new Set(this.#store.relations.of(contact.coreId).map(row => row.id));
+    const added = this.#store.relations.addMany(live.map(row => ({ ...row, coreId: contact.coreId, contact: contact.name })));
+    for (const row of relations) if (withdrawn.has(row.requestId)) this.#store.relations.withdrawn(contact.coreId, row.id);
+    return added.flatMap((row, i) => row.id === live[i]!.id && !existing.has(row.id) ? [row.id] : []);
   }
 
   /**
@@ -706,33 +769,15 @@ export class ContactGroupLink {
     });
   }
 
-  #checkContact(value: Partial<StoredContact> | undefined, from: string): StoredContact {
-    if (!value || typeof value !== 'object') throw invalidParams('hand.contact: expected a contact');
-    const { publicKey, coreId } = checkSigningKey(value.publicKey, value.coreId, 'hand.contact');
-    if (!Array.isArray(value.grants) || value.grants.length > 256 || !Array.isArray(value.offers) || value.offers.length > 256) throw invalidParams('hand.contact: expected up to 256 grants and offers');
-    const self = this.#self();
-    const grants = value.grants.map((grant, index) => {
-      const projectId = text(grant?.projectId, `hand.contact.grants[${index}].projectId`, 128);
-      const machine = grant.machine === undefined ? from : text(grant.machine, `hand.contact.grants[${index}].machine`, 100);
-      const kept = { projectId, readThreads: grant.readThreads === true, grantedAt: Number.isSafeInteger(grant.grantedAt) ? grant.grantedAt : Date.now() };
-      // A project of this host stops being relayed: it is its own now.
-      return machine === self ? kept : { ...kept, machine, name: text(grant.name ?? projectId, `hand.contact.grants[${index}].name`, 200) };
-    });
-    const name = text(value.name, 'hand.contact.name', 100);
-    return {
-      coreId, name, machine: text(value.machine ?? name, 'hand.contact.machine', 100), fingerprint: '', role: 'host', trusted: value.trusted === true, grants, offers: value.offers,
-      lastSeenAt: null, addedAt: Number.isSafeInteger(value.addedAt) ? value.addedAt! : Date.now(), publicKey, box: checkBox(value.box, 'hand.contact.box'),
-      ...(value.capabilities ? { capabilities: value.capabilities } : {}), ...(value.bot ? { bot: value.bot } : {}), ...(typeof value.group === 'string' ? { group: value.group } : {}),
-    };
-  }
-
   // -- The contact: following a move.
 
   /** `contact.move` from a contact: check both keys, reach the new core, then follow it. */
-  async moved(peer: CoordinationPeer, payload: unknown): Promise<{ ok: true; seat?: 'guest' }> {
+  async moved(peer: CoordinationPeer, payload: unknown): Promise<{ ok: true; seat?: 'guest'; confirmed?: boolean }> {
     const old = this.#store.find(peer.coreId);
     if (!old) throw refused('contact.move: only a contact moves');
-    const raw = payload as { card?: Partial<MoveCard>; signature?: unknown; seat?: unknown } | null;
+    const raw = payload as { card?: Partial<MoveCard>; signature?: unknown; seat?: unknown; check?: unknown; mergeId?: unknown } | null;
+    if (raw?.check !== undefined) return { ok: true, confirmed: confirmedMove(this.#core, old, text(raw.check, 'move.check', 100)) };
+    const mergeId = raw?.mergeId === undefined ? undefined : text(raw.mergeId, 'move.mergeId', 100);
     const card = checkCard(raw?.card, 'move.card');
     const url = contactUrl(raw?.card?.url, 'move.card.url');
     const internet = raw?.card?.internet === undefined ? undefined : contactUrl(raw.card.internet, 'move.card.internet');
@@ -769,6 +814,7 @@ export class ContactGroupLink {
       if (this.#store.find(old.coreId) === undefined) throw refused('contact.move: removed meanwhile');
     }
     this.#follow(old, { ...card, url: reached }, existing);
+    if (mergeId) rememberMove(this.#core, this.#store.find(card.coreId)!, mergeId);
     return { ok: true };
   }
 
@@ -811,20 +857,21 @@ export class ContactGroupLink {
     const thread = (threadId: string): string => !ALIASED.test(threadId) ? memberThreadId(from, threadId) : threadId.endsWith(own) ? threadId.slice(0, -own.length) : threadId;
     const address = <T extends { coreId: string; threadId: string; machine?: string }>(value: T): T => value.coreId !== from ? value
       : { ...value, coreId: to, threadId: thread(value.threadId), ...(value.machine === undefined ? {} : { machine: name }) };
-    if (existing) this.#store.drop(from);
+    if (existing) this.#store.drop(from, true);
     else {
       // A move only ever leads to a Bots host: the contact is a group from now on, before its first sync says so (`letterTtl`).
       const { url: _url, announced: _announced, ...kept } = old;
       // This core dials the new one, or, holding the seat the member dialed, waits for it.
       const role = hosts ? { role: 'host' as const } : { role: 'guest' as const, url: card.url };
       this.#store.put({ ...kept, coreId: to, name, machine: card.machine, group: card.machine, publicKey: card.publicKey, box: card.box, ...role, fingerprint: fingerprintWords(self.publicKey, card.publicKey), syncPending: (old.syncPending ?? 0) + 1 }, from);
-      setTimeout(() => { if (!this.#closed) this.#store.unlink(from); }, RELEASE_MS).unref?.();
     }
+    setTimeout(() => { if (!this.#closed && !this.#store.has(from)) this.#store.unlink(from); }, RELEASE_MS).unref?.();
     this.#store.requests.save(this.#store.requests.list().map(request => request.coreId !== from ? request : {
       ...request, coreId: to, contact: name, from: address(request.from),
       ...(request.target && request.direction === 'out' ? { target: { ...request.target, threadId: thread(request.target.threadId) } } : {}),
       ...(request.relation ? { relation: { ...request.relation, coreId: to, contact: name, remote: address(request.relation.remote) } } : {}),
     }));
+    this.#store.messages.rekey(from, to);
     this.#store.relations.rekey(from, to, name, address);
     this.#store.flags.rekey(from, to, name);
     this.#store.reach.rekey(from, to);

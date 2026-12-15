@@ -31,7 +31,7 @@ const JOIN_REFUSAL = 'x-boite-peer:';
 /** The public IPv4 addresses of `host`, `[]` when public DNS knows no such name, null when no resolver answered. */
 export type PublicResolve = (host: string) => Promise<string[] | null>;
 /** Status and the start of the body of a POST to `path` at `address`, TLS named `host`; null when nothing answered. */
-export type PublicRequest = (address: string, host: string, port: number, path: string) => Promise<{ status: number; body: string } | null>;
+export type PublicRequest = (address: string, host: string, port: number, path: string, signal?: AbortSignal) => Promise<{ status: number; body: string } | null>;
 /** Where the internet stands with `origin`, as seen through its route `path`. */
 export type FunnelProbe = (origin: string, path: string) => Promise<Exclude<ContactFunnelStatus, 'checking'>>;
 
@@ -51,12 +51,12 @@ async function resolvePublic(host: string): Promise<string[] | null> {
   return null;
 }
 
-async function requestPublic(address: string, host: string, port: number, path: string): Promise<{ status: number; body: string } | null> {
+async function requestPublic(address: string, host: string, port: number, path: string, signal?: AbortSignal): Promise<{ status: number; body: string } | null> {
   // Loaded here: only a machine with Funnel mounts asks.
   const { request } = await import('node:https');
   return new Promise(resolve => {
     const call = request({
-      host: address, port, path, method: 'POST', servername: host, timeout: REQUEST_TIMEOUT_MS,
+      host: address, port, path, signal, method: 'POST', servername: host, timeout: REQUEST_TIMEOUT_MS,
       headers: { host: `${host}:${port}`, 'content-length': '0' },
     }, response => {
       let body = '';
@@ -77,10 +77,17 @@ export function funnelProbe(resolve: PublicResolve = resolvePublic, ask: PublicR
     const addresses = await resolve(url.hostname);
     if (addresses === null) return 'unknown';
     if (addresses.length === 0) return 'unpublished';
-    for (const address of addresses.slice(0, ADDRESSES_TRIED)) {
-      const answer = await ask(address, url.hostname, Number(url.port || 443), path);
-      if (answer?.status === 403 && answer.body.startsWith(JOIN_REFUSAL)) return 'ready';
+    const probe = new AbortController();
+    try {
+      await Promise.any(addresses.slice(0, ADDRESSES_TRIED).map(async address => {
+        const answer = await ask(address, url.hostname, Number(url.port || 443), path, probe.signal);
+        if (answer?.status !== 403 || !answer.body.startsWith(JOIN_REFUSAL)) throw new Error('No join response');
+      }));
+      return 'ready';
+    } catch {
+      return 'unreachable';
+    } finally {
+      probe.abort();
     }
-    return 'unreachable';
   };
 }

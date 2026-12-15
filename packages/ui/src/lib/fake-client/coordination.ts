@@ -1,5 +1,5 @@
 /** Coordination between threads, on this core and on the other fake cores it trusts. */
-import { contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
+import { contactFlagNeedsOwner, contactToolRefusal, coordinationReach, defaultCoordinationConfig, fitTranscript, reachRefusal, RpcErrorCode, TRANSCRIPT_ENTRY_PAGE, TRANSCRIPT_ENTRY_TEXT, TRANSCRIPT_READ_ENTRIES, transcriptStretch, type AgentAddress, type AgentContact, type AgentLetter, type AgentMatch, type AgentRelation, type Contact, type ContactRelation, type ContactRequest, type ContactsState, type CoordinationConfig, type HeldContactLetter, type CoordinationPeer, type CoordinationView, type Thread, type ThreadId } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { archiveProject } from './project-archive';
 import { approveContactMail, contactHistory, contactMailRoute, contactToolsHeld, holdContactMail, recordContactDelivery } from './contact-hold';
@@ -99,6 +99,24 @@ function openedTo(destination: FakeContext, gateway: FakeContext, thread: Thread
   const grant = fakeContacts(destination)?.contacts.find(contact => contact.coreId === gateway.identity.coreId)?.grants.find(grant => grant.projectId === thread.projectId);
   return grant !== undefined && (!read || grant.readThreads);
 }
+export async function followUp(ctx: FakeContext, send: FakeMethods['collaboration.send'], relation: ContactRelation, from: AgentContact, text: string): Promise<ContactRequest> {
+  const { coreId, contact, remote } = relation;
+  const to = { coreId, threadId: remote.threadId };
+  const letter = await send({ threadId: from.threadId, to, text, requestId: `follow-${ctx.identity.coreId}-${++ctx.seq}` });
+  const now = ctx.now();
+  return {
+    id: `creq-${ctx.identity.coreId}-${++ctx.seq}`, direction: 'out', coreId, contact,
+    from, text: text.trim(), want: 'talk', target: { threadId: remote.threadId, title: remote.title }, createdAt: now, decidedAt: now,
+    followUp: { letterId: letter.id, status: letter.status },
+    ...(letter.status === 'rejected' ? { status: 'refused', reason: letter.error ?? 'Rejected' } : { status: 'accepted', relation: structuredClone(relation) })
+  };
+}
+
+function canWrite(destination: FakeContext, gateway: FakeContext, target: Thread, senderId: string): boolean {
+  return openedTo(destination, gateway, target) || fakeContacts(destination)?.relations?.some(relation =>
+    relation.coreId === gateway.identity.coreId && relation.local.threadId === target.id && relation.remote.threadId === senderId) === true;
+}
+
 interface Mailbox { id: string; gateway: FakeContext; source: FakeContext; threadId: string; contactId: string; contactAt: number; stamp: string }
 const mailboxes = new WeakMap<FakeContext, Mailbox[]>();
 const deliveredFrom = new WeakMap<AgentLetter, { source: FakeContext; thread: Thread; canonical: AgentLetter; allowed: () => boolean }>();
@@ -491,11 +509,14 @@ export function coordinationMethods(ctx: FakeContext) {
       if (destination !== ctx && (!config.machine(params.to.coreId) || !coordinationConfig(destination!, target.id).remote || (!box && !route && (!trusts(ctx, params.to.coreId) || !trusts(destination!, ctx.identity.coreId))))) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'remote core is not trusted' });
       }
+      const sender = route && !box
+        ? contactSender(ctx, route.gateway, source.id, route.contact.coreId)
+        : fakeAgentContact(ctx, source, ctx.identity.coreId, ctx.identity.name);
       if (route || box) {
         checkContactTier(ctx, source);
         contactStates.get(box?.gateway ?? route!.gateway)?.check(source);
         contactStates.get(destination!)?.check(source);
-        if (!box && !openedTo(destination!, route!.gateway, target)) throw rejected('letter.to: not a thread of a project opened to you');
+        if (!box && !canWrite(destination!, route!.gateway, target, sender.threadId)) throw rejected('letter.to: not a thread of a project opened to you');
       }
       const at = Math.max(nextMailTime(ctx, source.id), nextMailTime(destination!, target.id));
       const letter: AgentLetter = {
@@ -521,16 +542,17 @@ export function coordinationMethods(ctx: FakeContext) {
       } else if (route) {
         const { gateway, contact } = route;
         const stamp = gateway === ctx ? null : groupStamp(ctx, gateway);
-        const address = gateway === ctx ? letter.from : { ...letter.from, coreId: gateway.identity.coreId, threadId: mailbox(ctx, gateway, source.id, contact.coreId).id };
         const name = fakeContacts(destination!)!.contacts.find(contact => contact.coreId === gateway.identity.coreId)!.name;
-        incoming = { ...letter, from: address, contact: { coreId: gateway.identity.coreId, name } };
-        allowed = () => (gateway === ctx || groupStamp(ctx, gateway) === stamp) && !!fakeContacts(gateway)?.contacts.some(entry => entry.coreId === contact.coreId && entry.addedAt === contact.addedAt) && openedTo(destination!, gateway, target);
+        incoming = { ...letter, from: sender, contact: { coreId: gateway.identity.coreId, name } };
+        allowed = () => (gateway === ctx || groupStamp(ctx, gateway) === stamp) && !!fakeContacts(gateway)?.contacts.some(entry => entry.coreId === contact.coreId && entry.addedAt === contact.addedAt) && canWrite(destination!, gateway, target, sender.threadId);
       }
       if (allowed) deliveredFrom.set(incoming, { source: ctx, thread: source, canonical: letter, allowed });
       ctx.letters.set(source.id, [...(ctx.letters.get(source.id) ?? []), letter]);
       ctx.emit('collaboration.changed', { threadId: source.id });
       destination!.letters.set(target.id, [...(destination!.letters.get(target.id) ?? []), incoming]);
       destination!.emit('collaboration.changed', { threadId: target.id });
+      if (letter.contact) ctx.emit('contacts.updated', {});
+      if (incoming.contact) destination!.emit('contacts.updated', {});
       deliverPending(destination!, target.id);
       return structuredClone(letter);
     },

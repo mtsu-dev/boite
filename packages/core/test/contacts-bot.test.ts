@@ -78,7 +78,8 @@ test('an ask wakes the mochi, which forwards it; an untrusted contact waits for 
   // Only the bot's thread forwards; it sends the fields the contact's bot reads.
   expect(await thrown(guestClient.call('contacts.bot.forward', { threadId: guestThread, id: asked.id, contact: hostName }))).toThrow('only the Contacts mochi');
   changes.length = 0;
-  const forwarded = await guestClient.call('contacts.bot.forward', { threadId: guestBot.threadId, id: asked.id, contact: hostName, want: 'talk', target: hostThread });
+  // No target: a request naming an exact thread goes to the owner without the contact's mochi (contacts-conversations.test.ts).
+  const forwarded = await guestClient.call('contacts.bot.forward', { threadId: guestBot.threadId, id: asked.id, contact: hostName, want: 'talk' });
   expect(forwarded.forwardedAt).toBeNumber();
   // The bot's thread shows the forward; the asking thread sees it sent to that contact.
   expect(guest.core.coordination.get(guestBot.threadId).requests).toEqual([expect.objectContaining({ id: asked.id, contact: hostName, forwardedAt: forwarded.forwardedAt })]);
@@ -93,7 +94,8 @@ test('an ask wakes the mochi, which forwards it; an untrusted contact waits for 
   expect(changes).toContain(guestThread);
   await waitFor(() => incomingOf(host, asked.id) !== undefined, 10000);
   const incoming = incomingOf(host, asked.id)!;
-  expect(incoming).toMatchObject({ stage: 'bot', approved: false, want: 'talk', target: { threadId: hostThread }, from: { coreId: guestId, threadId: guestThread } });
+  expect(incoming).toMatchObject({ stage: 'bot', approved: false, want: 'talk', from: { coreId: guestId, threadId: guestThread } });
+  expect(incoming.target).toBeUndefined();
   expect(hostFacts.find(fact => fact.key === `contacts-in-${incoming.id}`)?.text).toContain('not trusted');
 
   // An untrusted contact: the bot asks the owner, and only the owner's answer lets it act.
@@ -326,7 +328,8 @@ test('the owner\'s Accept on a talk request the mochi settles lets the mochi act
   const project = host.core.journal.listProjects()[0]!;
   // The project is already open: the app's Accept offers it, as it offers any project.
   host.core.contacts.grant({ coreId: guest.core.coordination.card().coreId, projectId: project.id });
-  const asked = await guestClient.call('collaboration.ask', { threadId: guestThread, target: `${hostName.replace(/\s+/g, '-')}/${hostThread}`, text: 'Send me the release script' });
+  // A talk request naming no thread: the mochi settles it (one naming a thread goes to the owner at once).
+  const asked = await guestClient.call('collaboration.ask', { threadId: guestThread, contact: hostName, want: 'talk', text: 'Send me the release script' });
   await waitFor(() => incomingOf(host, asked.id) !== undefined, 10000);
   const incoming = incomingOf(host, asked.id)!;
   expect(incoming).toMatchObject({ want: 'talk', stage: 'bot', approved: false });
@@ -381,13 +384,14 @@ test('without its Contacts mochi, an incoming mochi request waits for the owner 
 test('a relation outlives a restart of either core: both keep it and their threads still write to each other', async () => {
   const dirs = { host: mkdtempSync(join(tmpdir(), 'boite-host-')), guest: mkdtempSync(join(tmpdir(), 'boite-guest-')) };
   try {
-    const { host, guest, hostClient, guestClient, hostId, guestId, hostBot, hostName, hostThread, guestThread } = await linked(dirs);
+    const { host, guest, hostClient, guestClient, hostId, guestId, hostName, hostThread, guestThread } = await linked(dirs);
     await hostClient.call('contacts.update', { coreId: guestId, trusted: true });
     host.core.contacts.grant({ coreId: guestId, projectId: host.core.journal.getThread(hostThread)!.projectId! });
     const asked = await guestClient.call('collaboration.ask', { threadId: guestThread, target: `${hostName.replace(/\s+/g, '-')}/${hostThread}`, text: 'Talk about the docs' });
     await waitFor(() => incomingOf(host, asked.id) !== undefined, 10000);
-    await hostClient.call('contacts.bot.connect', { threadId: hostBot.threadId, id: incomingOf(host, asked.id)!.id, target: hostThread });
+    // Trusted, and the named thread's project is open to it: the request connects at once, without the mochi.
     await waitFor(() => guest.core.contacts.relations.list().length === 1, 10000);
+    expect(incomingOf(host, asked.id)).toMatchObject({ status: 'accepted', decidedBy: 'bot' });
     const id = host.core.contacts.relations.list()[0]!.id;
 
     // The host restarts on its address, then the guest.

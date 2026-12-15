@@ -13,6 +13,17 @@ export function groupFace(core: Core): string | undefined {
   return roster.name.trim().slice(0, 100) || undefined;
 }
 
+// Roster updates include heartbeats. Only a change of public name needs a sync.
+export function watchGroupFace(core: Core, updated: (renamed: boolean) => void): void {
+  let group = groupFace(core);
+  core.bus.onAny(name => {
+    if (name !== 'group.updated') return;
+    const previous = group;
+    group = groupFace(core);
+    updated(previous !== group);
+  });
+}
+
 /** The name contact-facing answers give this core: the group's with a Bots host, this machine's otherwise. */
 export function contactFace(core: Core): string {
   return groupFace(core) ?? (core.info().hostname ?? 'Boite').slice(0, 100);

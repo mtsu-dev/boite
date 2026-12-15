@@ -1,6 +1,7 @@
 import type { AgentLetter, CoordinationPeer } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { assertContacts, contactsOff } from './contacts/switch.ts';
+import { privateV4 } from './server/lan.ts';
 
 const SETTING = 'coordination:group-reads';
 type Grants = Record<string, { groupId: string; epoch: number; selfEpoch: number }>;
@@ -43,12 +44,19 @@ export function migrateGroupPeer(core: Core, peer: CoordinationPeer): void {
  * reached: a contact link, kept here or held by another member, needs
  * `network.contacts`; a group route needs `network.groups`.
  */
-export function policedRoutes(core: Core, peer: CoordinationPeer, operation?: string): string[] | null {
+export function policedRoutes(core: Core, peer: CoordinationPeer, operation?: string, dialing?: string): string[] | null {
   const routes = core.group.routes(peer.coreId);
-  const contact = core.contacts.isRelayPeer(peer) || (routes === null && core.contacts.has(peer.coreId));
+  const direct = routes === null ? core.contacts.find(peer.coreId) : undefined;
+  const contact = direct !== undefined || core.contacts.isRelayPeer(peer);
   const contactOperation = operation?.startsWith('contact.') || operation?.startsWith('relay.');
-  if (contact || contactOperation === true) assertContacts(core, peer.name);
+  if (contact || contactOperation === true) assertContacts(core, peer.name, direct?.lan);
   core.policy.assert(!contact && routes !== null && core.policy.networkOff('groups'), 'network.groups', peer.name);
+  if (routes !== null && core.policy.networkOff('lan')) {
+    // An attempt can still hold an address selected before the policy changed.
+    const local = (url: string) => privateV4(new URL(url).hostname);
+    core.policy.assert(dialing !== undefined && local(dialing), 'network.lan', peer.name);
+    return routes.filter(url => !local(url));
+  }
   return routes;
 }
 
