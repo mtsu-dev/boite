@@ -638,7 +638,7 @@
     const opened = shown !== threadId;
     shown = threadId;
     // Only a new last message is an arrival; a row measured or drawn on the way down is not.
-    const last = untrack(() => timeline.at(-1)?.id), arrived = last !== lastArrival;
+    const last = untrack(() => timeline.at(-1)?.id), before = lastArrival, arrived = last !== before;
     lastArrival = last;
     if ((navigationTarget || promptTarget) && !pinned) {
       if (!navigationTarget) behind = false;
@@ -655,13 +655,15 @@
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
-      if (arrived) untrack(() => seeArrivals(box));
+      if (arrived) untrack(() => seeArrivals(box, before));
     }
   });
 
-  /** Away from the live end, a message that lands inside the view is read as it comes: only what arrives out of sight is new. */
-  function seeArrivals(box: HTMLElement) {
-    const at = unread.seenLast ? timeline.findIndex(message => message.id === unread.seenLast) : -1;
+  /** Away from the live end, a message that lands inside the view is read as it comes: only what arrives out of sight is new.
+   *  Once something is unread, the line stays at its first message and later arrivals only add to the count. */
+  function seeArrivals(box: HTMLElement, before: string | undefined) {
+    if (!before || before !== unread.seenLast) return;
+    const at = timeline.findIndex(message => message.id === before);
     if (at < 0) return;
     const bottom = box.getBoundingClientRect().bottom - endRoom;
     let seen = at;

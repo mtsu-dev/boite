@@ -527,6 +527,13 @@ test('a reply that arrives in view is read, one that arrives below the fold is n
   // Short of the end, where reaching it would clear the line.
   await page.evaluate(`document.querySelector('${timeline}').scrollTop += 1400`);
   await page.waitFor(`${divider} === 'm-below'`);
+  // Once something is unread, a later reply landing in view adds to the count and leaves the line at the first one.
+  await settled();
+  await arrive('m-next');
+  await page.waitFor(`document.querySelector('[data-mid="m-next"]')`);
+  await settled();
+  expect(await page.evaluate(divider)).toBe('m-below');
+  expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('2 new messages');
 }, 30_000);
 
 test('a row growing above a reader just off the bottom leaves the reader there', async () => {
