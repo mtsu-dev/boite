@@ -93,7 +93,8 @@ export class ThreadBranching {
     const kept = this.#core.journal.listMessagePage(threadId, { beforeRowid: rowid, limit: 1 }).messages[0] ?? null;
     const removed = this.#core.journal.messageIdsFrom(threadId, rowid);
     const keptIsBoundary = kept !== null && this.#lastTurnMessage(threadId, kept.turnId)?.id === kept.id;
-    const movedBeforeSetup = firstMove(removed.messageIds.map(id => this.#core.journal.getMessage(id)));
+    const removedIds = new Set(removed.messageIds);
+    const movedBeforeSetup = this.#firstMoveFrom(threadId, rowid, removedIds);
     const checkpoint = keptIsBoundary && movedBeforeSetup === null ? this.#nativeForkCheckpoint(thread, kept!.turnId) : null;
     let native: ForkedSession | null = null;
     try {
@@ -146,7 +147,7 @@ export class ThreadBranching {
       // folder, and the notes that told the agent go with the removed messages.
       // The next one says it again, from where the kept history left the agent
       // to where the thread is now, however many moves came between.
-      const moved = firstMove(removed.messageIds.map((id) => this.#core.journal.getMessage(id)));
+      const moved = this.#firstMoveFrom(threadId, rowid, removedIds);
       const note = moved === null ? undefined : this.#noteSince(thread, moved.from);
       const plan: SessionPlan = native ? { sessionId: native.sessionId, sessionResumeAt: null, session: 'native' }
         : kept === null || moved !== null ? fresh() : this.#resumable(thread, kept.turnId, thread.cwd) ?? fresh();
@@ -475,6 +476,19 @@ export class ThreadBranching {
 
   #lastTurnMessage(threadId: ThreadId, turnId: TurnId): { id: string; state: string } | null {
     return this.#core.journal.db.query('SELECT id,state FROM messages WHERE thread_id = ? AND turn_id = ? ORDER BY rowid DESC LIMIT 1').get(threadId, turnId) as { id: string; state: string } | null;
+  }
+
+  /**
+   * The earliest move notice among `ids`, read in row order from `rowid`. Notices sit on text parts, which stay
+   * inline, so tool output is never read back; a message still streaming reads from its open copy.
+   */
+  #firstMoveFrom(threadId: ThreadId, rowid: number, ids: ReadonlySet<MessageId>): MoveNotice | null {
+    for (const message of this.#core.journal.walkMessages(threadId, { after: rowid - 1, blobs: false })) {
+      if (!ids.has(message.id)) continue;
+      const moved = firstMove([message]);
+      if (moved !== null) return moved;
+    }
+    return null;
   }
 
   #nativeForkCheckpoint(thread: ThreadSummary, turnId: TurnId): { sessionId: string; entry: string } | null {
