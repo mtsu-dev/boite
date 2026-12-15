@@ -5,6 +5,7 @@
   import { AppWindow, Bell, Check, Languages, MessageCircle, Minimize2, Palette, SquareTerminal, VolumeX, X } from '@lucide/svelte';
   import type { SpeechStatus } from '@boite/contracts';
   import OnboardingScene from './OnboardingScene.svelte';
+  import OnboardingFound from './OnboardingFound.svelte';
   import BoiteMark from './BoiteMark.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
@@ -196,6 +197,8 @@
             </div>
           {/snippet}
           <OnboardingScene scene={example} chapters={examples} onend={holdExample ? undefined : nextExample} onpick={id => { if (id === 'agents' || id === 'voice' || id === 'panel') { example = id; voiceFocus = false; } }} extra={example === 'voice' && store.owner ? voiceSetup : undefined} />
+          <!-- Real state, kept apart from the scenes above, which never show any. -->
+          <OnboardingFound {store} />
         {:else if step === 'usage'}
           <p class="lead">{strings.onboarding.usage.body}</p>
           <OnboardingScene scene="usage" />
