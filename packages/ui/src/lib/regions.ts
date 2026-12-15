@@ -13,6 +13,18 @@ function shown(root: HTMLElement): boolean {
   return !root.closest('[hidden], [inert], [aria-hidden=true]') && root.checkVisibility?.() !== false;
 }
 
+/** False for an element a folded part of its region keeps mounted, inert or hidden, up to the region's root. */
+export function liveIn(root: Element, element: Element): boolean {
+  for (let at: Element | null = element; at && at !== root; at = at.parentElement) {
+    if (at.hasAttribute('inert') || at.hasAttribute('hidden') || at.getAttribute('aria-hidden') === 'true') return false;
+  }
+  return true;
+}
+
+function first(root: HTMLElement, selector: string): HTMLElement | null {
+  return [...root.querySelectorAll<HTMLElement>(selector)].find(element => liveIn(root, element)) ?? null;
+}
+
 function rootOf(region: Region): HTMLElement | null {
   return [...document.querySelectorAll<HTMLElement>(`[data-region=${region}]`)].find(shown) ?? null;
 }
@@ -28,15 +40,14 @@ export function reachable(element: HTMLElement | null | undefined): HTMLElement 
 function landing(region: Region, root: HTMLElement): HTMLElement | null {
   switch (region) {
     case 'sidebar': {
-      return root.querySelector<HTMLElement>('[data-testid=thread-row][aria-current=page]')
-        ?? root.querySelector<HTMLElement>('[data-testid=thread-row], [data-testid=project-row]');
+      return first(root, '[data-testid=thread-row][aria-current=page]') ?? first(root, '[data-testid=thread-row], [data-testid=project-row]');
     }
     case 'conversation':
       return reachable([...root.querySelectorAll<HTMLElement>('[data-testid=message]')].at(-1) ?? root.querySelector<HTMLElement>('[data-testid=timeline]'));
     case 'composer':
       return root.querySelector<HTMLElement>('[data-testid=composer-input]') ?? root;
     case 'panel':
-      return root.querySelector<HTMLElement>('[role=tab][aria-selected=true]') ?? root.querySelector<HTMLElement>('[role=tab], button');
+      return first(root, '[role=tab][aria-selected=true]') ?? first(root, '[role=tab], button');
     case 'tour':
       return root.querySelector<HTMLElement>('[data-testid=onboarding-next]') ?? root;
   }

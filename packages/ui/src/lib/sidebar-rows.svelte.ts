@@ -1,5 +1,6 @@
 import type { ThreadId } from '@boite/contracts';
 import type { Store } from './store.svelte';
+import { liveIn } from './regions';
 
 export type SidebarRow = { store: Store; threadId: ThreadId };
 
@@ -92,7 +93,7 @@ function readRow(element: HTMLElement): DrawnRow | null {
 export function drawnRows(): DrawnRow[] {
   const root = sidebarRoot();
   if (!root) return [];
-  return [...root.querySelectorAll<HTMLElement>('[data-testid=thread-row], [data-testid=done-thread]')].flatMap(element => readRow(element) ?? []);
+  return [...root.querySelectorAll<HTMLElement>('[data-testid=thread-row], [data-testid=done-thread]')].flatMap(element => (liveIn(root, element) && readRow(element)) || []);
 }
 
 /**
@@ -105,6 +106,7 @@ export function drawnProjects(): DrawnProject[] {
   if (!root) return [];
   const projects = new Map<string, DrawnProject>();
   for (const element of root.querySelectorAll<HTMLElement>('[data-testid=project], [data-testid=thread-row]')) {
+    if (!liveIn(root, element)) continue;
     const card = element.dataset.testid === 'project' ? element : element.closest<HTMLElement>('[data-testid=project]');
     const machineId = card?.dataset.machineId ?? element.dataset.machineId;
     const projectId = card?.dataset.projectId ?? element.dataset.projectId;

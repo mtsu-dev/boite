@@ -173,3 +173,12 @@ test('an open modal dialog keeps the keyboard: F6, Ctrl+L and the moves leave it
     expect(document.activeElement, init.key).toBe(inside);
   }
 });
+
+test('F6 never lands on a row a folded section keeps mounted inert', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `
+    <aside data-region="sidebar"><div inert><button data-testid="thread-row" data-thread-id="a" aria-current="page"></button></div>
+      <button data-testid="project-row" id="live"></button></aside>`;
+  press(store, { key: 'F6' });
+  expect(document.activeElement?.id).toBe('live');
+});

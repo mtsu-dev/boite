@@ -25,3 +25,18 @@ test('the moves count the rows as drawn, cards and Recent alike, and go round', 
   expect(stepAround(3, -1, -1)).toBe(2);
   expect(stepAround(0, -1, 1)).toBe(-1);
 });
+
+test('a folded section stays mounted inert: its projects and rows are out of the walk', () => {
+  document.body.innerHTML = `
+    <aside data-region="sidebar">
+      <div inert><section data-testid="project" data-machine-id="m" data-project-id="gone"><button data-testid="project-row"></button>
+        <button data-testid="thread-row" data-machine-id="m" data-thread-id="t0"></button></section></div>
+      <section data-testid="project" data-machine-id="m" data-project-id="p1"><button data-testid="project-row"></button>
+        <div inert><button data-testid="thread-row" data-machine-id="m" data-thread-id="t1"></button></div>
+        <div hidden><button data-testid="thread-row" data-machine-id="m" data-thread-id="t2"></button></div>
+      </section>
+      <button data-testid="thread-row" data-machine-id="m" data-thread-id="t3" data-project-id="p3"></button>
+    </aside>`;
+  expect(drawnRows().map(row => row.threadId)).toEqual(['t3']);
+  expect(drawnProjects().map(project => [project.projectId, project.rows.length])).toEqual([['p1', 0], ['p3', 1]]);
+});
