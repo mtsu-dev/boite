@@ -8,14 +8,12 @@ export const SLOW_FRAME_MS = 50;
 export const SLOW_WINDOWS = 2;
 /** After a measure that kept up, how long the next animation waits before it is measured. */
 export const PACE_REST_MS = 10_000;
-/** A gap this long is a suspended or throttled page, not a slow computer. */
+/** A gap longer than this indicates a suspended or throttled page. */
 const STALL_MS = 1000;
-/** Fewer frames than this say nothing. */
-const MIN_FRAMES = 5;
 
-/** Whether the median frame took longer than the slow-frame threshold. */
+/** A complete window can contain as few as two gaps on a slow computer. */
 export function slowPace(frames: readonly number[]): boolean {
-  if (frames.length < MIN_FRAMES) return false;
+  if (frames.reduce((duration, gap) => duration + gap, 0) < PACE_WINDOW_MS) return false;
   const sorted = [...frames].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
@@ -47,24 +45,24 @@ export function watchPace(doc: Document = document): () => void {
   let stopped = false;
 
   const unseen = () => doc.hidden || root.hasAttribute('data-at-rest');
-  const measure = () => {
+  const measure = (start?: number) => {
     const frames: number[] = [];
-    let first = 0;
-    let last = 0;
+    let first = start;
+    let last = start;
     const tick = (now: number) => {
       raf = 0;
       if (stopped || stilled()) return;
-      const gap = last ? now - last : 0;
+      const gap = last === undefined ? 0 : now - last;
       if (unseen() || gap > STALL_MS) { slow = 0; return; }
-      if (last) frames.push(gap);
-      else first = now;
+      if (last !== undefined) frames.push(gap);
+      first ??= now;
       last = now;
       if (now - first < PACE_WINDOW_MS) { raf = view.requestAnimationFrame(tick); return; }
       if (!slowPace(frames)) { slow = 0; restUntil = now + PACE_REST_MS; return; }
       slow += 1;
       if (slow >= SLOW_WINDOWS) { root.dataset['motion'] = 'reduced'; stop(); return; }
-      // Still slow: confirm at once rather than wait for another animation to start.
-      measure();
+      // Start here so a stall before the next frame also breaks the streak.
+      measure(now);
     };
     raf = view.requestAnimationFrame(tick);
   };

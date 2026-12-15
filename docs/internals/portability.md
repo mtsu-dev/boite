@@ -79,15 +79,16 @@ an AppImage.
 The AppImage rule comes from a measurement on 2026-12-15: Debian 13, software
 GL driver, nightly 2.1.0-nightly.20261214.1, 1920x1080 window, the first-run tour
 open with its scene looping. Each figure is the `top` average over 20 s of the
-`WebKitWebProcess` (plus Xorg where given), in percent of one core.
+`WebKitWebProcess` (plus Xorg where given), in percent of one core. This
+nightly predates the AppImage change. It left DMA-BUF enabled unless overridden.
 
 | Build and environment | Web process | Xorg |
 |---|---|---|
-| AppImage, defaults | 148 to 149 | 35 |
+| AppImage, nightly default (DMA-BUF enabled) | 148 to 149 | 35 |
 | .deb, defaults | 25.5 | 32 |
 | AppImage, tour closed | 3.9 | |
 | .deb, tour closed | 1.6 | |
-| AppImage, `WEBKIT_DISABLE_DMABUF_RENDERER=1` | 12.0 | |
+| AppImage, `WEBKIT_DISABLE_DMABUF_RENDERER=1` (current default) | 12.0 | |
 | AppImage, `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 11.2 | |
 | AppImage, `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` | 163.6 | |
 | .deb, `WEBKIT_DISABLE_COMPOSITING_MODE=1` | 34 | 20 |

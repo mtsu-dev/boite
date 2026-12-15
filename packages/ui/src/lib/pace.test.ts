@@ -44,12 +44,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a measure is slow when its median frame exceeds 50 ms, and a handful of frames says nothing', () => {
-  expect(slowPace(Array<number>(40).fill(16.7))).toBe(false);
-  expect(slowPace(Array<number>(40).fill(33.4))).toBe(false);
+test('a measure is slow when its median frame exceeds 50 ms, and an incomplete window says nothing', () => {
+  expect(slowPace(Array<number>(120).fill(16.7))).toBe(false);
+  expect(slowPace(Array<number>(60).fill(33.4))).toBe(false);
   expect(slowPace(Array<number>(20).fill(100))).toBe(true);
   // One long task in a smooth second is not a slow computer.
-  expect(slowPace([...Array<number>(60).fill(16.7), 900])).toBe(false);
+  expect(slowPace([...Array<number>(66).fill(16.7), 900])).toBe(false);
   expect(slowPace([400, 400, 400, 400])).toBe(false);
 });
 
@@ -75,6 +75,16 @@ test('two slow measures in a row still the page, and the watch ends there', () =
   expect(stamp()).toBe('reduced');
   animate();
   expect(frames.size).toBe(0);
+});
+
+test.each([500, 1000])('two full measures still a visible page even at %i ms per frame', (gap) => {
+  stop = watchPace();
+  animate();
+  for (let elapsed = 0; elapsed <= PACE_WINDOW_MS; elapsed += gap) frame(gap);
+  expect(stamp()).toBeUndefined();
+  expect(frames.size).toBe(1);
+  play(gap);
+  expect(stamp()).toBe('reduced');
 });
 
 test('a computer that keeps up is left alone, and is not timed again for a while', () => {
@@ -134,6 +144,15 @@ test('a hidden page, a window at rest or a stall throws the measure away', () =>
     frame(100); frame(1500);
     expect(frames.size).toBe(0);
   }
+  expect(stamp()).toBeUndefined();
+});
+
+test('a stall between the first and confirming measures breaks the slow streak', () => {
+  stop = watchPace();
+  animate();
+  for (let elapsed = 0; elapsed <= PACE_WINDOW_MS; elapsed += 100) frame(100);
+  frame(1001);
+  expect(frames.size).toBe(0);
   expect(stamp()).toBeUndefined();
 });
 
