@@ -627,6 +627,7 @@
   }
 
   $effect(() => () => { glide.stop(); hold.release(); });
+  let lastArrival: string | undefined;
   /** Follow new messages and measured tail growth, never text deltas. */
   $effect(() => {
     void timeline.length;
@@ -636,6 +637,9 @@
     if (!box) return;
     const opened = shown !== threadId;
     shown = threadId;
+    // Only a new last message is an arrival; a row measured or drawn on the way down is not.
+    const last = untrack(() => timeline.at(-1)?.id), arrived = last !== lastArrival;
+    lastArrival = last;
     if ((navigationTarget || promptTarget) && !pinned) {
       if (!navigationTarget) behind = false;
       untrack(markSeen);
@@ -651,8 +655,23 @@
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
+      if (arrived) untrack(() => seeArrivals(box));
     }
   });
+
+  /** Away from the live end, a message that lands inside the view is read as it comes: only what arrives out of sight is new. */
+  function seeArrivals(box: HTMLElement) {
+    const at = unread.seenLast ? timeline.findIndex(message => message.id === unread.seenLast) : -1;
+    if (at < 0) return;
+    const bottom = box.getBoundingClientRect().bottom - endRoom;
+    let seen = at;
+    for (let next = at + 1; next < timeline.length; next++) {
+      const node = anchors.nodes.get(timeline[next]!.id);
+      if (!node?.isConnected || node.getBoundingClientRect().top >= bottom) break;
+      seen = next;
+    }
+    if (seen > at) unread.seenLast = timeline[seen]!.id;
+  }
 
   /** The last non-user row with a summary line, so a phone's buttons and the resting footer pick the same row without dropping them on an unanswered prompt. */
   const lastSummary = $derived(lastAnswerTurn(timeline, shaped.folds, shownTurns) ?? (shownTurns.length === 0 ? timeline.findLast((message) => message.role === 'assistant')?.turnId ?? null : null));
@@ -887,6 +906,11 @@
   .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint); }
   .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
   .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--color-accent); }
+  /* On a pointer device the prompt's receipts sit inside the gap above, while the agent's name under the line keeps a
+     band of its own until hovered: the line drops its margin onto that band to stand halfway between prompt and answer. */
+  @media (hover: hover) {
+    .unread-divider:has(+ :global(.model-attribution:not(.bot))) { margin: var(--space-2) 0 0; }
+  }
   .message.user { align-items: flex-end; }
   /* The rest of a cut message: the gap its first paragraph takes inside a message, and no rise of its own. */
   .message.rest { margin-top: calc(var(--chat-block-gap) - var(--chat-message-gap)); animation: none; }

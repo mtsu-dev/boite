@@ -227,8 +227,9 @@ Failures, stopped turns, questions and permissions stay in Activity.
 Mark news as read applies only to News from Boite.
 
 In a conversation the New messages line marks where unread replies start.
-It stays at the first one as more arrive. Scroll to the end or jump to the
-latest message to clear it.
+A reply that arrives on screen is read: only one that comes in out of sight
+gets the line. It stays at the first one as more arrive. Scroll to the end or
+jump to the latest message to clear it.
 
 When an agent shares a verification, the result and what remains unchecked
 appear together. Choose **Show command** to inspect or copy the exact command
