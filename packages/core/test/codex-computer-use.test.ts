@@ -618,7 +618,7 @@ describe('boite desktop with Codex Computer Use', () => {
     // Two callers at once: the second must not get the user's desktop while the first tears it down.
     const [status, concurrent] = await Promise.all([
       owner.call('desktop.status', { threadId }),
-      desktopCommand(['list-windows'], { cwd: harness.dataDir, env: {} }, owner, threadId).then(() => ({ error: 'it ran' }), (error: Error) => ({ error: error.message })),
+      desktopCommand(['list-windows'], { cwd: harness.dataDir, env: {}, out: () => {}, err: () => {} }, owner, threadId).then(() => ({ error: 'it ran' }), (error: Error) => ({ error: error.message })),
     ]);
     expect(status.backend).toBe('agent-desktop');
     expect(status.session).toBeNull();
