@@ -10,17 +10,26 @@ const template = (projectId: string | null, name = 'Review'): WorkflowTemplate =
   id: name, projectId, name, plan: { name, steps: [{ id: 'review', task: 'x'.repeat(5000) }] }, createdAt: 1, updatedAt: 1,
 });
 
+const workflowRun = (id: string, updatedAt = 1): WorkflowRun =>
+  ({ id, updatedAt, rootThreadId: 'root', nodes: [], plan: { name: id, steps: [{ id: 'step', task: 'x'.repeat(16_000) }] } }) as unknown as WorkflowRun;
+
 function fixture(projectId: string | null = 'project', libraryProjectId = projectId) {
   let templates = [template(libraryProjectId)];
-  const reads = { runs: 0, templates: 0, jsonChars: 0, jsonBytes: 0 };
-  const call = vi.fn(async (method: string) => {
+  let runs: WorkflowRun[] = [];
+  const reads = { runs: 0, run: 0, templates: 0, jsonChars: 0, jsonBytes: 0 };
+  const call = vi.fn(async (method: string, params?: { runId?: string }) => {
     let value: unknown;
-    if (method === 'workflows.list') { reads.runs++; value = []; }
+    if (method === 'workflows.list') { reads.runs++; value = structuredClone(runs); }
+    else if (method === 'workflows.get') {
+      reads.run++;
+      value = structuredClone(runs.find(run => run.id === params?.runId));
+      if (!value) throw new Error(`runId: no workflow run ${params?.runId} on this thread`);
+    }
     else if (method === 'workflows.templates.list') { reads.templates++; value = structuredClone(templates); }
     else if (method === 'workflows.templates.save') { templates = [template(libraryProjectId, 'Saved')]; value = templates[0]; }
     else if (method === 'workflows.templates.remove') { templates = []; value = { removed: true }; }
     else throw new Error(method);
-    if (method.endsWith('.list')) {
+    if (method.endsWith('.list') || method === 'workflows.get') {
       const json = JSON.stringify(value);
       reads.jsonChars += json.length;
       reads.jsonBytes += new TextEncoder().encode(json).byteLength;
@@ -32,7 +41,11 @@ function fixture(projectId: string | null = 'project', libraryProjectId = projec
   const ctx = { client, store, clientGeneration: 1, reason: String } as unknown as StoreContext;
   const workflows = new Workflows(ctx);
   Object.assign(store, { loadWorkflows: (...args: Parameters<Workflows['loadWorkflows']>) => workflows.loadWorkflows(...args) });
-  return { ctx, store, workflows, call, client, reads, setTemplates: (value: WorkflowTemplate[]) => { templates = value; } };
+  return {
+    ctx, store, workflows, call, client, reads,
+    setTemplates: (value: WorkflowTemplate[]) => { templates = value; },
+    setRuns: (value: WorkflowRun[]) => { runs = value; },
+  };
 }
 
 const nextRead = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -91,6 +104,99 @@ test('a burst of run events still coalesces to one follow-up run read and shares
   await reading;
   expect(f.call.mock.calls.filter(([method]) => method === 'workflows.list')).toHaveLength(2);
   expect(f.reads.templates).toBe(1);
+});
+
+const calls = (f: ReturnType<typeof fixture>) => f.call.mock.calls.map(([method]) => method).filter(method => method !== 'workflows.templates.list');
+
+/** Holds the next answer of `method` until released. */
+function hold(f: ReturnType<typeof fixture>, method: string) {
+  const real = f.call.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.call.mockImplementationOnce(async (name: string, params?: { runId?: string }) => {
+    expect(name).toBe(method);
+    await gate;
+    return real(name, params);
+  });
+  return release;
+}
+
+test('an event for one of 20 loaded runs fetches that run alone and replaces it in place', async () => {
+  const f = fixture();
+  f.setRuns(Array.from({ length: 20 }, (_, i) => workflowRun(`run-${i}`)));
+  await f.workflows.loadWorkflows();
+  const listed = f.reads.jsonBytes;
+  f.call.mockClear();
+  f.setRuns(Array.from({ length: 20 }, (_, i) => workflowRun(`run-${i}`, i === 7 ? 2 : 1)));
+  f.workflows.changed({ threadId: 'root', runId: 'run-7' });
+  await vi.waitFor(() => expect(f.workflows.workflows[7]?.updatedAt).toBe(2));
+  console.info(`workflow run refresh measurement: list ${listed} bytes, run ${f.reads.jsonBytes - listed} bytes`);
+  expect(calls(f)).toEqual(['workflows.get']);
+  expect(f.workflows.workflows.map(run => run.id)).toEqual(Array.from({ length: 20 }, (_, i) => `run-${i}`));
+  expect((f.reads.jsonBytes - listed) * 15).toBeLessThan(listed);
+});
+
+test('a new run, a run the core no longer finds and an event before the first list read the whole list', async () => {
+  const f = fixture();
+  f.setRuns([workflowRun('run-0')]);
+  f.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await vi.waitFor(() => expect(f.workflows.workflows).toHaveLength(1));
+  f.setRuns([workflowRun('run-1'), workflowRun('run-0')]);
+  f.workflows.changed({ threadId: 'root', runId: 'run-1' });
+  await vi.waitFor(() => expect(f.workflows.workflows).toHaveLength(2));
+  f.setRuns([workflowRun('run-1')]);
+  f.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await vi.waitFor(() => expect(f.workflows.workflows).toHaveLength(1));
+  expect(calls(f)).toEqual(['workflows.list', 'workflows.list', 'workflows.get', 'workflows.list']);
+});
+
+test('events during a run fetch are fetched after it, and a full invalidation wins over them', async () => {
+  const f = fixture();
+  f.setRuns([workflowRun('run-0'), workflowRun('run-1')]);
+  await f.workflows.loadWorkflows();
+  f.call.mockClear();
+  let release = hold(f, 'workflows.get');
+  f.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await nextRead();
+  f.setRuns([workflowRun('run-0', 2), workflowRun('run-1', 2)]);
+  f.workflows.changed({ threadId: 'root', runId: 'run-1' });
+  f.workflows.changed({ threadId: 'root', runId: 'run-1' });
+  release();
+  await vi.waitFor(() => expect(f.workflows.workflowsReading).toBeNull());
+  expect(f.workflows.workflows.map(run => run.updatedAt)).toEqual([2, 2]);
+  expect(calls(f)).toEqual(['workflows.get', 'workflows.get']);
+  expect(f.call.mock.calls[1]![1]).toEqual({ threadId: 'root', runId: 'run-1' });
+
+  f.call.mockClear();
+  release = hold(f, 'workflows.get');
+  f.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await nextRead();
+  f.setRuns([workflowRun('run-0', 3), workflowRun('run-1', 3)]);
+  f.workflows.changed({ threadId: 'root', runId: 'run-1' });
+  void f.workflows.loadWorkflows();
+  f.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  release();
+  await vi.waitFor(() => expect(f.workflows.workflowsReading).toBeNull());
+  expect(calls(f)).toEqual(['workflows.get', 'workflows.list']);
+  expect(f.workflows.workflows.map(run => run.updatedAt)).toEqual([3, 3]);
+});
+
+test('a client switch during a run fetch drops its answer and reads the new client whole', async () => {
+  const first = fixture(), second = fixture();
+  first.setRuns([workflowRun('run-0')]);
+  second.setRuns([workflowRun('run-0', 5)]);
+  await first.workflows.loadWorkflows();
+  const release = hold(first, 'workflows.get');
+  first.setRuns([workflowRun('run-0', 2)]);
+  first.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await nextRead();
+  first.ctx.client = second.client;
+  release();
+  await vi.waitFor(() => expect(first.workflows.workflowsReading).toBeNull());
+  expect(first.workflows.workflows[0]?.updatedAt).toBe(1);
+  first.workflows.changed({ threadId: 'root', runId: 'run-0' });
+  await vi.waitFor(() => expect(first.workflows.workflows[0]?.updatedAt).toBe(5));
+  expect(calls(second)).toEqual(['workflows.list']);
 });
 
 test('legacy empty run ids invalidate only the open tree, including projectless roots and child views', async () => {

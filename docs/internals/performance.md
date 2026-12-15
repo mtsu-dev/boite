@@ -69,7 +69,9 @@ including a parent mochi's library when a child uses a different project.
 Template writes invalidate the owning library across conversations, and
 reconnects revalidate it. A child's empty library revalidates on template
 writes until its owning project is known. Older cores' root-scoped
-invalidations remain supported.
+invalidations remain supported. A run event that names a run already in the
+loaded list fetches only that run and replaces it in place; a first load, an
+unknown or empty run ID, a missing run and a reconnect still read the whole list.
 
 These measurements do not establish an application-wide RAM, CPU, frame-rate or
 remote-latency improvement.
