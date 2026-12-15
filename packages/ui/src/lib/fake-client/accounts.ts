@@ -45,6 +45,18 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
     { providerId: 'meta', name: 'Muse Code', display: 'accounts', entries: [
       entry('meta-1', 'Muse Code subscription', null, []),
     ] },
+    // API keys: a monthly budget counted in percent, a spending cap in dollars and a daily request allowance.
+    { providerId: 'mistral', name: 'Mistral', display: 'accounts', entries: [
+      entry('mistral-1', 'Mistral · studio key', 'Vibe', [], { credits: [
+        { id: 'mistral-vibe-monthly', label: 'Vibe Code monthly quota', unit: '%', remaining: 62, limit: null, used: 38, resetsAt: now + 11 * 24 * 3600_000 },
+      ] }),
+    ] },
+    { providerId: 'openrouter', name: 'OpenRouter', display: 'accounts', entries: [
+      entry('openrouter-1', 'OpenRouter · studio key', null, [], { credits: [
+        { id: 'openrouter-budget', label: 'Effective budget', unit: 'USD', remaining: 3.2, limit: 20, used: 16.8, resetsAt: now + 9 * 24 * 3600_000 },
+        { id: 'openrouter-free-daily', label: 'Free models daily', unit: 'requests', remaining: 950, limit: 1000, used: 50, resetsAt: now + 7 * 3600_000 },
+      ] }),
+    ] },
   ] };
 }
 

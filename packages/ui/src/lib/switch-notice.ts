@@ -1,5 +1,5 @@
-import { selectionDiffers, statedSelection, type ModelInfo, type SwitchSide, type ThreadSummary, type Turn, type TurnSwitch } from '@boite/contracts';
-import { count, effortName, providerName } from './format';
+import { selectionDiffers, statedSelection, tierOf, type ModelInfo, type SwitchSide, type ThreadSummary, type Turn, type TurnSwitch } from '@boite/contracts';
+import { count, effortName, levelName, providerName } from './format';
 import { isNamedModel } from './model-order';
 import { fill, strings } from './strings';
 
@@ -58,7 +58,9 @@ function modelName(names: SwitchNames, side: Selection): string {
 
 function speedName(names: SwitchNames, side: Selection): string {
   if (side.speed === null) return strings.chat.switched.standard;
-  return (modelOf(names, side)?.speeds?.find(speed => speed.id === side.speed)?.label ?? side.speed).toLocaleLowerCase();
+  const speeds = modelOf(names, side)?.speeds;
+  const tier = speeds?.find(speed => speed.id === tierOf(speeds, side.speed));
+  return (tier ? levelName(tier) : side.speed).toLocaleLowerCase();
 }
 
 function accountName(names: SwitchNames, side: Selection): string {

@@ -167,6 +167,14 @@ failure. It never quotes the body, which can echo a credential.
   of embedding the dashboard.
 - Limits shows one heading per provider the gateway reports, then one card per
   entry. Each card has its window bars, reset times, plan, status and credits.
+  A credit with a known share draws a bar too (`creditWindow` in
+  `lib/quota-display.ts`): a `%` unit read as is, or `used` or `remaining`
+  against a positive `limit`, with the credit's `reset_at` as `resetsAt` and
+  the amount ("3.2 of 20 USD left") in place of the percentage. A balance with no
+  ceiling stays text, and so does a credit whose id a window already carries.
+  The bar is drawn by the page only: it is not a window, so the pool, the
+  glance and the usage-limit resume ignore it until the gateway reports that
+  allowance as a window.
   An `average` entry is named by its provider and account count, such as
   "Antigravity · 10 accounts". Open dashboard opens the gateway's page in the
   system browser.
