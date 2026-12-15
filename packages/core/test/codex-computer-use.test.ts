@@ -6,7 +6,7 @@
  * Nothing here runs OpenAI's code: codex-computer-use.live.test.ts does, behind BOITE_E2E_CODEX_CU=1.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { AGENT_ENV, codexComputerUseCallError, RpcErrorCode, type PermissionRequest } from '@boite/contracts';
@@ -332,10 +332,10 @@ describe('results', () => {
 // The service, the CLI and the brokers
 
 /** A fake `codex app-server --stdio`: logs each message, answers like the real one, asks one approval on click. */
-function fakeAppServer(dir: string): { path: string; log: string } {
+function fakeAppServer(dir: string, { procs }: TestCore['core']): { path: string; log: string } {
   const log = join(dir, 'app-server.log');
-  const path = join(dir, 'fake-codex');
-  writeFileSync(path, `#!${process.execPath}
+  const path = join(dir, 'fake-codex.mjs');
+  writeFileSync(path, `
 import { appendFileSync } from 'node:fs';
 const LOG = ${JSON.stringify(log)};
 const PNG = ${JSON.stringify(PNG)};
@@ -369,7 +369,11 @@ for await (const chunk of process.stdin) {
   for (let end = buffer.indexOf('\\n'); end !== -1; end = buffer.indexOf('\\n')) { const line = buffer.slice(0, end); buffer = buffer.slice(end + 1); if (line.trim()) onMessage(JSON.parse(line)); }
 }
 `);
-  chmodSync(path, 0o755);
+  // Windows cannot execute a shebang. Run only this fixture through Bun in the test core's registry.
+  const spawn = procs.spawnPiped.bind(procs);
+  procs.spawnPiped = (id, command, args, options) => command === path
+    ? spawn(id, process.execPath, [path, ...args], options)
+    : spawn(id, command, args, options);
   return { path, log };
 }
 
@@ -490,7 +494,7 @@ describe('boite desktop with Codex Computer Use', () => {
 
   test('macOS: the app-server serves each command, approvals go to the card, images to files, and stop ends it', async () => {
     harness.core.settings.set({ codexComputerUse: true });
-    const fake = fakeAppServer(scratch);
+    const fake = fakeAppServer(scratch, harness.core);
     const install: CodexComputerUseInstall = {
       available: true, platform: 'macos', version: 'codex-cli 0.0.0, Computer Use 1', codexPath: fake.path,
       appPath: join(scratch, 'Codex Computer Use.app'), clientPath: join(scratch, 'SkyComputerUseClient'), componentHome: join(scratch, 'codex'),
@@ -559,7 +563,7 @@ describe('boite desktop with Codex Computer Use', () => {
 
   test('macOS: an app inside an older ChatGPT bundle still gets turn-ended, through a private link to it', async () => {
     harness.core.settings.set({ codexComputerUse: true });
-    const fake = fakeAppServer(scratch);
+    const fake = fakeAppServer(scratch, harness.core);
     const appPath = join(scratch, 'ChatGPT.app', 'plugins', 'Codex Computer Use.app');
     mkdirSync(appPath, { recursive: true });
     useComputerUse(async () => ({ available: true, platform: 'macos', version: 'test', codexPath: fake.path, appPath, clientPath: join(scratch, 'client'), componentHome: null }));
@@ -636,7 +640,7 @@ describe('boite desktop with Codex Computer Use', () => {
 
   test('macOS: a model turn from the app-server ends the broker', async () => {
     harness.core.settings.set({ codexComputerUse: true });
-    const fake = fakeAppServer(scratch);
+    const fake = fakeAppServer(scratch, harness.core);
     useComputerUse(async () => ({ available: true, platform: 'macos', version: 'test', codexPath: fake.path, appPath: scratch, clientPath: join(scratch, 'client'), componentHome: null }));
     const key = await cli('key', '--app', 'TextEdit', 'Return');
     expect(key.code).toBe(1);
