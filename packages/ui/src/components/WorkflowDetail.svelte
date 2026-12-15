@@ -5,11 +5,27 @@
   import type { Store } from '../lib/store.svelte';
   import { conditionLabel, loopsOf, shown, stepTitle, workflowError } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
+  import { tick } from 'svelte';
 
   /** One step: where it sits in the plan, its executions, what the one picked was asked and answered, and a way into its chat. */
   let { store, run, node, profiles, onback }: { store: Store; run: WorkflowRun; node: WorkflowNode; profiles: DelegationProfile[]; onback: () => void } = $props();
 
   let picked = $state<string | null>(null);
+  let instancesList = $state<HTMLElement>();
+
+  /** The executions are one listbox: the arrows, Home and End pick and follow, Escape goes back as the arrow does. */
+  function instanceKey(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onback(); return; }
+    const at = executions.findIndex(entry => entry.id === chosen?.id), last = executions.length - 1;
+    const next = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? Math.min(at + 1, last)
+      : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? Math.max(at - 1, 0)
+      : event.key === 'Home' ? 0 : event.key === 'End' ? last : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    picked = executions[next]!.id;
+    void tick().then(() => instancesList?.querySelectorAll<HTMLElement>('[role=option]')[next]?.focus());
+  }
   let step = $derived(run.plan.steps.find(entry => entry.id === node.id));
   let loop = $derived(loopsOf(run).find(entry => entry.body.includes(node.id)));
   const titleOf = (id: string) => {
@@ -72,9 +88,9 @@
 
     {#if executions.length > 1}
       <p class="section-label">{strings.workflow.items}</p>
-      <div class="instances" role="listbox" aria-label={strings.workflow.items}>
+      <div class="instances" role="listbox" aria-label={strings.workflow.items} bind:this={instancesList} onkeydown={instanceKey}>
         {#each executions as entry (entry.id)}
-          <button type="button" class="instance" class:chosen={entry.id === chosen?.id} role="option" aria-selected={entry.id === chosen?.id} data-testid="workflow-instance" data-round={entry.round} onclick={() => (picked = entry.id)}>
+          <button type="button" class="instance" class:chosen={entry.id === chosen?.id} role="option" aria-selected={entry.id === chosen?.id} tabindex={entry.id === chosen?.id ? 0 : -1} data-testid="workflow-instance" data-round={entry.round} onclick={() => (picked = entry.id)}>
             {#if loop}<span class="round ui-label">{fill(strings.workflow.round, { round: String(entry.round), max: String(loop.max) })}</span>{/if}
             <WorkflowExecutionRow {store} {node} {profiles} {step} instance={entry.inst} />
           </button>

@@ -143,6 +143,22 @@ test("a loop's step opens its detail, with the condition and the last round's ex
     flushSync();
     // An answer with no structured output still shows, as its text.
     expect(target.querySelector('[data-testid="workflow-result"]')?.textContent).toContain('Two changes are needed.');
+    // One Tab stop, the chosen execution; the arrows, Home and End pick and move the keyboard with the pick.
+    const options = () => [...target.querySelectorAll<HTMLButtonElement>('[data-testid="workflow-instance"]')];
+    expect(options().map(row => row.tabIndex)).toEqual([-1, 0]);
+    const key = async (name: string) => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })); flushSync(); await Promise.resolve(); };
+    options()[1]!.focus();
+    await key('Home');
+    expect(options()[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(options()[0]);
+    await key('ArrowDown');
+    expect(document.activeElement).toBe(options()[1]);
+    await key('ArrowUp');
+    await key('End');
+    expect(options()[1]!.getAttribute('aria-selected')).toBe('true');
+    // Escape goes back to the plan, as the arrow at the top does.
+    await key('Escape');
+    expect(target.querySelector('[data-testid="workflow-detail"]')).toBeNull();
   } finally {
     await unmount(component); target.remove(); store.detach(); client.close();
   }
