@@ -175,6 +175,7 @@ export const fr: Translation = {
     moveHide: "Masquer ce qui a été dit à l'agent",
     wake: { routine: 'Routine', event: 'Réveil', 'pull-request': 'Mise à jour de la pull request', delegation: 'Délégation', coordination: 'Coordination entre agents', background: 'Travail en arrière-plan terminé', resume: 'Reprise après un redémarrage' },
     wakePullRequest: 'Pull request #{number}',
+    wakeJobEnded: 'Tâche terminée',
     wakeShow: "Voir ce que l'agent a lu",
     wakeHide: "Masquer ce que l'agent a lu",
     day: { today: "Aujourd'hui", yesterday: 'Hier', withYear: '{day} {year}' },

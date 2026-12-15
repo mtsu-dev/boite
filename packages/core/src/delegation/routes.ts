@@ -5,7 +5,7 @@
  * provider's usable login. A child runs on a speed tier only when the request
  * names one: it never inherits the parent's.
  */
-import { CONVERSATION_PROFILE_ID, loggedInAccount, matchSpeed, resolveModelId, SPEED_NEEDS_MODEL, speedRefusal } from '@boite/contracts';
+import { CONVERSATION_PROFILE_ID, loggedInAccount, matchSpeed, resolveModelId, SPEED_NEEDS_MODEL, speedRefusal, tierOf } from '@boite/contracts';
 import type { Account, DelegationConfig, DelegationModelChoice, DelegationModels, DelegationProfile, ProviderId, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, refused } from '../errors.ts';
@@ -245,7 +245,7 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
   const inherit = request.model === undefined && own && choice.efforts.includes(caller.effort ?? '');
   const effort = request.effort === undefined ? pickedEffort(choice, caller, own, inherit ? undefined : alias?.effort) : namedEffort(choice, request.effort.trim());
   const speeds = choice.speeds;
-  let speed = own && speeds?.some(tier => tier.id === caller.speed) ? caller.speed ?? null : null;
+  let speed = own ? tierOf(speeds, caller.speed) : null;
   if (request.speed !== undefined) {
     speed = matchSpeed(speeds, request.speed);
     if (speed === null) throw refused(speedRefusal(name, speeds, request.speed), speeds === undefined ? { field: 'speed' } : { field: 'speed', expected: speeds.map(tier => tier.id) });

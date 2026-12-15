@@ -103,6 +103,17 @@ The core reads the setting each time it composes a prompt.
 - The Boite guide switch and a context mode without guides still turn the
   `every` and `agent` blocks off as a whole.
 
+## The BoiteOS guide
+
+On a BoiteOS machine the Boite guide ends with BoiteOS's own guide to its `os`
+command (`boiteos-guide.ts`), for every protocol but Claude Code, which reads
+that file itself as managed policy, and echo. The core reads
+`/usr/share/boiteos/agent-guide.md`, else `/etc/claude-code/CLAUDE.md` while
+it starts with `# BoiteOS agent guide` (older images), again whenever the file
+changes. It is BoiteOS's text, not a block: no setting edits it, and the Boite
+guide switch turns it off with the rest. `BOITE_BOITEOS_GUIDE` names another
+file, or turns it off when empty (the test preload does).
+
 Tests: `packages/core/test/boite-instructions.test.ts` (an echo turn's prompt
 with an edit, an empty block and a reset; refusals),
 `packages/ui/src/components/BoiteInstructionsCard.svelte.test.ts` (the card).

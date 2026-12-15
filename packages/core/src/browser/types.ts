@@ -37,6 +37,11 @@ export interface Tab {
   threadId: ThreadId;
   engine: Engine;
   targetId: string;
+  /**
+   * The first page of the windows this one comes from (`popups.ts`): a page
+   * and the windows it opened, directly or not, can share a renderer.
+   */
+  family?: string;
   sessionId: string;
   url: string;
   title: string;
