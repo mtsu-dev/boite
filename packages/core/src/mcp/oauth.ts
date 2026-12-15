@@ -26,6 +26,12 @@ const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 const TOKEN_TIMEOUT_MS = 30_000;
 /** A token this close to its end is renewed before it is sent. */
 const RENEW_BEFORE_MS = 60_000;
+/** A connected server's token this close to its end is renewed in the background, so an idle server's refresh token does not lapse. */
+const RENEW_AHEAD_MS = 5 * 60_000;
+/** Background renewals of one server start at most this often: a failed one is tried again after it. */
+const RENEW_RETRY_MS = 60_000;
+/** setTimeout's longest delay: a renewal further away waits in steps. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 const MASK_SCOPE = 'mcp-oauth:';
 const MASK_NAME = 'MCP sign-in';
 const encoder = new TextEncoder();
@@ -44,6 +50,7 @@ export interface McpSignIn {
 
 /** What the registry gives the sign-ins. */
 export interface SignInHost {
+  list(): McpServer[];
   get(id: unknown): McpServer;
   find(id: string): McpServer | undefined;
   /** `ended`: the server's tokens are gone, so are its warm sessions. Tells open clients either way. */
@@ -69,6 +76,17 @@ interface Pending {
   settling: boolean;
 }
 
+/** The timers of background renewals; a test replaces them with a simulated clock. */
+export interface RenewalTimers {
+  set(run: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+const realTimers: RenewalTimers = {
+  set: (run, ms) => setTimeout(run, ms).unref(),
+  clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 function userClient(value: unknown): { id: string; secret?: string } | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) throw invalidParams('client must be an object', { field: 'client', expected: 'an object with id and an optional secret' });
@@ -93,6 +111,8 @@ function union(...scopes: (string | undefined)[]): string | undefined {
 }
 
 export class McpOAuth {
+  /** A test seam: every core's background renewals run on these timers. */
+  static timers: RenewalTimers = realTimers;
   /** A test seam: the CIMD path stays off until this names a document. */
   clientMetadataUrl: string | null = CLIENT_METADATA_URL;
   readonly #pending = new Map<string, Pending>();
@@ -101,6 +121,10 @@ export class McpOAuth {
   readonly #errors = new Map<string, string>();
   /** Servers whose authorization server took no registration: the redirect address to register a client for, and whether that client needs its secret. */
   readonly #needsClient = new Map<string, { redirectUri: string; needsSecret: boolean }>();
+  /** Per connected server: the timer of its next background renewal, and when the last one started. */
+  readonly #renewals = new Map<string, unknown>();
+  readonly #renewedAt = new Map<string, number>();
+  #closed = false;
   #store: SignInStore | null = null;
   #protocol: Promise<typeof Protocol> | null = null;
 
@@ -378,6 +402,8 @@ export class McpOAuth {
       this.#records().set(pending.id, next);
       this.#mask(pending.id, next);
       this.#errors.delete(pending.id);
+      this.#renewedAt.delete(pending.id);
+      this.#schedule(pending.id);
       return true;
     } catch (error) {
       if (tokens !== undefined) void this.#revoke(pending.revocationEndpoint, pending.client, tokens);
@@ -427,6 +453,7 @@ export class McpOAuth {
       // The clients stay: signing in again needs no new registration.
       const { tokens, lost: _lost, insufficientScope: _scope, wantedScope: _wanted, ...rest } = record;
       this.#records().set(server.id, rest);
+      this.#unschedule(server.id);
       if (tokens !== undefined && record.issuer !== undefined) await this.#revoke(record.revocationEndpoint, record.clients[record.issuer], tokens);
     }
     this.host.changed(server.id, true);
@@ -436,6 +463,7 @@ export class McpOAuth {
   /** The server is gone, signs in no more, or moved: its tokens are revoked and everything of its sign-in forgotten. */
   forget(id: string): void {
     this.#cancel(id);
+    this.#unschedule(id);
     this.#errors.delete(id);
     this.#needsClient.delete(id);
     const record = this.#records().get(id);
@@ -519,6 +547,7 @@ export class McpOAuth {
       this.#records().set(id, updated);
       this.#mask(id, updated);
       this.#errors.delete(id);
+      this.#schedule(id);
       return saved.accessToken;
     } catch (error) {
       if (error instanceof protocol.OAuthError && ['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(error.code ?? '')) {
@@ -536,6 +565,7 @@ export class McpOAuth {
     if (record === undefined || record.lost) return;
     const { tokens: _tokens, ...rest } = record;
     this.#records().set(id, { ...rest, lost: true });
+    this.#unschedule(id);
     this.host.changed(id, true);
   }
 
@@ -580,7 +610,65 @@ export class McpOAuth {
     }
   }
 
-  close(): void {
+  /**
+   * Arms the background renewal of every server signed in before: at core
+   * startup, and when the machine policy opens MCP connections again. The
+   * sign-in file is read only when a server signs in.
+   */
+  resumeRenewals(): void {
+    if (!this.host.list().some(server => server.oauth !== undefined)) return;
+    for (const [id] of this.#records().all()) this.#schedule(id);
+  }
+
+  /**
+   * The next background renewal of a connected server, about 5 minutes before
+   * its token ends and at most once a minute. None for a server whose sign-in
+   * cannot be renewed: no refresh token, no known end, lost, or gone.
+   */
+  #schedule(id: string): void {
+    this.#unschedule(id, false);
+    if (this.#closed || this.core.policy.values.mcp === false) return;
+    const server = this.host.find(id);
+    const record = server?.oauth !== undefined ? this.#record(server) : undefined;
+    const expiresAt = record !== undefined && this.#renewable(record) ? record.tokens!.expiresAt : undefined;
+    if (expiresAt === undefined) return this.#unschedule(id);
+    const due = Math.max(expiresAt - RENEW_AHEAD_MS, (this.#renewedAt.get(id) ?? -Infinity) + RENEW_RETRY_MS);
+    const delay = Math.min(Math.max(due - Date.now(), 0), MAX_TIMER_MS);
+    this.#renewals.set(id, McpOAuth.timers.set(() => void this.#renewInBackground(id), delay));
+  }
+
+  /** `forget`: the sign-in ended, so the pace of its renewals goes with it. */
+  #unschedule(id: string, forget = true): void {
+    const handle = this.#renewals.get(id);
+    if (handle !== undefined) McpOAuth.timers.clear(handle);
+    this.#renewals.delete(id);
+    if (forget) this.#renewedAt.delete(id);
+  }
+
+  #renewable(record: SignInRecord): boolean {
+    const tokens = record.lost ? undefined : record.tokens;
+    return tokens?.refreshToken !== undefined && tokens.expiresAt !== undefined
+      && record.issuer !== undefined && Object.hasOwn(record.clients, record.issuer)
+      && record.tokenEndpoint !== undefined && record.resource !== undefined;
+  }
+
+  async #renewInBackground(id: string): Promise<void> {
+    this.#renewals.delete(id);
+    const tokens = this.#live(id);
+    // A renewal further away than one timer reaches is armed again.
+    if (tokens?.expiresAt === undefined || tokens.expiresAt - RENEW_AHEAD_MS > Date.now()) return this.#schedule(id);
+    this.#renewedAt.set(id, Date.now());
+    try { await this.#renew(id, tokens.accessToken, false); }
+    catch (error) { this.#errors.set(id, `Could not renew the sign-in: ${reasonOf(error)}`); }
+    // Renewed or failed, the status changed; a lost sign-in said so itself.
+    if (this.#live(id) !== undefined) this.host.changed(id, false);
+    this.#schedule(id);
+  }
+
+  /** `final`: the core stops, so no renewal is armed again; otherwise the machine policy closed MCP connections. */
+  close(final = true): void {
+    if (final) this.#closed = true;
     for (const id of [...this.#pending.keys(), ...this.#starting.keys()]) this.#cancel(id);
+    for (const id of [...this.#renewals.keys()]) this.#unschedule(id);
   }
 }

@@ -569,6 +569,8 @@ export class Core {
     this.threads.autoContinue.start(interrupted);
     this.threads.cards.restoreAsyncQuestions();
     this.secrets.start();
+    // A connected MCP server's sign-in renews before it ends, used or not.
+    this.mcp.oauth.resumeRenewals();
     phase('startup.recovered', `Previous run recovered, ${recovered} unfinished turns`, { stuckTurns: recovered });
     queueMicrotask(() => {
       void this.drafts.recover().catch(error => this.log('warn', `draft recovery failed: ${String(error)}`));
