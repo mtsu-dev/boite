@@ -13,7 +13,7 @@
  * the other `bot.*` operations it does not wait on `groupBots`, which is
  * about projects, not about knowing who is there.
  */
-import type { AgentProfile, CoordinationPeer } from '@boite/contracts';
+import type { AgentProfile, CoordinationPeer, Project } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams } from '../errors.ts';
 import { machineArg } from '../threads/group-spawn.ts';
@@ -69,13 +69,22 @@ export class MochiRoster {
   #timer: ReturnType<typeof setTimeout> | null = null;
   #closed = false;
   readonly #off: () => void;
+  readonly #projectNames = new Map<string, string | undefined>();
 
   constructor(core: Core, store: AgentStore) {
     this.#core = core;
     this.#store = store;
     // Once the core is up every member hears this roster and answers with its own; a member that joins later, when it joins.
     this.#schedule(PUSH_MS);
-    this.#off = core.bus.onAny(name => { if (name === 'group.updated' && this.#core.group.peers().some(peer => !this.#heard(peer.coreId))) this.#schedule(PUSH_MS); });
+    this.#off = core.bus.onCommitted((name, payload) => {
+      if (name === 'group.updated') this.#membersChanged();
+      // Icons and thread counts also emit project.updated. Only a different name changes a card.
+      if (name === 'project.updated' || name === 'project.added') {
+        const project = payload as Project;
+        if (this.#projectNames.has(project.id) && this.#projectNames.get(project.id) !== project.name) this.#schedule(PUSH_MS);
+      }
+      if (name === 'project.removed' && this.#projectNames.has((payload as { projectId: string }).projectId)) this.#schedule(PUSH_MS);
+    });
   }
 
   close(): void {
@@ -86,7 +95,7 @@ export class MochiRoster {
   }
 
   /** This machine's live mochis, by name. */
-  local(): (MochiCard & { agentId: string })[] {
+  local(names?: Map<string, string | undefined>): (MochiCard & { agentId: string })[] {
     return this.#store.records.list('profile')
       .filter(agent => agent.status !== 'archived')
       .flatMap(agent => {
@@ -94,6 +103,7 @@ export class MochiRoster {
         if (!threadId) return [];
         const projects = (agent.projectIds ?? []).flatMap(id => {
           const name = id.includes('/') ? this.#store.group.label(id) : this.#core.journal.getProject(id)?.name;
+          names?.set(id, name);
           return name ? [cut(name, 200)] : [];
         });
         return [{ agentId: agent.id, name: cut(agent.name, 100), domain: cut(agent.domain, DOMAIN_MAX), threadId, projects: projects.slice(0, PROJECTS_MAX), ...(agent.status === 'paused' ? { paused: true as const } : {}) }];
@@ -109,13 +119,30 @@ export class MochiRoster {
     });
   }
 
-  #heard(coreId: string): boolean { return this.#core.journal.getSetting(`${KEY}${coreId}`) !== undefined; }
+  /** Forget departed members so a new admission of the same machine exchanges fresh lists. */
+  #membersChanged(): void {
+    const unheard = new Set(this.#core.group.peers().map(peer => peer.coreId));
+    for (const { key } of this.#core.journal.db.query<{ key: string }, [string]>('SELECT key FROM settings WHERE key GLOB ?').all(`${KEY}*`)) {
+      if (!unheard.delete(key.slice(KEY.length))) this.#core.journal.deleteSetting(key);
+    }
+    if (unheard.size) this.#schedule(PUSH_MS);
+  }
 
   #keep(coreId: string, raw: unknown, field: string): void {
     this.#core.journal.setSetting(`${KEY}${coreId}`, { mochis: cardsOf(raw, field), at: Date.now() });
   }
 
-  #cards(): MochiCard[] { return this.local().map(({ agentId: _agentId, ...card }) => card); }
+  #cards(): MochiCard[] {
+    this.#projectNames.clear();
+    return this.local(this.#projectNames).map(({ agentId: _agentId, ...card }) => card);
+  }
+
+  /** A lease answer supplied fresh names for projects entrusted to this machine's mochis. */
+  projectsRefreshed(coreId: string): void {
+    for (const [id, name] of this.#projectNames) {
+      if (id.startsWith(`${coreId}/`) && this.#store.group.label(id) !== name) { this.#schedule(PUSH_MS); return; }
+    }
+  }
 
   /** A save that changes what the others read sends the roster again. */
   changed(previous: AgentProfile | null, saved: AgentProfile): void {

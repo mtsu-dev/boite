@@ -322,6 +322,7 @@ export class GroupBots {
       if (Array.isArray(answer?.projects)) {
         const projects = answer.projects.filter((p): p is { id: string; name: string } => typeof p?.id === 'string' && typeof p?.name === 'string').slice(0, 500).map(p => ({ id: p.id.slice(0, 128), name: p.name.slice(0, 200) }));
         this.#core.journal.setSetting(`${NAMES}${coreId}`, { projects, at: Date.now() });
+        this.#store.roster.projectsRefreshed(coreId);
       }
       if (Array.isArray(answer?.rows)) for (const entry of answer.rows.slice(0, 500)) { const row = rowOf(entry); if (row !== null) this.#seen(coreId, row); }
       // Threads a bot started there whose answer never came back: its desk takes them now.

@@ -612,3 +612,38 @@ test('a mochi that moves to another machine leaves the roster of a third one, ev
   await waitFor(() => !seen().includes(old), 10_000);
   expect(desk.core.workforce.roster.local()).toEqual([]);
 }, 30_000);
+
+test('a machine rejoining the group exchanges the mochis that changed while it was away', async () => {
+  answering();
+  const { desk, pc, pcOwner, agent } = await setup(false);
+  const roster = () => desk.core.workforce.roster.text(agent());
+  await waitFor(() => pc.core.workforce.roster.remote().length === 1, 10_000);
+  await pc.core.group.leave();
+  await waitFor(() => desk.core.group.peers().length === 0);
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob' });
+  // Let the save and startup pushes finish while neither machine has a peer.
+  await Bun.sleep(2_500);
+  await pc.core.group.join((await desk.core.group.invite()).invite);
+  await waitFor(() => roster().includes(bob.threadId), 8_000);
+  expect(pc.core.workforce.roster.remote()).toHaveLength(1);
+}, 25_000);
+
+test('a renamed project reaches the other machine without saving the mochi again', async () => {
+  answering();
+  const { desk, pc, pcOwner, pcId, notes, accounts, machine, agent } = await setup();
+  await pcOwner.call('settings.set', { groupBots: true });
+  const bob = await makeAgent(pc, pcOwner, { name: 'Bob', projectIds: [accounts.id] });
+  const roster = () => desk.core.workforce.roster.text(agent());
+  const other = () => pc.core.workforce.roster.text(bob.agent);
+  await waitFor(() => roster().includes('Projects: Accounts.') && other().includes(`Projects: ${machine}/Notes.`), 10_000);
+  // Only the rename can push the new name once the initial exchanges have settled.
+  await Bun.sleep(2_500);
+  await pcOwner.call('projects.rename', { projectId: accounts.id, name: 'Memo' });
+  await waitFor(() => roster().includes('Projects: Memo.'), 8_000);
+  expect(roster()).not.toContain('Projects: Accounts.');
+  // Ada's project is on another machine. Its new name comes in the next lease answer.
+  await pcOwner.call('projects.rename', { projectId: notes.id, name: 'Diary' });
+  await desk.core.workforce.group.sync(pcId);
+  await waitFor(() => other().includes(`Projects: ${machine}/Diary.`), 8_000);
+  expect(other()).not.toContain(`Projects: ${machine}/Notes.`);
+}, 35_000);

@@ -798,14 +798,16 @@ machines swap their lists with `bot.roster`
 ([coordination](coordination.md)): each request carries the asker's mochis
 and the answer the other's, so one exchange updates both. A machine sends
 its list two seconds after it starts, when a machine it never heard from
-joins the group, and two seconds after a save changes a mochi's name, role,
-status or projects, or after one moves to another machine, a burst of
-changes going as one exchange. Each keeps the
-last list every member sent (`group-bots:mochis:<core-id>`); a member away or
-too old to know `bot.roster` keeps the list it sent last, and one that left
-the group is no longer read. The exchange does not wait on `groupBots`: it
-says who is there and opens no project. Whether a letter then goes is the
-sender's coordination reach, as for any thread.
+joins the group, and two seconds after a change to a mochi's name, role,
+status or projects, or after one moves to another machine. A project rename
+counts when the machine learns the new name, from the project here or the
+next lease answer for a project elsewhere. A burst of changes goes as one
+exchange. Each machine keeps the last list every member sent
+(`group-bots:mochis:<core-id>`), even while a member is away or too old to
+know `bot.roster`. When a member leaves the group, the others discard its
+list and exchange fresh lists if it rejoins. The exchange works with
+`groupBots` off because it opens no project. The sender's coordination
+reach still governs letters, as for any thread.
 
 ## A new conversation
 
