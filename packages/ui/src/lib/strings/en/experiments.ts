@@ -34,6 +34,10 @@ export const strings = {
       title: 'Live device stream',
       hint: 'The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use'
     },
+    'codex-computer-use': {
+      title: 'Codex Computer Use',
+      hint: 'Lets agents use the official Codex Computer Use from the ChatGPT app on Windows and macOS for boite desktop; on Windows it takes the mouse and keyboard while an agent acts. Applies to this machine. Not ready for everyday use'
+    },
     design: {
       title: 'Design canvas',
       hint: 'A multi-artboard canvas in the right panel to review HTML screens, adjust shared CSS tokens, import from Figma or Claude Design, and pin feedback to chat. Not ready for everyday use'

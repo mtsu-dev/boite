@@ -5,17 +5,21 @@
  * through the launcher onto the hidden desktop on Windows, and on macOS only
  * against the apps the conversation started (desktop/scope.ts).
  * The agent-desktop is the pinned build the core installs (desktop.tool), or
- * one on the agent's PATH when that install is refused. See docs/internals/desktop.md.
+ * one on the agent's PATH when that install is refused. With Codex Computer
+ * Use as the backend (the owner's setting on, the ChatGPT app's broker on
+ * this machine), the other words are its tools instead (desktop/computer-use-cli.ts).
+ * See docs/internals/desktop.md.
  */
-import { RpcErrorCode, VIRTUAL_DESKTOP_SIZE, type VirtualDesktopApp, type VirtualDesktopSession, type VirtualDesktopSupport } from '@boite/contracts';
+import { RpcErrorCode, VIRTUAL_DESKTOP_SIZE, type RpcResult, type VirtualDesktopApp, type VirtualDesktopSession, type VirtualDesktopSupport } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { Usage } from './cli-args.ts';
 import { DESKTOP_MARK, withDesktopEnv } from './desktop/env.ts';
+import { computerUseCall, computerUseHelp, resultLines } from './desktop/computer-use-cli.ts';
 import { desktopExecCommand } from './desktop/launcher.ts';
 import { descendants, flagValue, flagWords, parsePs, macosTargetProblem, ownedListing, sharedSessionRefusal, type ListedWindow } from './desktop/scope.ts';
 
-export const DESKTOP_HELP = `boite desktop <command> [args]
+export const DESKTOP_HELP = `boite desktop <command> [args]   backend: agent-desktop
   status                         this conversation's desktop, its apps, and what
                                  the machine lacks to start one
   start [--size WxH]             start it (${VIRTUAL_DESKTOP_SIZE.defaultWidth}x${VIRTUAL_DESKTOP_SIZE.defaultHeight} by default); run starts it too
@@ -41,7 +45,37 @@ background among the user's own, and agent-desktop reaches only them. On
 Windows and macOS input is semantic only: no --headed, press, type, focus,
 clipboard or notifications, since those are the user's; use set-value and
 click. Refs come from the last snapshot. Boite installs agent-desktop itself
-the first time. Archiving the conversation stops the desktop.`;
+the first time. Archiving the conversation stops the desktop.
+With the owner's codexComputerUse setting on and the ChatGPT app's Codex
+Computer Use on this Windows or macOS machine, that broker is the backend
+instead: boite desktop status names it, boite desktop help lists its commands.`;
+
+type DesktopStatus = RpcResult<'desktop.status'>;
+
+/** The help of the backend the next command uses; agent-desktop's when the core cannot say. */
+export async function desktopHelp(client: CoreClient, threadId: string): Promise<string> {
+  try {
+    const status = await client.call('desktop.status', { threadId });
+    const support = status.computerUse?.support;
+    if (status.backend === 'codex-computer-use' && support?.available) return computerUseHelp(support.platform);
+  } catch {
+    // An older core, or none: the agent-desktop help still holds.
+  }
+  return DESKTOP_HELP;
+}
+
+/** Which backend runs, and why Codex Computer Use does not while the setting is on. */
+function backendLines(status: DesktopStatus): string[] {
+  const computerUse = status.computerUse;
+  if (status.backend === 'codex-computer-use' && computerUse?.support.available) {
+    const broker = computerUse.broker;
+    return [
+      `backend: Codex Computer Use (${computerUse.support.platform === 'macos' ? 'macOS' : 'Windows'}, ${computerUse.support.version})`,
+      broker ? `broker: running since ${new Date(broker.startedAt).toISOString()}, ${broker.calls} command${broker.calls === 1 ? '' : 's'}` : 'broker: starts with the first command',
+    ];
+  }
+  return ['backend: agent-desktop', ...(computerUse && !computerUse.support.available ? [`Codex Computer Use unavailable: ${computerUse.support.reason}`] : [])];
+}
 
 /** agent-desktop commands that read no desktop. */
 const OFFLINE = new Set(['skills', 'version', 'help', '--help', '-h', '--version', '-V']);
@@ -179,12 +213,16 @@ async function macosAgentDesktop(binary: string, args: string[], io: CliIo, sess
 export async function desktopCommand(args: string[], io: CliIo, client: CoreClient, threadId: string): Promise<DesktopCliResult> {
   const [command = 'status', ...rest] = args;
   switch (command) {
-    case 'help': return { lines: [DESKTOP_HELP], value: { help: DESKTOP_HELP } };
+    case 'help': {
+      const help = await desktopHelp(client, threadId);
+      return { lines: [help], value: { help } };
+    }
     case 'status': {
       done(rest);
       const read = await client.call('desktop.status', { threadId });
-      const status = { ...read, session: withKind(read.session) };
-      return { lines: [...supportLines(status.support), ...(status.session ? sessionLines(status.session) : ['desktop: not started'])], value: status };
+      const status = { ...read, session: withKind(read.session), backend: read.backend ?? 'agent-desktop' };
+      const codex = status.backend === 'codex-computer-use';
+      return { lines: [...backendLines(status), ...(codex ? [] : supportLines(status.support)), ...(status.session ? sessionLines(status.session) : ['desktop: not started'])], value: status };
     }
     case 'start': {
       const wanted = size(rest);
@@ -219,7 +257,10 @@ export async function desktopCommand(args: string[], io: CliIo, client: CoreClie
       // Words after `--` are text (`type @ref -- --help`), never a request for help.
       const flags = rest.includes('--') ? rest.slice(0, rest.indexOf('--')) : rest;
       if (OFFLINE.has(command) || flags.includes('--help') || flags.includes('-h')) return agentDesktop(await agentDesktopBinary(io, client, threadId), args, io, null);
-      const { session: sent, support } = await client.call('desktop.status', { threadId });
+      const status = await client.call('desktop.status', { threadId });
+      const codex = status.computerUse?.support;
+      if (status.backend === 'codex-computer-use' && codex?.available) return computerUseCommand(command, rest, codex.platform, client, threadId);
+      const { session: sent, support } = status;
       const session = withKind(sent);
       // The policy can turn the desktop off while one runs: nothing more acts on it, only stop.
       if (!support.available) throw new Error(supportLines(support)[0]!);
@@ -231,4 +272,17 @@ export async function desktopCommand(args: string[], io: CliIo, client: CoreClie
       return agentDesktop(binary, args, io, session.env, session);
     }
   }
+}
+
+/** One Codex Computer Use command: text and image paths, the exit code 1 when the broker refused the action. */
+async function computerUseCommand(command: string, rest: string[], platform: 'macos' | 'windows', client: CoreClient, threadId: string): Promise<DesktopCliResult> {
+  const call = computerUseCall(command, rest, platform);
+  const result = await client.call('desktop.computerUse', { threadId, tool: call.tool, arguments: call.arguments });
+  const lines = resultLines(result);
+  if (call.json) {
+    const stdout = `${JSON.stringify(result)}\n`;
+    return { lines: [stdout.trimEnd()], value: result, output: { stdout, stderr: '', exitCode: result.isError ? 1 : 0 } };
+  }
+  if (!result.isError) return { lines, value: result };
+  return { lines, value: result, output: { stdout: '', stderr: `${lines.join('\n') || `${call.tool} failed`}\n`, exitCode: 1 } };
 }

@@ -18,6 +18,7 @@ export * from './browser-remote';
 export * from './mobile-devices';
 export * from './windows';
 export * from './desktop';
+export * from './codex-computer-use';
 export * from './agents';
 export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';

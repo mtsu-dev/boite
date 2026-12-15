@@ -678,14 +678,16 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (help) {
       // Device help describes the host's capabilities. It remains available
       // with the bundled version when run from a terminal or a core is down.
-      if (help[0] === 'device' && (io.env[AGENT_ENV.threadId] || parsed.thread || parsed.core)) {
+      if ((help[0] === 'device' || help[0] === 'desktop') && (io.env[AGENT_ENV.threadId] || parsed.thread || parsed.core)) {
         try {
           const target = targetOf(parsed, io.env);
           const { connect } = await families();
           client = await connect(target.url, target.token, { timeoutMs: 1000, client: { name: 'cli', version: CORE_VERSION } });
         } catch { /* Help is also available offline. */ }
       }
-      const text = await cliHelp(help, client?.core.version);
+      // Desktop help names the backend the conversation's next command uses.
+      const desktopThread = help[0] === 'desktop' && client ? (() => { try { return targetOf(parsed, io.env).threadId; } catch { return null; } })() : null;
+      const text = client && desktopThread ? await (await import('./desktop-cli.ts')).desktopHelp(client, desktopThread) : await cliHelp(help, client?.core.version);
       if (!help.length && !parsed.json) io.err(text + '\n');
       else print([text], { help: text });
       return 0;
@@ -701,7 +703,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const requestTimeoutMs = waits ? ((await families()).WAIT_MAX_S + 30) * 1000
       : isPluginCommandWord(parsed.positional[0]) ? PLUGIN_COMMAND_TIMEOUT_MS + 60_000
       : parsed.positional[0] === 'secret' ? 3_660_000
-      : parsed.positional[0] === 'window' ? (await families()).WINDOW_REQUEST_TIMEOUT_MS : undefined;
+      : parsed.positional[0] === 'window' ? (await families()).WINDOW_REQUEST_TIMEOUT_MS
+      // A Codex Computer Use command may wait on the owner's approval card (desktop/codex-computer-use/service.ts CALL_TIMEOUT_MS).
+      : parsed.positional[0] === 'desktop' ? 11 * 60_000 : undefined;
     const { connect } = await families();
     try {
       client = await connect(target.url, target.token, { client: { name: 'cli', version: CORE_VERSION }, ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }) });

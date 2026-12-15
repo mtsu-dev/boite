@@ -6,12 +6,59 @@
  * background of the user's session and the agent reaches only those.
  */
 
+import type { CodexComputerUsePlatform } from './codex-computer-use';
+
 /**
  * `x11`: a private display; nothing reaches the user's screen.
  * `windows`: a hidden desktop; no window, keyboard or mouse of the user's.
  * `macos`: the user's session, background apps only, no focus, keys or cursor.
+ * `session`: Windows with Codex Computer Use: the user's own desktop, where
+ * the broker sends real input, so apps start there and not on a hidden one.
  */
-export type VirtualDesktopKind = 'x11' | 'windows' | 'macos';
+export type VirtualDesktopKind = 'x11' | 'windows' | 'macos' | 'session';
+
+/**
+ * What drives the apps. `agent-desktop`: the accessibility tree through the
+ * agent-desktop CLI, on the desktop above. `codex-computer-use`: OpenAI's
+ * Codex Computer Use broker from the ChatGPT desktop app (Windows and macOS),
+ * which the core runs; no model runs in it, the agent chooses every action.
+ */
+export type DesktopBackend = 'agent-desktop' | 'codex-computer-use';
+
+/** Whether this machine has the official Codex Computer Use, and why not. */
+export type CodexComputerUseSupport =
+  | { available: true; platform: CodexComputerUsePlatform; version: string }
+  | { available: false; reason: string };
+
+/** Codex Computer Use as `desktop.status` reports it, present while the `codexComputerUse` setting is on. */
+export interface CodexComputerUseStatus {
+  support: CodexComputerUseSupport;
+  /** The broker the core runs for this conversation, or null until its first command and after a stop. */
+  broker: { startedAt: number; calls: number } | null;
+}
+
+/** A screenshot the broker returned, saved by the core as a file instead of text. */
+export interface CodexComputerUseImage {
+  /** Absolute path in the conversation's temporary folder. */
+  path: string;
+  mimeType: string;
+  bytes: number;
+}
+
+/** What one broker tool answered, with its images written to files. */
+export interface CodexComputerUseResult {
+  tool: string;
+  platform: CodexComputerUsePlatform;
+  /** The broker refused or failed the action; `text` says why. */
+  isError: boolean;
+  /** The text blocks of the answer, joined by blank lines. */
+  text: string;
+  images: CodexComputerUseImage[];
+  /** The broker's structured answer, each image in it replaced by `{ type: 'image', path }`. */
+  structured?: unknown;
+  /** The approval cards this call showed. */
+  approvals: number;
+}
 
 /** Whether this machine can start one, and why not, phrased for the person who would install the tools. */
 export interface VirtualDesktopSupport {
@@ -59,7 +106,17 @@ export const VIRTUAL_DESKTOP_APPS_MAX = 32;
 
 export interface DesktopRpcMethods {
   /** What this conversation's desktop runs, or null, and whether the machine can start one. */
-  'desktop.status': { params: { threadId: string }; result: { support: VirtualDesktopSupport; session: VirtualDesktopSession | null } };
+  'desktop.status': {
+    params: { threadId: string };
+    result: {
+      support: VirtualDesktopSupport;
+      session: VirtualDesktopSession | null;
+      /** What the next command drives the apps with. Missing from older cores: agent-desktop. */
+      backend?: DesktopBackend;
+      /** Present while the `codexComputerUse` setting is on: why it is not the backend, or the broker it runs. */
+      computerUse?: CodexComputerUseStatus;
+    };
+  };
   /** Starts the conversation's desktop, or returns the one it has. */
   'desktop.start': { params: { threadId: string; width?: number; height?: number }; result: { session: VirtualDesktopSession } };
   /**
@@ -76,6 +133,14 @@ export interface DesktopRpcMethods {
    * programs; unavailable when the download or the install failed.
    */
   'desktop.tool': { params: { threadId: string }; result: { path: string; version: string } };
+  /**
+   * One tool of the Codex Computer Use broker for the conversation, which the
+   * core starts on the first call and keeps until the desktop stops. Refused
+   * unless `desktop.status` names `codex-computer-use` as the backend. A
+   * request of the broker to use an app becomes the conversation's permission
+   * card; declined, or still open when the turn ends, the call fails.
+   */
+  'desktop.computerUse': { params: { threadId: string; tool: string; arguments: Record<string, unknown> }; result: CodexComputerUseResult };
 }
 
 /** The one problem with a desktop size, or null. */

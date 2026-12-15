@@ -1,4 +1,5 @@
 import { keepAwakeAvailable, keepAwakeCommands, posixKeepAwake } from './posix-keep-awake.ts';
+import { macosCodeSignature } from './code-signature.ts';
 import { availableParallelism, totalmem } from 'node:os';
 import { CgroupMemoryReader } from './linux-cgroup.ts';
 import { LinuxLoad, linuxMachineMemory, linuxStartKey, linuxStartedAt } from './linux-load.ts';
@@ -48,6 +49,7 @@ export function createPosixPlatform(
   return {
     ...(os === 'linux' ? { protectedExecution: new LinuxExecutionBoundary(), secretPipeRecipient: linuxSecretPipeRecipient } : {}),
     ...(os === 'linux' ? { serverUpdates: linuxServerUpdates(), androidServerUpdates: androidServerUpdates(), staleDataBinds: linuxStaleDataBinds } : {}),
+    ...(os === 'macos' ? { codeSignature: macosCodeSignature } : {}),
     tailscaleCli: () => findTailscaleCli(os),
     keepAwake: onLost => posixKeepAwake(keepAwakeCommands(os), onLost),
     keepAwakeAvailable: () => keepAwakeAvailable(os),
