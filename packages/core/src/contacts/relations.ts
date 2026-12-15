@@ -14,6 +14,7 @@ const RELATIONS = 'contacts:relations';
 /** Relations ended here the contact has not heard of yet, by its core id. */
 const ENDED = 'contacts:relations-ended';
 export const MAX_RELATIONS = 64;
+type NewRelation = Omit<ContactRelation, 'id' | 'createdAt'> & { id?: string };
 
 export class ContactRelations {
   readonly #core: Core;
@@ -51,8 +52,27 @@ export class ContactRelations {
   }
 
   /** `id` comes from the side that accepted, so both sides name the relation the same way. */
-  add(input: { id?: string; coreId: string; contact: string; local: { threadId: string; title: string }; remote: AgentContact; requestId: string }): ContactRelation {
+  add(input: NewRelation): ContactRelation {
+    return this.addMany([input])[0]!;
+  }
+
+  /** Check the incoming hand before replacing its waiting entry or publishing the contact. */
+  checkRoom(inputs: NewRelation[]): void {
+    if (!inputs.length) return;
+    const staged = this.list();
+    if (staged.length + inputs.length > MAX_RELATIONS) for (const input of inputs) this.#append(staged, input);
+  }
+
+  /** Stage a whole hand before saving. A full host must leave the member free to retry the same batch. */
+  addMany(inputs: NewRelation[]): ContactRelation[] {
     const relations = this.list();
+    const before = relations.length;
+    const result = inputs.map(input => this.#append(relations, input));
+    if (relations.length !== before) this.#save(relations);
+    return result;
+  }
+
+  #append(relations: ContactRelation[], input: NewRelation): ContactRelation {
     const same = relations.find(relation => relation.coreId === input.coreId && relation.local.threadId === input.local.threadId && relation.remote.threadId === input.remote.threadId);
     if (same) return same;
     if (relations.filter(relation => relation.coreId === input.coreId).length >= MAX_RELATIONS) {
@@ -63,7 +83,7 @@ export class ContactRelations {
       local: { threadId: input.local.threadId, title: input.local.title.slice(0, 200) }, remote: input.remote,
       requestId: input.requestId, createdAt: Date.now(),
     };
-    this.#save([...relations, relation]);
+    relations.push(relation);
     return relation;
   }
 
@@ -96,6 +116,27 @@ export class ContactRelations {
     const name = this.#core.contacts.known(coreId)?.name ?? 'the contact';
     this.end(relation => relation.coreId === coreId && relation.id === body.id, `Relation ended by ${name}`, false);
     return { ok: true };
+  }
+
+  /** The contact made relation `id` for a request this owner had cancelled: it never starts here, and the contact hears it ended. */
+  withdrawn(coreId: string, id: string): void {
+    const queue = this.#ended();
+    queue[coreId] = [...new Set([...(queue[coreId] ?? []), id])].slice(-MAX_RELATIONS);
+    this.#core.journal.setSetting(ENDED, queue);
+    this.#core.contacts.flush(coreId);
+  }
+
+  /**
+   * What `boite threads contacts` shows a thread: beside each contact, the
+   * threads of it this one is in relation with, at the address it writes to now.
+   */
+  destinations<T extends { name: string; coreId: string }>(threadId: string, contacts: T[]): (T & { relations?: { address: string; title: string }[] })[] {
+    const mine = this.list().filter(relation => relation.local.threadId === threadId);
+    return contacts.map(contact => {
+      const relations = mine.filter(relation => relation.coreId === contact.coreId)
+        .map(relation => ({ address: `${contact.name.replace(/\s+/g, '-')}/${relation.remote.threadId}`, title: relation.remote.title }));
+      return relations.length ? { ...contact, relations } : contact;
+    });
   }
 
   #ended(): Record<string, string[]> { return (this.#core.journal.getSetting(ENDED) as Record<string, string[]> | undefined) ?? {}; }

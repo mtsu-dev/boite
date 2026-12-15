@@ -196,10 +196,15 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'group.join': net('groups'),
   'group.invite': net('groups'),
   'group.ticket': net('groups'),
-  'contacts.invite': net('contacts'),
+  'contacts.invite': (values, params) => {
+    if (values.network?.contacts === false) return 'network.contacts';
+    if (params.lan === true && values.network?.lan === false) return 'network.lan';
+    return null;
+  },
   'contacts.join': net('contacts'),
   'contacts.grant': net('contacts'),
   'contacts.sendHuman': net('contacts'),
+  'contacts.message': net('contacts'),
   'contacts.decide': when('network.contacts', (values, params) => params.accept === true && values.network?.contacts === false),
   'contacts.decideMail': when('network.contacts', (values, params) => params.accept === true && values.network?.contacts === false),
   'contacts.tailscaleKey': when('network.contacts', (values, params) => params.key !== null && values.network?.contacts === false),

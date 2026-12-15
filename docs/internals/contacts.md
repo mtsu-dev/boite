@@ -37,41 +37,35 @@ yours only.
 
 ## Linking two owners
 
-Tailscale carries the link, with each owner keeping their own tailnet. The
-inviter shares one machine with the invitee through Tailscale's machine
-sharing; the invitee's tailnet sees that machine and nothing else of the
-inviter's. Only the inviter's machine is shared. The invitee's core dials it
-and keeps one link open, and the inviter's requests to the invitee travel on
-that link: Tailscale quarantines a shared machine, which answers connections
-but opens none, and the invitee exposes nothing.
+The [invitation guide](../contacts.md#link-with-someone) recommends an
+existing tailnet connection first. Only the inviter needs to be reachable.
+Between two tailscale.com tailnets the inviter can share one machine.
+Tailscale quarantines the shared machine, so the invitee opens the link
+and the inviter sends requests back over it.
 
-A share only reaches another tailscale.com tailnet. A Headscale tailnet, or a
-machine without Tailscale, never meets the inviter's coordination server:
-it can neither resolve nor reach the inviter's tailnet name. For such an
-invitee the inviter opens Boite's contact routes to the internet through
-Tailscale Funnel instead (below). Only the inviter must be reachable, so
-between a Headscale owner and a tailscale.com owner, the tailscale.com owner
-invites. A Headscale inviter can only invite someone on its own tailnet.
-
-1. The inviter's **Invite a contact** (`contacts.invite`) makes a one-time link
-   valid 24 hours: `boite://contact#` then the inviter's core id, signing
+1. **Invite** (`contacts.invite`) makes a one-time link valid for 24 hours.
+   It contains `boite://contact#` followed by the inviter's core id, signing
    key, sealing key, machine name (the group's name once the group has a
-   Mochis host, [below](#group-to-group)), tailnet URL, a one-time token and the
-   Tailscale share link. With a Tailscale API key stored
-   (`contacts.tailscaleKey`), the core creates the share itself
-   (`POST /api/v2/device/{id}/device-invites`, single use); without one the
-   invitation says so and the owner shares the machine from the Tailscale
-   admin console. The page offers three buttons: **On another Tailscale**
-   does the above, **Already on my Tailscale** (`contacts.invite` with
-   `share: false`) is for an invitee on the same tailnet, or one this
-   machine is already shared with: no share is made or asked for, the link
-   carries none and the invitee's Join card offers no share to accept.
-   **Elsewhere** (`internet: true`) is for an invitee on another network:
-   the link names `https://<machine>.<tailnet>.ts.net:8443`, Boite's contact
-   routes on Tailscale Funnel, and carries no share. On a tailnet whose names
-   are not under `ts.net` (Headscale) **On another Tailscale** and
-   **Elsewhere** are off, a line says the other owner invites, and the core
-   refuses both with that reason.
+   Mochis host, [below](#group-to-group)), URL, token and optional share.
+
+   - **Already on my Tailscale** sets `share: false`. There is no share to
+     create or accept. **On the same Wi-Fi or wired network** uses a private
+     address with `lan: true` and a version 2 invitation.
+   - **Elsewhere**, **We both do** asks for confirmation before sharing the
+     machine. With a Tailscale API key stored (`contacts.tailscaleKey`), the
+     core creates a single-use share (`POST /api/v2/device/{id}/device-invites`).
+     Without one the owner shares from the Tailscale admin console.
+   - **Elsewhere**, **Only me** asks for confirmation before using Funnel
+     (`internet: true`). The URL names `https://<machine>.<tailnet>.ts.net:8443`
+     and carries no share. A Headscale inviter can use the same tailnet or
+     LAN. For a remote contact on tailscale.com, that contact invites instead.
+
+   Concurrent opens share a lookup. With an API key the core reads devices
+   and policy in parallel. A failed policy read leaves the policy unknown.
+   The machine name and device id can be reused for 60 seconds on the same
+   tailnet IP. Changing the API key invalidates both. A missing device (404)
+   allows one new share attempt if a fresh lookup finds a different id.
+
    While invitations are open the page counts them beside **Cancel them**
    (`contacts.cancelInvites`), which spends every one unused: a link sent
    too widely, or one that leaked, creates no contact any more, and the
@@ -120,10 +114,10 @@ only: the inviter keeps no address for it). Two things keep it current
 (`contacts/origin.ts`):
 
 - Every `contact.sync` the inviter sends carries
-  `origin: { url?, internet? }`: its tailnet origin from the source an
-  invitation uses (`selfUrl(false)`, Tailscale read at most once a minute)
-  and its Funnel origin while the mounts are up. The invitee takes the one on
-  its own road (an `https` origin takes `internet`, any other `url`), checked
+  `origin: { url?, internet?, lan? }`. The first sync can proceed while
+  Tailscale looks up the name. The host sends another sync when it learns
+  the address. It only announces a local address to a LAN guest. The
+  invitee selects the address for its current transport, checked
   like an invitation's origin, only from the core it is the guest of, after
   the desk checked the signature and seal. The link it holds stays; the next
   dial goes to the new origin. An origin it would not dial is ignored and the
@@ -153,8 +147,8 @@ link, so the invitee sends them there (`{ t: 'req' }`, answered by `{ t:
 the same signature, seal, date and nonce checks. Before that, each request of
 the invitee opened a connection of its own, which through Funnel is a DNS
 lookup, a TCP and a TLS handshake through Tailscale's relay every time. An
-inviter from before this says no `caps` and is asked by POST as before, and an
-older invitee ignores the frame. A request the link does not carry (no answer
+older inviter sends no `caps`. The first flush waits up to 25 ms for the
+frame before falling back to POST. Older invitees ignore the frame. A request the link does not carry (no answer
 in 5 seconds, or the link closed) is asked once more at the inviter's address.
 
 The invitee keeps the link alive. Every 10 seconds it sends a WebSocket ping,
@@ -165,9 +159,9 @@ nothing told the invitee before and its contact stayed "connected" on a dead
 link until a restart. The inviter drops, after 50 seconds of silence, a guest
 that sends those pings; an older guest that sends none is left alone.
 
-A link that was carrying and is lost is dialed again at once, once in 5
-seconds; a dial that fails waits 2 seconds, then twice as long each time up to
-a minute.
+After a disconnect, the guest retries immediately at most once every 5
+seconds. Further transport failures start at 25 ms and explicit HTTP 403
+refusals at 500 ms. Each subsequent wait doubles up to one minute.
 
 ### Clocks
 
@@ -204,6 +198,70 @@ API key and says `restricted`, `open` or `unknown`; when `open`, it gives the
 lines that limit `autogroup:shared` to Boite's port. Boite never writes the
 policy.
 
+## Private local network invitations
+
+The inviter explicitly chooses a local link. A v2 invitation names a
+private IPv4 address and port. Earlier clients reject the version. The
+private listener in `contacts/lan.ts` serves only contact join, link and
+message routes while a local invitation or hosting contact needs it.
+Both network policies, the owner's switch and the listening address apply.
+Disabling `network.lan` disconnects local contacts on both hosts and guests.
+It blocks local invitations, joins and private address changes. Group
+requests skip private IPv4 addresses, including retries scheduled before
+the change. Other routes, such as Tailscale, remain available. Enabling
+the policy again resumes local links without another invitation.
+The guest checks the destination against a directly attached private
+network. There is no discovery broadcast. The ordinary contact signatures
+and sealing still apply. The local network can see addresses and timing.
+A local contact stays on the member with access to that network.
+
+## Direct messages
+
+The owners exchange `contact.message` after both ends advertise
+`directMessages: 1`. The owner methods in `contacts/rpc.ts` never wake
+a thread. `contacts/messages.ts` stores a local inbox and outbox in SQLite.
+Peer, direction and request id identify one message. A pending send may
+be cancelled until transmission starts. An interrupted send retains its
+id on reconnect. A receipt acknowledges storage, independently of reading.
+At 2,000 unread incoming messages per contact, the inbox returns
+`{ busy: true }` for new ids. The sender puts the message back in the
+pending queue. Its history marks the waiting message with `inboxFull`
+until the next attempt. It retries in order after 30 seconds, doubling the wait up
+to five minutes while the inbox stays full. The delay applies only to
+that message and resets on restart.
+The receiver still acknowledges an identical retry of a stored message, including
+the one that filled the inbox. Reading releases space without deleting mail.
+The chat marks mail read through the newest incoming message loaded in a
+visible tab, including when that message first appears on an earlier page.
+Removing the contact forgets the local history. During a group move the old
+holder waits for the Mochis host to acknowledge each batch before release.
+It records outgoing messages in flight in `contact_handoffs` before sending
+the batch. A late busy receipt on the old link cannot make those messages
+cancellable there, since the host may already have delivered them. The
+sender still sees the full-inbox notice while waiting to retry.
+If a transfer stalls, the two group members resume the copy even while
+the outside contact is offline. A retry with the same inbox token skips
+acknowledged batches. A new token starts over with duplicate suppression.
+The old holder compares grants, requests and conversations with its original copy
+before moving the link and again before deleting local data. If anything
+changed, it sends a fresh copy. The host applies late decisions to pending
+requests and notifies the asking thread once, even if the holder also
+forwards the same answer. If the conversations would exceed the limit of
+64 per contact, the host refuses the batch without adding any of them.
+It checks capacity before replacing a waiting entry with a new contact.
+The member keeps its copy and retries after space opens up.
+The host remembers which conversations came from that member in this
+transfer, so a retry can close one the member ended without reopening one
+the host ended or closing one the host started. The other owner keeps their
+history under the new contact identity.
+
+Agent conversations use the existing coordination journal. The owning core
+pages letters for the exact local thread and remote address through
+`contacts.topicHistory`. A group alias selects its member's client. Replies
+use `contacts.sendHuman` with the usual contact and project checks.
+Contact letters emit `contacts.updated` on send and status changes so the
+owner can follow a topic without a Chat subscription to that thread.
+
 ## Funnel, for another network
 
 **Elsewhere** runs the Tailscale CLI (`contacts/funnel.ts`): `funnel --bg
@@ -231,8 +289,8 @@ them down. Once no contact is hosted and no invitation is out, `serve
 record is cleared after every removal succeeded, else the next release or
 start tries again. A core that comes back on another port moves the mounts a
 hosted contact still dials to its new port, on the same public origin, and
-removes old ones left anywhere else, or all of them when nothing needs them. A client shows **Elsewhere**
-only when `contacts.get` answers `internet: true`: an older core reads only
+removes old ones left anywhere else, or all of them when nothing needs them. A client enables Funnel only
+when `contacts.get` answers `internet: true`. An older core reads only
 `share` and would share the machine instead.
 
 While the mounts are up, the core checks them from the internet
@@ -242,15 +300,15 @@ MagicDNS answers it with the tailnet address. So the core asks the name of
 the servers that hold the `ts.net` zone (`contacts/public-dns.ts`), or over
 DNS-over-HTTPS (`dns.google`, then `cloudflare-dns.com`) on a network that
 lets no DNS out, then posts to
-`/contacts/join` at one of the public addresses, TLS still named after the
-Funnel name. The join route's own refusal of a request naming no peer proves
+`/contacts/join` at up to two public addresses concurrently, using the
+Funnel name for TLS. The first matching response stops both probes. The join route's own refusal of a request naming no peer proves
 the request went through Funnel to this core; any other answer is
 `unreachable`. Tailscale usually publishes the name within minutes of turning
 Funnel on, and sometimes not until it is turned off and on again: still
 unpublished after 10 minutes, the core removes its mounts and puts them back
 once, then checks again; a repair that could not put them back is not counted
-and is tried again 10 minutes later. Checks run every 5 seconds for the first
-5 minutes after the mounts came up, then every 30 seconds, until one goes
+and is tried again 10 minutes later. After the initial check the delay starts at 50 ms and doubles
+up to 5 seconds. After 5 minutes checks run every 30 seconds until one goes
 through, for an hour at most. `contacts.get` gives the result as `funnel` (`checking`,
 `ready`, `unpublished`, `unreachable` or `unknown`, and `repaired`), null once
 the mounts are down. Under an Elsewhere link, the page says when the link is
@@ -493,8 +551,15 @@ sequenceDiagram
      handed each contact it took, at which admission (`contacts:handed`): a
      cancel that comes after it took the contact, on an answer to its ask
      that was already stale, removes the contact there too, with the grants
-     it came with. The contact keeps its own record of the Mochis host, as
-     after any removal. A contact
+     it came with. The host tracks grants by machine and project. A retry
+     removes grants withdrawn on the member, preserves independent grants,
+     and skips grants that the host revoked after the first copy. A fresh
+     owner grant has a new `grantedAt` and takes effect on the next hand.
+     If the host already had its own link, `mergedInto` records
+     that link's admission for retries. Cancelling the member's hand
+     withdraws the grants it brought and preserves the host's own link
+     and independent grants. The contact keeps
+     its own record of the Mochis host, as after any removal. A contact
      whose name does not resolve from the group (Funnel on another tailnet,
      the group on Headscale) moves this way, since only the Mochis host has to
      reach it. An older Mochis host that does not answer `seat` gets the move
@@ -509,11 +574,48 @@ sequenceDiagram
      list (below), so the Mochis host's Contacts mochi and `boite contacts view`
      show why the link stayed; the Contacts page shows only the member
      (`heldBy`).
-5. When it can, the contact re-keys everything to the Mochis host: the record
+5. A separate link to the Mochis host still requires a signed `contact.move`
+   before the member can copy messages. On a direct move, the contact
+   moves its history to the host's identity before acknowledging. A guest
+   seat acknowledges the reservation first. The host's hello commits that
+   seat and moves the history before the member starts copying.
+   For an independent link the member sends `prepare` on the first hand.
+   The host checks capacity and returns a merge id. It imports the snapshot
+   only when the member returns that id after the move, so a queued agent
+   request can only be retried under the new identity. If the move reply is lost, the
+   host asks the contact over its own link with `contact.move { check }`
+   and the random identifier of that hand. The contact confirms only a
+   completed move to that host at the same admission. It keeps the last
+   256 receipts in `contacts:move-receipts`. A request or message whose original
+   receipt was lost then matches its retry under the host's identity.
+   The host checks a lost reply this way only on a retry, and only when
+   either link reports `moveCheck`. The member also keeps the commit id in
+   `contacts:move-commits`, so it can repeat a commit the contact already
+   confirmed, and forgets it on release or when the host says the merge
+   changed. Between the move and the commit, the host answers the
+   contact's answer, cancellation or close for an id of the prepared
+   snapshot with a signed 503 (`contact handover in progress`), and does
+   the same for any letter or receipt it would refuse, since the grants
+   and relations behind its target arrive with the commit. A contact that
+   hears the hold on its link does not ask the host's address again. The
+   contact keeps that item queued, sends the items behind
+   it, and retries. A close waits behind the acceptance that opens its
+   relation. Such an id
+   arriving over the host's own link proves the contact followed, so the
+   member's next hand commits even for a contact without `moveCheck`. The
+   host holds for 7 days at most, like other queued contact work, and
+   only while the member is still in the group. A contact without
+   `moveCheck` stops its whole queue on a 503, so it is held only until
+   15 minutes after the member's last prepare; such an id arriving later
+   is refused but still proves the move. When the move fails on an
+   independent link, the member shows why it keeps the contact and keeps
+   retrying. A retry never extends the 7-day deadline. A committed retry
+   releases the member even when the contact is offline.
+6. When it can, the contact re-keys everything to the Mochis host: the record
    (trust, notes, grants and capabilities kept), requests, relations (the
    member's threads read `<thread>~<member prefix>` at the Mochis host, and the
    Mochis host's own threads, which the old host kept at its alias, go back to
-   their plain id), flags,
+   their plain id), messages, flags,
    the 7-day reply window, revoked projects, gateway mailboxes and the letters
    it holds. Then it drops the old link. The member forgets the contact only
    after that answer, keeping its flags; its relations with that contact now
@@ -610,9 +712,31 @@ Opening Contacts the first time, the page or the column, creates a built-in
 and Standardiste in French (`agents.builtin.ensure { kind: 'contacts' }`,
 from `operatorOnOpen` in `lib/operator.ts`), once for the group: on the
 Mochis machine, or with no Mochis role on the Settings machine, else on the
-window's machine ([machines](machines.md)). It is the switchboard: the
-one thread that sends, receives and settles requests. Its domain and
-instructions are Boite's; the owner renames it, picks its robot, model,
+window's machine ([machines](machines.md)). An exact target can go to an owner decision
+without a model turn. A follow-up to the same pair of connected threads
+uses ordinary mail and reports its delivery status. The Operator handles
+ambiguous requests.
+
+An owner can withdraw a pending request through `contacts.cancelRequest`
+on the machine that asked. The group relays the withdrawal through
+`contact.hand` to the Mochis host or the member holding the contact.
+A withdrawal arriving first prevents a late offer with that id from
+reopening the request. The holder sends `contact.cancel` to the contact.
+When a contact moves, the asking machine keeps its own threads' requests
+so the owner can still withdraw them there. It forwards withdrawals made
+while the move was in progress. An early withdrawal from the asking member
+also applies when the new host imports a request. If another request
+arrives during the move, the member keeps its copy and offers an updated
+snapshot before releasing the contact. Withdrawing a request ends only a
+conversation that request created. A late answer that reused a conversation
+marks it with `reusedRelation`. The new holder retries even when
+the previous holder never received a receipt for the original request.
+Group retries last up to seven days from withdrawal, including when a
+member needs an update to understand `withdraw`. Expiry stops retrying
+without telling the asking thread that the contact refused.
+
+The Operator's domain and instructions are Boite's. The owner renames
+it, picks its robot, model,
 effort and permission mode, pauses it or resets it. The group's own is never
 archived; a copy on another member is a spare the owner may archive
 ([built-in mochis](mochis.md#built-in-mochis)).
@@ -765,6 +889,10 @@ for this owner unless the contact is trusted here
 
 ## What an agent knows
 
+The agent command `boite threads contacts` includes the destinations
+already open to the calling thread. Naming only a contact never silently
+selects a conversation.
+
 Every turn of a thread that may reach a contact carries a short guide
 (`coordinationGuide` in `coordination-letter.ts`). With a Contacts mochi on
 this core, or on the group's Mochis host for a member that asks through it, the
@@ -855,6 +983,13 @@ Mochis host), `face.ts` (the name a contact reads) and `tailscale.ts`. `contacts
 owner-only for administration; `contacts.sendHuman` also permits paired devices.
 Agents call `collaboration.contacts` and `collaboration.ask`; the Contacts
 mochi's thread alone calls `contacts.bot.*`.
+
+Run `bun run bench/contacts-connect.ts --runs 5 --api-rtt-ms 40` for the
+contact connection benchmark. It uses isolated cores on loopback with a
+simulated API, silent MagicDNS, fake Funnel CLI and controlled link delays.
+The detection lag starts when the fixture publishes its name 30 ms after
+watching starts. It does not measure public DNS propagation.
+
 `packages/core/test/contacts.test.ts` links two cores over loopback, and
 `contacts-parts.test.ts` covers the pieces, the Tailscale client against a
 stubbed `fetch`. `contacts-group.test.ts` links a contact to one machine of a two-machine

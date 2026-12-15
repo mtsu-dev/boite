@@ -11,6 +11,7 @@
  */
 import { existsSync, lstatSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { minifySync } from 'rolldown/utils';
 import { buildKindOf, featureDefines } from '../../contracts/src/experiments.ts';
 import { stampedVersion } from './defines.ts';
 
@@ -31,7 +32,22 @@ const options: Omit<Bun.BuildConfig, 'entrypoints'> = {
   target: 'bun', outdir, sourcemap: 'none', minify: true,
   naming: { entry: '[name].[ext]' }, define: featureDefines(version),
 };
-await Bun.build({ ...options, entrypoints: [resolve(root, 'src/main.ts')], splitting: true, env: 'BOITE_RELEASE_*' });
+// Bun owns module resolution, splitting and identifier names. Fold the emitted
+// expressions with the same minifier as the UI, keeping Bun's loader directive.
+async function bundle(config: Bun.BuildConfig): Promise<void> {
+  const { outputs } = await Bun.build(config);
+  for (const file of outputs) {
+    if (file.kind !== 'entry-point' && file.kind !== 'chunk') continue;
+    const source = await file.text();
+    const result = minifySync(file.path, source, {
+      module: true, mangle: false, compress: { unused: false }, codegen: { legalComments: 'inline' },
+    });
+    if (result.errors.length) throw new Error(`${file.path}: ${result.errors[0]!.message}`);
+    const header = source.startsWith('// @bun\n') ? '// @bun\n' : '';
+    await Bun.write(file.path, header + result.code);
+  }
+}
+await bundle({ ...options, entrypoints: [resolve(root, 'src/main.ts')], splitting: true, env: 'BOITE_RELEASE_*' });
 
 // Desktop installers copy these workers beside the sidecar, outside core/.
 // Bundle each on its own so it can load without the core's split chunks.
@@ -41,5 +57,5 @@ const workers = [
   'src/platform/windows/guard-worker.ts',
   'src/platform/linux-tcp-worker.ts',
 ];
-for (const worker of workers) await Bun.build({ ...options, entrypoints: [resolve(root, worker)] });
+for (const worker of workers) await bundle({ ...options, entrypoints: [resolve(root, worker)] });
 console.log(`core bundle: ${buildKindOf(version)} build (${version})`);
