@@ -86,6 +86,7 @@ function makeCanvas(gl: unknown) {
 
 afterEach(() => {
   document.documentElement.removeAttribute('data-at-rest');
+  document.documentElement.removeAttribute('data-motion');
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
@@ -261,5 +262,28 @@ test('a backdrop nobody stirs eases to a stop and holds its last frame, and a ke
   window.dispatchEvent(new PointerEvent('pointermove', { clientX: 300, clientY: 200 }));
   expect(pending.size).toBe(1);
 
+  running!.stop();
+});
+
+test('Reduce animations stills a running backdrop on one frame and turning it off plays it again', async () => {
+  const { gl, drawArrays } = fakeGl();
+  makeCanvas(gl);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const pending = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { const id = nextId++; pending.set(id, cb); return id; });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => { pending.delete(id); });
+  const running = startBackdrop(document.querySelector('canvas')!, 'tunnel', { ready: () => {} });
+  expect(pending.size).toBe(1);
+
+  document.documentElement.dataset['motion'] = 'reduced';
+  await Promise.resolve();
+  expect(pending.size).toBe(0);
+  const still = drawArrays.mock.calls.length;
+  expect(still).toBeGreaterThan(0);
+
+  delete document.documentElement.dataset['motion'];
+  await Promise.resolve();
+  expect(pending.size).toBe(1);
   running!.stop();
 });

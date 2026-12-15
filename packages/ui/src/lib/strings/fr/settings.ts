@@ -265,6 +265,8 @@ export const fr: Translation = {
     chatWidthComfortable: 'Confortable',
     chatWidthWide: 'Large',
     chatWidthFull: 'Pleine',
+    reduceMotion: 'Réduire les animations',
+    reduceMotionHint: 'Sur cet appareil, les indicateurs, les pulsations et les images de la Prise en main restent fixes, et les panneaux s’ouvrent sans glisser. Désactivé, Boite suit le réglage du système.',
     backdrop: 'Fond des nouvelles conversations',
     backdropHint: 'Une scène animée derrière l’écran vide d’une nouvelle conversation, sur cet appareil. Un appareil qui demande moins d’animations reçoit une image fixe.',
     backdropOff: 'Aucun',

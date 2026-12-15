@@ -92,6 +92,17 @@ ones it started. Turn the switch off on the same page to stop it.
   the file executable.
 - An empty window on the NVIDIA proprietary driver: Boite already sets
   `WEBKIT_DISABLE_DMABUF_RENDERER=1` for you. A value you set yourself wins.
+- The window is slow or stutters: first turn on Reduce animations in
+  Settings, Appearance, which stills every animation, the Getting started
+  pictures included. If it is still slow, start Boite with one of these
+  variables set, from a terminal or in its launcher:
+  - `WEBKIT_DISABLE_DMABUF_RENDERER=1` draws the window without the DMA-BUF
+    renderer. It helps most on a computer without a working graphics driver.
+    The AppImage sets it for you; `WEBKIT_DISABLE_DMABUF_RENDERER=0` turns it
+    back on.
+  - `WEBKIT_DISABLE_COMPOSITING_MODE=1` draws without accelerated
+    compositing. It helps the AppImage about as much, and gains nothing with
+    the .deb.
 - No built-in browser in the side panel: the Linux app offers your system
   browser instead.
 - Dictation says it is unavailable: the Linux app cannot use the microphone.

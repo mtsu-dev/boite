@@ -1506,6 +1506,20 @@ file panel) keeps every wheel whatever the chord, and the edge scrollbars
 leave alone a wheel the zoom takes. The panel browser has separate zoom; plain
 browsers keep their native shortcut behavior.
 
+### Reduce animations
+
+Settings, Appearance, Reduce animations is a device preference, off by
+default, stored as `boite.motion` = `reduced` (`lib/motion.ts`). The boot
+script in `index.html` stamps `<html data-motion='reduced'>` before the first
+paint, like the theme; turning the switch off removes the attribute, so
+`prefers-reduced-motion` alone decides again. `styles/motion.css` gives the
+attribute the media query's cuts: zero durations, no transitions and
+`--loops: paused` for every endless animation (`render-cost.test.ts`).
+`glides()` reads both, so scripted motion follows: the new conversation
+background (`lib/backdrop/engine.ts`) draws one still frame and restarts when
+the attribute goes. Unlike the system setting, the switch also stills the
+tour's scenes on their last frame ([onboarding](onboarding.md#the-screens)).
+
 ### File attachments
 
 Desktop and paired devices can pick, paste or drop files. With

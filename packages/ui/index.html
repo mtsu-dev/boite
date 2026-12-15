@@ -64,6 +64,8 @@
         if (face !== 'inter') document.documentElement.dataset.font = face;
         var mono = localStorage.getItem('boite.font-mono');
         if (mono === 'jetbrains' || mono === 'system') document.documentElement.dataset.mono = mono;
+        // Reduce animations (lib/motion.ts): the first frame already holds still.
+        if (localStorage.getItem('boite.motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
         var preloadFont = function (file) {
           var preload = document.createElement('link');
           preload.rel = 'preload';

@@ -13,6 +13,9 @@ import { COLORS_KEY, colorMode, presetPalette, setPalette } from '../lib/theme-c
 import { appCss } from '../test/app-css';
 import { BACKDROP_STORAGE_KEY, backdrop } from '../lib/backdrop/choice.svelte';
 import { setExperiment } from '../lib/experiments';
+import { MOTION_STORAGE_KEY } from '../lib/motion';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 let running: Record<string, unknown> | null = null;
 
@@ -477,4 +480,47 @@ test('a theme shows on a small thread before it is picked: under the mouse or th
     flushSync();
     expect(pressed('palette-catppuccin')).toBe('true');
   } finally { document.documentElement.removeAttribute('style'); }
+});
+
+test('Reduce animations is off by default, stills the page on this device when on, and hands back to the system when off', () => {
+  delete document.documentElement.dataset['motion'];
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const toggle = document.querySelector<HTMLInputElement>('[data-testid=setting-motion]')!;
+  expect(toggle.checked).toBe(false);
+  expect(document.documentElement.dataset['motion']).toBeUndefined();
+  // One line of label; what it stills waits behind the info tip.
+  const row = toggle.closest('.setting-field')!;
+  expect(row.querySelector('.ui-label')!.textContent).toBe(strings.settings.reduceMotion);
+  expect(row.querySelector('.hint')).toBeNull();
+  expect(row.querySelector('[data-testid=setting-motion-info]')!.getAttribute('data-tip-text')).toBe(strings.settings.reduceMotionHint);
+
+  toggle.click();
+  flushSync();
+  expect(document.documentElement.dataset['motion']).toBe('reduced');
+  expect(localStorage.getItem(MOTION_STORAGE_KEY)).toBe('reduced');
+
+  // The next visit reads the stored choice.
+  unmount(running!, { outro: false });
+  running = mount(AppearancePage, { target: document.body, props: { store: { owner: true } as Store } });
+  flushSync();
+  const again = document.querySelector<HTMLInputElement>('[data-testid=setting-motion]')!;
+  expect(again.checked).toBe(true);
+  again.click();
+  flushSync();
+  expect(document.documentElement.dataset['motion']).toBeUndefined();
+  expect(localStorage.getItem(MOTION_STORAGE_KEY)).toBeNull();
+});
+
+test('index.html stamps a stored Reduce animations before the first paint, as it does the theme', () => {
+  const page = readFileSync(resolve('index.html'), 'utf8');
+  const boot = page.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  localStorage.setItem(MOTION_STORAGE_KEY, 'reduced');
+  delete document.documentElement.dataset['motion'];
+  new Function(boot)();
+  expect(document.documentElement.dataset['motion']).toBe('reduced');
+  localStorage.removeItem(MOTION_STORAGE_KEY);
+  delete document.documentElement.dataset['motion'];
+  new Function(boot)();
+  expect(document.documentElement.dataset['motion']).toBeUndefined();
 });

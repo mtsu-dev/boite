@@ -92,6 +92,16 @@ Any other reason the desktop app gives stays in English.
 Boite supplies missing archive and computer symbols automatically, including
 in messages you already sent.
 
+### Reduce animations
+
+Turn on Reduce animations in Settings, Appearance when the app feels slow or
+motion bothers you. Spinners and pulses stand still, panels open without
+sliding, the background scene of a new conversation shows a still picture and
+the Getting started pictures show their last frame instead of playing. The
+switch belongs to this device and is off at first. Off, Boite follows the
+reduced motion setting of your system, which stills everything but the
+Getting started pictures.
+
 ### The whip
 
 The Whip button sits with the buttons at the foot of the sidebar; a phone
