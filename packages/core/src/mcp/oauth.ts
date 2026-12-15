@@ -539,7 +539,7 @@ export class McpOAuth {
       const next = await protocol.refresh(record.tokenEndpoint, client, tokens.refreshToken, record.resource, AbortSignal.timeout(TOKEN_TIMEOUT_MS));
       const latest = this.#records().get(id);
       // Signed out or in again meanwhile: this renewal belongs to tokens that are gone.
-      if (latest?.tokens?.refreshToken !== tokens.refreshToken || latest.lost) {
+      if (!McpOAuth.#current(latest, tokens)) {
         void this.#revoke(record.revocationEndpoint, client, next);
         return this.#live(id)?.accessToken ?? null;
       }
@@ -554,7 +554,7 @@ export class McpOAuth {
     } catch (error) {
       // Signed out or in again meanwhile: the refusal or the failure was about tokens that are gone.
       const latest = this.#records().get(id);
-      if (latest?.lost || latest?.tokens?.refreshToken !== tokens.refreshToken) return this.#live(id)?.accessToken ?? null;
+      if (!McpOAuth.#current(latest, tokens)) return this.#live(id)?.accessToken ?? null;
       if (error instanceof protocol.OAuthError && ['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(error.code ?? '')) {
         this.#lose(id);
         return null;
@@ -562,6 +562,11 @@ export class McpOAuth {
       this.#errors.set(id, `Could not renew the sign-in: ${reasonOf(error)}`);
       return unusable ? null : stale;
     }
+  }
+
+  /** Still the sign-in a renewal started from: a new sign-in brings a new access token even when the server reuses its refresh token. */
+  static #current(latest: SignInRecord | undefined, tokens: Protocol.OAuthTokens): latest is SignInRecord {
+    return latest?.lost !== true && latest?.tokens?.accessToken === tokens.accessToken && latest.tokens.refreshToken === tokens.refreshToken;
   }
 
   /** The saved tokens were refused for good: they are dropped, and the server waits for a new sign-in. */

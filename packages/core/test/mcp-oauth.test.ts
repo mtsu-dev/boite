@@ -491,12 +491,20 @@ test('a late renewal never undoes a newer sign-in, a refused request that joins 
   const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
   expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
 
-  // The refused renewal answers after the user signed in again: the new sign-in stays.
+  // The refused renewal answers after the user signed in again, from a server that hands the same refresh token back: the new sign-in stays.
+  const reused = signInFile()[server.id]!.tokens!.refreshToken;
   upstream.revokeGrants();
   let held = holdRefresh(upstream);
   clock.advance(55 * MINUTE);
   await held.entered;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await realFetch(input, init);
+    if (!String(init?.body).includes('grant_type=authorization_code')) return response;
+    return Response.json({ ...await response.json() as object, refresh_token: reused });
+  }) as typeof fetch;
   expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+  globalThis.fetch = realFetch;
+  expect(signInFile()[server.id]!.tokens!.refreshToken).toBe(reused);
   let done = changed();
   held.release();
   await done;
