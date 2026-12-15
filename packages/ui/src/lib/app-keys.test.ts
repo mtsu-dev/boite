@@ -104,7 +104,11 @@ test('F6 and Shift+F6 walk the regions on screen, each on its open row, last mes
   expect(at().textContent).toBe('two');
   press(store, { key: 'F6' });
   expect(at().dataset.testid).toBe('composer-input');
+  // The field wears no ring, so the box does until the keys move on.
+  const box = document.querySelector<HTMLElement>('[data-region=composer]')!;
+  expect(box.hasAttribute('data-landed')).toBe(true);
   press(store, { key: 'F6' });
+  expect(box.hasAttribute('data-landed')).toBe(false);
   expect(at().textContent).toBe('y');
   // The tour is hidden: round to the sidebar.
   press(store, { key: 'F6' });

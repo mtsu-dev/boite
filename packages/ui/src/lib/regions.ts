@@ -65,13 +65,26 @@ export function stepRegion(step: 1 | -1): Region | null {
   return null;
 }
 
+/** A text field shows no ring, by design: the region's root wears it until the keyboard or the pointer moves on. */
+function landed(root: HTMLElement | null): true {
+  if (!root) return true;
+  root.dataset.landed = '';
+  const done = new AbortController();
+  const leave = () => { delete root.dataset.landed; done.abort(); };
+  root.addEventListener('input', leave, { signal: done.signal });
+  root.addEventListener('focusout', (event) => { if (!root.contains(event.relatedTarget as Node | null)) leave(); }, { signal: done.signal });
+  window.addEventListener('pointerdown', leave, { signal: done.signal, capture: true });
+  return true;
+}
+
 /** Puts the keyboard in one region, false when it is not on screen or took nothing. */
 export function focusRegion(region: Region): boolean {
-  if (region === 'composer') return focusComposer({ typing: true });
+  if (region === 'composer') return focusComposer({ typing: true }) && landed(rootOf('composer'));
   const root = rootOf(region);
   const target = root && (landing(region, root) ?? reachable(root));
   if (!target) return false;
-  target.focus({ preventScroll: region !== 'conversation' });
+  // Ringed even when the walk came from a click in the palette: the point is to show where the keys went.
+  target.focus({ preventScroll: region !== 'conversation', focusVisible: true });
   if (region === 'conversation') target.scrollIntoView?.({ block: 'nearest' });
   return document.activeElement === target;
 }
