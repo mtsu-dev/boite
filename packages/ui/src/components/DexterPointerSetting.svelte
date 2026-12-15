@@ -89,5 +89,8 @@
   @media (max-width: 480px) {
     .option { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }
     .icon { display: none; }
+    /* The key keeps the full width; its buttons go under it. */
+    .field { flex-wrap: wrap; }
+    .field input { flex-basis: 100%; }
   }
 </style>
