@@ -52,6 +52,8 @@ export async function joinContact(store: ContactStore, core: Core, link: string)
   const self = store.card();
   if (invite.coreId === self.coreId) throw invalidParams('link: this invitation is this core\'s own', { field: 'link' });
   if (store.has(invite.coreId)) throw refused('link: already a contact; remove it first to link again');
+  const holder = store.members.via(invite.coreId);
+  if (holder) throw refused(`link: already a contact of ${holder.name}, another machine of this group; open it from there`);
   if (core.coordination.trusted().some(peer => peer.coreId === invite.coreId)) throw refused('link: that core is already one of your machines');
   const release = store.reserve(invite.coreId);
   try {
@@ -182,6 +184,7 @@ export async function joinRequest(store: ContactStore, core: Core, request: Requ
     const existing = store.find(card.coreId);
     if (existing?.role === 'host') throw refused('card: already a contact of this core');
     // Contacts are trusted peers too: only another kind of peer is one of this owner's machines.
+    if (!existing && store.members.relayedOf(card.coreId).length > 0) throw refused('card: already a contact of another machine of this owner');
     if (!existing && core.coordination.trusted().some(peer => peer.coreId === card.coreId)) throw refused('card: that core is already one of this owner\'s machines');
     if (existing) {
       // This core joined the guest's own invitation meanwhile: one relationship stays.
