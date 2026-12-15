@@ -44,13 +44,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('a measure is slow when more than half its frames are, and a handful of frames says nothing', () => {
+test('a measure is slow when its median frame exceeds 50 ms, and a handful of frames says nothing', () => {
   expect(slowPace(Array<number>(40).fill(16.7))).toBe(false);
   expect(slowPace(Array<number>(40).fill(33.4))).toBe(false);
   expect(slowPace(Array<number>(20).fill(100))).toBe(true);
   // One long task in a smooth second is not a slow computer.
   expect(slowPace([...Array<number>(60).fill(16.7), 900])).toBe(false);
   expect(slowPace([400, 400, 400, 400])).toBe(false);
+});
+
+test('an even sample uses both middle frames and keeps motion at exactly 20 frames a second', () => {
+  const alternating = (pairs: number, high: number) => Array.from({ length: pairs }, () => [20, high]).flat();
+  expect(slowPace(alternating(25, 60))).toBe(false);
+  expect(slowPace(alternating(20, 80))).toBe(false);
+  expect(slowPace(alternating(20, 82))).toBe(true);
 });
 
 test('nothing is timed until an animation starts', () => {

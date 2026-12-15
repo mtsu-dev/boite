@@ -13,11 +13,13 @@ const STALL_MS = 1000;
 /** Fewer frames than this say nothing. */
 const MIN_FRAMES = 5;
 
-/** Whether more than half the frames of a measure were slow. */
+/** Whether the median frame took longer than the slow-frame threshold. */
 export function slowPace(frames: readonly number[]): boolean {
   if (frames.length < MIN_FRAMES) return false;
   const sorted = [...frames].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)]! > SLOW_FRAME_MS;
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+  return median > SLOW_FRAME_MS;
 }
 
 /**
