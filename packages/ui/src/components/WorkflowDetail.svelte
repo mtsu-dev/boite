@@ -120,10 +120,10 @@
 
 <style>
   .detail { min-height: 0; display: flex; flex-direction: column; }
-  header { flex: none; min-height: 48px; padding: 7px 12px 7px 9px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); }
+  header { flex: none; min-height: 52px; padding: 10px 12px 10px 10px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); }
   .title { flex: 1; min-width: 0; }
-  .body { flex: 1; min-height: 0; padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
-  .facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .body { flex: 1; min-height: 0; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+  .facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .facts li { overflow-wrap: anywhere; }
   .section-label { margin: 6px 0 0; }
   .instances { display: grid; gap: 2px; }
@@ -131,7 +131,7 @@
   .instance:hover, .instance:focus-visible { background: var(--color-hover); }
   .instance.chosen { background: var(--color-active); }
   .round { display: block; flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); }
-  .well { margin: 0; max-height: 220px; padding: 8px 10px; overflow: auto; border-radius: var(--radius-lg); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--text-sm); }
+  .well { margin: 0; max-height: 220px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-lg); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: var(--text-sm); }
   .well.mono { font-family: var(--font-mono); font-size: 13px; }
   .open { align-self: flex-start; margin-top: 6px; gap: 6px; }
   .muted { margin: 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
