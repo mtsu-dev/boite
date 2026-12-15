@@ -10,6 +10,7 @@ import { childEnv } from '../src/drivers/claude/query.ts';
 import { agentEnv } from '../src/providers/resolve.ts';
 import { mergeProxyModels, proxyKeyRevision, readSubscriptionProxyModels, subscriptionProxyCodexArgs, subscriptionProxyEnv } from '../src/subscription-proxy.ts';
 import { fillModelCapabilities, modelCapabilities } from '../src/drivers/model-capabilities.ts';
+import { openCodeSpeedModel } from '../src/subscription-proxy/opencode.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
 import { countEvents } from './event-count.ts';
@@ -790,6 +791,40 @@ for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerI
   }
   // A model the gateway says nothing about keeps what OpenCode gives it.
   expect(catalog['openrouter/unknown']).toEqual({ name: 'openrouter/unknown' });
+});
+
+for (const providerId of ['opencode', 'opencode-v2'] as const) test(`${providerId} runs a gateway model's speed tier as a twin that sends the tier`, async () => {
+  gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
+    return Response.json({ data: [
+      { id: 'openrouter/moonshotai/kimi-k3', name: 'Kimi K3', supported_endpoint_types: ['openai'], thinking: { levels: ['low', 'high'] },
+        capabilities: { speed: { options: [{ id: 'priority', label: 'Fastest providers first' }, { id: 'flex', label: 'Cheapest providers first' }] } } },
+      { id: 'mistral/mistral-small', supported_endpoint_types: ['openai'] },
+    ] });
+  } });
+  harness = await startTestCore({ settings: { subscriptionProxy: config(`http://127.0.0.1:${gateway.port}/v1`) } });
+  const provider = harness.core.providers.require(providerId);
+  const models = await readSubscriptionProxyModels(harness.core, provider);
+  expect(models?.[0]?.speeds).toEqual([{ id: 'priority', label: 'Priority' }, { id: 'flex', label: 'Flex' }]);
+  expect(models?.[1]?.speeds).toBeUndefined();
+  const env = subscriptionProxyEnv(harness.core, provider);
+  const catalog = JSON.parse(env['OPENCODE_CONFIG_CONTENT']!)[providerId === 'opencode' ? 'provider' : 'providers'].douane.models;
+  const base = catalog['openrouter/moonshotai/kimi-k3'];
+  // The twin is the model under another key: same scale, the real id and its tier on the wire.
+  expect(catalog['openrouter/moonshotai/kimi-k3@priority']).toEqual(providerId === 'opencode'
+    ? { ...base, id: 'openrouter/moonshotai/kimi-k3', options: { service_tier: 'priority' } }
+    : { ...base, modelID: 'openrouter/moonshotai/kimi-k3', body: { service_tier: 'priority' } });
+  expect(catalog['openrouter/moonshotai/kimi-k3@flex']).toBeDefined();
+  expect(Object.keys(catalog).filter(id => id.startsWith('mistral/'))).toEqual(['mistral/mistral-small']);
+  expect(openCodeSpeedModel(env, 'douane/openrouter/moonshotai/kimi-k3', 'priority')).toBe('douane/openrouter/moonshotai/kimi-k3@priority');
+  expect(openCodeSpeedModel(env, 'douane/openrouter/moonshotai/kimi-k3', null)).toBe('douane/openrouter/moonshotai/kimi-k3');
+  // A tier the model has no twin for, or a model off the gateway, is sent as it is.
+  expect(openCodeSpeedModel(env, 'douane/mistral/mistral-small', 'priority')).toBe('douane/mistral/mistral-small');
+  expect(openCodeSpeedModel(env, 'opencode/big-pickle', 'priority')).toBe('opencode/big-pickle');
+  // OpenCode lists the twins it was given; the picker shows them as the model's Speed row, not as models.
+  const native = ['douane/openrouter/moonshotai/kimi-k3', 'douane/openrouter/moonshotai/kimi-k3@priority', 'douane/openrouter/moonshotai/kimi-k3@flex', 'opencode/big-pickle']
+    .map(id => ({ id, name: id }));
+  expect(mergeProxyModels(native, models ?? [], provider.protocol).map(model => model.id))
+    .toEqual(['douane/openrouter/moonshotai/kimi-k3', 'opencode/big-pickle', 'douane/mistral/mistral-small']);
 });
 
 test('a catalog that names its speed tiers twice, under their old ids too, offers each tier once', () => {

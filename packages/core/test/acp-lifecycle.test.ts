@@ -35,6 +35,36 @@ test('ACP configuration fails when its target disappears during an injected-mode
   expect(requests).toBe(1);
 });
 
+test('an OpenCode gateway model at a speed tier runs as the twin the gateway block names, and back without one', async () => {
+  const sent: unknown[] = [];
+  const optionOn = (value: string): SessionConfigOption => ({
+    id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: value,
+    options: ['default', 'gateway/a/model', 'gateway/a/model@priority'].map(id => ({ value: id, name: id })),
+  });
+  const target: ControlTarget = {
+    sessionId: 'session',
+    agent: { request: async (method: string, params: { value: string }) => {
+      sent.push([method, params.value]);
+      return { configOptions: [optionOn(params.value)] };
+    } } as unknown as ClientContext,
+  };
+  const controls = new SessionControls(() => target);
+  controls.noteSession(null, [optionOn('default')], {}, true);
+  const config = { provider: { gateway: { models: { 'a/model': {}, 'a/model@priority': { id: 'a/model', options: { service_tier: 'priority' } } } } } };
+  const thread = { model: 'gateway/a/model', effort: null, speed: 'priority' as string | null };
+  const ctx = {
+    provider: { name: 'Fixture' }, thread,
+    accountEnv: { BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/', OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, log() {},
+  } as unknown as SessionContext;
+
+  await controls.applyConfig(ctx);
+  await controls.applyConfig(ctx);
+  thread.speed = null;
+  await controls.applyConfig(ctx);
+  // The tier moves the session once each way; an unchanged pick sends nothing again.
+  expect(sent).toEqual([['session/set_config_option', 'gateway/a/model@priority'], ['session/set_config_option', 'gateway/a/model']]);
+});
+
 for (const stopped of [false, true]) {
   test(`OpenCode 2 settles its ${stopped ? 'stopped' : 'running'} prompt before releasing the process and session`, async () => {
     const harness = await startTestCore();
