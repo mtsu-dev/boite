@@ -37,7 +37,13 @@
 
 {#if store.connection === 'ready'}
   <section class="found" aria-labelledby="onboarding-found-title" data-testid="onboarding-found">
-    <h2 id="onboarding-found-title" class="ui-label">{strings.onboarding.found.title}</h2>
+    <div class="heading">
+      <h2 id="onboarding-found-title" class="ui-label">{strings.onboarding.found.title}</h2>
+      {#if more > 0}
+        {#if open}<button type="button" class="ghost more" title={strings.onboarding.found.open} data-testid="onboarding-found-more" onclick={open}><span class="ui-label">{fill(strings.onboarding.found.more, { count: String(more) })}</span></button>
+        {:else}<p class="more" data-testid="onboarding-found-more"><span class="ui-label">{fill(strings.onboarding.found.more, { count: String(more) })}</span></p>{/if}
+      {/if}
+    </div>
     {#if found.length === 0}
       {#if open}
         <button type="button" class="ghost row" title={strings.onboarding.found.open} data-testid="onboarding-found-none" onclick={open}>
@@ -70,25 +76,22 @@
           </li>
         {/each}
       </ul>
-      {#if more > 0}
-        {#if open}<button type="button" class="ghost more" title={strings.onboarding.found.open} data-testid="onboarding-found-more" onclick={open}><span class="ui-label">{fill(strings.onboarding.found.more, { count: String(more) })}</span></button>
-        {:else}<p class="more" data-testid="onboarding-found-more"><span class="ui-label">{fill(strings.onboarding.found.more, { count: String(more) })}</span></p>{/if}
-      {/if}
     {/if}
   </section>
 {/if}
 
 <style>
-  .found { margin-top: var(--space-3); display: grid; gap: 2px; }
-  h2 { margin: 0 0 2px; font-size: var(--text-sm); font-weight: 500; color: var(--color-muted-foreground); }
-  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  .found { margin-top: var(--space-2); }
+  .heading { display: flex; align-items: center; justify-content: space-between; }
+  h2 { margin: 0; font-size: var(--text-sm); font-weight: 500; color: var(--color-muted-foreground); }
+  ul { list-style: none; margin: 0; padding: 0; }
   p { margin: 0; }
-  .row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 6px; border-radius: var(--radius-md); font-size: var(--text-sm); text-align: left; color: var(--color-foreground); }
+  .row { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--space-6); padding: 0 var(--space-1); border-radius: var(--radius-md); font-size: var(--text-sm); text-align: left; color: var(--color-foreground); }
   button.row { height: auto; justify-content: flex-start; font-weight: inherit; }
   .row :global(svg) { flex: none; }
   .name { flex: none; }
   .state { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; color: var(--color-muted-foreground); }
   .state.on :global(svg) { color: var(--color-success); }
   .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .more { justify-self: start; height: auto; min-height: 26px; padding: 2px 6px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .more { height: auto; min-height: var(--space-6); padding: 0 var(--space-1); font-size: var(--text-sm); color: var(--color-muted-foreground); }
 </style>

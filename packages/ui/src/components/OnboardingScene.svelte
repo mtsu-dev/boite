@@ -244,7 +244,9 @@
   .stage :global(svg) { flex: none; }
   .hold.chained { display: grid; }
   .hold.chained > * { grid-area: 1 / 1; min-width: 0; }
-  .hold.chained .body { display: flex; flex-direction: column; gap: 10px; align-self: center; }
+  .hold.chained .body { display: flex; flex-direction: column; gap: var(--space-2); align-self: center; }
+  /* Reserve the gap and two lines of dictation status while another part plays. */
+  .measure-scene.voice { padding-bottom: calc(var(--space-2) + 3em); }
   .measure-scene { visibility: hidden; pointer-events: none; align-self: center; }
   .measure-scene, .measure-scene :global(*) { animation: none !important; transition: none !important; }
   .stage p { margin: 0; }
@@ -252,7 +254,7 @@
   .chrome { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 5px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted-foreground); }
   .chrome-end { margin-left: auto; display: flex; }
   .author { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; }
-  .conversation { display: grid; gap: 6px; padding: 8px 14px 0; }
+  .conversation { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3) 0; }
   .message p { margin-top: 2px; }
   .user { justify-self: end; background: var(--color-active); border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-lg); padding: 5px 10px; max-width: 88%; }
   .assistant { padding-left: 3px; }
@@ -287,7 +289,7 @@
   .recording-live { animation: first var(--demo-duration) both; color: var(--color-accent); }
   .recording-done { position: absolute; inset: 8px 0 auto; animation: second var(--demo-duration) both; color: var(--color-success); }
   .record-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .waveform { width: 100%; height: 44px; margin-top: 4px; overflow: visible; }
+  .waveform { display: block; width: 100%; height: var(--space-8); margin-top: var(--space-1); overflow: visible; }
   .waveform rect { fill: var(--color-accent); transform-box: fill-box; transform-origin: center; animation: waveform calc(var(--demo-step) * 3) 5 alternate both; animation-delay: var(--beat); }
   .wave-axis { stroke: var(--color-edge); stroke-width: 1; }
   .draft-label { font-size: var(--text-xs); color: var(--color-muted-foreground); }

@@ -272,7 +272,7 @@
   .answer { display: grid; gap: 4px; }
   .answer strong { font-size: var(--text-base); font-weight: 600; line-height: 1.4; color: var(--color-foreground); }
   .answer span { font-size: var(--text-sm); line-height: 1.5; }
-  .voice-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .voice-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 3em; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .voice-setup progress { display: block; width: 100%; margin-top: 6px; accent-color: var(--color-accent); }
   .quiet-scene { margin: auto; }
   .rows { display: grid; }
