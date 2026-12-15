@@ -4,6 +4,7 @@
   import { untrack } from 'svelte';
   import { EXPERIMENT_SETTINGS, EXPERIMENT_STAGES, buildKindOf, featureRuns, isSettingExperiment, type SettingExperimentId } from '@boite/contracts';
   import { canFollowDesktop, desktopExperiments, experimentsBuild, followsDesktop, listedSwitches, readExperiments, setExperiment, setFollowDesktop, subscribeExperiments, type ExperimentId } from '../lib/experiments';
+  import { errorText } from '../lib/errors';
   import { experimentCopy } from '../lib/experiment-copy';
   import { loadAutoGoalSetting } from '../lib/auto-goal-entry';
   import { fill, strings } from '../lib/strings';
@@ -126,7 +127,11 @@
             onchange={(event) => void toggle(id, event.currentTarget)} />
         </label>
         {#if id === 'dexter-pointer' && store.owner && on(id)}
-          {#await import('./DexterPointerSetting.svelte') then part}<part.default {store} />{/await}
+          {#await import('./DexterPointerSetting.svelte') then part}
+            <part.default {store} />
+          {:catch error}
+            <p role="alert">{errorText(error)}</p>
+          {/await}
         {/if}
         {#if id === 'auto-goal' && store.owner && on(id)}
           {#await loadAutoGoalSetting() then part}

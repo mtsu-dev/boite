@@ -338,12 +338,14 @@ export class VirtualDesktops {
     const open = this.#sessions.get(threadId);
     const windows = open?.kind === 'windows' || open?.kind === 'session';
     const session = windows && (open.stopping || (open.kind === 'session' && backend !== 'codex-computer-use')) ? null : open;
+    const pointer = this.pointer.enabled() ? this.pointer.status(session?.kind ?? null, support.available ? null : noDesktop(support)) : null;
+    if (pointer && connection?.identity.principal !== 'owner') pointer.url = null;
     return {
       support,
       session: session ? this.#describe(session) : null,
       backend,
       ...(computerUse ? { computerUse } : {}),
-      ...(this.pointer.enabled() ? { pointer: this.pointer.status(session?.kind ?? null, support.available ? null : noDesktop(support)) } : {}),
+      ...(pointer ? { pointer } : {}),
     };
   }
 
@@ -356,6 +358,7 @@ export class VirtualDesktops {
       throw refused('this conversation runs under execution protection: what its desktop starts would run outside it', { threadId: thread.id });
     }
     const support = await this.#support();
+    if (this.#closed) throw refused('Boite is stopping', { threadId: thread.id });
     if (!support.available) throw refused(noDesktop(support), { threadId: thread.id });
     const session = this.#sessions.get(thread.id);
     return this.pointer.point(thread.id, session && !session.stopping ? session : null, params);

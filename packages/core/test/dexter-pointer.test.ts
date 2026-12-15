@@ -18,7 +18,8 @@ import type { MouseCommand } from '../src/desktop/pointer/player.ts';
 import { DexterPointer, KEY_FILE, LINUX_ONLY } from '../src/desktop/pointer/service.ts';
 import { VirtualDesktops } from '../src/desktop/service.ts';
 import { displayNumber, readCookie } from '../src/platform/x11-pointer.ts';
-import { DESKTOP_HELP } from '../src/desktop-cli.ts';
+import { connect } from '../src/client.ts';
+import { desktopCommand, DESKTOP_HELP } from '../src/desktop-cli.ts';
 import { echoThread, startTestCore, type TestCore } from './harness.ts';
 import { rejection } from './settle.ts';
 
@@ -273,9 +274,10 @@ describe('settings, key and service', () => {
     rmSync(dir, { recursive: true, force: true });
     const settings = { dexterPointer: true, dexterPointerUrl: '' };
     const fake = fakeDesktop();
-    const mac = new DexterPointer(fakeCore(settings), { platform: 'darwin', open: async () => fake.desktop });
+    const core = fakeCore(settings);
+    const mac = new DexterPointer(core, { platform: 'darwin', open: async () => fake.desktop });
     expect((await rejection(mac.point('thr', x11, { threadId: 'thr', instruction: 'Click OK' }))).reason).toMatchObject({ message: LINUX_ONLY });
-    const pointer = new DexterPointer(fakeCore(settings), { platform: 'linux', open: async () => fake.desktop, limits: { connectMs: 2_000, answerMs: 3_000 } });
+    const pointer = new DexterPointer(core, { platform: 'linux', open: async () => fake.desktop, limits: { connectMs: 2_000, answerMs: 3_000 } });
     expect((await rejection(pointer.point('thr', x11, { threadId: 'thr', instruction: 'Click OK', timeoutSeconds: 0 }))).reason).toMatchObject({ data: { field: 'timeoutSeconds' } });
     const server = serve([{ rows: [...press(0.5, 0.5, 2), ...move(0.5, 0.5, 2)], status: 'complete' }], { key: KEY });
     settings.dexterPointerUrl = server.url;
@@ -307,6 +309,36 @@ describe('settings, key and service', () => {
     const status = await owner.call('desktop.status', { threadId });
     expect(status.pointer).toMatchObject({ available: false, reason: 'no virtual desktop on this machine: missing xvfb' });
     owner.close();
+  });
+
+  test('agent status hides the Dexter address and a pending point cannot start during shutdown', async () => {
+    const url = 'ws://192.0.2.10:8765/ws';
+    harness = await startTestCore({ settings: { dexterPointer: true, dexterPointerUrl: url } });
+    const desktops = new VirtualDesktops(harness.core, { platform: 'linux', tools: () => ({ available: true }) });
+    (harness.core as { desktops: VirtualDesktops }).desktops = desktops;
+    const owner = await harness.connect();
+    const { threadId } = await echoThread(harness, owner);
+    const agent = await connect(harness.url, harness.core.agents.tokenFor(threadId));
+    const io = { cwd: harness.dataDir, env: {}, out: () => {}, err: () => {} };
+    try {
+      expect((await owner.call('desktop.status', { threadId })).pointer?.url).toBe(url);
+      const status = await desktopCommand(['status'], io, agent, threadId);
+      expect(status.value).toMatchObject({ pointer: { available: true, url: null } });
+      expect(status.lines).toContain('point: Dexter server, no key saved');
+      expect(JSON.stringify(status)).not.toContain(url);
+      const point = rejection(desktops.point({ threadId, instruction: 'Click OK' }));
+      await desktops.stopAll();
+      expect((await point).reason).toMatchObject({ message: 'Boite is stopping' });
+    } finally { agent.close(); owner.close(); }
+  });
+
+  test('point keeps all words after -- as instruction text', async () => {
+    const io = { cwd: tmpdir(), env: {}, out: () => {}, err: () => {} };
+    const client = { call: async (_method: string, params: unknown) => {
+      expect(params).toEqual({ threadId: 'thr', instruction: 'Click --until --timeout', timeoutSeconds: 5 });
+      return { end: 'complete', frames: 1, seconds: 1, steps: 1 };
+    } } as unknown as Parameters<typeof desktopCommand>[2];
+    await desktopCommand(['point', '--timeout', '5', '--', 'Click', '--until', '--timeout'], io, client, 'thr');
   });
 
   test('agentDesktop: false in the machine policy refuses point', async () => {

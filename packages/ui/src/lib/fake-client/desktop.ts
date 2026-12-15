@@ -1,4 +1,4 @@
-import { DESKTOP_POINT, RpcErrorCode, virtualDesktopCommandError, virtualDesktopSizeError } from '@boite/contracts';
+import { DESKTOP_POINT, experimentStartRefusal, RpcErrorCode, virtualDesktopCommandError, virtualDesktopSizeError } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { refusal } from './shared';
 import type { FakeContext, FakeMethods } from './context';
@@ -34,7 +34,7 @@ export function desktopMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
       // As the core: the Dexter pointer shows only while the owner's setting is on; the key never shows.
       const settings = ctx.settingsInForce();
       const pointer = settings.dexterPointer === true
-        ? { pointer: { available: false, reason: REASON, url: settings.dexterPointerUrl ?? null, keySaved: ctx.dexterKeySaved } }
+        ? { pointer: { available: false, reason: `no virtual desktop on this machine: ${off ? POLICY_REASON : REASON}`, url: ctx.bus.principal === 'owner' ? settings.dexterPointerUrl ?? null : null, keySaved: ctx.dexterKeySaved } }
         : {};
       return { support: { available: false, reason: off ? POLICY_REASON : REASON }, session: null, backend: 'agent-desktop', ...computerUse, ...pointer };
     },
@@ -86,6 +86,8 @@ export function desktopMethods(ctx: FakeContext): Pick<FakeMethods, Methods> {
         ctx.dexterKeySaved = false;
         return { keySaved: false };
       }
+      const problem = experimentStartRefusal('dexter-pointer', ctx.core.version);
+      if (problem) throw refusal(problem, { field: 'key' });
       if (typeof key !== 'string' || key.length < 1 || key.length > 4096 || !/^[\x21-\x7e]+$/.test(key)) {
         throw invalid('key: expected the server key, 1 to 4096 printable characters without spaces', { field: 'key' });
       }

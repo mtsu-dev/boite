@@ -68,7 +68,7 @@ export interface CodexComputerUseResult {
 export interface DesktopPointerStatus {
   available: boolean;
   reason?: string;
-  /** The server address in the settings, or null. */
+  /** The server address for the owner only. Null for other callers or when unset. */
   url: string | null;
   keySaved: boolean;
 }

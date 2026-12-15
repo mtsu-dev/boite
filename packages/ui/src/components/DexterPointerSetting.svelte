@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { KeyRound, Server } from '@lucide/svelte';
   import { dexterServerUrl } from '@boite/contracts';
+  import { errorText } from '../lib/errors';
   import { strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import InfoTip from './InfoTip.svelte';
@@ -24,6 +25,7 @@
   let validUrl = $derived(url.trim() === '' || dexterServerUrl(url.trim()) !== null);
 
   let key = $state('');
+  let keyError = $state('');
   let keySaved = $state<boolean | null>(null);
   let saving = $state(false);
   $effect(() => {
@@ -50,7 +52,10 @@
     try {
       keySaved = (await client.call('desktop.pointerKey', { key: value })).keySaved;
       key = '';
-    } catch { /* the field keeps what was typed */ } finally { saving = false; }
+      keyError = '';
+    } catch (error) {
+      keyError = errorText(error);
+    } finally { saving = false; }
   }
 </script>
 
@@ -66,6 +71,7 @@
     <label for="{uid}-key" class="name"><span class="ui-label">{strings.settings.dexterPointerKey}</span><InfoTip topic={strings.settings.dexterPointerKey} text={strings.settings.dexterPointerKeyHint} /></label>
     <span class="field">
       <input id="{uid}-key" type="password" autocomplete="off" data-testid="dexter-pointer-key" disabled={saving} bind:value={key}
+        aria-invalid={!!keyError} aria-describedby={keyError ? `${uid}-key-error` : undefined} oninput={() => { keyError = ''; }}
         placeholder={keySaved ? strings.settings.dexterPointerKeySaved : strings.settings.dexterPointerKeyNone} />
       <button type="button" class="small" data-testid="dexter-pointer-save-key" disabled={saving || key.trim() === ''} onclick={() => void saveKey(key.trim())}>
         <span class="ui-label">{strings.settings.dexterPointerSaveKey}</span>
@@ -76,6 +82,7 @@
         </button>
       {/if}
     </span>
+    {#if keyError}<p class="field-error" id="{uid}-key-error" role="alert">{keyError}</p>{/if}
   </div>
 {/if}
 
@@ -85,6 +92,7 @@
   .name { display: flex; align-items: center; gap: 4px 8px; color: var(--color-foreground); font-size: var(--text-base); font-weight: 500; }
   .field { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .field input { flex: 1; min-width: 0; }
+  .field-error { grid-column: 1 / -1; margin: 0; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
   input[aria-invalid='true'] { border-color: var(--color-danger); }
   @media (max-width: 480px) {
     .option { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }

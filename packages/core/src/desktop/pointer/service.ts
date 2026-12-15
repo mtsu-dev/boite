@@ -174,7 +174,7 @@ export class DexterPointer {
     }
   }
 
-  /** Ends the conversation's play: its buttons go up before the call returns `stopped`. */
+  /** Requests a stop. The play releases its buttons in its finally block. */
   stop(threadId: string): void {
     this.#runs.get(threadId)?.abort();
   }

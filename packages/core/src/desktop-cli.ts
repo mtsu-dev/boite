@@ -89,7 +89,7 @@ function pointerLines(status: DesktopStatus): string[] {
   const pointer = status.pointer;
   if (!pointer) return [];
   if (!pointer.available) return [`point unavailable: ${pointer.reason ?? 'no reason given'}`];
-  return [`point: Dexter server ${pointer.url}, ${pointer.keySaved ? 'key saved' : 'no key saved'}`];
+  return [`point: Dexter server${pointer.url ? ` ${pointer.url}` : ''}, ${pointer.keySaved ? 'key saved' : 'no key saved'}`];
 }
 
 /** agent-desktop commands that read no desktop. */
@@ -319,7 +319,10 @@ async function pointCommand(rest: string[], client: CoreClient, threadId: string
       const value = rest[++at];
       if (value !== 'done' && value !== 'release') throw new Usage('desktop point --until takes done (the server says the instruction is done) or release (the first button release)');
       until = value;
-    } else words.push(word === '--' ? '' : word);
+    } else if (word === '--') {
+      words.push(...rest.slice(at + 1));
+      break;
+    } else words.push(word);
   }
   const instruction = words.filter(Boolean).join(' ').trim();
   if (!instruction) throw new Usage('desktop point needs an instruction, such as: boite desktop point "Click the Save button"');

@@ -215,7 +215,7 @@ export async function playPointer(options: PlayOptions): Promise<DesktopPointRes
       await link.opened(limits.connectMs, signal);
     } catch (error) {
       // The browser API hides the HTTP status of a refused upgrade: ask once more over HTTP to tell a refused key from no server.
-      if (error instanceof PointerError && error.field === 'dexterPointerUrl' && await keyRefused(options.url, options.key)) {
+      if (error instanceof PointerError && error.field === 'dexterPointerUrl' && link.closed && await keyRefused(options.url, options.key)) {
         throw new PointerError('the Dexter server refused the key (HTTP 401 or 403); the owner sets it in Settings > Experiments > Dexter pointer', 'key');
       }
       throw error;

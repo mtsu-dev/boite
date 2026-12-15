@@ -82,8 +82,13 @@ export class X11Connection {
     try { cookie = readCookie(readFileSync(target.xauthority), number); } catch (error) { throw new Error(`cannot read the desktop's Xauthority ${target.xauthority}: ${(error as Error).message}`); }
     if (!cookie) throw new Error(`the desktop's Xauthority ${target.xauthority} holds no MIT-MAGIC-COOKIE-1 for display :${number}`);
     const connection = new X11Connection();
-    await connection.#connect(`/tmp/.X11-unix/X${number}`, cookie);
-    return connection;
+    try {
+      await connection.#connect(`/tmp/.X11-unix/X${number}`, cookie);
+      return connection;
+    } catch (error) {
+      connection.#socket?.terminate();
+      throw error;
+    }
   }
 
   async #connect(path: string, cookie: Uint8Array): Promise<void> {
