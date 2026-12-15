@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { KEYBINDING_COMMANDS, parseChord } from '@boite/contracts';
-import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordLabel, chordParts, commandForKey, isMac, matchesChord, matchesWheel, resolveBindings } from './keybindings';
+import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordLabel, chordParts, commandForKey, isMac, matchesChord, matchesWheel, resolveBindings, terminalKey } from './keybindings';
 import { setLocaleSetting } from './i18n.svelte';
 
 function key(init: KeyboardEventInit): KeyboardEvent {
@@ -261,8 +261,12 @@ test('the keyboard-only moves have free defaults on every platform, none on Supe
       expect(others, id).toEqual([]);
     }
   }
-  // Ctrl+L stays the shell's clear screen in a terminal.
-  expect(resolveBindings({}, false)['focus-composer'].keys[0]?.when).toBe('outside-terminal');
+  // A terminal's program keeps every one of these keys: Ctrl+L its clear screen, F6 and Alt with an arrow its own.
+  const table = resolveBindings({}, false);
+  for (const id of moves) expect(table[id].keys.map(key => key.when), id).toEqual(['outside-terminal']);
+  for (const init of [{ key: 'F6' }, { key: 'F6', shiftKey: true }, { key: 'ArrowDown', altKey: true }, { key: 'ArrowUp', altKey: true, shiftKey: true }, { key: 'PageDown', altKey: true, ctrlKey: true }, { key: 'l', ctrlKey: true }]) {
+    expect(terminalKey(table, new KeyboardEvent('keydown', init), false).page, init.key).toBeNull();
+  }
 });
 
 test('Alt with Up or Down walks the conversations, with Shift those waiting for the user', () => {

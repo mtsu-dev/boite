@@ -68,16 +68,16 @@ const DEFAULT_BINDINGS: Record<KeybindingCommand, KeybindingEntry> = {
   'composer-attach': null,
   // Back to the message box from anywhere; a terminal keeps Ctrl+L, its clear screen.
   'focus-composer': [{ key: 'mod+l', when: 'outside-terminal' }],
-  // The desktop's key for the next pane of a window.
-  'region-next': 'f6',
-  'region-previous': 'shift+f6',
+  // The desktop's key for the next pane of a window. These moves leave a terminal's program its keys: Ctrl+J gets out first.
+  'region-next': [{ key: 'f6', when: 'outside-terminal' }],
+  'region-previous': [{ key: 'shift+f6', when: 'outside-terminal' }],
   // Alt alone: GNOME keeps Ctrl+Alt with an arrow for its workspaces. On a Mac the box gives up Option's caret moves.
-  'thread-previous': 'alt+up',
-  'thread-next': 'alt+down',
-  'waiting-previous': 'alt+shift+up',
-  'waiting-next': 'alt+shift+down',
-  'project-previous': 'mod+alt+pageup',
-  'project-next': 'mod+alt+pagedown',
+  'thread-previous': [{ key: 'alt+up', when: 'outside-terminal' }],
+  'thread-next': [{ key: 'alt+down', when: 'outside-terminal' }],
+  'waiting-previous': [{ key: 'alt+shift+up', when: 'outside-terminal' }],
+  'waiting-next': [{ key: 'alt+shift+down', when: 'outside-terminal' }],
+  'project-previous': [{ key: 'mod+alt+pageup', when: 'outside-terminal' }],
+  'project-next': [{ key: 'mod+alt+pagedown', when: 'outside-terminal' }],
   // The Nth thread of the sidebar, top to bottom as it is drawn.
   'thread-1': 'alt+1',
   'thread-2': 'alt+2',
