@@ -251,6 +251,7 @@
   });
 
   $effect(() => {
+    if (whips) return;
     const watched = sources.flatMap((source) => source.store.client ? [{ source, client: source.store.client }] : []);
     if (watched.length === 0) return;
     const timers = new Map<Machine, ReturnType<typeof setTimeout>>();

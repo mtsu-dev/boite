@@ -81,7 +81,7 @@ export function whipMethods(ctx: FakeContext): Pick<FakeMethods, 'whips.record' 
       if (threadId === null) { ledger(ctx).push({ at, threadId: null, title: null, projectId: null, providerId: null, model: null }); return { at }; }
       const thread = ctx.threads.get(threadId);
       if (!thread) throw new RpcFailure({ code: RpcErrorCode.NotFound, message: `threadId: no thread ${threadId}`, data: { field: 'threadId' } });
-      ledger(ctx).push(thread.incognito
+      ledger(ctx).push(thread.incognito || thread.incognitoParent
         ? { at, threadId: null, title: null, projectId: null, providerId: null, model: null }
         : { at, threadId, title: thread.title, projectId: thread.projectId, providerId: thread.providerId, model: thread.model });
       return { at };

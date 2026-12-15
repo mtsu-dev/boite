@@ -54,8 +54,9 @@ The owner sees deleted conversations by name, as on the Usage page. A paired
 device sees only the conversations still listed (`VISIBLE_THREAD_ROWS`); the
 others count in its `unattributed`.
 
-Both methods are in `DEVICE_METHODS`: the Whip and the Usage page exist on a
-phone, and the core, not the caller, reads the title and model it stores.
+Both methods are in `DEVICE_METHODS`. A paired browser with a wide sidebar
+can crack the Whip. A phone can read the tally in Usage even though its
+sidebar has no Whip button. The core reads the title and model it stores.
 
 ## The page
 

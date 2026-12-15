@@ -25,7 +25,8 @@ today, on every machine, after the tokens: `4.2M tokens today - 12 whips`.
 The count starts again at midnight. Every crack is still kept: Usage, Whip
 shows them per day, conversation and model ([usage](usage.md#the-whip)).
 Like project names, the choice is kept by the app you set it in. The switch
-shows while the Whip is on in Settings, Appearance.
+shows while the Whip is on in Settings, Appearance, or while the switch
+itself is on.
 
 The switch belongs to the computer the desktop app runs on: only the desktop
 app sets the status, on that computer, and another machine of your group

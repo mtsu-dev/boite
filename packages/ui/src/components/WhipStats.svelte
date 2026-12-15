@@ -78,8 +78,9 @@
   });
 
   // A crack thrown over this page lands in the tally a moment later: a flurry reads once.
+  const cracksAtOpen = untrack(() => whipTally.cracks);
   $effect(() => {
-    if (whipTally.cracks === 0) return;
+    if (whipTally.cracks === cracksAtOpen) return;
     const timer = setTimeout(() => untrack(() => load(sources, range)), CRACK_SETTLE_MS);
     return () => clearTimeout(timer);
   });
@@ -108,7 +109,7 @@
 </script>
 
 <div class="whips settings-stack" data-testid="whip-stats" aria-busy={reading}>
-  {#each [...failed.values()] as failure (failure)}
+  {#each [...failed] as [machine, failure] (machine)}
     <p class="failure" role="alert">{fill(strings.usage.failed, { error: failure })}</p>
   {/each}
 
