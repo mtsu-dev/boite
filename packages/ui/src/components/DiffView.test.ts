@@ -38,8 +38,9 @@ test('a diff over 1,000 rows opens to the rows in its box: the line in view stay
   const newText = Array.from({ length: count }, (_, index) => `const line${index} = ${index + 1};`).join('\n');
   const rows = diffRows(oldText, newText);
   const marks = wordMarks(rows);
-  // No layout in jsdom: a 320 px box under 4 px of padding, every seventh line wrapped to two.
-  const height = (row: Element) => (Number(row.querySelector('.num')!.textContent) % 7 === 0 ? 36 : 18);
+  // No layout in jsdom: a 320 px box under 4 px of padding, every seventh row twice as tall.
+  setDiffPref('wrap', false);
+  const height = (row: Element) => diffPrefs.wrap ? 54 : (Number(row.querySelector('.num')!.textContent) % 7 === 0 ? 36 : 18);
   const box = () => document.querySelector<HTMLElement>('[data-testid=diff-view] .rows')!;
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -89,6 +90,13 @@ test('a diff over 1,000 rows opens to the rows in its box: the line in view stay
     expect(Array.from(slot.querySelectorAll('mark.word')).map((mark) => mark.textContent)).toEqual((marks.get(row) ?? []).map(([start, end]) => text.slice(start, end)));
   }
   expect(box().querySelector('mark.word')).not.toBeNull();
+
+  // With wrapping turned on, every line now takes three rows. The spacer must use the new heights too.
+  box().scrollTop = 0;
+  setDiffPref('wrap', true);
+  await settle();
+  expect(placed().end).toBeCloseTo(rows.length * 54);
+  expect(drawn()).toBeLessThan(60);
 });
 
 test('a growing panel opens a long diff whole, as before', () => {

@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
   import { diffCounts, diffRows, diffRowsOf, splitRows, type DiffRow, type DiffSource } from '../lib/diff';
   import { diffPrefs } from '../lib/diff-prefs.svelte';
   import { markHtml, markText, wordMarks } from '../lib/diff-words';
@@ -65,8 +66,6 @@
   });
   /** The heights of the rows drawn before the button, read as it opens them, so the row in view stays put. */
   let seed: Map<string, number> | null = null;
-  /** A row not read yet: their mean once read, about one line of code before. */
-  let estimate = $state(20);
   /** Bumped when the code face changes: every height read so far is stale. */
   let faces = $state(0);
   /** Row heights by row index, gap rows included. New rows, width, face or wrapping measure them again. */
@@ -77,6 +76,21 @@
     return heights;
   });
 
+  /** Estimate unseen rows once per layout, from the folded rows or the first new window. */
+  let estimate = $derived(measured.size ? [...measured.values()].reduce((sum, height) => sum + height, 0) / measured.size : 20);
+  $effect(() => {
+    if (!windowed || measured.size) return;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled || !rowsBox) return;
+      const drawn = rowsBox.querySelectorAll('[data-window-key]');
+      let total = 0;
+      for (const row of drawn) total += row.getBoundingClientRect().height;
+      if (total > 0) estimate = total / drawn.length;
+    });
+    return () => { cancelled = true; };
+  });
+
   function expand(): void {
     if (!grow && !split && rows.length > WINDOW_ROWS && rowsBox) {
       const heights = new Map<string, number>();
@@ -84,10 +98,7 @@
         const height = node.getBoundingClientRect().height;
         if (height > 0) heights.set(String(index), height);
       });
-      if (heights.size > 0) {
-        seed = heights;
-        estimate = [...heights.values()].reduce((sum, height) => sum + height, 0) / heights.size;
-      }
+      if (heights.size > 0) seed = heights;
     }
     expanded = true;
   }
