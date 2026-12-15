@@ -8,7 +8,8 @@
 # --appimage installs the Linux AppImage in your home even where apt could install the .deb;
 # --dry-run downloads and checks the file, then prints the steps without installing anything.
 # Every line below sits in a function and the braced last line calls main, so a download cut short runs nothing.
-# BOITE_INSTALL_API_BASE, BOITE_INSTALL_DOWNLOAD_BASE, BOITE_INSTALL_OS and BOITE_INSTALL_ARCH exist for the tests only.
+# BOITE_INSTALL_API_BASE, BOITE_INSTALL_DOWNLOAD_BASE, BOITE_INSTALL_OS, BOITE_INSTALL_ARCH and BOITE_INSTALL_APPS_DIR
+# exist for the tests only.
 
 set -eu
 
@@ -265,18 +266,37 @@ install_appimage() {
   finished "start Boite from your applications menu or run $target"
 }
 
+# Runs a step through sudo when the Applications folder is not writable by this user.
+admin() {
+  if [ -w "$apps_dir" ]; then step "$@"; else step sudo "$@"; fi
+}
+
 install_dmg() {
+  apps_dir=${BOITE_INSTALL_APPS_DIR:-/Applications}
+  app=$apps_dir/Boite.app
+  # Siblings in the same folder, so each swap is a rename and the old app stays until the new one is complete.
+  staged=$apps_dir/.Boite.app.installing
+  previous=$apps_dir/.Boite.app.previous
   mount_point=$tmp/mount
   step mkdir -p "$mount_point"
   step hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$mount_point" "$tmp/$file"
   [ "$dry_run" = 1 ] || mounted=1
-  if [ -w /Applications ]; then
-    step rm -rf /Applications/Boite.app
-    step ditto "$mount_point/Boite.app" /Applications/Boite.app
-  else
-    step sudo rm -rf /Applications/Boite.app
-    step sudo ditto "$mount_point/Boite.app" /Applications/Boite.app
+  admin rm -rf "$staged" "$previous"
+  if ! admin ditto "$mount_point/Boite.app" "$staged"; then
+    admin rm -rf "$staged" || true
+    fail "could not copy Boite.app to $apps_dir; the installed Boite is unchanged"
   fi
+  had_app=0
+  if [ -e "$app" ]; then
+    had_app=1
+    admin mv "$app" "$previous"
+  fi
+  if ! admin mv "$staged" "$app"; then
+    if [ "$had_app" = 1 ]; then admin mv "$previous" "$app" || true; fi
+    admin rm -rf "$staged" || true
+    fail "could not move the new Boite.app into $apps_dir; the installed Boite is unchanged"
+  fi
+  admin rm -rf "$previous"
   step hdiutil detach -quiet "$mount_point"
   mounted=0
   finished "start Boite from Applications or run: open -a Boite"

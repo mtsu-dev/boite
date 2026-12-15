@@ -104,7 +104,7 @@ afterAll(() => {
   if (scratch) rmSync(scratch, { recursive: true, force: true });
 });
 
-async function run(variant: Variant, os: string, arch: string, args: string[], options: { stubs?: boolean; script?: string } = {}) {
+async function run(variant: Variant, os: string, arch: string, args: string[], options: { stubs?: boolean; script?: string; path?: string; env?: Record<string, string> } = {}) {
   const home = mkdtempSync(join(scratch, 'home-'));
   const env: Record<string, string | undefined> = { ...process.env };
   delete env.BOITE_CHANNEL;
@@ -114,11 +114,12 @@ async function run(variant: Variant, os: string, arch: string, args: string[], o
     env: {
       ...env,
       HOME: home,
-      PATH: options.stubs ? `${stubs}:${process.env.PATH}` : process.env.PATH,
+      PATH: options.path ? `${options.path}:${process.env.PATH}` : options.stubs ? `${stubs}:${process.env.PATH}` : process.env.PATH,
       BOITE_INSTALL_API_BASE: `${base}/${variant}/api`,
       BOITE_INSTALL_DOWNLOAD_BASE: `${base}/${variant}/dl`,
       BOITE_INSTALL_OS: os,
       BOITE_INSTALL_ARCH: arch,
+      ...options.env,
     },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -215,6 +216,39 @@ describe.skipIf(!POSIX)('install.sh', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toBe('boite-install: unknown option --beta; expected --nightly, --appimage, --dry-run or --help\n');
   });
+
+  // macOS with hdiutil and ditto mocked: the old app stays in place until the new one is complete.
+  function macStubs() {
+    const dir = mkdtempSync(join(scratch, 'mac-'));
+    const tool = (name: string, body: string) => {
+      writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(dir, name), 0o755);
+    };
+    tool('hdiutil', 'if [ "$1" = attach ]; then while [ "$1" != -mountpoint ]; do shift; done; mkdir -p "$2/Boite.app/Contents"; echo new > "$2/Boite.app/Contents/version"; fi');
+    // A failing copy leaves half an app behind, as an interrupted ditto does.
+    tool('ditto', 'mkdir -p "$2/Contents"; [ -z "$FAIL_DITTO" ] || exit 1; cp -R "$1/." "$2"');
+    tool('mv', `case "$1" in *.installing) [ -z "$FAIL_SWAP" ] || exit 1 ;; esac; exec ${Bun.which('mv')} "$@"`);
+    tool('sudo', 'echo "called $0" >&2; exit 99');
+    const apps = join(dir, 'Applications');
+    mkdirSync(join(apps, 'Boite.app', 'Contents'), { recursive: true });
+    writeFileSync(join(apps, 'Boite.app', 'Contents', 'version'), 'old\n');
+    return { dir, apps };
+  }
+
+  for (const [name, env, code, version] of [
+    ['replaces the old app once the copy is complete', {}, 0, 'new'],
+    ['keeps the old app when the copy fails', { FAIL_DITTO: '1' }, 1, 'old'],
+    ['puts the old app back when the swap fails', { FAIL_SWAP: '1' }, 1, 'old'],
+  ] as const) {
+    test(`macOS ${name}`, async () => {
+      const mac = macStubs();
+      const result = await run('ok', 'macos', 'arm64', [], { path: mac.dir, env: { ...env, BOITE_INSTALL_APPS_DIR: mac.apps } });
+      expect(result.stderr).not.toContain('called');
+      expect(result.code).toBe(code);
+      expect(readFileSync(join(mac.apps, 'Boite.app', 'Contents', 'version'), 'utf8')).toBe(`${version}\n`);
+      expect(readdirSync(mac.apps)).toEqual(['Boite.app']);
+    });
+  }
 
   // A cut in the last line once ran `main` without its arguments, so a piped --dry-run installed for real.
   test('a download cut short runs nothing', async () => {
