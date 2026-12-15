@@ -462,13 +462,14 @@ would go through the DevTools protocol instead, which is not built.
 
 ### How it plays
 
-The client is a TypeScript port of the parts of Dexter's `vla_client` and
-`vla_protocol` (protocol 106) that a thin client needs, under
-`packages/core/src/desktop/pointer/`, with their Apache 2.0 notice:
-`msgpack.ts` (the codec), `protocol.ts` (the messages, each field checked and
-named in an error), `player.ts` (the step player, mouse policy and cursor
-deadzone) and `client.ts` (the session). Everything loads with the first
-`point`, never at core startup. One play is one WebSocket connection:
+Three files in `packages/core/src/desktop/pointer/` port parts of Dexter's
+`vla_protocol` and `vla_client` to TypeScript and carry its Apache 2.0 notice.
+`protocol.ts` checks message fields in protocol 106 and names them in errors.
+`player.ts` handles the steps, mouse policy and cursor deadzone. `client.ts`
+runs the session. Boite's `msgpack.ts` provides the MessagePack codec.
+
+The first `point` command loads these files. Each instruction uses one
+WebSocket connection:
 
 1. `config` (protocol 106, platform `linux`, no features), then
    `server_config`: control rate, request stride, play thresholds. The client
