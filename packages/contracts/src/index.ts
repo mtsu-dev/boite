@@ -64,6 +64,7 @@ import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
 import type { ThreadFolderRpcMethods } from './thread-folder';
 import type { ThreadSnoozeRpcMethods } from './thread-snooze';
+import type { JobWakeRpcMethods } from './job-wakes';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -87,6 +88,7 @@ export * from './projects';
 export * from './threads';
 export * from './thread-folder';
 export * from './thread-snooze';
+export * from './job-wakes';
 export * from './rewind';
 export * from './thread-moves';
 export * from './owner-thread';
@@ -182,6 +184,7 @@ export interface RpcMethods extends
   ThreadsRpcMethods,
   ThreadFolderRpcMethods,
   ThreadSnoozeRpcMethods,
+  JobWakeRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,

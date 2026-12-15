@@ -27,6 +27,7 @@ export const fr: Translation = {
     average: '{name} · {count} comptes',
     entryStatus: { ready: 'Prêt', cooldown: 'En pause', error: 'Erreur', disabled: 'Désactivé' },
     creditOf: '{remaining} sur {limit}',
+    creditLeft: '{amount} restants',
     creditUsed: '{used} utilisés',
     where: 'Où tourne la passerelle',
     remote: 'Passerelle distante', local: 'Douane sur cette machine',

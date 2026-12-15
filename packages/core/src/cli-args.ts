@@ -220,9 +220,11 @@ export function parse(argv: string[]): Parsed {
     else if (arg === '--platform' && parsed.positional[0] === 'device' && parsed.positional[1] === 'open') parsed.positional.push(arg, next());
     else if (arg === '--shutdown' && parsed.positional[0] === 'device' && parsed.positional[1] === 'close') parsed.positional.push(arg);
     else if (arg === '--yes' && parsed.positional[0] === 'server' && parsed.positional[1] === 'channel') parsed.positional.push(arg);
-    else if (arg === '--details' && ((parsed.positional[0] === 'workflow' && parsed.positional[1] === 'show')
+    else if (arg === '--details' && ((parsed.positional[0] === 'workflow' && (parsed.positional[1] === 'show' || parsed.positional[1] === 'status'))
       || (parsed.positional[0] === 'delegate' && ['list', 'status'].includes(parsed.positional[1] ?? '')))) parsed.positional.push(arg);
     else if (Object.hasOwn(CONTEXT_FLAGS, arg)) parsed.context = { ...parsed.context, [CONTEXT_FLAGS[arg as keyof typeof CONTEXT_FLAGS]]: next() };
+    // `thread show` prints a summary; agents asking it for the whole conversation want `threads read`.
+    else if (arg === '--full' && parsed.positional[0] === 'thread' && parsed.positional[1] === 'show') throw new ShortUsage('thread show has no --full; read the whole conversation with boite threads read <thread>', 'thread', 'show');
     else if (arg.startsWith('--')) throw usage(`unknown flag ${arg}`);
     else parsed.positional.push(arg);
   }
@@ -245,10 +247,12 @@ const MOCHI_WORDS: ReadonlySet<string> = new Set(['mochi', 'bot', 'agent']);
  * mean the same, and `agents <x>` is `threads <x>`. Mochis' brains and the
  * user's notes still name the old ones; help shows only the new. The code
  * keeps `bot` as the command's name, so that is what all three become.
+ * `workflow status` is `workflow show`, the verb agents guess most.
  */
 export function canonicalCommand(positional: string[]): string[] {
   const [command, action] = positional;
   if (command !== undefined && MOCHI_WORDS.has(command)) return ['bot', ...positional.slice(1)];
+  if (command === 'workflow' && action === 'status') return ['workflow', 'show', ...positional.slice(2)];
   if (command === 'agents') return ['threads', ...positional.slice(1)];
   if (command === 'settings' && action !== undefined && MOCHI_WORDS.has(action)) return ['settings', 'bot', ...positional.slice(2)];
   return positional;

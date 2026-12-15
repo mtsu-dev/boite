@@ -86,6 +86,7 @@ export function registerModules(core: Core): void {
   core.router.register('brain.commands', () => mergeCommands(core.brain.commands(), pluginSlashCommands(core.plugins.installedPlugins())));
   core.router.register('brain.configure', params => core.brain.configure(params));
   core.router.register('brain.sync', () => core.brain.sync());
+  core.router.register('brain.linkSkills', params => core.brain.linkSkills(params));
   registerHookMethods(core);
   registerSecretMethods(core);
   registerDesignMethods(core);
