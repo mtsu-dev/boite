@@ -324,10 +324,11 @@ export class VirtualDesktops {
     // Only while the setting is on: off, nothing of the ChatGPT app is looked at.
     const computerUse = this.computerUse.enabled() ? await this.computerUse.status(threadId) : undefined;
     const backend = computerUse?.support.available ? 'codex-computer-use' : 'agent-desktop';
-    // Never a desktop being stopped, nor the user's own desktop unless Codex Computer Use is the
-    // backend: the CLI would run agent-desktop on it, without an approval card.
+    // On Windows never hand agent-desktop the user's own desktop. Elsewhere status
+    // keeps reporting the desktop until its processes and folder are gone.
     const open = this.#sessions.get(threadId);
-    const session = open && !open.stopping && (open.kind !== 'session' || backend === 'codex-computer-use') ? open : null;
+    const windows = open?.kind === 'windows' || open?.kind === 'session';
+    const session = windows && (open.stopping || (open.kind === 'session' && backend !== 'codex-computer-use')) ? null : open;
     return {
       support,
       session: session ? this.#describe(session) : null,
