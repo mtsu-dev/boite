@@ -141,8 +141,9 @@ ${PLUGIN_HELP}
   threads find <words>           locate threads by words of their chat, title,
                                  project, branch or model
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)
-  threads send <thread> <text>   message it; --wait blocks for its answer
-  threads reply <message-id> <text>
+  send <to> <text>               write to a thread or your parent, steer a subagent
+                                 or answer a message id. --wait waits for a coordination
+                                 reply only. Use delegate wait for a child's result.
   threads log <thread>           what you and that thread said to each other
   threads wait [thread]          the next message (--timeout <s>, default 90)
   threads inbox                  every exchange and its delivery state
@@ -154,7 +155,7 @@ ${PLUGIN_HELP}
   contacts [help]                the Contacts mochi's own commands
 ${BOT_HELP}
   team <command>                 a mochi's teams: post, read, propose (boite team help)
-  --request-id <id>              reuse to retry threads send|reply or delegate spawn|send
+  --request-id <id>              reuse to retry send or delegate spawn
   delegate models                models, reasoning levels and speeds a subagent can use
                                  (--refresh: read again; --machine <name>: another
                                  machine's, for thread new or spawn --machine --model)
@@ -178,9 +179,6 @@ ${BOT_HELP}
                                  from zero (--send-changes sends them what changed,
                                  --request-file <path> replaces the request)
   delegate council table <id>    the "Council review" section with every round's scores
-  delegate send <thread-id> <text>
-                                 steer or reuse a subagent, or ask the parent;
-                                 to a subagent that asks something, the answer
   delegate stop [thread-id]      stop one subagent or council (cnl_...), or all of them
   delegate resume [thread-id]    continue stopped subagents, or one, and the
                                  workflows a pause or a restart held

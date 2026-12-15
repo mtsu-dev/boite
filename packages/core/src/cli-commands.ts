@@ -13,7 +13,7 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'help', 'mcp',
   // cli.ts
   'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'goal', 'issue',
-  'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'server', 'settings', 'show',
+  'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'send', 'server', 'settings', 'show',
   'state', 'status', 'task', 'team', 'thread', 'threads', 'todo', 'transcripts', 'view', 'where', 'window', 'workflow', 'plugin',
   // control-cli.ts
   'questions', 'answer', 'permissions', 'allow', 'deny',
@@ -63,6 +63,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   const [command, action] = parsed.positional;
   if (isControlCommand(parsed)) return true;
   if (command === 'projects') return true;
+  // `boite send` from a terminal queues the owner's prompt in the thread it names.
+  if (command === 'send') return true;
   // What the user sees is the owner's own to read from a terminal: no thread is needed.
   if (command === 'state') return true;
   // BoiteOS names the thread a job of it ended for: `threads job-wake <thread-id> <job-id>`.

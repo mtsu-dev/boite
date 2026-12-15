@@ -590,6 +590,7 @@ boite goal track
 boite threads inbox
 boite threads find <words>
 boite threads read <thread> [--last <n>] [--before <ms>] [--entry <id> [--tool <id>] [--offset <n>]]
+boite send <thread>|<message-id>|<subagent>|<parent> <text> [--wait] [--timeout <s>]
 boite threads send <thread> <text> [--wait] [--timeout <s>]
 boite threads reply <message-id> <text> [--wait] [--timeout <s>]
 boite threads log <thread>
@@ -651,6 +652,10 @@ machine's thread of the same id. `threads read` reads a finished thread under
 the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
 refused.
+
+With `boite send`, `--wait` waits for a coordination reply and `--timeout`
+limits that wait in seconds. Delegation and mochi steering return immediately.
+Use `boite delegate wait <thread-id>` for a child's result.
 
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation
