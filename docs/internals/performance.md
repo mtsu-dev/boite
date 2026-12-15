@@ -1607,6 +1607,10 @@ limits expensive work while streaming, typing and scrolling:
 - A closed fold's body skips its content once the close transition has run
   (`content-visibility: hidden`), so a group opened once no longer weighs on
   every layout of its row.
+- A long finished tool output is drawn in its card's one `pre` as chunks of
+  whole lines, each `content-visibility: auto` with its line count in `lh` as
+  its estimated height, so a log arriving lays out only the chunks near the
+  view. Short, live or unbroken output stays one text node.
 - Entrance animations run for arriving messages, rather than history remounts.
 - The outline rail updates once per frame and animates transforms. Message
   heights come from `ResizeObserver`; reading anchors are captured after the
