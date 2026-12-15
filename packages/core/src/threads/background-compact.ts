@@ -4,7 +4,7 @@ import { prepareHistoryImages } from '../attachments.ts';
 import { stepTail, type HistoryInput, type PartPlace, type TailAnchor } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { getDriver, releaseThread } from '../drivers/index.ts';
-import type { DriverCapabilities, EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
+import type { EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import { messageOf } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -258,18 +258,24 @@ export class BackgroundCompaction {
    * context's size: the thread never shows a compaction turn, and `due` swaps
    * the copy in as soon as it is ready (`AutoCompaction.recheck`). A prompt
    * sent meanwhile runs on the original session, and the copy waits for the
-   * next pause, its tail carried as after any copy. False when no copy can
-   * start: the thread compacts the usual way.
+   * next pause, its tail carried as after any copy. An agent already compacting
+   * in the background owns the pause until the limit. False asks the thread
+   * to compact the usual way.
    */
   startIdle(thread: ThreadSummary): boolean {
     if (this.#copies.has(thread.id) || !this.enabled(thread)) return false;
+    const limit = this.limit(thread);
+    const tokens = contextTokens(thread.context);
+    // Leave the native summary alone below the limit, even without a checkpoint
+    // or while background work prevents a swap. At the limit retain the fallback.
+    if (limit !== null && tokens !== null && this.#ownBackground(thread, tokens, limit)) return tokens < limit;
     // A swap would be refused while that work runs, and the copy wasted.
     if (this.#backgroundWork(thread.id)) return false;
     const turn = this.#core.journal.lastTurn(thread.id, true);
     if (turn === null || turn.status !== 'done') return false;
     const source = this.#source(thread, turn);
     if (source === null) return false;
-    return this.#launch(thread, this.limit(thread), source.tokens, source.checkpoint, { turnId: turn.id, afterPart: null }, true);
+    return this.#launch(thread, limit, source.tokens, source.checkpoint, { turnId: turn.id, afterPart: null }, true);
   }
 
   /**
@@ -479,7 +485,7 @@ export class BackgroundCompaction {
    */
   #launch(thread: ThreadSummary, limit: number | null, tokens: number, checkpoint: { sessionId: string; entry: string }, anchor: TailAnchor, idle = false): boolean {
     if (this.#closed || this.#core.stopping) return false;
-    if (!idle && (limit === null || tokens >= limit || !nearLimit(tokens, limit))) return false;
+    if (!idle && (limit === null || tokens >= limit || !nearLimit(tokens, limit) || this.#ownBackground(thread, tokens, limit))) return false;
     if (thread.archived || thread.incognito || thread.sessionId !== checkpoint.sessionId || (thread.sessionResumeAt ?? null) !== null) return false;
     if ((this.#failures.get(thread.id) ?? 0) >= BACKGROUND_COMPACT.maxFailures || this.threads.compactRefusal(thread) !== null) return false;
     const provider = this.#core.providers.get(thread.providerId);
@@ -487,9 +493,6 @@ export class BackgroundCompaction {
     if (provider.protocol !== 'echo' && provider.protocol !== 'claude-sdk' && getDriver(provider.protocol).forkSession === undefined) return false;
     let account: Account;
     try { account = this.#core.accounts.require(thread.accountId); } catch { return false; }
-    // The agent compacts in the background by itself from the start of the band (Codex): a copy there would only race it.
-    // Its own compaction needs the limit; with none, or at an idle moment below the band, the copy is Boite's.
-    if (limit !== null && tokens >= BACKGROUND_COMPACT.startRatio * limit && this.#ownBackground(provider, account, thread)) return false;
     const copy: Copy = {
       source: {
         sessionId: checkpoint.sessionId, generation: thread.sessionGeneration ?? 0, providerId: thread.providerId, accountId: thread.accountId,
@@ -509,11 +512,12 @@ export class BackgroundCompaction {
     return true;
   }
 
-  /** Whether the thread's agent compacts in the background by itself (`DriverCapabilities.ownBackgroundCompaction`). */
-  #ownBackground(provider: ProviderDescriptor, account: Account, thread: ThreadSummary): boolean {
-    let own: DriverCapabilities['ownBackgroundCompaction'];
-    try { own = getDriver(provider.protocol).capabilities?.ownBackgroundCompaction; } catch { return false; }
-    return own !== undefined && own(provider, this.#core.accounts.accountEnv(account, provider, thread));
+  /** With no native threshold in effect, or below it, the copy is Boite's. */
+  #ownBackground(thread: ThreadSummary, tokens: number, limit: number): boolean {
+    if (tokens < BACKGROUND_COMPACT.startRatio * limit) return false;
+    const provider = this.#core.providers.get(thread.providerId);
+    if (provider === undefined) return false;
+    try { return getDriver(provider.protocol).capabilities?.ownBackgroundCompaction?.(thread.id) === true; } catch { return false; }
   }
 
   /** Where the copy forks the session: the end of `turn`, in the driver's own terms. Null when it cannot. */
@@ -631,6 +635,7 @@ export class BackgroundCompaction {
       // Its process ends with the turn, and the native threshold has nothing to do in a compaction.
       warmProcessMinutes: 0,
       autoCompactTokens: () => null,
+      backgroundCompaction: undefined,
       // Nothing the copy reports belongs to the thread: its commands, tasks and context are the thread's own.
       commands: () => undefined,
       background: () => undefined,

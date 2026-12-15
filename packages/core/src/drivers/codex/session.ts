@@ -118,10 +118,15 @@ export class CodexSession {
 
   constructor(
     readonly key: string,
+    private readonly asyncPercent: number | null,
     private warmMs: number,
     private readonly onEnded: (session: CodexSession) => void,
     previousClosed: Promise<void> = Promise.resolve(),
   ) { this.#writer = new CodexWriter(previousClosed); }
+
+  ownsBackgroundCompaction(): boolean {
+    return this.asyncPercent !== null && this.#served.provider === 'openai' && !this.#closing && !this.#ended && !this.#drainingUsage;
+  }
 
   /** Reusable only while the process is up and the turn asks for the very same setup. */
   usable(key: string, warmMs: number): boolean {
@@ -150,9 +155,7 @@ export class CodexSession {
 
   exiting(): Promise<void> | null { return this.#ended ? null : this.#exitReport?.pending ?? null; }
 
-  busy(): boolean {
-    return this.#turns.busy;
-  }
+  busy(): boolean { return this.#turns.busy; }
 
   attach(turn: CodexTurn, warmMs: number): void {
     this.#retention.beginTurn();
@@ -412,9 +415,7 @@ export class CodexSession {
   async #initialize(ctx: SessionContext, executable: string, args: string[]): Promise<CodexRpc> {
     this.#initializing = true;
     try {
-      // Codex's own background compaction, read once per process: a changed limit or switch reopens it (`sessionKey`).
-      const background = asyncCompactionArgs(ctx.provider, ctx.accountEnv, ctx.backgroundCompaction?.(), ctx.thread.context?.window ?? null);
-      args = [...await subscriptionProxyCodexArgs(args, ctx.accountEnv), ...background];
+      args = [...await subscriptionProxyCodexArgs(args, ctx.accountEnv), ...asyncCompactionArgs(this.asyncPercent)];
       for (let attempt = 1; ; attempt += 1) {
         if (this.#closing || this.#active?.isStopped) throw new Error('the codex startup was stopped');
         this.#exitCode = null;

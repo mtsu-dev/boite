@@ -673,6 +673,9 @@ describe('background compaction', () => {
     try {
       const threadId = await setUp(client);
       await turn(client, threadId, 'x'.repeat(760));
+      // A turn-end moment inside the band must not open a blocking compaction.
+      await waitFor(() => !h.core.threads.autoCompact.planned(threadId));
+      expect(await compactions(client, threadId)).toHaveLength(0);
       await turn(client, threadId, 'z'.repeat(950));
       await waitFor(() => h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact' && h.core.journal.lastTurn(threadId)?.status === 'done');
       expect(copies).toBe(0);
