@@ -16,6 +16,7 @@ import { Store, store } from '../lib/store.svelte';
 import { repliesOf, sendAnswer, TYPING_PAUSE_MS } from '../lib/question-reply.svelte';
 import { closeTour } from '../lib/onboarding.svelte';
 import { freshWork, work, WORK_STORAGE_KEY } from '../lib/work-prefs.svelte';
+import { followRead } from '../lib/draft-attachments';
 import { retryTurn } from '../lib/composer-edit';
 import { fill, strings } from '../lib/strings';
 import { phoneWidth } from '../test/phone-width';
@@ -4218,10 +4219,12 @@ test('a loading tile removed before its read ends stays gone once the read lands
   });
   paste(pngFile('gone.png'));
   await waitFor(() => input().value === 'Look at [Image 1] ' && release !== undefined);
+  const placeholder = store.composerStates['t-trace']!.attachments[0]!;
+  const read = new Promise<void>(resolve => followRead(placeholder, () => resolve()));
   query<HTMLButtonElement>('[data-testid=composer-attachment-remove]').click();
   await waitFor(() => chips().length === 0);
   release!();
-  await new Promise(resolve => setTimeout(resolve, 50));
+  await read;
   expect(chips()).toEqual([]);
   expect(input().value).toBe('Look at  ');
   // Undo back past the removal brings the tile back as the read left it: loaded, its reference beside it.
