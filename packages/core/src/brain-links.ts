@@ -9,6 +9,27 @@ interface LinkStorage { get(): OwnedBrainLink[]; set(links: OwnedBrainLink[]): v
 export interface BrainProfiles { home: string; env: Record<string, string | undefined> }
 type Target = { name: string; path: string; override?: string };
 
+/** Each harness's profile folder, with the overrides it honors; the global links and the skills folders both derive from it. */
+export function profileFolders({ home, env }: BrainProfiles) {
+  const base = (key: string, fallback: string) => env[key] || fallback;
+  const xdg = base('XDG_CONFIG_HOME', join(home, '.config'));
+  return {
+    claude: base('CLAUDE_CONFIG_DIR', join(home, '.claude')),
+    codex: base('CODEX_HOME', join(home, '.codex')),
+    opencode: join(xdg, 'opencode'),
+    pi: base('PI_CODING_AGENT_DIR', join(home, '.pi', 'agent')),
+    grok: base('GROK_HOME', join(home, '.grok')),
+    gemini: base('GEMINI_HOME', join(home, '.gemini')),
+    muse: join(xdg, 'muse'),
+    vibe: base('VIBE_HOME', join(home, '.vibe')),
+  };
+}
+
+/** The PATH a harness command is looked up on, `Path` on Windows. */
+export function profilePath({ env }: BrainProfiles): string {
+  return env['PATH'] ?? env['Path'] ?? '';
+}
+
 function stat(path: string, follow = false) {
   try { return follow ? statSync(path) : lstatSync(path); }
   catch (cause) { if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return null; throw cause; }
@@ -49,20 +70,16 @@ export class BrainLinks {
   }
 
   #targets(): Target[] {
-    const { home, env } = this.#profiles;
-    const base = (key: string, fallback: string) => env[key] || fallback;
-    const codex = base('CODEX_HOME', join(home, '.codex'));
-    const xdg = base('XDG_CONFIG_HOME', join(home, '.config'));
-    const pi = base('PI_CODING_AGENT_DIR', join(home, '.pi', 'agent'));
+    const profile = profileFolders(this.#profiles);
     return [
-      { name: 'Claude Code', path: join(base('CLAUDE_CONFIG_DIR', join(home, '.claude')), 'CLAUDE.md') },
-      { name: 'Codex', path: join(codex, 'AGENTS.md'), override: join(codex, 'AGENTS.override.md') },
-      { name: 'OpenCode', path: join(xdg, 'opencode', 'AGENTS.md') },
-      { name: 'pi', path: join(pi, 'AGENTS.md'), override: join(pi, 'AGENTS.override.md') },
-      { name: 'Grok', path: join(base('GROK_HOME', join(home, '.grok')), 'AGENTS.md') },
-      { name: 'Gemini / Antigravity', path: join(base('GEMINI_HOME', join(home, '.gemini')), 'GEMINI.md') },
-      { name: 'Muse', path: join(xdg, 'muse', 'AGENTS.md') },
-      { name: 'Mistral Vibe', path: join(base('VIBE_HOME', join(home, '.vibe')), 'AGENTS.md') },
+      { name: 'Claude Code', path: join(profile.claude, 'CLAUDE.md') },
+      { name: 'Codex', path: join(profile.codex, 'AGENTS.md'), override: join(profile.codex, 'AGENTS.override.md') },
+      { name: 'OpenCode', path: join(profile.opencode, 'AGENTS.md') },
+      { name: 'pi', path: join(profile.pi, 'AGENTS.md'), override: join(profile.pi, 'AGENTS.override.md') },
+      { name: 'Grok', path: join(profile.grok, 'AGENTS.md') },
+      { name: 'Gemini / Antigravity', path: join(profile.gemini, 'GEMINI.md') },
+      { name: 'Muse', path: join(profile.muse, 'AGENTS.md') },
+      { name: 'Mistral Vibe', path: join(profile.vibe, 'AGENTS.md') },
     ];
   }
 

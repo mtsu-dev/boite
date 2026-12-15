@@ -20,14 +20,19 @@ middle of a conversation without losing it.
 - The star on a model adds it to Favorites, which then heads the column.
   Your favorites follow you on every machine you own. A paired phone or
   browser shows them but cannot change them.
-- The effort scale has one notch per level the model reports. Default lets
-  the agent pick its own level for that model.
+- The effort scale has one notch per level the model reports, from the
+  lowest to the highest. Default lets the agent pick its own level for that
+  model; with OpenCode it sits beside the scale instead of on it.
+- With Douane, an OpenCode model the gateway routes shows the levels the
+  gateway lists for it, such as Extra high and Max, and no Effort row when
+  the gateway says it takes none.
 - Some Codex models, GPT 6.3 Astra for instance, offer Persistent, a level
   that keeps working on a long task instead of stopping early. Boite puts no
   time limit on a turn; an agent update or a restart pauses it and resumes it
   ([updates](updates.md)).
 - The lightning button goes through the speeds the model offers, such as Fast
-  and Ultrafast, then back to Standard speed.
+  and Ultrafast, then back to Standard speed. Each speed shows once, in the
+  app's language.
 - With Douane, Codex offers the speeds supported by every subscription that
   can serve the selected model for your connection.
 - Refresh models reads the agent's list again. The list also refreshes by

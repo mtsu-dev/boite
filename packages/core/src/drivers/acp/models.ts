@@ -8,6 +8,7 @@ import { isAntigravity } from '../antigravity.ts';
 import { antigravityCatalog } from './antigravity-catalog.ts';
 import { grokEffortOf } from '../grok.ts';
 import { isGrok } from './protocol.ts';
+import { orderedEffort } from '../model-capabilities.ts';
 
 /**
  * The model id a descriptor carries when it has no model list of its own
@@ -95,15 +96,27 @@ export function effortOption(options: SessionConfigOption[] | null): SessionConf
   return null;
 }
 
-/** `thought_level` is one scale for the whole session, so every model carries it. */
+/**
+ * The value OpenCode lists beside its levels for "the model's own". It is no
+ * level of the scale: a thread with no effort is on it (`#setOption`).
+ */
+export const AGENT_DEFAULT_EFFORT = 'default';
+
+/**
+ * `thought_level` is one scale for the whole session, so every model carries
+ * it. An agent that lists its own default as a value gets a scale without a
+ * default level: the agent picks until the user does.
+ */
 export function effortFrom(option: SessionConfigOption | null): ModelInfo['effort'] | null {
   if (option === null) return null;
   const choices = selectChoices(option);
-  if (choices.length === 0) return null;
-  const levels = choices.map((choice) => ({ id: choice.value, label: choice.name }));
+  const own = choices.some(choice => choice.value === AGENT_DEFAULT_EFFORT);
+  const levels = orderedEffort(choices.filter(choice => choice.value !== AGENT_DEFAULT_EFFORT).map((choice) => ({ id: choice.value, label: choice.name })));
+  if (levels.length === 0) return null;
   const current = option.type === 'select' ? String(option.currentValue) : '';
-  const announced = choices.find(choice => plainObject(choice._meta)?.default === true);
-  return { levels, default: announced?.value ?? (levels.some(level => level.id === current) ? current : levels[0]!.id) };
+  const announced = choices.find(choice => choice.value !== AGENT_DEFAULT_EFFORT && plainObject(choice._meta)?.default === true)?.value;
+  const preset = announced ?? (own ? undefined : levels.some(level => level.id === current) ? current : levels[0]!.id);
+  return { levels, ...(preset === undefined ? {} : { default: preset }) };
 }
 
 /**

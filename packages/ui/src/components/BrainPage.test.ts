@@ -235,3 +235,36 @@ test('Contents filters the open tab by name, path or description, and says when 
   // The counts stay the folder's, whatever the filter hides.
   expect(document.querySelector('[data-testid="brain-category-skill"]')?.textContent).toContain('41');
 });
+
+test('each agent shows its brain skills, the missing names, and Link calls the core for that agent', async () => {
+  const row = (harness: string, name: string, present: number, missing: string[]) => ({ harness, name, path: `/home/user/.${harness}/skills`, total: 3, present, missing, error: null });
+  let skills = [row('claude', 'Claude Code', 3, []), row('pi', 'pi', 0, ['focus', 'review', 'tests'])];
+  const call = vi.fn(async (method: string) => {
+    if (method === 'brain.linkSkills') skills = skills.map(entry => entry.harness === 'pi' ? { ...entry, present: 3, missing: [] } : entry);
+    return { config: { path: '/work/brain', enabled: true }, entries: [], problems: [], git: null, lastSync: null, skills };
+  });
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelectorAll('[data-testid="brain-skill-row"]')).toHaveLength(2); });
+  const block = document.querySelector<HTMLDetailsElement>('[data-testid="brain-skill-links"]')!;
+  expect(block.open).toBe(true);
+  expect(block.querySelector('summary')?.textContent).toContain('1/2');
+  const [claude, pi] = [...document.querySelectorAll('[data-testid="brain-skill-row"]')];
+  expect(claude!.textContent).toContain('3/3');
+  expect(claude!.querySelector('button')).toBeNull();
+  expect(pi!.textContent).toContain('0/3');
+  expect(pi!.querySelector('[data-testid="brain-skill-missing"]')?.textContent).toContain('3 missing');
+  expect([...pi!.querySelectorAll('li')].map(item => item.textContent)).toEqual(['focus', 'review', 'tests']);
+  const link = document.querySelector<HTMLButtonElement>('[data-testid="brain-skill-link-pi"]')!;
+  expect(link.getAttribute('aria-label')).toBe('Link the 3 missing skills into pi');
+  link.click();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-skill-link-pi"]')).toBeNull(); });
+  expect(call).toHaveBeenCalledWith('brain.linkSkills', { harness: 'pi' });
+  expect(document.querySelector('[data-testid="brain-skill-links"] summary')?.textContent).toContain('2/2');
+});
+
+test('an older core without skill rows shows none', async () => {
+  const call = vi.fn(async () => ({ config: { path: '/work/brain', enabled: true }, entries: [], problems: [], git: null, lastSync: null }));
+  mounted = mount(BrainPage, { target: document.body, props: { store: { client: client(call), owner: true, connection: 'ready' } as unknown as Store } });
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-testid="brain-enabled"]')).not.toBeNull(); });
+  expect(document.querySelector('[data-testid="brain-skill-links"]')).toBeNull();
+});

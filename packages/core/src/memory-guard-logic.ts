@@ -8,6 +8,17 @@ export interface MemoryProcess {
   root: boolean;
 }
 
+/**
+ * What a scope stopped instead of the process the guard picked
+ * (`ProcRegistry.memoryRelief`): the agent browser unloads a sleeping tab's
+ * page rather than lose a process by its pid.
+ */
+export interface MemoryShed {
+  exe: string;
+  pid?: number;
+  bytes?: number;
+}
+
 export interface MemorySample {
   availableBytes: number | null;
   reserveBytes: number;

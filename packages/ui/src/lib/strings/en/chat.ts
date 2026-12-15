@@ -201,6 +201,8 @@ export const strings = {
     wake: { routine: 'Routine', event: 'Woken up', 'pull-request': 'Pull request update', delegation: 'Agent delegation', coordination: 'Agent coordination', background: 'Background work finished', resume: 'Resumed after a restart' },
     /** A pull request wake's origin, on its line's chip. */
     wakePullRequest: 'Pull request #{number}',
+    /** A BoiteOS job's end, the words the core labels its wake with (`threads/job-wakes.ts`). */
+    wakeJobEnded: 'Job ended',
     wakeShow: 'Show what the agent read',
     wakeHide: 'Hide what the agent read',
     /** The divider where a conversation changes day. */
