@@ -14,6 +14,7 @@ import { whipEntry } from '../lib/whip-entry.svelte';
 import { contextMenu } from '../lib/context-menu.svelte';
 import { announcements } from '../lib/announcements.svelte';
 import { takePaletteKeys } from '../lib/palette-typeahead';
+import { answerBack } from '../lib/mobile-history';
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -90,6 +91,25 @@ test('Contacts is the header\'s button beside the gear, a page with its way back
   header('mobile-contacts-leave')!.click(); await settle();
   expect(store.page).toBe('chat');
   expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-activity]')!.getAttribute('aria-current')).toBe('page');
+});
+
+for (const back of ['arrow', 'system'] as const) test(`Contacts goes back to the place it covered, Mochis included, by the ${back} back`, async () => {
+  await onPhone();
+  workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+  await settle();
+  const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid=mobile-${id}]`)!;
+  const current = () => document.querySelector('[data-testid=mobile-tabs] [aria-current=page]')?.getAttribute('data-testid');
+  for (const place of ['conversations', 'activity', 'limits', 'agents']) {
+    button(place).click(); await settle();
+    expect(current()).toBe(`mobile-${place}`);
+    button('contacts').click(); await settle();
+    expect([store.page, current()]).toEqual(['home', undefined]);
+    if (back === 'system') expect(answerBack()).toBe(true);
+    else button('contacts-leave').click();
+    await settle();
+    expect(current()).toBe(`mobile-${place}`);
+  }
 });
 
 test('Activity gives each row its reason and its time, a sub-agent under its parent', async () => {

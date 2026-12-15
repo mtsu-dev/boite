@@ -262,7 +262,18 @@
     if (!narrow.current || store.page !== 'home' || recover) return;
     return mobileOverlay(leaveContacts);
   });
-  function leaveContacts() { show(from ?? 'threads'); }
+  /** The page Contacts covered: from Mochis, Back returns there, not to the list kept under it. */
+  let pageBefore: string = untrack(() => store.page);
+  let contactsOver = $state<'agents' | null>(null);
+  $effect.pre(() => {
+    const page = store.page;
+    if (page === 'home' && pageBefore !== 'home') contactsOver = pageBefore === 'agents' ? 'agents' : null;
+    pageBefore = page;
+  });
+  function leaveContacts() {
+    if (contactsOver === 'agents') { contactsOver = null; store.showAgents(); return; }
+    show(from ?? 'threads');
+  }
   // A contact's page covers the list, and what it opens (its project's board) lands on the chat: Back returns to the list it came from.
   $effect(() => {
     if (store.page !== 'home' || screen === 'chat') return;
