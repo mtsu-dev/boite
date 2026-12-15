@@ -22,7 +22,7 @@ It was the `discord-presence` experiment, tagged `nightly`, until 2026-12-03
 | Publisher | `packages/ui/src/lib/presence/publisher.svelte.ts` | Reads the day's tokens, sends the words to the local core when they change, clears them when the switch goes off |
 | Switch | `packages/contracts/src/settings.ts` | `discordPresence`, a machine setting the owner writes, off when missing |
 | Card | `packages/ui/src/components/presence/PresenceCard.svelte` | Its card in Settings > General: the switch, and the block below once it is on |
-| Settings | `packages/ui/src/components/presence/PresenceSettings.svelte` | The project-name switch, a preview card and the list of chat apps that show it |
+| Settings | `packages/ui/src/components/presence/PresenceSettings.svelte` | The project-name and whip switches, a preview card and the list of chat apps that show it |
 | Switch reader | `packages/ui/src/lib/presence-switch.ts` | Whether the presence shows (`presenceOn`, `presenceCore`, `presenceWanted`) and the move of the old experiment choice (`carryPresenceExperiment`) |
 
 The core enters through `packages/core/src/presence-entry.ts` and the UI
@@ -172,6 +172,7 @@ list arrives. No model, account or thread title is ever shown:
 | None | Idle | the day's tokens |
 | Names hidden | `2 agents - 3 sub agents` | `4.2M tokens burned today` |
 | Names shown | `2 agents - 3 sub agents on boite +1` | `4.2M tokens burned today` |
+| Whips shown | as above | `4.2M tokens burned today - 12 whips` |
 
 The words are fixed English (`WORDS` in `activity.ts`) and the token count
 uses English compact notation (`4.2M`), whatever language the app speaks:
@@ -199,6 +200,13 @@ reads `0 tokens burned today`.
 
 Project names are off by default, per device (`localStorage`
 `boite.presence.projects`): a profile is seen by everyone on the friend list.
+
+Today's whips are off by default too, per device (`localStorage`
+`boite.presence.whips`). Shown, `state` ends with the cracks of the Whip
+since local midnight on every connected machine (`12 whips`, `1 whip`,
+`0 whips`, or `12 whips today` with no token line); see
+[Whip tally](whips.md#the-rich-presence). The switch shows while the Whip is
+on, or while it is itself on.
 
 The publisher runs in the desktop shell only. It talks to the store whose
 core this shell started (`localCore`, connection `ready`) and calls

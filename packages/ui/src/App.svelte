@@ -704,7 +704,7 @@
   {/if}
   <Toasts onerror={(error) => (store.error = errorText(error))} />
   {#if (store.page === 'chat' || store.memoryStop) && appViews.MemoryCorner.current}{@const MemoryCorner = appViews.MemoryCorner.current}<MemoryCorner {store} chat={store.page === 'chat'} />{/if}
-  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay onerror={(error) => (store.error = errorText(error))} />{/if}
+  {#if store.booted && featureOn('whip') && whipEntry.overlay}{@const WhipOverlay = whipEntry.overlay}<WhipOverlay {store} onerror={(error) => (store.error = errorText(error))} />{/if}
 </div>
 
 {#snippet loadingFrame(name?: AppView)}

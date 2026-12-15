@@ -42,4 +42,11 @@ describe('the words of the rich presence', () => {
     const long = presenceActivity([work('x'.repeat(200))], { ...quiet, projects: true });
     expect([...long.details].length).toBe(128);
   });
+
+  test('the whips of the day join the second line only when shown, and stand alone without tokens', () => {
+    expect(presenceActivity([], { ...quiet, tokensToday: 4_200_000, whipsToday: 12 }).state).toBe('4.2M tokens burned today - 12 whips');
+    expect(presenceActivity([], { ...quiet, whipsToday: 1 }).state).toBe('1 whip today');
+    expect(presenceActivity([], { ...quiet, whipsToday: 0 }).state).toBe('0 whips today');
+    expect(presenceActivity([], { ...quiet, tokensToday: 4_200_000, whipsToday: null }).state).toBe('4.2M tokens burned today');
+  });
 });

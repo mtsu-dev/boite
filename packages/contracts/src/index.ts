@@ -74,6 +74,7 @@ import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
 import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
+import type { WhipsRpcMethods } from './whips';
 import type { AnnouncementsRpcEvents, AnnouncementsRpcMethods } from './announcements';
 export * from './ids';
 export * from './providers';
@@ -136,6 +137,7 @@ export * from './policy';
 export * from './teams';
 export * from './council';
 export * from './presence';
+export * from './whips';
 export * from './announcements';
 
 /**
@@ -217,6 +219,7 @@ export interface RpcMethods extends
   TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
+  WhipsRpcMethods,
   AnnouncementsRpcMethods,
   PolicyRpcMethods {}
 

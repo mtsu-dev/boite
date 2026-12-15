@@ -30,6 +30,10 @@ const WORDS = {
   onProject: '{counts} on {project}',
   onProjectMore: '{counts} on {project} +{more}',
   tokensToday: '{tokens} tokens burned today',
+  whip: '1 whip',
+  whips: '{count} whips',
+  whipsToday: '{whips} today',
+  tokensAndWhips: '{tokens} - {whips}',
   button: 'Get Boite',
 } as const;
 
@@ -49,15 +53,29 @@ function counts(agents: number, subagents: number): string {
   return parts.join(' - ');
 }
 
+/** `1 whip`, `12 whips`, `1.2K whips`. */
+function whipCount(count: number): string {
+  return count === 1 ? WORDS.whip : fill(WORDS.whips, { count: tokenCount.format(count) });
+}
+
+/** The second line: the day's tokens, its whips when they are shown, or both. */
+function secondLine(tokensToday: number | null, whipsToday: number | null): string | null {
+  const tokens = tokensToday !== null ? fill(WORDS.tokensToday, { tokens: tokenCount.format(tokensToday) }) : null;
+  if (whipsToday === null) return tokens;
+  const whips = whipCount(whipsToday);
+  return tokens === null ? fill(WORDS.whipsToday, { whips }) : fill(WORDS.tokensAndWhips, { tokens, whips });
+}
+
 /**
  * What the chat apps show: how many agents and subagents work, on which
- * project when allowed, then the tokens every machine burned today, with a
- * timer from the moment the work began. Idle when nothing runs.
+ * project when allowed, then the tokens every machine burned today and, when
+ * asked, the whips cracked today, with a timer from the moment the work began.
+ * Idle when nothing runs. `whipsToday` null leaves the whips out.
  */
-export function presenceActivity(work: readonly PresenceWork[], options: { projects: boolean; startedAt: number | null; tokensToday: number | null }): PresenceActivity {
+export function presenceActivity(work: readonly PresenceWork[], options: { projects: boolean; startedAt: number | null; tokensToday: number | null; whipsToday?: number | null }): PresenceActivity {
   const button = WORDS.button;
-  const tokens = options.tokensToday !== null ? fill(WORDS.tokensToday, { tokens: tokenCount.format(options.tokensToday) }) : null;
-  const state = tokens !== null && [...tokens].length >= PRESENCE_TEXT.min ? { state: line(tokens) } : {};
+  const second = secondLine(options.tokensToday, options.whipsToday ?? null);
+  const state = second !== null && [...second].length >= PRESENCE_TEXT.min ? { state: line(second) } : {};
   const active = [...work].sort((a, b) => b.at - a.at);
   if (active.length === 0) return { details: WORDS.idle, ...state, button };
   const subagents = active.filter(each => each.child).length;

@@ -285,6 +285,12 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // One thread's turns with their usage and model: what `usage.history` already
   // sums for the device, turn by turn, with no message text.
   'usage.thread',
+  // The Whip is on the phone too: a crack adds one row naming a conversation the
+  // device already reads (the core reads its title and model itself, and a
+  // private one is kept as none), and the tally reads those rows back, with
+  // names limited to the threads the device can still open.
+  'whips.record',
+  'whips.stats',
   // The limit bars of the accounts `accounts.list` already names, and the gateway's.
   // A device reads what the core holds: forcing a refresh, switching monitoring and
   // spending a reset stay the owner's (core access.ts).
