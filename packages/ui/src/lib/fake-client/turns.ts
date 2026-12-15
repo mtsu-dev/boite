@@ -18,6 +18,7 @@ import { sweepMergedPrFixtures } from './merged-pr-archive';
 import { autoTitle } from './titles';
 import { resumedAccountSession } from './account-sessions';
 import type { FakeContext } from './context';
+import { fakeJobWakesPrompted } from './job-wakes';
 
 export async function stopTurn(ctx: FakeContext, threadId: ThreadId): Promise<boolean> {
   pauseActivity(ctx, ctx.thread(threadId));
@@ -60,7 +61,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
   assertFakeMachineWritable(thread);
   const refusal = refuseTurn(ctx, thread, queuedTurn);
   if (refusal) throw refusal;
-  if (!automatic && !operation) cancelFakeMachineMoveForInput(ctx, thread);
+  if (!automatic && !operation) { cancelFakeMachineMoveForInput(ctx, thread); fakeJobWakesPrompted(ctx, threadId); }
   // The agent names what it takes on its first turn, the way the echo driver
   // does: the list is the agent's, so it only exists once one has run.
   if (thread.commands.length === 0) {
@@ -91,7 +92,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     threadId,
     turnId: turn.id,
     // A compaction the fake core opened by itself is Boite's message, as the core's is.
-    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' ? 'system' : 'user',
+    role: automatic || operation === 'compact' || operation === 'pull-request' || operation === 'resume' || operation === 'background' ? 'system' : 'user',
     // The images ride after the text, the order the core journals them in.
     parts: [
       userPart(thread, prompt, previewReferences, automatic, activityKind, moved, label, operation),
@@ -145,9 +146,9 @@ function refuseTurn(ctx: FakeContext, thread: Thread, queuedTurn?: Turn): RpcFai
 
 /**
  * The operations the fake core opens by itself: a compaction, a delegated
- * child's turn, and a persistent agent's wakes, labelled in its conversation.
+ * child's turn, a persistent agent's wakes and a BoiteOS job's end, labelled in its conversation.
  */
-type FakeOperation = 'compact' | 'delegation' | 'routine' | 'event' | 'pull-request' | 'resume';
+type FakeOperation = 'compact' | 'delegation' | 'routine' | 'event' | 'pull-request' | 'resume' | 'background';
 
 /**
  * The core's `threads/switch-notice.ts`: the difference from the last turn

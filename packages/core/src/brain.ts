@@ -2,10 +2,11 @@
 /// <reference path="./text.d.ts" />
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { AgentCommand, BrainConfig, BrainEntry, BrainStatus, Protocol } from '@boite/contracts';
+import type { AgentCommand, BrainConfig, BrainEntry, BrainSkillHarness, BrainStatus, Protocol } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused } from './errors.ts';
 import { BrainLinks, type BrainProfiles, type OwnedBrainLink } from './brain-links.ts';
+import { BrainSkillLinks, SKILL_HARNESSES, skillTargets } from './brain-skills.ts';
 import { homePath } from './paths.ts';
 
 const FILE_LIMIT = 64 * 1024;
@@ -179,20 +180,24 @@ export class BrainStore {
   #automatic?: Promise<void>;
   readonly #processes = new Map<string, Promise<void>>();
   private readonly links: BrainLinks;
+  private readonly skillLinks: BrainSkillLinks;
   /** The last scan behind `instructions()`, trusted while its stamps hold. */
   #inventory: { path: string; value: Inventory } | null = null;
   /** How many times `instructions()` scanned the folder; read by tests. */
   scans = 0;
   readonly #core: Core;
   readonly #schedule: Schedule;
+  readonly #profiles: BrainProfiles;
 
   constructor(core: Core, schedule: Schedule = defaultSchedule, profiles?: BrainProfiles) {
     this.#core = core;
     this.#schedule = schedule;
+    this.#profiles = profiles ?? { home: homePath(), env: process.env };
     this.links = new BrainLinks({
       get: () => (core.journal.getSetting('brain.links') as OwnedBrainLink[] | undefined) ?? [],
       set: links => core.journal.setSetting('brain.links', links),
-    }, profiles);
+    }, this.#profiles);
+    this.skillLinks = new BrainSkillLinks(this.#profiles);
   }
 
   #globalRoot(): string | null {
@@ -279,6 +284,8 @@ export class BrainStore {
       // The scan turns read too, so the check below costs no second walk of the folder.
       const { entries, problems } = this.current(config.path);
       Object.assign(status, { entries, problems: [...problems] });
+      try { status.skills = this.skillLinks.status(config.path, entries); }
+      catch (cause) { status.problems.push(messageOf(cause)); }
       // A folder within another repository is not itself a synchronizable brain.
       if (exists(join(config.path, '.git'))) {
         const { head: _head, ...git } = await this.#gitStatus(config.path);
@@ -378,6 +385,22 @@ export class BrainStore {
     const value = inventory(path);
     this.#inventory = { path, value };
     return value;
+  }
+
+  /** Link the brain's skills missing from one harness's own skills folder; existing entries stay as they are. */
+  async linkSkills(params: { harness: BrainSkillHarness }): Promise<BrainStatus> {
+    if (this.#closed) throw refused('Brain is shutting down');
+    const harness = params?.harness;
+    if (!SKILL_HARNESSES.includes(harness)) throw invalidParams(`brain.linkSkills.harness ${String(harness)}: expected one of ${SKILL_HARNESSES.join(', ')}`, { field: 'harness' });
+    const { path } = this.config();
+    if (!path) throw refused('brain.linkSkills: connect a brain folder first; its skills are what gets linked');
+    const entries = this.current(path).entries;
+    if (!this.skillLinks.status(path, entries).some(row => row.harness === harness)) {
+      const target = skillTargets(this.#profiles).find(candidate => candidate.harness === harness)!;
+      throw refused(`brain.linkSkills: ${target.profile} does not exist and ${target.name} is not installed on this machine`, { field: 'harness' });
+    }
+    this.skillLinks.link(harness, path, entries);
+    return this.status();
   }
 
   async sync(): Promise<BrainStatus> {

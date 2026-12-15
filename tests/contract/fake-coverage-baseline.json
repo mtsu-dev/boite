@@ -24,7 +24,6 @@
   "attachments.release",
   "attachments.upload",
   "brain.commands",
-  "brain.configure",
   "brain.status",
   "brain.sync",
   "browser.hostAttach",

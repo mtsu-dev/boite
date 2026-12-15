@@ -45,8 +45,8 @@ export class Retirements {
     const marked = this.#core.journal.getSetting(KEY + threadId) !== undefined;
     const thread = this.#core.journal.getThread(threadId);
     if (!thread?.parentThreadId || thread.archived) { if (marked) this.#core.journal.deleteSetting(KEY + threadId); return; }
-    if (this.#core.composer.hasQueuedInput(threadId) || this.#working(thread) || this.#core.pullRequestWatches.of(threadId).length) return;
-    // Its background work just ended and it gets a moment to wake on it, an answer
+    if (this.#core.composer.hasQueuedInput(threadId) || this.#working(thread) || this.#core.pullRequestWatches.of(threadId).length || this.#core.jobWakes.pending(threadId).length) return;
+    // A BoiteOS job wake waits for its turn (`job-wakes.ts`). Its background work just ended and it gets a moment to wake on it, an answer
     // waits for its turn to end, a question waits for the user, or a retry is due.
     const load = withLoad(this.#core, thread);
     if (load.backgroundWait?.state === 'waiting' || load.pendingAnswers?.length || load.openQuestions || load.retry) return;
