@@ -145,3 +145,15 @@ test('Alt with an arrow leaves an open menu, listbox, the palette and the slash 
   expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(true);
   expect(store.openThread?.id ?? null).toBe(started);
 });
+
+test('Ctrl+Alt+PageDown over folded projects goes on from the project whose row has the keyboard', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `<aside data-region="sidebar">${['a', 'b', 'c'].map(id =>
+    `<section data-testid="project" data-machine-id="nowhere" data-project-id="${id}"><button data-testid="project-row" id="${id}"></button></section>`).join('')}</aside>`;
+  press(store, { key: 'PageDown', ctrlKey: true, altKey: true });
+  expect(document.activeElement?.id).toBe('a');
+  press(store, { key: 'PageDown', ctrlKey: true, altKey: true });
+  expect(document.activeElement?.id).toBe('b');
+  press(store, { key: 'PageUp', ctrlKey: true, altKey: true });
+  expect(document.activeElement?.id).toBe('a');
+});

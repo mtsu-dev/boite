@@ -98,7 +98,10 @@ function stepProject(store: Store, step: 1 | -1): void {
   const active = workspace.active;
   const machineId = workspace.machines.find(machine => machine.store === active)?.id;
   const projectId = active.openThread?.projectId ?? active.draft?.projectId;
-  const target = projects[stepAround(projects.length, projects.findIndex(project => project.machineId === machineId && project.projectId === projectId), step)];
+  // A folded project reached before holds the keyboard on its row and opened nothing: go on from it.
+  const held = projects.findIndex(project => project.header?.contains(document.activeElement));
+  const at = held >= 0 ? held : projects.findIndex(project => project.machineId === machineId && project.projectId === projectId);
+  const target = projects[stepAround(projects.length, at, step)];
   if (!target) return;
   const when = (threadId: ThreadId) => { const thread = threadOf(target.machineId, threadId); return thread ? Number(thread.lastUserMessageAt ?? thread.createdAt) : -Infinity; };
   const newest = target.rows.reduce<(typeof target.rows)[number] | null>((best, row) => best && when(best.threadId) >= when(row.threadId) ? best : row, null);
