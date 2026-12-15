@@ -171,10 +171,14 @@ Everything lands under `apps/shell/src-tauri/target/release/`:
 `CARGO_TARGET_DIR` set, Cargo writes the bundles there; the build still copies
 the executable to the path above.
 
-To build the executable without bundles, faster for a look at the window:
+To build the executable without bundles, faster for a look at the window,
+build the core first, since only `build:shell` does it for you, then copy it
+beside the new executable:
 
 ```sh
-bun run --cwd apps/shell tauri build --no-bundle
+bun run stage:core                                  # builds the core and stages it
+bun run --cwd apps/shell tauri build --no-bundle    # builds the UI and the shell, no bundles
+bun run apps/shell/scripts/stage-sidecar.ts         # copies the core beside the executable
 ```
 
 ### Starting what you built
@@ -185,8 +189,9 @@ bun run --cwd apps/shell tauri build --no-bundle
 - macOS: `open apps/shell/src-tauri/target/release/bundle/macos/Boite.app`, or
   open the DMG and drag Boite to Applications.
 - Windows: run `apps\shell\src-tauri\target\release\bundle\nsis\Boite_<version>_x64-setup.exe`.
-- Without installing: `bun run apps/shell/scripts/stage-sidecar.ts` copies the
-  core beside the executable, then run
+- Without installing: after `build:shell`, `bun run apps/shell/scripts/stage-sidecar.ts`
+  copies the core beside the executable (the no-bundle sequence above already
+  ends with it), then run
   `apps/shell/src-tauri/target/release/boite-shell` (`boite-shell.exe` on Windows).
   The executable also finds the core through the repository it sits in
   ([how the shell finds a core](releasing.md#how-the-shell-finds-a-core)).
