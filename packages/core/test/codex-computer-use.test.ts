@@ -22,7 +22,7 @@ import {
 } from '../src/desktop/codex-computer-use/detect.ts';
 import { brokerResult, windowsResultContent } from '../src/desktop/codex-computer-use/results.ts';
 import { CodexComputerUse, type CodexComputerUseOptions } from '../src/desktop/codex-computer-use/service.ts';
-import { DESKTOP_HELP } from '../src/desktop-cli.ts';
+import { DESKTOP_HELP, desktopCommand } from '../src/desktop-cli.ts';
 import { codexHostCommand } from '../src/desktop/launcher.ts';
 import { VirtualDesktops } from '../src/desktop/service.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -615,10 +615,15 @@ describe('boite desktop with Codex Computer Use', () => {
     });
     expect((await owner.call('desktop.start', { threadId })).session.kind).toBe('session');
     harness.core.settings.set({ codexComputerUse: false });
-    const status = await owner.call('desktop.status', { threadId });
+    // Two callers at once: the second must not get the user's desktop while the first tears it down.
+    const [status, concurrent] = await Promise.all([
+      owner.call('desktop.status', { threadId }),
+      desktopCommand(['list-windows'], { cwd: harness.dataDir, env: {} }, owner, threadId).then(() => ({ error: 'it ran' }), (error: Error) => ({ error: error.message })),
+    ]);
     expect(status.backend).toBe('agent-desktop');
     expect(status.session).toBeNull();
-    // agent-desktop now has no desktop to act on until one starts, and that one is hidden.
+    // agent-desktop has no desktop to act on until one starts, and that one is hidden.
+    expect(concurrent.error).toContain('no desktop yet');
     expect((await cli('list-windows')).error).toContain('no desktop yet');
     expect((await owner.call('desktop.start', { threadId })).session.kind).toBe('windows');
     // Back on: the hidden desktop goes, the next start is the user's own again.

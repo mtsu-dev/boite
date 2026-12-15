@@ -321,13 +321,17 @@ export class VirtualDesktops {
     this.#thread(threadId, connection, true);
     const support = await this.#support();
     await this.#dropStale(threadId);
-    const session = this.#sessions.get(threadId);
     // Only while the setting is on: off, nothing of the ChatGPT app is looked at.
     const computerUse = this.computerUse.enabled() ? await this.computerUse.status(threadId) : undefined;
+    const backend = computerUse?.support.available ? 'codex-computer-use' : 'agent-desktop';
+    // Never a desktop being stopped, nor the user's own desktop unless Codex Computer Use is the
+    // backend: the CLI would run agent-desktop on it, without an approval card.
+    const open = this.#sessions.get(threadId);
+    const session = open && !open.stopping && (open.kind !== 'session' || backend === 'codex-computer-use') ? open : null;
     return {
       support,
       session: session ? this.#describe(session) : null,
-      backend: computerUse?.support.available ? 'codex-computer-use' : 'agent-desktop',
+      backend,
       ...(computerUse ? { computerUse } : {}),
     };
   }
@@ -605,7 +609,9 @@ export class VirtualDesktops {
    */
   async #dropStale(threadId: string): Promise<void> {
     const session = this.#sessions.get(threadId);
-    if (!session || session.stopping || (session.kind !== 'windows' && session.kind !== 'session')) return;
+    if (!session || (session.kind !== 'windows' && session.kind !== 'session')) return;
+    // A teardown already running: wait for it, so no caller meanwhile sees the old desktop.
+    if (session.stopping) { await session.stopped?.catch(() => {}); return; }
     if ((session.kind === 'session') === await this.computerUse.active()) return;
     if (this.#sessions.get(threadId) === session && !session.stopping) await this.#teardown(threadId, session, 'its desktop backend changed');
   }
