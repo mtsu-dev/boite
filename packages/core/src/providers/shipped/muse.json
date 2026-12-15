@@ -16,11 +16,11 @@
       "install": {
         "format": "binary",
         "arch": "x64",
-        "version": "1.4.28-R10562.1",
-        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.28-R10562.1&file=muse-x86-windows.exe",
-        "sha256": "9f136c24a4613b672e414282f0414cdd9ac373f13fb4cf66f020370fb3611330",
-        "archiveBytes": 418904824,
-        "files": [{ "path": "muse.exe", "bytes": 418904824 }]
+        "version": "1.4.13-R6996.1",
+        "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.13-R6996.1&file=muse-x86-windows.exe",
+        "sha256": "239c993cedc3768a99103a90b2f7e3d560375036104980e30227ffebf9de0303",
+        "archiveBytes": 419535608,
+        "files": [{ "path": "muse.exe", "bytes": 419535608 }]
       },
       "launch": { "args": ["serve", "--trust-workspace"] },
       "isolation": { "XDG_CONFIG_HOME": "{isolationDir}", "XDG_DATA_HOME": "{isolationDir}", "XDG_STATE_HOME": "{isolationDir}" },

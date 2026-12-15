@@ -24,18 +24,18 @@ test('Windows Muse fixture verifies task-local native bytes and refuses tamperin
     if (unavailable) return new Response('busy', {status: 503});
     return new Response(tampered ? new Uint8Array(bytes.length).fill(1) : bytes);
   }});
-  const install: ProviderInstall = {format: 'binary', version: '1.4.28-R10562.1',
+  const install: ProviderInstall = {format: 'binary', version: '1.4.13-R6996.1',
     url: `http://127.0.0.1:${server.port}/muse.exe`, sha256: new Bun.CryptoHasher('sha256').update(bytes).digest('hex'),
     archiveBytes: bytes.length, files: [{path: 'muse.exe', bytes: bytes.length}]};
   try {
     const binary = await nativeProviders.prepareWindowsMuse(join(root, 'valid'), install);
-    expect(binary).toBe(join(root, 'valid', 'muse', 'muse-bin-1.4.28-R10562.1.exe'));
+    expect(binary).toBe(join(root, 'valid', 'muse', 'muse-bin-1.4.13-R6996.1.exe'));
     expect(readFileSync(binary)).toEqual(Buffer.from(bytes));
     expect(readFileSync(join(root, 'valid', 'muse', '.muse-version'), 'utf8').trim()).toBe(install.version);
     tampered = true;
     expect(await thrown(nativeProviders.prepareWindowsMuse(join(root, 'tampered'), install))).toThrow(/hashes to/);
     expect(existsSync(join(root, 'tampered', 'muse', '.muse-version'))).toBe(false);
-    expect(existsSync(join(root, 'tampered', 'muse', 'muse-bin-1.4.28-R10562.1.exe'))).toBe(false);
+    expect(existsSync(join(root, 'tampered', 'muse', 'muse-bin-1.4.13-R6996.1.exe'))).toBe(false);
     unavailable = true;
     expect(await thrown(nativeProviders.prepareWindowsMuse(join(root, 'unavailable'), install))).toThrow(/0 retries/);
     expect(existsSync(join(root, 'unavailable', 'muse', '.muse-version'))).toBe(false);
