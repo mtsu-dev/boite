@@ -58,7 +58,9 @@ export async function sendCommand(client: CoreClient, threadId: string, rest: st
     throw new AgentsUsage(`send ${bare}: no message with this id came to this thread; boite threads inbox lists them`);
   }
 
-  const { target, machine } = targetOf(bare);
+  const { target, machine: prefix } = targetOf(bare);
+  // Match the local addresses accepted by resolveAgent. Keep the original address for a coordination letter.
+  const machine = prefix === 'here' || (prefix && /^[0-9a-f]{6,}$/.test(prefix) && client.core.coreId?.startsWith(prefix)) ? undefined : prefix;
   if (machine === undefined || await childOn(client, threadId, target, machine)) {
     try {
       return await delegate(target);
@@ -66,7 +68,7 @@ export async function sendCommand(client: CoreClient, threadId: string, rest: st
       if (!unlinked(error, target)) throw error;
     }
   }
-  return await mochiThread(client, threadId, target, machine) ? routes.thread(['send', bare, text]) : routes.threads(['send', to, text]);
+  return await mochiThread(client, threadId, target, machine) ? routes.thread(['send', machine === undefined ? target : bare, text]) : routes.threads(['send', to, text]);
 }
 
 /** Whether `target` is a direct child of this thread running on `machine`. */

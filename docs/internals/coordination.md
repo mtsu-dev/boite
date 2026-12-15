@@ -39,9 +39,11 @@ is requestable through the settings card. The in-memory client applies the
 same bound in `fake-client/coordination.ts`. There is no hourly budget on messages, wake
 turns or threads an agent starts.
 
-The recipient's current status, last successful completion, pause and
-project archive state print with every send, and with `boite threads` or
-`boite threads read`. Queued, running and waiting threads are working.
+When sending or replying to a coordination letter, the CLI prints the
+recipient's current status, last successful completion, pause and project
+archive state if the contact is known. Otherwise it warns that the
+recipient's activity is unknown. `boite threads` and `boite threads read`
+also show these details. Queued, running and waiting threads are working.
 Contacting an inactive thread remains possible, but the CLI warns unless it
 completed work within the last 15 minutes; editing a title or settings does
 not count as completing work. The guide leaves this rule to that warning,
@@ -349,8 +351,8 @@ about 2,983 tokens at 4 characters a token, for a guide of 628 characters
 
 Agents are told to write compactly: one to three short lines, facts and asks,
 no greeting, recap or sign-off, since the recipient already sees who wrote.
-`boite send` prints a reminder past 600 characters, and the guide asks for a
-file path in place of long content.
+`boite send` prints a reminder for coordination letters over 600 characters.
+The guide asks for a file path in place of long content.
 Delegation messages carry the same instruction and name the sender as the
 recipient's parent or subagent.
 
@@ -425,6 +427,10 @@ does: any thread of its machine, and on another machine of the group one
 whose project it holds there. Any other address gets a coordination letter,
 as `threads send`. `threads send|reply`, `delegate send` and `thread send`
 keep working for agents that learned them.
+
+`--wait` and `--timeout` apply only to coordination letters and replies.
+Use `boite delegate wait <thread-id>` for a child's result. A mochi steering
+a project thread receives its next answer as a notice.
 
 `threads find` searches the chat in a worker on its own journal connection
 (`journal-reads.ts`, `chat-search.ts`), one search at a time: a scan of many

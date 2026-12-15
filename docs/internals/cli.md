@@ -652,6 +652,10 @@ the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
 refused.
 
+With `boite send`, `--wait` waits for a coordination reply and `--timeout`
+limits that wait in seconds. Delegation and mochi steering return immediately.
+Use `boite delegate wait <thread-id>` for a child's result.
+
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation
 composer in the app. The app also provides steering, message editing, retry and

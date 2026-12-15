@@ -88,7 +88,7 @@ export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
                                  from a thread that is not a mochi's, any thread
                                  boite threads lists, by its address there
   thread send <id> <text> [--request-id <id>]
-                                 queue the owner's prompt in a thread
+                                 queue the owner's prompt, or send an agent's message
   thread done <id>               put a thread that is not at work in Done
                                  (without <id>: this one, once this turn ends)
   thread stop|archive|unarchive|remove <id>   (remove: owner only)

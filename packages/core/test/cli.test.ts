@@ -388,7 +388,7 @@ describe('usage', () => {
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
     for (const shown of ['threads find <words>', 'send <to> <text>', 'mochi remember <fact>', 'settings mochi request', 'threads [list] [--project <p>] [--archived]']) expect(help.err).toContain(shown);
-    for (const hidden of ['agents list', 'agents send', 'agent remember', 'settings agent', '--agent <name>']) expect(help.err).not.toContain(hidden);
+    for (const hidden of ['agents list', 'agents send', 'agent remember', 'settings agent', '--agent <name>', 'threads send', 'threads reply', 'delegate send']) expect(help.err).not.toContain(hidden);
     // A lone help after a command is the same request, never a question titled "help".
     const ask = await boite(['ask', 'help']);
     expect(ask.code).toBe(0);

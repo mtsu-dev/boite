@@ -142,7 +142,8 @@ ${PLUGIN_HELP}
                                  project, branch or model
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)
   send <to> <text>               write to a thread or your parent, steer a subagent
-                                 or answer a message id (--wait: a thread's answer)
+                                 or answer a message id. --wait waits for a coordination
+                                 reply only. Use delegate wait for a child's result.
   threads log <thread>           what you and that thread said to each other
   threads wait [thread]          the next message (--timeout <s>, default 90)
   threads inbox                  every exchange and its delivery state

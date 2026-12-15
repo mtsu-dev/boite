@@ -363,6 +363,7 @@ test('the owner\'s Accept on a talk request the mochi settles lets the mochi act
   expect(answer.text).toContain(`${hostName.replace(/\s+/g, '-')}/${hostThread}`);
   expect(answer.text).toContain(`boite threads ask --to ${hostName.replace(/\s+/g, '-')}/<thread-id>`);
   expect(answer.text).not.toContain('boite send');
+  expect(answer.text).not.toContain('boite threads send');
 }, 60000);
 
 test('without its Contacts mochi, an incoming mochi request waits for the owner and Accept opens the chosen project', async () => {

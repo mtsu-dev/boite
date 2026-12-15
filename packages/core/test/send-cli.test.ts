@@ -4,10 +4,13 @@ import type { CoreClient } from '../src/client.ts';
 import { RpcCallError } from '../src/client.ts';
 import { sendCommand } from '../src/send-cli.ts';
 
+const coreId = 'a'.repeat(64);
+
 /** A core that answers the reads `boite send` makes and records every call. */
 function stubCore(answers: Record<string, unknown>) {
   const calls: string[] = [];
   const client = {
+    core: { coreId },
     call: async (method: string) => {
       calls.push(method);
       if (method === 'delegation.send') throw new RpcCallError({ code: RpcErrorCode.Refused, message: 'not a parent or a direct child', data: { field: 'toThreadId' } });
@@ -21,6 +24,18 @@ function stubCore(answers: Record<string, unknown>) {
 }
 
 const noMochi = { agentId: null, name: null, projects: [] };
+
+test('local addresses try delegation first and let a mochi steer the local thread', async () => {
+  for (const prefix of ['here', coreId, coreId.slice(0, 6)]) {
+    const core = stubCore({
+      'delegation.get': { agents: [] },
+      'resident.view': { agentId: 'm1', name: 'Mochi', projects: [{ id: 'p1', name: 'Notes', path: '/n' }] },
+    });
+    await core.send(`${prefix}/thr_notes`, 'go');
+    expect(core.calls[0]).toBe('delegation.send');
+    expect(core.routed).toEqual([['thread', 'send', 'thr_notes', 'go']]);
+  }
+});
 
 test('a machine that is not the child\'s never reaches the child here', async () => {
   const core = stubCore({ 'delegation.get': { agents: [{ thread: { id: 'thr_kid' } }], messages: [] }, 'resident.view': noMochi });
