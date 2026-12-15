@@ -191,11 +191,8 @@
 
 <style>
   /* A settings stack, as the usage body: its cards take the settings card's inset and air. */
-  .whips {
-    max-width: var(--settings-width);
-    /* The accent as words on its own tint, readable in a light and a dark theme (accent-ink is for a full accent fill). */
-    --whip-ink: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground));
-  }
+  /* Words on the accent's tint take the accent toward the text, readable in a light and a dark theme (accent-ink is for a full accent fill). */
+  .whips { max-width: var(--settings-width); }
   .failure { margin: 0; color: var(--color-danger); font-size: var(--text-sm); }
   .muted, .aside { color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .aside { margin: 10px 0 0; }
@@ -205,7 +202,7 @@
   .hero { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 14px; align-items: center; padding-top: 12px; }
   .mark {
     grid-row: 1 / 3; display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-lg);
-    background: var(--color-accent-soft); color: var(--whip-ink);
+    background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground));
   }
   .hero strong { font-size: calc(var(--text-lg) * 1.9); line-height: 1.05; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
   .caption { color: var(--color-muted-foreground); font-size: var(--text-sm); }
@@ -213,7 +210,7 @@
   .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 18px 0 0; }
   .facts div { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radius-md); background: color-mix(in oklch, var(--color-foreground) 5%, var(--card-fill)); min-width: 0; }
   .facts div.lit { background: var(--color-accent-soft); }
-  .facts div.lit dd { color: var(--whip-ink); }
+  .facts div.lit dd { color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground)); }
   .facts dt { color: var(--color-muted-foreground); font-size: var(--text-xs); }
   .facts dd { margin: 0; font-size: var(--text-lg); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .facts small { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
@@ -241,9 +238,9 @@
   .ranking li.first .line { grid-template-columns: 40px minmax(0, 1fr) minmax(110px, 180px) 14px; padding: 12px; background: var(--color-accent-soft); border: 1px solid var(--color-border); }
   .ranking li.first .logo { width: 40px; height: 40px; border-radius: var(--radius-md); }
   .ranking li.first .name { font-size: var(--text-base); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
-  .ranking li.first .value { font-size: var(--text-lg); color: var(--whip-ink); }
+  .ranking li.first .value { font-size: var(--text-lg); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground)); }
   .ranking li.first .bar { height: 6px; }
-  .badge { justify-self: start; margin-bottom: 2px; font-size: var(--text-xs); color: var(--whip-ink); font-weight: 600; }
+  .badge { justify-self: start; margin-bottom: 2px; font-size: var(--text-xs); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground)); font-weight: 600; }
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .hero strong { font-size: calc(var(--text-lg) * 1.5); }
