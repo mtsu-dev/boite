@@ -7,7 +7,7 @@
 # Options: --nightly (or BOITE_CHANNEL=nightly) takes the newest prerelease instead of the latest stable release;
 # --appimage installs the Linux AppImage in your home even where apt could install the .deb;
 # --dry-run downloads and checks the file, then prints the steps without installing anything.
-# Every line below sits in a function and the last line calls main, so a download cut short runs nothing.
+# Every line below sits in a function and the braced last line calls main, so a download cut short runs nothing.
 # BOITE_INSTALL_API_BASE, BOITE_INSTALL_DOWNLOAD_BASE, BOITE_INSTALL_OS and BOITE_INSTALL_ARCH exist for the tests only.
 
 set -eu
@@ -338,4 +338,5 @@ main() {
   esac
 }
 
-main "$@"
+# Braces: any cut inside this line leaves them open, a syntax error, so a partial download never runs main.
+{ main "$@"; }

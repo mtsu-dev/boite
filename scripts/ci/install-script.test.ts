@@ -213,13 +213,17 @@ describe.skipIf(!POSIX)('install.sh', () => {
     expect(result.stderr).toBe('boite-install: unknown option --beta; expected --nightly, --appimage, --dry-run or --help\n');
   });
 
+  // A cut in the last line once ran `main` without its arguments, so a piped --dry-run installed for real.
   test('a download cut short runs nothing', async () => {
     const source = readFileSync(SCRIPT, 'utf8');
-    for (const length of [Math.floor(source.length / 3), Math.floor(source.length / 2), source.length - 12, source.length - 2]) {
+    const lengths = [Math.floor(source.length / 3), Math.floor(source.length / 2)];
+    for (let missing = 2; missing <= 40; missing++) lengths.push(source.length - missing);
+    const [os, arch] = LINUX ? ['linux', 'x64'] : ['macos', 'arm64'];
+    for (const length of lengths) {
       const cut = join(scratch, `cut-${length}.sh`);
       writeFileSync(cut, source.slice(0, length));
-      const result = await run('ok', 'macos', 'arm64', ['--dry-run'], { script: cut });
-      expect(result.stdout).toBe('');
+      const result = await run('ok', os, arch, ['--dry-run'], { script: cut, stubs: true });
+      expect({ length, stdout: result.stdout, called: result.stderr.includes('called') }).toEqual({ length, stdout: '', called: false });
       expect(readdirSync(result.home)).toEqual([]);
     }
   });
