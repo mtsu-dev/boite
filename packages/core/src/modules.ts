@@ -42,6 +42,7 @@ import { registerGroupMethods } from './group/rpc.ts';
 import { registerTeamMethods } from './teams-entry.ts';
 import { registerCouncilMethods } from './council-entry.ts';
 import { registerPresenceMethods } from './presence-entry.ts';
+import { registerWhipMethods } from './whips.ts';
 import { registerAnnouncementMethods } from './announcements.ts';
 import { registerTerminalMethods } from './terminals.ts';
 import { registerWorkflowMethods } from './workflows.ts';
@@ -187,6 +188,7 @@ export function registerModules(core: Core): void {
   registerTerminalMethods(core);
   registerWorktreeMethods(core);
   registerPresenceMethods(core);
+  registerWhipMethods(core);
   registerAnnouncementMethods(core);
   // The agent's own door, and the thread surfaces a client shares with it.
   registerAgentMethods(core);

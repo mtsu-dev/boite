@@ -2,6 +2,7 @@
   import { buildKindOf, PRESENCE_BRANDS, type BuildKind } from '@boite/contracts';
   import { onDestroy } from 'svelte';
   import { experimentsBuild, subscribeExperiments } from '../../lib/experiments';
+  import { featureOn } from '../../lib/features.svelte';
   import { presence } from '../../lib/presence/publisher.svelte';
   import { desktopShell } from '../../lib/shell-platform';
   import { fill, strings } from '../../lib/strings';
@@ -18,6 +19,7 @@
   const tick = setInterval(() => { now = Date.now(); }, 1000);
   // The card reads the day's tokens itself: outside the desktop app nothing else asks for them.
   void presence.refreshTokens();
+  if (presence.showWhips) void presence.refreshWhips();
   onDestroy(() => clearInterval(tick));
 
   /** Discord's own count: `04:41`, `1:02:09`. */
@@ -45,6 +47,14 @@
     <input id="{uid}-projects" aria-labelledby="{uid}-projects-name" type="checkbox" role="switch" data-testid="presence-projects"
       checked={presence.showProjects} onchange={(event) => presence.setShowProjects(event.currentTarget.checked)} />
   </label>
+
+  {#if featureOn('whip') || presence.showWhips}
+    <label for="{uid}-whips" class="switch-row">
+      <span class="text"><span class="ui-label-box"><span class="ui-label" id="{uid}-whips-name">{strings.presence.showWhips}</span><InfoTip topic={strings.presence.showWhips} text={strings.presence.showWhipsHint} /></span></span>
+      <input id="{uid}-whips" aria-labelledby="{uid}-whips-name" type="checkbox" role="switch" data-testid="presence-whips"
+        checked={presence.showWhips} onchange={(event) => presence.setShowWhips(event.currentTarget.checked)} />
+    </label>
+  {/if}
 
   <figure class="card-preview" aria-label={strings.presence.preview}>
     <figcaption>{strings.presence.preview}</figcaption>

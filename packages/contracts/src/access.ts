@@ -285,6 +285,11 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // One thread's turns with their usage and model: what `usage.history` already
   // sums for the device, turn by turn, with no message text.
   'usage.thread',
+  // A paired browser with a wide sidebar can crack the Whip. The core reads
+  // the title and model itself and leaves private conversations unnamed.
+  // Phones read the tally too, with names limited to threads still visible.
+  'whips.record',
+  'whips.stats',
   // The limit bars of the accounts `accounts.list` already names, and the gateway's.
   // A device reads what the core holds: forcing a refresh, switching monitoring and
   // spending a reset stay the owner's (core access.ts).

@@ -21,6 +21,7 @@ import { ARTIFACT_ROW } from './artifact-references.ts';
 import { STATED_TURN } from './turn-rows.ts';
 import { TURN_CHECKPOINT_SESSION, TURN_EXECUTION_SESSION } from '../threads/native-sessions.ts';
 import { createMessageSearch, ensureMessageSearchTriggers } from './message-search.ts';
+import { createWhips } from './whips.ts';
 
 export const SCHEMA_VERSION = 55;
 
@@ -557,6 +558,8 @@ export function migrate(db: Database, file: string): { from: number; to: number 
   createSharedAccess(db);
   createSharedReview(db);
   createTeamMachines(db);
+  // The Whip's cracks (`whips.ts`): a table of its own, which an older core leaves alone.
+  createWhips(db);
   version = Math.max(version, SCHEMA_VERSION);
   if (row?.user_version !== version) db.exec(`PRAGMA user_version = ${version}`);
   return { from: row?.user_version ?? 0, to: version };
