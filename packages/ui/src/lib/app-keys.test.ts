@@ -157,3 +157,19 @@ test('Ctrl+Alt+PageDown over folded projects goes on from the project whose row 
   press(store, { key: 'PageUp', ctrlKey: true, altKey: true });
   expect(document.activeElement?.id).toBe('a');
 });
+
+test('an open modal dialog keeps the keyboard: F6, Ctrl+L and the moves leave it alone', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `
+    <aside data-region="sidebar"><button data-testid="thread-row" data-thread-id="a"></button>
+      <section data-testid="project" data-machine-id="nowhere" data-project-id="p"><button data-testid="project-row"></button></section></aside>
+    <div data-region="composer"><textarea data-testid="composer-input"></textarea></div>
+    <div role="dialog" aria-modal="true"><button id="inside"></button></div>`;
+  const inside = document.getElementById('inside')!;
+  for (const init of [{ key: 'F6' }, { key: 'F6', shiftKey: true }, { key: 'l', ctrlKey: true }, { key: 'ArrowDown', altKey: true }, { key: 'PageDown', ctrlKey: true, altKey: true }]) {
+    inside.focus();
+    expect(press(store, init), init.key).toBe(false);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(document.activeElement, init.key).toBe(inside);
+  }
+});

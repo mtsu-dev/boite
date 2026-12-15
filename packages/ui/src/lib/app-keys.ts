@@ -119,6 +119,12 @@ function handleEscape(event: KeyboardEvent, store: Store): void {
 
 /** The moves along the list, which run on arrows by default. */
 const LIST_MOVES = new Set<KeybindingCommand>(['thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next']);
+/** Every key that takes the keyboard elsewhere in the window: none may lead it out of an open modal dialog. */
+const NAVIGATION = new Set<KeybindingCommand>([...LIST_MOVES, 'region-next', 'region-previous', 'focus-composer']);
+
+function inModal(event: KeyboardEvent): boolean {
+  return event.target instanceof Element && event.target.closest('[aria-modal=true], dialog[open]') !== null;
+}
 
 /**
  * True while something with arrows of its own has the keys: the palette, an
@@ -144,6 +150,7 @@ export function handleAppKey(event: KeyboardEvent, deps: AppKeyDependencies): vo
     handleEscape(event, deps.store);
     return;
   }
+  if (NAVIGATION.has(command) && inModal(event)) return;
   if (LIST_MOVES.has(command) && arrowsTaken(event, deps.store)) return;
   const handle = appKeyCommands.get(command);
   if (handle) {

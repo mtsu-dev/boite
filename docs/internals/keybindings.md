@@ -145,7 +145,9 @@ Option+Down, its paragraph start and end. The six list moves stand aside while
 the palette, an open menu, listbox or picker, or the message box's slash or
 mention list has the keys (`arrowsTaken` in `lib/app-keys.ts`). All eight
 moves and `focus-composer` are `outside-terminal`, so a terminal's program keeps
-F6 and Alt with an arrow; `terminal` (`mod+j`) is the way out first. One key per
+F6 and Alt with an arrow; `terminal` (`mod+j`) is the way out first.
+None of them acts from inside an open modal dialog (`inModal`), which keeps
+the keyboard until it closes. One key per
 command on every platform: the table has no per-platform default.
 
 A digit chord matches the physical key too, so `alt+3` fires on a layout
