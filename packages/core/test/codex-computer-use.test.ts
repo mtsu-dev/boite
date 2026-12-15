@@ -446,7 +446,10 @@ describe('boite desktop with Codex Computer Use', () => {
   const useComputerUse = (detect: () => Promise<CodexComputerUseDetection>, options: CodexComputerUseOptions = {}) => {
     const core = harness.core as { desktops: VirtualDesktops };
     const computerUse = new CodexComputerUse(harness.core, { detect, tempRoot: harness.dataDir, turnIdleMs: 60_000, ...options });
-    core.desktops = new VirtualDesktops(harness.core, { platform: 'linux', tempRoot: harness.dataDir, computerUse });
+    core.desktops = new VirtualDesktops(harness.core, {
+      platform: 'linux', tempRoot: harness.dataDir, computerUse,
+      tools: () => ({ available: false, reason: 'missing Xvfb' }),
+    });
     return computerUse;
   };
 
@@ -494,9 +497,9 @@ describe('boite desktop with Codex Computer Use', () => {
     const status = await cli('status');
     expect(status.out).toContain('backend: agent-desktop\nCodex Computer Use unavailable: Computer Use is not installed or not turned on in the ChatGPT app');
     const json = JSON.parse((await cli('status', '--json')).out) as { backend: string; computerUse: { support: { available: boolean } } };
-    expect(json).toMatchObject({ backend: 'agent-desktop', computerUse: { support: { available: false } } });
+    expect(json).toMatchObject({ backend: 'agent-desktop', computerUse: { support: { available: false }, broker: null } });
     expect((await rejection(owner.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }))).reason)
-      .toMatchObject({ rpc: { message: expect.stringContaining('no Codex Computer Use on this machine') } });
+      .toMatchObject({ rpc: { code: RpcErrorCode.Refused, message: expect.stringContaining('no Codex Computer Use on this machine') } });
   });
 
   test('macOS: the app-server serves each command, approvals go to the card, images to files, and stop ends it', async () => {
@@ -743,8 +746,8 @@ describe('boite desktop with Codex Computer Use', () => {
     harness.core.settings.set({ codexComputerUse: false });
     await waitFor(() => logLines(sky.log).some(line => line['close'] === true), 10_000);
     expect((await owner.call('desktop.status', { threadId })).backend).toBe('agent-desktop');
-    // The next command goes to agent-desktop again, which this machine lacks.
-    expect((await cli('list-apps')).error).toContain('no virtual desktop on this machine');
+    // The next command goes to agent-desktop again, on the fixture without Xvfb.
+    expect((await cli('list-apps')).error).toContain('no virtual desktop on this machine: missing Xvfb');
   });
 
   test('the host is the core itself, so the official package never loads in the core', () => {

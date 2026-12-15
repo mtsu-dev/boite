@@ -646,15 +646,6 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([status.backend, status.computerUse], ['agent-desktop', undefined], 'the backend with Codex Computer Use off');
     await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: [] as never }), RpcErrorCode.InvalidParams);
     await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
-    await env.call('settings.set', { codexComputerUse: true });
-    try {
-      // On, with no broker here (no ChatGPT app on a test machine): still agent-desktop, and status says why.
-      const on = await env.call('desktop.status', { threadId });
-      same([on.backend, on.computerUse?.support.available, on.computerUse?.broker], ['agent-desktop', false, null], 'Codex Computer Use on with no broker');
-      await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
-    } finally {
-      await env.call('settings.set', { codexComputerUse: false });
-    }
     // The Dexter pointer: off by default, its key only ever answered as saved or not.
     same(status.pointer, undefined, 'the Dexter pointer off');
     await refusedWith(env.call('desktop.point', { threadId, instruction: '' }), RpcErrorCode.InvalidParams);

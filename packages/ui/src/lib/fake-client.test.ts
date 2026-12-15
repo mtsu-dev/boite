@@ -1907,6 +1907,16 @@ test('a paired device lists its own session, marked current, and not the owner d
   expect((await phone.call('sessions.list', {})).map(row => [row.id, row.current])).toEqual([['ses-phone', true]]);
 });
 
+test('with Codex Computer Use enabled the fake has no broker and keeps agent-desktop', async ({ createClient }) => {
+  const client = await createClient({ delayMs: 0 });
+  const threadId = 't-trace';
+  await client.call('settings.set', { codexComputerUse: true });
+  expect(await client.call('desktop.status', { threadId })).toMatchObject({
+    backend: 'agent-desktop', computerUse: { support: { available: false }, broker: null },
+  });
+  await expect(client.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+});
+
 test('a fake Release core refuses the machine experiment settings and retains cache keepalive', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0, version: '2.0.0' });
   for (const patch of [{ deviceStream: true }, { backgroundCompaction: true }, { codexComputerUse: true }]) {
