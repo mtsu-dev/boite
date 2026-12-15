@@ -108,7 +108,15 @@
 
   /** A Markdown file opens as its page; the head's two buttons show its source, alone or beside the page. */
   let markdown = $derived(content?.kind === 'text' && isMarkdown(path ?? '', language));
-  const tab = new MarkdownTab(untrack(() => surface.id), untrack(() => surface.line));
+  const tab = new MarkdownTab(untrack(() => panel), untrack(() => surface.id), untrack(() => surface.line));
+  // A line asked for once the tab is open shows the source, where the band is drawn.
+  let askedLine = untrack(() => surface.line);
+  $effect(() => {
+    const line = surface.line;
+    if (line === askedLine) return;
+    askedLine = line;
+    if (line !== undefined) untrack(() => tab.reveal());
+  });
 
   function directory(full: string): string {
     const cut = full.lastIndexOf('/');
@@ -321,6 +329,14 @@
     const wanted = path;
     if (id === null || wanted === null) return;
     untrack(() => void load(id, wanted));
+  });
+
+  // A source shown again (after the page alone) starts at the top: the gutter
+  // and the colors follow the new editor, not the one before.
+  $effect(() => {
+    const node = area;
+    if (!node) return;
+    untrack(() => { offset = node.scrollTop; horizontal = node.scrollLeft; });
   });
 
   // The line whoever opened the tab named, brought to the middle of the view.

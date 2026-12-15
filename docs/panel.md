@@ -96,7 +96,8 @@ and message this conversation ([coordination](coordination.md)).
   its source to edit, the eye goes back to the page, and the columns button
   shows the source and the page side by side, stacked when the panel is
   narrow. The page follows unsaved edits and scrolls with the source. A file
-  opened at a line starts side by side so the line shows.
+  opened at a line, or asked for a line while it shows its page, goes side by
+  side so the line shows.
 - An image opens fitted to the panel; one smaller than the panel opens at its
   own size. The wheel zooms, a drag pans, and the
   bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link

@@ -28,7 +28,7 @@
   function follow(event: Event): void {
     const node = event.target;
     const target = sheet;
-    if (!(node instanceof HTMLElement) || !target || target.contains(node)) return;
+    if (tab.view !== 'split' || !(node instanceof HTMLElement) || !target || target.contains(node)) return;
     const range = node.scrollHeight - node.clientHeight;
     target.scrollTop = range > 0 ? (node.scrollTop / range) * (target.scrollHeight - target.clientHeight) : 0;
   }
@@ -41,13 +41,13 @@
   </div>
 {/snippet}
 
-{#if tab.view === 'split'}
-  <div class="split" data-testid="file-split" onscrollcapture={follow}>{@render source()}{@render rendered()}</div>
-{:else if tab.view === 'source'}
-  {@render source()}
-{:else}
-  {@render rendered()}
-{/if}
+<!-- One frame for the three views, so the editor stays mounted (its scroll,
+     selection and undo) between the source alone and the split. -->
+<div class="views" class:split={tab.view === 'split'} data-testid={tab.view === 'split' ? 'file-split' : undefined}
+  onscrollcapture={follow}>
+  {#if tab.view !== 'preview'}{@render source()}{/if}
+  {#if tab.view !== 'source'}{@render rendered()}{/if}
+</div>
 
 <style>
   .page {
@@ -68,10 +68,10 @@
   .sheet :global(h3),
   .sheet :global(h4) { padding-bottom: 0.25em; border-bottom: 1px solid var(--color-border); }
 
+  .views { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
   /* Source and page share the surface: side by side, stacked when the panel is narrow. */
   .split {
-    flex: 1;
-    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);

@@ -278,8 +278,10 @@ opens as its page, drawn by `Prose` from the draft, so unsaved edits show.
 The head's toggle switches between the page and the source; its split button
 shows both, in columns, stacked under a 560 px panel. Beside the editor the
 page redraws 150 ms after the last key and follows the source's scroll by
-share of height. The pick lives per tab for the session
-(`lib/markdown-view.svelte.ts`); a tab opened at a line starts split.
+share of height. The editor stays mounted between the source and the split,
+so its scroll and undo carry over. The pick lives for the session per
+conversation's panel and tab (`lib/markdown-view.svelte.ts`); a tab opened at
+a line starts split, and a line asked for on the page alone splits it.
 
 An edit not saved yet stays with its tab
 while another tab, another thread or a hidden panel unmounts the editor, and

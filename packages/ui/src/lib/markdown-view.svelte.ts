@@ -1,8 +1,23 @@
 /** How a Markdown file tab shows: its rendered page, its source, or both side by side. */
 export type MarkdownView = 'preview' | 'source' | 'split';
 
-/** A file tab's surface id names its path, so the pick outlives the editor a tab switch unmounts. */
-const picks = new Map<string, MarkdownView>();
+interface Pick { view: MarkdownView; single: 'preview' | 'source' }
+
+/**
+ * The pick of each file tab, by its conversation's panel and its surface id:
+ * it outlives the editor a tab switch unmounts, and two conversations showing
+ * the same path keep their own.
+ */
+const picks = new WeakMap<object, Map<string, Pick>>();
+
+function picksOf(panel: object): Map<string, Pick> {
+  let held = picks.get(panel);
+  if (!held) {
+    held = new Map();
+    picks.set(panel, held);
+  }
+  return held;
+}
 
 const MARKDOWN_PATH = /\.(?:md|markdown|mdx|mdown|mkd|mkdn)$/i;
 
@@ -11,8 +26,8 @@ export function isMarkdown(path: string, language: string | null): boolean {
   return language === 'markdown' || MARKDOWN_PATH.test(path);
 }
 
-export function pickMarkdownView(surfaceId: string, view: MarkdownView): void {
-  picks.set(surfaceId, view);
+export function pickMarkdownView(panel: object, surfaceId: string, view: MarkdownView): void {
+  picksOf(panel).set(surfaceId, { view, single: view === 'split' ? 'preview' : view });
 }
 
 /**
@@ -23,12 +38,15 @@ export class MarkdownTab {
   view = $state<MarkdownView>('preview');
   /** The single view the split button goes back to. */
   #single: 'preview' | 'source' = 'preview';
+  readonly #held: Map<string, Pick>;
   readonly #id: string;
 
-  constructor(surfaceId: string, line: number | undefined) {
+  constructor(panel: object, surfaceId: string, line: number | undefined) {
+    this.#held = picksOf(panel);
     this.#id = surfaceId;
-    this.view = picks.get(surfaceId) ?? (line !== undefined ? 'split' : 'preview');
-    if (this.view !== 'split') this.#single = this.view;
+    const held = this.#held.get(surfaceId);
+    this.view = held?.view ?? (line !== undefined ? 'split' : 'preview');
+    this.#single = held?.single ?? 'preview';
   }
 
   /** The page and the source swap; from both, the page alone. */
@@ -41,9 +59,14 @@ export class MarkdownTab {
     this.#show(this.view === 'split' ? this.#single : 'split');
   }
 
+  /** A line asked for on the page alone: the source joins it, since only the source numbers its lines. */
+  reveal(): void {
+    if (this.view === 'preview') this.#show('split');
+  }
+
   #show(next: MarkdownView): void {
     if (next !== 'split') this.#single = next;
     this.view = next;
-    picks.set(this.#id, next);
+    this.#held.set(this.#id, { view: next, single: this.#single });
   }
 }
