@@ -300,6 +300,8 @@ async function runPs1(variant: Variant, args: string[]) {
 }
 
 describe.skipIf(!PWSH)('install.ps1', () => {
+  // A cold PowerShell start on a CI runner can exceed Bun's five-second test timeout.
+  const timeoutMs = 30_000;
   for (const channel of ['stable', 'nightly'] as const) {
     test(`${channel} picks the x64 installer and checks it`, async () => {
       const result = await runPs1('ok', ['-DryRun', '-Silent', ...(channel === 'nightly' ? ['-Nightly'] : [])]);
@@ -311,7 +313,7 @@ describe.skipIf(!PWSH)('install.ps1', () => {
       expect(result.stdout).toContain(`boite-install: url ${base}/ok/dl/${tag}/${file}\n`);
       expect(result.stdout).toContain(`boite-install: sha256 checked: ${sha(content(tag, file))}\n`);
       expect(result.stdout).toMatch(new RegExp(`would run: "\\S+${file.replaceAll('.', '\\.')}" /S\\n`));
-    });
+    }, timeoutMs);
   }
 
   test('a checksum mismatch aborts', async () => {
@@ -319,11 +321,11 @@ describe.skipIf(!PWSH)('install.ps1', () => {
     expect(result.code).toBe(1);
     expect(result.stdout).toContain('boite-install: checksum mismatch for Boite_2.0.0_x64-setup.exe');
     expect(result.stdout).not.toContain('would run');
-  });
+  }, timeoutMs);
 
   test('a stable release without the installer names -Nightly', async () => {
     const result = await runPs1('gaps', ['-DryRun']);
     expect(result.code).toBe(1);
     expect(result.stdout).toContain(`boite-install: the stable release ${STABLE} has no *_x64-setup.exe for windows x64; -Nightly finds it in the newest nightly`);
-  });
+  }, timeoutMs);
 });
