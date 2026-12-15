@@ -979,8 +979,9 @@ the wait costs nothing there; a dispatch right after a merge waits for that
 run before building. Only after all pass does `Publish release` start: it
 reserves the tag on the exact commit, promotes the tested image digests to
 `nightly`, the version and commit tags (the `server-manifest` action, which
-`server-manifest.yml` also runs for main), creates the release and moves the
-desktop feed. A publishing failure keeps that tag for retry, including on a
+`server-manifest.yml` also runs for main), creates the release, moves the
+desktop feed and deletes the nightly releases past the newest 30
+([retention](releasing.md#nightly-retention)). A publishing failure keeps that tag for retry, including on a
 later day. A reserved tag alone is not a successful release. The tag is
 created only when GitHub answers 404 for it; any other failed read stops the
 job with its reason, since `gh api` prints an error body on stdout even with
