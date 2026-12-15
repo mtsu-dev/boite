@@ -33,7 +33,8 @@ export class IdentityReads {
       const account = this.#core.journal.getAccount(accountId);
       if (account === null || account.identity !== null || account.status === 'unauthenticated') continue;
       const provider = this.#core.providers.get(account.providerId);
-      if (provider === undefined || (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk')
+      if (provider === undefined || provider.auth.kind === 'none'
+        || (provider.protocol !== 'codex-appserver' && provider.protocol !== 'claude-sdk')
         || !this.#core.providers.enabled(provider.id) || activeSubscriptionProxy(this.#core, provider)) continue;
       // A removal, an install gone or a reload in between: what the user did not ask for fails silently.
       await this.#core.accounts.verify(accountId, false, true).catch(() => {});

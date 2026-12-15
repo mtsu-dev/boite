@@ -150,8 +150,9 @@ Keychain and Credential Manager accounts. Both return the signed-in email. Other
 session-file check. A failed check displays its reason instead of reporting a
 model count. Passive checks do not launch an agent process.
 
-An account with no identity whose status is not `unauthenticated` (a default
-adopted at startup) gets the same fresh read once per core run, in the
+For Claude and Codex providers that use authentication, an account with no
+identity whose status is not `unauthenticated` (a default adopted at startup)
+gets the same fresh read once per core run, in the
 background after a client's first `accounts.list` (`IdentityReads` in
 `packages/core/src/account-identity.ts`), never on the startup path. Reads run one at a
 time; one that answers stores status and identity as the button would and sends
