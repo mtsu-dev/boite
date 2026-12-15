@@ -1177,9 +1177,12 @@ the turn's other events, which no channel holds back.
   since. A held row left out keeps its fields and loses its load. The first
   connection, a core restart (another run), a cursor older than the log, a new
   client and an older core without the method all read the whole list as
-  before, an older core with no error shown. The delta is what a client that
-  stayed connected heard: a summary the core changed without its event is not
-  repaired by a reconnect. 2000 idle rows plus one pinned while away, UI test
+  before, an older core with no error shown. A paged whole read freezes the
+  order of the ids, then reads each page's rows in batches, one visibility
+  query per batch; nothing read ahead outlives its page, so the next page shows
+  a thread archived, removed or renamed in between. The delta is what a client
+  that stayed connected heard: a summary the core changed without its event is
+  not repaired by a reconnect. 2000 idle rows plus one pinned while away, UI test
   `store-reconnect-list.test.ts` (2026-10-28): 1,088,237 bytes of list before,
   1,320 bytes after. The core test `thread-list-changes.test.ts` measures the
   same over the real journal with 2001 threads: 1,627,666 bytes whole, 869
