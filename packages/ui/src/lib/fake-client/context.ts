@@ -388,6 +388,8 @@ export class FakeContext {
   readonly clientApps = new Map<string, ClientPreferences>();
   /** What the fake machine's desktop app chose, as `client.desktopExperiments` says in `chosen`; null before it reported. */
   desktopExperiments: ExperimentId[] | null = null;
+  /** Whether a Dexter pointer key is saved; the fake never keeps the key itself. */
+  dexterKeySaved = false;
 
   /**
    * The experiments in force on this fake core, as the real one gates on them:

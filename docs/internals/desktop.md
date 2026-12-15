@@ -17,6 +17,8 @@ On Windows and macOS input is semantic only: see
 
 On Windows and macOS the owner can turn on a second backend instead, the
 official [Codex Computer Use](#codex-computer-use) of the ChatGPT desktop app.
+On Linux a Dev experiment adds [`boite desktop point`](#dexter-pointer): a
+Dexter-1 server the owner runs moves the mouse for a plain instruction.
 
 [`boite window`](windows.md) is the other way to see an app: it captures windows
 of the user's real session and never sends them input.
@@ -414,6 +416,130 @@ cd packages/core && BOITE_E2E_CODEX_CU=1 bun test test/codex-computer-use.live.t
 It lists apps, opens Calculator (Notepad on Windows), reads its state, clicks
 one button and stops; the test answers the approval cards. Elsewhere it is
 skipped.
+
+## Dexter pointer
+
+`boite desktop point "<instruction>"` asks a Dexter-1
+server the owner runs to move the mouse of the conversation's private Linux
+desktop until a plain instruction is done: "Click the Save button", "Drag the
+Apple card to the Basket box". It is for a target agent-desktop does not reach:
+no `@ref` in the snapshot, or a ref action that did nothing. It sits behind the Dev
+experiment `dexter-pointer` (setting `dexterPointer`, off), and reads its
+server address from the machine setting `dexterPointerUrl`.
+
+```sh
+boite desktop point "Click the Close button"
+boite desktop point "Drag the slider to 75" --timeout 60
+boite desktop point "Click OK" --until release
+```
+
+It prints how it ended, the time, the model steps and the frames sent, such as
+`complete in 1.12 s, 3 model steps, 34 frames (dexter-1)`. It exits 1 unless
+the end is `complete` or `released`: `impossible` (the model found no way),
+`timed out` (`--timeout`, 30 s by default, 120 at most) or `stopped`.
+`--until release` ends at the first button release, as Dexter's own bench does
+for a click, a drag or a menu; the default `done` waits for the server's step
+status, needed for a double-click. Scrolling stays with `agent-desktop scroll`
+and `scroll-to`: the model scrolls in macOS line units and the wheel of an X
+display does not match them.
+
+Linux only for now: on Windows and macOS the status and the refusal say so and
+point to agent-desktop's `@ref` actions. `boite browser` runs a headless
+Chrome with no X display, so it is not reachable this way; its frames and input
+would go through the DevTools protocol instead, which is not built.
+
+### How it plays
+
+The client is a TypeScript port of the parts of Dexter's `vla_client` and
+`vla_protocol` (protocol 106) that a thin client needs, under
+`packages/core/src/desktop/pointer/`, with their Apache 2.0 notice:
+`msgpack.ts` (the codec), `protocol.ts` (the messages, each field checked and
+named in an error), `player.ts` (the step player, mouse policy and cursor
+deadzone) and `client.ts` (the session). Everything loads with the first
+`point`, never at core startup. One play is one WebSocket connection:
+
+1. `config` (protocol 106, platform `linux`, no features), then
+   `server_config`: control rate, request stride, play thresholds. The client
+   plays step models that see an image of every capture and refuses another.
+2. `view` with the whole desktop, `view_set` with the rectangle to capture.
+3. `warmup` with one frame, `warmup_done`.
+4. `session_begin`, `session_ready`, then `instruction`.
+5. At the control rate (30 Hz): the rows due play on the desktop, then an
+   `obs` goes with a JPEG of the capture (quality 50, the cursor drawn in),
+   the pointer state and whether it asks for the next step. The server answers
+   `actions`: rows of x, y, left, right and scroll, and a step status.
+6. On any end: every button the play pressed goes up, then `session_end`.
+
+The core holds the connection, so the key never reaches the agent's process.
+The core reaches the desktop as an X11 client of its own
+(`platform/x11-pointer.ts`): it speaks the X11 wire protocol on the display's
+Unix socket with the desktop's MIT-MAGIC-COOKIE-1, takes frames with
+`GetImage`, draws the cursor from XFIXES `GetCursorImage`, and moves the
+pointer, presses buttons and turns the wheel with XTEST `FakeInput`. No helper
+process and no library: Xvfb has both extensions. Bun encodes the JPEG.
+
+A play stops, its buttons released, when the instruction is done, at the
+timeout, when the agent's turn ends, on `boite desktop stop`, when the
+conversation is archived, when the setting goes off, when the policy turns the
+desktop off, and when the core stops. One play runs per conversation at a time.
+The model failing to answer for 10 s fails the play.
+
+### Key and refusals
+
+The key is the server's `DEXTER_SERVER_KEY`. The owner saves it in Settings >
+Experiments under the Dexter pointer switch (`desktop.pointerKey`, owner only,
+over loopback, Tailscale or HTTPS). It goes to `dexter-pointer-key.json` in the
+data folder, an owner-only file (mode 0600 on Unix) outside the settings and
+the journal; a file others can read is refused, never used. It is sent as a
+bearer header and nowhere else: not in the settings, the status, a log or an
+error. A server refusing it (HTTP 401 or 403, or close code 4401) fails the
+play naming the field `key`; no server at the address names `dexterPointerUrl`.
+
+`desktop.point` is an agent method for the agent's own conversation. It is
+refused with the setting off, off Linux, under an execution policy (as the rest
+of the desktop) and by the admin policy key `agentDesktop: false`. It is
+outbound connection 54 of [network flows](network.md).
+
+### Running the server
+
+The server is upstream's, run by the owner on a machine with an NVIDIA GPU
+(about 2.7 GB of memory for the model), never by Boite:
+
+```sh
+export DEXTER_SERVER_KEY="$(openssl rand -hex 32)"
+dexter-server serve --host <address of the GPU machine> --port 8765 --device cuda:0
+```
+
+Bind it to the LAN or tailnet address the client reaches, not `0.0.0.0` on a
+public interface, and open its port only to the address of the machine running
+the Boite core, for instance with ufw:
+
+```sh
+sudo ufw allow from <address of the Boite machine> to any port 8765 proto tcp
+```
+
+Then set the address (`ws://<address of the GPU machine>:8765/ws`, or `wss://`
+behind a TLS proxy) and the key in Settings > Experiments > Dexter pointer.
+Frames of the desktop travel in clear over `ws://`: use it on a tailnet or a
+trusted LAN, `wss://` elsewhere.
+
+### Tests
+
+`packages/core/test/dexter-pointer.test.ts` runs on any machine with fakes: the
+msgpack codec and the message checks, a fake Dexter WebSocket server and a fake
+desktop for the handshake and the key header, the frames sent, the rows played
+in order, the `release` and `done` ends, every button released on a timeout and
+on a stop, a wrong key named `key` and no server named `dexterPointerUrl`, the
+address setting, the key file, the service refusals and the policy. The live
+test plays on a real server and a real Xvfb desktop:
+
+```sh
+cd packages/core && BOITE_E2E_DEXTER=1 BOITE_DEXTER_URL=ws://<server>:8765/ws BOITE_DEXTER_KEY=<key> \
+  bun test test/dexter-pointer.live.test.ts --timeout 300000
+```
+
+It opens an xmessage window, asks the server to click its Close button and
+checks the window went away.
 
 ## Security
 

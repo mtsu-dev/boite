@@ -60,6 +60,42 @@ export interface CodexComputerUseResult {
   approvals: number;
 }
 
+/**
+ * The Dexter pointer (`dexter-pointer` experiment) as `desktop.status`
+ * reports it while the `dexterPointer` setting is on: whether `point` can run
+ * here, and why not. Never the key, only whether one is saved.
+ */
+export interface DesktopPointerStatus {
+  available: boolean;
+  reason?: string;
+  /** The server address in the settings, or null. */
+  url: string | null;
+  keySaved: boolean;
+}
+
+/**
+ * How a `point` ended. `complete` and `impossible`: the server said the
+ * instruction is done or cannot be done. `released`: the first button release
+ * ended it (`until: 'release'`). `timed out`: the timeout came first.
+ * `stopped`: the desktop stopped, the turn ended or the core stopped.
+ */
+export type DesktopPointEnd = 'complete' | 'impossible' | 'released' | 'timed out' | 'stopped';
+
+export interface DesktopPointResult {
+  end: DesktopPointEnd;
+  /** Model answers played. */
+  steps: number;
+  /** Frames sent to the server. */
+  frames: number;
+  /** From the instruction sent to the last button released. */
+  seconds: number;
+  /** The model the server names, when it names one. */
+  model?: string;
+}
+
+/** Bounds of `desktop.point`. */
+export const DESKTOP_POINT = { defaultTimeoutSeconds: 30, maxTimeoutSeconds: 120, maxInstructionChars: 500 } as const;
+
 /** Whether this machine can start one, and why not, phrased for the person who would install the tools. */
 export interface VirtualDesktopSupport {
   available: boolean;
@@ -115,6 +151,8 @@ export interface DesktopRpcMethods {
       backend?: DesktopBackend;
       /** Present while the `codexComputerUse` setting is on: why it is not the backend, or the broker it runs. */
       computerUse?: CodexComputerUseStatus;
+      /** Present while the `dexterPointer` setting is on. */
+      pointer?: DesktopPointerStatus;
     };
   };
   /** Starts the conversation's desktop, or returns the one it has. */
@@ -141,6 +179,25 @@ export interface DesktopRpcMethods {
    * card; declined, or still open when the turn ends, the call fails.
    */
   'desktop.computerUse': { params: { threadId: string; tool: string; arguments: Record<string, unknown> }; result: CodexComputerUseResult };
+  /**
+   * Plays one plain instruction with the mouse on the conversation's Linux
+   * desktop: the core streams its frames to the Dexter server of the
+   * `dexterPointerUrl` setting and plays the pointer rows it answers until the
+   * server says the instruction is done, the first release with
+   * `until: 'release'`, or the timeout. Every button is released at the end.
+   * Refused unless `desktop.status` reports `pointer.available`.
+   */
+  'desktop.point': {
+    params: { threadId: string; instruction: string; timeoutSeconds?: number; until?: 'done' | 'release' };
+    result: DesktopPointResult;
+  };
+  /**
+   * The owner saves (a string) or removes (null) the Dexter server key,
+   * kept in an owner-only file of the data folder, never in the settings.
+   * A key travels only over an encrypted link. Answers whether one is saved;
+   * without `key`, only answers.
+   */
+  'desktop.pointerKey': { params: { key?: string | null }; result: { keySaved: boolean } };
 }
 
 /** The one problem with a desktop size, or null. */

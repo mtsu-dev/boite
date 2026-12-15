@@ -4,7 +4,7 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Ten experiments exist today, all tagged `nightly`: a Nightly and a Dev
+Eleven experiments exist today. Ten are tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
@@ -12,7 +12,9 @@ build list their switches, a Release has no Experiments page. They are the
 [Codex Computer Use](#codex-computer-use) (`codex-computer-use`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
-`session-import`, `background-compaction` and `device-stream`.
+`session-import`, `background-compaction` and `device-stream`. One is tagged
+`dev`, listed in a Dev build only: the [Dexter pointer](#dexter-pointer)
+(`dexter-pointer`).
 
 ## Tags
 
@@ -23,7 +25,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
 | `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `codex-computer-use` |
-| `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | none today |
+| `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | `dexter-pointer` (Dexter pointer) |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
 `pinned-quotas`, `whip` and `debates` (Council) left the list once nothing
@@ -74,11 +76,12 @@ and on a phone. A Nightly lists one tag and shows none.
 
 ## Setting experiments
 
-Five experiments are switched by a machine setting the core stores, not by
+Six experiments are switched by a machine setting the core stores, not by
 the list an app reports (`EXPERIMENT_SETTINGS`): `contacts` by `contacts`,
 `auto-goal` by `autoGoals`, `background-compaction` by
-`backgroundCompaction`, `device-stream` by `deviceStream` and
-`codex-computer-use` by `codexComputerUse`. The core reads
+`backgroundCompaction`, `device-stream` by `deviceStream`,
+`codex-computer-use` by `codexComputerUse` and `dexter-pointer` by
+`dexterPointer`. The core reads
 them itself, so a restart or an app that has not connected yet changes
 nothing. In a build below their tag:
 
@@ -531,6 +534,17 @@ machine, `boite desktop` drives apps through that official broker instead of
 agent-desktop; on Windows it takes the mouse and keyboard while an agent acts.
 Turning it off stops every running broker. See
 [Codex Computer Use](desktop.md#codex-computer-use).
+
+## Dexter pointer
+
+The `dexterPointer` machine switch, off by default, runs in Dev builds only.
+With it on, the server address in `dexterPointerUrl` and the server key saved
+(`desktop.pointerKey`, an owner-only file, never a setting), an agent's
+`boite desktop point "<instruction>"` sends frames of its private Linux desktop
+to a Dexter-1 server the owner runs and plays the mouse actions it returns.
+Turning it off stops a play under way, its buttons released. The address and
+key fields show under the switch (`DexterPointerSetting.svelte`, loaded with
+the switch). See [Dexter pointer](desktop.md#dexter-pointer).
 
 ## Verification
 

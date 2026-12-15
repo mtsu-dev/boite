@@ -10,7 +10,7 @@
  * this machine), the other words are its tools instead (desktop/computer-use-cli.ts).
  * See docs/internals/desktop.md.
  */
-import { RpcErrorCode, VIRTUAL_DESKTOP_SIZE, type RpcResult, type VirtualDesktopApp, type VirtualDesktopSession, type VirtualDesktopSupport } from '@boite/contracts';
+import { DESKTOP_POINT, RpcErrorCode, VIRTUAL_DESKTOP_SIZE, type RpcResult, type VirtualDesktopApp, type VirtualDesktopSession, type VirtualDesktopSupport } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import type { CliIo } from './cli.ts';
 import { Usage } from './cli-args.ts';
@@ -29,6 +29,13 @@ export const DESKTOP_HELP = `boite desktop <command> [args]   backend: agent-des
   env                            Linux: export lines for one command of yours, in a
                                  subshell: (eval "$(boite desktop env)"; bun test)
   stop                           stop the desktop and every app on it
+  point "<instruction>" [--timeout <s>] [--until done|release]
+                                 Linux, with the owner's Dexter pointer on: a Dexter-1
+                                 server moves the mouse until the instruction is done,
+                                 for a target with no @ref or a ref action that failed
+                                 ("Drag the Apple card to the Basket box"). Clicks,
+                                 right-clicks, double-clicks and drags; not scrolling,
+                                 which stays with agent-desktop scroll / scroll-to
   <agent-desktop command>        anything else runs agent-desktop on the desktop:
     list-apps                              the names --app takes, not always the program's
     snapshot --app <name> -i --compact     the accessibility tree with @refs
@@ -75,6 +82,14 @@ function backendLines(status: DesktopStatus): string[] {
     ];
   }
   return ['backend: agent-desktop', ...(computerUse && !computerUse.support.available ? [`Codex Computer Use unavailable: ${computerUse.support.reason}`] : [])];
+}
+
+/** The Dexter pointer while the owner's setting is on: where `point` goes, or why it cannot run. */
+function pointerLines(status: DesktopStatus): string[] {
+  const pointer = status.pointer;
+  if (!pointer) return [];
+  if (!pointer.available) return [`point unavailable: ${pointer.reason ?? 'no reason given'}`];
+  return [`point: Dexter server ${pointer.url}, ${pointer.keySaved ? 'key saved' : 'no key saved'}`];
 }
 
 /** agent-desktop commands that read no desktop. */
@@ -223,7 +238,7 @@ export async function desktopCommand(args: string[], io: CliIo, client: CoreClie
       const read = await client.call('desktop.status', { threadId });
       const status = { ...read, session: withKind(read.session), backend: read.backend ?? 'agent-desktop' };
       const codex = status.backend === 'codex-computer-use';
-      return { lines: [...backendLines(status), ...(codex ? [] : supportLines(status.support)), ...(status.session ? sessionLines(status.session) : ['desktop: not started'])], value: status };
+      return { lines: [...backendLines(status), ...pointerLines(status), ...(codex ? [] : supportLines(status.support)), ...(status.session ? sessionLines(status.session) : ['desktop: not started'])], value: status };
     }
     case 'start': {
       const wanted = size(rest);
@@ -249,6 +264,8 @@ export async function desktopCommand(args: string[], io: CliIo, client: CoreClie
       const lines = Object.entries(env).map(([key, value]) => value === '' ? `unset ${key}` : `export ${key}=${quote(value)}`);
       return { lines, value: { env } };
     }
+    case 'point':
+      return pointCommand(rest, client, threadId);
     case 'stop': {
       done(rest);
       const { stopped } = await client.call('desktop.stop', { threadId });
@@ -286,4 +303,30 @@ async function computerUseCommand(command: string, rest: string[], platform: 'ma
   }
   if (!result.isError) return { lines, value: result };
   return { lines, value: result, output: { stdout: '', stderr: `${lines.join('\n') || `${call.tool} failed`}\n`, exitCode: 1 } };
+}
+
+/** `point "<instruction>" [--timeout <s>] [--until done|release]`: exit code 1 unless the instruction ended done. */
+async function pointCommand(rest: string[], client: CoreClient, threadId: string): Promise<DesktopCliResult> {
+  const words: string[] = [];
+  let timeoutSeconds: number | undefined, until: 'done' | 'release' | undefined;
+  for (let at = 0; at < rest.length; at++) {
+    const word = rest[at]!;
+    if (word === '--timeout') {
+      const value = Number(rest[++at]);
+      if (!Number.isFinite(value) || value < 1 || value > DESKTOP_POINT.maxTimeoutSeconds) throw new Usage(`desktop point --timeout takes 1 to ${DESKTOP_POINT.maxTimeoutSeconds} seconds`);
+      timeoutSeconds = value;
+    } else if (word === '--until') {
+      const value = rest[++at];
+      if (value !== 'done' && value !== 'release') throw new Usage('desktop point --until takes done (the server says the instruction is done) or release (the first button release)');
+      until = value;
+    } else words.push(word === '--' ? '' : word);
+  }
+  const instruction = words.filter(Boolean).join(' ').trim();
+  if (!instruction) throw new Usage('desktop point needs an instruction, such as: boite desktop point "Click the Save button"');
+  const result = await client.call('desktop.point', { threadId, instruction, ...(timeoutSeconds === undefined ? {} : { timeoutSeconds }), ...(until ? { until } : {}) });
+  const line = `${result.end} in ${result.seconds.toFixed(2)} s, ${result.steps} model step${result.steps === 1 ? '' : 's'}, ${result.frames} frame${result.frames === 1 ? '' : 's'}${result.model ? ` (${result.model})` : ''}`;
+  const ok = result.end === 'complete' || result.end === 'released';
+  if (ok) return { lines: [line], value: result };
+  const hint = result.end === 'impossible' ? 'the model found no way to do it here' : result.end === 'timed out' ? 'check the screen with boite desktop screenshot before trying again' : 'the turn ended or the desktop stopped';
+  return { lines: [line], value: result, output: { stdout: `${line}\n`, stderr: `${hint}\n`, exitCode: 1 } };
 }

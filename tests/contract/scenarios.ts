@@ -655,6 +655,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     } finally {
       await env.call('settings.set', { codexComputerUse: false });
     }
+    // The Dexter pointer: off by default, its key only ever answered as saved or not.
+    same(status.pointer, undefined, 'the Dexter pointer off');
+    await refusedWith(env.call('desktop.point', { threadId, instruction: '' }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK', timeoutSeconds: 0 }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK' }), RpcErrorCode.Refused);
+    same(await env.call('desktop.pointerKey', {}), { keySaved: false }, 'no Dexter key saved');
+    await refusedWith(env.call('desktop.pointerKey', { key: 'has a space' }), RpcErrorCode.InvalidParams);
+    same(await env.call('desktop.pointerKey', { key: 'contract-test-key' }), { keySaved: true }, 'a Dexter key saved');
+    await env.call('settings.set', { dexterPointer: true });
+    try {
+      const on = await env.call('desktop.status', { threadId });
+      same([on.pointer?.available, on.pointer?.keySaved, JSON.stringify(on).includes('contract-test-key')], [false, true, false], 'the Dexter pointer on with no server address');
+      await refusedWith(env.call('desktop.point', { threadId, instruction: 'Click OK' }), RpcErrorCode.Refused);
+    } finally {
+      await env.call('settings.set', { dexterPointer: false });
+      same(await env.call('desktop.pointerKey', { key: null }), { keySaved: false }, 'the Dexter key removed');
+    }
     // An archived conversation gets no agent-desktop: refused before any download.
     await env.call('threads.archive', { threadId, archived: true });
     await refusedWith(env.call('desktop.tool', { threadId }), RpcErrorCode.Refused);

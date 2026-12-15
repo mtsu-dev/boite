@@ -41,6 +41,7 @@ import { processPlatform } from '../platform/index.ts';
 import type { HiddenDesktop, HiddenDesktops } from '../platform/types.ts';
 import { AgentDesktopTool } from './agent-desktop.ts';
 import { CodexComputerUse, type CodexComputerUseOptions } from './codex-computer-use/service.ts';
+import { DexterPointer, type DexterPointerOptions } from './pointer/service.ts';
 import { DESKTOP_MARK, DESKTOP_XDG_DIRS, desktopEnv, sharedDesktopEnv, withDesktopEnv } from './env.ts';
 import { desktopExecCommand } from './launcher.ts';
 import { parsePs, type ProcessEntry } from './scope.ts';
@@ -282,6 +283,8 @@ export interface VirtualDesktopsOptions {
   hiddenDesktops?: () => Promise<HiddenDesktops>;
   /** Codex Computer Use, or what its service is built with (tests). */
   computerUse?: CodexComputerUse | CodexComputerUseOptions;
+  /** What the Dexter pointer is built with (tests). */
+  pointer?: DexterPointerOptions;
 }
 
 export class VirtualDesktops {
@@ -294,6 +297,8 @@ export class VirtualDesktops {
   #agentDesktopTool: AgentDesktopTool | undefined;
   /** The other backend: OpenAI's Codex Computer Use broker, when the owner turned it on and the machine has it. */
   readonly computerUse: CodexComputerUse;
+  /** `boite desktop point`: a Dexter-1 server moves the mouse of the Linux desktop, with the owner's setting on. */
+  readonly pointer: DexterPointer;
   readonly #sessions = new Map<string, Session>();
   /** One start per conversation, shared by the calls that arrive meanwhile. */
   readonly #starting = new Map<string, Starting>();
@@ -309,6 +314,7 @@ export class VirtualDesktops {
     this.#hiddenDesktops = options.hiddenDesktops ?? (processPlatform.hiddenDesktops ? () => processPlatform.hiddenDesktops!() : undefined);
     this.#tempRoot = options.tempRoot ?? tmpdir();
     this.#agentDesktopTool = options.agentDesktop;
+    this.pointer = new DexterPointer(core, { platform: this.#platform, ...options.pointer });
     this.computerUse = options.computerUse instanceof CodexComputerUse ? options.computerUse : new CodexComputerUse(core, { tempRoot: this.#tempRoot, ...options.computerUse });
   }
 
@@ -328,7 +334,22 @@ export class VirtualDesktops {
       session: session ? this.#describe(session) : null,
       backend: computerUse?.support.available ? 'codex-computer-use' : 'agent-desktop',
       ...(computerUse ? { computerUse } : {}),
+      ...(this.pointer.enabled() ? { pointer: this.pointer.status(session?.kind ?? null) } : {}),
     };
+  }
+
+  /** One `boite desktop point` instruction on the conversation's Linux desktop. */
+  async point(params: RpcParams<'desktop.point'>, connection?: Connection): Promise<RpcResult<'desktop.point'>> {
+    this.pointer.check(params);
+    const thread = this.#thread(params.threadId, connection);
+    // Input on a desktop whose programs would run outside the protection: refused like the rest of the desktop.
+    if (this.#core.procs.protection.policy(thread.id)) {
+      throw refused('this conversation runs under execution protection: what its desktop starts would run outside it', { threadId: thread.id });
+    }
+    const support = await this.#support();
+    if (!support.available) throw refused(`no virtual desktop on this machine: ${support.reason}`, { threadId: thread.id });
+    const session = this.#sessions.get(thread.id);
+    return this.pointer.point(thread.id, session && !session.stopping ? session : null, params);
   }
 
   /** One Codex Computer Use command, refused unless it is the backend. */
@@ -448,6 +469,7 @@ export class VirtualDesktops {
 
   async stop({ threadId }: RpcParams<'desktop.stop'>, connection?: Connection): Promise<RpcResult<'desktop.stop'>> {
     this.#thread(threadId, connection, true);
+    this.pointer.stop(threadId);
     const broker = this.computerUse.close(threadId, 'asked');
     await this.#starting.get(threadId)?.promise.catch(() => {});
     const session = this.#sessions.get(threadId);
@@ -538,6 +560,7 @@ export class VirtualDesktops {
 
   /** An archived or removed conversation: its desktop goes, and one still starting never opens, without waiting. */
   release(threadId: string): void {
+    this.pointer.stop(threadId);
     const starting = this.#starting.get(threadId);
     if (starting) this.#cancel(starting);
     const session = this.#sessions.get(threadId);
@@ -548,6 +571,7 @@ export class VirtualDesktops {
   /** The core stops: every desktop with it, those still starting included. */
   async stopAll(): Promise<void> {
     this.#closed = true;
+    this.pointer.stopAll();
     const starting = [...this.#starting.values()];
     for (const start of starting) this.#cancel(start);
     await Promise.allSettled(starting.map(start => start.promise));

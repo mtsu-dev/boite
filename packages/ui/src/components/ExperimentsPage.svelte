@@ -125,6 +125,9 @@
             checked={on(id)} disabled={!store.owner || !store.settings || !available(id) || saving}
             onchange={(event) => void toggle(id, event.currentTarget)} />
         </label>
+        {#if id === 'dexter-pointer' && store.owner && on(id)}
+          {#await import('./DexterPointerSetting.svelte') then part}<part.default {store} />{/await}
+        {/if}
         {#if id === 'auto-goal' && store.owner && on(id)}
           {#await loadAutoGoalSetting() then part}
             {#if part}<part.default {store} />{/if}

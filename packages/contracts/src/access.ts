@@ -521,6 +521,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['desktop.tool', 'the path of the pinned agent-desktop Boite installs for its desktop commands, which it could download itself'],
   // Codex Computer Use runs in the core, in the user's session, where the agent's sandboxed shell cannot reach it; it
   // only runs with the owner's codexComputerUse setting on, and every app the broker asks to use is the owner's card.
+  // The Dexter server and its key are the owner's: the agent gives an instruction, the core holds the key and the connection.
+  ['desktop.point', 'one mouse instruction on its own conversation\'s Linux desktop through the owner\'s Dexter server, with the owner\'s setting on; never the key or the server address'],
   ['desktop.computerUse', 'one Codex Computer Use action for its own conversation, with the owner\'s setting on and each app approved on a card; never another conversation\'s broker'],
   // windows.frame stays with the owner and paired devices: the stream is for the person watching, a screenshot gives
   // the agent the window. windows.consent, windows.allowlist and windows.revoke are the owner's: the agent asks, never answers.
