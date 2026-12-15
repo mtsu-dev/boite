@@ -710,7 +710,7 @@ export class TurnContexts {
         wake: (text, display) => this.#threads.deferred.wake(threadId, text, display),
         notice: part => this.#notice(threadId, part),
         loopWake: scheduledFor => this.#core.wakes.cliFired(threadId, scheduledFor),
-        requestPermission: (toolName: string, input: unknown, description: string | null): PermissionTicket => {
+        requestPermission: (toolName: string, input: unknown, description: string | null, filePath?: string): PermissionTicket => {
           // Shared contexts hide native tools. Approval of the attested protected
           // facade still follows the host's original context and permission mode.
           let permissionThread = thread;
@@ -718,7 +718,7 @@ export class TurnContexts {
             protectedExecution.check();
             permissionThread = {...thread, contextMode: hostContextMode};
           }
-          return this.#threads.cards.requestPermission(permissionThread, turn, toolName, input, description);
+          return this.#threads.cards.requestPermission(permissionThread, turn, toolName, input, description, filePath);
         },
         askQuestion: (ask: QuestionAsk): QuestionTicket => this.#threads.cards.askQuestion(thread, turn, ask),
         withdrawQuestion: (questionId) => {

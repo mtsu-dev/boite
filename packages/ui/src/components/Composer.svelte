@@ -31,6 +31,7 @@
   import { composerStash } from '../lib/composer-stash';
   import { claudeKeywords, promptSegments } from '../lib/message-display';
   import { fill, strings } from '../lib/strings';
+  import { permissionKeyChoice } from '../lib/permission-choice';
   import type { Choice, Store } from '../lib/store.svelte';
   import { TakenPrompt } from '../lib/composer-taken.svelte';
   import { machineName, workspace } from '../lib/workspace.svelte';
@@ -727,18 +728,18 @@
       stash();
       return;
     }
+    // An empty field lends its keys to the waiting permission (see permission-choice.ts): never while typing, answering a question or offline.
+    const permissionChoice = boxEmpty && permission && !reply && !offline && !composer?.editing ? permissionKeyChoice(event, !!permission.folder) : null;
+    if (permission && permissionChoice && (permissionChoice.decision === 'deny' || !touchScreen())) {
+      event.preventDefault();
+      void (permissionChoice.always ? store.answer(permission.id, permissionChoice.decision, permissionChoice.always) : store.answer(permission.id, permissionChoice.decision));
+      return;
+    }
     if (meta || event.altKey) return;
     // The menu takes the arrows, Enter, Tab and Escape while it is open; every
     // other key, the recall and the send included, is untouched.
     if (!event.shiftKey && menuKey(event)) {
       event.preventDefault();
-      return;
-    }
-    // An empty field lends the keyboard to the permission on its command row; typing is never taken.
-    // Not while the field answers a question (its keys are the answer's), nor with the machine out of reach.
-    if (boxEmpty && permission && !reply && !offline && !composer?.editing && (event.key === 'Enter' && !event.shiftKey && !touchScreen() || event.key === 'Escape')) {
-      event.preventDefault();
-      void store.answer(permission.id, event.key === 'Enter' ? 'allow' : 'deny');
       return;
     }
     if (boxEmpty && docked && !event.shiftKey && pickOption(store, docked, event.key)) { event.preventDefault(); return; }

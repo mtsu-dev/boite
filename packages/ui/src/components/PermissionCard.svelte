@@ -14,6 +14,7 @@
   import DecisionActions from './DecisionActions.svelte';
   import { arrive } from '../lib/arrival';
   import { verdictReceipt, type Verdict } from '../lib/verdict-word';
+  import { folderButtonHint, folderButtonWords, permissionKeyChoice, type PermissionAlways } from '../lib/permission-choice';
 
   let {
     toolName,
@@ -30,9 +31,10 @@
     request: PermissionRequest | null;
     /**
      * False, or a promise of false, gives the buttons back: the answer did not reach the core.
-     * `always` comes with allow: the same call runs unasked in this conversation until its mode changes.
+     * `always` comes with allow: the same call runs unasked in this conversation until its mode changes;
+     * `'folder'`, the same tool anywhere in the request's folder.
      */
-    answer: (decision: 'allow' | 'deny', always?: boolean) => unknown;
+    answer: (decision: 'allow' | 'deny', always?: PermissionAlways) => unknown;
     /** A subagent's ask drawn over its parent's composer (`ComposerFoot`): who asks, and the way into its conversation. Such a card is no row of the timeline, so the way back to a row out of view never counts it. */
     asker?: { title: string; open: () => void };
   } = $props();
@@ -43,11 +45,15 @@
    */
   let sending = $state<'allow' | 'deny' | null>(null);
 
-  async function choose(choice: 'allow' | 'deny', always = false): Promise<void> {
+  async function choose(choice: 'allow' | 'deny', always: PermissionAlways = false): Promise<void> {
     if (sending !== null || decision !== null || (choice === 'allow' && previewMissing)) return;
+    if (always === 'folder' && !request?.folder) return;
     sending = choice;
-    if ((await (always ? answer(choice, true) : answer(choice))) === false) sending = null;
+    if ((await (always ? answer(choice, always) : answer(choice))) === false) sending = null;
   }
+
+  /** The folder "Always in" grants, its words around the name cut short, and the full path for the tooltip. */
+  let folderWords = $derived(request?.folder ? folderButtonWords(request.folder) : null);
 
   const ICONS = { command: SquareTerminal, read: FileText, edit: FilePen, write: FilePen, search: Search, fetch: Globe, web: Globe, agent: Bot, other: Wrench };
 
@@ -74,12 +80,15 @@
   // it is loading or offers a retry meanwhile (Deferred.svelte). Deny never waits.
   let previewMissing = $derived(described.change !== null && parts.DiffView.current === undefined);
 
-  /** With the row itself focused, Enter allows and Escape denies, as the buttons' titles say. */
+  /** With the row itself focused, the keys the buttons' titles say: Enter allows once, Shift+Enter always, Mod+Shift+Enter in the folder, Escape denies. */
   function keys(node: HTMLElement): () => void {
     const onkey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); void choose('deny'); }
-      else if (event.key === 'Enter' && event.target === node) { event.preventDefault(); void choose('allow'); }
+      if (event.defaultPrevented) return;
+      const choice = permissionKeyChoice(event, !!request?.folder);
+      if (choice === null || (choice.decision === 'allow' && event.target !== node)) return;
+      event.preventDefault();
+      if (choice.decision === 'deny') event.stopPropagation();
+      void choose(choice.decision, choice.always);
     };
     node.addEventListener('keydown', onkey);
     return () => node.removeEventListener('keydown', onkey);
@@ -120,8 +129,14 @@
       <button type="button" class="secondary" data-testid="permission-deny" title={strings.chat.denyKey} disabled={sending !== null} onclick={() => void choose('deny')}>
         <span class="ui-label">{strings.chat.deny}</span>
       </button>
+      {#if request?.folder && folderWords}
+        <!-- The same tool anywhere in the folder the call reaches: its name alone is cut short, the full path in the title. -->
+        <button type="button" class="secondary always folder" data-testid="permission-always-folder" title={folderButtonHint(toolName, request.folder)} aria-label={`${folderWords[0]}${request.folder}${folderWords[2]}`} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', 'folder')}>
+          <span class="ui-label folder-words">{folderWords[0]}<span class="folder-name" data-testid="permission-folder-name">{folderWords[1]}</span>{folderWords[2]}</span>
+        </button>
+      {/if}
       <!-- The same call again (same command, file or input) runs unasked in this conversation until its mode changes. -->
-      <button type="button" class="secondary always" data-testid="permission-always" title={strings.chat.alwaysAllowKey} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', true)}>
+      <button type="button" class="secondary always" data-testid="permission-always" title={strings.chat.alwaysAllowShortcut} disabled={sending !== null || previewMissing} onclick={() => void choose('allow', true)}>
         <span class="ui-label">{strings.chat.alwaysAllow}</span>
       </button>
       <!-- An answer covers this one call: the button says so, the agent asks again next time. -->
@@ -182,6 +197,10 @@
   .command { margin: 0 12px 12px; padding: 8px 10px; max-height: 148px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-code-background); color: var(--color-foreground); font-size: var(--text-meta); line-height: 19px; white-space: pre-wrap; scrollbar-width: thin; }
   .command:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .change { margin: 0 12px 12px; min-width: 0; }
+  /* The folder's button gives way first: it takes what the line leaves, down to a few letters, so Allow once
+     keeps its place at the end; a long name is cut short at its end, where it stands in both languages. */
+  .choices :global(.decision-actions > button.folder) { flex: 1 1 0; min-width: min(6rem, 100%); max-width: max-content; }
+  .folder-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The choices belong to the card: its foot, under a hairline. */
   .choices { display: flex; justify-content: flex-end; min-width: 0; padding: 8px 12px; border-top: 1px solid var(--color-border); background: color-mix(in oklab, var(--card-fill), var(--color-foreground) 2%); }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
@@ -193,8 +212,9 @@
     .choices :global(.decision-actions > button) { flex: 1 1 0; position: relative; }
     /* A 44 px target round each button, as the composer's chips (ComposerBar). */
     .choices :global(.decision-actions > button)::after { content: ''; position: absolute; inset: -2px 0; }
-    /* Deny and Allow once stay the pair, two halves; Always allow takes the line under them. */
+    /* Deny and Allow once stay the pair, two halves; Always allow takes the line under them, and Always in its folder the next. */
     .choices :global(.decision-actions > button.always) { flex-basis: 100%; order: 1; }
+    .choices :global(.decision-actions > button.always.folder) { order: 2; max-width: none; }
   }
 
   /* Answered: a tool row of the run again (ToolGroup's geometry). */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { textEntries, type ComposerState } from '../lib/composer-queue';
   import type { Store } from '../lib/store.svelte';
+  import type { PermissionAlways } from '../lib/permission-choice';
   import AgentDock from './AgentDock.svelte';
   import ComposerQueue from './ComposerQueue.svelte';
   import Spinner from './Spinner.svelte';
@@ -92,7 +93,7 @@
   </div>
 {/if}
 <div class="foot" class:alone data-testid="composer-foot">
-  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} count={permissions.length} answer={(decision: 'allow' | 'deny', always?: boolean) => store.answer(permission.id, decision, always)} />{/await}{/if}
+  {#if permission}{#await import('./DecisionPill.svelte') then pill}<pill.default {permission} count={permissions.length} answer={(decision: 'allow' | 'deny', always?: PermissionAlways) => store.answer(permission.id, decision, always)} />{/await}{/if}
 </div>
 
 <style>

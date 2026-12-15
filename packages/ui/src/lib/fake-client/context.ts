@@ -433,6 +433,8 @@ export class FakeContext {
   >();
   /** The calls the user chose to always allow, per conversation, until its mode changes (`rememberedCall`). */
   readonly alwaysAllowed = new Map<ThreadId, Set<string>>();
+  /** "Always in <folder>": per conversation, the tool and the folder it runs in unasked, until its mode changes (`pathInside`). */
+  readonly alwaysFolders = new Map<ThreadId, { tool: string; folder: string }[]>();
   /** Same shape for the questions: the request kept beside what settles it. */
   readonly pendingQuestions = new Map<
     string,

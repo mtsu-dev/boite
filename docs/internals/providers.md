@@ -1790,6 +1790,51 @@ agent reads them with its own tools (Read, `view_image`). The journalled answer
 and the card keep only each file's kind, type, name and size, never its bytes
 or path. ACP and Antigravity questions offer options only, so they take no files.
 
+### Always allow and folder grants
+
+`permissions.answer` with `always: true` and `decision: 'allow'` remembers the
+answer per thread and permission mode in memory (`threads/cards.ts`), cleared
+by a mode change, archive or core restart. The journal's `permission.resolved`
+records `always`, plus `scope: 'folder'` and `folder` for a folder grant.
+
+- `scope: 'call'`, the default, keys the grant by `rememberedCall` (contracts
+  `permissions.ts`): the tool and every target the input names.
+- `scope: 'folder'` keys it by tool name and the request's `folder`. A request
+  without `folder` refuses it with `invalidParams` naming the field.
+
+The core sets `PermissionRequest.folder` (`threads/permission-folder.ts`) from
+the `filePath` a driver passes to `requestPermission`, a relative one resolved
+from the thread's `cwd`. A driver passes it only for a tool it knows works on
+one file: Claude's `Read`, `Write`, `Edit`, `MultiEdit` (`file_path`) and
+`NotebookEdit` (`notebook_path`), and echo's `fake_read`. A command, a call
+naming several targets, and every Codex, ACP, pi or Muse call get no folder,
+and no folder grant covers them, even when Claude gives a `blockedPath` for a
+Bash call. Neither does a Claude call the CLI marks `suppressAlwaysAllowRule`.
+The folder is real: the path is followed through its links first, an existing
+directory is its own folder, anything else its parent. No folder is offered for
+a filesystem root or the home folder, also when reached through a link. The
+grant keeps that real folder; a later call matches by its own real path against
+it, so a link put in the folder's place afterwards does not move the grant.
+
+A later request of the same tool passes without a card when `pathInside`
+(contracts) holds for its path in the granted folder: whole segments after
+normalisation, `..` resolved, never above the root; on Windows both separators
+and any case, the root a drive or a share. The core first follows the call's
+path on disk (`realReach`): its deepest existing part through the system's
+realpath, which follows each link before a `..`, then the names still to be
+made. A `..` among those names, a dangling or looping link, or an unreadable
+folder makes the path ambiguous: no folder is offered and no grant covers it,
+so a link inside the folder that points out of it asks again. Cards already waiting
+that the new grant covers resolve `allow` at once, as identical calls do for a
+call grant. The fake client matches with the same `pathInside`, without the
+disk.
+
+The grant lives in the core only, keyed by tool, folder, conversation and
+mode: no driver hears of it, and the Claude driver answers a covered call with
+a plain `allow`, never widening the CLI session. The echo driver's
+`[permission-file:<path>|<path>]` raises one `fake_read` card per path at once,
+the fake client's the same with `Read` and the first path.
+
 ## Claude's system prompt
 
 Without a `systemPrompt` option the Agent SDK sends an empty one, and the CLI

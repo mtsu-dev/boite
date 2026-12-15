@@ -1,5 +1,5 @@
 /** Permission requests and questions: asked by a turn, answered by the user. */
-import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, rememberedCall } from '@boite/contracts';
+import { RpcErrorCode, DECISION_OPTIONS, decisionAnswerText, mailAccessAnswerText, type AgentMailAccessAsk, type DecisionAsk, agentSettingAnswerText, checkClientPreferences, checkSettingRequest, effectiveExperiments, withFinished, experimentalSettingRefusal, isMachineSetting, MACHINE_SETTINGS, settledMachineSetting, settledExperiment, type SettingMachine, type ClientPreferences, type ExperimentId, checkSettingsPatch, readSettings, settingAnswerText, settledSetting, type Message, type MessagePart, type PermissionRequest, type QuestionAnswer, type QuestionOption, type QuestionRequest, type AgentSettingAsk, type SettingAsk, type SettingCardAsk, type SettingRequestParams, type Settings, type TeamAsk, type Thread, type ThreadId, type Turn, callPath, pathInside, rememberedCall } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { checkAnswer, checkAsk } from './checks';
@@ -8,16 +8,37 @@ import { QUESTION_OPTIONS, QUESTION_TEXT } from './conversation';
 import type { FakeContext, FakeMethods } from './context';
 
 const ASKED_WRITE = { toolName: 'Write', description: 'Write a file inside the working directory' };
+/** `[permission-file:<path>]`: a read of that file, whose card offers its folder as the core's does. */
+const ASKED_READ = { toolName: 'Read', description: 'Read the file you named' };
 
-export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn, message: Message): Promise<void> {
+/** A Windows path is matched as the core matches it on Windows: either separator, any case. */
+const windowsPath = (path: string): boolean => /^[a-zA-Z]:[\\/]|^\\\\/.test(path);
+
+/** The folder a read of `path` offers, as the core's without the disk: its parent, never a root or a home folder. */
+function fakeFolder(path: string): string | null {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  const folder = cut <= 0 ? null : path.slice(0, cut);
+  if (folder === null || /^[a-zA-Z]:$/.test(folder) || /^(\/home\/[^/]+|\/root|[a-zA-Z]:\\Users\\[^\\]+)$/.test(folder)) return null;
+  return folder;
+}
+
+/** As the core: the folder grant of this thread that lets `toolName` reach `path`, if any. */
+function folderGrant(ctx: FakeContext, threadId: ThreadId, toolName: string, path: string | null): boolean {
+  if (path === null) return false;
+  return (ctx.alwaysFolders.get(threadId) ?? []).some(grant => grant.tool === toolName && pathInside(path, grant.folder, windowsPath(grant.folder)));
+}
+
+export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn, message: Message, readPath?: string): Promise<void> {
   // As the echo agent: Auto and No limits ask nothing.
   if (thread.permissionMode === 'yolo' || thread.permissionMode === 'bypassPermissions') return;
-  const input = { path: `${thread.cwd}\\notes.md`, contents: 'the thing you asked for' };
+  const asked = readPath === undefined ? ASKED_WRITE : ASKED_READ;
+  const input = readPath === undefined ? { path: `${thread.cwd}\\notes.md`, contents: 'the thing you asked for' } : { file_path: readPath };
+  const folder = readPath === undefined ? null : fakeFolder(readPath);
   const requestId = `req-${++ctx.seq}`;
   const partIndex = message.parts.length;
   // As the core: a call the user always allows here runs without a card, its part already Allowed.
-  if (ctx.alwaysAllowed.get(thread.id)?.has(rememberedCall(ASKED_WRITE.toolName, input))) {
-    const allowed: MessagePart = { type: 'permission', requestId, toolName: ASKED_WRITE.toolName, decision: 'allow' };
+  if (ctx.alwaysAllowed.get(thread.id)?.has(rememberedCall(asked.toolName, input)) || folderGrant(ctx, thread.id, asked.toolName, readPath ?? null)) {
+    const allowed: MessagePart = { type: 'permission', requestId, toolName: asked.toolName, decision: 'allow' };
     message.parts.push(allowed);
     ctx.emitToThread(thread.id, 'message.part', { threadId: thread.id, messageId: message.id, partIndex, part: structuredClone(allowed) });
     return;
@@ -25,7 +46,7 @@ export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn
   const part: MessagePart = {
     type: 'permission',
     requestId,
-    toolName: ASKED_WRITE.toolName,
+    toolName: asked.toolName,
     decision: null
   };
   message.parts.push(part);
@@ -40,10 +61,11 @@ export async function askPermission(ctx: FakeContext, thread: Thread, turn: Turn
     id: requestId,
     threadId: thread.id,
     turnId: turn.id,
-    toolName: ASKED_WRITE.toolName,
+    toolName: asked.toolName,
     input,
-    description: ASKED_WRITE.description,
-    createdAt: ctx.now()
+    description: asked.description,
+    createdAt: ctx.now(),
+    ...(folder === null ? {} : { folder })
   };
   thread.status = 'waiting';
   ctx.touch(thread);
@@ -369,17 +391,26 @@ export function requestMethods(ctx: FakeContext, checkSurface: SurfaceCheck) {
       if (!pending) throw ctx.notFound('permission request', params.requestId);
       if (params.always !== undefined && typeof params.always !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always must be a boolean' });
       if (params.always === true && params.decision !== 'allow') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'always goes with allow: a deny is never remembered' });
+      if (params.scope !== undefined && params.scope !== 'call' && params.scope !== 'folder') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `scope must be 'call' or 'folder', got ${JSON.stringify(params.scope)}` });
+      const folder = params.always === true && params.scope === 'folder' ? pending.request.folder ?? null : null;
+      if (params.always === true && params.scope === 'folder' && folder === null) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `scope 'folder' needs a request with a folder: request ${params.requestId} has no folder field` });
       ctx.pendingPermissions.delete(params.requestId);
       pending.resolve(params.decision);
       if (params.always === true) {
         const { threadId, toolName, input } = pending.request;
         const call = rememberedCall(toolName, input);
-        const calls = ctx.alwaysAllowed.get(threadId) ?? new Set<string>();
-        calls.add(call);
-        ctx.alwaysAllowed.set(threadId, calls);
-        // As the core: the same call already waiting on another card is covered by the rule just granted.
+        if (folder === null) {
+          const calls = ctx.alwaysAllowed.get(threadId) ?? new Set<string>();
+          calls.add(call);
+          ctx.alwaysAllowed.set(threadId, calls);
+        } else ctx.alwaysFolders.set(threadId, [...ctx.alwaysFolders.get(threadId) ?? [], { tool: toolName, folder }]);
+        // As the core: a call already waiting on another card that the rule just granted covers goes with it.
         for (const [requestId, other] of [...ctx.pendingPermissions]) {
-          if (other.request.threadId !== threadId || rememberedCall(other.request.toolName, other.request.input) !== call) continue;
+          if (other.request.threadId !== threadId) continue;
+          const covered = folder === null
+            ? rememberedCall(other.request.toolName, other.request.input) === call
+            : other.request.toolName === toolName && other.request.folder !== undefined && folderGrant(ctx, threadId, toolName, callPath(other.request.input));
+          if (!covered) continue;
           ctx.pendingPermissions.delete(requestId);
           other.resolve('allow');
         }

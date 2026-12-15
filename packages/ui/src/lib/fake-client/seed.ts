@@ -128,7 +128,8 @@ export function seed(ctx: FakeContext): void {
     toolName: 'Write',
     input: { path: `${waiting.cwd}\\bench\\run.ts`, contents: 'fifty echo threads, one core' },
     description: 'Write the bench runner inside the project',
-    createdAt: T0 + 201_500
+    createdAt: T0 + 201_500,
+    folder: `${waiting.cwd}\\bench`
   };
   const seededMessage = waiting.messages[1];
   ctx.pendingPermissions.set(seededRequest.id, {

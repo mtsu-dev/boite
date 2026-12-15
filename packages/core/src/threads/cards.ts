@@ -8,6 +8,7 @@ import {
   type MessageId,
   type MessagePart,
   type PermissionRequest,
+  type PermissionScope,
   type ProviderDescriptor,
   type QuestionAnswer,
   type QuestionRequest,
@@ -43,6 +44,7 @@ import type { ThreadStore } from '../threads.ts';
 import { nativeCommandPrompt } from './operations.ts';
 import { withLoad } from './records.ts';
 import { markRunning } from './lifecycle.ts';
+import { folderCovers, offeredFolder, reachedPath } from './permission-folder.ts';
 
 /** Why open cards were cleared, as the log says it. */
 export type CardClearReason = 'turn end' | 'stop' | 'mode change' | 'archive' | 'rewind' | 'shutdown';
@@ -63,7 +65,17 @@ function logCard(core: Core, request: PermissionRequest | QuestionRequest, event
 
 interface PendingPermission {
   request: PermissionRequest;
+  /** The absolute path the call reaches, which a folder granted later may cover. */
+  path: string | null;
   resolve: (decision: 'allow' | 'deny') => void;
+}
+
+/** What "Always allow" and "Always in <folder>" keep for one thread. */
+interface AllowedCalls {
+  mode: ThreadSummary['permissionMode'];
+  calls: Set<string>;
+  /** Tool and folder: that tool runs anywhere inside the folder. */
+  folders: { tool: string; folder: string }[];
 }
 
 interface PendingQuestion {
@@ -79,7 +91,7 @@ interface PendingQuestion {
 export class ThreadCards {
   readonly #permissions = new Map<RequestId, PendingPermission>();
   /** Per thread, the calls its user always allows and the mode they were allowed in, until that mode changes or Boite restarts. */
-  readonly #allowed = new Map<ThreadId, { mode: ThreadSummary['permissionMode']; calls: Set<string> }>();
+  readonly #allowed = new Map<ThreadId, AllowedCalls>();
   /** The cards Boite closed while shutting down, until their driver writes the deny into the part. */
   readonly #unanswered = new Set<RequestId>();
   readonly #announced = new Map<string, { seq: number; value: unknown }>();
@@ -143,33 +155,50 @@ export class ThreadCards {
     if (thread !== null) this.#core.bus.emit('thread.updated', withLoad(this.#core, thread));
   }
 
-  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean }, by = 'user'): void {
+  answerPermission(params: { requestId: RequestId; decision: 'allow' | 'deny'; always?: boolean; scope?: PermissionScope }, by = 'user'): void {
     if (params.always !== undefined && typeof params.always !== 'boolean') throw invalidParams('always must be a boolean');
     if (params.always === true && params.decision !== 'allow') throw invalidParams('always goes with allow: a deny is never remembered');
+    if (params.scope !== undefined && params.scope !== 'call' && params.scope !== 'folder') throw invalidParams(`scope must be 'call' or 'folder', got ${JSON.stringify(params.scope)}`);
     const pending = this.#permissions.get(params.requestId);
     if (pending === undefined) throw notFound(`unknown permission request ${params.requestId}`, params);
+    const folder = params.always === true && params.scope === 'folder' ? pending.request.folder ?? null : null;
+    if (params.always === true && params.scope === 'folder' && folder === null) {
+      throw invalidParams(`scope 'folder' needs a request with a folder: request ${params.requestId} has no folder field`, params);
+    }
     this.#permissions.delete(params.requestId);
     const threadId = pending.request.threadId;
     const mode = this.#core.journal.getThread(threadId)?.permissionMode;
     if (params.always === true && mode !== undefined) {
       let allowed = this.#allowed.get(threadId);
-      if (allowed?.mode !== mode) this.#allowed.set(threadId, allowed = { mode, calls: new Set() });
-      allowed.calls.add(rememberedCall(pending.request.toolName, pending.request.input));
+      if (allowed?.mode !== mode) this.#allowed.set(threadId, allowed = { mode, calls: new Set(), folders: [] });
+      if (folder === null) allowed.calls.add(rememberedCall(pending.request.toolName, pending.request.input));
+      else allowed.folders.push({ tool: pending.request.toolName, folder });
     }
-    logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} ${params.decision === 'allow' ? params.always === true ? 'always allowed' : 'allowed' : 'denied'} by ${by}`, { decision: params.decision, by, always: params.always === true });
+    const verdict = params.decision === 'deny' ? 'denied' : folder !== null ? 'always allowed in its folder' : params.always === true ? 'always allowed' : 'allowed';
+    logCard(this.#core, pending.request, 'permission.decided', `Permission for ${pending.request.toolName} ${verdict} by ${by}`, { decision: params.decision, by, always: params.always === true, ...(folder !== null ? { scope: 'folder' } : {}) });
     this.#core.journal.append(
-      { type: 'permission.resolved', threadId, version: 1, payload: { requestId: params.requestId, decision: params.decision, ...(params.always === true ? { always: true } : {}) } },
+      { type: 'permission.resolved', threadId, version: 1, payload: { requestId: params.requestId, decision: params.decision, ...(params.always === true ? { always: true } : {}), ...(folder !== null ? { scope: 'folder', folder } : {}) } },
       () => undefined,
     );
     this.#core.bus.emit('permission.resolved', { requestId: params.requestId, threadId, decision: params.decision });
     markRunning(this.#core, threadId);
     pending.resolve(params.decision);
     if (params.always !== true) return;
-    // The same call already waiting on another card is covered by the rule just granted.
+    // A call already waiting on another card that the rule just granted covers goes with it.
     const call = rememberedCall(pending.request.toolName, pending.request.input);
-    for (const request of this.listPermissions(threadId)) {
-      if (rememberedCall(request.toolName, request.input) === call) this.answerPermission({ requestId: request.id, decision: 'allow' }, 'always allow');
+    for (const [id, other] of [...this.#permissions]) {
+      if (other.request.threadId !== threadId || !this.#permissions.has(id)) continue;
+      const covered = folder === null
+        ? rememberedCall(other.request.toolName, other.request.input) === call
+        : other.request.toolName === pending.request.toolName && other.path !== null && folderCovers(folder, other.path);
+      if (covered) this.answerPermission({ requestId: id, decision: 'allow' }, folder === null ? 'always allow' : 'always allow in its folder');
     }
+  }
+
+  /** The folder grant of this thread that covers a call of `toolName` reaching `path`, if any. */
+  #grantCovering(allowed: AllowedCalls, toolName: string, path: string | null): string | null {
+    if (path === null) return null;
+    return allowed.folders.find(grant => grant.tool === toolName && folderCovers(grant.folder, path))?.folder ?? null;
   }
 
   /**
@@ -456,6 +485,7 @@ export class ThreadCards {
     toolName: string,
     input: unknown,
     description: string | null,
+    filePath?: string,
   ): PermissionTicket {
     // A thread that must run no tool (a memory pass, `TOOL_FREE_CONTEXT`) gets none, whatever its driver let through.
     if (thread.contextMode?.tools?.length === 0) {
@@ -474,10 +504,12 @@ export class ThreadCards {
     }
     // A call its user chose to always allow in this conversation runs without a card; its part still reads Allowed.
     const allowed = this.#allowed.get(thread.id);
-    if (allowed?.mode === thread.permissionMode && allowed.calls.has(rememberedCall(toolName, input))) {
+    const path = filePath === undefined ? null : reachedPath(thread.cwd, filePath);
+    if (allowed?.mode === thread.permissionMode && (allowed.calls.has(rememberedCall(toolName, input)) || this.#grantCovering(allowed, toolName, path) !== null)) {
       this.#core.logs.info(`Permission for ${toolName} allowed: the user always allows this call here`, { source: 'permissions', event: 'permission.decided', threadId: thread.id, turnId: turn.id, data: { tool: toolName, decision: 'allow', by: 'always allow' } });
       return Object.assign(Promise.resolve('allow' as const), { requestId: newId('req_'), withdraw: () => undefined });
     }
+    const folder = path === null ? null : offeredFolder(path);
     const request: PermissionRequest = {
       id: newId('req_'),
       threadId: thread.id,
@@ -486,12 +518,13 @@ export class ThreadCards {
       input,
       description,
       createdAt: Date.now(),
+      ...(folder === null ? {} : { folder }),
     };
     let resolve: (decision: 'allow' | 'deny') => void = () => undefined;
     const promise = new Promise<'allow' | 'deny'>((done) => {
       resolve = done;
     });
-    this.#permissions.set(request.id, { request, resolve });
+    this.#permissions.set(request.id, { request, path, resolve });
     this.#core.journal.append(
       { type: 'permission.requested', threadId: thread.id, version: 1, payload: request },
       () => undefined,

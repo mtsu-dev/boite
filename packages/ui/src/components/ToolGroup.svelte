@@ -12,6 +12,7 @@
   import ToolCard from './ToolCard.svelte';
   import Spinner from './Spinner.svelte';
   import type { Store } from '../lib/store.svelte';
+  import type { PermissionAlways } from '../lib/permission-choice';
   import { lastHeard, machineAway } from '../lib/machine-away';
   import type { Snippet } from 'svelte';
   import type { ToolDisclosure } from '../lib/store/deferred-parts';
@@ -61,7 +62,7 @@
     /** What a permission asked, for its card: null once the record is gone. */
     permissionRequest?: (requestId: RequestId) => PermissionRequest | null;
     /** Sends the user's answer to a permission; false gives its buttons back. */
-    answerPermission?: (requestId: RequestId, decision: 'allow' | 'deny', always?: boolean) => unknown;
+    answerPermission?: (requestId: RequestId, decision: 'allow' | 'deny', always?: PermissionAlways) => unknown;
     /** The machine and thread the run belongs to, where a thread link in it starts from. */
     store?: Store;
     threadId?: string;
