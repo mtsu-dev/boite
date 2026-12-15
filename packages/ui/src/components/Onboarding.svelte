@@ -304,7 +304,7 @@
     .panel.closing { animation-name: drop-out; }
     @keyframes drop { from { opacity: 0; transform: translateY(-12px); } }
     @keyframes drop-out { to { opacity: 0; transform: translateY(-12px); } }
-    .screen { padding: 8px 16px 14px; } .segmented { flex-basis: 100%; } .segmented button { flex: 1; }
+    .screen { flex: 1 1 auto; padding: 8px 16px 14px; } .segmented { flex-basis: 100%; } .segmented button { flex: 1; }
     footer { padding: 6px 12px; gap: 4px; } .dot { width: 20px; height: var(--touch-target); } .dot::after { left: 7px; top: 19px; } .dot.on::after { left: 3px; }
   }
   @media (prefers-reduced-motion: reduce) {
