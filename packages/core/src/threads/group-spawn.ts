@@ -13,6 +13,7 @@ import { resolveModelSelection, tierOf } from '@boite/contracts';
 import { effectiveSetting, isMachineSetting, MACHINE_SETTINGS, type MachineSetting } from '@boite/contracts';
 import type { CoordinationPeer, ContextPreset, ContextRequest, DelegationModels, PermissionMode, ThreadLink, ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import { AGENT_DEFAULT_EFFORT } from '../drivers/acp/models.ts';
 import { PeerRefusal } from '../coordination-wire.ts';
 import { catalog, discover, loggedInAccount, type Asker } from '../delegation/routes.ts';
 import { invalidParams, messageOf, refused, requiredText, unavailable } from '../errors.ts';
@@ -138,7 +139,9 @@ export function agentHere(core: Core, start: Pick<GroupStart, 'agent'>, machine:
   const models = modelsFor(provider, account.id);
   const selection = resolveModelSelection(models, model, requestedEffort);
   const listed = selection?.model;
-  const effort = selection?.effort ?? requestedEffort;
+  const asked = selection?.effort ?? requestedEffort;
+  // As `checkEffort`: an ACP agent's own level, saved under the value the agent lists for it, is no level.
+  const effort = provider.protocol === 'acp' && asked === AGENT_DEFAULT_EFFORT && !listed?.effort?.levels.some(level => level.id === asked) ? null : asked;
   if (strict === true) {
     const name = `${providerId}/${model}`;
     if (listed === undefined) throw refused(`${name} is not a model of ${machine}; expected ${models.map(entry => `${providerId}/${entry.id}`).join(', ') || 'none'}`, { field: 'agent.model' });

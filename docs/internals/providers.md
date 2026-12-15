@@ -307,9 +307,9 @@ high), whatever the model takes. The effort levels the catalog lists
 injected model as its `variants`, each one sending its id as
 `reasoningEffort`, so the scale reaches `xhigh` or `max` where the model does
 and a pick is sent upstream as `reasoning_effort`. OpenCode 2 takes a list
-(`[{ id, settings }]`), and an empty one for a model the gateway says refuses
-effort (`capability_refusals.effort`) with no thinking budget, which removes
-the control. OpenCode 1 takes a map, in which each of its own levels the model
+(`[{ id, settings }]`), and an empty one for a model whose catalog row
+refuses effort (`supportsEffort: false`, `capabilities.effort: false` or an
+empty effort list) with no thinking budget, which removes the control. OpenCode 1 takes a map, in which each of its own levels the model
 lacks is `{ disabled: true }`; a model that takes none gets no map and no
 `reasoning` capability. A row that says nothing of effort keeps OpenCode's own
 scale. The stored catalog keeps the levels (at most 12 ids), and
