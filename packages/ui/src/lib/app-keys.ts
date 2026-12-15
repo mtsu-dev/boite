@@ -128,7 +128,8 @@ function inModal(event: KeyboardEvent): boolean {
 
 /**
  * True while something with arrows of its own has the keys: the palette, an
- * open menu, listbox or picker, or the message box's slash or mention list.
+ * open menu, listbox or picker, the message box's slash or mention list, or a
+ * text field other than the message box (an editor selects with Alt+Shift+arrows).
  * Alt with an arrow is then theirs, never a jump to another conversation.
  */
 function arrowsTaken(event: KeyboardEvent, store: Store): boolean {
@@ -136,7 +137,9 @@ function arrowsTaken(event: KeyboardEvent, store: Store): boolean {
   const target = event.target instanceof Element ? event.target : null;
   if (!target) return false;
   if (target.closest('[role=menu], [role=menubar], [role=listbox], [role=combobox], [role=tree], [role=grid], [role=dialog], [aria-modal=true], [popover]')) return true;
-  return target.closest('[data-region=composer]')?.querySelector('[role=listbox]') != null;
+  const box = target.closest('[data-region=composer]');
+  if (!box) return typing(event) || target.closest('[contenteditable]:not([contenteditable=false])') !== null;
+  return box.querySelector('[role=listbox]') != null;
 }
 
 /** Keep shell keys ahead of dialogs, then dispatch the user's keyboard table. */

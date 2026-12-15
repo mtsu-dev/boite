@@ -182,3 +182,19 @@ test('F6 never lands on a row a folded section keeps mounted inert', async ({ re
   press(store, { key: 'F6' });
   expect(document.activeElement?.id).toBe('live');
 });
+
+test('Alt with an arrow stays a text field\'s own, the message box apart', async ({ ready }) => {
+  const { store } = await ready();
+  document.body.innerHTML = `
+    <aside data-region="sidebar"><button data-testid="thread-row" data-machine-id="nowhere" data-thread-id="a"></button></aside>
+    <textarea id="editor"></textarea><div id="code" contenteditable="true"></div><input id="field">
+    <div data-region="composer"><textarea id="box"></textarea></div>`;
+  for (const id of ['editor', 'code', 'field']) {
+    document.getElementById(id)!.focus();
+    expect(press(store, { key: 'ArrowDown', altKey: true, shiftKey: true }), id).toBe(false);
+    expect(press(store, { key: 'ArrowUp', altKey: true }), id).toBe(false);
+    expect(press(store, { key: 'PageDown', altKey: true, ctrlKey: true }), id).toBe(false);
+  }
+  document.getElementById('box')!.focus();
+  expect(press(store, { key: 'ArrowDown', altKey: true })).toBe(true);
+});

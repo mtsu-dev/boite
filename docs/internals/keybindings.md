@@ -142,8 +142,8 @@ A chord is modifiers, then one key, joined with `+`, case and spaces ignored.
 The conversation moves take Alt alone, since GNOME keeps Ctrl+Alt with Up or
 Down for its workspaces; on macOS the message box gives up Option+Up and
 Option+Down, its paragraph start and end. The six list moves stand aside while
-the palette, an open menu, listbox or picker, or the message box's slash or
-mention list has the keys (`arrowsTaken` in `lib/app-keys.ts`). All eight
+the palette, an open menu, listbox or picker, the message box's slash or
+mention list, or a text field other than the message box has the keys (`arrowsTaken` in `lib/app-keys.ts`). All eight
 moves and `focus-composer` are `outside-terminal`, so a terminal's program keeps
 F6 and Alt with an arrow; `terminal` (`mod+j`) is the way out first.
 None of them acts from inside an open modal dialog (`inModal`), which keeps
