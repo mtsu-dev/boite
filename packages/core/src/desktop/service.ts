@@ -309,7 +309,7 @@ export class VirtualDesktops {
     this.#hiddenDesktops = options.hiddenDesktops ?? (processPlatform.hiddenDesktops ? () => processPlatform.hiddenDesktops!() : undefined);
     this.#tempRoot = options.tempRoot ?? tmpdir();
     this.#agentDesktopTool = options.agentDesktop;
-    this.computerUse = options.computerUse instanceof CodexComputerUse ? options.computerUse : new CodexComputerUse(core, options.computerUse);
+    this.computerUse = options.computerUse instanceof CodexComputerUse ? options.computerUse : new CodexComputerUse(core, { tempRoot: this.#tempRoot, ...options.computerUse });
   }
 
   // Made on first use: the core sets its data folder after it builds this service.
