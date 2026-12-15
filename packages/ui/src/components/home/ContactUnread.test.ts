@@ -53,7 +53,7 @@ test('what contacts wrote and the owner has not read counts quietly on Contacts,
   const store = await connect(() => preview);
   components.push(mount(ContactRequestNotice, { target: document.body, props: { store } }));
   components.push(mount(SidebarFoot, { target: document.body, props: { store } }));
-  components.push(mount(MobileTabs, { target: document.body, props: { store, screen: 'threads', waiting: 0, navigate: () => {} } }));
+  components.push(mount(MobileTabs, { target: document.body, props: { store, screen: 'threads', navigate: () => {} } }));
   await vi.waitFor(() => { flushSync(); expect(one('rail-contacts-unread')?.textContent).toBe('3'); });
   expect(inbox.contactsUnread).toBe(3);
   expect(one('mobile-contacts-unread')!.textContent).toBe('3');

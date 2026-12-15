@@ -71,8 +71,17 @@ test('Activity gives each row its reason and its time, a sub-agent under its par
   const child = { ...parent, id: 'helper-child', title: 'Check the parser', status: 'waiting', parentThreadId: parent.id } as ThreadSummary;
   store.threads = [...store.threads, child];
   store.pendingQuestions = [...store.pendingQuestions, { id: 'q-helper', threadId: child.id, text: 'Which retry policy?', options: [], createdAt: Date.now() } as never];
-  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+  mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
   await settle();
+  // Activity is the list header's inbox, beside Settings' gear, its count what waits; the bar's places hold Limits.
+  const inboxButton = document.querySelector<HTMLButtonElement>('[data-testid=mobile-header] [data-testid=mobile-activity]')!;
+  const waitingBadge = inboxButton.querySelector('[data-testid=mobile-activity-waiting]')?.textContent;
+  expect(waitingBadge).toBeTruthy();
+  expect(document.querySelector('[data-testid=mobile-tabs] [data-testid=mobile-activity]')).toBeNull();
+  inboxButton.click(); await settle();
+  // Activity is a page with its way back, not a place: the arrow, no inbox.
+  expect(document.querySelector('[data-testid=mobile-activity-leave]')).not.toBeNull();
+  expect(document.querySelector('[data-testid=mobile-activity]')).toBeNull();
   const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-testid=mobile-row]'));
   expect(rows.length).toBeGreaterThan(0);
   // Every row says where it comes from, its project; since when ends that place line, or an update's event word.
@@ -91,11 +100,11 @@ test('Activity gives each row its reason and its time, a sub-agent under its par
   expect(reasons.some(reason => reason.startsWith('Wants to run ') || asked.includes(reason))).toBe(true);
   // Triage: what asks the user under "Needs you", before the updates' heading when there is one.
   const needs = document.querySelector<HTMLElement>('[data-testid=activity-needs]')!;
-  // The section says its number, the tab badge's own: one count for both.
+  // The section says its number, the inbox badge's own: one count for both.
   // The amber dot opens the head, as on the desktop Activity, then the words.
   expect(needs.firstElementChild?.classList.contains('feed-dot')).toBe(true);
   expect(needs.querySelector('.feed-dot')?.nextSibling?.textContent).toBe('Needs you');
-  expect(needs.querySelector('.feed-count')?.textContent).toBe(document.querySelector('[data-testid=mobile-activity-waiting]')?.textContent);
+  expect(needs.querySelector('.feed-count')?.textContent).toBe(waitingBadge);
   const updates = document.querySelector<HTMLElement>('[data-testid=activity-updates]');
   const asking = rows.find(row => asked.includes(row.querySelector('[data-testid=mobile-row-reason]')?.textContent ?? '') || (row.textContent ?? '').startsWith('Wants to run '))!;
   expect(needs.compareDocumentPosition(asking) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -389,38 +398,46 @@ test("with two machines the gear names the machine on the threads list only: Act
   expect(document.querySelector('[data-testid=mobile-settings] .dot')).toBeNull();
 });
 
-test("the team's news closes Activity, under Needs you, and marks its tab with a dot, never a number; the header keeps no megaphone", async () => {
+test("the team's news closes Activity, under Needs you, and marks the header inbox with a dot, never a number; no megaphone", async () => {
   // No contact's ask (`contactNotice=0`): once the conversations are cleared, nothing waits.
   history.replaceState(null, '', '/?announcements=seed&contactNotice=0');
   try {
     await onPhone();
     workspace.machines = [{ id: 'local', label: 'Local', store }]; workspace.active = store;
-    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'activity' } });
+    mounted = mount(MobileNavigation, { target: document.body, props: { store, screen: 'threads' } });
+    await settle();
+    // The inbox's number is what waits, the news left out of it, and its dot keeps back while that number shows.
+    const inboxButton = () => document.querySelector<HTMLElement>('[data-testid=mobile-header] [data-testid=mobile-activity]')!;
+    const dot = () => inboxButton().querySelector('[data-testid=activity-news-dot]');
+    const badge = () => inboxButton().querySelector('[data-testid=mobile-activity-waiting]')?.textContent ?? null;
+    const waitingCount = badge();
+    expect(waitingCount).toBeTruthy();
+    expect(dot()).toBeNull();
+    const threads = store.threads;
+    store.threads = [];
+    await vi.waitFor(async () => { await settle(); expect(badge()).toBeNull(); });
+    expect(dot()).not.toBeNull();
+    expect(document.getElementById(inboxButton().getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+    store.threads = threads;
+    await settle();
+    inboxButton().click();
     await vi.waitFor(async () => { await settle(); expect(document.querySelectorAll('[data-testid=mobile-list] [data-testid=announcement]')).toHaveLength(2); });
     expect(document.querySelector('[data-testid=mobile-header] [data-testid=nav-announcements]')).toBeNull();
     // The news section comes last, after what waits on the user.
     const news = document.querySelector('[data-testid=activity-news]')!;
     const needs = document.querySelector<HTMLElement>('[data-testid=activity-needs]')!;
     expect(news.compareDocumentPosition(needs) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    // The tab's number is what waits, the news left out of it, and its dot keeps back while that number shows.
-    const tab = () => document.querySelector<HTMLElement>('[data-testid=mobile-activity]')!;
-    const dot = () => tab().querySelector('[data-testid=activity-news-dot]');
-    const badge = () => tab().querySelector('[data-testid=mobile-activity-waiting]')?.textContent ?? null;
-    expect(badge()).toBe(needs.dataset.count);
-    expect(dot()).toBeNull();
-    store.threads = [];
-    await settle();
-    expect(badge()).toBeNull();
-    expect(dot()).not.toBeNull();
-    expect(document.getElementById(tab().getAttribute('aria-describedby')!)!.textContent).toBe('News from Boite, 2 unread');
+    expect(needs.dataset.count).toBe(waitingCount);
     // Opening a card shows its whole text; dismissing it clears only that one: the dot stays for the other.
     document.querySelector<HTMLElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-open]')!.click();
     await settle();
     expect(document.querySelector('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-body]')!.textContent).toContain('\n');
     document.querySelector<HTMLElement>('[data-testid=announcement][data-id=seed-release] [data-testid=announcement-dismiss]')!.click();
     await vi.waitFor(async () => { await settle(); expect(announcements.unread).toBe(1); });
-    expect(dot()).not.toBeNull();
     expect(document.querySelectorAll('[data-testid=mobile-list] [data-testid=announcement]')).toHaveLength(1);
+    document.querySelector<HTMLElement>('[data-testid=mobile-activity-leave]')!.click();
+    store.threads = [];
+    await vi.waitFor(async () => { await settle(); expect(dot()).not.toBeNull(); });
   } finally {
     announcements.follow(null, false);
     history.replaceState(null, '', '/');
@@ -638,7 +655,7 @@ test("a tap on a project's header folds it as the sidebar does, and the fold out
   } finally { projectView.order = order; }
 });
 
-test('a machine out of reach keeps its projects\' count of what needs the user, the count Activity\'s tab shows', async () => {
+test('a machine out of reach keeps its projects\' count of what needs the user, the count the header inbox shows', async () => {
   await onPhone();
   const thread = store.threadsOf('p-boite').find(t => !t.parentThreadId)!;
   store.threads = store.threads.map(t => t.id === thread.id ? { ...t, status: 'error' } : t);

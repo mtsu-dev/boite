@@ -6,8 +6,8 @@ show up at the bottom of Activity, so nothing interrupts your work.
 
 ## Reading the messages
 
-Open Activity: the sidebar's Activity button on the desktop, the Activity tab
-at the bottom of a phone. News from Boite is its last section, under what
+Open Activity: the sidebar's Activity button on the desktop, the inbox button
+beside the gear at the top of a phone's lists. News from Boite is its last section, under what
 needs you and the updates. Before your first project and mochi, with the sidebar folded, or
 in a desktop window narrower than a phone, the Activity button sits in the
 title bar, beside Settings.

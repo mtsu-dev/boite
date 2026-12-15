@@ -31,6 +31,8 @@ export const fr: Translation = {
     /** Activity's second line: why the thread is listed. */
     feed: { needs: 'En attente de vous :', run: 'Veut lancer :', helperAsks: '{title} vous attend', updates: 'Terminés par leur agent', markAllRead: 'Marquer les actus lues', verb: { answer: 'Répondre', review: 'Examiner', deny: 'Refuser', skip: 'Passer' } },
     navigation: 'Navigation', activity: 'Activité',
+    /** The bottom bar's quotas place, and what its dot says once an account runs low or out. */
+    limits: 'Limites', limitsLow: 'Un compte est presque à court', limitsOut: 'Un compte est à court',
     waitingElsewhere: '{count} en attente de vous',
     search: 'Trouver une conversation', noThreads: 'Aucune conversation ne correspond.'
   }

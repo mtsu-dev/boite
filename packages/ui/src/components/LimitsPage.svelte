@@ -145,8 +145,9 @@
       <SettingsPageHeader title={strings.usage.limits} page="limits" heading={quotaHeading} />
       {#snippet quotaHeading()}<QuotaMachineScope {store} fallback={strings.usage.limits} />{/snippet}
     {/if}
-    <!-- Nothing read, nothing to pin; a pinned card can still be taken down. -->
-    {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled />{/if}
+    <!-- Nothing read, nothing to pin; a pinned card can still be taken down. A phone draws it in its header's corner,
+         beside the refresh, where words ran over the title: the glyph alone there, its name in its label. -->
+    {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled={!phoneWidth.current} />{/if}
     <PolicyLock {store} keys={['quotaReads']} />
     {#if store.owner && !inBand}{@render refreshButton()}{/if}
   </header>

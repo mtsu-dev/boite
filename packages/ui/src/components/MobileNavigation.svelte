@@ -7,7 +7,7 @@
   import { dayDate } from '../lib/day-breaks';
   import MobileTabs from './MobileTabs.svelte';
   import ThreadHeader from './ThreadHeader.svelte';
-  import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronRight, Ellipsis, MessageSquare, Monitor, Plus, Search, Settings, X } from '@lucide/svelte';
+  import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronRight, Ellipsis, Inbox, MessageSquare, Monitor, Plus, Search, Settings, X } from '@lucide/svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import MobileConnect from './MobileConnect.svelte';
   import type { Store } from '../lib/store.svelte';
@@ -84,7 +84,7 @@
     browserBackground?: boolean;
     onbrowser?: () => void;
     onleavesettings?: () => void;
-    screen: 'chat' | 'threads' | 'activity';
+    screen: 'chat' | 'threads' | 'activity' | 'limits';
     tabbed?: boolean;
   } = $props();
   const narrow = new MediaQuery('(max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)');
@@ -98,7 +98,7 @@
   let header = $state<HTMLElement>();
   $effect(() => { if (header?.parentElement) return slide.watch(header.parentElement); });
   /** The list a conversation opens from stays under it, as it was, while the conversation slides in. */
-  let lastList = $state<'threads' | 'activity'>('threads');
+  let lastList = $state<'threads' | 'activity' | 'limits'>('threads');
   $effect.pre(() => { if (screen !== 'chat') lastList = screen; });
   const leaving = $derived(slide.direction === 'push');
   /** The list the header and the bottom bar name: none in a conversation, the one under it while it slides in. */
@@ -141,7 +141,7 @@
   $effect.pre(() => { tabbed = !chatting && store.page !== 'settings' && !(store.page === 'agents' && mobileChrome.detail); });
   /** What the header names: the page, or the list on screen; the thread list by its view, so Projects and Recent tell apart. */
   const title = $derived(store.page === 'settings' ? strings.settings.heading : store.page === 'agents' ? strings.agents.heading : store.page === 'home' ? strings.contacts.heading
-    : recover ? 'Boite' : screen === 'activity' ? strings.mobile.activity : workspace.view === 'recent' ? strings.sidebar.recentView : strings.sidebar.projectsView);
+      : recover ? 'Boite' : screen === 'activity' ? strings.mobile.activity : screen === 'limits' ? strings.mobile.limits : workspace.view === 'recent' ? strings.sidebar.recentView : strings.sidebar.projectsView);
   let scrollRoot = $state<HTMLElement>();
   /** How far above the foot the list's fade ends at rest, so no row shows half above the tabs (lib/row-cut.ts). */
   let cut = $state(0);
@@ -190,6 +190,8 @@
     return machine.store.threads.filter(feedThread).map(thread => ({ machine, thread, project: thread.projectId === null ? undefined : byId.get(thread.projectId) }));
   }));
   let waiting = $derived(entries.filter(e => needsUser(e.thread)));
+  /** What waits on the user on every machine, what contacts ask included: the inbox's count. */
+  const waitingAll = $derived(threadsNeedingYou(machines.map(machine => machine.store)) + inbox.contacts);
   /** What waits on the user besides the conversation on screen: Back carries its mark. */
   let elsewhere = $derived(waiting.filter(e => !(e.machine.store === store && e.thread.id === store.openThread?.id)).length);
   const matches = (e: typeof entries[number]) => !query || [e.thread.title, projectName(e.project), e.thread.branch, e.machine.label].some(value => value?.toLocaleLowerCase().includes(query));
@@ -249,11 +251,16 @@
     : []);
 
   /** The list a conversation was opened from: Back returns to it. The landing conversation has none, so Back leaves. */
-  let from = $state<'threads' | 'activity' | null>(null);
+  let from = $state<'threads' | 'activity' | 'limits' | null>(null);
   $effect(() => {
     if (!narrow.current || store.page !== 'chat' || screen !== 'chat' || !from) return;
     const list = from;
     return mobileOverlay(() => { from = null; screen = list; });
+  });
+  /** Activity is the header's inbox, not a place of the bottom bar: Back returns to the threads it was opened over. */
+  $effect(() => {
+    if (!narrow.current || store.page !== 'chat' || recover || listScreen !== 'activity') return;
+    return mobileOverlay(() => { if (screen === 'activity') screen = 'threads'; });
   });
   // A contact's page covers the list, and what it opens (its project's board) lands on the chat: Back returns to the list it came from.
   $effect(() => {
@@ -332,7 +339,7 @@
   let searching = $state(false);
   /** A tab page's own search and "+", lent to this header (Bots): every tab's header reads title, magnifier, "+". */
   const lent = $derived(store.page === 'agents' && !recover ? tabHeader.controls : null);
-  const searchable = $derived(!recover && !chatting && (store.page === 'chat' || lent !== null));
+  const searchable = $derived(!recover && !chatting && ((store.page === 'chat' && headerList !== 'limits') || lent !== null));
   const newShown = $derived(tabbed && !recover && store.page === 'chat' && headerList === 'threads' && !(searching && searchable));
   function closeSearch() { searching = false; search = ''; tabHeader.query = ''; }
   // Another tab or page starts without the last one's search.
@@ -388,6 +395,8 @@
     {/if}
   {:else if store.page === 'settings' && !recover}
     <button class="ghost icon back" data-testid="mobile-settings-leave" aria-label={strings.mobile.settingsLeave} title={strings.mobile.settingsLeave} onclick={onleavesettings}><ArrowLeft size={20} /></button>
+  {:else if store.page === 'chat' && headerList === 'activity' && !recover}
+    <button class="ghost icon back" data-testid="mobile-activity-leave" aria-label={strings.sidebar.threads} title={strings.sidebar.threads} onclick={() => show('threads')}><ArrowLeft size={20} /></button>
   {:else if recover}
     <img class="brand-icon" src={appMark()} alt="" width="30" height="30" />
   {/if}
@@ -429,6 +438,13 @@
     {#if create.items}<Menu items={create.items} onpick={id => create.onpick(id)} label={create.label} placement="bottom" align="end" variant="ghost" testid={create.testid}><Plus size={20} /></Menu>
     {:else}<button class="ghost icon new" data-testid={create.testid} aria-label={create.label} title={create.label} onclick={() => create.onpick()}><Plus size={20} /></button>{/if}
   {/if}
+  {#if tabbed && !recover && !(searching && searchable) && !(store.page === 'chat' && headerList === 'activity')}
+    <!-- Activity, the inbox: what waits on the user on every machine, its count on the glyph; unread news a dot. -->
+    <button class="ghost icon inbox" data-testid="mobile-activity" aria-label={waitingAll ? `${strings.mobile.activity}, ${fill(strings.mobile.waitingElsewhere, { count: String(waitingAll) })}` : strings.mobile.activity} title={strings.mobile.activity} aria-describedby="mobile-activity-news" onclick={() => show('activity')}>
+      <Inbox size={20} />{#if waitingAll}<span class="count" data-testid="mobile-activity-waiting">{waitingAll > 99 ? '99+' : waitingAll}</span>{/if}
+      <Deferred part={parts.ActivityNewsDot} quiet>{#snippet children(ActivityNewsDot)}<ActivityNewsDot {store} id="mobile-activity-news" hidden={waitingAll > 0} place="tab" />{/snippet}</Deferred>
+    </button>
+  {/if}
   {#if tabbed && !recover && !(searching && searchable)}
     <!-- Settings, a page with its way back: the gear closes every list's header. It names the machine in its label
          when there are several; only a machine out of reach marks it, with a grey dot. -->
@@ -442,7 +458,7 @@
 </header>
 
 {#if tabbed || leaving}
-  <MobileTabs {store} screen={headerList} waiting={threadsNeedingYou(machines.map(machine => machine.store)) + inbox.contacts} navigate={show} inert={leaving} />
+  <MobileTabs {store} screen={headerList} navigate={show} inert={leaving} />
 {/if}
 
 {#snippet contacts()}
@@ -450,7 +466,7 @@
 {/snippet}
 
 {#if narrow.current && (listShown || listKept)}
-  <section class="mobile-list scroll-edges" class:recent={inRecent} class:tabbed={tabbed || leaving} class:covered={!listShown} inert={leaving || !listShown} aria-hidden={listShown ? undefined : 'true'} bind:this={scrollRoot} style:--cut={cut ? `${cut}px` : undefined} onscroll={() => { if (scrollRoot) scrollPositions.set(listKey, scrollRoot.scrollTop); }} data-testid={listShown ? 'mobile-list' : 'mobile-list-kept'} aria-label={listScreen === 'activity' ? strings.mobile.activity : strings.sidebar.threads}>
+  <section class="mobile-list scroll-edges" class:recent={inRecent} class:tabbed={tabbed || leaving} class:covered={!listShown} inert={leaving || !listShown} aria-hidden={listShown ? undefined : 'true'} bind:this={scrollRoot} style:--cut={cut ? `${cut}px` : undefined} onscroll={() => { if (scrollRoot) scrollPositions.set(listKey, scrollRoot.scrollTop); }} data-testid={listShown ? 'mobile-list' : 'mobile-list-kept'} aria-label={listScreen === 'activity' ? strings.mobile.activity : listScreen === 'limits' ? strings.mobile.limits : strings.sidebar.threads}>
     {#if recover && narrow.current}
       <!-- Only on screen: kept under a page, its pairing would answer the page's own (Machines) and leave it. -->
       {#if listShown}<MobileConnect {store} onpaired={() => show('threads')} />{/if}
@@ -576,6 +592,8 @@
         {#snippet row(group)}{@render threadRow(group.row, false, group.helpers)}{/snippet}
       </WindowList></div>
       {/if}
+    {:else if listScreen === 'limits'}
+      <Deferred part={parts.MobileLimits}>{#snippet children(MobileLimits)}<MobileLimits {store} />{/snippet}</Deferred>
     {:else}
       <WindowList items={inRecent ? recentDays(attention) : attention} keyOf={row => 'day' in row ? `day:${dayDate(row.day)}` : JSON.stringify([row.machine.id, row.thread.id])} {scrollRoot} estimate={66} measurements={measurements(atWorkShown ? 'at-work' : listScreen)}>
         {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}{@render threadRow(entry)}{/if}{/snippet}
@@ -605,7 +623,7 @@
     {#if listScreen === 'activity' && rows.length === 0 && (query || inbox.contacts === 0)}
       <!-- Nothing waits: the app's one empty view, small, at the screen's optical middle as on the desktop page. -->
       <div class="activity-empty"><EmptyState line={strings.mobile.emptyActivity} testid="activity-empty" robot={null} small /></div>
-    {:else if listScreen !== 'activity' && rows.length === 0 && snoozed.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
+    {:else if listScreen === 'threads' && rows.length === 0 && snoozed.length === 0 && (query || workspace.view === 'recent' || groups.length === 0) && !(inRecent && !query && recentGroups.some(entry => entry.project.archivedThreads))}
       <div class="empty-state">
         <span class="empty-icon"><MessageSquare size={24} /></span>
         <h2>{entries.length ? strings.mobile.noThreads : strings.mobile.emptyTitle}</h2>
@@ -689,6 +707,28 @@
     .connection.icon { flex: none; justify-content: center; width: var(--touch-target); height: var(--touch-target); margin: 0; color: var(--color-muted-foreground); }
     .connection.named { flex: 0 1 auto; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; max-width: 45%; margin: 0; padding: 0 var(--space-2); font-size: var(--text-sm); color: var(--color-muted-foreground); }
     .gear { position: relative; }
+    /* The inbox: Activity, beside the gear. Its count is the bottom bar's old badge, a bare amber figure on the glyph's
+       shoulder; unread news alone is the news dot (ActivityNewsDot.svelte). */
+    .inbox { position: relative; }
+    .inbox .count {
+      position: absolute; top: 3px; left: calc(50% + 4px); min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+      border-radius: var(--radius-full); background: var(--color-background); color: var(--color-live);
+      font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; white-space: nowrap; letter-spacing: 0; font-variant-numeric: tabular-nums;
+    }
+    .inbox :global(.news-dot) { top: 9px; left: auto; right: 9px; }
+    /* The thread list's row gains the inbox's square: "New" keeps its "+" alone up to the width that says "New thread".
+       From 380 px down the squares close up as under 360 px (glyphs still 18 px apart) and the views' sides give 2 px
+       more; under 360 px the display menu leaves the row for the search field, where it also sits, so the views, the
+       search, "+", the inbox and the gear hold one row down to 320 px. */
+    @media (max-width: 479px) {
+      .mobile-header:has(> .inbox) > .primary.new { width: 40px; padding: 0; justify-content: center; }
+      .mobile-header:has(> .inbox) .new .short { display: none; }
+    }
+    @media (max-width: 380px) {
+      .mobile-header:not(.chatting):has(> .inbox) { column-gap: 4px; }
+      .mobile-header:has(> .inbox) .brand strong :global(.view-switch .side) { padding-inline: 5px; }
+    }
+    @media (max-width: 359px) { .mobile-header:has(> .inbox) > .header-display { display: none; } }
     :is(.connection.icon, .gear) .dot { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; box-shadow: 0 0 0 2px var(--color-background); }
     .identity { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; flex: 1; }
     /* The views never shrink under the squares beside them: the squares sit after the switch, never on it. */

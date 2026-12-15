@@ -142,6 +142,10 @@ test('phone navigates conversations, activity and settings without a sidebar', a
   await navigateMobile('mobile-activity');
   await page.waitFor(`document.querySelector('[data-testid=mobile-header] strong')?.textContent === 'Activity' && !document.querySelector('[data-testid=mobile-list] h1')`);
   await capture('mobile-activity.png');
+  // The accounts' limits hold Activity's old place on the bar.
+  await navigateMobile('mobile-limits');
+  await page.waitFor(`document.querySelector('[data-testid=mobile-header] strong')?.textContent === 'Limits' && document.querySelector('[data-testid=mobile-limits-page] [data-testid=quota-overview]')`);
+  await capture('mobile-limits.png');
   await navigateMobile('mobile-settings');
   await page.waitFor(`document.querySelector('[data-testid=settings]')`);
   await navigateMobile('mobile-conversations');
@@ -189,6 +193,30 @@ test('the French news heading fits with the read and history actions on a narrow
   } finally {
     await page.evaluate(`__boiteTest.setLocaleSetting('en')`);
   }
+}, 30_000);
+
+test('a compaction mark takes its own line under a long run label on a phone, never squeezing the label to a word', async () => {
+  const origin = await page.evaluate<string>('location.origin');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 1, mobile: true });
+  await page.navigate(`${origin}/?fake=1&readability=1&open=recent`);
+  await page.waitFor(`document.querySelector('[data-testid=tool-group-compaction]')`);
+  await page.evaluate('document.fonts.ready.then(() => true)');
+  const rows = await page.evaluate<Array<{ label: number; head: number; mark: number; labelBottom: number }>>(`[...document.querySelectorAll('[data-testid=tool-group-toggle]')]
+    .filter(head => head.querySelector('[data-testid=tool-group-compaction]'))
+    .map(head => {
+      // A row out of view may skip its layout (content-visibility): measure it on screen.
+      head.scrollIntoView({ block: 'center' });
+      const label = head.querySelector('[data-testid=tool-group-label]').getBoundingClientRect();
+      const mark = head.querySelector('[data-testid=tool-group-compaction]').getBoundingClientRect();
+      return { label: label.width, head: head.getBoundingClientRect().width, mark: (mark.top + mark.bottom) / 2, labelBottom: label.bottom };
+    })`);
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    // The label keeps the row's width; the mark wraps under it (its middle below the label: its box is a touch target).
+    expect(row.label).toBeGreaterThan(row.head * 0.6);
+    expect(row.mark).toBeGreaterThan(row.labelBottom);
+  }
+  expect(page.errors()).toEqual([]);
 }, 30_000);
 
 test('the phone header and composer stay visible when keyboard focus scrolls the document', async () => {

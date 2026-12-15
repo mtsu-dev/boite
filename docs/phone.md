@@ -67,8 +67,12 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-- The bottom bar holds Conversations, Activity, Contacts when it is on, and Mochis.
-  New, in the conversation list's header, starts a conversation or adds a project.
+- The bottom bar holds Conversations, Limits, Contacts when it is on, and Mochis.
+  Limits shows how much each account has left; a dot on it means an account
+  runs low. New, in the conversation list's header, starts a conversation or
+  adds a project.
+- Activity is the inbox button beside the gear in the list's header. Its
+  number counts what waits for you; its arrow leads back to the list.
 - Turned sideways, the phone keeps this layout.
 - In Activity, tap a request type to see just those requests. All brings
   back the full list.

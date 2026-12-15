@@ -40,6 +40,8 @@ Open Settings, Usage.
   the totals. When a read fails, Try again reads it again; the page also reads
   again by itself once the connection comes back.
 - On a phone, Usage and Limits are separate entries under Agents in Settings.
+  Limits on the bottom bar shows the same accounts; Limits page there opens
+  the full page.
 
 ## The API estimate
 

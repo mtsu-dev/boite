@@ -9,9 +9,10 @@ the phone itself in Termux.
 
 ## Settings on a phone
 
-The bottom bar opens Threads, Activity and Mochis.
-Settings is a page, not a tab: the gear at the end of every list's header
-opens it, and its header's Back (or the system's back gesture) returns to the
+The bottom bar opens Threads, Limits and Mochis.
+Activity and Settings are pages, not tabs: the inbox and the gear at the end
+of every list's header open them, and Activity's header Back returns to the
+list. Settings' header Back (or the system's back gesture) returns to the
 list it came from. With several machines, or while the link is down, the gear
 also wears the machine's dot and its name, and opens the machine settings.
 The thread list's header holds its `+` for a new thread and the project
@@ -347,9 +348,12 @@ link scanned or pasted in the app asks nothing either: the owner just showed it.
 ## The app on the phone
 
 The browser uses mobile navigation at 720 px and below. A bar along the bottom edge
-(`MobileTabs.svelte`) holds the places: Conversations, Activity, a filled +
-that starts a thread, Mochis and Contacts when they are on, and Settings.
-Activity's tab counts the conversations waiting for you; Mochis counts the mochis
+(`MobileTabs.svelte`) holds the places: Conversations, Limits, and Contacts
+and Mochis when they are on. Limits (`MobileLimits.svelte`) shows the accounts'
+quotas as Settings' Limits page reads them, and its tab wears the rail foot's
+dot (`limitsNotice`) once an account runs low or out. Activity is the inbox
+button in the list header, beside the gear; it counts the conversations and
+contact requests waiting for you. Mochis counts the mochis
 at work on every machine, as the desktop's switch does, in the waiting colour
 once one needs you. Conversations lists
 threads across connected machines. Activity lists waiting requests and unread

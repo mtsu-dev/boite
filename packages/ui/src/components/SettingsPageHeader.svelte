@@ -47,7 +47,7 @@
 
 <!-- On a desktop page the scope sits on the title's own line, so it stays in view with the title
      while the page scrolls (SettingsShell keeps the header pinned); the phone keeps it under the title. -->
-<div class="heading" class:mobile class:quota class:section class:title-row={!!scope && !mobile}
+<div class="heading" class:mobile class:quota class:limits={page === 'limits'} class:section class:title-row={!!scope && !mobile}
   data-testid={mobile ? undefined : 'settings-title-row'}>
   <svelte:element this={section ? 'h2' : 'h1'} class="ui-label-box title">
     {#if heading}{@render heading()}{:else}<span class="ui-label">{title}</span>{/if}
@@ -74,6 +74,8 @@
   .mobile { flex: 1; align-items: stretch; }
   .mobile .title, .section .title { font-size: var(--text-md); font-weight: 600; line-height: inherit; letter-spacing: inherit; }
   .mobile.quota .title { margin-right: 54px; }
+  /* Limits adds the pin's square beside the refresh (LimitsPage.svelte). */
+  .mobile.quota.limits .title { margin-right: 100px; }
   .mobile .page-scope { min-width: 0; margin: 2px 0 0; color: var(--color-subtle); line-height: 1.3; }
   .page-scope > .ui-label { min-width: 0; overflow-wrap: anywhere; }
   .machine-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
