@@ -467,6 +467,7 @@ export class Core {
       diagnostic: (message, context) => this.logs.warn(message, { source: 'guards', ...context }),
     });
     attachResourceLog(this);
+    this.procs.memory.reliefs.set(BROWSER_SCOPE, this.browser.memoryRelief);
     this.scheduler = new Scheduler(this);
     this.threads = new ThreadStore(this);
     // Read before any recovery writes, the team and workflow ones included: whether the previous core died at work within the hour.
