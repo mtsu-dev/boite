@@ -32,7 +32,7 @@ export const MACOS_CODEX_PATHS = [
 ];
 /** Where older ChatGPT builds kept the Computer Use app, inside their bundle. */
 export const MACOS_LEGACY_PLUGIN_ROOT = '/Applications/ChatGPT.app/Contents/Resources/plugins/openai-bundled/plugins/computer-use';
-const MACOS_APP = 'Codex Computer Use.app';
+export const MACOS_APP = 'Codex Computer Use.app';
 export const MACOS_CLIENT_IN_APP = 'Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient';
 
 const WINDOWS_CODEX_ROOT = ['AppData', 'Local', 'OpenAI', 'Codex'];
