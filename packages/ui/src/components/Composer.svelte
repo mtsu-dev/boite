@@ -20,7 +20,7 @@
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
   import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
-  import { focusInitial, focusWithin, reachField } from '../lib/focus';
+  import { choiceDigit, focusInitial, focusWithin, reachField } from '../lib/focus';
   import { touchScreen } from '../lib/device';
   import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
@@ -741,7 +741,7 @@
       void store.answer(permission.id, event.key === 'Enter' ? 'allow' : 'deny');
       return;
     }
-    if (boxEmpty && docked && !event.shiftKey && pickOption(store, docked, event.key)) { event.preventDefault(); return; }
+    if (boxEmpty && docked && pickOption(store, docked, choiceDigit(event) ?? '')) { event.preventDefault(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !touchScreen()) {
       event.preventDefault();
       // A held Enter sends once: its repeats would reach Send now on the queue it just filled.
