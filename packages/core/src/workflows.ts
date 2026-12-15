@@ -212,13 +212,14 @@ export class Workflows {
   /** Every step that names a model or a level runs on a route that exists and the owner allows, checked before anything starts. */
   #checkRoutes(rootId: string, steps: WorkflowStepPlan[], field = 'steps'): void {
     steps.forEach((step, i) => {
-      if (this.#compute.check(rootId, step) || this.#machines.check(step, `${field}[${i}]`)) return;
+      const at = field === 'step' ? field : `${field}[${i}]`;
+      if (this.#compute.check(rootId, step) || this.#machines.check(step, at)) return;
       if (step.model === undefined && step.effort === undefined && step.context === undefined) return;
       try {
         const route = this.#core.delegation.resolve(rootId, { profileId: step.profile ?? null, ...(step.model === undefined ? {} : { model: step.model }), ...(step.effort === undefined ? {} : { effort: step.effort }) });
         if (step.context !== undefined) checkContext(this.#core.providers.require(route.providerId), step.context);
       } catch (error) {
-        throw invalidParams(`${field}[${i}] (${step.id}): ${messageOf(error)}`);
+        throw invalidParams(`${at} (${step.id}): ${messageOf(error)}`);
       }
     });
   }

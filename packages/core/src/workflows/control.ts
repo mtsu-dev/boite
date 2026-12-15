@@ -37,9 +37,8 @@ export function controlled(core: Core, run: WorkflowRun, params: RpcParams<'work
       return run;
     }
     case 'skip': {
-      // Only takes work away, as a stop does: a phone may.
       if (params.stepId === undefined) throw invalidParams('stepId: name the step to skip');
-      const refusal = planError(() => skipWorkflowStep(run, params.stepId!, now));
+      const refusal = planError(() => skipWorkflowStep(run, params.stepId!, now, principal));
       if (refusal) throw refused(refusal);
       return run;
     }

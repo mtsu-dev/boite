@@ -64,7 +64,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Follow and steer an owner-enabled team from the phone, without changing routes or limits.
   // Bounded child results and event-driven waits expose the same family read scope as delegation.get.
   'delegation.get', 'delegation.result', 'delegation.wait', 'delegation.send', 'delegation.stop',
-  // Follow a workflow, pause or stop it, skip a step; resume, retry and continue spend budget and are refused to a phone (checked in workflows.control).
+  // A phone may follow, pause or stop a workflow and skip non-checkpoint steps. workflows.control guards actions that release more work.
   'workflows.list', 'workflows.get', 'workflows.control', 'workflows.templates.list',
   // Coordination is visible with the conversation; only the owner enables it. Its contact
   // requests come with it: a phone shows where the thread's own asks stand, as the desktop does.

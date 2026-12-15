@@ -249,7 +249,7 @@ test('a paired device skips a step that has not started but leaves continuing pa
   const desk = await createClient({ delayMs: 0, coreId: 'checkpoint-desk' });
   const run = await desk.call('workflows.start', { threadId: 't-trace', requestId: 'checkpoint', plan: { name: 'Checkpoint', steps: [
     { id: 'scan', task: 'Scan.', checkpoint: true },
-    { id: 'fix', after: ['scan'], task: 'Fix.' },
+    { id: 'fix', after: ['scan'], task: 'Fix.', checkpoint: true },
     { id: 'lint', after: ['scan'], task: 'Lint.' },
   ] } });
   fakeCore('checkpoint-desk')!.workflows.finish(run.id, 'scan');
@@ -259,6 +259,7 @@ test('a paired device skips a step that has not started but leaves continuing pa
   // The same core seen from a phone: it may skip, as it may stop, but continuing spends budget and changing a step is the owner's.
   desk.becomes('session');
   await expect(desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'continue' })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
+  await expect(desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'skip', stepId: 'fix' })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
   await expect(desk.call('workflows.edit', { threadId: 't-trace', runId: run.id, requestId: 'phone', step: { id: 'fix', task: 'Phone.' } })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
   const skipped = await desk.call('workflows.control', { threadId: 't-trace', runId: run.id, action: 'skip', stepId: 'lint' });
   expect(skipped.nodes.find(node => node.id === 'lint')).toMatchObject({ status: 'skipped', error: 'Skipped on request' });

@@ -355,7 +355,7 @@ export class FakeWorkflows {
 
   /** As the core's `checkRoutes`: a member named, its switch and models asked only when the step starts there. */
   #members(steps: WorkflowStepPlan[], field = 'steps'): void {
-    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, `${field}[${i}]`); });
+    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, field === 'step' ? field : `${field}[${i}]`); });
   }
 
   #rootOf(threadId: ThreadId): Thread {
@@ -588,7 +588,7 @@ export class FakeWorkflows {
       }
       case 'skip': {
         if (params.stepId === undefined) throw invalid('stepId: name the step to skip');
-        const refused = planError(() => skipWorkflowStep(run, params.stepId!, this.host.now()));
+        const refused = planError(() => skipWorkflowStep(run, params.stepId!, this.host.now(), principal));
         if (refused) throw refusal(refused);
         break;
       }

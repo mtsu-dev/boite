@@ -116,8 +116,8 @@ output. Back to the graph returns to the run.
   them. A finished or failed run with a summary still waiting sends it after
   restart, once the conversation is free.
 - The owner can pause, resume and stop from a phone. A paired phone can
-  follow the run, stop it and skip a step that has not started; Continue is
-  the owner's.
+  follow the run, stop it and skip a waiting step unless it is a checkpoint.
+  Only the owner can skip a checkpoint or press Continue in the panel.
 
 ## Templates
 

@@ -112,7 +112,7 @@ test('a checkpoint that holds says so above the graph with Continue and on its c
   await store.open('t-trace');
   const started = await client.call('workflows.start', { threadId: 't-trace', requestId: 'pane', plan: { name: 'Checkpoint', steps: [
     { id: 'scan', title: 'Scan the lexer', task: 'Scan.', checkpoint: true },
-    { id: 'fix', title: 'Fix the lexer', after: ['scan'], task: 'Fix.' },
+    { id: 'fix', title: 'Fix the lexer', after: ['scan'], task: 'Fix.', checkpoint: true },
   ] } });
   fakeCore('checkpoint-pane')!.workflows.finish(started.id, 'scan');
   const run = await client.call('workflows.get', { threadId: 't-trace', runId: started.id });
@@ -140,6 +140,10 @@ test('a checkpoint that holds says so above the graph with Continue and on its c
     target.querySelector<HTMLButtonElement>('[data-testid="workflow-back"]')!.click();
     flushSync();
     card('fix').click();
+    store.principal = 'session';
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-skip-step"]')).toBeNull();
+    store.principal = 'owner';
     flushSync();
     expect(target.querySelector('[data-testid="workflow-continue-step"]')).toBeNull();
     target.querySelector<HTMLButtonElement>('[data-testid="workflow-skip-step"]')!.click();

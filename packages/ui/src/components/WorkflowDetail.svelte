@@ -37,8 +37,8 @@
   let neverRan = $derived(node.status === 'stopped' && (chosen?.inst.startedAt ?? null) === null);
   /** A checkpoint that ended and holds the steps after it: the owner lets them start. */
   let canContinue = $derived(store.owner && heldSteps(run).includes(node));
-  /** Skipping only takes work away, so a phone may too, as it may stop the run. */
-  let canSkip = $derived(skippable(run, node));
+  /** Skipping a checkpoint releases the steps after it, just like Continue. */
+  let canSkip = $derived((!step?.checkpoint || store.owner) && skippable(run, node));
   let skippedOnRequest = $derived(node.status === 'skipped' && node.error === SKIPPED_ON_REQUEST);
   let canRetry = $derived(store.owner && run.status !== 'done' && (node.status === 'failed' || node.status === 'stopped' || node.instances.some(inst => inst.status === 'failed' || inst.status === 'stopped')));
 

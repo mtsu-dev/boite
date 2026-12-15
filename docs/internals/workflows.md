@@ -165,9 +165,9 @@ started:
   named. A named checkpoint that has not ended yet may be continued ahead: it
   then never holds. A checkpoint continues once.
 
-Edit and continue follow `extend` and `retry`: an agent changes only the runs it
-started, continuing spends budget so a paired phone may not, and a phone may
-skip a step as it may stop a run. A retried checkpoint that was not continued
+An agent changes only the runs it started. Paired phones and plugins may skip
+ordinary waiting steps. They cannot skip or continue a checkpoint because
+either action can start more work. A retried checkpoint that was not continued
 holds again when it ends. `boite workflow show` marks a checkpoint that holds
 with `checkpoint: waiting for boite workflow continue`.
 

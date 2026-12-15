@@ -89,6 +89,8 @@ test('a checkpoint wakes the agent with its result and holds what follows while 
   expect(node(get(), 'fix').title).toBe('Fix one');
   const cycle = await cli('workflow', 'edit', runId, '{"id": "fix", "after": ["report"]}');
   expect([cycle.code, cycle.out]).toEqual([1, expect.stringContaining('cycle fix -> report -> fix')]);
+  const badRoute = await cli('workflow', 'edit', runId, '{"id": "fix", "model": "missing-test-model"}');
+  expect([badRoute.code, badRoute.out]).toEqual([1, expect.stringContaining('step (fix): model:')]);
   const ended = await cli('workflow', 'edit', runId, '{"id": "scan", "task": "Again."}');
   expect([ended.code, ended.out]).toEqual([1, expect.stringContaining('step scan is done; only a step that has not started changes')]);
   expect((await cli('workflow', 'skip', runId, 'lint')).code).toBe(0);
@@ -120,6 +122,9 @@ test('a checkpoint with nothing after it keeps the run open for more steps, and 
   expect(prompts.some(p => p.threadId === threadId && p.prompt.startsWith('Boite workflow checkpoint'))).toBe(false);
 
   await owner.call('workflows.extend', { threadId, runId: run.id, requestId: 'more', steps: [{ id: 'second', profile: 'fast', after: ['first'], task: 'Second {{first}}.', checkpoint: true }] });
+  for (const principal of ['session', 'plugin'] as const) {
+    expect(() => h.core.workflows.control({ threadId, runId: run.id, action: 'skip', stepId: 'second' }, principal)).toThrow('skipping a checkpoint is an owner action');
+  }
   expect((await owner.call('workflows.control', { threadId, runId: run.id, action: 'continue', stepId: 'second' })).nodes[1]).toMatchObject({ status: 'waiting', continued: true });
   expect(await thrown(owner.call('workflows.control', { threadId, runId: run.id, action: 'continue', stepId: 'second' }))).toThrow('step second was continued already');
   expect(await thrown(owner.call('workflows.control', { threadId, runId: run.id, action: 'skip', stepId: 'first' }))).toThrow('step first is done');
@@ -150,14 +155,20 @@ test('a checkpoint holds only outside a loop or on the step that closes it, and 
   scripted(task => task === 'Review.' ? '```json\n{"verdict": "APPROVE"}\n```' : 'ok');
   const { h, owner, threadId } = await setup();
   const loop = (checkpoint: 'fix' | 'review'): WorkflowPlan => ({ name: 'Loop', steps: [
-    { id: 'fix', profile: 'fast', task: 'Fix.', ...(checkpoint === 'fix' ? { checkpoint: true } : {}) },
+    { id: 'scan', profile: 'fast', task: 'Scan.', checkpoint: true },
+    { id: 'fix', profile: 'fast', after: ['scan'], task: 'Fix.', ...(checkpoint === 'fix' ? { checkpoint: true } : {}) },
     { id: 'review', profile: 'fast', after: ['fix'], task: 'Review.', output: { verdict: 'string' }, ...(checkpoint === 'review' ? { checkpoint: true } : {}),
       repeat: { from: 'fix', until: { path: 'review.verdict', equals: 'APPROVE' }, max: 3 } },
     { id: 'ship', profile: 'fast', task: 'Ship {{review.verdict}}.' },
   ] });
-  expect(await thrown(owner.call('workflows.check', { threadId, plan: loop('fix') }))).toThrow('steps[0].checkpoint: fix runs again in the loop of review; put the checkpoint on review');
+  expect(await thrown(owner.call('workflows.check', { threadId, plan: loop('fix') }))).toThrow('steps[1].checkpoint: fix runs again in the loop of review; put the checkpoint on review');
   const run = await owner.call('workflows.start', { threadId, requestId: 'loop', plan: loop('review') });
   const get = () => h.core.workflows.get(threadId, run.id);
+  await waitFor(() => node(get(), 'scan').status === 'done');
+  const refusal = 'step fix runs in the loop of review';
+  expect(await thrown(owner.call('workflows.edit', { threadId, runId: run.id, requestId: 'edit', step: { id: 'fix', task: 'Other.' } }))).toThrow(refusal);
+  expect(await thrown(owner.call('workflows.control', { threadId, runId: run.id, action: 'skip', stepId: 'fix' }))).toThrow(refusal);
+  await owner.call('workflows.control', { threadId, runId: run.id, action: 'continue', stepId: 'scan' });
   await waitFor(() => node(get(), 'review').status === 'done');
   expect(node(get(), 'ship').instances).toHaveLength(0);
   await owner.call('workflows.control', { threadId, runId: run.id, action: 'continue', stepId: 'review' });

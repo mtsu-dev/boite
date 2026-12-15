@@ -4,6 +4,8 @@
  * it, and a step that has not started may still change or be skipped. Pure,
  * so both engines hold, refuse and apply the same way.
  */
+import { deviceBound } from './access';
+import type { Principal } from './agent-door';
 import type { WorkflowNode, WorkflowRun, WorkflowStepPlan } from './workflows';
 import { WorkflowPlanError, checkSteps, loopBody, type CheckedStep } from './workflow-plan';
 import { loopOf } from './workflow-loop';
@@ -103,9 +105,11 @@ export function applyWorkflowEdit(run: WorkflowRun, step: CheckedStep): void {
 }
 
 /** Marks a step that has not started skipped, as a false `when` does; or says why it cannot be. */
-export function skipWorkflowStep(run: WorkflowRun, id: string, now: number): string | null {
+export function skipWorkflowStep(run: WorkflowRun, id: string, now: number, principal: Principal): string | null {
   const refusal = unchangeable(run, id);
   if (refusal) return refusal;
+  // Skipping the checkpoint itself releases its dependents just as continuing it would.
+  if (deviceBound(principal) && planStep(run, id)?.checkpoint) return 'skipping a checkpoint is an owner action';
   Object.assign(run.nodes.find(node => node.id === id)!, { status: 'skipped', error: SKIPPED_ON_REQUEST, startedAt: now, finishedAt: now });
   return null;
 }
