@@ -8,6 +8,21 @@ export function revealSettingsCard(id: string, flash: boolean, behavior: ScrollB
   return revealElement(document.getElementById(`settings-${id}`), flash, behavior);
 }
 
+/**
+ * Puts the keyboard on the first control of a Settings card, `settings-<id>`,
+ * so a setting found from the keyboard can be changed at once. An info tip is
+ * passed over for the control it explains. False when there is none.
+ */
+export function focusSettingsControl(id: string): boolean {
+  const card = document.getElementById(`settings-${id}`);
+  if (!card) return false;
+  const controls = [...card.querySelectorAll<HTMLElement>('input, textarea, select, button, a[href], [role=switch], [role=radio], [role=checkbox], [role=slider], [role=combobox], [tabindex]')]
+    .filter(element => element.tabIndex >= 0 && !element.matches(':disabled, input[type=hidden], .info-tip') && !element.closest('[hidden], [inert]'));
+  const control = controls[0];
+  control?.focus({ preventScroll: true });
+  return !!control && document.activeElement === control;
+}
+
 /** The same for any element: a merged mochi's card leads to a routine of its settings this way. */
 export function revealElement(target: HTMLElement | null, flash: boolean, behavior: ScrollBehavior): boolean {
   if (!target) return false;
