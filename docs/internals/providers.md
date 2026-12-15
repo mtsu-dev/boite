@@ -907,8 +907,8 @@ the driver reads `.muse-version` beside it and runs the `muse-bin-<version>.exe`
 it names; a launcher with no such binary beside it is refused with a sentence
 saying to install Muse Code from Providers.
 OpenCode 2 ships on Windows x64 as the tarball of its npm platform package,
-`@opencode/cli-windows-x64` (`format: "tgz"`), since it publishes no GitHub
-release. Grok and pi have no archive Boite can pin, so their row links to the
+`@opencode/cli-windows-x64` (`format: "tgz"`), the package its standalone
+update reads. Grok and pi have no archive Boite can pin, so their row links to the
 agent's own install guide.
 
 Settings > Providers offers the next install or sign-in step. Install adopts

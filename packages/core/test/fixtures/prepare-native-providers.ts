@@ -12,8 +12,8 @@ import {checkSizes, extractRelease} from '../../src/providers/install-unpack.ts'
 
 /** Reuse managed-install byte and digest checks, with no login, latest-release lookup or retries. */
 export async function prepareWindowsMuse(root: string, install: ProviderInstall = museShipped.profiles.windows.install as ProviderInstall): Promise<string> {
-  if (install.version !== '1.4.13-R6996.1' || install.format !== 'binary' || install.files.length !== 1 || install.files[0]?.path !== 'muse.exe') {
-    throw new Error('native Muse fixture requires the pinned binary 1.4.13-R6996.1 with muse.exe');
+  if (install.version !== '1.4.28-R10562.1' || install.format !== 'binary' || install.files.length !== 1 || install.files[0]?.path !== 'muse.exe') {
+    throw new Error('native Muse fixture requires the pinned binary 1.4.28-R10562.1 with muse.exe');
   }
   const directory = join(root, 'muse'), part = join(root, 'muse.part');
   const signal = AbortSignal.timeout(180000);
