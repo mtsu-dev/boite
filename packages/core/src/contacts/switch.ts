@@ -35,13 +35,29 @@ export function contactsKept(core: Core): boolean {
 }
 
 /** True while either the policy or the owner's switch holds contacts off. */
-export function contactsOff(core: Pick<Core, 'policy' | 'settings'>): boolean {
-  return core.policy.networkOff('contacts') || !contactsOn(core.settings.get());
+export function contactsOff(core: Pick<Core, 'policy' | 'settings'>, lan = false): boolean {
+  return core.policy.networkOff('contacts') || (lan && core.policy.networkOff('lan')) || !contactsOn(core.settings.get());
+}
+
+// The links follow the combined switch. A LAN-only change still needs to
+// refresh the private listener and links even when contacts stay on.
+export function watchContacts(core: Core, switched: (off: boolean) => void, lanChanged: () => void): void {
+  let off = contactsOff(core);
+  let lanOff = core.policy.networkOff('lan');
+  core.bus.onAny(name => {
+    if (name !== 'settings.updated' && name !== 'policy.changed') return;
+    const wasOff = off, wasLanOff = lanOff;
+    off = contactsOff(core);
+    lanOff = core.policy.networkOff('lan');
+    if (off !== wasOff) switched(off);
+    else if (lanOff !== wasLanOff) lanChanged();
+  });
 }
 
 /** Throws the policy's refusal, else the switch's, while contacts are off. */
-export function assertContacts(core: Pick<Core, 'policy' | 'settings'>, detail?: string): void {
+export function assertContacts(core: Pick<Core, 'policy' | 'settings'>, detail?: string, lan = false): void {
   core.policy.assert(core.policy.networkOff('contacts'), 'network.contacts', detail);
+  if (lan) core.policy.assert(core.policy.networkOff('lan'), 'network.lan', detail);
   if (!contactsOn(core.settings.get())) throw refused(detail ? `${CONTACTS_OFF_MESSAGE} (${detail})` : CONTACTS_OFF_MESSAGE, { reason: CONTACTS_OFF_REASON });
 }
 
@@ -49,7 +65,7 @@ export function assertContacts(core: Pick<Core, 'policy' | 'settings'>, detail?:
 export function contactsRefusal(error: unknown): boolean {
   if (!(error instanceof RpcFailure) || typeof error.data !== 'object' || error.data === null) return false;
   const data = error.data as { reason?: unknown; policy?: unknown };
-  return data.reason === CONTACTS_OFF_REASON || data.policy === 'network.contacts';
+  return data.reason === CONTACTS_OFF_REASON || data.policy === 'network.contacts' || data.policy === 'network.lan';
 }
 
 /**
@@ -58,7 +74,8 @@ export function contactsRefusal(error: unknown): boolean {
  * them instead of failing.
  */
 export function contactsOffWord(message: string): boolean {
-  return message.startsWith(PEER_CONTACTS_OFF) || message.startsWith(CONTACTS_OFF_MESSAGE) || message.includes(': blocked by your organization\'s policy, key network.contacts in ');
+  return message.startsWith(PEER_CONTACTS_OFF) || message.startsWith(CONTACTS_OFF_MESSAGE) || message.includes(': blocked by your organization\'s policy, key network.contacts in ')
+    || message.includes(': blocked by your organization\'s policy, key network.lan in ');
 }
 
 /** The signed peer protocol carries text only. Keep it recognizable to older senders. */

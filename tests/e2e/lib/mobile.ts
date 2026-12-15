@@ -77,6 +77,8 @@ export async function openSettings(page: BrowserPage): Promise<void> {
  */
 export async function showMobileChat(page: BrowserPage, threadId: string): Promise<void> {
   const list = `document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`;
+  // A slow runner may not have drawn either screen yet: neither is no answer.
+  await page.waitFor(`!!(${list}) || !!document.querySelector('[data-testid=thread-header]')?.checkVisibility()`);
   if (!(await page.evaluate<boolean>(`!!(${list})`))) return;
   await page.click(`[data-testid="mobile-thread-${threadId}"]`);
   await page.waitFor(`!(${list})`);

@@ -2184,9 +2184,11 @@ What the bundler cannot escape fails the build with the file and the
 character: the text of a tagged template like `String.raw`, a script imported
 with `?url` and emitted as a file, and a script under `public/`, links
 followed as Vite follows them, which are copied as written. A `?url` script small enough to be inlined becomes a base64
-`data:` address the check does not decode. The Latin-1
-letters of the French catalogue are escaped too, which grows the raw bundle
-0.4 % (30 KB) and the Brotli bundle 0.02 % (349 bytes).
+`data:` address the check does not decode. After minification the plugin writes Latin-1
+letters from U+00C0 through U+00FF directly in catalogue strings and plain
+templates when there is no source map. It keeps escaped backslashes and
+tagged templates intact. The catalogue still fits a one-byte string in the
+engine. The original measurements below used escapes for those letters too.
 
 `bun bench/ui-script-memory.ts --bundle <dir> --runs 1 [--phone | --android <emulator serial>]`,
 2026-12-02, base `2c6644ec8` and the same commit with this change, one run of

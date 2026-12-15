@@ -150,6 +150,7 @@ export function registerThreadMethods(core: Core, probe: ProviderProbe): void {
   core.router.register('threads.linkPullRequest', p => linked.link(p.threadId, p.url));
   core.router.register('threads.unlinkPullRequest', p => linked.unlink(p.threadId, p.url));
   core.router.register('threads.pullRequest', params => pullRequests.read(params.threadId, params.refresh === true));
+  core.router.register('threads.jobWake', p => core.jobWakes.take(p.threadId, p.job, p.text));
   core.router.register('threads.watchPullRequest', async p => core.pullRequestWatches.watch(p.threadId, await watchTarget(linked, p.threadId, p.url)));
   core.router.register('threads.unwatchPullRequest', p => {
     if (p.url === undefined) return core.pullRequestWatches.unwatch(p.threadId);

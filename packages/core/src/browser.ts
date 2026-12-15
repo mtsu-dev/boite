@@ -33,6 +33,7 @@ import {
   type Turn,
 } from '@boite/contracts';
 import type { Core } from './core.ts';
+import type { MemoryRelief } from './memory-relief.ts';
 import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
 import { machineName } from './paths.ts';
@@ -52,7 +53,7 @@ import { givenBack, setAppearance, setViewport } from './browser/view-settings.t
 import { automate, awaitDocument, documentToken, PAGE_ACTIONS, settleLoaded } from './browser/automation.ts';
 import { pageFrames } from './browser/page-frames.ts';
 import { readsConsole } from './browser/page-runtime.ts';
-import { sleepState, TabSleep } from './browser/sleep.ts';
+import { linked, sleepState, TabSleep } from './browser/sleep.ts';
 import { TabsJoining } from './browser/joining.ts';
 import { BrowserPopups } from './browser/popups.ts';
 import { BrowserDownloads } from './browser/downloads.ts';
@@ -148,6 +149,35 @@ export class AgentBrowser {
   /** The renderer processes of the tab's browser, which a test kills as the memory guard does. */
   async rendererPids(tabId: string): Promise<number[]> {
     return ((await this.#tabs.get(tabId)?.engine.cdp.send<{ processInfo: Array<{ type: string; id: number }> }>('SystemInfo.getProcessInfo'))?.processInfo ?? []).filter(process => process.type === 'renderer').map(process => process.id);
+  }
+
+  /**
+   * What the memory guard may take of the agent browser (`memory-guard.ts`).
+   * By pid it took the largest process: the renderer of the page in use, or a
+   * helper every tab shares, whose loss can sign pages out. It unloads the
+   * page that has slept longest instead, which loads again on its next use
+   * (`sleep.ts`) with the profile's cookies and storage. A tab in use is never
+   * unloaded, nor a tab that can share its renderer (`linked`).
+   */
+  readonly memoryRelief: MemoryRelief = {
+    spare: () => this.#spareTabs() !== undefined,
+    shed: () => {
+      const tabs = this.#spareTabs();
+      if (tabs === undefined) return null;
+      void this.#sleep.unload(tabs);
+      return { exe: `${tabs[0]!.engine.profile} browser tab` };
+    },
+  };
+
+  /** The tab that has slept longest, with the tabs that can share its renderer (`linked`), when none of them is in use. */
+  #spareTabs(): Tab[] | undefined {
+    let oldest: Tab[] | undefined;
+    for (const tab of this.#tabs.values()) {
+      const group = linked(tab, this.#tabs.values());
+      if (tab.engine.hosted || !group.every(each => this.#sleep.spare(each))) continue;
+      if (oldest === undefined || tab.sleep.usedAt < oldest[0]!.sleep.usedAt) oldest = group;
+    }
+    return oldest;
   }
 
   /** What keeps a tab awake with no command running: a viewer, a recording. Its conversation's running turn does too, for a while (`sleep.ts`). */

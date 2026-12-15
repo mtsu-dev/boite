@@ -59,6 +59,17 @@ test('every emitted script holds Latin-1 only, and its strings and patterns mean
   expect(built.glyph['→']).toBe('key');
 });
 
+test('a catalogue keeps Latin-1 letters compact without changing raw or escaped text', async () => {
+  const out = await bundle('catalogue', {
+    'strings.fr.ts': "globalThis.catalogue = ['café →', `déjà`, '\\\\u00E9', String.raw`\\u00E9`];",
+  });
+  const code = readFileSync(join(out, 'strings.fr.js'), 'utf8');
+  expect(code).toContain('café');
+  expect(code).toContain('déjà');
+  new Function(code)();
+  expect((globalThis as unknown as { catalogue: string[] }).catalogue).toEqual(['café →', 'déjà', '\\u00E9', '\\u00E9']);
+});
+
 test('a character the bundler cannot escape fails the build with its file', async () => {
   // A tagged template's text reaches its tag raw, so the bundler leaves it as written.
   await expect(bundle('raw', { 'main.ts': 'export const label = String.raw`a → b`;' }))

@@ -416,7 +416,10 @@ export class Coordination {
       ...(contact ? { contact: { coreId: contact.coreId, name: contact.name } } : {}), ...provenance };
     this.#core.journal.append({ type: 'coordination.sent', threadId: from.threadId, version: 1, payload: letter }, () => this.#put(letter, 'out', from.threadId, requestId, fingerprint));
     // It may hear back from that contact for a while, even outside the projects opened to it.
-    if (contact) this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);
+    if (contact) {
+      this.#core.contacts.reach.noteSent(from.threadId, contact.coreId);
+      this.#core.contacts.changed();
+    }
     this.#core.threads.runner.noteMail(from.threadId, letter.createdAt);
     // The thread's turns now report back to the agent that wrote to it, waking it only once it watches the thread.
     if (resident) this.#core.workforce.projects.follow(resident.id, to.threadId, 'touched');
@@ -510,8 +513,8 @@ export class Coordination {
     });
     if (status === 'queued' || status === 'received' || status === 'uncertain') this.#schedule(2000);
     for (const endpoint of [letter.from, letter.to]) if (endpoint.coreId === this.#coreId) this.#changed(endpoint.threadId);
-    // Mail held for the owner came or went: the owner's list of it changed.
-    if (letter.contact && letter.to.coreId === this.#coreId && (status === 'received' || letter.status === 'received') && contactMailGate(this.#core, letter.to.threadId).held(letter)) this.#core.contacts.changed();
+    // Contacts shows both topic history and held mail without subscribing to the thread in Chat.
+    if (letter.contact) this.#core.contacts.changed();
   }
   #changed(threadId: string): void { this.#core.bus.emit('collaboration.changed', { threadId }); }
 
@@ -855,7 +858,7 @@ export class Coordination {
       if (url !== null) {
         // A contact's name is checked again at each request: its DNS answer may have left the tailnet since the join.
         if (contact) await checkTailnetName(url, 'contact.url');
-        policedRoutes(this.#core, peer, operation);
+        policedRoutes(this.#core, peer, operation, url);
         return post(url, this.#coreId, peer.publicKey, wire, signature, nonce, sealing, contact, ms, signal);
       }
       const response = await this.bridge.request(peer.coreId, { fromCoreId: this.#coreId, toCoreId: peer.coreId, body: wire, signature }, ms, signal);

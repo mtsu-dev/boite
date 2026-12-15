@@ -60,4 +60,31 @@ export const CONTACTS_BOT_SCENARIOS: Record<string, Scenario> = {
     // The other scenarios start with no group.
     await env.call('group.leave', {});
   },
+
+  'the owner cancels a pending outgoing request, and the contact\'s copy ends too; an agent may not, a decided one stays, an unknown one is refused': async (env: ContractEnv) => {
+    const contact = await env.newContact();
+    await contact.call('contacts.join', { link: (await env.call('contacts.invite', { share: false })).link });
+    for (const side of [env, contact]) await side.call('contacts.settings', { settings: { minTier: 2 } });
+    await contact.call('agents.builtin.ensure', { kind: 'contacts' });
+    const coreId = (await contact.call('collaboration.identity', {})).coreId;
+    const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === 'echo')!;
+    const project = await env.call('projects.add', { path: await env.newFolder(), name: 'Cancel contract' });
+    const thread = await env.call('threads.create', { projectId: project.id, providerId: 'echo', accountId: account.id, title: 'Asks then withdraws' });
+    const asked = await env.call('collaboration.ask', { threadId: thread.id, contact: coreId, want: 'talk', text: 'Who keeps the release notes?' });
+    const copy = async () => (await contact.call('contacts.get', {})).requests.find(request => request.direction === 'in' && request.text === 'Who keeps the release notes?');
+    await until(async () => (await copy())?.status === 'pending', 'the contact never received the request');
+
+    await refused((await env.peer({ agentThreadId: thread.id })).call('contacts.cancelRequest', { id: asked.id }), RpcErrorCode.Refused);
+    await refused(env.call('contacts.cancelRequest', { id: 'creq-none' }), RpcErrorCode.InvalidParams, 'id');
+    await refused(contact.call('contacts.cancelRequest', { id: (await copy())!.id }), RpcErrorCode.InvalidParams, 'id');
+    check((await env.call('contacts.cancelRequest', { id: asked.id })).cancelled, 'a pending request was not cancelled');
+    check((await env.call('contacts.get', {})).requests.find(request => request.id === asked.id)?.status === 'cancelled', 'the request does not read cancelled');
+    await until(async () => (await copy())?.status === 'cancelled', 'the contact\'s copy still waits');
+    check(!(await env.call('contacts.cancelRequest', { id: asked.id })).cancelled, 'a cancelled request was cancelled again');
+  },
 };
+
+async function until(test: () => Promise<boolean>, reason: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (!await test()) { check(Date.now() < end, reason); await new Promise(resolve => setTimeout(resolve, 10)); }
+}

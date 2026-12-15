@@ -142,6 +142,40 @@ export class TabSleep<T extends Sleeper> {
     clearTimeout(tab.sleep.timer);
   }
 
+  /**
+   * Ends the renderer of a spare tab and the tabs that share it (`linked`) for
+   * the memory guard; their next use loads them again. They count as unloaded
+   * at once, so the guard's next sample does not pick them again. The page is
+   * resumed first, as a frozen page holds its renderer's tasks back, then
+   * sent to `chrome://kill`, which ends it at once: `Page.crash` crashed it,
+   * writing a crash report, and on a loaded CI runner left the page stalled.
+   * It holds each tab's turn: a use that comes meanwhile waits, and finds the
+   * pages asleep as they were, not ended.
+   */
+  unload(tabs: T[]): Promise<void> {
+    for (const tab of tabs) this.crashed(tab);
+    const page = tabs[0]!.page;
+    const run = async () => {
+      await page.send('Page.setWebLifecycleState', { state: 'active' }, this.stepMs).catch(() => {});
+      if (tabs.every(tab => tab.sleep.uses === 0 && !this.#held(tab) && !this.#turnHolds(tab))) {
+        await page.send('Page.navigate', { url: 'chrome://kill' }, this.stepMs).catch(() => {});
+        return;
+      }
+      await page.send('Page.setWebLifecycleState', { state: 'frozen' }, this.stepMs).catch(() => {});
+      for (const tab of tabs) Object.assign(tab.sleep, { crashed: false, asleep: true });
+    };
+    return tabs.reduceRight<() => Promise<void>>((next, tab) => () => this.#queue(tab, next), run)();
+  }
+
+  /**
+   * Whether the memory guard may unload the tab's page: it sleeps, and no
+   * command, viewer, recording or running turn of its conversation uses it.
+   */
+  spare(tab: T): boolean {
+    const state = tab.sleep;
+    return state.asleep && !state.crashed && !state.dropped && state.uses === 0 && !this.#held(tab) && !this.#turnHolds(tab);
+  }
+
   drop(tab: T): void {
     tab.sleep.dropped = true;
     clearTimeout(tab.sleep.timer);
@@ -208,4 +242,15 @@ async function within<R>(promise: Promise<R>, ms: number): Promise<R | null> {
   try {
     return await Promise.race([promise, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
   } finally { clearTimeout(timer); }
+}
+
+/**
+ * The tabs that can share a tab's renderer, the tab first: a page and the
+ * windows it opened, directly or not, even after some of them closed. Chrome
+ * keeps a window of the same site in its opener's process, so unloading one
+ * unloads the others.
+ */
+export function linked<T extends { engine: unknown; targetId: string; family?: string }>(tab: T, tabs: Iterable<T>): T[] {
+  const family = tab.family ?? tab.targetId;
+  return [tab, ...[...tabs].filter(each => each !== tab && each.engine === tab.engine && (each.family ?? each.targetId) === family)];
 }

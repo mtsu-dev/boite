@@ -4,7 +4,7 @@
   import { Eye, Pencil, Plus, SquareKanban, Trash2, X } from '@lucide/svelte';
   import type { Contact, Project, ProjectId } from '@boite/contracts';
   import { BOARD_COLUMNS, columnCounts } from '../../lib/board';
-  import { grantKey, initialsOf, splitRequests, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
+  import { ContactDraft, grantKey, initialsOf, splitRequests, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
   import { confirm } from '../../lib/confirm.svelte';
   import { ago, projectName } from '../../lib/format';
   import type { Store } from '../../lib/store.svelte';
@@ -16,6 +16,7 @@
   import ProjectChoice from '../ProjectChoice.svelte';
   import ProjectTile from '../ProjectTile.svelte';
   import FingerprintWords from './FingerprintWords.svelte';
+  import ContactChat from './ContactChat.svelte';
   import MailCard from './MailCard.svelte';
   import RequestCard from './RequestCard.svelte';
   import SharedAssociations from '../shared/SharedAssociations.svelte';
@@ -30,9 +31,25 @@
   let { view, contact, now }: { view: ContactsView; contact: Contact; now: number } = $props();
   const labels = $derived(strings.contacts);
   const uid = $props.id();
+  const drafts = new Map<string | undefined, ContactDraft>();
+  function draftFor(id?: string): ContactDraft {
+    let draft = drafts.get(id);
+    if (!draft) {
+      draft = new ContactDraft();
+      drafts.set(id, draft);
+    }
+    return draft;
+  }
+  let topicId = $state('');
+  const topics = $derived((view.state?.relations ?? []).filter(topic => topic.coreId === contact.coreId));
+  const topic = $derived(topics.find(item => item.id === topicId));
+  let projectsSection: HTMLElement;
+  let detailsSection: HTMLElement;
+  let requestsSection: HTMLDivElement;
 
   const pending = $derived(splitRequests(view.state?.requests.filter(request => request.coreId === contact.coreId) ?? []).pending);
   const mail = $derived(view.state?.mail?.filter(letter => letter.coreId === contact.coreId) ?? []);
+  const requestCount = $derived(mail.length + pending.length);
   const machines = $derived(workspace.machinesOr(view.store).filter(machine => contactsShown(machine.store)));
   const watched = watchContacts(() => machines);
   // A contact's core identity, never its local nickname, links its copies on our machines.
@@ -204,6 +221,43 @@
   </div>
 </div>
 
+<nav aria-label={contact.name}>
+  {#if !contact.heldBy && contact.link !== 'connected'}
+    <div class="repair">
+      <span>{contact.role === 'host' ? labels.chat.waiting : contact.lan ? labels.chat.lan : contact.url?.startsWith('https:') ? labels.chat.funnel : labels.chat.tailscale}</span>
+      {#if contact.role === 'guest' && contact.url}
+        <button class="ghost" disabled={view.isBusy(`update:${contact.coreId}`) || view.store.connection !== 'ready'}
+          onclick={() => contact.url && void view.readdress(contact.coreId, contact.url)} data-testid="contact-reconnect">{labels.chat.retry}</button>
+      {/if}
+    </div>
+  {/if}
+  {#if requestCount}
+    <button class="ghost" onclick={() => requestsSection.scrollIntoView({ block: 'start' })}>{labels.chat.requests} <b>{requestCount}</b></button>
+  {/if}
+  <button class="ghost" onclick={() => projectsSection.scrollIntoView({ block: 'start' })}>{labels.chat.projects}</button>
+  <button class="ghost" onclick={() => detailsSection.scrollIntoView({ block: 'start' })}>{labels.chat.settings}</button>
+</nav>
+
+<!-- A private history stays readable after the contact's core stops offering private messages (`latest`). -->
+{#if !contact.heldBy && (contact.capabilities?.directMessages || contact.latest || topics.length)}
+  <div class="discussions">
+    <div class="topics" role="group" aria-label={labels.chat.agents}>
+      <button class="ghost" data-testid="contact-private" aria-pressed={!topic} onclick={() => topicId = ''}>{labels.chat.private}
+        {#if contact.latest?.unread}<b>{contact.latest.unread}</b>{/if}
+      </button>
+      {#each topics as item (item.id)}
+        <button class="ghost" aria-pressed={topic === item} title={item.remote.title} onclick={() => topicId = item.id} data-testid="contact-topic-{item.id}">
+          <span>{item.local.title}</span>
+        </button>
+      {/each}
+    </div>
+    {#key topic?.id}
+      <ContactChat {view} {contact} {now} relation={topic} draft={draftFor(topic?.id)} />
+    {/key}
+  </div>
+{/if}
+
+<div bind:this={requestsSection}></div>
 {#if mail.length}
   <section class="card" data-testid="contact-mail">
     <h2 class="ui-label-box"><span class="ui-label">{labels.mail.title}</span><InfoTip topic={labels.mail.title} text={labels.mail.tip} /></h2>
@@ -218,7 +272,7 @@
   </section>
 {/if}
 
-<section class="card" data-testid="contact-shared">
+<section class="card" bind:this={projectsSection} data-testid="contact-shared">
   <h2>{fill(labels.youShare, { name: contact.name })}</h2>
   {#each shared as { grant, project, machine, home, view: owner, board } (JSON.stringify([machine.id, grant.machine ?? null, grant.projectId]))}
     {@const name = nameOf(project, grant.name ?? grant.projectId)}
@@ -266,7 +320,7 @@
   {/each}
 </section>
 
-<section class="card">
+<section class="card" bind:this={detailsSection}>
   <h2>{labels.about}</h2>
   <label class="switch-row" for="{uid}-trusted">
     <span class="text ui-label-box"><span class="ui-label" id="{uid}-trusted-name">{labels.trusted}</span><InfoTip topic={labels.trusted} text={labels.trustedTip} /></span>
@@ -309,6 +363,18 @@
 </section>
 
 <style>
+  .repair { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--color-muted-foreground); }
+  .repair button { flex-shrink: 0; color: var(--color-foreground); }
+  nav, .topics { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  nav { margin: -16px 0 16px; }
+  nav button, .topics button { background: transparent; padding: 0 10px; color: var(--color-muted-foreground); }
+  nav button:hover, .topics button:hover { background: var(--color-hover); }
+  b { font-size: var(--text-xs); font-variant-numeric: tabular-nums; background: var(--color-active); border-radius: var(--radius-md); padding: 1px 5px; }
+  .discussions { display: grid; grid-template-columns: minmax(0, 1fr); max-width: var(--settings-width); gap: 10px; margin-bottom: 26px; }
+  .topics { flex-wrap: nowrap; overflow-x: auto; padding: 2px 0; }
+  .topics button { flex: none; max-width: 70%; }
+  .topics span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .topics button[aria-pressed='true'] { background: var(--color-active); color: var(--color-foreground); font-weight: 600; }
   .who { --tone: var(--color-subtle); display: flex; align-items: center; gap: 14px; max-width: var(--settings-width); margin-bottom: 28px; }
   .who[data-link='connected'] { --tone: var(--color-success); }
   .who[data-link='connecting'] { --tone: var(--color-muted-foreground); }
@@ -352,6 +418,7 @@
   :global(html[data-motion='reduced']) .name :global(svg) { transition: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .who { margin-bottom: 20px; }
+    nav button, .topics button { min-height: var(--touch-target); }
     .name :global(svg) { opacity: 1; }
     .switch-row button.icon { width: var(--touch-target); height: var(--touch-target); }
     .board { height: var(--touch-target); }

@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { defaultCoordinationConfig, RpcErrorCode } from '@boite/contracts';
 import { FakeClient } from './fake-client';
-import { FAKE_CONTACT_INVITE } from './fake-client/contacts';
+import { contactState, FAKE_CONTACT_INVITE } from './fake-client/contacts';
 import { deliverContactAnswer, fakeCore } from './fake-client/coordination';
 import { RpcFailure } from './client';
 import { encodeInvite, inviteShare, readInvite } from './contact-link';
@@ -15,6 +15,41 @@ import { encodeInvite, inviteShare, readInvite } from './contact-link';
 const clients: FakeClient[] = [];
 afterEach(() => { for (const client of clients.splice(0)) client.close(); });
 
+test('a local invite names the LAN policy and file that blocked it', async () => {
+  const { client } = await fake();
+  const link = encodeInvite({ ...readInvite(FAKE_CONTACT_INVITE), v: 2, n: 'lan', u: 'http://192.168.1.30:4317', s: null });
+  const guest = await client.call('contacts.join', { link });
+  const file = 'admin-policy.json';
+  client.changePolicy({ ...await client.call('policy.get', {}), present: true, file, values: { network: { lan: false } }, locked: ['network.lan'] });
+  await expect(client.call('contacts.invite', { lan: true })).rejects.toMatchObject({
+    code: RpcErrorCode.Refused, data: { policy: 'network.lan', file },
+  });
+  expect((await client.call('contacts.invite', { share: false })).via).toBe('tailnet');
+  const blocked = { code: RpcErrorCode.Refused, data: { policy: 'network.lan', file } };
+  await expect(client.call('contacts.update', { coreId: guest.coreId, url: 'http://192.168.1.31:4317' })).rejects.toMatchObject(blocked);
+  client.changePolicy({ ...await client.call('policy.get', {}), values: { network: { contacts: false } }, locked: ['network.contacts'] });
+  await expect(client.call('contacts.update', { coreId: guest.coreId, url: 'http://pc.tail1234.ts.net:3773' })).rejects.toMatchObject({
+    code: RpcErrorCode.Refused, data: { policy: 'network.contacts', file },
+  });
+  client.changePolicy({ ...await client.call('policy.get', {}), values: { network: { lan: false } }, locked: ['network.lan'] });
+  await client.call('contacts.remove', { coreId: guest.coreId });
+  await expect(client.call('contacts.join', { link })).rejects.toMatchObject(blocked);
+});
+
+test('repairing a contact address over plain HTTP accepts only tailnet and loopback IP literals outside the LAN', async () => {
+  const { client } = await fake();
+  const { coreId } = await client.call('contacts.join', { link: FAKE_CONTACT_INVITE });
+  for (const url of ['http://203.0.113.4:8080', 'http://[2001:db8::4]:8080', 'http://100.128.0.1']) {
+    await expect(client.call('contacts.update', { coreId, url })).rejects.toMatchObject({
+      code: RpcErrorCode.InvalidParams, data: { field: 'url' },
+    });
+  }
+  for (const url of ['http://100.64.0.1', 'http://[fd7a:115c:a1e0::4]', 'http://127.0.0.1', 'http://[::1]', 'https://203.0.113.4']) {
+    await client.call('contacts.update', { coreId, url });
+    expect((await client.call('contacts.get', {})).contacts.find(row => row.coreId === coreId)?.url).toBe(url);
+  }
+});
+
 test('a Release applies the Contacts switch hold to contact operations', async () => {
   const client = new FakeClient({ delayMs: 0, version: '2.0.0' });
   clients.push(client);
@@ -27,6 +62,7 @@ test('a Release applies the Contacts switch hold to contact operations', async (
   await expect(client.call('collaboration.ask', { threadId: 't-trace', contact: 'Chris', text: 'Read this project' })).rejects.toMatchObject(off);
   await expect(client.call('agents.builtin.ensure', { kind: 'contacts' })).rejects.toMatchObject(off);
   await expect(client.call('contacts.update', { coreId: 'core-chris', trusted: true })).rejects.toMatchObject(off);
+  await expect(client.call('contacts.update', { coreId: 'core-chris', url: 'http://pc.tail1234.ts.net:3773' })).rejects.toMatchObject(off);
 });
 
 async function fake(): Promise<{ client: FakeClient; events: () => number }> {
@@ -49,6 +85,32 @@ async function routedClients() {
   await outside!.call('contacts.grant', { coreId: 'core-gateway', projectId: 'p-boite', readThreads: true });
   return { source: source!, gateway: gateway!, outside: outside! };
 }
+
+test('a group conversation without a grant uses the same mailbox after owner approval', async () => {
+  const { source, outside } = await routedClients();
+  await outside.call('contacts.revoke', { coreId: 'core-gateway', projectId: 'p-boite' });
+  await outside.call('agents.builtin.ensure', { kind: 'contacts' });
+  const ask = { threadId: 't-trace', target: 'core-outside/t-trace', text: 'Can we talk?' };
+  const first = await source.call('collaboration.ask', ask);
+  await outside.call('contacts.decide', { id: first.id, accept: true });
+  const follow = await source.call('collaboration.ask', { ...ask, text: 'Which notes?' });
+  const incoming = (await outside.call('collaboration.get', { threadId: ask.threadId })).messages.at(-1);
+  expect(incoming).toMatchObject({ id: follow.followUp?.letterId, text: 'Which notes?', from: { coreId: 'core-gateway' } });
+  expect(incoming?.from.threadId).toMatch(/^cmb_/);
+});
+
+test('a trusted ask at the relation limit waits for the Operator', async () => {
+  const { gateway, outside } = await routedClients();
+  await outside.call('agents.builtin.ensure', { kind: 'contacts' });
+  await outside.call('contacts.update', { coreId: 'core-gateway', trusted: true });
+  const state = contactState(fakeCore('core-outside')!);
+  const template = state.relations![0]!;
+  state.relations = Array.from({ length: 64 }, (_, i) => ({ ...template, coreId: 'core-gateway', id: 'existing-' + i }));
+  const ask = await gateway.call('collaboration.ask', { threadId: 't-trace', target: 'core-outside/t-trace', text: 'Can we talk?' });
+  expect(ask.status).toBe('pending');
+  expect(state.requests.find(row => row.id === ask.id)).toMatchObject({ status: 'pending', stage: 'bot' });
+  expect(state.relations).toHaveLength(64);
+});
 
 test('updating a contact preserves both local and group project offers and notifies the recipient', async () => {
   const {gateway, outside} = await routedClients();
@@ -327,6 +389,22 @@ test('a cancelled invitation joins no other core, and a joined one counts no mor
   expect((await guest.call('contacts.get', {})).contacts.map(contact => contact.coreId)).toEqual(['core-chris']);
 });
 
+test('a local network invitation is a version 2 link to the private address, without share or Funnel, and both sides keep the contact as a local network one', async () => {
+  const host = new FakeClient({ delayMs: 0, coreId: 'core-host', coreName: 'host-pc' });
+  const guest = new FakeClient({ delayMs: 0, coreId: 'core-guest', coreName: 'guest-pc' });
+  clients.push(host, guest);
+  await Promise.all([host.connect(), guest.connect()]);
+  expect((await host.call('contacts.get', {})).lan).toEqual({ url: 'http://192.168.1.42:8777', blocked: null });
+  expect(await refusal(host.call('contacts.invite', { lan: 'yes' as never }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'lan' });
+  expect(await refusal(host.call('contacts.invite', { lan: true, internet: true }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'lan' });
+  const invite = await host.call('contacts.invite', { lan: true, share: false });
+  expect([invite.via, invite.share]).toEqual(['lan', { status: 'none' }]);
+  expect(readInvite(invite.link)).toMatchObject({ v: 2, n: 'lan', u: 'http://192.168.1.42:8777', s: null });
+  expect((await host.call('contacts.get', {})).funnel).toBeNull();
+  expect(await guest.call('contacts.join', { link: invite.link })).toMatchObject({ coreId: 'core-host', role: 'guest', url: 'http://192.168.1.42:8777', lan: true });
+  expect((await host.call('contacts.get', {})).contacts.find(contact => contact.coreId === 'core-guest')).toMatchObject({ role: 'host', lan: true });
+});
+
 test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what each opened, unless its thread stays on this machine', async () => {
   const { client } = await fake();
   // `t-trace` runs echo, tier 2: the seeded minimum of 1 refuses it.
@@ -334,7 +412,8 @@ test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what e
   expect(await client.call('contacts.settings', { settings: { minTier: 3 } })).toEqual({ minTier: 3 });
   expect(await refusal(client.call('contacts.settings', { settings: { minTier: 4 as never } }))).toEqual({ code: RpcErrorCode.InvalidParams, field: 'settings.minTier' });
   // An ordinary thread reads the names; what each opened is the Operator's to read.
-  expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([{ name: 'Chris', coreId: 'core-chris', projects: [], link: 'connected' }]);
+  // It also reads the threads it is already in touch with there, at the address it writes to.
+  expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([{ name: 'Chris', coreId: 'core-chris', projects: [], link: 'connected', relations: [{ address: 'Chris/chris-thread-embed', title: 'Embed Boite in the website' }] }]);
   await client.call('agents.builtin.ensure', { kind: 'contacts' });
   const operator = (await client.call('contacts.get', {})).bot!.threadId;
   expect((await client.call('collaboration.contacts', { threadId: operator }))[0]!.projects).toEqual(['website']);
@@ -351,4 +430,61 @@ test('the tier takes 1, 2 or 3; an agent asks a contact by name and lists what e
   await client.call('collaboration.configure', { threadId: 't-trace', config: { ...defaultCoordinationConfig(), remote: false } });
   expect(await client.call('collaboration.contacts', { threadId: 't-trace' })).toEqual([]);
   expect(await refusal(client.call('collaboration.ask', { threadId: 't-trace', contact: 'Chris Brown', text: 'Docs' }))).toEqual({ code: RpcErrorCode.Refused, field: 'threadId' });
+});
+
+test.each(['sender', 'recipient'])('a queued message waits while the %s policy disables Contacts', async side => {
+  const { gateway, outside } = await routedClients();
+  const locked = side === 'sender' ? gateway : outside;
+  const policy = await locked.call('policy.get', {});
+  const coreId = 'core-outside';
+  gateway.setContactConnected(coreId, false);
+  await gateway.call('contacts.message', { coreId, text: 'Ready?', requestId: 'waiting' });
+  locked.changePolicy({ ...policy, present: true, file: 'policy.json', values: { network: { contacts: false } }, locked: ['network.contacts'] });
+  gateway.setContactConnected(coreId, true);
+  expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('pending');
+  expect((await outside.call('contacts.history', { coreId: 'core-gateway' })).messages).toHaveLength(0);
+  locked.changePolicy(policy);
+  gateway.setContactConnected(coreId, false);
+  gateway.setContactConnected(coreId, true);
+  expect((await gateway.call('contacts.history', { coreId })).messages[0]?.status).toBe('delivered');
+});
+
+test('a full inbox explains the pending send until the recipient reads', async () => {
+  const { gateway, outside } = await routedClients();
+  const coreId = 'core-outside';
+  const peer = contactState(fakeCore(coreId)!).contacts.find(row => row.coreId === 'core-gateway')!;
+  peer.latest = { text: 'Previous', at: 1, unread: 2000 };
+  await gateway.call('contacts.message', { coreId, text: 'Hello', requestId: 'full' });
+  const latest = async () => (await gateway.call('contacts.history', { coreId })).messages[0];
+  expect(await latest()).toMatchObject({ status: 'pending', inboxFull: true });
+  await outside.call('contacts.read', { coreId: 'core-gateway', through: 2000 });
+  expect((await latest())?.status).toBe('delivered');
+  expect(await latest()).not.toHaveProperty('inboxFull');
+});
+
+test('reconnecting flushes private messages once, skipping cancelled messages', async () => {
+  const { gateway, outside } = await routedClients();
+  const request = { coreId: 'core-outside', text: 'Ready?', requestId: 'first' };
+  const cancelled = { ...request, requestId: 'second' };
+  gateway.setContactConnected(request.coreId, false);
+  const first = await gateway.call('contacts.message', request);
+  expect(first.status).toBe('pending');
+  await gateway.call('contacts.message', cancelled);
+  expect(await gateway.call('contacts.cancelMessage', cancelled)).toEqual({ cancelled: true });
+  gateway.setContactConnected(request.coreId, true);
+  expect((await gateway.call('contacts.history', { coreId: request.coreId })).messages.map(row => row.status)).toEqual(['delivered', 'cancelled']);
+  expect(await gateway.call('contacts.message', request)).toMatchObject({ seq: first.seq, status: 'delivered' });
+  expect((await outside.call('contacts.history', { coreId: 'core-gateway' })).messages).toMatchObject([{ id: 'first', direction: 'in' }]);
+});
+
+test('invalid private message ids and history cursors fail before changing the inbox', async () => {
+  const { client } = await fake();
+  const topic = (await client.call('contacts.get', {})).relations![0]!;
+  const coreId = topic.coreId;
+  const bad = { coreId, requestId: null as unknown as string };
+  const invalid = { code: RpcErrorCode.InvalidParams };
+  await expect(client.call('contacts.message', { ...bad, text: 'invalid' })).rejects.toMatchObject(invalid);
+  await expect(client.call('contacts.cancelMessage', bad)).rejects.toMatchObject(invalid);
+  await expect(client.call('contacts.topicHistory', { coreId, threadId: topic.local.threadId, remoteThreadId: topic.remote.threadId, before: 0 })).rejects.toMatchObject(invalid);
+  expect((await client.call('contacts.history', { coreId })).messages).toEqual([]);
 });

@@ -13,6 +13,8 @@ import type { Store } from './store.svelte';
 class Inbox {
   open = $state(false);
   contacts = $state(0);
+  /** What contacts wrote that the owner has not read, counted by the same toast: Contacts carries it, quietly. */
+  contactsUnread = $state(0);
   /** The contacts' asks Activity draws right now (ContactInboxRows.svelte), by key: their toast stays away while it does. */
   listed = $state.raw<ReadonlySet<string>>(new Set());
   /** The ask whose toast Activity took in (ContactRequestNotice.svelte): its row there is lit instead. */

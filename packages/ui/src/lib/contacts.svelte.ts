@@ -19,6 +19,14 @@ export function grantKey(coreId: string, projectId: ProjectId, machine?: string)
   return machine ? `grant:${coreId}:${machine}:${projectId}` : `grant:${coreId}:${projectId}`;
 }
 
+// A draft lives only while its contact page is open. Keep the retry id with
+// the text, even when switching topics while a send is still in flight.
+export class ContactDraft {
+  text = $state('');
+  busy = $state(false);
+  attempt?: { requestId: string; text: string };
+}
+
 export class ContactsView {
   state = $state<ContactsState | null>(null);
   /** The last call that failed, as raised: put in words when shown, so a change of language reaches it. */
@@ -30,6 +38,7 @@ export class ContactsView {
   get needsTailscale(): boolean { return this.#failure instanceof TailscaleMissing; }
   /** The first read failed: the page has nothing to show but this and Retry. */
   loadError = $state('');
+  inviting = $state(false);
   /** The invitation made on this visit, shown until another replaces it. */
   invite = $state<ContactInvite | null>(null);
   /** What `contacts.join` answered: the four words stay on screen until the owner closes them. */
@@ -173,6 +182,11 @@ export class ContactsView {
     return done !== null;
   }
 
+  async cancelRequest(id: string): Promise<void> {
+    const result = await this.#run(`cancel:${id}`, () => this.#connected().call('contacts.cancelRequest', { id }));
+    if (result) await this.refresh();
+  }
+
   /** Delivers a held contact letter to its thread, or refuses it. True once the core took the decision. */
   async decideMail(id: string, accept: boolean): Promise<boolean> {
     const done = await this.#run(`mail:${id}`, () => this.#connected().call('contacts.decideMail', { id, accept }));
@@ -195,14 +209,16 @@ export class ContactsView {
    * `tailnet`: the invitee already reaches this machine on Tailscale, so the
    * link alone does. `share`: the link also shares this machine with another
    * tailscale.com tailnet. `internet`: the invitee is on another network and
-   * the link reaches this machine through Tailscale Funnel. True once this
-   * call made the invitation now shown.
+   * the link reaches this machine through Tailscale Funnel. `lan`: the invitee
+   * is on this machine's private local network, which the link names. True
+   * once this call made the invitation now shown.
    */
   async createInvite(reach: InviteReach = 'share'): Promise<boolean> {
-    const params = reach === 'internet' ? { internet: true } : { share: reach === 'share' };
+    const params = reach === 'internet' ? { internet: true } : reach === 'lan' ? { lan: true, share: false } : { share: reach === 'share' };
     const invite = await this.#run('invite', async () => {
-      // An older core would answer `internet` with a share of this machine: never sent there.
+      // An older core would answer `internet` or `lan` with a share of this machine: never sent there.
       if (reach === 'internet' && this.state?.internet !== true) throw new LocalizedError(() => strings.contacts.invite.internetOld);
+      if (reach === 'lan' && this.state?.lan === undefined) throw new LocalizedError(() => strings.contactInvite.lanOld);
       try { return await this.#connected().call('contacts.invite', params); } catch (error) { throw inviteRefusal(error); }
     });
     if (invite) this.invite = invite;
@@ -354,9 +370,15 @@ export function contactRows(views: readonly MachineContacts[]): ContactRow[] {
   return [...rows.values()];
 }
 
-/** Opens a contact's page, or the page that adds one, on the machine that holds it. */
+/** The private messages the owner has not read, as the rows show them: one count per listed contact. */
+export function unreadOf(rows: readonly ContactRow[]): number {
+  return rows.reduce((sum, row) => sum + (row.contact.latest?.unread ?? 0), 0);
+}
+
 /** Where the invitee is, seen from this machine: what an invitation must carry to reach it. */
-export type InviteReach = 'tailnet' | 'share' | 'internet';
+export type InviteReach = 'tailnet' | 'share' | 'internet' | 'lan';
+
+/** Opens a contact's page, or the page that adds one, on the machine that holds it. */
 
 export async function openContact(owner: Store, coreId: string | null): Promise<void> {
   if (workspace.active !== owner) await workspace.select(owner);

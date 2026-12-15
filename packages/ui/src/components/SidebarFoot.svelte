@@ -36,6 +36,7 @@
   const machines = $derived(workspace.machinesOr(store));
   const stores = $derived(machines.map(machine => machine.store));
   const contactsOn = $derived(contactsShown(store));
+  const unreadLabel = $derived(inbox.contactsUnread ? fill(strings.contacts.chat.unread, { count: count(inbox.contactsUnread) }) : null);
 
   const waiting = $derived(threadsNeedingYou(stores) + inbox.contacts);
   const waitingLabel = $derived(waiting === 1 ? strings.app.rail.waitingOne : fill(strings.app.rail.waitingMany, { count: String(waiting) }));
@@ -204,11 +205,12 @@
     </div>
     {#if contactsOn}
       <div class="slot" class:selected={onContacts} data-slot="contacts" data-tip={tipOf('contacts')}>
-        <button type="button" class="ghost icon foot-btn" class:on={onContacts} aria-current={onContacts ? 'page' : undefined}
-          aria-label={strings.contacts.heading} data-testid="rail-contacts" data-preload-view="home" onclick={toggleContacts}>
+        <button type="button" class="ghost icon foot-btn" class:on={onContacts} class:counted={inbox.contactsUnread > 0} aria-current={onContacts ? 'page' : undefined}
+          aria-label={unreadLabel ? `${strings.contacts.heading}, ${unreadLabel}` : strings.contacts.heading} data-testid="rail-contacts" data-preload-view="home" onclick={toggleContacts}>
           <UsersRound size={17} strokeWidth={1.75} />
+          {#if inbox.contactsUnread}<span class="count quiet" data-testid="rail-contacts-unread">{tally(inbox.contactsUnread)}</span>{/if}
         </button>
-        {@render railName(strings.contacts.heading)}
+        {@render railName(strings.contacts.heading, null, unreadLabel)}
       </div>
     {/if}
     {#if busyLabel}
@@ -313,6 +315,8 @@
     font-variant-numeric: tabular-nums;
   }
   .count { color: var(--color-live); }
+  /* Unread contact messages wait on no decision: the muted figure, never Activity's amber. */
+  .count.quiet { color: var(--color-muted-foreground); }
 
   /* The work at hand: the accent the working rows wear, the subagents a shade lighter as the row chip reads them. As
      wide as its numbers, a button since a click lists the conversations behind them; it keeps its accent on hover. */
@@ -394,6 +398,7 @@
     box-shadow: 0 0 0 2px var(--foot-ring);
     font-size: 10px;
   }
+  .t4 .count.quiet { background: var(--color-surface-3); color: var(--color-muted-foreground); }
   .t5 .work-slot { display: none; }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .sidebar-foot { display: none; }

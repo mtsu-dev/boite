@@ -13,7 +13,7 @@ type AskRole = 'asked' | 'forwarded' | 'settled';
  * (`host`), with the Contacts bot (`bot`), waiting for the owner's card
  * (`owner`), sent on to the contact (`sent`), then `answered` or `refused`.
  */
-type AskState = 'host' | 'bot' | 'owner' | 'sent' | 'answered' | 'refused';
+type AskState = 'host' | 'bot' | 'owner' | 'sent' | 'answered' | 'refused' | 'cancelled';
 export interface ContactAsk {
   /** The timeline row's id, `contact-request:<direction>:<id>`. */
   id: string;
@@ -29,6 +29,7 @@ const PREFIX = 'contact-request:';
 function askState(request: ContactRequest): AskState {
   if (request.status === 'accepted') return 'answered';
   if (request.status === 'refused') return 'refused';
+  if (request.status === 'cancelled') return 'cancelled';
   return request.stage ?? 'sent';
 }
 
