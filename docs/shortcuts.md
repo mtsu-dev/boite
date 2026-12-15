@@ -17,6 +17,7 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Shift+T | Reopen the conversation archived last |
 | F2 | Rename the open conversation (on a row of the sidebar, that row's conversation; on a project's card, that project) |
 | Alt+1 to Alt+9 | Go to the conversation in that row of the sidebar |
+| Alt+Enter | On a row of the sidebar that shows a pull request, open the pull request |
 | Alt+Up, Alt+Down | Previous or next conversation in the list, round to the other end |
 | Alt+Shift+Up, Alt+Shift+Down | Previous or next conversation waiting for you; on one that waits, first its request |
 | Ctrl+Alt+PageUp, Ctrl+Alt+PageDown | Previous or next project: its newest conversation in the list, or the project's own row |

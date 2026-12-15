@@ -6,6 +6,9 @@ import { Store } from '../lib/store.svelte';
 import { hostMark } from '../lib/machine-host';
 import { workspace } from '../lib/workspace.svelte';
 import ThreadCard from './ThreadCard.svelte';
+import { openExternal } from '../lib/links';
+
+vi.mock('../lib/links', async (original) => ({ ...(await original<typeof import('../lib/links')>()), openExternal: vi.fn(async () => {}) }));
 
 let mounted: ReturnType<typeof mount> | undefined;
 let client: FakeClient;
@@ -126,6 +129,12 @@ test('cards keep discovering after a merge, pause while hidden, and retain the l
   answer = next;
   await vi.advanceTimersByTimeAsync(60_000); await settle();
   expect(document.querySelector('[data-testid=thread-pr]')?.textContent).toContain('#182');
+  // No button in the row's button: Alt+Enter on the row opens the pull request its mark shows.
+  const row = document.querySelector<HTMLElement>('[data-testid=thread-row]')!;
+  expect(row.getAttribute('aria-keyshortcuts')).toBe('Alt+Enter');
+  expect(document.querySelector('[data-testid=thread-row] button, [data-testid=thread-row] a')).toBeNull();
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true, cancelable: true }));
+  expect(openExternal).toHaveBeenLastCalledWith(next.url);
   const { contextMenu } = await import('../lib/context-menu.svelte');
   document.querySelector('[data-testid=thread-row]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 4, clientY: 4 }));
   contextMenu.current!.onpick('pr'); contextMenu.close(); await settle();
