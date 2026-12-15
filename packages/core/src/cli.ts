@@ -31,6 +31,8 @@ export { USAGE } from './cli-help.ts';
 /** Command implementations share one lazy boundary (cli-families.ts). */
 const families = () => import('./cli-families.ts');
 
+const PROOF_USAGE = 'boite proof <output-line> <unchecked> [capture]';
+
 export interface CliIo {
   out(text: string): void;
   err(text: string): void;
@@ -174,6 +176,9 @@ function changeRow(change: GitChange): string {
 
 type Printer = (lines: string[], value: unknown) => void;
 
+/** The most of the wake text `threads job-wake` reads from stdin (docs/internals/job-wakes.md). */
+const JOB_WAKE_STDIN_MAX = 16 * 1024;
+
 /** A command that ran a child: the child's own output and code as it gave them, or the lines with --json. */
 function childOutput(result: { lines: string[]; value: unknown; output?: { stdout: string; stderr: string; exitCode: number } }, json: boolean, io: CliIo, print: Printer): number | undefined {
   if (result.output === undefined || json) { print(result.lines, result.value); return result.output?.exitCode; }
@@ -310,12 +315,20 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       ], message);
     },
     proof: async () => {
-      if (rest.length < 3 || rest.length > 4) throw new Usage('boite proof <message-id> <output-line> <unchecked> [capture]');
-      const [messageId, line, unchecked, capture] = rest;
-      const message = await client.call('artifacts.prove', {
-        threadId, messageId: messageId!, line: line!, unchecked: unchecked!,
+      if (rest.length < 2 || rest.length > 4) throw new Usage(PROOF_USAGE);
+      const prove = (messageId: string | undefined, [line, unchecked, capture]: string[]) => client.call('artifacts.prove', {
+        threadId, ...(messageId === undefined ? {} : { messageId }), line: line!, unchecked: unchecked!,
         ...(capture === undefined ? {} : { path: absolute(io.cwd, capture) }),
       });
+      // The older form names its message first; the core says whether that word is one of this thread's messages.
+      const older = rest.length > 2 && /^[\w-]+$/.test(rest[0]!);
+      if (rest.length === 4 && !older) throw new Usage(PROOF_USAGE);
+      const message = older ? await prove(rest[0], rest.slice(1)).catch(async (error: unknown) => {
+        // Only the core's "not a message of this thread" names the message it looked for.
+        const rpc = (error as { rpc?: { data?: { messageId?: unknown } } }).rpc;
+        if (rest.length === 3 && rpc?.data?.messageId === rest[0]) return prove(undefined, rest);
+        throw error;
+      }) : await prove(undefined, rest);
       print([`proof: ${message.id}`], message);
     },
     delegate: async () => {
@@ -335,6 +348,13 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     // `threads` alone or `threads list` lists (control-cli.ts); the rest talks to other threads.
     threads: async () => {
+      if (rest[0] === 'job-wake') {
+        if (rest.length !== 3) throw new Usage('threads job-wake needs a thread id and a BoiteOS job id, with the wake text on stdin');
+        const text = io.stdin === undefined || io.stdinIsTerminal ? '' : await io.stdin(JOB_WAKE_STDIN_MAX);
+        const result = await client.call('threads.jobWake', { threadId: rest[1]!, job: rest[2]!, text: Buffer.from(text, 'utf8').subarray(0, JOB_WAKE_STDIN_MAX).toString('utf8') });
+        print([`job-wake: ${result.outcome}${result.outcome === 'ignored' ? `: ${result.reason}` : ''}`], result);
+        return;
+      }
       const { agentsCommand, AgentsUsage } = await families();
       try {
         await agentsCommand(client, threadId, rest, { ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), wait: parsed.wait, ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }), ...(parsed.last === undefined ? {} : { last: parsed.last }), ...(parsed.before === undefined ? {} : { before: parsed.before }), ...(parsed.entry === undefined ? {} : { entry: parsed.entry }), ...(parsed.offset === undefined ? {} : { offset: parsed.offset }), ...(parsed.tool === undefined ? {} : { tool: parsed.tool }) }, print);
@@ -691,6 +711,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 0;
     }
     if (parsed.positional[0] === 'journal-check' && (io.env[AGENT_ENV.coreUrl] || io.env[AGENT_ENV.token] || io.env[AGENT_ENV.threadId])) throw new Error('boite journal-check is owner-only outside the agent environment');
+    // BoiteOS's wake script may carry the job's BOITE_THREAD_ID; an agent's core address or token is what refuses it.
+    if (parsed.positional[0] === 'threads' && parsed.positional[1] === 'job-wake' && (io.env[AGENT_ENV.coreUrl] || io.env[AGENT_ENV.token])) throw new Error('boite threads job-wake is owner-only outside the agent environment: BoiteOS runs it as the owner');
     if (parsed.positional[0] === 'mcp' && (!io.env[AGENT_ENV.coreUrl] || !io.env[AGENT_ENV.token] || !io.env[AGENT_ENV.threadId])) {
       throw new Error('boite mcp requires the thread-bound agent environment; owner credential fallback is disabled');
     }

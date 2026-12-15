@@ -27,6 +27,32 @@ export interface BrainLink {
   remedy?: 'windows-developer-mode' | 'brain-agents-md';
 }
 
+/** A harness whose own skills folder can hold the brain's skills. */
+export type BrainSkillHarness = 'claude' | 'codex' | 'opencode' | 'pi' | 'grok';
+
+/**
+ * Which brain skills a harness finds in its own skills folder on the core's
+ * machine. Listed only for a harness whose profile folder exists or whose
+ * command is installed. A skill counts as present when `<path>/<skill folder
+ * name>` exists, whatever it is.
+ */
+export interface BrainSkillCoverage {
+  harness: BrainSkillHarness;
+  /** The display name, as Connected harnesses shows it. */
+  name: string;
+  /** The harness's skills folder. */
+  path: string;
+  /** Valid brain skills, by folder name. */
+  total: number;
+  present: number;
+  /** Folder names of the brain skills absent from `path`. */
+  missing: string[];
+  /** Why the last Link left skills missing, naming the path. */
+  error?: string | null;
+  /** `windows-developer-mode`: Windows refused the link for lack of privilege. */
+  remedy?: 'windows-developer-mode';
+}
+
 export interface BrainEntry {
   kind: 'instructions' | 'skill' | 'plugin';
   path: string;
@@ -44,6 +70,8 @@ export interface BrainStatus {
   git: { branch: string | null; upstream: string | null; ahead: number; behind: number; dirty: boolean } | null;
   lastSync: number | null;
   links?: BrainLink[];
+  /** Absent from older cores: the client then hides the skill rows. */
+  skills?: BrainSkillCoverage[];
 }
 
 export interface BrainRpcMethods {
@@ -53,6 +81,11 @@ export interface BrainRpcMethods {
   'brain.configure': { params: BrainConfig; result: BrainStatus };
   /** Fetch, fast-forward and push existing commits. Never stage, stash, reset or force. */
   'brain.sync': { params: Record<string, never>; result: BrainStatus };
+  /**
+   * Link each brain skill missing from that harness's skills folder, creating
+   * the folder if needed. Never replaces or deletes an existing entry.
+   */
+  'brain.linkSkills': { params: { harness: BrainSkillHarness }; result: BrainStatus };
 }
 
 export interface BrainRpcEvents {

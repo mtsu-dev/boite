@@ -21,6 +21,13 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'mochi', 'agent', 'agents',
 ]);
 
+/**
+ * First words agents guess that no built-in takes, and the command they mean.
+ * They stay free for a plugin; with none providing one, the error names the
+ * right command in one line.
+ */
+export const GUESSED_COMMANDS: Readonly<Record<string, string>> = { council: 'boite delegate council <request>' };
+
 /** How long a plugin's agent command may run (`plugins.command`); the CLI waits a minute longer for the answer. */
 export const PLUGIN_COMMAND_TIMEOUT_MS = 10 * 60_000;
 
@@ -58,6 +65,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   if (command === 'projects') return true;
   // What the user sees is the owner's own to read from a terminal: no thread is needed.
   if (command === 'state') return true;
+  // BoiteOS names the thread a job of it ended for: `threads job-wake <thread-id> <job-id>`.
+  if (command === 'threads' && action === 'job-wake') return true;
   // An outside event names its mochi: the owner's terminal or a paired device sends it with no thread.
   if (command === 'bot' && action === 'event') return true;
   return command === 'thread' && action === 'new';

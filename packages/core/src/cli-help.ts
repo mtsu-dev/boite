@@ -1,7 +1,7 @@
 import { AGENT_PICTURE_MAX_BYTES, AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
 import { ShortUsage, Usage } from './cli-args.ts';
-import { BUILTIN_COMMANDS, BOT_HELP, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
+import { BUILTIN_COMMANDS, BOT_HELP, GUESSED_COMMANDS, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
 import type { CliIo } from './cli.ts';
 import { CORE_VERSION } from './version.ts';
 
@@ -28,8 +28,8 @@ export const USAGE = `usage: boite <command> [args] [--json]
   projects recoveries            list files kept after worktree removal, owner only
 ${CONTROL_HELP}
   attach <file>                  publish a file in chat, up to 512 MB
-  proof <message-id> <output-line> <unchecked> [capture]
-                                 publish verification from a recorded command
+  proof <output-line> <unchecked> [capture]
+                                 publish the newest command output holding that line
   show <file>[:line]             open a file in the panel, at a line
   diff [file]                    open the changes, or one file's diff
   browse <url>                   open a url in a new tab of this conversation's browser
@@ -242,6 +242,7 @@ function usageEntries(command: string, action?: string): string[] {
 
 export async function cliHelp([command, action]: string[], version = CORE_VERSION): Promise<string> {
   if (command === undefined) return USAGE;
+  if (Object.hasOwn(GUESSED_COMMANDS, command)) throw new ShortUsage(`unknown command ${command}: it is ${GUESSED_COMMANDS[command]}`);
   if (!BUILTIN_COMMANDS.has(command)) throw new Usage(`unknown command ${command}`);
   if (command === 'device') return (await families()).deviceHelp(version);
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];

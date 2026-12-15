@@ -218,6 +218,43 @@ Native discovery references: [Claude](https://code.claude.com/docs/en/memory),
 [Grok](https://docs.x.ai/build/features/project-rules), and
 [Antigravity](https://antigravity.google/docs/rules-workflows).
 
+## Skills in each harness
+
+`BrainStatus.skills` (`packages/core/src/brain-skills.ts`) lists, for each
+harness that lists skills from a folder of its own, how many of the brain's
+valid skills that folder holds. A skill is keyed by its folder name, the first
+of a repeated name winning, and counts as present when `<skills folder>/<name>`
+exists in any form, a dangling link included. Missing names are sorted.
+
+| Harness | Skills folder | Override |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills` | `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex/skills` | `CODEX_HOME` |
+| OpenCode | `~/.config/opencode/skills` | `XDG_CONFIG_HOME` |
+| pi | `~/.pi/agent/skills` | `PI_CODING_AGENT_DIR` |
+| Grok | `~/.grok/skills` | `GROK_HOME` |
+
+Both these folders and the Global AGENTS.md links derive from
+`profileFolders` in `packages/core/src/brain-links.ts`, so an override added
+there applies to both.
+
+A harness gets a row only when its profile folder exists or its command
+(`claude`, `codex`, `opencode`, `pi`, `grok`) is on the core's `PATH`.
+The field appears once a brain folder is connected, independent of automatic
+sharing and Global AGENTS.md; an older core omits it and the page hides the
+block.
+
+`brain.linkSkills` `{ harness }`, owner-only, creates the skills folder if
+needed and one directory link per missing skill to the brain's skill folder: a
+symlink on Linux and macOS, a junction on Windows, which needs no privilege. An
+existing entry of that name is never replaced, moved or deleted, including one
+created between the check and the link. Failures stay on that harness's row,
+each naming its path, until its next Link; a Windows `EPERM` adds the Developer
+Mode remedy. An unknown harness is refused with `InvalidParams` on `harness`;
+no connected folder, or a harness with no row, is `Refused`. The result is the
+new status. Boite does not track or remove these links: they are the
+harness's own entries from then on.
+
 ## Synchronization
 
 Use an existing Git checkout with a configured upstream on each computer.
@@ -261,6 +298,10 @@ temporary checkouts through a local bare remote. No personal brain is read.
 `bun test packages/core/test/brain-links.test.ts` creates physical file symlinks
 in temporary profiles and checks source replacement, backups, restoration,
 profile overrides and preservation of user changes.
+
+`bun test packages/core/test/brain-skills.test.ts` counts coverage and links
+skills in a temporary home, checking that existing folders and links stay as
+they were.
 
 `bun test tests/e2e/brain.test.ts` exercises the settings flow, errors and
 disconnect through the in-memory client. Desktop and phone captures go to
