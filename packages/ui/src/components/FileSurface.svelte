@@ -108,14 +108,11 @@
 
   /** A Markdown file opens as its page; the head's two buttons show its source, alone or beside the page. */
   let markdown = $derived(content?.kind === 'text' && isMarkdown(path ?? '', language));
-  const tab = new MarkdownTab(untrack(() => panel), untrack(() => surface.id), untrack(() => surface.line));
-  // A line asked for once the tab is open shows the source, where the band is drawn.
-  let askedLine = untrack(() => surface.line);
+  const tab = new MarkdownTab(untrack(() => panel), untrack(() => surface));
+  // A line asked for shows the source, where the band is drawn.
   $effect(() => {
-    const line = surface.line;
-    if (line === askedLine) return;
-    askedLine = line;
-    if (line !== undefined) untrack(() => tab.reveal());
+    const asked = surface;
+    untrack(() => tab.ask(asked));
   });
 
   function directory(full: string): string {

@@ -581,6 +581,18 @@ test('a Markdown tab keeps its own view per thread, its editor across the split,
   store.panel.openFile(path, 2);
   await waitFor(() => document.querySelector<HTMLElement>('[data-testid=file-highlight]')?.dataset.line === '2');
   expect(button('toggle').dataset.view).toBe('split');
+  // Back on the page: a line asked for from another tab splits it again, a mere return to the tab does not.
+  button('toggle').click();
+  flushSync();
+  store.panel.openFiles();
+  await waitFor(() => !document.querySelector('[data-testid=file-panel]'));
+  store.panel.activate(`file:${path}`);
+  await waitFor(() => view() === 'preview');
+  store.panel.openFiles();
+  await waitFor(() => !document.querySelector('[data-testid=file-panel]'));
+  store.panel.openFile(path, 3);
+  await waitFor(() => document.querySelector<HTMLElement>('[data-testid=file-highlight]')?.dataset.line === '3');
+  expect(view()).toBe('split');
   store.panel.closeAll();
   await store.open('t-trace');
 });

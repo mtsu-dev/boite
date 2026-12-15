@@ -1,7 +1,7 @@
 /** How a Markdown file tab shows: its rendered page, its source, or both side by side. */
 export type MarkdownView = 'preview' | 'source' | 'split';
 
-interface Pick { view: MarkdownView; single: 'preview' | 'source' }
+interface Pick { view: MarkdownView; single: 'preview' | 'source'; asked?: object }
 
 /**
  * The pick of each file tab, by its conversation's panel and its surface id:
@@ -38,15 +38,31 @@ export class MarkdownTab {
   view = $state<MarkdownView>('preview');
   /** The single view the split button goes back to. */
   #single: 'preview' | 'source' = 'preview';
+  /** The tab as last opened: the panel makes a new one for each line asked for. */
+  #asked: object | undefined;
   readonly #held: Map<string, Pick>;
   readonly #id: string;
 
-  constructor(panel: object, surfaceId: string, line: number | undefined) {
+  constructor(panel: object, surface: { id: string; line?: number }) {
     this.#held = picksOf(panel);
-    this.#id = surfaceId;
-    const held = this.#held.get(surfaceId);
-    this.view = held?.view ?? (line !== undefined ? 'split' : 'preview');
+    this.#id = surface.id;
+    const held = this.#held.get(surface.id);
+    this.view = held?.view ?? (surface.line !== undefined ? 'split' : 'preview');
     this.#single = held?.single ?? 'preview';
+    this.#asked = held ? held.asked : surface;
+    this.ask(surface);
+  }
+
+  /**
+   * The tab opened again. A line asked for while it shows the page alone brings
+   * the source beside it, since only the source numbers its lines; coming back
+   * to the tab keeps the view.
+   */
+  ask(surface: { line?: number }): void {
+    if (surface === this.#asked) return;
+    this.#asked = surface;
+    if (surface.line !== undefined && this.view === 'preview') this.#show('split');
+    else this.#keep();
   }
 
   /** The page and the source swap; from both, the page alone. */
@@ -59,14 +75,13 @@ export class MarkdownTab {
     this.#show(this.view === 'split' ? this.#single : 'split');
   }
 
-  /** A line asked for on the page alone: the source joins it, since only the source numbers its lines. */
-  reveal(): void {
-    if (this.view === 'preview') this.#show('split');
-  }
-
   #show(next: MarkdownView): void {
     if (next !== 'split') this.#single = next;
     this.view = next;
-    this.#held.set(this.#id, { view: next, single: this.#single });
+    this.#keep();
+  }
+
+  #keep(): void {
+    this.#held.set(this.#id, { view: this.view, single: this.#single, asked: this.#asked });
   }
 }
