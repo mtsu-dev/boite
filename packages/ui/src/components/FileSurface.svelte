@@ -1,6 +1,6 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
-  import WindowList from './WindowList.svelte';
+  import FileLines from './FileLines.svelte';
   // One file per tab: a text editor with a gutter and a save, a picture with
   // zoom and pan, the native player for a sound or a video, and a download for
   // anything else. Everything reaches the disk through the core, never through
@@ -20,7 +20,7 @@
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
-  import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
+  import { codeLanguage, highlightCode } from '../lib/code-highlight';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -31,10 +31,6 @@
   const MIN_SCALE = 0.1;
   const MAX_SCALE = 20;
   const STEP = 1.25;
-  /** Past this many lines a paired device's list mounts only the lines near its view. */
-  const WINDOW_LINES = 1000;
-  /** One unwrapped read-only line, `--text-xs` at a line height of 1.6: what an unmeasured row is worth. */
-  const ROW = 21;
 
   let content = $state<FileContent | null>(null);
   let problem = $state<string | null>(null);
@@ -332,100 +328,6 @@
     offset = node.scrollTop;
   });
 
-  // The same line in the read-only view a paired device gets.
-  let lineList = $state<HTMLElement | undefined>(undefined);
-  let windowed = $derived(!store.owner && lineCount > WINDOW_LINES);
-  let lineNumbers = $derived(windowed ? Array.from({ length: lineCount }, (_, index) => index + 1) : []);
-  /** Measured row heights, by key. A new text or width keys every row anew, so the heights measured for another go. */
-  const lineHeights = new Map<string, number>();
-  let resized = $state(0);
-  let revisions = 0;
-  let lineKey = $derived.by(() => {
-    void lines;
-    void resized;
-    const revision = ++revisions;
-    return (line: number) => `${revision}:${line}`;
-  });
-  let reveals = 0;
-
-  /**
-   * Brings a line of the windowed list into view, mounted or not: the list moves by the
-   * estimated height of the lines above it, then aligns the row each frame until the rows
-   * mounted around it are measured and it stays put. `start` puts the share `within` of the
-   * row above the top edge. The reader's own scroll ends it.
-   */
-  async function reveal(list: HTMLElement, line: number, block: 'center' | 'start', within = 0): Promise<void> {
-    const token = ++reveals;
-    const key = lineKey;
-    let above = 0;
-    for (let at = 1; at < line; at++) above += lineHeights.get(key(at)) ?? ROW;
-    list.scrollTop = block === 'center' ? above - list.clientHeight / 2 : above;
-    const stop = () => { if (token === reveals) reveals++; };
-    const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-    for (const input of inputs) list.addEventListener(input, stop, { passive: true });
-    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    try {
-      let moved = true;
-      for (let frames = 0; frames < 20; frames++) {
-        await frame();
-        if (token !== reveals || !list.isConnected) return;
-        const node = list.querySelector<HTMLElement>(`[data-line="${line}"]`);
-        if (!node) continue;
-        const row = node.getBoundingClientRect();
-        const view = list.getBoundingClientRect().top + list.clientTop;
-        const off = row.top - view + (block === 'center' ? (row.height - list.clientHeight) / 2 : within * row.height);
-        if (Math.abs(off) < 1 && !moved) return;
-        moved = Math.abs(off) >= 1;
-        if (moved) list.scrollTop += off;
-      }
-    } finally {
-      for (const input of inputs) list.removeEventListener(input, stop);
-    }
-  }
-
-  $effect(() => {
-    const line = highlight;
-    const list = lineList;
-    if (line === null || !list) return;
-    if (!untrack(() => windowed)) {
-      list.querySelector<HTMLElement>(`[data-line="${line}"]`)?.scrollIntoView?.({ block: 'center' });
-      return;
-    }
-    untrack(() => void reveal(list, line, 'center'));
-    return () => { reveals++; };
-  });
-
-  // A turned phone or a dragged panel wraps the lines anew: the line at the top stays there. This observer is made
-  // before the list's own, so it reads that line from the heights measured at the old width, before they change.
-  let listWidth: number | null = null;
-  let rewrap = 0;
-  const widths = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
-    const list = lineList;
-    const next = Math.round(entry?.contentRect.width ?? 0);
-    if (!list || entry?.target !== list || listWidth === null || next === listWidth) { listWidth = next; return; }
-    listWidth = next;
-    const rows = list.firstElementChild;
-    const view = list.getBoundingClientRect().top + list.clientTop;
-    const y = rows ? view - rows.getBoundingClientRect().top : list.scrollTop;
-    const key = lineKey;
-    let line = 1, top = 0;
-    for (; line < lineCount && top + (lineHeights.get(key(line)) ?? ROW) <= y; line++) top += lineHeights.get(key(line)) ?? ROW;
-    const within = Math.max(0, y - top) / (lineHeights.get(key(line)) ?? ROW);
-    cancelAnimationFrame(rewrap);
-    rewrap = requestAnimationFrame(() => {
-      resized++;
-      void reveal(list, line, 'start', within);
-    });
-  });
-  $effect(() => {
-    const list = lineList;
-    if (!list || !windowed || !widths) return;
-    listWidth = null;
-    widths.observe(list);
-    return () => { widths.unobserve(list); cancelAnimationFrame(rewrap); };
-  });
-  $effect(() => () => widths?.disconnect());
-
   // The picture follows the panel's width: a fitted one is fitted again.
   $effect(() => {
     const node = viewport;
@@ -562,29 +464,8 @@
     {:else if readOnly}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
-    {#snippet numbered(line: number, text: string)}
-      <span class="line-number" aria-hidden="true">{line}</span>
-      <!-- highlightCode escapes the file and emits only token spans. -->
-      <span class="line-text code-syntax">{#if colored?.[line - 1] !== undefined}{@html colored[line - 1]}{:else}{codeRow(text)}{/if}</span>
-    {/snippet}
-    {#if windowed}
-    <!-- A long file mounts only the lines near the view, each still told where it sits in the whole. -->
-    <div role="list" class="lines mono" data-testid="file-lines" aria-label={strings.files.editorLabel} bind:this={lineList}>
-      <WindowList items={lineNumbers} keyOf={lineKey} scrollRoot={lineList} estimate={ROW} measurements={lineHeights}>
-        {#snippet row(line)}
-          <div role="listitem" class="line" class:on={line === highlight} data-testid="file-line" data-line={line}
-            aria-posinset={line} aria-setsize={lineCount}>{@render numbered(line, lines[line - 1] ?? '')}</div>
-        {/snippet}
-      </WindowList>
-    </div>
-    {:else if !store.owner}
-    <!-- A paired device only reads: no editor, and lines that wrap to the
-         panel's width, each under its own number, so a phone never scrolls sideways. -->
-    <ol class="lines mono" data-testid="file-lines" aria-label={strings.files.editorLabel} bind:this={lineList}>
-      {#each lines as text, index (index)}
-        <li class="line" class:on={index + 1 === highlight} data-testid="file-line" data-line={index + 1}>{@render numbered(index + 1, text)}</li>
-      {/each}
-    </ol>
+    {#if !store.owner}
+      <FileLines {lines} {colored} {highlight} />
     {:else}
     <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
       <div class="gutter" aria-hidden="true">
@@ -860,52 +741,6 @@
      continues (the edge thumbs only show near an edge). */
   :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
   :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
-
-  /* ------------------------------------------------- the read-only line view */
-
-  .lines {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    padding: 6px 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    list-style: none;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface-2);
-    font-size: var(--text-xs);
-    line-height: 1.6;
-  }
-
-  .line {
-    display: flex;
-    align-items: flex-start;
-  }
-
-  .line.on {
-    background: var(--color-selection);
-  }
-
-  .line-number {
-    flex: none;
-    width: 44px;
-    padding-right: 8px;
-    text-align: right;
-    color: var(--color-subtle);
-    font-variant-numeric: tabular-nums;
-    user-select: none;
-  }
-
-  .line.on .line-number { color: var(--color-foreground); font-weight: 600; }
-
-  .line-text {
-    flex: 1;
-    min-width: 0;
-    padding-right: 10px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    tab-size: 2;
-  }
 
   /* ------------------------------------------------------------- the picture */
 
