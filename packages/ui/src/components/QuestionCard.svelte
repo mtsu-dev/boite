@@ -281,6 +281,7 @@
             disabled={!pending || sent}
             onmousedown={keepFocus}
             onkeydown={multiple ? undefined : (event) => stepChoice(event)}
+            tabindex={multiple || picked.includes(option.id) || (index === 0 && !options.some(other => picked.includes(other.id))) ? 0 : -1}
             onclick={() => toggle(option.id)}
           >
             <!-- Docked, the row leads with its number, the composer's 1 to 9, which turns to a check in the accent once

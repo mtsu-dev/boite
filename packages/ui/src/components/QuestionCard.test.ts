@@ -91,6 +91,8 @@ test('Answer with nothing picked waits as an outline whose tooltip says what ena
   flushSync();
   expect(document.activeElement).toBe(options()[0]);
   expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // One Tab stop for the group: the choice picked.
+  expect(options().map(option => option.tabIndex)).toEqual(options().map((_, at) => at === 0 ? 0 : -1));
   // A pick lights Answer as the primary.
   expect(submit().hasAttribute('aria-disabled')).toBe(false);
   expect(submit().classList.contains('primary')).toBe(true);
