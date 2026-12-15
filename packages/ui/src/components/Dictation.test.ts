@@ -9,6 +9,7 @@ import { strings } from '../lib/strings';
 import VoiceNoteChip from './VoiceNoteChip.svelte';
 import Dictation from './Dictation.svelte';
 import { voice } from '../lib/voice-prefs.svelte';
+import { setExperiment } from '../lib/experiments';
 
 const recorder = vi.hoisted(() => ({ ended: () => {}, stop: vi.fn(async () => new Uint8Array(3244)), dispose: vi.fn() }));
 vi.mock('../lib/speech-recorder', () => ({
@@ -25,8 +26,8 @@ const shell = vi.hoisted(() => ({ linux: false }));
 vi.mock('../lib/shell-platform', async (original) => ({ ...await original<typeof import('../lib/shell-platform')>(), linuxShell: () => shell.linux }));
 let mounted: ReturnType<typeof mount> | undefined;
 // The recording's menu floats at the microphone, and jsdom has no ResizeObserver to follow it with.
-beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
-afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); shell.linux = false; voice.setRawAudio(true); });
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); setExperiment('raw-audio', true); });
+afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; vi.clearAllMocks(); vi.unstubAllGlobals(); shell.linux = false; voice.setRawAudio(true); setExperiment('raw-audio', false); });
 
 test('a microphone ending before speech status resolves finishes instead of sticking in recording', async () => {
   vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
@@ -214,6 +215,28 @@ test('dictation still transcribes when the core has no native format for the mod
 
 test('with Raw audio off, a model that accepts audio gets dictated text and is never asked for its formats', async () => {
   voice.setRawAudio(false);
+  const call = vi.fn(async (method: string) => {
+    if (method === 'drafts.media') return { audio: ['wav'] };
+    if (method === 'speech.status') return { ready: true, engine: 'local', revision: 'r' };
+    return { text: 'Typed by voice.' };
+  });
+  const onfiles = vi.fn(), ontext = vi.fn();
+  mounted = mount(Dictation, { target: document.body, props: {
+    store: { client: { call }, connection: 'ready', modelOf: () => ({ media: ['audio'] }) } as unknown as Store,
+    choice, onfiles, ontext, onbusy: vi.fn(), onpreview: vi.fn(),
+  } });
+  flushSync();
+  expect(document.querySelector('[data-mode=dictation]:enabled')).not.toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=dictation-start]')!.click();
+  await vi.waitFor(() => { flushSync(); expect(document.querySelector('[data-phase=recording]')).not.toBeNull(); });
+  document.querySelector<HTMLButtonElement>('[data-testid=dictation-stop]')!.click();
+  await vi.waitFor(() => expect(ontext).toHaveBeenCalledWith('Typed by voice.'));
+  expect(call).not.toHaveBeenCalledWith('drafts.media', expect.anything());
+  expect(onfiles).not.toHaveBeenCalled();
+});
+
+test('without the Raw audio experiment, a model that accepts audio gets dictated text and is never asked for its formats', async () => {
+  setExperiment('raw-audio', false);
   const call = vi.fn(async (method: string) => {
     if (method === 'drafts.media') return { audio: ['wav'] };
     if (method === 'speech.status') return { ready: true, engine: 'local', revision: 'r' };

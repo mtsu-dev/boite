@@ -51,5 +51,6 @@ export const SETTING_HELP: Readonly<Record<string, string>> = {
   "experiment.background-compaction": "Automatic compactions run on a copy of the conversation while the agent keeps working, and the conversation moves to it when it is ready. Applies to this machine. Not ready for everyday use.",
   "experiment.device-stream": "The Device panel plays an Android phone plugged into this machine as live video through scrcpy, and sends touches, keys, text and the clipboard through it. Applies to this machine. Not ready for everyday use.",
   "experiment.work-details": "Preview progress from the conversation list. Open the activity button to see tasks, logs and captures.",
+  "experiment.raw-audio": "A model that accepts audio gets your recording itself as a voice note, so it hears your tone as well as your words. Choose it per device with Raw audio in Settings, Voice. Not ready for everyday use.",
   "experiment.design": "A multi-artboard canvas in the right panel to review HTML screens, adjust shared CSS tokens, import from Figma or Claude Design, and pin feedback to chat. Not ready for everyday use.",
 };

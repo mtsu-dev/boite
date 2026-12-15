@@ -1,4 +1,5 @@
 import { afterEach, expect, onTestFinished, vi } from 'vitest';
+import { setExperiment } from '../lib/experiments';
 import { test as fixtureTest } from '../test/fake-client';
 import { flushSync, mount, unmount } from 'svelte';
 import { RpcErrorCode, type RpcParams } from '@boite/contracts';
@@ -2935,6 +2936,8 @@ test('a picture pasted while the core reads pi\'s own model is held, and Send wa
 });
 
 test('switching from audio to a text model keeps the recorded note as a playable file through send', async ({ app: _app }) => {
+  setExperiment('raw-audio', true);
+  onTestFinished(() => setExperiment('raw-audio', false));
   await openDraft();
   const account = store.accountsOf('codex')[0]!;
   await store.probeModels('codex', account.id);
@@ -2964,6 +2967,8 @@ test('switching from audio to a text model keeps the recorded note as a playable
 });
 
 test('changing the model keeps the same microphone, so a note being recorded survives the switch', async ({ app: _app }) => {
+  setExperiment('raw-audio', true);
+  onTestFinished(() => setExperiment('raw-audio', false));
   await openDraft();
   const account = store.accountsOf('codex')[0]!;
   await store.probeModels('codex', account.id);

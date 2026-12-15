@@ -15,6 +15,7 @@
   import { fill, strings } from '../lib/strings';
   import { activeLocale } from '../lib/i18n.svelte';
   import { voice } from '../lib/voice-prefs.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
   import { linuxShell } from '../lib/shell-platform';
   let { store, choice = null, onfiles, ontext, onbusy, onpreview }: { store: Store; choice?: Choice | null; onfiles?: (files: File[]) => void; ontext: (text: string) => void; onbusy: (busy: boolean) => void; onpreview: (text: string, status: string, error: boolean) => void } = $props();
   let phase = $state<'idle' | 'opening' | 'recording' | 'transcribing' | 'error'>('idle');
@@ -34,8 +35,8 @@
     void offered;
     format = null;
     checking = false;
-    // Raw audio off: every model gets the transcript, so there is nothing to ask.
-    if (!voice.current.rawAudio || !target || !choice?.model || !onfiles || store.connection !== 'ready') return;
+    // Raw audio off, or a build without the experiment: every model gets the transcript, so there is nothing to ask.
+    if (!experimentOn('raw-audio') || !voice.current.rawAudio || !target || !choice?.model || !onfiles || store.connection !== 'ready') return;
     const { providerId, accountId, model } = choice;
     let current = true;
     checking = true;

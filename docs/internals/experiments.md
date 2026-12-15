@@ -4,11 +4,11 @@ An experiment is unfinished work behind a switch in Settings > Experiments.
 Every feature has a tag, `release`, `nightly` or `dev`, and exists only in the
 builds at or above it: a Release has none of the unfinished ones.
 
-Nine experiments exist today, all tagged `nightly`: a Nightly and a Dev
+Ten experiments exist today, all tagged `nightly`: a Nightly and a Dev
 build list their switches, a Release has no Experiments page. They are the
 [new thread background](#new-thread-background) (`draft-backdrop`),
 [Work details](../conversations.md#follow-work-as-it-happens) (`work-details`),
-[Design canvas](../design.md) (`design`) and six
+[Design canvas](../design.md) (`design`), [Raw audio](voice.md) (`raw-audio`) and six
 features released on 2026-11-20 (#1176) before they had run in real use and
 tagged `nightly` again on 2026-11-26: `contacts`, `teams`, `auto-goal`,
 `session-import`, `background-compaction` and `device-stream`.
@@ -21,7 +21,7 @@ Every feature has one tag, in `EXPERIMENT_STAGES`
 | Tag | Meaning | Ids |
 | --- | --- | --- |
 | `release` | Finished. On in every build, with no switch on the Experiments page. | `resident-agents` (Mochis) |
-| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design` |
+| `nightly` | May change or go away. A switch in a Nightly and in a Dev build, absent from a Release. | `draft-backdrop` (New thread background), `contacts`, `teams`, `auto-goal`, `session-import`, `background-compaction`, `device-stream`, `work-details`, `design`, `raw-audio` |
 | `dev` | Being built. A switch in a Dev build only, absent from a Nightly and from a Release. | none today |
 
 The six finished ids `theme-grain`, `prompt-cache`, `recording-indicators`,
@@ -93,7 +93,7 @@ nothing. In a build below their tag:
 
 The Experiments page shows them beside the app's switches and writes the
 setting on the machine picked above the page, as System does. `teams`,
-`session-import`, `work-details`, `draft-backdrop` and `design` stay an app's choice; the core gates
+`session-import`, `work-details`, `draft-backdrop`, `design` and `raw-audio` stay an app's choice; the core gates
 its side of `teams`, `session-import` and `design` on its own version (`featureRuns`),
 whatever an app reports.
 

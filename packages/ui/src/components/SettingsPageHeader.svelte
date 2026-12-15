@@ -4,6 +4,7 @@
   import type { ScopeKind } from '../lib/page-scope.svelte';
   import { strings } from '../lib/strings';
   import InfoTip from './InfoTip.svelte';
+  import { experimentOn } from '../lib/experiments.svelte';
 
   let { title, page, scope, scopeTemplate, kind, picker, heading, actions, description, mobile = false, quota = false, section = false }: {
     title: string;
@@ -22,7 +23,7 @@
   function infoOf(page: string): string {
     switch (page) {
       case 'keyboard': return strings.keyboard.intro;
-      case 'voice': return strings.speech.description;
+      case 'voice': return experimentOn('raw-audio') ? strings.speech.descriptionRaw : strings.speech.description;
       case 'accounts': return strings.providerSettings.intro;
       case 'plugins': return strings.plugins.intro;
       case 'usage': return `${strings.usage.intro} ${strings.usage.note}`;

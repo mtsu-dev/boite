@@ -3,7 +3,8 @@
 Experiments are features that are not finished yet. They can change or
 disappear, so each one has a switch in Settings, Experiments.
 
-The nine experiments include [Work details](conversations.md#follow-work-as-it-happens),
+The ten experiments include [Work details](conversations.md#follow-work-as-it-happens),
+[Raw audio](voice.md),
 the [new conversation background](#new-conversation-background),
 [Design canvas](design.md),
 [Contacts](contacts.md), [Teams](mochis.md#teams),
