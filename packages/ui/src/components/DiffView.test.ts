@@ -3,6 +3,8 @@ import { flushSync, mount, unmount } from 'svelte';
 import DiffView from './DiffView.svelte';
 import highlighter from 'highlight.js/lib/core';
 import { diffPrefs, setDiffPref } from '../lib/diff-prefs.svelte';
+import { diffRows } from '../lib/diff';
+import { wordMarks } from '../lib/diff-words';
 
 let running: Record<string, unknown> | null = null;
 
@@ -13,6 +15,7 @@ afterEach(() => {
   setDiffPref('ignoreWhitespace', false);
   setDiffPref('split', false);
   setDiffPref('wrap', false);
+  vi.restoreAllMocks();
 });
 
 test('a long diff draws its first rows and the rest on demand, with exact counts', () => {
@@ -27,6 +30,74 @@ test('a long diff draws its first rows and the rest on demand, with exact counts
   flushSync();
   expect(document.querySelectorAll('[data-testid=diff-row]')).toHaveLength(1000);
   expect(document.querySelector('[data-testid=diff-show-all]')).toBeNull();
+});
+
+test('a diff over 1,000 rows opens to the rows in its box: the line in view stays, the last is reachable, marks match', async () => {
+  const count = 1200;
+  const oldText = Array.from({ length: count }, (_, index) => `const line${index} = ${index};`).join('\n');
+  const newText = Array.from({ length: count }, (_, index) => `const line${index} = ${index + 1};`).join('\n');
+  const rows = diffRows(oldText, newText);
+  const marks = wordMarks(rows);
+  // No layout in jsdom: a 320 px box under 4 px of padding, every seventh line wrapped to two.
+  const height = (row: Element) => (Number(row.querySelector('.num')!.textContent) % 7 === 0 ? 36 : 18);
+  const box = () => document.querySelector<HTMLElement>('[data-testid=diff-view] .rows')!;
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === box()) return new DOMRect(0, 0, 600, 320);
+    if (this.classList.contains('window-list')) return new DOMRect(0, 4 - box().scrollTop, 600, 0);
+    if (this.dataset.windowKey) return new DOMRect(0, 0, 600, height(this.firstElementChild!));
+    if (this.dataset.testid === 'diff-row') return new DOMRect(0, 0, 600, height(this));
+    return new DOMRect();
+  });
+  const settle = async () => { for (let i = 0; i < 10; i++) { await Promise.resolve(); flushSync(); } };
+  /** Each drawn row's index and place under the padding, the spacers counted. */
+  const placed = () => {
+    let at = 0;
+    const out: { index: number; top: number; bottom: number }[] = [];
+    for (const node of box().querySelector('.window-list')!.children as HTMLCollectionOf<HTMLElement>) {
+      const size = node.dataset.windowKey ? height(node.firstElementChild!) : parseFloat(node.style.height);
+      if (node.dataset.windowKey) out.push({ index: Number(node.dataset.windowKey), top: at, bottom: at + size });
+      at += size;
+    }
+    return { rows: out, end: at };
+  };
+  running = mount(DiffView, { target: document.body, props: { path: 'src/big.ts', oldText, newText } });
+  flushSync();
+  const before = Array.from(document.querySelectorAll('[data-testid=diff-row]'));
+  expect(before).toHaveLength(300);
+  const folded = before.reduce((sum, row) => sum + height(row), 0);
+  box().scrollTop = folded + 30 - 320;
+  let at = 0;
+  const firstSeen = before.findIndex((row) => (at += height(row)) > box().scrollTop - 4);
+  const firstTop = at - height(before[firstSeen]!);
+  document.querySelector<HTMLButtonElement>('[data-testid=diff-show-all]')!.click();
+  await settle();
+  const drawn = () => document.querySelectorAll('[data-testid=diff-row]').length;
+  expect(drawn()).toBeLessThan(60);
+  expect(placed().rows.find((row) => row.bottom > box().scrollTop - 4)).toEqual({ index: firstSeen, top: firstTop, bottom: firstTop + height(before[firstSeen]!) });
+  for (let i = 0; i < 4; i++) {
+    box().scrollTop = placed().end + 8 - 320;
+    box().dispatchEvent(new Event('scroll'));
+    await settle();
+  }
+  expect(placed().rows.at(-1)!.index).toBe(rows.length - 1);
+  expect(drawn()).toBeLessThan(60);
+  // The last rows are additions whose paired removals are far above the window: their marks are the whole diff's.
+  for (const slot of box().querySelectorAll<HTMLElement>('[data-window-key]')) {
+    const row = rows[Number(slot.dataset.windowKey)]!;
+    const text = row.kind === 'gap' ? '' : row.text;
+    expect(Array.from(slot.querySelectorAll('mark.word')).map((mark) => mark.textContent)).toEqual((marks.get(row) ?? []).map(([start, end]) => text.slice(start, end)));
+  }
+  expect(box().querySelector('mark.word')).not.toBeNull();
+});
+
+test('a growing panel opens a long diff whole, as before', () => {
+  const newText = Array.from({ length: 1200 }, (_, index) => `const line${index} = ${index};`).join('\n');
+  running = mount(DiffView, { target: document.body, props: { path: 'src/big.ts', oldText: '', newText, grow: true } });
+  flushSync();
+  document.querySelector<HTMLButtonElement>('[data-testid=diff-show-all]')!.click();
+  flushSync();
+  expect(document.querySelectorAll('[data-testid=diff-row]')).toHaveLength(1200);
 });
 
 test('one very long line draws its start and the rest on demand, like a long diff', () => {
