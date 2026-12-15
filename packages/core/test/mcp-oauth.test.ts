@@ -430,15 +430,16 @@ test('the proxy forwards the 2026-07-28 request headers and a JSON-RPC error bod
 
 test('a connected server renews in the background 5 minutes before its token ends, unused, retries at most once a minute, and stops when signed out or refused', async () => {
   const clock = renewalClock();
-  const upstream = fixture({ expiresIn: [3600] });
+  const upstream = fixture({ expiresIn: [120, 3600] });
   const client = await harness.connect();
   const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
   const grants = () => upstream.tokenRequests.map(entry => entry.grant);
   expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
-  expect(clock.delays()).toEqual([55 * MINUTE]);
+  // A token that ends within 5 minutes is renewed a minute after the sign-in, not at once.
+  expect(clock.delays()).toEqual([MINUTE]);
   const first = signInFile()[server.id]!.tokens!;
 
-  clock.advance(55 * MINUTE - 1);
+  clock.advance(MINUTE - 1);
   expect(grants()).toEqual(['authorization_code']);
   clock.advance(1);
   await waitFor(() => grants().length === 2 && clock.delays().length === 1);

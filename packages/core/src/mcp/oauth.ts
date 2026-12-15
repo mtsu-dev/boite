@@ -402,7 +402,8 @@ export class McpOAuth {
       this.#records().set(pending.id, next);
       this.#mask(pending.id, next);
       this.#errors.delete(pending.id);
-      this.#renewedAt.delete(pending.id);
+      // A sign-in counts as a renewal: a token that ends within 5 minutes is renewed a minute later, not at once.
+      this.#renewedAt.set(pending.id, Date.now());
       this.#schedule(pending.id);
       return true;
     } catch (error) {

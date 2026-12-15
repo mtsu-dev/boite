@@ -181,7 +181,8 @@ agent cannot start a sign-in or read a token, and no RPC result carries one.
   server's refresh token does not lapse: one timer per server, armed from its
   latest tokens about 5 minutes before they end, at core startup, after a
   sign-in or a renewal, and when the policy opens MCP again. A failed renewal
-  is tried again a minute later, never sooner. Signing out, a lost sign-in,
+  is tried again a minute later, never sooner; a sign-in counts as a renewal,
+  so a token that ends within 5 minutes waits a minute too. Signing out, a lost sign-in,
   removing or moving the server, `mcp: false` and core shutdown clear the
   timer; tokens without a refresh token or a known end arm none. `invalid_grant`,
   `invalid_client` and `unauthorized_client` drop the tokens: the status
