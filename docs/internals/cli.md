@@ -590,6 +590,7 @@ boite goal track
 boite threads inbox
 boite threads find <words>
 boite threads read <thread> [--last <n>] [--before <ms>] [--entry <id> [--tool <id>] [--offset <n>]]
+boite send <thread>|<message-id>|<subagent>|<parent> <text> [--wait] [--timeout <s>]
 boite threads send <thread> <text> [--wait] [--timeout <s>]
 boite threads reply <message-id> <text> [--wait] [--timeout <s>]
 boite threads log <thread>

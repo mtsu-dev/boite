@@ -150,7 +150,7 @@ export function deliverContactAnswer(ctx: FakeContext, request: ContactRequest):
   // As the core: a relation names the exact thread to write to; an opened project names the project.
   const address = request.relation ? `${request.contact.replace(/\s+/g, '-')}/${request.relation.remote.threadId}` : '';
   const text = request.status !== 'accepted' ? `${responder} refused your request: ${request.reason ?? 'no reason given'}`
-    : request.relation ? `${responder} put you in touch with ${JSON.stringify(request.relation.remote.title)} (${address}). Write to it with boite threads send ${address} <text>.`
+    : request.relation ? `${responder} put you in touch with ${JSON.stringify(request.relation.remote.title)} (${address}). Write to it with boite send ${address} <text>.`
     : `${responder} opened its project ${JSON.stringify(request.project?.name ?? '')} to you.`;
   const at = nextMailTime(ctx, thread.id);
   const letter: AgentLetter = {

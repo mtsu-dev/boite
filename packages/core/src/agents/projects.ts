@@ -454,7 +454,7 @@ export class AgentProjects {
         const agent = this.#store.records.find('profile', agentId);
         if (agent?.status !== 'active' || !this.follows(agentId, threadId)) continue;
         this.notify(agent, `stall:${turn.id}`, `Thread ${thread.id}, titled ${quoted(thread.title)}, has a running turn that produced nothing for ${minutes} minutes. `
-          + `Read it with boite thread show ${thread.id}; steer it with boite thread send, or stop it with boite thread stop ${thread.id}.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
+          + `Read it with boite thread show ${thread.id}; steer it with boite send, or stop it with boite thread stop ${thread.id}.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
       }
       this.#store.changed();
     }
@@ -489,7 +489,7 @@ export class AgentProjects {
         const seen = this.#core.pullRequestWatches.of(threadId).find(w => w.url.toLowerCase() === now.url.toLowerCase())?.seen;
         const counts = seen ? ` (${seen.checks.failed} of ${seen.checks.total} failed on ${seen.head})` : '';
         this.notify(agent, `pr-checks:${now.url}:${seen?.head ?? Date.now()}`, `Checks fail on pull request #${now.number} of thread ${thread.id}, titled ${quoted(thread.title)}${counts}: ${quoted(now.url)}. `
-          + `Its thread is ${thread.status}; steer it with boite thread send ${thread.id} if it is not fixing them.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
+          + `Its thread is ${thread.status}; steer it with boite send ${thread.id} if it is not fixing them.`, NOTICE_BATCH_MS, [thread.id], undefined, true);
       }
     }
   }
@@ -568,7 +568,7 @@ export class AgentProjects {
         const seen = this.#core.pullRequestWatches.of(child.id).find(w => w.url.toLowerCase() === now.url.toLowerCase())?.seen;
         const counts = seen ? ` (${seen.checks.failed} of ${seen.checks.total} failed on ${seen.head})` : '';
         this.notify(agent, `pr-checks:${now.url}:${seen?.head ?? Date.now()}`, `Checks fail on pull request #${now.number} of ${of}${counts}: ${quoted(now.url)}. `
-          + `Thread ${child.id} is ${child.status}; steer its parent with boite thread send ${desk.id} if it is not fixing them.`, NOTICE_BATCH_MS, [desk.id], undefined, true);
+          + `Thread ${child.id} is ${child.status}; steer its parent with boite send ${desk.id} if it is not fixing them.`, NOTICE_BATCH_MS, [desk.id], undefined, true);
       }
     }
   }
@@ -744,7 +744,7 @@ export class AgentProjects {
     const projects = projectIds.map(id => this.#core.journal.getProject(id)!).map(p => `${p.name} (${p.path})`).join(', ');
     return `Projects the user entrusted to you: ${projects}. You look after every Boite thread in them. Code work happens in those threads, never in this conversation: `
       + '`boite thread new <project> <brief>` starts one (its agent codes, verifies and opens the pull request); `boite threads [--project <p>] [--archived]` lists them with your desk; `boite thread show <id>` reads one with its questions and last answer; '
-      + '`boite thread send <id> <text>` steers one (it reaches it as your message, never as the user\'s); `boite thread done|archive|unarchive|stop <id>`, `boite thread rename <id> <title>`, `boite thread move <project> <id>`; '
+      + '`boite send <id> <text>` steers one (it reaches it as your message, never as the user\'s); `boite thread done|archive|unarchive|stop <id>`, `boite thread rename <id> <title>`, `boite thread move <project> <id>`; '
       + 'a thread whose line says `folder-gone=` sends nothing until `boite thread recover <id> check|worktree|folder <project>` checks the folder again or puts it in a fresh worktree or a project\'s folder; '
       + '`boite answer <id> <ask-id> <option-or-text...>` answers what it asked when you know what the user wants. Deleting threads and allowing tool permissions stay the user\'s: tell them. '
       + 'An event turn tells you when a thread on your desk ends a turn, and when any thread of your projects fails or asks the user something; its final answer comes with the event, so never poll. '

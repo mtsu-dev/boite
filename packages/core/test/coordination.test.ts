@@ -126,7 +126,7 @@ test('contact answer letters distinguish automatic decisions from explicit owner
     if (status === 'accepted') {
       expect(answer.text).toContain('"Shared project"');
       expect(answer.text).toContain(`Remote/${b}`);
-      expect(answer.text).toContain('boite threads send');
+      expect(answer.text).toContain('boite send');
     }
   }
 });

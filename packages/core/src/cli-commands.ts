@@ -13,7 +13,7 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'help', 'mcp',
   // cli.ts
   'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'goal', 'issue',
-  'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'server', 'settings', 'show',
+  'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'send', 'server', 'settings', 'show',
   'state', 'status', 'task', 'team', 'thread', 'threads', 'todo', 'transcripts', 'view', 'where', 'window', 'workflow', 'plugin',
   // control-cli.ts
   'questions', 'answer', 'permissions', 'allow', 'deny',

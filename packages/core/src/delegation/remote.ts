@@ -316,7 +316,7 @@ export class RemoteDelegation {
   async send(params: RpcParams<'delegation.send'>, origin: 'agent' | 'user', workflow = false): Promise<AgentLetter> {
     const root = this.#core.threads.require(params.threadId);
     const record = this.child(root.id, params.toThreadId);
-    if (!record) throw refused('toThreadId must be this agent\'s parent or a direct child');
+    if (!record) throw refused('toThreadId must be this agent\'s parent or a direct child', { field: 'toThreadId' });
     const body = text(params.text, 'text', 4000), requestId = text(params.requestId, 'requestId', 128);
     if (requestId.startsWith('result:')) throw invalidParams('requestId: result: is reserved for core completion delivery');
     if (requestId.startsWith('question:')) throw invalidParams('requestId: question: is reserved for the core telling a parent its child asks something');
@@ -616,7 +616,7 @@ export class RemoteDelegation {
   tell(params: RpcParams<'delegation.send'>, origin: NonNullable<AgentLetter['origin']>): AgentLetter {
     const child = this.#core.threads.require(params.threadId);
     const link = this.#parents.get(child.id);
-    if (!link || params.toThreadId !== link.parentId) throw refused('toThreadId must be this agent\'s parent or a direct child');
+    if (!link || params.toThreadId !== link.parentId) throw refused('toThreadId must be this agent\'s parent or a direct child', { field: 'toThreadId' });
     const body = text(params.text, 'text', 4000), requestId = text(params.requestId, 'requestId', 128);
     if (requestId.startsWith('result:')) throw invalidParams('requestId: result: is reserved for core completion delivery');
     if (requestId.startsWith('question:')) throw invalidParams('requestId: question: is reserved for the core telling a parent its child asks something');

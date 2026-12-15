@@ -343,7 +343,7 @@ test('a mochi starts a thread in a project another machine entrusted to it, and 
   const id = /^thread: (\S+)$/m.exec(started.out)![1]!;
   const ref = `${machine}/${id}`;
   expect(started.out).toContain(`machine: ${machine}`);
-  expect(started.out).toContain(`It is on your desk; each turn it ends wakes you with an event, so do not poll. boite thread send ${ref} <text> steers it.`);
+  expect(started.out).toContain(`It is on your desk; each turn it ends wakes you with an event, so do not poll. boite send ${ref} <text> steers it.`);
 
   // The machine of the project holds it, marked as the bot's.
   expect(pc.core.threads.require(id)).toMatchObject({ projectId: notes.id, title: 'Sort', providerId: 'echo' });

@@ -18,9 +18,9 @@ export function contactAnswer(core: Core, request: ContactRequest, name: string,
   const bot = core.workforce.builtin('contacts') === null ? null : core.workforce.builtinThread('contacts');
   const throughBot = bot !== null && bot !== request.from.threadId;
   const reach = throughBot ? `To write to one, ask for it: boite threads ask --to ${name.replace(/\s+/g, '-')}/<thread-id> <what you need>; the Contacts mochis put you in touch.`
-    : 'Write to one with boite threads send <contact>/<thread-id> <text>; boite threads shows them.';
+    : 'Write to one with boite send <contact>/<thread-id> <text>; boite threads shows them.';
   const body = request.status !== 'accepted' ? `${responder} refused your request: ${request.reason ?? 'no reason given'}`
-    : peer ? `${responder} put you in touch with ${JSON.stringify(peer.title)} (${at}). Write to it with boite threads send ${at} <text>.`
+    : peer ? `${responder} put you in touch with ${JSON.stringify(peer.title)} (${at}). Write to it with boite send ${at} <text>.`
     : `${responder} opened its project ${JSON.stringify(request.project?.name ?? '')} to you. ${list.length ? `Its threads: ${list.join('; ')}.` : 'No thread of it can be reached yet.'} ${reach}`;
   if (core.coordination.mailboxes.answer(request, name, body.slice(0, 4000))) return;
   contactNotice(core, request.coreId, name, request.id, request.from.threadId, `Answer to your request to ${name}`, body);

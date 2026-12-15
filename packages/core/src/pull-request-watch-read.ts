@@ -616,7 +616,7 @@ export function wakeMessage(updates: { number: number; url: string; changes: Wat
     '',
     'Look into each item and act on it as your task requires, then end your turn: Boite keeps watching and wakes you on the next change, so do not poll. `boite pr unwatch <url>` stops a watch.',
     ...(doneHint ? [doneHint] : []),
-    ...(delegated ? ['While you watch a pull request, your answer to this update shows in your parent\'s conversation without waking its agent: when your parent must decide or know something now, write to it with `boite delegate send <parent-thread-id> <text>`. Your answer reaches its agent again once you watch no pull request.'] : []),
+    ...(delegated ? ['While you watch a pull request, your answer to this update shows in your parent\'s conversation without waking its agent: when your parent must decide or know something now, write to it with `boite send <parent-thread-id> <text>`. Your answer reaches its agent again once you watch no pull request.'] : []),
   ].join('\n');
   const label = updates.map(update => `#${update.number}: ${update.changes.map(change => change.kind === 'closed' ? change.state.toLowerCase() : SUMMARY[change.kind]).join(', ')}`).join('; ');
   return { text, label: `Pull request update, ${label}` };
