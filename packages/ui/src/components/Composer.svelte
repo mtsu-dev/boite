@@ -90,6 +90,7 @@
   let box = $state<HTMLTextAreaElement | undefined>(undefined);
   let inputGutter = $state(0), measuredWidth = 0; // The box's scrollbar, which the paint layer leaves out; the width the last fit was for.
   let inputScroll = $state(0);
+  let barHeight = $state(0);
   let toolbar = $state<ReturnType<typeof ComposerBar> | undefined>(undefined);
   let shell = $state<HTMLDivElement | undefined>(undefined);
   let designPins = $derived(previewReferences.filter(isDesignPinReference));
@@ -783,7 +784,7 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-region="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" style:--bar-height="{barHeight}px" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-region="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);
@@ -815,7 +816,7 @@
     <!-- A bot's gone account said once, to a screen reader: the placeholder and its banner (AgentProblem) show it. -->
     {#if botGone}<span class="visually-hidden" role="status" data-testid="composer-bot-gone">{bot ? fill(strings.composer.botAccountGone, { name: bot }) : strings.accounts.removedHint}</span>{/if}
 
-    <ComposerBar bind:this={toolbar} {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
+    <ComposerBar bind:this={toolbar} bind:barHeight {store} {key} {bot} {botGone} {botRoute} {provider} canSend={sendable && !stopped && !accountGone} typed={!reply || text.trim().length > 0 || attachments.length > 0} waiting={sendWhenLoaded !== null} answering={reply} declining={!reply && !offline ? permission : null}
       onmention={!reply && mentionProject !== null ? startMention : undefined} oncommand={!reply && text.trim() === '' ? startCommand : undefined} bind:choice bind:picking bind:dictating
       onsubmit={() => keys.send(() => void submit(), pointedAt)}
       onfiles={(files) => void take(files)}
@@ -871,6 +872,9 @@
   /* A card the script focused for a touch screen shows no ring: only a key lights it. */
   .composer:not(.keys):focus-visible { outline: none; }
 
+  /* The strip leaves its own gap. Scrolling the field must not add a partial line of padding. */
+  .composer > :global(.attachments ~ .input-wrap) { --composer-input-top: 0px; }
+
   /* The gap between the card's blocks (ComposerDeck), and the row form of a question in it (ThreadDecision): height, icon box, type. */
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
   @media (max-width: 720px), (max-height: 720px) {
@@ -883,6 +887,16 @@
     .composer:has(> :global(.image-preview)) { max-height: none; }
     .composer > :global(*) { flex: none; }
     .composer > :global(.deck) { flex: 0 1 auto; min-height: 0; }
+    /* The controls can wrap. Keep a tile row and two lines above their actual height. */
+    .composer:has(> :global(.attachments)) { --composer-cap: max(45dvh, var(--bar-height) + 140px); }
+    .composer > :global(.attachments.expanded) { flex-shrink: 1; }
+    /* Reserve the first tile row with its gap (58px) and the card borders (2px).
+       Let the strip scroll before cutting a line in the field. */
+    .composer > :global(.attachments ~ .input-wrap textarea) {
+      --available: calc(var(--composer-cap) - var(--bar-height) - 60px - var(--composer-input-gap, 6px));
+      max-height: min(200px, 30dvh, var(--available));
+      max-height: round(down, min(200px, 30dvh, var(--available)), 1lh);
+    }
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer-wrap { --dock-row: 30px; }

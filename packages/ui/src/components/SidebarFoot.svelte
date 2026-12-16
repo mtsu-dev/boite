@@ -254,18 +254,15 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    margin: 0 0 0 var(--frame-gap);
-    padding: 6px 0 8px;
-    border-top: 1px solid transparent;
-    transition: border-color var(--motion-duration) var(--motion-curve);
+    /* The frame already pads the bottom of the window. Centre the controls in the full band. */
+    margin-left: var(--frame-gap);
+    margin-bottom: calc(-1 * var(--frame-gap));
+    padding: var(--frame-gap) 0;
     user-select: none;
     -webkit-user-select: none;
     --foot-btn: 32px;
     --foot-ring: var(--color-frame);
   }
-  /* Rows still below the fold: a quiet hairline mirrors the scrolled head above. */
-  :global(.rail.more) .sidebar-foot { border-top-color: var(--color-border); }
-
   /* The groups only name the two ends: every slot is the foot's own flex item, so a narrow foot can space them evenly. */
   .group { display: contents; }
   .grow { flex: 1; min-width: 4px; }
@@ -289,6 +286,8 @@
     --foot-ring: var(--color-active);
   }
 
+  /* The whip spans y=4..23 in its 24-unit viewBox. Centre the drawing inside its icon. */
+  .slot[data-slot="whip"] :global(svg path) { transform: translateY(-1.5px); }
   .sidebar-foot :global(.machines .trigger) { width: var(--foot-btn); height: var(--foot-btn); }
   .sidebar-foot :global(.machines .trigger svg) { width: 17px; height: 17px; }
   .sidebar-foot :global(.limits .trigger svg:not(.ring)) { width: 17px; height: 17px; }
@@ -373,7 +372,7 @@
     .grow { display: none; }
   }
   @container sidebar (max-width: 239px) {
-    .sidebar-foot { --foot-btn: 28px; margin: 0 6px; }
+    .sidebar-foot { --foot-btn: 28px; margin-inline: 6px; }
   }
   /* Too little room (`tight`): the narrowest list keeps 32 px buttons (controls.css). */
   .t1 :global(.limits .countdown) { display: none; }

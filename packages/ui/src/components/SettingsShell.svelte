@@ -520,7 +520,7 @@
     <!-- The pages under their family heads, as on a phone, every page a peer of its family. -->
     {#each families as family (family.id)}
       <div class="family" role="group" aria-label={family.label} data-testid="settings-family" data-family={family.id}>
-        <p class="family-head ui-label" aria-hidden="true">{family.label}</p>
+        <p class="family-head" aria-hidden="true">{family.label}</p>
         {#each family.pages as page (page.id)}
           {@const here = !searching && tab === page.id}
           {@const Icon = SETTINGS_ICONS[page.id as keyof typeof SETTINGS_ICONS]}
@@ -627,8 +627,8 @@
   /* A family: its head in the meta size over its entries, and a step of air between two families.
      Rows a list row tall: every page of the four families fits a 900 px window without scrolling. */
   .family { display: flex; flex-direction: column; gap: 1px; }
-  .family + .family, .tab.home + .family { margin-top: var(--space-3); }
-  .family-head { margin: 0; padding: 0 12px var(--space-1); color: var(--color-subtle); font-size: var(--text-meta); font-weight: 500; line-height: 1.3; }
+  .family + .family, .tab.home + .family { margin-top: var(--space-4); }
+  .family-head { margin: 0; padding: 0 var(--space-3) var(--space-1); color: var(--color-subtle); font-size: var(--text-meta); font-weight: var(--weight-title); line-height: 1.3; }
 
   .search { flex: none; margin-bottom: var(--space-2); }
   .search.phone { width: auto; margin-bottom: var(--space-5); }

@@ -343,8 +343,7 @@
   /* The After work row: the word over the project it speaks for, how many of its rules are on, then the way in. */
   .row.after-work { height: auto; min-height: 40px; padding-block: 5px; }
   .after-work-words { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 1px; }
-  /* Two labels stacked: each keeps its own line box, without the trim and negative margins that centre a lone label. */
-  .after-work-words .ui-label { flex: none; margin-block: 0; padding-block: 0; line-height: 1.25; text-box: normal; }
+  .after-work-words .ui-label { flex: none; }
   .after-work-words .project-name { color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
   .row .after-work-count { flex: none; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; }
   .row.back { color: var(--color-muted-foreground); }

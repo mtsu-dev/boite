@@ -181,8 +181,7 @@
   }
   .row:hover { background: var(--color-active); }
   .row.off { color: var(--color-muted-foreground); }
-  /* `.ui-label` trims each line to its cap height: the two lines need their own gap. */
-  .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-block: 4px; }
+  .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .title, .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .detail { font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .status { flex: none; max-width: 45%; font-size: var(--text-sm); text-align: right; overflow-wrap: anywhere; }

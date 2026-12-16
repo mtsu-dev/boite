@@ -332,6 +332,41 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     await page.waitFor('document.querySelectorAll("[data-testid=composer-attachment]").length === 8');
     expect(await page.evaluate(rows)).toBeGreaterThan(1);
     await capture('composer-strip-phone-open.png');
+    // With the keyboard open the field scrolls through its own padding.
+    // The tiles must not touch the text or push Send off screen.
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 440, deviceScaleFactor: 1, mobile: true });
+    await page.type('[data-testid=composer-input]', 'More examples here.\n'.repeat(20).trimEnd());
+    await page.settleAnimations();
+    const layout = await page.evaluate<{ gap: number; scrolls: boolean; send: number; cut: number }>(`(() => {
+      const box = document.querySelector('[data-testid=composer-input]');
+      box.scrollTop = box.scrollHeight;
+      const strip = document.querySelector('[data-testid=composer-attachments]');
+      const send = document.querySelector('[data-testid=composer-send]');
+      const line = parseFloat(getComputedStyle(box).lineHeight), height = box.getBoundingClientRect().height;
+      return { cut: Math.abs(height - Math.round(height / line) * line),
+        gap: box.getBoundingClientRect().top - strip.getBoundingClientRect().bottom,
+        scrolls: box.scrollTop > 0, send: send.getBoundingClientRect().bottom };
+    })()`);
+    expect(layout.scrolls).toBe(true);
+    expect(layout.gap).toBeGreaterThanOrEqual(8);
+    expect(layout.send).toBeLessThanOrEqual(440);
+    expect(layout.cut).toBeLessThan(1);
+
+    // Low context can wrap the controls to a second row. Its warning must stay reachable.
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 1, mobile: true });
+    await page.evaluate(`(async () => {
+      await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('fr');
+      (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = {tokens:190000, window:200000, at:Date.now()};
+    })()`);
+    await page.waitFor('document.querySelector("[data-testid=context-trigger]")');
+    await page.settleAnimations();
+    expect(await page.evaluate<number>('document.querySelector("[data-testid=context-trigger]").getBoundingClientRect().bottom')).toBeLessThanOrEqual(520);
+    await page.evaluate(`(async () => {
+      (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = undefined;
+      await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('en');
+    })()`);
+    await page.type('[data-testid=composer-input]', '');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await page.click('[data-testid=composer-attachments-less]');
     await page.waitFor(`document.querySelectorAll("[data-testid=composer-attachment]").length === ${shown}`);
 

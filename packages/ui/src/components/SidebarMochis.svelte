@@ -421,7 +421,7 @@
 <style>
   .sidebar-mochis { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 0; }
   /* Above the project cards, set apart from them as the working projects are (ProjectCardsSection.svelte). */
-  .category { margin-bottom: 10px; border-bottom: 1px solid var(--color-border); }
+  .category { --separator-gap: 10px; margin-bottom: var(--separator-gap); border-bottom: 1px solid var(--color-border); }
   /* The heading, its two ways in, the add button; a list too narrow for all three puts the ways on a line of their
      own under the heading, so the heading is never cut for them. */
   .category-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 2px; padding-right: 4px; }
@@ -445,6 +445,7 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
+  .list:last-child > :global(.mochi-entry:last-child) { margin-bottom: var(--separator-gap); }
   /* As the project list's empty line (Sidebar.svelte). */
   .none { margin: 0; padding: 4px 10px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .reordering { cursor: grabbing; }

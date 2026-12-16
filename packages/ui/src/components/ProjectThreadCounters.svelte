@@ -95,9 +95,17 @@
      what needs the user, its word before it in the header's grey. A label, so regular weight; the count a step up.
      The box of the project's "..." beside it, a small ghost icon button grown to the 32 px floor of every icon button
      (controls.css): its height, corner and hover ground. */
-  .counter { display: inline-flex; align-items: center; height: 32px; min-width: 0; padding: 0 8px; gap: 5px; border: none; border-radius: var(--radius-md);
+  .counter { display: inline-flex; align-items: center; height: 32px; min-width: min-content; padding: 0 8px; gap: 5px; border: none; border-radius: var(--radius-md);
     background: transparent; color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
   .counter:disabled { opacity: 1; }
+  /* Keep the numbers clear of their neighbours with room for the project's chevron. */
+  @container sidebar (max-width: 320px) {
+    .counter { padding-inline: 4px; }
+  }
+  /* With all three counts, keep the same spacing as the sidebar widens. */
+  @container sidebar (width > 320px) {
+    .counters:has(> :nth-child(3)) .counter { padding-inline: 4px; }
+  }
   .waiting .number { margin-left: 4px; color: var(--color-live); font-weight: var(--weight-title); }
   .waiting.failed .number { color: var(--color-danger); }
   /* The word beside the mark the rows wear, so the dot is learned where it is first named. */
@@ -143,8 +151,6 @@
   .counter:hover:not(:disabled) { background: var(--color-hover); color: var(--color-foreground); }
   /* Open, a count shows it by its fill and its ink, Working, Done and Archived alike, as long as its fold stays open. */
   .counter.active, .counter.active:hover:not(:disabled) { background: var(--color-active); color: var(--color-foreground); }
-  /* Done: the rows' finished green on the mark alone, the count in the header's grey. */
-  .done :global(svg) { color: var(--color-success); }
   /* The working fold's toggle inside the card, a quiet row over the fold, as the group labels read. */
   .fold-toggle { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 10px; justify-content: flex-start; border-radius: var(--radius-sm);
     color: var(--color-muted-foreground); font-size: var(--text-xs); font-weight: 500; }

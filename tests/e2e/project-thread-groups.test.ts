@@ -21,6 +21,38 @@ const skipQuestion = `async function skipQuestion(store, threadId) {
 beforeAll(async () => { port = await freePort(); server = await startUi(port); }, 60_000);
 afterAll(async () => { await server?.close(); }, 30_000);
 
+test('a folded project keeps both names legible as the manual sidebar widens with three counts', async () => {
+  const page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&working=9&machines=1`, windowSize: { width: 1440, height: 900 } });
+  try {
+    await page.waitFor('globalThis.__boiteTest?.workspace.machines.length === 2');
+    const main = await page.evaluate<string>(`(async () => {
+      const { workspace, setLocaleSetting } = globalThis.__boiteTest;
+      const { id, store } = workspace.machines[0];
+      await setLocaleSetting('fr');
+      const thread = await store.client.call('threads.create', {projectId:'p-boite', providerId:'echo', accountId:'a-echo', title:'Archived'});
+      await store.client.call('threads.archive', {threadId:thread.id, onlyIfIdle:true});
+      return id;
+    })()`);
+    await showThreadView(page, 'projects');
+    await page.click(id('grouping-options'));
+    await page.click(`${id('grouping-options-menu')} [data-value="order:manual"]`);
+    const card = `${id('project')}[data-machine-id="${main}"][data-project-id="p-boite"]`;
+    const row = `${card} ${id('project-row')}`;
+    await page.evaluate(`(() => {
+      const button = document.querySelector('${row}');
+      if (button.getAttribute('aria-expanded') === 'true') button.click();
+    })()`);
+    await page.waitFor(`document.querySelectorAll('${card} .head .counter').length === 3 && document.querySelector('${row}[aria-expanded=false] .host-name')`);
+    for (const width of [320, 321]) {
+      await page.evaluate(`globalThis.__boiteTest.workspace.machines[0].store.setSidebarWidth(${width})`);
+      await page.settleAnimations();
+      const names = await page.evaluate<number[]>(`Array.from(document.querySelectorAll('${row} .names > span'), name => name.getBoundingClientRect().width)`);
+      expect(names).toHaveLength(2);
+      expect(Math.min(...names)).toBeGreaterThanOrEqual(30);
+    }
+  } finally { await page.close(); }
+});
+
 for (const width of [1280, 390]) {
   test(`visibility options work in both views and preserve manual archives at ${width}px`, async () => {
     const page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent&machines=1`, windowSize: { width, height: width < 720 ? 844 : 900 } });
@@ -280,6 +312,9 @@ for (const width of [1280, 390]) {
       }
       const trace = row(first, 't-trace');
       if (width < 720) {
+        // The previous counter is in another card. Scroll back so WindowList mounts the local rows.
+        await page.evaluate(`document.querySelector('${first}').scrollIntoView({block:'start'})`);
+        await page.waitFor(`document.querySelector('${trace}')`);
         await click(`${trace} ${id('mobile-thread-menu-t-trace')}`);
         await page.click(`${id('mobile-thread-menu-t-trace-menu')} [data-value=archive]`);
       } else await click(`${trace} ~ ${id('thread-done')}`);
@@ -309,6 +344,11 @@ for (const width of [1280, 390]) {
       await page.waitFor(`!!document.querySelector('${first} ${id('project-done')} ${id('done-thread')}[data-thread-id="${doneHere}"]')`);
       // Open, the count shows it by its fill as well as its ink; and the done row starts its title where the live rows start theirs.
       await page.waitFor(`getComputedStyle(document.querySelector('${first} ${id('project-done-toggle')}')).backgroundColor !== 'rgba(0, 0, 0, 0)'`);
+      // The history counter stays neutral. Green marks an unread result.
+      expect(await page.evaluate(`(() => {
+        const toggle = document.querySelector('${first} ${id('project-done-toggle')}');
+        return getComputedStyle(toggle.querySelector('svg')).color === getComputedStyle(toggle).color;
+      })()`)).toBe(true);
       expect(await page.evaluate<number[]>(`(() => {
         const left = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left);
         return [left('${first} :is(${id('thread-row')}, .row):not(${id('done-thread')} *) .headline .title'), left('${first} ${id('done-thread')} .title'), left('${first} ${id('group-label-done')} .ui-label')];

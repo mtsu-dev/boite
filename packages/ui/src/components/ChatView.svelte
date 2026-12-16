@@ -183,7 +183,7 @@
           <h1>{strings.mobile.draftTitle}</h1>
           <p>{strings.mobile.draftHint}</p>
           <span class="mobile-place">
-            <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
+            <span class="project-choice"><ProjectChoice {store} testid="mobile-draft-project" phone>{#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}<span class="project-label">{project ? projectName(project) : strings.drafts.name}</span><ChevronDown size={14} /></ProjectChoice></span>
             {#if machine}<span class="on-machine"><span class="ui-label">{strings.thread.onMachine}</span><span class="machine" data-testid="mobile-draft-machine"><span class="ui-label">{machineName(machine)}</span></span></span>{/if}
           </span>
           {#if store.draft?.worktree}<small>{strings.thread.inWorktree}</small>{/if}
@@ -196,7 +196,7 @@
                  heading it would land on the composer. -->
             <span class="project-choice"><ProjectChoice {store} testid="draft-project">
               {#if project}<ProjectTile {project} {store} />{:else}<FolderOpen size={15} />{/if}
-              <span class="project-label ui-label">{project ? projectName(project) : strings.drafts.name}</span>
+              <span class="project-label">{project ? projectName(project) : strings.drafts.name}</span>
               <ChevronDown size={14} strokeWidth={2} />
             </ProjectChoice></span>
             {#if machine}
@@ -274,10 +274,7 @@
   .project-choice:hover, .project-choice:focus-within { border-color: var(--color-edge); background: var(--control-glaze) var(--color-control-hover); }
   .project-choice :global(.choice) { min-width: 0; max-width: 100%; }
   .project-choice :global(.trigger) { min-height: var(--row); height: auto; max-width: 100%; padding: 7px 12px; gap: 8px; }
-  /* A button keeps its words on one line (controls.css): a long name wraps inside the chip instead of running off the column,
-     on two lines at most so the composer stays in the window (the project menu says the name whole). The
-     clamp cuts at the box, so the label keeps its whole lines instead of `.ui-label`'s ink padding. */
-  .project-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; padding-block: 0; margin-block: 0; text-box: normal; white-space: normal; overflow-wrap: anywhere; }
+  .project-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .mobile-welcome { display: none; }
   /* The machine reads as part of the sentence: no outline, since nothing opens from it. */
   .on-machine { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
