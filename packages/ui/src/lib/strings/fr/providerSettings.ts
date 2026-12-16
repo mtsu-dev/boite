@@ -2,10 +2,6 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   providerSettings: {
-    useLocalCli: 'Utiliser le CLI local',
-    enterprise: 'Gemini Enterprise',
-    enterpriseHint: "Connectez-vous d'abord à Gemini Enterprise avec agy sur cette machine. Boite lance agy acp avec cette connexion et ses réglages. Vos comptes personnels restent séparés.",
-    agyPath: 'Chemin complet vers agy',
     heading: 'Fournisseurs',
     intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex ; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
     step: {
@@ -51,6 +47,10 @@ export const fr: Translation = {
     deviceHint: 'Saisissez ce code sur la page de connexion. Boite attend la fin de la connexion.',
     addAccount: 'Ajouter un autre compte',
     useCli: 'Utiliser mon login en ligne de commande',
+    useLocalCli: 'Utiliser le CLI local',
+    enterprise: 'Gemini Enterprise',
+    enterpriseHint: "Connectez-vous d'abord à Gemini Enterprise avec agy sur cette machine. Boite lance agy acp avec cette connexion et ses réglages. Vos comptes personnels restent séparés.",
+    agyPath: 'Chemin complet vers agy',
     executable: 'Lancé depuis',
     accounts: 'Comptes',
     installation: 'Installation',
