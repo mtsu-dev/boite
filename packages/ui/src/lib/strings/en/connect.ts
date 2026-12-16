@@ -15,6 +15,7 @@ export const strings = {
     },
     otherPlan: 'Uses your {provider} account',
     install: 'Install {provider}',
+    repair: 'Repair {provider}',
     installNote: 'Download size: {size}.',
     signIn: 'Sign in to {provider}',
     signInNote: 'Your browser opens the sign-in page. Come back here once it says you are connected.',

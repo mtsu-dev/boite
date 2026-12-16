@@ -19,6 +19,7 @@ agents through a subscription gateway.
 
 For OpenCode, choose **Set up**, then **Install** to use the free models
 without an account. Sign in only to use your own plan or key.
+If Boite reports that installed files are missing, choose **Reinstall**.
 
 If Boite is waiting for a gateway account, choose **Check again** to refresh
 the list. The gateway handles sign-in.

@@ -37,6 +37,7 @@
   }
 
   function guidance() {
+    if (step === 'repair') return copy.step.repair;
     if (gateway) {
       if (step === 'manual') return fill(strings.connect.manual, { provider: provider.name });
       if (install?.state === 'absent') return fill(strings.install.absent, { size: bytes(install.archiveBytes) });
@@ -71,7 +72,7 @@
       {#if gateway}
         <h3>{provider.name} {fill(strings.subscriptionProxy.via, { name: gateway.name })}</h3>
       {:else if installOnly}
-        <h3>{fill(strings.connect.install, { provider: provider.name })}</h3>
+        <h3>{fill(step === 'repair' ? strings.connect.repair : strings.connect.install, { provider: provider.name })}</h3>
       {:else}
         <ConnectionArt {terminal} />
         <h3>{agy ? copy.personal : terminal ? copy.terminal : fill(copy.browser, { provider: provider.name })}</h3>

@@ -9,7 +9,7 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import ProviderTiles from './ProviderTiles.svelte';
   import { floating } from '../lib/floating';
-  import { focusInitial } from '../lib/focus';
+  import { focusInitial, focusWithin } from '../lib/focus';
   import { Closing } from '../lib/closing.svelte';
   import type { AnchoredPopover } from '../lib/anchored-popover.svelte';
   import { fill, strings } from '../lib/strings';
@@ -302,8 +302,8 @@
   // Focus the frame until search is ready. Phones keep the keyboard closed until tapped.
   $effect(() => {
     if (!popover.open) return;
-    // A late search field may take focus from a provider tile, but never from the open account list.
-    if (menu?.querySelector('.accounts')) return;
+    // Keep account navigation intact, but reclaim focus if the focused control disappeared.
+    if (menu?.querySelector('.accounts') && focusWithin(menu)) return;
     focusInitial(searchable && searchBox ? searchBox : menu, menu);
   });
 

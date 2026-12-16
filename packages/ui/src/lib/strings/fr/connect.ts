@@ -16,6 +16,7 @@ export const fr: Translation = {
     },
     otherPlan: 'Avec votre compte {provider}',
     install: 'Installer {provider}',
+    repair: 'Réparer {provider}',
     installNote: 'Taille du téléchargement : {size}.',
     signIn: 'Se connecter à {provider}',
     signInNote: 'Votre navigateur ouvre la page de connexion. Revenez ici une fois connecté.',

@@ -33,6 +33,12 @@ test('installing a free agent offers its models without a sign-in prompt', async
   expect(card?.querySelector('h3')?.textContent).toBe('Install OpenCode');
   expect(card?.textContent).toContain('free models');
   expect(card?.querySelector('[data-testid=connect-install]')?.textContent?.trim()).toBe('Install');
+  store.installStates.opencode = { state: 'installed', version: '1', available: '1', installedAt: 0 };
+  flushSync();
+  expect(card?.querySelector('h3')?.textContent).toBe('Repair OpenCode');
+  expect(card?.querySelector('[data-testid=install-repair]')?.textContent?.trim()).toBe('Reinstall');
+  expect(card?.textContent).toContain('Installed files are missing');
+  expect(card?.textContent).not.toContain('free models');
 });
 
 test('reconnecting a personal Google account needs the managed server even when agy is linked', async ({ ready }) => {
