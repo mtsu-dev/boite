@@ -189,7 +189,7 @@
   }
 
   async function startInstall(provider: ProviderSummary) {
-    if (!store.gatewayOf(provider.id)) chained = { ...chained, [provider.id]: true };
+    if (!provider.signInOptional && !store.gatewayOf(provider.id)) chained = { ...chained, [provider.id]: true };
     if (!await store.installProvider(provider.id)) unchain(provider.id);
   }
 
@@ -477,6 +477,7 @@
   {@const agy = provider.id === 'antigravity'}
   {@const cli = accounts.some(a => a.isolationDir === null)}
   {@const canLink = store.owner && !cli && (agy || (provider.available && !provider.alwaysIsolated))}
+  {@const showCli = on && !gateway && canLink && !provider.login && !agy}
   {@const canAdd = on && !gateway && step === 'ready' && (provider.login || canLink || (agy && install))}
   {@const newAccount = canAdd && adding === provider.id}
   {#if on && step === 'installing'}
@@ -513,7 +514,7 @@
             <Plus size={15} />{copy.addAccount}
           </button>
         {/if}
-        {#if on && !gateway && canLink && !provider.login && !agy}
+        {#if showCli}
           <button class="small" data-testid="account-use-cli" onclick={() => void store.addAccount({ providerId: provider.id, label: nextAccountLabel(provider, accounts), useDefaultLocation: true })}>
             <Terminal size={14} />{copy.useCli}
           </button>
@@ -591,7 +592,7 @@
       <summary data-testid="saved-accounts"><ChevronRight size={15} />{copy.myAccounts} ({accounts.length})</summary>
       {@render accountRows(false)}
     </details>
-  {:else if accounts.length > 0 || gateway || canAdd || (canLink && !provider.login)}
+  {:else if accounts.length > 0 || gateway || canAdd || showCli}
     {@render accountRows(true)}
   {/if}
 
@@ -671,6 +672,8 @@
   {@const off = !providerEnabled(lead)}
   {@const alone = row.members.length === 1}
   {@const free = freeOnly(lead, store.accountsOf(lead.id))}
+  {@const setupOnly = gateway || step === 'manual' || step === 'repair' || step === 'installing'
+    || (step === 'install' && (lead.signInOptional || !lead.login))}
   {@const copy = strings.providerSettings}
   {@const expanded = open[row.id] === true}
   <section
@@ -706,7 +709,7 @@
         {@render enabledSwitch(lead)}
       {:else if !off && !expanded && step !== 'signing-in' && (step !== 'ready' || free && lead.login)}
         <button class:primary={!free} data-testid={free ? 'provider-sign-in-more' : 'provider-connect'} onclick={(event) => void toggle(row, event.detail === 0)}>
-          {gateway || step === 'manual' || step === 'repair' || step === 'installing' ? copy.configure : strings.accounts.login}
+          {setupOnly ? copy.configure : strings.accounts.login}
         </button>
       {/if}
     </div>

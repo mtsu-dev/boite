@@ -381,7 +381,9 @@ Settings > Providers and the guided connection share `ProviderMethods.svelte`.
 Available sign-in methods depend on the descriptor and any existing local
 account. Default-location accounts keep their external login. My accounts
 shows labels and identities. Its account menus offer Check connection,
-Rename and Remove. Advanced settings holds the provider switch and defaults.
+Rename and Remove. Eligible signed-in accounts also offer Sign in again,
+or Open terminal for a linked Antigravity CLI. Advanced settings holds the
+provider switch and defaults.
 The provider's default model and effort are device preferences. This page shows
 no usage or quotas; [Usage and Limits](usage.md) owns quota sources, freshness,
 credit balances, confirmed banked resets, monitoring and the tray window.

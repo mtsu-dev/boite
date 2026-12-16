@@ -73,6 +73,7 @@
   let featured = $derived(store.offeredProviders.filter(isFeatured).sort((a, b) => FEATURED.indexOf(a.id) - FEATURED.indexOf(b.id)));
   let others = $derived(preferCurrentProviders(store.offeredProviders.filter((provider) => !isFeatured(provider))));
   let provider = $derived(providerId ? store.providerOf(providerId) : null);
+  let gateway = $derived(provider && store.gatewayOf(provider.id));
   let accounts = $derived(provider ? store.accountsOf(provider.id) : []);
   const loggingIn = (id: string): boolean => store.logins[id]?.state === 'running' || store.loginTerminals.includes(id);
   /** A CLI that signs in through its own menu: the dialog shows a terminal with the command typed in. */
@@ -92,7 +93,8 @@
   function stepFor(entry: ProviderSummary): SetupStep {
     // A sign-in asked for one account: that account's state decides, not the provider's best.
     const named = accountId ? store.accountsOf(entry.id).find((a) => a.id === accountId) : undefined;
-    if (named?.isolationDir && entry.id === 'antigravity' && !entry.login && entry.available) {
+    // With only agy installed, Antigravity is available but has no managed login.
+    if (named?.isolationDir && entry.id === 'antigravity' && entry.login === false && entry.available) {
       return setupStep({ ...entry, available: false }, store.installOf(entry.id), [named], loggingIn);
     }
     if (named && entry.available && named.status !== 'ok' && !loggingIn(named.id)) return entry.login && (named.isolationDir !== null || inTerminal(entry)) ? 'sign-in' : 'external';
@@ -123,7 +125,7 @@
   }
 
   async function signIn() {
-    if (!provider || busy) return;
+    if (!provider || busy || gateway) return;
     busy = true;
     try {
       const terminal = inTerminal(provider);
@@ -143,7 +145,7 @@
 
   async function startInstall() {
     if (!provider) return;
-    chained = !store.gatewayOf(provider.id);
+    chained = !gateway && !provider.signInOptional;
     if (!await store.installProvider(provider.id)) chained = false;
   }
 
@@ -151,7 +153,7 @@
   $effect(() => {
     if (chained && provider?.available && step === 'sign-in') {
       chained = false;
-      if (!store.gatewayOf(provider.id)) void signIn();
+      void signIn();
     }
   });
 
@@ -160,6 +162,7 @@
     detecting = true;
     try {
       if (step === 'manual') await store.reloadProviders();
+      else if (gateway) await store.reload();
       else for (const account of accounts) await store.checkAccount(account.id);
     } finally { detecting = false; }
   }
@@ -241,7 +244,10 @@
           {/if}
         {:else}
           <div class="step" data-testid="connect-step" data-step={step}>
-            {#if step === 'install' || step === 'sign-in' || step === 'repair' || (step === 'manual' && provider.id === 'antigravity')}
+            {#if gateway && (step === 'sign-in' || step === 'external')}
+              <p>{fill(strings.connect.gatewayPending, { name: gateway.name })}</p>
+              <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}>{strings.connect.checkAgain}</button>
+            {:else if step === 'install' || step === 'sign-in' || step === 'repair' || (step === 'manual' && provider.id === 'antigravity')}
               {#if login?.state === 'failed'}<p class="bad" role="alert" data-testid="connect-login-failed">{login.output}</p>{/if}
               <ProviderMethods {store} {provider} {step} busy={busy || detecting} dialog allowLocal={!accountId}
                 linked={account => accountId = account.id}
@@ -300,7 +306,7 @@
               <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
             {:else if step === 'ready'}
               {@const free = freeOnly(provider, accounts)}
-              <p class="done" role="status"><Check size={16} /><span class="ui-label">{provider.id === 'antigravity' && accounts.some(a => a.id === accountId && a.isolationDir === null)
+              <p class="done" role="status"><Check size={16} /><span class="ui-label">{!gateway && provider.id === 'antigravity' && accounts.some(a => a.id === accountId && a.isolationDir === null)
                   ? strings.providerSettings.linkedHint : fill(free ? strings.connect.readyFree : strings.connect.ready, { provider: provider.name })}</span></p>
               <div class="row-actions">
                 <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>

@@ -50,6 +50,17 @@ const account = (patch: Partial<Account>): Account => ({
 });
 const idle = () => false;
 
+test('a disabled provider without accounts or a sign-in method has no empty account section', async ({ ready }) => {
+  const { store } = await ready();
+  store.providers = [provider({ enabled: false, login: false })];
+  store.accounts = [];
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  press(row('claude'), 'provider-details-toggle');
+  expect(row('claude')?.querySelector('[data-testid=provider-advanced]')).not.toBeNull();
+  expect(row('claude')?.textContent).not.toContain('My accounts');
+});
+
 test('setupStep names one step, install first, then sign-in, then ready', () => {
   const absent = { state: 'absent', version: '1', archiveBytes: 10 } as const;
   const installed = { state: 'installed', version: '1', available: '1', installedAt: 0 } as const;

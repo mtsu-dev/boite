@@ -6,6 +6,47 @@ import ConnectFlow from './ConnectFlow.svelte';
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
 
+test('a gateway waiting for its account offers a refresh, never a local login or reinstall', async ({ ready }) => {
+  const { store, client } = await ready();
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: {
+    enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/'
+  } });
+  store.accounts = store.accounts.filter(a => a.providerId !== 'claude');
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('claude');
+  flushSync();
+  expect(document.querySelector('[data-testid=connect-step]')?.textContent).toContain('Douane');
+  expect(document.querySelector('[data-testid=provider-methods]')).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=connect-check]')!.click();
+  await expect.poll(() => document.querySelector('[data-testid=connect-use]')).not.toBeNull();
+  expect(store.logins).toEqual({});
+});
+
+test('installing a free agent offers its models without a sign-in prompt', async ({ ready }) => {
+  const { store } = await ready();
+  store.providers = store.providers.map(p => p.id === 'opencode' ? { ...p, available: false } : p);
+  store.installStates.opencode = { state: 'absent', version: '1', archiveBytes: 1000 };
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('opencode');
+  flushSync();
+  const card = document.querySelector('[data-testid=provider-methods]');
+  expect(card?.querySelector('h3')?.textContent).toBe('Install OpenCode');
+  expect(card?.textContent).toContain('free models');
+  expect(card?.querySelector('[data-testid=connect-install]')?.textContent?.trim()).toBe('Install');
+});
+
+test('reconnecting a personal Google account needs the managed server even when agy is linked', async ({ ready }) => {
+  const { store } = await ready();
+  const personal = await store.addAccount({ providerId: 'antigravity', label: 'Personal' });
+  await store.addAccount({ providerId: 'antigravity', label: 'Work', antigravityCli: 'agy' });
+  expect(store.providerOf('antigravity')).toMatchObject({ available: true, login: false });
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('antigravity', personal!.id);
+  flushSync();
+  expect(document.querySelector('[data-testid=connect-install]')?.textContent).toContain('Sign in with Google');
+  expect(document.querySelector('[data-testid=antigravity-cli]')).toBeNull();
+});
+
 test('an agent that needs no account is ready to use at once, its sign-in only an extra', async ({ createStore }) => {
   localStorage.clear();
   const { store, client } = createStore({ delayMs: 0, uninstalled: true, freeAgent: true });

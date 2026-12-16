@@ -16,7 +16,7 @@ export const fr: Translation = {
     },
     accountsCount: '{count} comptes',
     freeModels: 'modèles gratuits',
-    freeHint: '{provider} répond avec ses modèles gratuits, sans compte. Connectez-vous pour utiliser votre abonnement ou votre clé.',
+    freeHint: 'Vous pouvez utiliser les modèles gratuits de {provider} sans compte.',
     thenSignIn: 'La connexion démarre à la fin du téléchargement.',
     manualHint: '{provider} vient avec son propre installateur. Lancez-le, puis revenez : Boite le trouve tout seul.',
     externalHint: '{provider} se connecte depuis sa propre application. Connectez-vous là-bas, puis vérifiez à nouveau.',

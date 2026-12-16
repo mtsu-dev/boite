@@ -17,8 +17,11 @@ agents through a subscription gateway.
    you a code, paste it in Boite and press **Send**. For Codex, enter the
    code Boite shows you on the ChatGPT sign-in page instead.
 
-OpenCode needs no sign-in for its free models: its row reads Ready · free
-models as soon as it is installed. Sign in only to use your own plan or key.
+For OpenCode, choose **Set up**, then **Install** to use the free models
+without an account. Sign in only to use your own plan or key.
+
+If Boite is waiting for a gateway account, choose **Check again** to refresh
+the list. The gateway handles sign-in.
 
 OpenCode, Grok, Hermes Agent, Mistral Vibe and pi open a terminal under the
 row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
@@ -50,8 +53,8 @@ run `(Get-Command agy.exe).Source` in PowerShell to see the path.
 
 **CLI linked** means Boite found the program. Check the active Google account
 in the terminal before starting a conversation. Changing it there changes the
-login used by the next CLI process. The account menu lets you reopen the
-terminal or remove the link from Boite. Removal leaves the CLI signed in.
+login used by the next CLI process. Choose **Open terminal** in the account
+menu to check it again. Removing the link leaves the CLI signed in.
 
 For a personal account, choose **Add another account**, then **Sign in with
 Google**. Boite installs its own copy if needed.

@@ -14,7 +14,7 @@ export const strings = {
     },
     accountsCount: '{count} accounts',
     freeModels: 'free models',
-    freeHint: '{provider} answers on its free models with no account. Sign in to use a plan or a key of yours.',
+    freeHint: 'You can use the free models in {provider} without an account.',
     thenSignIn: 'Sign-in starts when the download finishes.',
     manualHint: '{provider} comes with its own installer. Run it, then come back: Boite finds it on its own.',
     externalHint: '{provider} signs in from its own app. Sign in there, then check again.',

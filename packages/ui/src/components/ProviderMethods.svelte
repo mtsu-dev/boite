@@ -18,6 +18,7 @@
   let terminal = $derived(!!provider.login && provider.login.kind === 'terminal');
   let install = $derived(store.installOf(provider.id));
   let gateway = $derived(store.gatewayOf(provider.id));
+  let installOnly = $derived((step === 'install' || step === 'repair') && (provider.signInOptional || (!provider.login && !agy)));
   let local = $derived(allowLocal && store.owner && providerEnabled(provider) && !gateway
     && (agy || (provider.available && !provider.alwaysIsolated))
     && !store.accountsOf(provider.id).some(account => account.isolationDir === null));
@@ -29,9 +30,9 @@
   function actionLabel() {
     if (step === 'manual') return copy.refresh;
     if (step === 'repair') return strings.install.repair;
-    if (gateway) return strings.install.action;
+    if (step === 'install' && (gateway || installOnly)) return strings.install.action;
     if (agy) return copy.google;
-    if (step === 'install') return provider.signInOptional ? strings.install.action : copy.installLogin;
+    if (step === 'install') return copy.installLogin;
     return terminal ? copy.openTerminal : strings.accounts.login;
   }
 
@@ -42,6 +43,7 @@
       return copy.step[step];
     }
     if (step === 'manual') return copy.personalManual;
+    if (installOnly) return provider.signInOptional ? fill(copy.freeHint, { provider: provider.name }) : copy.step[step];
     if (agy) return copy.personalHint;
     if (provider.login && provider.login.kind === 'device') return copy.deviceGuide;
     if (terminal) return provider.protocol === 'pi' ? strings.accounts.piTerminalHint : copy.needs[provider.id] ?? strings.accounts.terminalHint;
@@ -68,13 +70,15 @@
     <article>
       {#if gateway}
         <h3>{provider.name} {fill(strings.subscriptionProxy.via, { name: gateway.name })}</h3>
+      {:else if installOnly}
+        <h3>{fill(strings.connect.install, { provider: provider.name })}</h3>
       {:else}
         <ConnectionArt {terminal} />
         <h3>{agy ? copy.personal : terminal ? copy.terminal : fill(copy.browser, { provider: provider.name })}</h3>
       {/if}
       <p>{guidance()}
         {#if !gateway && step === 'install' && install?.state === 'absent'}
-          {fill(copy.managedHint, { size: bytes(install.archiveBytes) })}
+          {fill(installOnly ? strings.connect.installNote : copy.managedHint, { size: bytes(install.archiveBytes) })}
         {/if}
       </p>
       {#if install?.state === 'failed' && step === 'install'}<p role="alert">{install.message}</p>{/if}
@@ -84,7 +88,7 @@
           : step === 'repair' ? 'install-repair' : (dialog ? 'connect-sign-in' : 'provider-sign-in')}
         onclick={start}>
         {#if step === 'manual'}<RefreshCw size={16} />
-        {:else if !gateway && terminal}<Terminal size={17} />
+        {:else if !gateway && !installOnly && terminal}<Terminal size={17} />
         {:else if !gateway && agy}<ExternalLink size={16} />
         {:else}<ProviderLogo providerId={provider.id} />{/if}
         <span>{actionLabel()}</span>
