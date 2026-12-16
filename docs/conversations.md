@@ -61,6 +61,9 @@ lasted when the start time is available. In the conversation list, rows waiting 
 sub-agents (including ones on another machine), pull requests, monitors or
 background work show a pulsing icon and the elapsed time (with full details in
 the tooltip), while rows waiting on your answer keep the steady Needs you dot.
+A conversation whose agent watches a pull request never reads as Done before
+that pull request merges or closes: once its checks pass, the row says PR open
+in grey until a review, the merge or a new failure wakes the agent.
 When a pull request watch pauses, the header gives the reason and the next
 check time.
 

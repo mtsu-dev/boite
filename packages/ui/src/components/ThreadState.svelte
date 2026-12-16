@@ -28,7 +28,9 @@
    * a queued turn a still arc, an unreached machine its cloud; passive waits
    * (`delegating`, `watching`, `monitoring`, `background`) never spin and pulse
    * their own glyph instead (bot chip, `GitMerge` for merge queue,
-   * `GitPullRequest` for CI, `Radar` for monitoring, `Terminal`/`Bot`/dot for
+   * `GitPullRequest` for CI, a still grey `GitPullRequest` and "PR open" once
+   * the checks settled and the pull request waits on a review or its merge,
+   * `Radar` for monitoring, `Terminal`/`Bot`/dot for
    * background work) beside the elapsed clock so the title keeps its room.
    * News (a turn that ended unread) says "Done" in the success ink, with no
    * mark, before the row's time; rest shows the time alone.
@@ -52,6 +54,8 @@
   /** The states that count time: the turn, its sub-agents, or the work it left running. */
   let live = $derived(form === 'work' && kind !== 'queued');
   let { active: watches, paused: pausedWatch } = $derived(pullRequestWait(thread.pullRequestWatches));
+  /** Every watched pull request settled and none paused: still open, waiting on a review or its merge, nothing running. */
+  let settled = $derived(kind === 'watching' && watches.length === 0 && !pausedWatch);
   let mergeQueue = $derived(!pausedWatch && watches.length > 0 && watches.every(watch => watch.seen?.queue && watch.seen.checks.running === 0));
   let bgKind = $derived((['workflow', 'agent', 'shell'] as const).find(each => (thread.backgroundWork?.kinds ?? []).includes(each)) ?? ('other' as const));
   /** What was under way when the machine went away is only its last known state. */
@@ -67,7 +71,7 @@
     stale ? null
     : kind === 'working' ? earliest(thread.requestSince, thread.runningSince)
     : kind === 'monitoring' ? thread.requestSince ?? thread.backgroundWork?.since ?? null
-    : kind === 'watching' ? pausedWatch ? null : thread.requestSince ?? (watches.length ? Math.min(...watches.map(watch => watch.since)) : null)
+    : kind === 'watching' ? pausedWatch || settled ? null : thread.requestSince ?? (watches.length ? Math.min(...watches.map(watch => watch.since)) : null)
     : kind === 'delegating' ? subagents?.since ?? null
     : live ? thread.backgroundWork?.since ?? (wait?.state === 'waiting' ? wait.since : null) : null);
   /** Counting time reads the second clock, only while the agent works: the list's clock ticks far slower. */
@@ -83,6 +87,7 @@
     if (kind === 'delegating' || kind === 'monitoring') return words[kind];
     if (kind === 'watching') {
       if (pausedWatch) return strings.sidebar.state.watching;
+      if (settled) return words.prOpen;
       return mergeQueue ? words.mergeQueue : words.ci;
     }
     if (kind === 'background') return words[bgKind];
@@ -104,6 +109,7 @@
     }
     if (kind === 'watching') {
       if (pausedWatch) return `#${pausedWatch.number} · ${watchStatus(pausedWatch)}`;
+      if (settled) return [state.prOpen, ...(thread.pullRequestWatches ?? []).map(watch => `#${watch.number} · ${watchStatus(watch)}`)].join('\n');
       const head = watches.length === 1 ? state.watching : fill(state.watchingMany, { count: String(watches.length) });
       const queued = (watch: (typeof watches)[number]) => watch.seen?.queue ? ` (${fill(strings.tasks.watchQueued, { position: String(watch.seen.queue.position) })})` : '';
       return `${head}\n${watches.map(watch => `#${watch.number}${queued(watch)}`).join(', ')}${spent === null ? '' : `\n${spent}`}`;
@@ -134,11 +140,11 @@
 {:else if kind !== null}
   {@const name = stale ? fill(strings.sidebar.state.unreachableWas, { state: strings.sidebar.state[kind] }) : chip ? `${label}\n${chip.label}` : label}
   <!-- The mark and its word read as one image named by the state: the word may give way to the title (`fit`). -->
-  <span class="when state {stale ? 'unreachable' : kind}" class:fit data-testid="thread-state" data-state={stale ? 'unreachable' : kind} title={name} aria-label={name} role="img">
+  <span class="when state {stale ? 'unreachable' : kind}" class:settled class:fit data-testid="thread-state" data-state={stale ? 'unreachable' : kind} title={name} aria-label={name} role="img">
     {#if stale}<CloudOff size={11} aria-hidden="true" />
     {:else if kind === 'working'}<span class="work-ring turning" aria-hidden="true"></span>
     {:else if kind === 'queued'}<span class="work-ring" aria-hidden="true"></span>
-    {:else if kind === 'watching'}{#if mergeQueue}<GitMerge size={11} class="pulse" aria-hidden="true" />{:else}<GitPullRequest size={11} class={pausedWatch ? undefined : 'pulse'} aria-hidden="true" />{/if}
+    {:else if kind === 'watching'}{#if mergeQueue}<GitMerge size={11} class="pulse" aria-hidden="true" />{:else}<GitPullRequest size={11} class={pausedWatch || settled ? undefined : 'pulse'} aria-hidden="true" />{/if}
     {:else if kind === 'monitoring'}<Radar size={11} class="pulse" aria-hidden="true" />
     {:else if kind === 'background'}{#if bgKind === 'shell'}<Terminal size={11} class="pulse" aria-hidden="true" />{:else if bgKind === 'agent'}<Bot size={11} class="pulse" aria-hidden="true" />{:else}<span class="bg-dot pulse" aria-hidden="true"></span>{/if}
     {:else if kind === 'delegating'}{#if mark || !chip}<Bot size={11} class="pulse" aria-hidden="true" />{/if}
@@ -170,6 +176,8 @@
   .state.waiting { color: var(--color-live); }
   .state:is(.working, .queued, .delegating, .monitoring, .background, .watching) { color: var(--color-accent); }
   .state.error { color: var(--color-danger); }
+  /* A pull request waiting on a review or its merge: nothing runs, so the quiet ink, never the success green of Done. */
+  .state.watching.settled { color: var(--color-muted-foreground); }
   .state.done { color: var(--color-success); }
   /* The desktop list's word goes only where the title beside it would keep under about 12 characters a line:
      measured on the seeded titles beside the widest word, a 198 px row of text in English ("Needs you"), 218 px in

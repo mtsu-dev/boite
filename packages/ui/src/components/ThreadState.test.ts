@@ -432,7 +432,7 @@ test('threads, workflow runs and steps share one status mark vocabulary', () => 
   expect(workflowTone('skipped').tone).toBe('skipped');
 });
 
-test('a thread at rest watching pull requests pulses a PR or merge-queue icon with its elapsed time until checks settle', () => {
+test('a thread at rest watching pull requests pulses a PR or merge-queue icon while checks run, then says PR open until it merges', () => {
   vi.useFakeTimers({ now: NOW });
   const watch = { url: 'https://github.com/example/repo/pull/7', repository: 'example/repo', number: 7, since: NOW - 300_000, seen: null, paused: null };
   const shown = { status: 'idle' as const, unread: true, runningSince: null, backgroundWork: null, lastUserMessageAt: NOW - 120_000, createdAt: NOW - 600_000 };
@@ -448,17 +448,28 @@ test('a thread at rest watching pull requests pulses a PR or merge-queue icon wi
   // Its own turn still comes first; a finished watch leaves the thread done.
   expect(threadState({ status: 'running', unread: false, pullRequestWatches: [watch] })).toBe('working');
   expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [] })).toBe('done');
-  // Checks still running: watching. All settled: the agent has its answer, the turn is finished work.
+  // Checks still running: watching. All settled: the pull request still waits on a review or its merge, so the agent still waits on it.
   const seen = { checkedAt: NOW, head: 'abc1234', base: 'main', conflicting: false };
   expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [{ ...watch, seen: { ...seen, checks: { total: 20, running: 3, failed: 0 } } }] })).toBe('watching');
   const settled = { ...watch, seen: { ...seen, checks: { total: 20, running: 0, failed: 0 } } };
-  expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [settled] })).toBe('done');
-  expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [settled] })).toBeNull();
+  expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [settled] })).toBe('watching');
+  expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [settled] })).toBe('watching');
+  // Never Done while it is open: a still grey PR mark and PR open, no clock, what each watch saw in the tooltip.
+  unmount(running, { outro: false });
+  const open = draw({ unread: true, pullRequestWatches: [settled] });
+  expect([open.dataset['state'], open.textContent?.trim()]).toEqual(['watching', 'PR open']);
+  expect(open.classList.contains('settled')).toBe(true);
+  expect(open.querySelector('.lucide-git-pull-request')).not.toBeNull();
+  expect(open.querySelector('.pulse, [data-testid=thread-elapsed]')).toBeNull();
+  expect(open.getAttribute('title')).toBe('Waiting on its pull request\n#7 · 20 checks');
+  unmount(running!, { outro: false });
+  running = null;
   // In the merge queue its checks run on the merge group: still watching with a pulsing merge icon until it merges or leaves the queue.
   const queued = { ...watch, seen: { ...settled.seen, queue: { position: 2 } } };
   expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [queued] })).toBe('watching');
-  expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [{ ...queued, seen: { ...queued.seen, queue: null } }] })).toBeNull();
-  unmount(running, { outro: false });
+  expect(threadState({ status: 'idle', unread: false, pullRequestWatches: [{ ...queued, seen: { ...queued.seen, queue: null } }] })).toBe('watching');
+  // Its watch ends on merge or close: only then is it done.
+  expect(threadState({ status: 'idle', unread: true, pullRequestWatches: [] })).toBe('done');
   running = mount(ThreadState, { target: document.body, props: { thread: { ...shown, requestSince: NOW - 600_000, pullRequestWatches: [queued] }, now: NOW } });
   flushSync();
   const mqState = document.body.firstElementChild as HTMLElement;

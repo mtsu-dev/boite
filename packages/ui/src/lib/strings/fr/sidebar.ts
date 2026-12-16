@@ -166,10 +166,11 @@ export const fr: Translation = {
       backgroundFor: 'En arrière-plan depuis {elapsed}',
       watching: 'Surveille une PR',
       watchingMany: 'Surveille {count} PR',
+      prOpen: 'Attend sa pull request',
       awaiting: 'Attend : {what}',
       interrupted: 'Arrêté',
       workWord: {
-        delegating: 'Sous-agents', monitoring: 'Surveille', ci: 'CI en cours', mergeQueue: 'File de merge',
+        delegating: 'Sous-agents', monitoring: 'Surveille', ci: 'CI en cours', mergeQueue: 'File de merge', prOpen: 'PR ouverte',
         shell: 'Commande', agent: 'Agent', workflow: 'Workflow', other: 'Arrière-plan'
       },
       unreachableWas: 'Machine hors ligne. Dernier état connu : {state}',
