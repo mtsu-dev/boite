@@ -257,20 +257,20 @@ async function slicedReport(): Promise<{ head: string; plan: string; draw: (slic
   return { head, plan, draw };
 }
 
-test('a middle slice that opens on a "Plan" heading is a slice of the report, joined in its bubble, never a plan card of its own', async () => {
+test('a middle slice that opens on a "Plan" heading stays joined and bare instead of becoming a plan card', async () => {
   const { head, plan, draw } = await slicedReport();
   draw({ start: head.length, end: head.length + plan.length });
   await new Promise(resolve => setTimeout(resolve, 0));
   flushSync();
-  expect(document.querySelector('.answer-bubble.joined-above.joined-below')?.textContent).toContain('Step one');
+  expect(document.querySelector('[data-testid=narration] .joined-above.joined-below')?.textContent).toContain('Step one');
   expect(document.querySelector('[data-testid=plan-card]')).toBeNull();
 });
 
-test('the short last slice of a long report before a call keeps the report\'s bubble: narration is read on the whole text', async () => {
+test('the last slice of a long report before a call stays joined and bare', async () => {
   const { head, plan, draw } = await slicedReport();
   draw({ start: head.length + plan.length });
-  expect(document.querySelector('[data-testid=narration]')).toBeNull();
-  expect(document.querySelector('.answer-bubble.joined-above')?.textContent?.trim()).toBe('Done.');
+  expect(document.querySelector('.answer-bubble')).toBeNull();
+  expect(document.querySelector('[data-testid=narration] .joined-above')?.textContent?.trim()).toBe('Done.');
 });
 
 test('a link to a heading another slice draws brings that slice up at the heading', async () => {
@@ -473,17 +473,39 @@ test('a compaction between calls rides on their line instead of taking a row', a
   expect(mark?.getAttribute('title')).toBe('Older messages summarized to make room, 201.2K to 13.4K tokens');
 });
 
-test('a short text between calls reads as narration, what follows the last call as the answer', async () => {
+test('streamed text stays bare across a call and only the finished answer gets a bubble', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  message.state = 'streaming';
+  message.parts = [{ type: 'text', text: 'Checking the tests.' }];
+  show(store, message);
+  const prose = document.querySelector('[data-testid=text-part]')!;
+  expect(prose.textContent).toContain('Checking the tests.');
+  expect(prose.classList.contains('answer-plain')).toBe(true);
+  expect(document.querySelector('.answer-bubble')).toBeNull();
+  message.parts.push({ type: 'tool', toolId: 'test', name: 'Bash', status: 'done', input: { command: 'bun test' }, output: 'ok' });
+  flushSync();
+  expect(document.querySelector('[data-testid=narration] .prose')).toBe(prose);
+  message.parts.push({ type: 'text', text: 'Tests passed.', complete: true });
+  flushSync();
+  const answer = document.querySelectorAll('.answer-plain')[1];
+  expect(answer?.textContent?.trim()).toBe('Tests passed.');
+  expect(document.querySelector('.answer-bubble')).toBeNull();
+  message.state = 'complete';
+  flushSync();
+  expect(document.querySelector('.answer-bubble')).toBe(answer);
+  expect([...document.querySelectorAll('.answer-bubble')].map(node => node.textContent?.trim())).toEqual(['Tests passed.']);
+});
+
+test('text before a call stays bare regardless of length, only the answer gets a bubble', async () => {
   const { store } = await openTrace();
   const last = store.openThread!.messages.at(-1)!;
   const call = (id: string) => ({ type: 'tool' as const, toolId: id, name: 'Bash', input: { command: `echo ${id}` }, output: 'ok', status: 'done' as const });
   const report = 'A long report the agent wrote before going on. '.repeat(10);
   const message: Message = { ...last, id: 'm-narration', role: 'assistant', state: 'complete', parts: [{ type: 'text', text: 'Now the tests.' }, call('a'), { type: 'text', text: report }, call('b'), { type: 'text', text: 'Fixed.' }] };
   show(store, message);
-  expect([...document.querySelectorAll('[data-testid=narration]')].map(node => node.textContent?.trim())).toEqual(['Now the tests.']);
-  // What the agent says is in a bubble; its narration between calls is not.
-  expect([...document.querySelectorAll('.answer-bubble')].map(node => node.textContent?.trim().slice(0, 6))).toEqual(['A long', 'Fixed.']);
-  expect([...document.querySelectorAll('[data-kind=text]:not([data-testid=narration])')].map(node => node.textContent?.trim().slice(0, 6))).toEqual(['A long', 'Fixed.']);
+  expect([...document.querySelectorAll('[data-testid=narration]')].map(node => node.textContent?.trim())).toEqual(['Now the tests.', report.trim()]);
+  expect([...document.querySelectorAll('.answer-bubble')].map(node => node.textContent?.trim())).toEqual(['Fixed.']);
 });
 
 test('a paragraph still being written shows its closed code spans as code, never raw backticks', async () => {
