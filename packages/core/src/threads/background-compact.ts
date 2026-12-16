@@ -1,10 +1,10 @@
 import { contextTokens, effectiveCompaction } from '@boite/contracts';
 import type { Account, AgentTotals, ContextUse, Message, MessagePart, ProviderDescriptor, ThreadId, ThreadSummary, Turn, TurnId } from '@boite/contracts';
 import { prepareHistoryImages } from '../attachments.ts';
-import { stepTail, type HistoryInput, type PartPlace, type TailAnchor } from '../continuation.ts';
+import { SPLICED_STEP_PROMPT, stepTail, type HistoryInput, type PartPlace, type TailAnchor } from '../continuation.ts';
 import type { Core } from '../core.ts';
 import { getDriver, releaseThread } from '../drivers/index.ts';
-import type { EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
+import type { DriverCapabilities, EmitSink, PermissionTicket, QuestionTicket, SessionContext, StepBoundary, StepDecision, TurnContext, TurnHandle, TurnResult } from '../drivers/types.ts';
 import { messageOf } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { ThreadStore } from '../threads.ts';
@@ -68,6 +68,8 @@ interface Source {
   accountId: string;
   model: string | null;
   cwd: string;
+  /** The entry of the session's transcript the copy forked at. */
+  entry: string;
   /** Where the summary ends: after a turn, or inside one at a step boundary. */
   anchor: TailAnchor;
   /** The context when the copy started. */
@@ -496,7 +498,7 @@ export class BackgroundCompaction {
     const copy: Copy = {
       source: {
         sessionId: checkpoint.sessionId, generation: thread.sessionGeneration ?? 0, providerId: thread.providerId, accountId: thread.accountId,
-        model: thread.model, cwd: thread.cwd, anchor, tokens,
+        model: thread.model, cwd: thread.cwd, entry: checkpoint.entry, anchor, tokens,
       },
       policy: this.policy(thread),
       protocol: provider.protocol,
@@ -696,7 +698,10 @@ export class BackgroundCompaction {
     const next = this.#swapped(thread, ready, generation, now);
     const divider = this.#divider(thread.id, this.#core.journal.lastTurn(thread.id)?.id ?? newId('trn_'), contextTokens(thread.context), ready.postTokens, now);
     const { anchor } = copy.source;
-    const tail: CompactionTail = { generation, after: anchor.turnId, ...(anchor.afterPart === null ? {} : { afterPart: anchor.afterPart }) };
+    // A transcript that took what came after the fork whole holds the history through the last turn: no text tail.
+    const last = this.#core.journal.lastTurn(thread.id)?.id;
+    const tail: CompactionTail = last !== undefined && this.#splice(thread, copy, ready) ? { generation, after: last }
+      : { generation, after: anchor.turnId, ...(anchor.afterPart === null ? {} : { afterPart: anchor.afterPart }) };
     this.threads.releaseAgent(thread.id);
     this.#core.journal.append({
       type: 'thread.compacted.background', threadId: thread.id, version: 1,
@@ -744,7 +749,30 @@ export class BackgroundCompaction {
     // The answer goes on in a new message after the divider.
     this.threads.runner.answerAfter.set(turn.id, Math.max(divider.createdAt, this.threads.runner.answerAfter.get(turn.id) ?? 0));
     this.#core.log('info', `thread ${thread.id}: swapped to a session compacted in the background, inside turn ${turn.id}`, { source: thread.providerId, threadId: thread.id, turnId: turn.id });
-    return { swap: { sessionId: ready.sessionId, tail: tail.prompt, attachments: tail.attachments.filter(part => part.kind === 'image'), postTokens: ready.postTokens, ...(ready.totals ? { totals: ready.totals } : {}) } };
+    return { swap: {
+      sessionId: ready.sessionId, tail: tail.prompt, attachments: tail.attachments.filter(part => part.kind === 'image'),
+      splice: { from: { sessionId: copy.source.sessionId, entry: copy.source.entry }, prompt: SPLICED_STEP_PROMPT },
+      postTokens: ready.postTokens, ...(ready.totals ? { totals: ready.totals } : {}),
+    } };
+  }
+
+  /**
+   * At a pause, the driver appends what came after the copy's fork to the
+   * compacted session's transcript (`DriverCapabilities.spliceTail`); false
+   * when it cannot, and the next prompt carries it as text.
+   */
+  #splice(thread: ThreadSummary, copy: Copy, ready: NonNullable<Copy['ready']>): boolean {
+    let splice: DriverCapabilities['spliceTail'];
+    let env: Record<string, string>;
+    try {
+      const provider = this.#core.providers.require(thread.providerId);
+      splice = getDriver(provider.protocol).capabilities?.spliceTail;
+      env = this.#core.accounts.accountEnv(this.#core.accounts.require(thread.accountId), provider, thread);
+    } catch { return false; }
+    if (splice === undefined) return false;
+    const done = splice(env, thread.cwd, { sessionId: copy.source.sessionId, entry: copy.source.entry }, ready.sessionId);
+    if (!done) this.#core.log('warn', `thread ${thread.id}: what came after the fork could not join the compacted session's transcript; the next prompt carries it as text`, { source: thread.providerId, threadId: thread.id });
+    return done;
   }
 
   /**

@@ -7,7 +7,8 @@ import { AUTO_COMPACT } from '../src/threads/auto-compact.ts';
 import { BACKGROUND_COMPACT, fits } from '../src/threads/background-compact.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
-import type { StepBoundary, TurnContext, TurnHandle } from '../src/drivers/types.ts';
+import type { SpliceFrom, StepBoundary, StepDecision, TurnContext, TurnHandle } from '../src/drivers/types.ts';
+import { SPLICED_STEP_PROMPT } from '../src/continuation.ts';
 
 let h: TestCore;
 const saved = { compact: { ...AUTO_COMPACT }, background: { ...BACKGROUND_COMPACT } };
@@ -104,7 +105,7 @@ async function longTurn(client: CoreClient, task: string, options: LongTurn = {}
 
 describe('background compaction', () => {
   test('a single long turn crosses the limit and takes its copy before the turn ends', async () => {
-    const swaps: { turnId: string | null; generation: number; tail: string; sessionId: string }[] = [];
+    const swaps: { turnId: string | null; generation: number; tail: string; sessionId: string; splice?: StepDecision['swap']['splice'] }[] = [];
     const prompts: { threadId: string; prompt: string }[] = [];
     const restore = setDriver('echo', { ...echoDriver, startTurn(ctx) {
       if (isCopy(ctx) || ctx.step === undefined) return echoDriver.startTurn(ctx);
@@ -115,7 +116,7 @@ describe('background compaction', () => {
         const decision = await step(boundary);
         if (decision !== null) {
           const thread = h.core.journal.getThread(ctx.thread.id)!;
-          swaps.push({ turnId: h.core.journal.runningTurn(ctx.thread.id)?.id ?? null, generation: thread.sessionGeneration ?? 0, tail: decision.swap.tail, sessionId: decision.swap.sessionId });
+          swaps.push({ turnId: h.core.journal.runningTurn(ctx.thread.id)?.id ?? null, generation: thread.sessionGeneration ?? 0, tail: decision.swap.tail, sessionId: decision.swap.sessionId, splice: decision.swap.splice });
         }
         return decision;
       } });
@@ -146,6 +147,8 @@ describe('background compaction', () => {
       expect(swap.tail).toContain('<recent-history>');
       expect(swap.tail).toContain('[Assistant tool call]: fake_tool');
       expect(swap.tail.endsWith('Continue the current task.')).toBe(true);
+      // A driver that joins the source's entries after the fork to the copy's transcript sends this instead.
+      expect(swap.splice).toEqual({ from: { sessionId: source, entry: expect.any(String) }, prompt: SPLICED_STEP_PROMPT });
       expect(thread.context?.tokens).toBeLessThan(850);
       expect(await compactions(client, childId)).toEqual([]);
       expect(turn.status).toBe('done');
@@ -434,6 +437,32 @@ describe('background compaction', () => {
       // Once carried, the tail is not sent again.
       await turn(client, threadId, 'after that');
       expect(prompts.at(-1)).toBe('after that');
+    } finally { release(); restore(); client.close(); }
+  });
+
+  test('a driver that joins what came after the fork to the compacted transcript sends the next request alone', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const prompts: string[] = [];
+    const spliced: { cwd: string; from: SpliceFrom; into: string }[] = [];
+    const restore = setDriver('echo', { ...echoDriver, capabilities: { spliceTail: (_env, cwd, from, into) => { spliced.push({ cwd, from, into }); return true; } }, startTurn(ctx) {
+      if (!isCopy(ctx)) { prompts.push(ctx.prompt); return echoDriver.startTurn({ ...ctx, step: undefined }); }
+      // The copy waits until the conversation went on without it.
+      return { done: gate.then(() => echoDriver.startTurn(ctx).done), stop: release };
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await turn(client, threadId, 'x'.repeat(760));
+      const source = h.core.journal.getThread(threadId)!;
+      await turn(client, threadId, `meanwhile ${'y'.repeat(760)}`);
+      release();
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) === (source.sessionGeneration ?? 0) + 1);
+      const swapped = h.core.journal.getThread(threadId)!;
+      expect(spliced).toEqual([{ cwd: source.cwd, from: { sessionId: source.sessionId!, entry: expect.any(String) }, into: swapped.sessionId! }]);
+      // The compacted transcript holds the turn after the fork: the next prompt carries no text tail.
+      await turn(client, threadId, 'next request');
+      expect(prompts.at(-1)).toBe('next request');
     } finally { release(); restore(); client.close(); }
   });
 

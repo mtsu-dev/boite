@@ -648,7 +648,13 @@ start of a step:
   with `Continue the current task.`. Providers that accept images receive the
   newest images after the fork point within the turn's attachment limits.
   Other images in the included history stay as references. The tail is sent
-  once, with the swap;
+  once, with the swap. Claude sends it whole instead: once the old CLI's run
+  ended, the source transcript's entries after the fork entry are appended to
+  the copy's transcript, the first re-parented on its last entry and all
+  renamed to it, without the note of the hook that stopped the run
+  (`drivers/claude/splice.ts`), and the first message is only
+  `SPLICED_STEP_PROMPT`. A tool call without its result, a fork entry off the
+  source's chain or a missing file splices nothing, and the text tail goes;
 - `null` instead, whenever the copy failed, ran out of time or no longer
   matches: the driver goes on, and its own blocking compaction handles the
   limit.
@@ -686,7 +692,10 @@ divider. The thread's next prompt then carries what was said after the fork
 point in a `<recent-history>` block before the request (`tailInput` in
 `continuation.ts`). Images after the fork point share that prompt's attachment
 count and byte limits. The `compaction-tail:<thread>` marker clears once a turn
-that carried it ends `done`. The `autoCompact` moments govern these idle
+that carried it ends `done`. A driver with `DriverCapabilities.spliceTail`
+(Claude) appends the source's transcript entries after the fork to the copy's
+at the swap, as above; the marker then points after the last turn, so the next
+prompt goes alone and the history the session holds ends there. The `autoCompact` moments govern these idle
 pauses only.
 
 A driver with `stepSwap` keeps a finished copy for the step that reaches the
@@ -698,7 +707,7 @@ the copy the same way (`BackgroundCompaction.ready`).
 | Driver | Inside a long turn | The copy |
 |---|---|---|
 | echo | Swaps to the copy at the step boundary that reaches the limit (`stepSwap`), after each `[tool]`. | Names the fork after the checkpoint entry. |
-| Claude | Swaps to the copy at the tool batch that reaches the limit (`stepSwap`): the `PostToolBatch` hook hands the core the last tool result entry, and on a swap returns `continue: false`, which ends the CLI's run before its next request. The same turn then reopens the CLI on the copy with the tail as its first message. When the CLI's own threshold (the same limit) passes first, its `PreCompact(auto)` hook blocks the native compaction and interrupts the CLI for the same swap, but only for a copy the core hands over; otherwise the native compaction runs. | Resumes at the checkpoint with `resumeSessionAt` and `forkSession`, then compacts: inside a turn, at the last tool result entry. |
+| Claude | Swaps to the copy at the tool batch that reaches the limit (`stepSwap`): the `PostToolBatch` hook hands the core the last tool result entry, and on a swap returns `continue: false`, which ends the CLI's run before its next request. The same turn then reopens the CLI on the copy with the tail as its first message. When the CLI's own threshold (the same limit) passes first, its `PreCompact(auto)` hook blocks the native compaction and interrupts the CLI for the same swap, but only for a copy the core hands over; otherwise the native compaction runs. A `PreCompact` well under the limit (below 90% of the threshold the CLI confirmed at launch, or of a trigger other than `manual` or `auto`; when the CLI kept its own lower threshold, only the trigger counts) is Claude Code's own background compaction, its "precomputed compact", which CLI 2.1.346 carries but did not run in SDK mode: it runs, a warning names it in the core log, and the core makes no copy for Claude threads until it restarts (`drivers/claude/precompute.ts`). | Resumes at the checkpoint with `resumeSessionAt` and `forkSession`, then compacts: inside a turn, at the last tool result entry. |
 | Codex | With the setting on, a token limit and a known context window, Boite starts Codex's own background compaction (`features.async_compaction`, `drivers/codex/async-compaction.ts`) at 80% of the limit as a share of the window. Codex takes its summary at the next step once ready. The percentage is part of the session key, so the first reported window or a changed percentage reopens a warm app-server before the next turn. | Only a running session launched with a threshold and reporting the built-in OpenAI provider on start or resume owns compaction from 80% of the limit. Idle moments then leave it alone until the limit itself, where the normal fallback still runs. Below 80%, with no known window or limit, on another provider (including one set in Codex's configuration), or through the subscription proxy, Boite can still fork at the turn's checkpoint and compact the fork. The proxy does not declare remote compaction: no background compaction started through it in a live check before the gateway answered 429 on 2026-12-14. |
 | OpenCode 1 | Native blocking compaction in the turn. | No fork in ACP: the pause has no copy to take, and the compaction above runs there. |
 | OpenCode 2 | OpenCode's own background compaction, inside its loop. | No Boite copy: the setting turns OpenCode's own `experimental.background_compaction` on or off in `OPENCODE_CONFIG_CONTENT` for the thread's type, off written too so a profile cannot outrank it, for the processes started afterwards. |

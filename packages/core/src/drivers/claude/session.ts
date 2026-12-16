@@ -67,6 +67,7 @@ export class ClaudeSession {
   /** The launch policy. Changes take effect between turns, never by interrupting one. */
   #compactionTokens: number | null = null;
   #compactionModel: string | null = null;
+  #threshold: number | null = null; // The native threshold the CLI confirmed (`openWithCompaction`); null when it kept its own.
   readonly #timers = new Set<Timer>();
   readonly #waiting: ClaudeTurn[] = [];
   /** The turn that ended last and its callback, which a `prompt_suggestion` answers; only the id, so the turn's context is let go. */
@@ -140,7 +141,7 @@ export class ClaudeSession {
   readonly #optionsHost: OptionsHost = {
     abortController: this.#abortController, gate: this.#gate,
     compactionSummary: () => this.#ctx.compactionSummary?.() ?? null, spawn: options => this.#spawnCli(options),
-    steps: { head: () => this.#head(), interrupt: () => this.#interrupt() },
+    steps: { head: () => this.#head(), interrupt: () => this.#interrupt(), threshold: () => this.#threshold },
     stop: async input => { if (!this.#closing && !this.#ended && this.#crons.stopped(input)) this.#clearIdle(); return {}; },
   };
 
@@ -524,8 +525,7 @@ export class ClaudeSession {
           () => this.#closing || this.#abortController.signal.aborted,
           reason => this.#ctx.log('warn', reason), this.#prompts);
         if (opened === null) { this.#finish(null); return; }
-        this.#query = opened.query;
-        this.#prompts = opened.prompts;
+        ({ query: this.#query, prompts: this.#prompts, threshold: this.#threshold } = opened);
         // The next turn's setters have something to talk to from here on.
         this.#markReady(); this.#head()?.ctx.inputReady?.();
         // Not awaited: an older CLI that has no answer for this is one warning,
