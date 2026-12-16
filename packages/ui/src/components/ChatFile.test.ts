@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ChatFile from './ChatFile.svelte';
 import { resetFeatures, setFeature } from '../lib/features';
+import { confirm } from '../lib/confirm.svelte';
 import type { Store } from '../lib/store.svelte';
 
 let running: Record<string, unknown> | null = null;
@@ -18,6 +19,7 @@ afterEach(() => {
   running = null;
   document.body.innerHTML = '';
   resetFeatures();
+  if (confirm.current) confirm.answer('cancel');
   delete window.__TAURI_INTERNALS__;
   URL.createObjectURL = createObjectURL;
   URL.revokeObjectURL = revokeObjectURL;
@@ -209,10 +211,64 @@ test('a failed attachment refresh does not save bytes from the previous successf
   expect(invoke).toHaveBeenCalledTimes(1);
 });
 
+function mountInstaller(invoke: ReturnType<typeof vi.fn>): void {
+  window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 } as unknown as typeof window.__TAURI_INTERNALS__;
+  const file = { type: 'artifact' as const, id: 'build', name: 'setup.exe', mimeType: 'application/octet-stream', bytes: 9000000 };
+  const store = { readArtifact: async () => ({ ok: true, value: { ...file, url: 'https://core.example/file/build' } }) } as unknown as Store;
+  running = mount(ChatFile, { target: document.body, props: { store, threadId: 'thread', messageId: 'message', file } });
+}
+
+test('opening a downloaded program asks about the actual saved copy and never launches on download alone', async () => {
+  const path = 'C:/Downloads/setup (2).exe';
+  const invoke = vi.fn(async (command: string) => command === 'client_path_info' ? 'program' : { path, opened: false });
+  mountInstaller(invoke);
+  const launch = query<HTMLButtonElement>('[data-testid=artifact-launch]');
+  await vi.waitFor(() => expect(launch.disabled).toBe(false));
+  launch.click();
+  await vi.waitFor(() => expect(confirm.current?.body).toContain(path));
+  expect(launch.textContent).toContain('Saved in Downloads');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('save_attachment_url', expect.objectContaining({ open: false }), undefined);
+  confirm.answer('cancel');
+  launch.click();
+  await vi.waitFor(() => expect(confirm.current?.title).toBe('Launch setup (2).exe?'));
+  confirm.answer('confirm');
+  await vi.waitFor(() => expect(invoke).toHaveBeenLastCalledWith('open_client_path', { path, confirmed: true }, undefined));
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['save_attachment_url', 'client_path_info', 'open_client_path']);
+});
+
+test('opening a program whose saved copy disappeared downloads it again before asking', async () => {
+  const invoke = vi.fn().mockResolvedValueOnce({ path: 'C:/Downloads/setup.exe', opened: false })
+    .mockResolvedValueOnce('missing').mockResolvedValueOnce({ path: 'C:/Downloads/setup (2).exe', opened: false });
+  mountInstaller(invoke);
+  await vi.waitFor(() => query<HTMLAnchorElement>('[data-testid=artifact-download]').click());
+  const launch = query<HTMLButtonElement>('[data-testid=artifact-launch]');
+  await vi.waitFor(() => expect(launch.textContent).toContain('Saved in Downloads'));
+  launch.click();
+  await vi.waitFor(() => expect(confirm.current?.title).toBe('Launch setup (2).exe?'));
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['save_attachment_url', 'client_path_info', 'save_attachment_url']);
+});
+
+test('retry after an interrupted download saves again and the folder button reveals that copy', async () => {
+  const path = 'C:/Downloads/setup.exe';
+  const invoke = vi.fn().mockRejectedValueOnce('download: incomplete file').mockResolvedValueOnce({ path, opened: false }).mockResolvedValueOnce('program');
+  mountInstaller(invoke);
+  await vi.waitFor(() => query<HTMLAnchorElement>('[data-testid=artifact-download]').click());
+  await vi.waitFor(() => expect(query('[role=alert]').textContent).toContain('incomplete file'));
+  expect(document.querySelector('progress')).toBeNull();
+  query<HTMLButtonElement>('[role=alert] button').click();
+  await vi.waitFor(() => expect(query('[data-testid=artifact-launch]').textContent).toContain('Saved in Downloads'));
+  expect(confirm.current).toBeNull();
+  query<HTMLButtonElement>('button[aria-label="Show in folder"]').click();
+  await vi.waitFor(() => expect(invoke).toHaveBeenLastCalledWith('reveal_client_path', { path }, undefined));
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['save_attachment_url', 'save_attachment_url', 'client_path_info', 'reveal_client_path']);
+});
+
 test('a disk snapshot uses its owning store and streams its download without a full-body fetch', async () => {
   setFeature('chat-artifacts', false);
-  const invoke = vi.fn(async () => ({ path: 'C:/Downloads/clip.mp4', opened: false }));
-  window.__TAURI_INTERNALS__ = { invoke } as unknown as typeof window.__TAURI_INTERNALS__;
+  let finish!: () => void;
+  const pending = new Promise(resolve => { finish = () => resolve({ path: 'C:/Downloads/clip.mp4', opened: false }); });
+  const invoke = vi.fn((_command: string, _args: { progress: { onmessage: (n: number) => void } }) => pending);
+  window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 } as unknown as typeof window.__TAURI_INTERNALS__;
   const url = `http://127.0.0.1:4311/file/${'a'.repeat(64)}`;
   const readArtifact = vi.fn(async () => ({ ok: true, value: { name: 'clip.mp4', mimeType: 'video/mp4', bytes: 24 * 1024 * 1024, url } }));
   const store = { readArtifact } as unknown as Store;
@@ -224,7 +280,14 @@ test('a disk snapshot uses its owning store and streams its download without a f
   expect(query<HTMLVideoElement>('video').controls).toBe(true);
   expect(query<HTMLVideoElement>('video').playsInline).toBe(true);
   query<HTMLAnchorElement>('[data-testid=artifact-download]').click();
-  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('save_attachment_url', { name: 'clip.mp4', url, open: false }, undefined));
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('save_attachment_url', { name: 'clip.mp4', url, open: false, progress: expect.anything() }, undefined));
+  invoke.mock.lastCall![1].progress.onmessage(6 * 1024 * 1024);
+  flushSync();
+  expect(query<HTMLProgressElement>('progress').position).toBe(0.25);
+  expect(query('[data-testid=artifact-launch]').textContent).toContain('25%');
+  finish();
+  await vi.waitFor(() => expect(document.querySelector('progress')).toBeNull());
+  expect(confirm.current).toBeNull();
   expect(readArtifact).toHaveBeenLastCalledWith('thread', 'message', 'artifact', 'a'.repeat(64));
 });
 

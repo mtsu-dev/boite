@@ -2,13 +2,16 @@
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
   import { onMount } from 'svelte';
-  import { Check, Download, FileText, Image, Film, Music2, Maximize2, RefreshCw } from '@lucide/svelte';
+  import { Check, Download, FileText, FolderOpen, Image, Film, Music2, Maximize2, RefreshCw } from '@lucide/svelte';
   import { ATTACHMENT_MAX_BYTES, CHAT_PREVIEW_IMAGES, FILE_TICKET_TTL_MS, chatPreviewSize, decodedBytes, imageSize, type ChatPreviewSize, type MessagePart } from '@boite/contracts';
   import { onView } from '../lib/on-view';
   import type { Store } from '../lib/store.svelte';
   import { featureOn } from '../lib/features.svelte';
   import { fill, strings } from '../lib/strings';
-  import { bytes, millis } from '../lib/format';
+  import { bytes, millis, percent, transferBytes } from '../lib/format';
+  import { programPath } from '../lib/file-links';
+  import { confirmLaunch, fileNotice } from '../lib/file-open.svelte';
+  import { clientPathInfo, revealClientPath } from '../lib/local-files';
   import { browserDownload, decodeBase64, saveAttachment, saveAttachmentUrl } from '../lib/attachment-save';
   import { galleryFrom, media, viewerHost, type Gallery, type MediaItem } from '../lib/media-gallery';
   import { videoPlayable } from '../lib/video-support';
@@ -35,6 +38,9 @@
   /** Where the shell saved the file, shown in place of its size. */
   let saved = $state('');
   let saving = $state(false);
+  let received = $state<number | null>(null);
+  let retrySave = $state<(() => void) | null>(null);
+  const transferring = $derived(saving && received !== null && size > 0);
   let previewError = $state(false);
   let dimensions = $state('');
   let duration = $state(0);
@@ -149,32 +155,74 @@
     if (host) host.open(gallery); else viewing = gallery;
   }
 
-  async function savePicture(original: string, filename: string): Promise<void> {
-    if (!desktopShell()) { browserDownload(original, filename); return; }
+  function stream(filename: string, source: string, open: boolean) {
+    received = 0;
+    return saveAttachmentUrl(filename, source, open, value => { if (!disposed) received = value; });
+  }
+
+  async function savePicture(source: string | (() => Promise<string>), filename: string): Promise<void> {
+    if (saving) return;
+    saving = true;
+    error = '';
+    retrySave = null;
     try {
+      const original = typeof source === 'string' ? source : await source();
+      if (!desktopShell()) { browserDownload(original, filename); return; }
       const result = original.startsWith('data:') ? await saveAttachment(filename, decodeBase64(original.slice(original.indexOf(',') + 1)), false)
-        : await saveAttachmentUrl(filename, original, false);
+        : await stream(filename, original, false);
       if (!disposed) saved = result?.path ?? '';
-    } catch (reason) { if (!disposed) error = errorText(reason); }
+    } catch (reason) {
+      error = errorText(reason);
+      retrySave = () => void savePicture(previewItem()?.load ?? source, filename);
+    } finally { saving = false; received = null; }
+  }
+
+  async function visitSaved(action: 'launch' | 'reveal', fresh = false): Promise<void> {
+    error = '';
+    retrySave = null;
+    const path = saved;
+    try {
+      if (!fresh) {
+        const kind = await clientPathInfo(path);
+        if (disposed || saved !== path || saving) return;
+        if (kind === 'missing') {
+          saved = '';
+          if (action === 'launch') return launch();
+          return fileNotice.show(strings.chat.fileLink.notFoundHere, path);
+        }
+      }
+      if (action === 'launch') await confirmLaunch(path);
+      else await revealClientPath(path);
+    } catch (reason) {
+      error = errorText(reason);
+      retrySave = () => void visitSaved(action);
+    }
   }
 
   /**
    * The shell writes the file into Downloads and, asked to, opens it: a picture
-   * or a document in its viewer, anything that could run shown in its folder.
+   * or a document in its viewer. Programs ask separately after the save finishes.
    * Returns false outside the shell, where the browser handles it.
    */
   async function save(andOpen: boolean): Promise<boolean> {
     if (!desktopShell()) return false;
     if (saving) return true;
+    const ask = andOpen && programPath(name);
+    const open = andOpen && !ask;
     saving = true;
+    error = '';
+    retrySave = null;
     try {
       if (file?.type === 'artifact') await loadArtifact();
       // Older cores and shell relays return data URLs, which the native HTTP downloader cannot read.
       const bytes = body ?? (url.startsWith('data:') ? decodeBase64(url.slice(url.indexOf(',') + 1)) : null);
-      saved = (bytes ? await saveAttachment(name, bytes, andOpen) : await saveAttachmentUrl(name, url, andOpen))?.path ?? '';
-      error = '';
-    } catch (reason) { error = errorText(reason); }
-    finally { saving = false; }
+      saved = (bytes ? await saveAttachment(name, bytes, open) : await stream(name, url, open))?.path ?? '';
+    } catch (reason) {
+      error = errorText(reason);
+      retrySave = () => void save(andOpen);
+      return true;
+    } finally { saving = false; received = null; }
+    if (ask && saved && !disposed) await visitSaved('launch', true);
     return true;
   }
 
@@ -193,6 +241,7 @@
   /** The name or the icon: take the file out and open it. */
   async function launch(): Promise<void> {
     if (timelineImage) { openOriginal(); return; }
+    if (saved && programPath(name)) return visitSaved('launch');
     if (rich && pdf && file?.type === 'file') {
       if (file.dataDeferred && !url) await load();
       // Bytes that do not start as a PDF lose the name on load, and leave as any other file.
@@ -220,10 +269,7 @@
       event.preventDefault();
       const item = previewItem();
       if (!item?.load) return;
-      saving = true;
-      void item.load().then(url => savePicture(url, item.name), reason => {
-        if (!disposed) error = errorText(reason);
-      }).finally(() => { saving = false; });
+      void savePicture(item.load, item.name);
       return;
     }
     if (file?.type === 'file' && file.dataDeferred) {
@@ -254,6 +300,7 @@
 
   async function load() {
       loading = true;
+      retrySave = null;
       error = ''; previewError = false; attempt++;
       if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = ''; }
       if (file?.type === 'file') { url = ''; body = null; }
@@ -380,15 +427,27 @@
     <button type="button" class="identity" onclick={launch} disabled={saving || loading || (!timelineImage && !url && !(file?.type === 'file' && file.dataDeferred))} title={saved || name}
       aria-label={fill(strings.chat.openFile, { name })} data-testid="artifact-launch">
       {#if image}<Image size={18} />{:else if video}<Film size={18} />{:else if audio}<Music2 size={18} />{:else}<FileText size={20} />{/if}
-      <span class="label"><span class="filename">{name}</span><small>{loading ? strings.artifacts.loading : saving ? strings.artifacts.saving : saved ? strings.artifacts.saved : [bytes(size), dimensions || (box ? `${box.width} × ${box.height}` : ''), duration ? millis(duration * 1000) : ''].filter(Boolean).join(' · ')}</small></span>
+      <span class="label"><span class="filename">{name}</span>
+        {#if transferring && received !== null}
+          <small class="transfer">{fill(strings.chat.openingProgress, { received: transferBytes(received), total: transferBytes(size) })} <strong>{percent(Math.min(100, Math.floor(100 * received / size)))}</strong></small>
+        {:else}
+          <small>{loading ? strings.artifacts.loading : saving ? strings.artifacts.saving : saved ? strings.artifacts.saved : [bytes(size), dimensions || (box ? `${box.width} × ${box.height}` : ''), duration ? millis(duration * 1000) : ''].filter(Boolean).join(' · ')}</small>
+        {/if}
+      </span>
     </button>
     {#if url || timelineImage || (file?.type === 'file' && file.dataDeferred)}
       {#if deferredImage && !timelineImage}<button class="ghost small" type="button" onclick={requestImage} data-testid="artifact-load-image"><span class="ui-label">{strings.artifacts.loadImage}</span></button>
       {:else if rich && previewable && !inlineMedia}<button class="ghost small" type="button" onclick={() => void togglePreview()} aria-expanded={expanded} data-testid="artifact-preview"><span class="ui-label">{strings.artifacts.preview}</span></button>{/if}
-      <a class="ghost small download" href={url || '#'} download={name} onclick={download} data-testid="artifact-download" aria-label={strings.artifacts.download} aria-disabled={saving || loading} title={strings.artifacts.download}>{#if saved}<Check size={16} />{:else}<Download size={16} />{/if}</a>
+      {#if saved && !saving}
+        <button type="button" class="ghost small download" onclick={() => void visitSaved('reveal')} aria-label={strings.chat.revealFile} title={strings.chat.revealFile}><FolderOpen size={16} /></button>
+      {/if}
+      <a class="ghost small download" href={url || '#'} download={name} onclick={download} data-testid="artifact-download" aria-label={strings.artifacts.download} aria-disabled={saving || loading} title={strings.artifacts.download}>{#if saved && !saving}<Check size={16} />{:else}<Download size={16} />{/if}</a>
     {/if}
   </div>
-  {#if error}<div class="error" role="alert"><p>{error}</p><button type="button" class="ghost small" onclick={timelineImage ? near : load} disabled={loading}><span class="ui-label">{strings.common.retry}</span></button></div>{/if}
+  {#if saving}
+    <progress aria-label={name} value={transferring ? received ?? 0 : undefined} max={size || 1}></progress>
+  {/if}
+  {#if error}<div class="error" role="alert"><p>{error}</p><button type="button" class="ghost small" onclick={retrySave ?? (timelineImage ? near : load)} disabled={loading || saving}><span class="ui-label">{strings.common.retry}</span></button></div>{/if}
 </section>
 {#if viewing}{@const view = viewing}<Deferred part={parts.ImageViewer} floating>{#snippet children(ImageViewer)}<ImageViewer items={view.items} index={view.index} onclose={() => viewing = null} />{/snippet}</Deferred>{/if}
 
@@ -418,6 +477,13 @@
   .clip.boxed video { width: 100%; height: 100%; min-width: 0; max-height: none; }
   .clip .enlarge { padding: 0; border: 0; color: inherit; }
   small { color: var(--color-muted-foreground); font-size: var(--text-xs); }
+  .transfer { font-variant-numeric: tabular-nums; }
+  .transfer strong { margin-inline-start: 6px; color: var(--color-accent); }
+  progress { order: 2; width: 100%; height: 4px; border: 0; accent-color: var(--color-accent); }
+  progress[value] { appearance: none; background: var(--color-accent-soft); }
+  progress::-webkit-progress-bar { background: var(--color-accent-soft); }
+  progress::-webkit-progress-value { background: var(--color-accent); }
+  progress::-moz-progress-bar { background: var(--color-accent); }
   .download { display: inline-flex; align-items: center; justify-content: center; min-height: var(--control); }
   .fallback-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
   .download-label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding-inline: 12px; color: var(--color-foreground); text-decoration: none; }
