@@ -135,6 +135,13 @@
    */
   const folders = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype && !touchScreen() && !linuxShell();
   let bar = $state<HTMLDivElement | undefined>(undefined);
+  let measuredHeight = $state(0);
+  // Applying the bar height resizes the observed field and attachment strip. Leave this resize cycle first.
+  $effect(() => {
+    const height = measuredHeight;
+    const frame = requestAnimationFrame(() => { barHeight = height; });
+    return () => cancelAnimationFrame(frame);
+  });
 
   let bound = $derived(store.openThread !== null);
   let contextUsed = $derived(store.openThread?.context ? contextPercent(store.openThread.context, store.settings ? effectiveCompaction(store.settings, store.openThread).autoCompact : null) : null);
@@ -358,7 +365,7 @@
 
 <svelte:window onstorage={(event) => { if (event.key === VOICE_STORAGE_KEY || event.key === null) voice.load(); }} />
 
-<div class="bar" data-composer-bar bind:this={bar} bind:offsetHeight={barHeight}>
+<div class="bar" data-composer-bar bind:this={bar} bind:offsetHeight={measuredHeight}>
   <!-- One "+" at the start: files, a file mention, a command and the draft's worktree. -->
   {#key `${key}:${store.draft?.projectId ?? ''}`}
   <ComposerOptions bind:this={options} worktree={!answering && store.draft && !store.composerStates.draft?.starting && draftRepository ? store.draft.worktree : null} {canAttach} attachKey={store.keyLabel('composer-attach')} onattach={() => picker?.click()} onattachfolder={folders ? () => folderPicker?.click() : undefined} onworktree={() => store.setDraftWorktree(!store.draft?.worktree)} {onmention} {oncommand} />

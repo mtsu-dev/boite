@@ -361,6 +361,24 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     await page.waitFor('document.querySelector("[data-testid=context-trigger]")');
     await page.settleAnimations();
     expect(await page.evaluate<number>('document.querySelector("[data-testid=context-trigger]").getBoundingClientRect().bottom')).toBeLessThanOrEqual(520);
+    // Wrapping and unwrapping the bar must not resize the field inside the observer callback.
+    const transitions = await page.evaluate<{ heights: number[]; errors: string[] }>(`(async () => {
+      const thread = (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread;
+      const bar = document.querySelector('[data-composer-bar]');
+      const heights = [], errors = [];
+      const onError = event => errors.push(event.message);
+      window.addEventListener('error', onError);
+      try {
+        for (const tokens of [10000, 190000]) {
+          thread.context = { tokens, window: 200000, at: Date.now() };
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          heights.push(bar.offsetHeight);
+        }
+      } finally { window.removeEventListener('error', onError); }
+      return { heights, errors };
+    })()`);
+    expect(transitions.heights[1]).toBeGreaterThan(transitions.heights[0]);
+    expect(transitions.errors).toEqual([]);
     await page.evaluate(`(async () => {
       (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = undefined;
       await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('en');
