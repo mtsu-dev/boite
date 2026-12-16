@@ -39,7 +39,7 @@ beforeAll(async () => {
   server = await startDevUi(port);
   url = `http://127.0.0.1:${port}/?fake=1&contactNotice=0`;
 }, 60_000);
-afterAll(async () => { await server?.close(); });
+afterAll(async () => { await server?.close(); }, 30_000);
 
 async function focusDraft(page: BrowserPage) {
   // A headless window may start unfocused, which correctly puts the app at rest.
@@ -123,7 +123,7 @@ describe('animated backgrounds', () => {
     await focusDraft(page);
     await settings(page, 'appearance', 'theme-light');
   }, 60_000);
-  afterAll(async () => { await page?.close(); });
+  afterAll(async () => { await page?.close(); }, 60_000);
 
   for (const scene of SCENES) {
     test(`${scene} fits the draft and responds to time and the pointer`, async () => {
