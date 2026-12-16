@@ -286,13 +286,23 @@ export const strings = {
     chatWidthWide: 'Wide',
     chatWidthFull: 'Full',
     backdrop: 'New conversation background',
-    backdropHint: 'An animated scene behind the empty new conversation screen on this device. A device that asks for reduced motion gets a still picture.',
+    backdropHint: 'Scenes on this device respond to your pointer or touch. Reduced motion keeps the scene still.',
     backdropOff: 'Off',
     backdropRandom: 'Random',
-    backdropGlyphs: 'Glyphs',
-    backdropCrates: 'Crates',
-    backdropTunnel: 'Tunnel',
-    backdropRelief: 'Contours',
+    backdropScenes: {
+      neon: 'Neon',
+      lake: 'Lake',
+      park: 'Park',
+      silk: 'Silk',
+      dial: 'Dial',
+      swell: 'Swell',
+      chrome: 'Chrome',
+      minidisc: 'MiniDisc',
+      aqua: 'Aqua',
+      memory: 'Memory',
+      riviera: 'Riviera',
+      echoes: 'Echoes'
+    },
     /** One plain line under the chat width row: what the chosen width does. */
     /** A paragraph in a small window under the chat width row, set at the width picked or pointed at. */
     /** The width preview's small conversation: a question, then a reply set at the width picked. */
