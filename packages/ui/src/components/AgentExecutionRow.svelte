@@ -26,7 +26,7 @@
 
 <span class="execution" class:compact>
   <span class="avatar" class:generic={!route} role={route ? 'img' : undefined} aria-label={route?.maker} title={route?.maker}>
-    {#if route}<ProviderLogo providerId={route.logo} size={20} />{:else}<Workflow size={16} strokeWidth={1.75} />{/if}
+    {#if route}<ProviderLogo providerId={route.logo} size={compact ? 17 : 20} />{:else}<Workflow size={16} strokeWidth={1.75} />{/if}
     {#if mark}<StatusMark {...mark} corner />{/if}
   </span>
   <span class="member-main">
@@ -68,14 +68,20 @@
   .meta { display: grid; justify-items: end; gap: 6px; padding-top: 2px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .outcome { font-weight: 500; }
   .outcome[data-status='error'], .outcome[data-status='failed'], .outcome[data-status='interrupted'] { color: var(--color-danger); }
-  .compact { grid-template-columns: auto minmax(0, 1fr); }
-  .compact .title { align-items: baseline; flex-wrap: wrap; gap: var(--space-1); line-height: 1.25; }
+  /*
+   * A card in a graph is narrow: the logo sits beside the title alone, and
+   * the route and the status lines run the card's full width under them,
+   * wrapping rather than cutting a word.
+   */
+  .compact { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 9px; }
+  .compact .avatar { width: 28px; height: 28px; }
+  .compact .member-main { display: contents; }
+  .compact .title { grid-column: 2; align-items: baseline; flex-wrap: wrap; gap: var(--space-1); line-height: 1.3; }
   .compact .title > .ui-label:first-child { overflow: visible; overflow-wrap: anywhere; white-space: normal; text-box: normal; }
-  .compact .route { flex-wrap: wrap; gap: 4px; }
+  .compact .route { grid-column: 1 / -1; flex-wrap: wrap; gap: 5px 6px; }
   .compact .route > .model { text-box: normal; padding: 0; margin: 0; }
   .compact .effort { text-box: normal; line-height: 1; }
-  /* One line in a narrow card too: the token count gives way first, with an ellipsis. */
-  .compact .meta { grid-column: 2; min-width: 0; display: flex; gap: 6px; padding-top: var(--space-2); overflow: hidden; }
+  /* No clip: the labels' ink room runs past this box, and a clip cut the tails of their letters. */
+  .compact .meta { grid-column: 1 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px 10px; padding-top: 0; }
   .compact .meta > * { flex: none; }
-  .compact .meta > .tokens { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 </style>

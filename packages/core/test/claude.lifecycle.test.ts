@@ -359,6 +359,36 @@ describe('claude driver', () => {
     expect(thread.status).toBe('error');
   });
 
+  test('a resumed CLI compacting before its init outlasts the start deadline', async () => {
+    const client = await harness.connect();
+    const threadId = await claudeThread(client);
+    // Claude Code 2.1.346 runs a `/compact` prompt before it says init (probed
+    // 2026-12-14: `status: compacting` at 0.6 s, init at 67 s on a large session).
+    scripted((fake, options) => {
+      if (options.resume !== 'sess-big') {
+        fake.emit(init('sess-big'));
+        fake.emit(assistant('sess-big', [{ type: 'text', text: 'first answer' }]));
+        fake.emit(success('sess-big'));
+        fake.end();
+        return;
+      }
+      fake.emit(sdk({ type: 'system', subtype: 'status', status: 'compacting', session_id: 'sess-big' }));
+      setTimeout(() => {
+        fake.emit(sdk({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: 'sess-big' }));
+        fake.emit(init('sess-big'));
+        fake.emit(success('sess-big'));
+      }, 600);
+    }, undefined, undefined, { startDeadlineMs: 200 });
+
+    expect(await runTurn(client, threadId, 'first question')).toBe('done');
+    expect(await runTurn(client, threadId, '/compact')).toBe('done');
+    // The compaction ran on the saved session: nothing was replayed on a fresh one.
+    expect(calls.map((call) => call.options.resume ?? null)).toEqual([null, 'sess-big']);
+    const thread = await client.call('threads.get', { threadId });
+    expect(thread.sessionId).toBe('sess-big');
+    expect(thread.messages.flatMap((message) => message.parts).some((part) => part.type === 'error')).toBe(false);
+  });
+
   test('a CLI that answers while it is stopped for a missed start cannot start the retry before it exited', async () => {
     const client = await harness.connect();
     const threadId = await claudeThread(client);

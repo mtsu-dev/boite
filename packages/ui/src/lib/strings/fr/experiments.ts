@@ -35,6 +35,10 @@ export const fr: Translation = {
       title: 'Flux en direct de l’appareil',
       hint: 'Le panneau Appareil affiche en vidéo un téléphone Android branché à cette machine via scrcpy, et lui envoie les touchers, les touches, le texte et le presse-papiers. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
     },
+    'codex-computer-use': {
+      title: 'Codex Computer Use',
+      hint: 'Permet aux agents d’utiliser le Codex Computer Use officiel de l’app ChatGPT sur Windows et macOS pour boite desktop ; sous Windows, il prend la souris et le clavier pendant qu’un agent agit. S’applique à cette machine. Pas encore prêt pour un usage quotidien'
+    },
     'raw-audio': {
       title: 'Audio brut',
       hint: 'Un modèle qui accepte le son reçoit l\'enregistrement lui-même en note vocale, et entend votre ton en plus de vos mots. Choisissez-le par appareil avec Audio brut dans Réglages, Voix. Pas encore prêt pour un usage quotidien'

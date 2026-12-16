@@ -29,7 +29,9 @@ export interface Device {
 
 export type Policy = Pick<ContactTailscale, 'policy' | 'policyFix'>;
 
-class TailscaleFailure extends Error {}
+class TailscaleFailure extends Error {
+  constructor(message: string, readonly status?: number) { super(message); }
+}
 
 export function checkApiKey(value: unknown): string {
   if (typeof value !== 'string' || !/^tskey-[A-Za-z0-9_-]{10,200}$/.test(value.trim())) {
@@ -38,14 +40,25 @@ export function checkApiKey(value: unknown): string {
   return value.trim();
 }
 
+export const DEVICE_CACHE_MS = 60_000;
+
 export class TailscaleClient {
-  constructor(private readonly dataDir: string, private readonly fetcher: Fetch = (input, init) => fetch(input, init)) {}
+  #keyVersion = 0;
+  #deviceCache: { ip: string; at: number; device: Device } | null = null;
+
+  constructor(
+    private readonly dataDir: string,
+    private readonly fetcher: Fetch = (input, init) => fetch(input, init),
+    private readonly now: () => number = () => Date.now(),
+  ) {}
 
   private file(): string { return join(this.dataDir, KEY_FILE); }
 
   hasKey(): boolean { return existsSync(this.file()); }
 
   setKey(key: string | null): void {
+    this.#keyVersion += 1;
+    this.#deviceCache = null;
     if (key === null) { rmSync(this.file(), { force: true }); return; }
     const checked = checkApiKey(key);
     rmSync(this.file(), { force: true });
@@ -58,6 +71,7 @@ export class TailscaleClient {
 
   /** One call to the API. The failure names the path and status, never the key. */
   private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+    const version = this.#keyVersion;
     const key = this.key();
     if (key === null) throw new TailscaleFailure('no Tailscale API key stored');
     let response: Response;
@@ -72,14 +86,17 @@ export class TailscaleClient {
     } catch {
       throw new TailscaleFailure(`Tailscale API ${method} ${path} did not answer`);
     }
-    if (!response.ok) throw new TailscaleFailure(`Tailscale API ${method} ${path} answered ${response.status}`);
-    const text = await response.text();
+    const text = response.ok ? await response.text() : '';
+    if (version !== this.#keyVersion) throw new TailscaleFailure('Tailscale API key changed during the request');
+    if (!response.ok) throw new TailscaleFailure(`Tailscale API ${method} ${path} answered ${response.status}`, response.status);
     try { return text ? JSON.parse(text) as unknown : null; } catch { throw new TailscaleFailure(`Tailscale API ${method} ${path} answered something other than JSON`); }
   }
 
   /** This machine in the tailnet, found by its tailnet address. */
   async device(ip: string): Promise<Device> {
+    const version = this.#keyVersion;
     const answer = await this.call('GET', '/tailnet/-/devices') as { devices?: unknown } | null;
+    if (version !== this.#keyVersion) throw new TailscaleFailure('Tailscale API key changed during device lookup');
     const devices = Array.isArray(answer?.devices) ? answer.devices as Record<string, unknown>[] : [];
     for (const raw of devices) {
       const addresses = Array.isArray(raw['addresses']) ? raw['addresses'].filter((a): a is string => typeof a === 'string') : [];
@@ -87,7 +104,9 @@ export class TailscaleClient {
       const id = typeof raw['nodeId'] === 'string' ? raw['nodeId'] : typeof raw['id'] === 'string' ? raw['id'] : null;
       const name = typeof raw['name'] === 'string' ? raw['name'].replace(/\.$/, '').toLowerCase() : null;
       if (id === null || name === null || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) break;
-      return { id, name, addresses, tags: Array.isArray(raw['tags']) ? raw['tags'].filter((t): t is string => typeof t === 'string') : [] };
+      const device: Device = { id, name, addresses, tags: Array.isArray(raw['tags']) ? raw['tags'].filter((t): t is string => typeof t === 'string') : [] };
+      this.#deviceCache = { ip, at: this.now(), device };
+      return device;
     }
     throw new TailscaleFailure(`this machine (${ip}) is not among the tailnet's devices`);
   }
@@ -105,6 +124,22 @@ export class TailscaleClient {
     if (!this.hasKey()) return { status: 'manual', reason: 'No Tailscale API key is stored: share this machine with the invitee from the Tailscale admin console.' };
     if (ip === null) return { status: 'manual', reason: 'This machine is not on a tailnet.' };
     try {
+      const cached = this.#deviceCache !== null && this.#deviceCache.ip === ip && this.now() - this.#deviceCache.at < DEVICE_CACHE_MS
+        ? this.#deviceCache.device
+        : null;
+      if (cached !== null) {
+        try {
+          return { status: 'created', url: await this.createShare(cached.id) };
+        } catch (cachedError) {
+          // A timeout may already have created a share. Retry only a missing device.
+          if (!(cachedError instanceof TailscaleFailure) || cachedError.status !== 404) throw cachedError;
+          this.#deviceCache = null;
+          // Refresh once in case this node was re-registered under a new id; rethrow original error if unchanged.
+          const fresh = await this.device(ip);
+          if (fresh.id === cached.id) throw cachedError;
+          return { status: 'created', url: await this.createShare(fresh.id) };
+        }
+      }
       return { status: 'created', url: await this.createShare((await this.device(ip)).id) };
     } catch (error) {
       return { status: 'manual', reason: `The share could not be created (${messageOf(error)}): share this machine from the Tailscale admin console.` };
@@ -121,11 +156,17 @@ export class TailscaleClient {
     let value: ContactTailscale = { fqdn: null, apiKey, policy: 'unknown' };
     if (ip === null) return value;
     if (apiKey) {
-      try {
-        const device = await this.device(ip);
-        value = { fqdn: device.name, apiKey, ...evaluatePolicy(await this.policy(), device, port) };
-      } catch (error) {
-        warn(`contacts: the Tailscale API could not be read: ${messageOf(error)}`);
+      const [deviceResult, policyResult] = await Promise.allSettled([this.device(ip), this.policy()]);
+      if (deviceResult.status === 'fulfilled') {
+        const device = deviceResult.value;
+        if (policyResult.status === 'fulfilled') {
+          value = { fqdn: device.name, apiKey, ...evaluatePolicy(policyResult.value, device, port) };
+        } else {
+          warn(`contacts: the Tailscale API could not be read: ${messageOf(policyResult.reason)}`);
+          value = { fqdn: device.name, apiKey, policy: 'unknown' };
+        }
+      } else {
+        warn(`contacts: the Tailscale API could not be read: ${messageOf(deviceResult.reason)}`);
       }
     }
     return value.fqdn === null ? { ...value, fqdn: await magicName(ip) } : value;

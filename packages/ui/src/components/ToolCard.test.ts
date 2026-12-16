@@ -243,3 +243,56 @@ test('a command\'s one diff keeps its heading, since the command does not name t
   query<HTMLButtonElement>('[data-testid=tool-toggle]').click(); flushSync();
   expect(document.querySelector('[data-testid=diff-view] .path')).toBeNull();
 });
+
+/** 3,200 lines, 97,780 characters: empty lines, CRLF and markup Svelte must escape. */
+const LONG_OUTPUT = Array.from({ length: 800 }, (_, i) =>
+  `<b class="x">${i}</b> & &amp; "quoted" 'single' ${'='.repeat(i % 50)}\r\n\n` +
+  `[build ${String(i).padStart(6, '0')}] <script>alert(${i})</script> ok\n\r\n`).join('');
+
+function openOutput(output: string, status: 'done' | 'running' = 'done'): HTMLPreElement {
+  running = mount(ToolCard, { target: document.body, props: { name: 'Bash', input: { command: 'build' }, output, status } });
+  flushSync();
+  query<HTMLButtonElement>('[data-testid=tool-toggle]').click(); flushSync();
+  return query<HTMLPreElement>('[data-testid=tool-output]');
+}
+
+/** Svelte's block anchor is a comment: what draws is elements and text. */
+function textNodes(pre: HTMLPreElement): Node[] {
+  return Array.from(pre.childNodes).filter((node) => node.nodeType !== Node.COMMENT_NODE);
+}
+
+test('a long finished output is drawn in chunks of whole lines with the same text', () => {
+  vi.spyOn(CSS, 'supports').mockImplementation(((property: string) => property === 'content-visibility') as typeof CSS.supports);
+  expect(LONG_OUTPUT.length).toBe(97_780);
+  const pre = openOutput(LONG_OUTPUT);
+  expect(pre.textContent).toBe(LONG_OUTPUT);
+  const chunks = Array.from(pre.children) as HTMLElement[];
+  expect(chunks).toHaveLength(13);
+  // Escaped: the only elements are the chunks, each holding one text node.
+  expect(pre.querySelectorAll('*')).toHaveLength(13);
+  expect(chunks.every((chunk) => chunk.childNodes.length === 1 && chunk.firstChild?.nodeType === Node.TEXT_NODE)).toBe(true);
+  for (const chunk of chunks.slice(0, -1)) {
+    const text = chunk.textContent!;
+    // Cut on the first line feed past 8,000 characters, which stays in its chunk.
+    expect(text.indexOf('\n', 8_000)).toBe(text.length - 1);
+    expect(chunk.style.getPropertyValue('contain-intrinsic-block-size')).toBe(`auto ${text.split('\n').length - 1}lh`);
+  }
+  vi.restoreAllMocks();
+});
+
+test('short, live, unbroken output or an engine without content-visibility keeps one text node', () => {
+  const supports = vi.spyOn(CSS, 'supports').mockImplementation(((property: string) => property === 'content-visibility') as typeof CSS.supports);
+  const unbroken = 'x'.repeat(70_000);
+  for (const [output, status] of [['short\n'.repeat(100), 'done'], [LONG_OUTPUT, 'running'], [unbroken, 'done']] as const) {
+    const pre = openOutput(output, status);
+    expect(textNodes(pre)).toHaveLength(1);
+    expect(pre.textContent).toBe(output);
+    unmount(running!, { outro: false });
+    running = null;
+  }
+  supports.mockReturnValue(false);
+  const pre = openOutput(LONG_OUTPUT);
+  expect(textNodes(pre)).toHaveLength(1);
+  expect(pre.textContent).toBe(LONG_OUTPUT);
+  vi.restoreAllMocks();
+});

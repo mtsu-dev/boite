@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { AccountQuota } from '@boite/contracts';
-import { shownWindows } from './quota-display';
+import { creditWindow, shownWindows } from './quota-display';
 
 const at = 1_800_000_000_000;
 const row: AccountQuota = {
@@ -32,4 +32,19 @@ test('native ids and labels count as weekly', () => {
   }
   const model = [{ id: 'five_hour', label: '5 hours', usedPercent: 0, resetsAt: null }, { id: 'model:Opus', label: 'Opus weekly', usedPercent: 0, resetsAt: null }];
   expect(shownWindows({ ...row, windows: model }).primary?.id).toBe('five_hour');
+});
+
+test('a credit with a known share is a bar, a balance with no ceiling is not', () => {
+  const credit = { id: 'budget', label: 'Budget', unit: 'USD', remaining: null, limit: null, used: null };
+  // A share in percent, as a monthly budget is reported, with its reset.
+  expect(creditWindow({ ...credit, unit: '%', remaining: 62, used: 38, resetsAt: at })).toEqual({ id: 'budget', label: 'Budget', usedPercent: 38, resetsAt: at });
+  expect(creditWindow({ ...credit, unit: '%', remaining: 62 })?.usedPercent).toBe(38);
+  // An amount against its limit, from what is used or from what is left.
+  expect(creditWindow({ ...credit, limit: 20, used: 15 })?.usedPercent).toBe(75);
+  expect(creditWindow({ ...credit, limit: 20, remaining: 5 })?.usedPercent).toBe(75);
+  expect(creditWindow({ ...credit, limit: 20, used: 30 })?.usedPercent).toBe(100);
+  expect(creditWindow({ ...credit, remaining: 5 })).toBeNull();
+  expect(creditWindow({ ...credit, limit: 0, used: 0 })).toBeNull();
+  // The gateway already sends that allowance as a window: one bar, not two.
+  expect(creditWindow({ ...credit, limit: 20, used: 15 }, [{ id: 'budget', label: 'Budget', usedPercent: 75, resetsAt: null }])).toBeNull();
 });

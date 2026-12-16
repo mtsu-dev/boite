@@ -6,6 +6,7 @@
   import { fill, strings } from '../lib/strings';
   import { decisionTail } from '../lib/decision-tail.svelte';
   import { ignoreQuestions, pickOption, releaseWaiting, replyOf, repliesOf, sendAnswer, writeAnswer } from '../lib/question-reply.svelte';
+  import { choiceDigit } from '../lib/focus';
   import { openQuestionPage } from '../lib/question-page';
   import { settingHeading } from '../lib/setting-requests';
   import { teamHeading } from '../lib/team-requests';
@@ -121,10 +122,10 @@
    * a dialog or a button keeps its own.
    */
   function onkeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target && target !== document.body && (target.isContentEditable || target.closest('input, textarea, select, button, a, summary, [role=dialog], [role=menu], [role=listbox], [role=option]'))) return;
-    if (shown && plain(shown) && questionOpen && pickOption(store, shown, event.key)) event.preventDefault();
+    if (shown && plain(shown) && questionOpen && pickOption(store, shown, choiceDigit(event) ?? '')) event.preventDefault();
   }
 </script>
 

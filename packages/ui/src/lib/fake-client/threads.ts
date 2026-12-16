@@ -4,6 +4,7 @@ import { fakeContextModeOn } from './context-mode';
 import { startAutoGoal, startsAutoGoal } from './activity';
 import { createFakeThread, publishFakeThread, writeFakeFork } from './create-thread';
 import { trustContactMail } from './contact-hold';
+import { fakeJobWake, fakeJobWakesStopped } from './job-wakes';
 import { dismissMergedPr } from './merged-pr-archive';
 import { agentDoneMethods, markThreadRead, readAgentDone } from './agent-done';
 import { assertIdleFamily } from './completion';
@@ -379,7 +380,8 @@ export function threadMethods(ctx: FakeContext) {
       }
       if (ctx.threads.get(thread.id) !== thread) throw ctx.notFound('thread', thread.id);
       if (version !== (thread.selectionVersion ?? 0)) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'the model selection changed; review the selected model and send again' });
-      if (changedModel || speed !== (thread.speed ?? null)) checkSpeed(ctx, nextProviderId, nextAccountId, model, speed);
+      if ((changedModel || speed !== (thread.speed ?? null)) && params.speed !== undefined) params = { ...params, speed: checkSpeed(ctx, nextProviderId, nextAccountId, model, speed) };
+      else if (changedModel) checkSpeed(ctx, nextProviderId, nextAccountId, model, speed);
       // As the core: a mochi's thread takes only a route its settings allow. After the await, so a settings save that moves it is in first.
       if (changedModel) ctx.agents.assertPick(thread.id, { providerId: nextProviderId, accountId: nextAccountId, model });
       const selected = resolveModelSelection(modelsOf(ctx, nextProviderId, nextAccountId), model, effort);
@@ -562,6 +564,7 @@ export function threadMethods(ctx: FakeContext) {
       trustContactMail(ctx, params.threadId);
       return { ok: true };
     },
+    'threads.jobWake': async (params) => fakeJobWake(ctx, params),
     'threads.subscribe': async (params) => {
       // The core runs `threads.require` first, so an unknown id is a NotFound.
       ctx.thread(params.threadId);
@@ -751,7 +754,9 @@ export function threadMethods(ctx: FakeContext) {
       if (cancelLimitRetry(thread, 'the user stopped the thread') || plannedRetry) { thread.retry = null; ctx.touch(thread); }
       const unwatched = thread.pullRequestWatches?.length ?? 0;
       if (unwatched > 0) { thread.pullRequestWatches = []; ctx.emit('thread.updated', structuredClone(toSummary(thread))); }
-      const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0;
+      // As the core's `stopThreadWork`: a dropped job wake counts as stopped work.
+      const wakeDropped = fakeJobWakesStopped(ctx, thread.id);
+      const stopped = await (targetedStop ?? ctx.stopTurn(params.threadId)) || childrenStopped > 0 || plannedRetry || unwatched > 0 || wakeDropped;
       // As the core: Stop on an idle thread ends what it still runs in the background.
       if (!stopped && (thread.background?.length ?? 0) > 0) {
         ctx.setBackground(thread, [], 'session-ended');

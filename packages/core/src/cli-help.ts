@@ -1,7 +1,7 @@
 import { AGENT_PICTURE_MAX_BYTES, AGENT_SETTING_KEYS } from '../../contracts/src/agent-setting-requests.ts';
 import { SETTINGS_PAGES } from '../../contracts/src/setting-requests.ts';
 import { ShortUsage, Usage } from './cli-args.ts';
-import { BUILTIN_COMMANDS, BOT_HELP, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
+import { BUILTIN_COMMANDS, BOT_HELP, GUESSED_COMMANDS, CONTROL_HELP, PLUGIN_HELP } from './cli-commands.ts';
 import type { CliIo } from './cli.ts';
 import { CORE_VERSION } from './version.ts';
 
@@ -28,8 +28,8 @@ export const USAGE = `usage: boite <command> [args] [--json]
   projects recoveries            list files kept after worktree removal, owner only
 ${CONTROL_HELP}
   attach <file>                  publish a file in chat, up to 512 MB
-  proof <message-id> <output-line> <unchecked> [capture]
-                                 publish verification from a recorded command
+  proof <output-line> <unchecked> [capture]
+                                 publish the newest command output holding that line
   show <file>[:line]             open a file in the panel, at a line
   diff [file]                    open the changes, or one file's diff
   browse <url>                   open a url in a new tab of this conversation's browser
@@ -38,8 +38,8 @@ ${CONTROL_HELP}
                                  user's Device panel, capture and drive it
   window help                    capture a desktop window (Unity, a game) as a PNG
                                  or a contact sheet, or show it in the Window panel
-  desktop help                   a private virtual desktop (Linux) to run GUI apps
-                                 and drive them through agent-desktop
+  desktop help                   a desktop for GUI apps, driven by agent-desktop or
+                                 the ChatGPT app's Codex Computer Use
   pr list|refresh                this conversation's linked pull requests
   pr link|unlink <url>           attach or remove a PR link; does not change GitHub
   pr watch [<url|number>]        wake on checks, reviews, comments, conflicts
@@ -141,8 +141,9 @@ ${PLUGIN_HELP}
   threads find <words>           locate threads by words of their chat, title,
                                  project, branch or model
   threads read <thread>          its conversation (--last <n>, --before <ms>; --entry <id> --offset <n>: the rest of a cut entry; --entry <id> --tool <id> [--offset <n>]: your own thread's tool output)
-  threads send <thread> <text>   message it; --wait blocks for its answer
-  threads reply <message-id> <text>
+  send <to> <text>               write to a thread or your parent, steer a subagent
+                                 or answer a message id. --wait waits for a coordination
+                                 reply only. Use delegate wait for a child's result.
   threads log <thread>           what you and that thread said to each other
   threads wait [thread]          the next message (--timeout <s>, default 90)
   threads inbox                  every exchange and its delivery state
@@ -154,7 +155,7 @@ ${PLUGIN_HELP}
   contacts [help]                the Contacts mochi's own commands
 ${BOT_HELP}
   team <command>                 a mochi's teams: post, read, propose (boite team help)
-  --request-id <id>              reuse to retry threads send|reply or delegate spawn|send
+  --request-id <id>              reuse to retry send or delegate spawn
   delegate models                models, reasoning levels and speeds a subagent can use
                                  (--refresh: read again; --machine <name>: another
                                  machine's, for thread new or spawn --machine --model)
@@ -178,9 +179,6 @@ ${BOT_HELP}
                                  from zero (--send-changes sends them what changed,
                                  --request-file <path> replaces the request)
   delegate council table <id>    the "Council review" section with every round's scores
-  delegate send <thread-id> <text>
-                                 steer or reuse a subagent, or ask the parent;
-                                 to a subagent that asks something, the answer
   delegate stop [thread-id]      stop one subagent or council (cnl_...), or all of them
   delegate resume [thread-id]    continue stopped subagents, or one, and the
                                  workflows a pause or a restart held
@@ -196,6 +194,7 @@ ${BOT_HELP}
   workflow show <run-id> [<step-or-execution>|--details]
                                  status by default, a selected result or the full run on request
   workflow extend <run-id> <steps>
+  workflow edit|skip|continue <run-id> ...
   workflow pause|resume|stop <run-id>
   workflow retry <run-id> [step]
   workflow output <json>         a step's structured result, checked on the spot
@@ -242,6 +241,7 @@ function usageEntries(command: string, action?: string): string[] {
 
 export async function cliHelp([command, action]: string[], version = CORE_VERSION): Promise<string> {
   if (command === undefined) return USAGE;
+  if (Object.hasOwn(GUESSED_COMMANDS, command)) throw new ShortUsage(`unknown command ${command}: it is ${GUESSED_COMMANDS[command]}`);
   if (!BUILTIN_COMMANDS.has(command)) throw new Usage(`unknown command ${command}`);
   if (command === 'device') return (await families()).deviceHelp(version);
   if (Object.hasOwn(FAMILY_HELP, command)) return (await families())[FAMILY_HELP[command as keyof typeof FAMILY_HELP]];

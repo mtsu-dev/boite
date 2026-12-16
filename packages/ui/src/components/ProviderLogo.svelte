@@ -4,18 +4,21 @@
   /**
    * The provider's own mark in its own colours, or its initial in
    * `currentColor` when nothing is drawn for that id. The tile around it
-   * carries the name.
+   * carries the name. `name` is what a gateway calls the service behind a
+   * route whose id is its owner's own word: it picks the mark, or the initial.
    */
   let {
     providerId,
+    name,
     size = 18
   }: {
     providerId: string;
+    name?: string;
     size?: number;
   } = $props();
 
-  let logo = $derived(providerLogoOf(providerId));
-  let initial = $derived((providerId.trim()[0] ?? '?').toUpperCase());
+  let logo = $derived(providerLogoOf(providerId, name));
+  let initial = $derived(((name ?? providerId).trim()[0] ?? '?').toUpperCase());
 </script>
 
 {#if logo}

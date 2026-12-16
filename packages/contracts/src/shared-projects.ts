@@ -10,6 +10,8 @@ export interface ContactCapabilities {
   sharedProjects?: typeof SHARED_PROJECT_VERSION;
   /** The peer preserves server-attested contact-human letters instead of treating them as owner input. */
   humanLetters?: 1;
+  /** Owner-to-owner messages without a project, thread or agent. */
+  directMessages?: 1;
   /** The peer routes requests through its Contacts bot and keeps relations (`ContactRelation`). */
   contactsBot?: 1;
   /**
@@ -25,6 +27,8 @@ export interface ContactCapabilities {
    * dialing the Bots host itself.
    */
   guestSeat?: 1;
+  /** Can confirm a lost contact.move receipt over the surviving link. */
+  moveCheck?: 1;
 }
 
 /**

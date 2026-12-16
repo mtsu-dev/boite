@@ -17,6 +17,7 @@
   import { hasUnsentDraft } from '../lib/composer-queue';
   import { threadState } from '../lib/thread-state';
   import { openExternal } from '../lib/links';
+  import { isMac } from '../lib/keybindings';
   import { agentLabel, ago, exactTime } from '../lib/format';
   import { wordFit } from '../lib/word-fit';
   import ProjectTile from './ProjectTile.svelte';
@@ -97,10 +98,10 @@
   {#if draft}<span class="draft" data-testid="thread-draft" title={strings.sidebar.unsentDraft} aria-label={strings.sidebar.unsentDraft}><PencilLine size={12} /></span>{/if}
   {#if thread.pinned}<span class="pin"><Pin size={12} /></span>{/if}
   {#if pullRequest}
-    <!-- No link inside the row's button: a click on the mark opens the pull request, the keyboard opens the thread. -->
+    <!-- No link inside the row's button: a click on the mark opens the pull request, and Alt+Enter on the row (ThreadCard.svelte). -->
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <span class="pr {pullRequest.state.toLowerCase()}" data-testid="thread-pr" data-state={pullRequest.state}
-      title={thread.branch ? `${prLabel}\n${thread.branch}` : prLabel} aria-label={prLabel} onclick={openPullRequest}>
+      title={[prLabel, thread.branch, fill(strings.sidebar.pullRequestKey, { key: isMac() ? 'Option+Enter' : 'Alt+Enter' })].filter(Boolean).join('\n')} aria-label={prLabel} onclick={openPullRequest}>
       {#if pullRequest.state === 'MERGED'}<GitMerge size={12} aria-hidden="true" />{:else if pullRequest.state === 'CLOSED'}<GitPullRequestClosed size={12} aria-hidden="true" />{:else}<GitPullRequest size={12} aria-hidden="true" />{/if}<span class="ui-label">#{pullRequest.number}</span>
     </span>
   {/if}

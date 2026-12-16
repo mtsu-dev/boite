@@ -19,6 +19,12 @@ export const strings = {
     linked: 'Linked', existing: 'Already linked', blocked: 'Needs attention',
     linkFailure: 'Some global instruction files could not be linked or restored. Check the errors below, then try again.',
     linkErrorDetails: 'Technical details',
+    /** The rows of each agent's own skills folder, for agents installed or set up on this machine. */
+    skillLinks: 'Skills in each agent',
+    skillLinksHint: 'Link puts the brain\'s missing skills in that agent\'s own skills folder, so it finds them outside Boite too. Folders already there stay as they are.',
+    skillsMissing: '{count} missing', skillsComplete: 'All there',
+    linkSkills: 'Link', linkSkillsLabel: 'Link the {count} missing skills into {agent}',
+    skillsWindows: 'Windows refused these links. Turn on Developer Mode (press Win+R, open ms-settings:developers), then press Link again.',
     /** Once, when the brain folder has no AGENTS.md the harness files can link to. */
     noAgentsMd: 'This brain folder has no AGENTS.md to share. Add one at the top of the folder (a text file of at most 64 KB), or turn Global AGENTS.md off.',
     /** Under a switch greyed while automatic sharing is off. */

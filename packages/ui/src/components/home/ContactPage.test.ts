@@ -208,3 +208,63 @@ test('a contact this machine dials shows its address, which the owner changes; o
   await settle();
   expect(document.querySelector<HTMLInputElement>('[data-testid=contact-address-input]')!.value).toBe('ftp://dana-desk.tail9c1e.ts.net');
 });
+
+test('the owner can send privately and changing to an agent conversation never reuses a personal draft', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact = view.state!.contacts[0]!;
+  const topic = view.state!.relations![0]!;
+  component = mount(ContactPage, { target: document.body, props: { view, contact, now: Date.now() } });
+  await settle();
+  const editor = () => document.querySelector<HTMLTextAreaElement>('[data-testid="contact-chat"] textarea')!;
+  const type = (text: string) => {
+    editor().value = text;
+    editor().dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  };
+  type('Private note');
+  button('[data-testid="contact-chat"] button[type="submit"]').click();
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="contact-chat"] [role="log"]')?.textContent).toContain('Private note'));
+  const history = await client.call('contacts.history', { coreId: contact.coreId });
+  expect(history.messages).toMatchObject([{ text: 'Private note', direction: 'out', status: 'pending' }]);
+  type('For your eyes only');
+  button(`[data-testid="contact-topic-${topic.id}"]`).click();
+  await settle();
+  expect(editor().value).toBe('');
+  expect(document.querySelector('[data-testid="contact-chat"]')!.textContent).not.toContain('Private note');
+  expect((await client.call('collaboration.get', { threadId: topic.local.threadId })).messages.some(row => row.text === 'Private note')).toBe(false);
+  type('For this thread');
+  button('[data-testid=contact-private]').click();
+  await settle();
+  expect(editor().value).toBe('For your eyes only');
+  button(`[data-testid="contact-topic-${topic.id}"]`).click();
+  await settle();
+  expect(editor().value).toBe('For this thread');
+});
+
+test('after a long disconnection the earlier page fills the gap before the latest messages', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  workspace.active = store;
+  const view = contactsOf(store);
+  await view.refresh();
+  const contact = view.state!.contacts[0]!;
+  const send = (index: number) => client.call('contacts.message', {
+    coreId: contact.coreId, requestId: `note-${index}`, text: `Note #${index}.`
+  });
+  await send(1);
+  component = mount(ContactPage, { target: document.body, props: { view, contact, now: Date.now() } });
+  const history = () => document.querySelector('[data-testid="contact-chat"] [role="log"]')!;
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #1.'));
+  store.connection = 'closed';
+  await settle();
+  for (let index = 2; index <= 45; index++) await send(index);
+  store.connection = 'ready';
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #45.'));
+  const earlier = history().querySelector('button');
+  expect(earlier).not.toBeNull();
+  earlier!.click();
+  await vi.waitFor(() => expect(history().textContent).toContain('Note #2.'));
+  expect(history().textContent?.match(/Note #\d+\./g)).toHaveLength(45);
+});

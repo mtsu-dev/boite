@@ -27,7 +27,7 @@
   }
 
   /** The range, measure and filters picked, kept with the answers: Usage opens again where it was left. */
-  type UsageChoices = { range: UsageRange; metric: UsageMetric; breakdown: 'model' | 'day'; provider: string | null; scope: string | null; project: unknown };
+  type UsageChoices = { range: UsageRange; metric: UsageMetric; breakdown: 'model' | 'day'; provider: string | null; scope: string | null; project: unknown; whips: boolean };
   const usageChoices = new WeakMap<Store, UsageChoices>();
 </script>
 
@@ -66,6 +66,8 @@
   import ProviderLogo from './ProviderLogo.svelte';
   import UsageChart from './UsageChart.svelte';
   import UsageThreadPage from './UsageThreadPage.svelte';
+  import WhipStats from './WhipStats.svelte';
+  import { featureOn } from '../lib/features.svelte';
 
   let { store, showTitle = true, onopenthread }: { store: Store; showTitle?: boolean; onopenthread?: () => void } = $props();
 
@@ -80,6 +82,8 @@
   let range = $state<UsageRange>(kept?.range ?? 30);
   let metric = $state<UsageMetric>(kept?.metric ?? 'tokens');
   let breakdown = $state<'model' | 'day'>(kept?.breakdown ?? 'model');
+  /** The Whip's tally in place of the usage: the range and the machine still apply. */
+  let whips = $state(kept?.whips ?? false);
   let provider = $state<string | null>(kept?.provider ?? null);
   /** `ALL` reads every connected machine, the default; null follows the machine the window is on. */
   let scope = $state<string | null>(kept ? kept.scope : ALL);
@@ -237,6 +241,8 @@
     void provider;
     void project;
     void refreshes;
+    // The Whip's tally reads its own answers: the usage is read again when it is back.
+    if (whips) return;
     // One machine reloads on its own client; the whole workspace when a machine joins or leaves it.
     const from = sources;
     for (const source of from) void source.store.client;
@@ -245,6 +251,7 @@
   });
 
   $effect(() => {
+    if (whips) return;
     const watched = sources.flatMap((source) => source.store.client ? [{ source, client: source.store.client }] : []);
     if (watched.length === 0) return;
     const timers = new Map<Machine, ReturnType<typeof setTimeout>>();
@@ -257,7 +264,7 @@
   });
 
   $effect(() => {
-    usageChoices.set(store, { range, metric, breakdown, provider, scope, project });
+    usageChoices.set(store, { range, metric, breakdown, provider, scope, project, whips });
   });
 
   /** A machine back after its connection dropped is read again: a read that failed while it was away does not stay. */
@@ -491,33 +498,48 @@
         </button>
       {/each}
     </div>
-    <div class="segmented" role="group" aria-label={strings.usage.metric}>
+    {#if !whips}<div class="segmented" role="group" aria-label={strings.usage.metric}>
       {#each USAGE_METRICS as option (option)}
         <button type="button" class:on={metric === option} aria-pressed={metric === option} data-testid="usage-metric-{option}" title={option === 'cost' ? strings.usage.costHint : undefined} onclick={() => { metric = option; }}>
           <span class="ui-label">{strings.usage.metrics[option]}</span>
         </button>
       {/each}
-    </div>
-    {#if detail === null}
+    </div>{/if}
+    {#if detail === null || whips}
       <div class="menus">
         {#if machines.length > 1}
           <Menu items={machineItems} label={strings.usage.machine} placement="bottom" testid="usage-machine-filter" onpick={pickMachine}>
             <span class="filter-name ui-label">{all ? strings.usage.allMachines : chosen.label}</span><ChevronDown size={13} />
           </Menu>
         {/if}
-        {#if projectItems.length > 1 || project !== null}
+        {#if !whips && (projectItems.length > 1 || project !== null)}
           <Menu items={projectItems} label={strings.usage.project} placement="bottom" testid="usage-project-filter" onpick={pickProject}>
             <span class="filter-name ui-label">{chosenProject === null ? strings.usage.allProjects : projectName(chosenProject)}</span><ChevronDown size={13} />
           </Menu>
         {/if}
-        <Menu items={providerItems} label={strings.usage.provider} placement="bottom" testid="usage-provider-filter" onpick={(id) => { provider = id || null; }}>
-          <span class="filter-name ui-label">{provider === null ? strings.usage.allProviders : providerName(provider)}</span><ChevronDown size={13} />
-        </Menu>
+        {#if !whips}
+          <Menu items={providerItems} label={strings.usage.provider} placement="bottom" testid="usage-provider-filter" onpick={(id) => { provider = id || null; }}>
+            <span class="filter-name ui-label">{provider === null ? strings.usage.allProviders : providerName(provider)}</span><ChevronDown size={13} />
+          </Menu>
+        {/if}
       </div>
+    {/if}
+    {#if featureOn('whip') || whips}
+      <button type="button" class="ghost small whip-toggle" class:on={whips} aria-pressed={whips} data-testid="usage-whips"
+        title={whips ? strings.whips.hide : strings.whips.show} onclick={() => { whips = !whips; }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m3 20 5-5 3 3-5 5zM10 16c-3-5-1-12 4-12 6 0 8 7 3 8-3 1-5-2-2-4 3-2 7 1 6 5" />
+        </svg>
+        <span class="ui-label">{strings.whips.button}</span>
+      </button>
     {/if}
   </div>
 
-  {#if detail !== null}
+  {#if whips}
+    <!-- A project picked for the usage reads its machine alone; the tally counts every conversation of the machines in scope. -->
+    <WhipStats sources={scoped} {range} refresh={refreshes} showMachine={machines.length > 1} {providerName} {modelNames}
+      onopen={(machine, threadId) => openThread(machine, threadId)} />
+  {:else if detail !== null}
     <UsageThreadPage
       machine={detail.machine}
       threadId={detail.threadId}
@@ -746,6 +768,9 @@
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: var(--settings-width); margin-bottom: 20px; }
   .menus { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .refresh { margin-left: auto; width: var(--control); height: var(--control); padding: 0; }
+  /* The Whip's tally stands apart from the usage filters, at the row's end. */
+  .whip-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+  .whip-toggle.on { background: var(--color-accent-soft); color: color-mix(in oklch, var(--color-accent) 70%, var(--color-foreground)); }
   .filter-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
   .refresh :global(.spinning) { animation: spin 900ms linear infinite var(--loops); }
   .failure { max-width: var(--settings-width); margin: 0 0 12px; color: var(--color-danger); font-size: var(--text-sm); }

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import type { CoreClient } from '../src/client.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
@@ -122,4 +122,25 @@ test('the next send, a rewind without keep and a file changed since end the way 
   await client.call('threads.unrewind', { threadId, messageId });
   expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe('last');
   expect(texts().filter(text => text.startsWith('user:'))).toEqual(['user: first', 'user: other', 'user: last']);
+});
+
+test('an edit looks for a move in the removed messages without reading their tool output back', async () => {
+  await run('first');
+  const messageId = await run('second');
+  const { turnId } = h.core.journal.getMessage(messageId)!;
+  const output = 'PASS packages/example/test/file.ts\n'.repeat(1024);
+  h.core.journal.putMessage({
+    id: 'msg_log', threadId, turnId, role: 'assistant', state: 'complete', createdAt: Date.now(),
+    parts: [{ type: 'tool', name: 'Bash', toolId: 'log', input: { command: 'bun test' }, output, status: 'done' }],
+  });
+  expect(h.core.journal.db.query("SELECT count(*) AS n FROM part_blobs WHERE message_id = 'msg_log'").get()).toEqual({ n: 1 });
+
+  const reads = spyOn(h.core.journal, 'getMessage');
+  try {
+    await client.call('threads.rewind', { threadId, messageId, keep: true });
+    expect(reads.mock.calls.map(([id]) => id).filter(id => id !== messageId)).toEqual([]);
+  } finally { reads.mockRestore(); }
+  expect(texts()).toEqual(['user: first', 'assistant: answer to first']);
+  await client.call('threads.unrewind', { threadId, messageId });
+  expect(h.core.journal.getMessage('msg_log')!.parts[0]).toMatchObject({ type: 'tool', output });
 });

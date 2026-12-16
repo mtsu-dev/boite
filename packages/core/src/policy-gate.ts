@@ -94,6 +94,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'desktop.start': desktopOff,
   'desktop.run': desktopOff,
   'desktop.tool': desktopOff,
+  'desktop.computerUse': desktopOff,
 
   'browser.command': browserOff,
   'browser.importCookies': browserOff,
@@ -112,10 +113,12 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'group.invite': groupsOff,
   'group.ticket': groupsOff,
 
-  'contacts.invite': contactsOff,
+  'contacts.invite': (core, params) => contactsOff(core, params)
+    ?? (params.lan === true && core.policy.networkOff('lan') ? ['network.lan'] : null),
   'contacts.join': contactsOff,
   'contacts.grant': contactsOff,
   'contacts.sendHuman': contactsOff,
+  'contacts.message': contactsOff,
   'contacts.decide': when('network.contacts', (core, params) => params.accept === true && core.policy.networkOff('contacts')),
   'contacts.decideMail': when('network.contacts', (core, params) => params.accept === true && core.policy.networkOff('contacts')),
   'contacts.tailscaleKey': when('network.contacts', (core, params) => params.key !== null && core.policy.networkOff('contacts')),
@@ -151,6 +154,7 @@ export function registerPolicy(core: Core): void {
     core.settings.policyChanged(before.values);
     core.telemetry.policyChanged();
     if (before.values.mcp !== false && core.policy.values.mcp === false) core.mcp.revokeManaged();
+    if (before.values.mcp === false && core.policy.values.mcp !== false) core.mcp.oauth.resumeRenewals();
     // A provider the file allows or denies now is listed with its new state.
     core.bus.emit('providers.updated', core.providers.list());
   });

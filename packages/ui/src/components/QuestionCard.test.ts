@@ -71,6 +71,36 @@ test('Answer with nothing picked waits as an outline whose tooltip says what ena
   options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
   flushSync();
   expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // A French layout: the key marked 2 types é, and 2 with Shift; the physical key picks either way.
+  options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', code: 'Digit2', shiftKey: true, bubbles: true }));
+  flushSync();
+  expect(options()[1]?.getAttribute('aria-checked')).toBe('true');
+  options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: '&', code: 'Digit1', bubbles: true }));
+  flushSync();
+  expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // The arrows, Home and End walk the radios, each picked as it gets the focus.
+  options()[0]!.focus();
+  options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(options()[1]);
+  expect(options()[1]?.getAttribute('aria-checked')).toBe('true');
+  options()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(options().at(-1));
+  options().at(-1)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(options()[0]);
+  expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // The same keypad key navigates with NumLock off and picks a number with it on.
+  options()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', code: 'Numpad1', bubbles: true, cancelable: true }));
+  flushSync();
+  expect(document.activeElement).toBe(options()[1]);
+  expect(options()[1]?.getAttribute('aria-checked')).toBe('true');
+  options()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Numpad1', bubbles: true }));
+  flushSync();
+  expect(options()[0]?.getAttribute('aria-checked')).toBe('true');
+  // One Tab stop for the group: the choice picked.
+  expect(options().map(option => option.tabIndex)).toEqual(options().map((_, at) => at === 0 ? 0 : -1));
   // A pick lights Answer as the primary.
   expect(submit().hasAttribute('aria-disabled')).toBe(false);
   expect(submit().classList.contains('primary')).toBe(true);

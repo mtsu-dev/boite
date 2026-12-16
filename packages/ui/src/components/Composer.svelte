@@ -20,7 +20,7 @@
   import { ComposerMentions } from '../lib/composer-mentions.svelte';
   import { mentionDropTarget } from '../lib/composer-mention.svelte';
   import { isLoading, unresolvedAssetId } from '../lib/draft-attachments';
-  import { focusInitial, focusWithin, reachField } from '../lib/focus';
+  import { choiceDigit, focusInitial, focusWithin, reachField } from '../lib/focus';
   import { touchScreen } from '../lib/device';
   import { machineAway } from '../lib/machine-away';
   import { noteTyping, pickOption, repliesOf, replyTarget, sendAnswer } from '../lib/question-reply.svelte';
@@ -741,7 +741,7 @@
       void store.answer(permission.id, event.key === 'Enter' ? 'allow' : 'deny');
       return;
     }
-    if (boxEmpty && docked && !event.shiftKey && pickOption(store, docked, event.key)) { event.preventDefault(); return; }
+    if (boxEmpty && docked && pickOption(store, docked, choiceDigit(event) ?? '')) { event.preventDefault(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !touchScreen()) {
       event.preventDefault();
       // A held Enter sends once: its repeats would reach Send now on the queue it just filled.
@@ -783,7 +783,7 @@
   {#if accountGone && !botGone}<AccountGoneNotice onpick={() => void toolbar?.openChip('composer-picker')} />{/if}
   <ComposerFoot {store} {key} {thread} {composer} machine={machineLabel} {sendNow} alone={stopped} {stopsTurn} blocked={text.length > 0 || attachments.length > 0 || previewReferences.length > 0} onrestore={restoreQueued} onsendnow={sendQueuedNow} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
+  <div class="composer" class:dictating class:keys={viaKeys} class:loading={loadingThread} {@attach mentionDropTarget(store, () => (stopped || accountGone ? null : key))} data-testid="composer" data-region="composer" data-composer-thread={thread?.id} tabindex="-1" bind:this={shell} hidden={stopped} onmousedown={event => { if (!stopped && !accountGone) reachField(event, shell, box); }} ondragover={allowFileDrop} ondrop={event => takeDroppedFiles(event, take)} onkeydown={(event) => {
     if (event.target !== event.currentTarget || event.key !== 'Escape') return;
     // The touch focus target shares the box's Escape handling, including pending questions.
     onkeydown(event);

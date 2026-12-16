@@ -16,9 +16,14 @@ export function registerContactMethods(core: Core): void {
   registerSharedProjectMethods(core);
   registerSharedBoardMethods(core);
   registerSharedAccess(core);
+  core.router.register('contacts.topicHistory', p => core.contacts.messages.topicHistory(p));
+  core.router.register('contacts.history', p => core.contacts.messages.history(p));
+  core.router.register('contacts.message', p => core.contacts.messages.send(p));
+  core.router.register('contacts.read', p => core.contacts.messages.read(p));
+  core.router.register('contacts.cancelMessage', p => core.contacts.messages.cancel(p));
   core.router.register('contacts.sendHuman', (p, c) => { assertContacts(core); return core.coordination.send(p, true, c.connection); });
   core.router.register('contacts.get', async () => ({ ...await core.contacts.state(), mail: heldMail(core) }));
-  core.router.register('contacts.invite', p => { assertContacts(core); return core.contacts.invite(p.share, p.internet); });
+  core.router.register('contacts.invite', p => { assertContacts(core); return core.contacts.invite(p.share, p.internet, p.lan); });
   core.router.register('contacts.cancelInvites', () => core.contacts.cancelInvites());
   core.router.register('contacts.join', p => { assertContacts(core); return core.contacts.join(p.link); });
   core.router.register('contacts.update', async p => {
@@ -36,7 +41,9 @@ export function registerContactMethods(core: Core): void {
   core.router.register('contacts.decideMail', p => { if (p.accept) assertContacts(core); return decideMail(core, p.id, p.accept); });
   core.router.register('contacts.settings', p => core.contacts.setSettings(p.settings));
   core.router.register('contacts.tailscaleKey', p => { if (p.key !== null) assertContacts(core); return core.contacts.setTailscaleKey(p.key); });
-  core.router.register('collaboration.contacts', p => core.coordination.mailboxes.contacts(p.threadId));
+  core.router.register('collaboration.contacts', async p => core.contacts.relations.destinations(p.threadId, await core.coordination.mailboxes.contacts(p.threadId)));
+  // Withdrawing a request opens nothing: allowed while contacts are off, like a refusal.
+  core.router.register('contacts.cancelRequest', p => core.contacts.requests.cancel(p.id));
   core.router.register('collaboration.ask', p => { assertContacts(core); return core.coordination.mailboxes.ask(p); });
   registerContactsBot(core);
 }

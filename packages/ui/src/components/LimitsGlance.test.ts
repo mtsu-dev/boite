@@ -328,3 +328,15 @@ test('a replacement core at the same URL never shows the previous core quotas af
   expect(document.querySelectorAll('[data-testid="quota-provider"]')).toHaveLength(0);
   expect(document.querySelector('[data-testid="limits-glance-error"]')!.textContent).toContain('offline');
 });
+
+test('the glance card grows from its content, never from a 0% basis, which the AppImage WebKit sized to nothing', async () => {
+  // jsdom lays nothing out, so the rules stand in: the Linux AppImage's WebKitGTK gave a `flex: 1` card under the
+  // panel's max-height a zero height, and the opened glance showed as one line.
+  const { readFileSync } = await import('node:fs');
+  const flex = (file: string, selector: string) => readFileSync(`${import.meta.dirname}/${file}`, 'utf8')
+    .match(/<style>([\s\S]*)<\/style>/)![1]!.split('\n').map(line => line.trim())
+    .find(line => line.startsWith(`${selector} {`))?.match(/(?:^|[{;]) ?flex: ([^;]+);/)?.[1];
+  expect(flex('PopoverFrame.svelte', '.popover-frame')).toBe('1 1 auto');
+  expect(flex('PopoverFrame.svelte', '.body')).toBe('1 1 auto');
+  expect(flex('Menu.svelte', '.popover.panel > :global(.popover-frame)')).toBe('1 1 auto');
+});

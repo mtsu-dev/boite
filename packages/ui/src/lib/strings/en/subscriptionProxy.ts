@@ -31,6 +31,7 @@ export const strings = {
     average: '{name} · {count} accounts',
     entryStatus: { ready: 'Ready', cooldown: 'Cooling down', error: 'Error', disabled: 'Disabled' },
     creditOf: '{remaining} of {limit}',
+    creditLeft: '{amount} left',
     creditUsed: '{used} used',
     /** Where the gateway runs: a URL the user types, or Douane run by this machine's core. */
     where: 'Where the gateway runs',

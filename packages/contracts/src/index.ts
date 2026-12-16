@@ -18,6 +18,7 @@ export * from './browser-remote';
 export * from './mobile-devices';
 export * from './windows';
 export * from './desktop';
+export * from './codex-computer-use';
 export * from './agents';
 export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';
@@ -28,6 +29,7 @@ export * from './agent-open';
 export * from './workflows';
 export * from './workflow-plan';
 export * from './workflow-loop';
+export * from './workflow-control';
 export * from './thread-focus';
 export * from './context-mode';
 export * from './delegation-input';
@@ -64,6 +66,7 @@ import type { SharedProjectsRpcEvents, SharedProjectsRpcMethods } from './shared
 import type { ThreadsRpcEvents, ThreadsRpcMethods } from './threads';
 import type { ThreadFolderRpcMethods } from './thread-folder';
 import type { ThreadSnoozeRpcMethods } from './thread-snooze';
+import type { JobWakeRpcMethods } from './job-wakes';
 import type { PromptSuggestionsRpcEvents } from './prompt-suggestions';
 import type { TodosRpcEvents, TodosRpcMethods } from './todos';
 import type { TraceRpcEvents, TraceRpcMethods } from './trace';
@@ -73,6 +76,7 @@ import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
 import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
+import type { WhipsRpcMethods } from './whips';
 import type { AnnouncementsRpcEvents, AnnouncementsRpcMethods } from './announcements';
 export * from './ids';
 export * from './providers';
@@ -87,6 +91,7 @@ export * from './projects';
 export * from './threads';
 export * from './thread-folder';
 export * from './thread-snooze';
+export * from './job-wakes';
 export * from './rewind';
 export * from './thread-moves';
 export * from './owner-thread';
@@ -134,6 +139,7 @@ export * from './policy';
 export * from './teams';
 export * from './council';
 export * from './presence';
+export * from './whips';
 export * from './announcements';
 
 /**
@@ -182,6 +188,7 @@ export interface RpcMethods extends
   ThreadsRpcMethods,
   ThreadFolderRpcMethods,
   ThreadSnoozeRpcMethods,
+  JobWakeRpcMethods,
   UsageRpcMethods,
   TurnsRpcMethods,
   MessagesRpcMethods,
@@ -214,6 +221,7 @@ export interface RpcMethods extends
   TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
+  WhipsRpcMethods,
   AnnouncementsRpcMethods,
   PolicyRpcMethods {}
 

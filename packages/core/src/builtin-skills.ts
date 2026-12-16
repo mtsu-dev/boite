@@ -106,9 +106,9 @@ Put the proof where the user reads, in the answer:
 | Before and after | Both files attached, or one \`boite view\` page side by side |
 | Numbers, a timeline, a comparison | A \`\`\`mermaid fence in the answer (xychart-beta, timeline) or a table |
 
-Use \`boite proof <message-id> <output-line> <unchecked> [capture]\`
-to publish a recorded command with its deciding line and any remaining checks.
-Find the message ID with \`boite threads read <thread> --json\`.
+Use \`boite proof <output-line> <unchecked> [capture]\`
+to publish a recorded command with its deciding line and any remaining checks:
+Boite cites the newest command of this conversation whose output holds the line.
 
 A link to a Markdown report proves nothing to the user: it opens as raw text.
 Notes for the next agent go in the project's docs, not in the answer.
@@ -580,7 +580,7 @@ bring the user only what needs them.
 
 - Failing checks or a review finding: read them first, with \`gh\` where it is
   signed in, then tell the thread that owns the pull request what to fix with
-  \`boite thread send <id> <text>\`. Check its next push before you call it
+  \`boite send <id> <text>\`. Check its next push before you call it
   fixed.
 - A thread that stalls or asks something: answer within your rules with
   \`boite answer\`, else bring it to the user once.

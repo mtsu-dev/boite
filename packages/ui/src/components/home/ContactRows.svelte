@@ -32,8 +32,9 @@
       <span class="avatar" aria-hidden="true">{initialsOf(contact.name)}<span class="dot"></span></span>
       <span class="text">
         <span class="name">{contact.name}</span>
-        {#if asks}<span class="state asks">{fill(labels.waiting, { count: count(asks) })}</span>
-        {:else}<span class="state">{labels.link[contact.link]}</span>{/if}
+        {#if contact.latest?.unread}<span class="state asks">{fill(labels.chat.unread, { count: count(contact.latest.unread) })}</span>
+        {:else if asks}<span class="state asks">{fill(labels.waiting, { count: count(asks) })}</span>
+        {:else}<span class="state">{contact.latest?.text || labels.link[contact.link]}</span>{/if}
       </span>
     </button>
   {:else}

@@ -2,7 +2,7 @@ import { subscriptionProxyName, type ModelFamily, type ModelInfo, type ProviderD
 import type { Core } from '../core.ts';
 import { OPENCODE_V2 } from '../providers/opencode.ts';
 import { profileFor } from '../providers/resolve.ts';
-import { modelCapabilities } from '../drivers/model-capabilities.ts';
+import { effortLabel, modelCapabilities } from '../drivers/model-capabilities.ts';
 import { PROXY_KEY_ENV, PROXY_PREFIX_ENV, proxyApiUrl } from './config.ts';
 import type { CatalogRow } from './catalog.ts';
 import { antigravityOnly } from './routes.ts';
@@ -13,7 +13,37 @@ interface GatewayModel {
   id: string;
   name: string;
   reasoning?: true;
+  /** The effort levels the gateway lists for the model, in its order. Empty: it takes none. Absent: the gateway did not say. */
+  efforts?: string[];
   limit?: { context?: number; output?: number };
+}
+
+const EFFORT_ID = /^[a-zA-Z0-9_-]{1,40}$/;
+const MAX_EFFORTS = 12;
+/** The levels OpenCode 1 gives a reasoning model by itself: the ones a model does not take are switched off by name. */
+const OPENCODE_OWN_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+function storedEfforts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return [...new Set(value.filter((id): id is string => typeof id === 'string' && EFFORT_ID.test(id)))].slice(0, MAX_EFFORTS);
+}
+
+/**
+ * A model's effort levels as each OpenCode reads them. OpenCode invents `low`,
+ * `medium` and `high` for any OpenAI-compatible model, whatever the model
+ * takes: the gateway's own scale replaces them. OpenCode 2 takes the whole
+ * list (an empty one means no effort control); OpenCode 1 merges a map into
+ * its own, so a level the model does not take is disabled there.
+ */
+function effortVariants(efforts: string[] | undefined, v2: boolean): Record<string, unknown> {
+  if (efforts === undefined) return {};
+  if (v2) return { variants: efforts.map(id => ({ id, settings: { reasoningEffort: id } })) };
+  // OpenCode 1 gives a model that does not reason no level at all: nothing to switch off.
+  if (!efforts.length) return {};
+  return { variants: Object.fromEntries([
+    ...efforts.map(id => [id, { reasoningEffort: id }] as const),
+    ...OPENCODE_OWN_EFFORTS.filter(id => !efforts.includes(id)).map(id => [id, { disabled: true }] as const),
+  ]) };
 }
 
 function positiveTokenLimit(value: unknown): number | undefined {
@@ -39,7 +69,8 @@ function openCodeGatewayModels(core: Core): GatewayModel[] {
     && !antigravityOnly((row as GatewayModel).id))
     .map(row => {
       const limit = gatewayModelLimits(row.limit?.context, row.limit?.output);
-      return { id: row.id, name: row.name, ...(row.reasoning === true ? { reasoning: true as const } : {}), ...(limit ? { limit } : {}) };
+      const efforts = storedEfforts(row.efforts);
+      return { id: row.id, name: row.name, ...(row.reasoning === true ? { reasoning: true as const } : {}), ...(efforts ? { efforts } : {}), ...(limit ? { limit } : {}) };
     });
 }
 
@@ -69,6 +100,7 @@ export function openCodeGatewayEnv(core: Core, provider: ProviderDescriptor, pro
     ...(model.reasoning ? provider.id === OPENCODE_V2
       ? { compatibility: { reasoningField: 'reasoning_content' } }
       : { reasoning: true, interleaved: { field: 'reasoning_content' } } : {}),
+    ...effortVariants(model.efforts, provider.id === OPENCODE_V2),
   }]));
   const integration = provider.id === OPENCODE_V2 ? {
     package: '@opencode/ai/providers/openai-compatible', name: subscriptionProxyName(proxy.kind),
@@ -93,10 +125,14 @@ const OPENCODE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
 function injectedModel(row: CatalogRow): GatewayModel {
   const { raw, id, name } = row;
   const thinking = raw.thinking as Record<string, unknown> | null | undefined;
-  const reasoning = modelCapabilities(raw).effort !== undefined
-    || positiveTokenLimit(thinking?.min) !== undefined || positiveTokenLimit(thinking?.max) !== undefined || thinking?.dynamic_allowed === true;
+  const capabilities = modelCapabilities(raw);
+  const budget = positiveTokenLimit(thinking?.min) !== undefined || positiveTokenLimit(thinking?.max) !== undefined || thinking?.dynamic_allowed === true;
+  const levels = capabilities.effort?.levels.map(level => level.id).filter(level => level !== 'ultrathink');
+  // A model that thinks on a token budget lists no level, yet may take the ones OpenCode sends: only a model with neither takes none.
+  const efforts = storedEfforts(levels?.length ? levels : capabilities.capabilityRefusals?.effort && !budget ? [] : undefined);
+  const reasoning = !!efforts?.length || budget;
   const limit = gatewayModelLimits(positiveTokenLimit(raw.context_length) ?? raw.context_window, raw.max_output_tokens);
-  return { id, name, ...(reasoning ? { reasoning: true } : {}), ...(limit ? { limit } : {}) };
+  return { id, name, ...(reasoning ? { reasoning: true } : {}), ...(efforts ? { efforts } : {}), ...(limit ? { limit } : {}) };
 }
 
 function openCodeOffered(row: CatalogRow): boolean {
@@ -107,5 +143,9 @@ function openCodeOffered(row: CatalogRow): boolean {
 export function openCodeModels(core: Core, proxy: SubscriptionProxy, rows: CatalogRow[]): ModelInfo[] {
   const catalog = rows.filter(openCodeOffered).map(injectedModel);
   if (JSON.stringify(catalog) !== JSON.stringify(openCodeGatewayModels(core))) core.journal.setSetting(OPENCODE_MODELS_SETTING, catalog);
-  return catalog.map(model => ({ id: `${proxy.kind}/${model.id}`, name: model.name }));
+  // The scale carries no default: with no level picked OpenCode sends none and the model keeps its own.
+  return catalog.map(model => ({
+    id: `${proxy.kind}/${model.id}`, name: model.name,
+    ...(model.efforts?.length ? { effort: { levels: model.efforts.map(level => ({ id: level, label: effortLabel(level) })) } } : {}),
+  }));
 }

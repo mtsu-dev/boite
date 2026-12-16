@@ -186,3 +186,34 @@ test('a running turn keeps an unused tab awake for a while only, and its next co
   expect(frozeAt - used).toBeGreaterThanOrEqual(150);
   sleep.drop(tab);
 });
+
+// The memory guard unloads a sleeping tab while a command may already be on
+// its way: the command waits for the unload's turn and meets the page as it
+// slept, never a renderer ended under it.
+test('a use that arrives while the memory guard unloads a tab keeps its page; with none, the renderer ends', async () => {
+  const { tab, calls, holdNext, release, held } = fakeTab();
+  const sleep = new TabSleep<Sleeper>(() => false, () => false, 20);
+  sleep.schedule(tab);
+  await until(() => tab.sleep.asleep);
+  calls.length = 0;
+  holdNext('Page.setWebLifecycleState');
+  const unloading = sleep.unload([tab]);
+  await until(() => held('Page.setWebLifecycleState'));
+  const ran = sleep.use(tab, async () => { calls.push('command'); return 'done'; });
+  release('Page.setWebLifecycleState');
+  expect(await ran).toBe('done');
+  await unloading;
+  expect(calls).toEqual([
+    'Page.setWebLifecycleState {"state":"active"}',
+    'Page.setWebLifecycleState {"state":"frozen"}',
+    'Page.setWebLifecycleState {"state":"active"}',
+    'Emulation.setFocusEmulationEnabled {"enabled":true}',
+    'command',
+  ]);
+  await until(() => tab.sleep.asleep);
+  calls.length = 0;
+  await sleep.unload([tab]);
+  expect(calls).toEqual(['Page.setWebLifecycleState {"state":"active"}', 'Page.navigate {"url":"chrome://kill"}']);
+  expect(tab.sleep.crashed).toBe(true);
+  sleep.drop(tab);
+});

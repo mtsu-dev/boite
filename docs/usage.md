@@ -40,6 +40,28 @@ Open Settings, Usage.
   the totals. When a read fails, Try again reads it again; the page also reads
   again by itself once the connection comes back.
 - On a phone, Usage and Limits are separate entries under Agents in Settings.
+  Limits on the bottom bar shows the same accounts; Limits page there opens
+  the full page.
+
+## The Whip
+
+Every crack of the Whip is counted and kept. To see them, press Whip at the
+end of the filters on the Usage page; press it again to go back to the
+usage. The button shows while the Whip is on in Settings, Appearance.
+
+- The range and the machine menu still apply. The top card gives the cracks
+  in the range, Today, Best day, Streak (days in a row with a crack, today
+  included once it has one) and All time, with a chart of the cracks per day.
+- Most whipped conversations lists the ten conversations that took the most
+  cracks, with the model they ran and when the last crack landed. The first
+  is the favourite target. Press one to open it; a conversation deleted since
+  stays in the list but no longer opens.
+- Most whipped models adds up the cracks of every conversation per model.
+- A crack counts for the conversation open when it lands, on the machine
+  that holds it. A crack with no conversation open, or over an incognito
+  conversation, counts in the totals only, under the list.
+- To show today's count in your Discord status, see
+  [Discord rich presence](discord.md).
 
 ## The API estimate
 
@@ -68,6 +90,10 @@ signed-in accounts, such as 5 hours and Weekly, with their reset times.
   reports no limit is not offered there.
 - Refresh quotas asks the providers again. A failed read keeps the last
   reading, dimmed and labelled Last successful reading.
+- Behind Douane, an allowance with a ceiling, such as a monthly budget on an
+  API key, shows a bar like a window: what is left, in percent or as an
+  amount (3.2 of 20 USD left), and its reset when the gateway gives one. A balance
+  with no ceiling stays a line of text.
 - Pin model quotas puts a card over the app with the limits of the model in
   use. The button shows once Boite has read a limit.
 - With a banked Claude or Codex reset, Use reset consumes the one closest to

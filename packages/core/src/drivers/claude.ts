@@ -1,4 +1,6 @@
 import type { ThreadId } from '@boite/contracts';
+import { claudePrecomputes } from './claude/precompute.ts';
+import { spliceClaudeTail } from './claude/splice.ts';
 import { readClaudeModels } from './claude/models.ts';
 export { readClaudeQuota } from './claude/quota.ts';
 import { sessionKey } from './claude/query.ts';
@@ -14,7 +16,7 @@ import { ThreadSessions } from './thread-sessions.ts';
 const MINUTE_MS = 60_000;
 
 /** A `PostToolBatch` hook is the step boundary, and a swap goes on in the same turn (`claude/step.ts`). */
-const CLAUDE_CAPABILITIES: DriverCapabilities = { stepSwap: true };
+const CLAUDE_CAPABILITIES: DriverCapabilities = { stepSwap: true, ownBackgroundCompaction: claudePrecomputes, spliceTail: spliceClaudeTail };
 
 /**
  * One session per thread. `warmProcessMinutes` at zero keeps the old rule, one

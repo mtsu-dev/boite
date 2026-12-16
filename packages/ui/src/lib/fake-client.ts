@@ -59,7 +59,7 @@ import { agentSettingMethods } from './fake-client/agent-settings';
 import { agentMailMethods } from './fake-client/agent-mail';
 import type { AgentSettingMethod } from './fake-agents';
 import { groupMethods } from './fake-client/group';
-import { contactMethods, contactState } from './fake-client/contacts';
+import { contactMethods, contactState, flushFakeMessages } from './fake-client/contacts';
 import { pairingMethods } from './fake-client/pairing';
 import { projectMethods } from './fake-client/projects';
 import { pathKey } from './fake-client/checks';
@@ -93,6 +93,7 @@ import { browserMethods } from './fake-client/browser';
 import { devicesMethods } from './fake-client/devices';
 import { seedWindowsDemo, windowsMethods } from './fake-client/windows';
 import { presenceMethods } from './fake-client/presence';
+import { whipMethods } from './fake-client/whips';
 import { announcementMethods } from './fake-client/announcements';
 import { desktopMethods } from './fake-client/desktop';
 import { pullRequestMethods } from './fake-client/pull-requests';
@@ -531,6 +532,7 @@ export class FakeClient implements ObservableClient {
     const contact = sharedContact(this.#ctx, coreId);
     if (!contact) throw refusedShared('coreId: expected a contact');
     contact.link = connected ? 'connected' : 'offline';
+    if (connected) flushFakeMessages(this.#ctx, contact);
     reconcileShared(this.#ctx);
   }
 
@@ -757,7 +759,7 @@ export class FakeClient implements ObservableClient {
       ...sharedAccessMethods(ctx),
       ...sharedLetterMethods(ctx, coordination),
       ...groupMethods(ctx),
-      ...contactMethods(ctx),
+      ...contactMethods(ctx, coordination['collaboration.send']),
       ...todoMethods(ctx),
       ...designMethods(ctx),
       ...workdirMethods(ctx, () => methods),
@@ -765,6 +767,7 @@ export class FakeClient implements ObservableClient {
       ...devicesMethods(ctx),
       ...windowsMethods(ctx),
       ...presenceMethods(ctx),
+      ...whipMethods(ctx),
       ...announcementMethods(ctx),
       ...desktopMethods(ctx),
       ...pullRequestMethods(ctx),

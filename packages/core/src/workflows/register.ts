@@ -21,6 +21,7 @@ export function registerWorkflowMethods(core: Core, probe: ProviderProbe): void 
   core.router.register('workflows.check', async params => { await routes(params.threadId, params.plan?.steps); return core.workflows.check(params.threadId, params.plan); });
   core.router.register('workflows.start', async (params, ctx) => { await routes(params.threadId, params.plan?.steps); return core.workflows.start(params, principal(ctx) === 'agent' ? 'agent' : 'user'); });
   core.router.register('workflows.extend', async (params, ctx) => { await routes(params.threadId, params.steps); return core.workflows.extend(params, principal(ctx)); });
+  core.router.register('workflows.edit', async (params, ctx) => { await routes(params.threadId, [params.step]); return core.workflows.edit(params, principal(ctx)); });
   core.router.register('workflows.control', (params, ctx) => core.workflows.control(params, principal(ctx)));
   core.router.register('workflows.output', params => core.workflows.output(params.threadId, params.value));
   core.router.register('workflows.templates.list', params => core.workflows.templates(params.threadId));
