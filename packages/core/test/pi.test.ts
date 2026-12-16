@@ -923,7 +923,7 @@ function countLines(line: string): number {
  */
 async function settle(predicate: () => boolean): Promise<void> {
   try {
-    await waitFor(predicate, 3000);
+    await waitFor(predicate);
   } catch {
     // the expectation after this call reports what is missing
   }
@@ -3271,11 +3271,15 @@ describe('pi driver', () => {
 
   test('an image steer refused because pi gave no state in time leaves no unconfirmed delivery behind', async () => {
     process.env['PI_FAKE_SLOW_STATE'] = '600';
-    setPiReadDeadlineForTests(100);
     try {
       const { client, threadId } = await startThread(undefined, 'fake-a/smart');
+      const asked = () => fakeLog().split('\n').filter(line => line === 'state asked').length;
+      const before = asked();
       const turn = await client.call('turns.start', { threadId, prompt: '[slow] Deploy' });
-      await waitFor(() => fakeLog().includes('waiting for abort'));
+      // The run is up and the state read after its prompt went out on the default deadline: only the steer's own
+      // read gets the short one. A short deadline from the start fails the turn itself once a loaded runner is late.
+      await waitFor(() => fakeLog().includes('waiting for abort') && asked() > before);
+      setPiReadDeadlineForTests(100);
       const image: ImageAttachment = { kind: 'image', name: 'sample.png', mimeType: 'image/png', data: 'aGVsbG8=' };
       expect(await client.call('turns.steer', { threadId, turnId: turn.id, prompt: 'Use this', attachments: [image], clientRequestId: 'pi_late_state' })).toEqual({ accepted: false });
       expect(harness!.core.journal.db.query('SELECT 1 FROM turn_requests WHERE request_id = ?').all('pi_late_state')).toEqual([]);
@@ -3519,7 +3523,8 @@ describe('pi driver', () => {
       await client.call('providers.probe', { providerId: 'pi-fake', accountId });
       if (silent) {
         process.env['PI_FAKE_SILENT_MODEL_STATE'] = '1';
-        setPiReadDeadlineForTests(400);
+        // Long enough for the reads pi answers on a loaded runner, the title process's included; the silent one still runs out.
+        setPiReadDeadlineForTests(1_000);
       }
       const { id: threadId } = await client.call('threads.create', { projectId, providerId: 'pi-fake', accountId, model: 'fake-b/plain' });
       expect((await client.call('threads.get', { threadId })).effort).toBeNull();
