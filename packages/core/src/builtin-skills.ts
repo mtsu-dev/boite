@@ -580,7 +580,7 @@ bring the user only what needs them.
 
 - Failing checks or a review finding: read them first, with \`gh\` where it is
   signed in, then tell the thread that owns the pull request what to fix with
-  \`boite thread send <id> <text>\`. Check its next push before you call it
+  \`boite send <id> <text>\`. Check its next push before you call it
   fixed.
 - A thread that stalls or asks something: answer within your rules with
   \`boite answer\`, else bring it to the user once.

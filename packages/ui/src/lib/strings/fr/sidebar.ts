@@ -143,6 +143,7 @@ export const fr: Translation = {
     remove: 'Retirer',
     threadMenu: 'Actions de la conversation',
     unsentDraft: 'Brouillon non envoyé',
+    pullRequestKey: '{key} sur la ligne l\'ouvre',
     retitle: 'Régénérer le titre',
     retitling: "Rédaction d'un titre",
     state: {

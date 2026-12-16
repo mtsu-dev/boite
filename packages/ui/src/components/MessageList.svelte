@@ -709,7 +709,7 @@
 
 <!-- Capture the settled layout before a navigation click removes this list. -->
 <svelte:document onpointerdowncapture={rememberBeforePointer} onclickcapture={rememberBeforeClick} onkeydowncapture={rememberBeforeKey} />
-<div class="timeline-wrap">
+<div class="timeline-wrap" data-region="conversation">
   {#if store.findOpen && FindBar}
     <FindBar {messages} {viewport} request={store.findRequest} jump={(id, part, offset) => jumpToMessage(id, part, offset)}
       rowOf={(id, part, offset) => { const row = rows[rowIndexOf(rows, id, part, offset)]; return row?.failures ? { id: `failure:${id}`, from: 0 } : row ?? { id, from: 0 }; }} reading={readingPoint} onclose={() => (store.findOpen = false)} />

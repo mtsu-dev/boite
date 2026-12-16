@@ -18,6 +18,7 @@ export * from './browser-remote';
 export * from './mobile-devices';
 export * from './windows';
 export * from './desktop';
+export * from './codex-computer-use';
 export * from './agents';
 export { moveThreadTitles } from './agent-move';
 export * from './agent-mail';
@@ -28,6 +29,7 @@ export * from './agent-open';
 export * from './workflows';
 export * from './workflow-plan';
 export * from './workflow-loop';
+export * from './workflow-control';
 export * from './thread-focus';
 export * from './context-mode';
 export * from './delegation-input';
@@ -74,6 +76,7 @@ import type { PolicyRpcEvents, PolicyRpcMethods } from './policy';
 import type { TeamsRpcEvents, TeamsRpcMethods } from './teams';
 import type { CouncilRpcEvents, CouncilRpcMethods } from './council';
 import type { PresenceRpcEvents, PresenceRpcMethods } from './presence';
+import type { WhipsRpcMethods } from './whips';
 import type { AnnouncementsRpcEvents, AnnouncementsRpcMethods } from './announcements';
 export * from './ids';
 export * from './providers';
@@ -136,6 +139,7 @@ export * from './policy';
 export * from './teams';
 export * from './council';
 export * from './presence';
+export * from './whips';
 export * from './announcements';
 
 /**
@@ -217,6 +221,7 @@ export interface RpcMethods extends
   TeamsRpcMethods,
   CouncilRpcMethods,
   PresenceRpcMethods,
+  WhipsRpcMethods,
   AnnouncementsRpcMethods,
   PolicyRpcMethods {}
 

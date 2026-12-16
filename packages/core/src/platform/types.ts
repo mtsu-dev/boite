@@ -218,6 +218,12 @@ export interface ProcessPlatform {
   /** Hidden desktops of the user's session for `boite desktop`, loaded on first call; Windows only (`windows/hidden-desktop.ts`). */
   hiddenDesktops?(): Promise<HiddenDesktops>;
   /**
+   * Whether `path` is signed by `signer`: a Team ID on macOS (`codesign`), an
+   * organization on Windows (Authenticode). The commands go through `run`.
+   * macOS and Windows only (`code-signature.ts`); Codex Computer Use reads it.
+   */
+  codeSignature?(path: string, signer: string, run: SignatureRun): Promise<CodeSignatureCheck>;
+  /**
    * Holds the OS sleep inhibitor until the returned function is called, so the
    * machine stays awake while agents work (`keep-awake.ts`). Null when this
    * machine has none; `onLost` hears when a hold taken ends by itself.
@@ -358,3 +364,9 @@ export interface HiddenDesktops {
   /** Runs `argv` on the desktop `path` (`WinSta0\name`) and waits: the `--desktop-exec` launcher. */
   run(path: string, argv: string[]): number;
 }
+
+/** One command a signature check runs, through the process registry; its output as text. */
+export type SignatureRun = (command: string, args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string }>;
+
+/** Who signed a file, or why it does not pass. */
+export type CodeSignatureCheck = { valid: true; signer: string } | { valid: false; reason: string };

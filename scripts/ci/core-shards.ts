@@ -10,6 +10,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CORE_ALL } from './changes.ts';
 import { assignShards, type Shard } from './shards.mts';
 import { readShardJobLogs } from './shard-logs.ts';
 
@@ -111,8 +112,9 @@ if (import.meta.main) {
     const files = coreFiles();
     for (const key of Object.keys(seconds).sort()) {
       const missing = files.filter((file) => seconds[key]![file] === undefined);
-      const split = coreShards(files, 2, key, durations).map((shard) => `${shard.files.length} files, ${Math.round(shard.seconds)} s`).join(' | ');
-      console.log(`${key}: ${Object.keys(seconds[key]!).length} files recorded${missing.length ? `, ${missing.length} without a time` : ''}; 2 shards: ${split}`);
+      const count = CORE_ALL.find(runner => jobKey(`Core tests (${runner.name})`) === key)?.shards ?? 2;
+      const split = coreShards(files, count, key, durations).map((shard) => `${shard.files.length} files, ${Math.round(shard.seconds)} s`).join(' | ');
+      console.log(`${key}: ${Object.keys(seconds[key]!).length} files recorded${missing.length ? `, ${missing.length} without a time` : ''}; ${count} shards: ${split}`);
     }
   } else {
     const { index, count } = parseShard(`${command}/${rest[0]}`);

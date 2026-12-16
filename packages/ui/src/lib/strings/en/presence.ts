@@ -8,6 +8,8 @@ export const strings = {
     effect: 'Your Discord profile shows what your agents are doing while the desktop app is open',
     showProjects: 'Show project names',
     showProjectsHint: 'Your friends see which project the agents work on. Off: only how many agents and sub agents work',
+    showWhips: 'Show whips cracked today',
+    showWhipsHint: 'Your friends see how many times you cracked the Whip today, on every machine. The count starts again at midnight; Usage, Whip keeps every day',
     preview: 'What your friends see',
     playing: 'Playing',
     elapsed: '{time} elapsed',

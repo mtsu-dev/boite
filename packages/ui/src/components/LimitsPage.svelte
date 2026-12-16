@@ -145,8 +145,9 @@
       <SettingsPageHeader title={strings.usage.limits} page="limits" heading={quotaHeading} />
       {#snippet quotaHeading()}<QuotaMachineScope {store} fallback={strings.usage.limits} />{/snippet}
     {/if}
-    <!-- Nothing read, nothing to pin; a pinned card can still be taken down. -->
-    {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled />{/if}
+    <!-- Nothing read, nothing to pin; a pinned card can still be taken down. A phone draws it in its header's corner,
+         beside the refresh, where words ran over the title: the glyph alone there, its name in its label. -->
+    {#if pinnedQuotas.current.pinned || (shown?.length ?? 0) > 0}<QuotaPin labelled={!phoneWidth.current} />{/if}
     <PolicyLock {store} keys={['quotaReads']} />
     {#if store.owner && !inBand}{@render refreshButton()}{/if}
   </header>
@@ -168,7 +169,7 @@
       {#if gatewayNative}
         {#each gatewayGroups as group (group.providerId)}
           <section class="gateway-group" data-testid="gateway-quotas" data-provider={group.providerId}>
-            <h2 class="group-head"><ProviderLogo providerId={group.providerId} size={16} /><span class="ui-label">{group.name}</span><small class="ui-label">{fill(strings.subscriptionProxy.via, { name: proxyName })}</small></h2>
+            <h2 class="group-head"><ProviderLogo providerId={group.providerId} name={group.name} size={16} /><span class="ui-label">{group.name}</span><small class="ui-label">{fill(strings.subscriptionProxy.via, { name: proxyName })}</small></h2>
             <UsageLimits rows={group.rows} {store} loading={reader.busy} completed={reader.landed} onalert={alert} />
           </section>
         {/each}

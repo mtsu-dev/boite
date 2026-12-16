@@ -66,9 +66,9 @@
         {#if onreorder}
           <button type="button" class="logo handle" title={fill(strings.quotas.reorder, { name })} aria-label={fill(strings.quotas.reorder, { name })}
             aria-keyshortcuts="ArrowUp ArrowDown Home End" disabled={reorder.saving} data-testid="usage-limit-reorder"
-            onkeydown={(event) => reorder.keyboard(event, row.accountId)}><ProviderLogo providerId={row.providerId} size={22} /></button>
+            onkeydown={(event) => reorder.keyboard(event, row.accountId)}><ProviderLogo providerId={row.providerId} name={row.gateway ? row.providerName : undefined} size={22} /></button>
         {:else}
-          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} size={22} /></span>
+          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} name={row.gateway ? row.providerName : undefined} size={22} /></span>
         {/if}
         <div class="identity">
           <strong class="name" title={name}><PrivateText text={name} /></strong>

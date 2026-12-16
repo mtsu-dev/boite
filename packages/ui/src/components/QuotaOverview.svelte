@@ -66,7 +66,7 @@
           title={onreorder ? fill(strings.quotas.reorder, { name }) : undefined} disabled={reorder.saving || (windows.length === 0 && !onreorder)}
           onpointerdown={(event) => reorder.start(event, row.accountId)} onkeydown={(event) => reorder.keyboard(event, row.accountId)}
           onclick={() => { if (windows.length) expanded = expanded === row.accountId ? null : row.accountId; }}>
-          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} size={20} /></span>
+          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} name={row.gateway ? row.providerName : undefined} size={20} /></span>
           <span class="summary-content">
             <span class="headline">
               <span class="name ui-label" title={name}><PrivateText text={name} /></span>

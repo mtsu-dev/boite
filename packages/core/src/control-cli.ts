@@ -34,8 +34,8 @@ export function spawnedLines(spawned: AgentSpawn, machine: string | undefined, p
     `agent: ${spawned.thread.providerId} ${spawned.thread.model ?? 'default'}`,
     `address: ${spawned.address.coreId}/${spawned.address.threadId}`,
     persistent
-      ? `It is on your desk; each turn it ends wakes you with an event, so do not poll. boite thread send ${ref} <text> steers it.`
-      : 'Its first answer comes back to you as a message; do not poll. boite threads send <address> <text> steers it.',
+      ? `It is on your desk; each turn it ends wakes you with an event, so do not poll. boite send ${ref} <text> steers it.`
+      : 'Its first answer comes back to you as a message; do not poll. boite send <address> <text> steers it.',
   ];
 }
 

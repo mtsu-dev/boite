@@ -131,6 +131,7 @@ export const REQUESTABLE_SETTINGS = {
   cacheKeepalive: { page: 'advanced', section: 'cache-keepalive', sensitive: false },
   backgroundCompaction: { page: 'experiments', section: 'background-compaction', sensitive: false },
   deviceStream: { page: 'experiments', section: 'device-stream', sensitive: false },
+  codexComputerUse: { page: 'experiments', section: 'codex-computer-use', sensitive: false },
   discordPresence: { page: 'general', section: 'discord-presence', sensitive: false },
   groupThreads: { page: 'machines', section: 'machines', sensitive: false },
   groupBots: { page: 'machines', section: 'machines', sensitive: false },
@@ -305,6 +306,7 @@ const MISSING: Partial<Record<RequestableSetting, unknown>> = {
   cacheKeepalive: null,
   backgroundCompaction: false,
   deviceStream: false,
+  codexComputerUse: false,
   discordPresence: false,
   groupThreads: false,
   groupBots: false,
@@ -531,7 +533,7 @@ export function settingAnswerText(setting: SettingCardAsk, answer: QuestionAnswe
     const name = JSON.stringify(setting.bot.name);
     if (outcome !== 'applied') return `declined: the user did not create the mochi ${name}; nothing was created`;
     const made = (answer.value ?? {}) as { agentId?: string; threadId?: string | null };
-    return `approved: the mochi ${name} exists (${made.agentId ?? 'id unknown'})${made.threadId ? `; its conversation is ${made.threadId}, and boite threads send ${made.threadId} <text> writes to it` : ''}`;
+    return `approved: the mochi ${name} exists (${made.agentId ?? 'id unknown'})${made.threadId ? `; its conversation is ${made.threadId}, and boite send ${made.threadId} <text> writes to it` : ''}`;
   }
   if (setting.kind === 'open' && setting.plugin !== undefined) {
     const source = `${setting.plugin.url}${setting.plugin.ref === null ? '' : ` at ${setting.plugin.ref}`}`;

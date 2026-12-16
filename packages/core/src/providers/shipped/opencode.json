@@ -18,11 +18,11 @@
       ],
       "install": {
         "arch": "x64",
-        "version": "1.18.31",
-        "url": "https://github.com/sst/opencode/releases/download/v1.18.31/opencode-windows-x64.zip",
-        "sha256": "0ecd7ffc7f26390ce7799e7bcd409e4f11c410144308a6a5b0fcdce63d871006",
-        "archiveBytes": 60718498,
-        "files": [{ "path": "opencode.exe", "bytes": 179998248 }]
+        "version": "1.19.6",
+        "url": "https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-windows-x64.zip",
+        "sha256": "fa31c9ec0bac7611ab12699ef8e2fc4c173fb95ac977b09b189b255b8f559bcc",
+        "archiveBytes": 81943749,
+        "files": [{ "path": "opencode.exe", "bytes": 213026184 }]
       },
       "launch": { "args": ["acp", "--port", "0"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}" },

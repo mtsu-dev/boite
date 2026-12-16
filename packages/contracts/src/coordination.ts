@@ -457,7 +457,7 @@ export const CONTACT_REQUEST_WANTS = ['talk', 'thread', 'share'] as const;
 export type ContactRequestWant = typeof CONTACT_REQUEST_WANTS[number];
 /**
  * Two threads, one on each side, the Contacts bots put in touch: each may
- * write to the other with `boite threads send` for as long as it lasts,
+ * write to the other with `boite send` for as long as it lasts,
  * whatever projects are opened. A relation lets letters through, never files,
  * reads or commands: the local thread does the work in its own checkout.
  * Either side ends it (`contacts.bot.cut`, `contacts.cutRelation`).
@@ -778,7 +778,7 @@ export interface CoordinationRpcMethods {
   /**
    * The contacts this thread's agent may write to, with the projects each opened to this core.
    * `relations`: the contact's threads this thread is in relation with, at the `<contact>/<thread-id>`
-   * address it writes to now with `boite threads send`. Absent from older cores.
+   * address it writes to now with `boite send`. Absent from older cores.
    */
   'collaboration.contacts': { params: { threadId: ThreadId }; result: { name: string; coreId: string; projects: string[]; link: Contact['link']; relations?: { address: string; title: string }[] }[] };
   /**

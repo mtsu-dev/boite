@@ -1774,6 +1774,51 @@ describe('codex driver', () => {
     expect(fakeLog()).not.toContain('turn/interrupt');
   });
 
+  test('with background compaction on, Codex compacts in the background by itself and the switch reopens the session', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    const launched = () => fakeLog().split('\n').filter(line => line.startsWith('background-compaction'));
+    const run = async () => expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    await run();
+    // Until the window is known the core keeps its copy, even on a warm session.
+    expect(launched()).toEqual([]);
+    const owns = () => getDriver('codex-appserver').capabilities?.ownBackgroundCompaction?.(threadId);
+    expect(owns()).toBe(false);
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    await run();
+    // 80% of the 200 000 limit is 40% of a 400 000 window.
+    const launch = 'background-compaction features.async_compaction.enabled=true features.async_compaction.model_async_compact_threshold_percent=40';
+    expect(launched()).toEqual([launch]);
+    expect(owns()).toBe(true);
+    await run();
+    expect(launched()).toEqual([launch]);
+    await client.call('settings.set', { backgroundCompaction: false });
+    await run();
+    expect(owns()).toBe(false);
+    await client.call('settings.set', { backgroundCompaction: true });
+    await run();
+    expect(launched()).toEqual([launch, launch]);
+    expect(fakeLog().split('\n').filter(line => line === 'initialize')).toHaveLength(4);
+  });
+
+  test('a provider selected in the Codex config keeps the core copy', async () => {
+    process.env['CODEX_FAKE_CONFIG'] = JSON.stringify({ model_provider: 'custom' });
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(getDriver('codex-appserver').capabilities?.ownBackgroundCompaction?.(threadId)).toBe(false);
+  });
+
+  test('through the subscription proxy, Codex keeps its blocking compaction and the core its own copy', async () => {
+    const { client, threadId } = await startThread({ warmProcessMinutes: 5, autoCompact: { tokens: 200_000, moments: [] }, backgroundCompaction: true });
+    harness!.core.threads.agentState.noteContext(threadId, { tokens: 10_000, window: 400_000 });
+    const provider = harness!.core.providers.require('codex-fake');
+    for (const profile of Object.values(provider.profiles)) if (profile) profile.env = { ...profile.env, BOITE_SUBSCRIPTION_PROXY_URL: 'http://127.0.0.1:9/v1' };
+    expect((await (await startTurn(client, threadId, 'keep working')).finished).status).toBe('done');
+    expect(fakeLog()).toContain('boite_subscription_proxy');
+    expect(fakeLog()).not.toContain('remote_compaction');
+    expect(fakeLog().split('\n').filter(line => line.startsWith('background-compaction'))).toEqual([]);
+  });
+
   test('native plan tools are enabled on new and resumed sessions and populate activity', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
     for (let i = 0; i < 2; i++) {
@@ -2122,22 +2167,37 @@ describe('codex driver', () => {
     const run = await client.call('workflows.start', { threadId, requestId: 'late-usage', plan: {
       name: 'Late usage', steps: [{ id: 'measure', model: 'codex-fake/fake-codex', task: '[late-context]' }],
     } });
-    const snapshot = () => harness!.core.workflows.get(threadId, run.id);
+    const { core } = harness!;
+    const snapshot = () => core.workflows.get(threadId, run.id);
     const measurements: number[] = [];
-    client.on('workflows.changed', change => {
-      if (change.runId !== run.id) return;
+    // The retired process only drains usage for 250 ms. Release the fake server
+    // on the committed completion, before a slow client can miss that window.
+    core.bus.onCommitted((name, payload) => {
+      if (name !== 'workflows.changed') return;
+      const change = payload as RpcEvents['workflows.changed'];
+      if (change.runId !== run.id || change.threadId !== threadId) return;
       const view = snapshot();
-      if (view.status === 'done') measurements.push(view.usage?.outputTokens ?? 0);
+      if (view.status !== 'done') return;
+      const childId = view.nodes[0]!.instances[0]!.threadId!;
+      if (!core.journal.getThread(childId)?.archived) return;
+      measurements.push(view.usage?.outputTokens ?? 0);
+      if (measurements.length === 1) {
+        writeFileSync(gate, 'ready');
+      }
+    });
+    let clientUsage: number | undefined;
+    const off = client.on('workflows.changed', change => {
+      if (change.runId === run.id && change.threadId === threadId) clientUsage = snapshot().usage?.outputTokens;
     });
     await waitFor(() => ['done', 'failed', 'stopped'].includes(snapshot().status), 3500);
     expect(snapshot()).toMatchObject({ status: 'done' });
-    await waitFor(() => measurements.includes(0), 1500);
+    expect(measurements[0]).toBe(0);
     const childId = snapshot().nodes[0]!.instances[0]!.threadId!;
-    expect(harness!.core.journal.getThread(childId)?.archived).toBe(true);
-    writeFileSync(gate, 'ready');
-    await waitFor(() => harness!.core.journal.getThread(childId)?.context?.tokens === 90, 1500);
-    expect(harness!.core.journal.listTurns(childId).at(-1)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10, buckets: 1 });
-    await waitFor(() => measurements.includes(10), 1500);
+    expect(core.journal.getThread(childId)?.archived).toBe(true);
+    await waitFor(() => core.journal.getThread(childId)?.context?.tokens === 90, 1500);
+    expect(core.journal.listTurns(childId).at(-1)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10, buckets: 1 });
+    await waitFor(() => measurements.includes(10) && clientUsage === 10, 1500);
+    off();
     expect(snapshot().nodes[0]?.instances[0]?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
   }, 10000);
 

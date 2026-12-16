@@ -410,7 +410,7 @@ export class Delegation {
     const sender = this.#core.threads.require(params.threadId), recipient = this.#core.threads.require(params.toThreadId);
     const root = this.#root(sender.id);
     const permitted = sender.parentThreadId ? recipient.id === sender.parentThreadId : recipient.parentThreadId === sender.id;
-    if (!permitted) throw refused('toThreadId must be this agent\'s parent or a direct child');
+    if (!permitted) throw refused('toThreadId must be this agent\'s parent or a direct child', { field: 'toThreadId' });
     const body = text(params.text, 'text', 4000), requestId = text(params.requestId, 'requestId', 128);
     if (origin !== 'result' && requestId.startsWith('result:')) throw invalidParams('requestId: result: is reserved for core completion delivery');
     if (origin !== 'question' && requestId.startsWith('question:')) throw invalidParams('requestId: question: is reserved for the core telling a parent its child asks something');
@@ -794,7 +794,7 @@ export class Delegation {
    */
   resume(threadId: string, agentId: string | undefined, principal: Principal, carriesOn = false): DelegationResumed {
     const root = this.#core.threads.require(threadId);
-    if (root.parentThreadId) throw refused('a subagent cannot resume its team; tell its parent what blocks you with boite delegate send');
+    if (root.parentThreadId) throw refused('a subagent cannot resume its team; tell its parent what blocks you with boite send <parent> <text>');
     if (root.archived || this.#closed) throw refused('subagents of an archived thread stay stopped');
     if (agentId !== undefined && !this.#rows(root.id).some(row => row.thread_id === agentId)) {
       throw invalidParams(`agentId: ${agentId} ${this.#core.journal.getThread(agentId) ? 'is not a direct child of this thread' : 'matches no conversation'}; boite delegate list shows the ids of this thread's subagents`);

@@ -201,6 +201,7 @@
     <button
       type="button"
       class="ghost head"
+      class:marked={compactions.length > 0}
       data-testid="tool-group-toggle"
       aria-expanded={open}
       title={open ? strings.chat.toolRunHide : strings.chat.toolRunShow}
@@ -209,6 +210,7 @@
     >
       <span class="glyph"><Glyph size={15} strokeWidth={1.75} /></span>
       <span class="label ui-label" class:shimmer={live} data-testid="tool-group-label" title={label}>{label}</span>
+      {#if compactions.length}<span class="indent" aria-hidden="true"></span>{/if}
       {#if took}<span class="took ui-label" class:settled={!live} data-testid="tool-group-elapsed">{took}</span>{/if}
       {#each compactions as part, at (at)}
         <span class="compacted ui-label" data-testid="tool-group-compaction" title={compactionText(part)}><FoldVertical size={12} strokeWidth={1.75} aria-hidden="true" />{compactionMark(part)}</span>
@@ -364,7 +366,13 @@
      leaves the line its width until the run is opened. */
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .label:not(.shimmer) { white-space: normal; overflow-wrap: anywhere; }
+    /* A compaction's mark takes a line of its own under the words, lined up with them by an empty glyph's width:
+       beside them, it squeezed a long summary or a reasoning title into a column a word wide. */
+    .head.marked { flex-wrap: wrap; row-gap: 2px; }
+    .head.marked .label { flex: 1 1 calc(100% - var(--activity-glyph) - var(--activity-gap)); }
+    .head.marked .indent { display: block; flex: none; width: var(--activity-glyph); }
   }
+  .indent { display: none; }
   @media (hover: none) {
     .head[aria-expanded='false'] .took.settled { display: none; }
   }

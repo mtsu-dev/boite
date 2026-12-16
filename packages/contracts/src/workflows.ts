@@ -65,6 +65,14 @@ export interface WorkflowStepPlan {
   /** Closes a loop: the steps from `repeat.from` to this one run again until `repeat.until` holds. */
   repeat?: WorkflowRepeat;
   /**
+   * Once the step ends done, the steps that depend on it and the run's own end
+   * wait until the run's conversation continues it (`workflows.control`
+   * `continue`). Meanwhile it reads the result and may change, skip or add the
+   * steps that have not started. Independent steps go on. In a loop, only the
+   * step that closes it may hold, once the loop is over.
+   */
+  checkpoint?: boolean;
+  /**
    * Run the step in a git worktree of its own, on a new branch from the
    * conversation's current HEAD, instead of the shared checkout. Uncommitted
    * edits are not copied. The run's summary names the branch to merge.
@@ -197,6 +205,8 @@ export interface WorkflowNode {
   usagePartial?: boolean;
   /** Closes a loop that ran out of rounds: a retry runs one round more. */
   exhausted?: boolean;
+  /** A checkpoint step its conversation continued, before or after it ended: it holds nothing. */
+  continued?: boolean;
 }
 
 export interface WorkflowRun {
@@ -228,6 +238,8 @@ export interface WorkflowRun {
    * again after a retry, is told once more. Absent on older runs.
    */
   failuresNoticed?: string[];
+  /** The held checkpoints the root was told about, as `step@finishedAt`. Absent on older runs. */
+  checkpointsNoticed?: string[];
   usage: Usage;
   createdAt: Timestamp;
   updatedAt: Timestamp;
@@ -244,6 +256,11 @@ export interface WorkflowTemplate {
   updatedAt: Timestamp;
 }
 
+export type WorkflowControlAction = 'pause' | 'resume' | 'stop' | 'retry' | 'continue' | 'skip';
+
+/** A change to a step that has not started: its id, then the fields to replace, `null` for a field to remove. */
+export type WorkflowStepEdit = { id: string } & { [K in Exclude<keyof WorkflowStepPlan, 'id'>]?: WorkflowStepPlan[K] | null };
+
 export interface WorkflowsRpcMethods {
   /** Runs rooted at this thread (or at its parent for a step), newest first, at most 20. */
   'workflows.list': { params: { threadId: ThreadId }; result: WorkflowRun[] };
@@ -254,11 +271,19 @@ export interface WorkflowsRpcMethods {
   /** Adds steps to a running or paused run. */
   'workflows.extend': { params: { threadId: ThreadId; runId: string; steps: WorkflowStepPlan[]; requestId: string }; result: WorkflowRun };
   /**
+   * Changes one step that has not started yet, outside loops: the fields given
+   * replace the step's, `null` removes one, and the result is checked as
+   * `extend` checks a new step. `id` names the step and cannot change.
+   */
+  'workflows.edit': { params: { threadId: ThreadId; runId: string; step: WorkflowStepEdit; requestId: string }; result: WorkflowRun };
+  /**
    * `retry` restarts the failed or stopped executions, of `stepId` only when
    * named. An agent resumes, or retries on a paused run, only a pause it may
-   * lift (`PauseOrigin`).
+   * lift (`PauseOrigin`). `continue` lets the steps after a checkpoint start:
+   * `stepId`'s, which may not have ended yet, or every held one. `skip` marks
+   * `stepId`, a step that has not started, skipped, as a false `when` does.
    */
-  'workflows.control': { params: { threadId: ThreadId; runId: string; action: 'pause' | 'resume' | 'stop' | 'retry'; stepId?: string }; result: WorkflowRun };
+  'workflows.control': { params: { threadId: ThreadId; runId: string; action: WorkflowControlAction; stepId?: string }; result: WorkflowRun };
   /** Called from a step's own thread: records its structured output, refused with the mismatch. */
   'workflows.output': { params: { threadId: ThreadId; value: unknown }; result: { runId: string; step: string } };
   'workflows.templates.list': { params: { threadId: ThreadId }; result: WorkflowTemplate[] };

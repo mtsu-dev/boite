@@ -382,13 +382,14 @@ describe('usage', () => {
     expect(help.err).toContain('proof <output-line> <unchecked> [capture]');
     expect(help.err).toContain('mochi new-session');
     // The mochi card keys notify, watch and morningBrief take one more line; mochi recall, the notebook flags, mochi open and mochi tidy a few; thread recover two;
-    // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes).
-    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(20_914);
+    // a mochi's decision card (ask --decide) takes five (371 bytes); a mochi's own triggers and its Mail commands, whose detail is in boite mochi mail help, six (399 bytes);
+    // changing a workflow on its way (workflow edit|skip|continue, detailed in boite workflow help) one (42 bytes).
+    expect(Buffer.byteLength(help.err)).toBeLessThanOrEqual(20_956);
     expect(help.err).not.toContain('mochi mail client');
     expect(help.out).toBe('');
     // Help names bots and threads; the old spellings still run but are not shown.
-    for (const shown of ['threads find <words>', 'threads send <thread> <text>', 'mochi remember <fact>', 'settings mochi request', 'threads [list] [--project <p>] [--archived]']) expect(help.err).toContain(shown);
-    for (const hidden of ['agents list', 'agents send', 'agent remember', 'settings agent', '--agent <name>']) expect(help.err).not.toContain(hidden);
+    for (const shown of ['threads find <words>', 'send <to> <text>', 'mochi remember <fact>', 'settings mochi request', 'threads [list] [--project <p>] [--archived]']) expect(help.err).toContain(shown);
+    for (const hidden of ['agents list', 'agents send', 'agent remember', 'settings agent', '--agent <name>', 'threads send', 'threads reply', 'delegate send']) expect(help.err).not.toContain(hidden);
     // A lone help after a command is the same request, never a question titled "help".
     const ask = await boite(['ask', 'help']);
     expect(ask.code).toBe(0);

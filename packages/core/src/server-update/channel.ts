@@ -101,12 +101,14 @@ export function saveChannel(dataDir: string, channel: ServerChannel, version: st
 export interface Settled { channel: ServerChannel; moved: Moved | null; moving: Moved | null; consent: boolean; message: string | null; failed: boolean }
 
 /**
- * The rule, at every start of a managed server: a channel in force that is
- * Nightly without consent becomes Release, with the move under way saved in
- * the same write. It names no version, so whichever nightly first starts with
+ * The rule, at every start of a managed server: a Nightly build with no
+ * channel file becomes Release, with the move under way saved in the same
+ * write. It names no version, so whichever nightly first starts with
  * this code moves its owner. The marker follows, published once and never
  * replaced; a consent keeps Nightly, so a server whose owner confirmed later
- * never moves again.
+ * never moves again. A stored Nightly without consent was written by hand and
+ * counts as one; when that consent cannot be saved, Nightly stays in force for
+ * the run and the next start saves it.
  */
 export function settleChannel(dataDir: string, version: string, now = Date.now()): Settled {
   const stored = readChannel(dataDir);
@@ -114,6 +116,16 @@ export function settleChannel(dataDir: string, version: string, now = Date.now()
   const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
   const settled = (moving: Moved | null, message: string | null, failed: boolean): Settled =>
     ({ channel: inForce === 'nightly' && stored?.consent ? 'nightly' : 'stable', moved: readMoved(dataDir), moving, consent: stored?.consent != null, message, failed });
+  if (stored?.channel === 'nightly' && !stored.consent) {
+    // Boite writes Nightly only with a consent, so this file was written by hand, by whoever may write the data
+    // directory: the owner's choice, as a confirmed Switch to Nightly is. A 2.0.0 CLI has no `server channel`.
+    const consent = { at: new Date(now).toISOString(), version };
+    const chose = `${join(dataDir, CHANNEL_FILE)} names Nightly without a consent, as only a hand edit writes it: that choice is the owner's consent`;
+    const kept = (message: string, failed: boolean): Settled => ({ channel: 'nightly', moved: readMoved(dataDir), moving: null, consent: true, message, failed });
+    try { writeChannel(dataDir, { channel: 'nightly', consent, moving: null }); }
+    catch (error) { return kept(`${chose}, which could not be saved: ${reason(error)}`, true); }
+    return kept(chose, false);
+  }
   if (inForce === 'nightly' && !stored?.consent) {
     // The channel and the move go in one write, so a start cut short before the marker still knows it moved.
     const moving = { at: new Date(now).toISOString(), from: version };

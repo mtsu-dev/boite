@@ -4,7 +4,7 @@
   import type { DelegationProfile, WorkflowNode, WorkflowRun } from '@boite/contracts';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
-  import { conditionLabel, edgesOf, fitsPhase, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
+  import { conditionLabel, edgesOf, fitsPhase, heldSteps, loopsOf, nodeProgress, phasesOf, roundLabel, stepTitle, workflowError, type WorkflowLoop } from '../lib/workflow-view';
   import WorkflowExecutionRow from './WorkflowExecutionRow.svelte';
 
   /**
@@ -42,8 +42,7 @@
 
   let phases = $derived(phasesOf(run));
   let edges = $derived(edgesOf(run));
-  // The widest row decides, less the graph's 16px side padding.
-  let loops = $derived(loopsOf(run));
+    let loops = $derived(loopsOf(run));
   let closing = $derived(new Map(loops.map(loop => [loop.to, loop])));
   // The widest row decides, less the room a loop's arc takes on the right.
   let wide = $derived(fitsPhase(width - 32 - (loops.length ? LOOP_ROOM : 0), Math.max(0, ...phases.map(phase => phase.length))));
@@ -156,7 +155,7 @@
     title={node.error ? workflowError(node.error, run, node) : stepTitle(node)}
     onclick={() => onselect(node.id)}
   >
-    <WorkflowExecutionRow {store} {node} {profiles} {step} compact showOutcome={node.status === 'waiting' || node.status === 'stopped'}>
+    <WorkflowExecutionRow {store} {node} {profiles} {step} compact held={heldSteps(run).includes(node)} showOutcome={node.status === 'waiting' || node.status === 'stopped'}>
     {#snippet titleAside()}
       {#if node.forEach && progress.total > 0}<span class="count ui-label" data-testid="workflow-node-count">{progress.done}/{progress.total}</span>{/if}
       {#if loop}<span class="round {loop.state}" title={loopTitle(loop)} data-testid="workflow-round"><Repeat size={11} strokeWidth={2} />{roundLabel(loop)}</span>{/if}
@@ -216,14 +215,14 @@
 </div>
 
 <style>
-  .graph { position: relative; min-width: 0; padding: 14px 16px 18px; overflow: auto; }
+  .graph { position: relative; min-width: 0; padding: 14px 16px 20px; overflow: auto; }
   .edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
   .edge { fill: none; stroke: color-mix(in srgb, var(--color-muted-foreground) 55%, transparent); stroke-width: 1.5; }
   .edge.live { stroke: color-mix(in srgb, var(--color-live) 70%, transparent); }
   .tip { fill: color-mix(in srgb, var(--color-muted-foreground) 55%, transparent); }
   .tip.live { fill: color-mix(in srgb, var(--color-live) 70%, transparent); }
   /* The label sits at the left of the gap an arrow crosses; an arrow leaves a card's center, at least half a card from that edge. */
-  .rows { position: relative; display: flex; flex-direction: column; gap: 10px; }
+  .rows { position: relative; display: flex; flex-direction: column; gap: 16px; }
   /* Room for the arc and its badge clear of the scrollbar strip at the panel's edge. */
   .rows.looped { padding-right: 20px; }
   /* A loop's arc: dashed, so it never reads as one more dependency; live while a round runs. */
@@ -250,9 +249,9 @@
   .rows .steps { display: flex; justify-content: center; gap: 12px; }
   .rows .node { flex: 1 1 0; min-width: 0; max-width: 320px; }
   .list { display: flex; flex-direction: column; }
-  .list .steps { display: flex; flex-direction: column; gap: 8px; }
-  .down { align-self: center; display: grid; place-items: center; height: 26px; color: var(--color-subtle); }
-  .node { position: relative; width: 100%; height: auto; min-height: 0; padding: 9px 10px; display: flex; flex-direction: column; align-items: stretch; gap: 5px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); box-shadow: var(--shadow-e1); color: var(--color-foreground); text-align: left; font-weight: 400; transition: background var(--dur-2) var(--ease-out-quint), border-color var(--dur-2) var(--ease-out-quint); }
+  .list .steps { display: flex; flex-direction: column; gap: 10px; }
+  .down { align-self: center; display: grid; place-items: center; height: 34px; color: var(--color-subtle); }
+  .node { position: relative; width: 100%; height: auto; min-height: 0; padding: 12px 14px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-2); box-shadow: var(--shadow-e1); color: var(--color-foreground); text-align: left; font-weight: 400; transition: background var(--dur-2) var(--ease-out-quint), border-color var(--dur-2) var(--ease-out-quint); }
   .node:hover { background: color-mix(in srgb, var(--color-surface-2) 100%, var(--color-foreground) 4%); border-color: var(--color-edge); }
   .node:focus-visible { border-color: var(--color-edge); background: color-mix(in srgb, var(--color-surface-2) 100%, var(--color-foreground) 4%); }
   .node.waiting, .node.skipped { background: var(--color-surface); box-shadow: none; }

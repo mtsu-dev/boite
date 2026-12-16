@@ -720,6 +720,9 @@ function stepEntry(message: Message, from: number, fileReference: (file: Extract
   return lines.reverse().join('\n');
 }
 
+/** The first message of a session swapped in during a turn whose transcript took what came after its fork whole (`StepDecision.swap.splice`). */
+export const SPLICED_STEP_PROMPT = 'Your context was compacted ahead of time: the summary above covers this conversation up to a point, and what happened after that point follows as it happened.\n\nContinue the current task.';
+
 /**
  * The first message of a session swapped in during a turn (`StepDecision`):
  * everything after `anchor`, the point the copy summarized to, as text, tool

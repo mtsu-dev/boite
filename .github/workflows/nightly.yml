@@ -225,12 +225,12 @@ jobs:
           # A rerun after the prerelease was published goes straight to the feed.
           published=$(jq --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag and .draft == false)] | length' "$RUNNER_TEMP/released.json")
           echo "published=$([[ "$published" != 0 ]] && echo true)" >> "$GITHUB_OUTPUT"
-      # The manifest action and the feed script of github.sha, which may be
-      # newer than the commit published and the only one sure to have them.
+      # The manifest action and the feed and retention scripts of github.sha,
+      # which may be newer than the commit published and the only one sure to have them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: cp scripts/ci/desktop-feed.ts "$RUNNER_TEMP/desktop-feed.ts"
+      - run: cp scripts/ci/desktop-feed.ts scripts/ci/prune-nightlies.ts "$RUNNER_TEMP/"
       # The SHA tag is a compatibility alias shared with stable publication;
       # channel/version changes can replace it. Pin the version tag or digest.
       - uses: ./.github/actions/server-manifest
@@ -325,3 +325,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: bun "$RUNNER_TEMP/desktop-feed.ts" nightly "$RELEASE_TAG"
+      - name: Delete nightly releases past the newest 30
+        # A v2.0.0 server reads one page of 100 releases capped at 4 MB
+        # (docs/internals/releasing.md#nightly-retention). The tags stay.
+        if: ${{ !inputs.draft }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/retained.json"
+          bun "$RUNNER_TEMP/prune-nightlies.ts" "$RUNNER_TEMP/retained.json" --delete

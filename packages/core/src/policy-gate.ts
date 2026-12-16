@@ -94,6 +94,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'desktop.start': desktopOff,
   'desktop.run': desktopOff,
   'desktop.tool': desktopOff,
+  'desktop.computerUse': desktopOff,
 
   'browser.command': browserOff,
   'browser.importCookies': browserOff,
@@ -153,6 +154,7 @@ export function registerPolicy(core: Core): void {
     core.settings.policyChanged(before.values);
     core.telemetry.policyChanged();
     if (before.values.mcp !== false && core.policy.values.mcp === false) core.mcp.revokeManaged();
+    if (before.values.mcp === false && core.policy.values.mcp !== false) core.mcp.oauth.resumeRenewals();
     // A provider the file allows or denies now is listed with its new state.
     core.bus.emit('providers.updated', core.providers.list());
   });

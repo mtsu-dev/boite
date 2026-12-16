@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { KEYBINDING_COMMANDS, parseChord } from '@boite/contracts';
-import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordLabel, chordParts, commandForKey, isMac, matchesChord, matchesWheel, resolveBindings } from './keybindings';
+import { COMMAND_GROUPS, chordFromEvent, chordFromWheel, chordLabel, chordParts, commandForKey, isMac, matchesChord, matchesWheel, resolveBindings, terminalKey } from './keybindings';
 import { setLocaleSetting } from './i18n.svelte';
 
 function key(init: KeyboardEventInit): KeyboardEvent {
@@ -120,14 +120,14 @@ describe('the keyboard table', () => {
   });
 
   test('labels read the way the tooltips always did', () => {
-    const table = resolveBindings({ trace: 'alt+up', pair: 'f5', rename: 'mod+shift+,' });
+    const table = resolveBindings({ trace: 'alt+left', pair: 'f5', rename: 'mod+shift+,' });
     expect(chordLabel(table['new-thread'].chord!, false)).toBe('Ctrl+N');
     expect(chordLabel(table['new-thread'].chord!, true)).toBe('Cmd+N');
     expect(chordLabel(table.panel.chord!, false)).toBe('Ctrl+Alt+B');
     expect(chordLabel(table.panel.chord!, true)).toBe('Option+Cmd+B');
     expect(chordLabel(table.settings.chord!, false)).toBe('Ctrl+,');
     expect(chordLabel(table['send-and-draft'].chord!, false)).toBe('Ctrl+Enter');
-    expect(chordLabel(table.trace.chord!, false)).toBe('Alt+Up');
+    expect(chordLabel(table.trace.chord!, false)).toBe('Alt+Left');
     expect(chordLabel(table.pair.chord!, false)).toBe('F5');
     expect(chordLabel(table.rename.chord!, false)).toBe('Ctrl+Shift+,');
   });
@@ -245,4 +245,38 @@ describe('the named keys', () => {
     expect(label('mod+enter')).toBe('Ctrl+Enter');
     expect(label('mod+space')).toBe('Ctrl+Space');
   });
+});
+
+test('the keyboard-only moves have free defaults on every platform, none on Super, none on a desktop\'s workspace keys', () => {
+  const moves = ['focus-composer', 'region-next', 'region-previous', 'thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next'] as const;
+  for (const mac of [false, true]) {
+    const table = resolveBindings({}, mac);
+    for (const id of moves) {
+      const [key] = table[id].keys;
+      expect(key, id).toBeDefined();
+      expect(key!.chord.meta, id).toBe(false);
+      // Ctrl with an arrow moves the caret by word, and GNOME takes Ctrl+Alt with Up or Down for its workspaces.
+      if (key!.chord.key.startsWith('arrow')) expect(key!.chord.mod || key!.chord.ctrl, id).toBe(false);
+      const others = KEYBINDING_COMMANDS.filter(other => other !== id && table[other].keys.some(bound => chordLabel(bound.chord, mac) === chordLabel(key!.chord, mac)));
+      expect(others, id).toEqual([]);
+    }
+  }
+  // A terminal's program keeps every one of these keys: Ctrl+L its clear screen, F6 and Alt with an arrow its own.
+  const table = resolveBindings({}, false);
+  for (const id of moves) expect(table[id].keys.map(key => key.when), id).toEqual(['outside-terminal']);
+  for (const init of [{ key: 'F6' }, { key: 'F6', shiftKey: true }, { key: 'ArrowDown', altKey: true }, { key: 'ArrowUp', altKey: true, shiftKey: true }, { key: 'PageDown', altKey: true, ctrlKey: true }, { key: 'l', ctrlKey: true }]) {
+    expect(terminalKey(table, new KeyboardEvent('keydown', init), false).page, init.key).toBeNull();
+  }
+});
+
+test('Alt with Up or Down walks the conversations, with Shift those waiting for the user', () => {
+  const table = resolveBindings({}, false);
+  const key = (init: KeyboardEventInit) => commandForKey(table, new KeyboardEvent('keydown', init), false);
+  expect(key({ key: 'ArrowDown', altKey: true })).toBe('thread-next');
+  expect(key({ key: 'ArrowUp', altKey: true })).toBe('thread-previous');
+  expect(key({ key: 'ArrowDown', altKey: true, shiftKey: true })).toBe('waiting-next');
+  expect(key({ key: 'ArrowUp', altKey: true, shiftKey: true })).toBe('waiting-previous');
+  expect(key({ key: 'PageDown', altKey: true, ctrlKey: true })).toBe('project-next');
+  // A terminal's own Ctrl+Up and Ctrl+Down stay its prompts.
+  expect(key({ key: 'ArrowUp', ctrlKey: true })).not.toBe('thread-previous');
 });

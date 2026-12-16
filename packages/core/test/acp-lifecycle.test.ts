@@ -4,6 +4,7 @@ import type { ClientContext, SessionConfigOption } from '@agentclientprotocol/sd
 import type { MessagePart } from '@boite/contracts';
 import { SessionControls, type ControlTarget } from '../src/drivers/acp/controls.ts';
 import { AcpSession } from '../src/drivers/acp/session.ts';
+import { noteCompactionModel, wantedCompactionBuffer } from '../src/drivers/acp/opencode-compaction.ts';
 import { AcpTurn } from '../src/drivers/acp/turn.ts';
 import type { SessionContext, TurnContext } from '../src/drivers/types.ts';
 import { echoThread, startTestCore, waitFor } from './harness.ts';
@@ -33,6 +34,57 @@ test('ACP configuration fails when its target disappears during an injected-mode
 
   expect(await thrown(controls.applyConfig(ctx))).toThrow('the acp session went away before the prompt');
   expect(requests).toBe(1);
+});
+
+test('an OpenCode gateway model at a speed tier runs as the twin the gateway block names, and back without one', async () => {
+  const sent: unknown[] = [];
+  const optionOn = (value: string): SessionConfigOption => ({
+    id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: value,
+    options: ['default', 'gateway/a/model', 'gateway/a/model@priority'].map(id => ({ value: id, name: id })),
+  });
+  const target: ControlTarget = {
+    sessionId: 'session',
+    agent: { request: async (method: string, params: { value: string }) => {
+      sent.push([method, params.value]);
+      return { configOptions: [optionOn(params.value)] };
+    } } as unknown as ClientContext,
+  };
+  const controls = new SessionControls(() => target);
+  controls.noteSession(null, [optionOn('default')], {}, true);
+  const config = { provider: { gateway: { models: { 'a/model': {}, 'a/model@priority': { id: 'a/model', options: { service_tier: 'priority' } } } } } };
+  const thread = { model: 'gateway/a/model', effort: null, speed: 'priority' as string | null };
+  const ctx = {
+    provider: { name: 'Fixture' }, thread,
+    accountEnv: { BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/', OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }, log() {},
+  } as unknown as SessionContext;
+
+  await controls.applyConfig(ctx);
+  await controls.applyConfig(ctx);
+  thread.speed = null;
+  await controls.applyConfig(ctx);
+  // The tier moves the session once each way; an unchanged pick sends nothing again.
+  expect(sent).toEqual([['session/set_config_option', 'gateway/a/model@priority'], ['session/set_config_option', 'gateway/a/model']]);
+});
+
+test('OpenCode 2 shares the compaction window across speeds of the same gateway model', () => {
+  const config = { providers: { gateway: { models: {
+    'a/model': {},
+    'a/model@priority': { modelID: 'a/model', body: { service_tier: 'priority' } },
+    'a/model@flex': { modelID: 'a/model', body: { service_tier: 'flex' } },
+  } } } };
+  const ctx = {
+    provider: { id: 'opencode-v2' }, account: { id: 'account' },
+    thread: { id: 'thread', cwd: '/work', model: 'gateway/a/model', speed: 'priority' },
+    accountEnv: { BOITE_SUBSCRIPTION_PROXY_PREFIX: 'gateway/', OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
+    autoCompactTokens: () => 100_000,
+  } as unknown as SessionContext;
+  const caches = { compactionWindows: new Map<string, number>(), resolvedModels: new Map() };
+  noteCompactionModel(caches, ctx, 'gateway/a/model@priority', 200_000);
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
+  ctx.thread.speed = 'flex';
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
+  ctx.thread.speed = null;
+  expect(wantedCompactionBuffer(caches, ctx)).toBe(100_000);
 });
 
 for (const stopped of [false, true]) {

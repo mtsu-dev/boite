@@ -1177,9 +1177,12 @@ the turn's other events, which no channel holds back.
   since. A held row left out keeps its fields and loses its load. The first
   connection, a core restart (another run), a cursor older than the log, a new
   client and an older core without the method all read the whole list as
-  before, an older core with no error shown. The delta is what a client that
-  stayed connected heard: a summary the core changed without its event is not
-  repaired by a reconnect. 2000 idle rows plus one pinned while away, UI test
+  before, an older core with no error shown. A paged whole read freezes the
+  order of the ids, then reads each page's rows in batches, one visibility
+  query per batch; nothing read ahead outlives its page, so the next page shows
+  a thread archived, removed or renamed in between. The delta is what a client
+  that stayed connected heard: a summary the core changed without its event is
+  not repaired by a reconnect. 2000 idle rows plus one pinned while away, UI test
   `store-reconnect-list.test.ts` (2026-10-28): 1,088,237 bytes of list before,
   1,320 bytes after. The core test `thread-list-changes.test.ts` measures the
   same over the real journal with 2001 threads: 1,627,666 bytes whole, 869
@@ -1609,6 +1612,10 @@ limits expensive work while streaming, typing and scrolling:
 - A closed fold's body skips its content once the close transition has run
   (`content-visibility: hidden`), so a group opened once no longer weighs on
   every layout of its row.
+- A long finished tool output is drawn in its card's one `pre` as chunks of
+  whole lines, each `content-visibility: auto` with its line count in `lh` as
+  its estimated height, so a log arriving lays out only the chunks near the
+  view. Short, live or unbroken output stays one text node.
 - Entrance animations run for arriving messages, rather than history remounts.
 - The outline rail updates once per frame and animates transforms. Message
   heights come from `ResizeObserver`; reading anchors are captured after the
@@ -1622,7 +1629,10 @@ limits expensive work while streaming, typing and scrolling:
   parenthesis remains. Finished Markdown markup
   has a four-million-character cache bound, highlighted code a
   two-million-character one shared by every view of the same text. A diff
-  document's rows are computed once per whitespace mode and kept with it.
+  document's rows are computed once per whitespace mode and kept with it. A
+  long inline diff opened in one column draws only the rows in its box through
+  `WindowList`, starting from the heights of the rows drawn before it opened so
+  the line in view stays put; split view and the Changes panel draw every row.
 - The composer uses `field-sizing: content` where supported. Elsewhere a key
   that only adds text the box still fits reads the box's height and writes
   none (`growHeight` in `lib/composer-size.ts`); a deletion, a paste over a

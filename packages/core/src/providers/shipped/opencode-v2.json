@@ -19,12 +19,12 @@
       ],
       "install": {
         "arch": "x64",
-        "version": "2.2.0",
+        "version": "2.5.1",
         "format": "tgz",
-        "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.2.0.tgz",
-        "sha256": "e5b387b4d2af88ffbd689ac84d35b71462072651f7529ab0f36721e35ba859bf",
-        "archiveBytes": 118650212,
-        "files": [{ "path": "package/bin/opencode.exe", "bytes": 253303688 }]
+        "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.5.1.tgz",
+        "sha256": "ebc2a0355029c800ebff92fa7233c214540d55e5b3ddfa9197411fc107d63e39",
+        "archiveBytes": 135801749,
+        "files": [{ "path": "package/bin/opencode.exe", "bytes": 276450696 }]
       },
       "launch": { "args": ["acp"] },
       "isolation": { "XDG_DATA_HOME": "{isolationDir}", "XDG_CONFIG_HOME": "{isolationDir}", "XDG_STATE_HOME": "{isolationDir}/state" },

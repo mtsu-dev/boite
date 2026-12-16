@@ -148,6 +148,8 @@ function fakeStack() {
     threads: { require: () => thread },
     logs: { info: () => {} },
     policy: { agentDesktopOff: () => false },
+    // Codex Computer Use stays off: agent-desktop is the backend.
+    settings: { get: () => ({}) },
     procs: { protection: { policy: () => guarded }, spawn: (_scope: string, command: string) => {
       let stdout!: ReadableStreamDefaultController<Uint8Array>, stderr!: ReadableStreamDefaultController<Uint8Array>, exit!: (code: number) => void;
       const exited = new Promise<number>(resolve => { exit = resolve; });
