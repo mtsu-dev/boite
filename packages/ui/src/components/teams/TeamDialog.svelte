@@ -219,7 +219,7 @@
   .titles { flex: 1; min-width: 0; }
   h2 { font-size: var(--text-md); margin: 0 0 4px; overflow-wrap: anywhere; }
   .muted { margin: 0; font-size: var(--text-sm); color: var(--color-muted-foreground); }
-  .body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px 18px 12px; display: flex; flex-direction: column; gap: 14px; }
+  .body { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 4px 18px 12px; display: flex; flex-direction: column; gap: 14px; }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); font-weight: 500; min-width: 0; }
   .field > span:first-child { display: flex; flex-direction: column; gap: 2px; }
   .hint { font-weight: 400; font-size: var(--text-xs); color: var(--color-muted-foreground); }
@@ -227,7 +227,7 @@
   .field textarea { resize: vertical; min-height: 56px; font-family: inherit; line-height: 1.5; }
   .members-head { display: flex; justify-content: space-between; align-items: baseline; }
   .count { font-weight: 400; font-size: var(--text-xs); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
-  .choices { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow: auto; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-surface-2) 55%, transparent); }
+  .choices { list-style: none; margin: 0; padding: 4px; display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-x: hidden; overflow-y: auto; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-surface-2) 55%, transparent); }
   .choice-row { display: flex; align-items: center; gap: 2px; }
   .choice { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: var(--row); padding: 4px 8px; border: none; border-radius: var(--radius-md);
     background: transparent; color: inherit; font-weight: 400; text-align: left; cursor: pointer; transition: background var(--dur-2) var(--ease-out-quint); }

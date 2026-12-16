@@ -133,7 +133,8 @@
     flex-direction: column;
     gap: 1px;
     width: min(420px, 100%);
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: var(--overlay-pad);
     background: var(--overlay-surface);
     border: 1px solid var(--overlay-edge);

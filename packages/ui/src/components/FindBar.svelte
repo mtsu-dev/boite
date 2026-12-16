@@ -289,7 +289,8 @@
     width: 360px;
     max-width: 100%;
     max-height: min(360px, 50vh);
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 4px;
     border-top: 1px solid var(--color-border);
     overscroll-behavior: contain;

@@ -831,7 +831,8 @@
        top, so a decision docking below moves none of its lines. */
     display: flex;
     flex-direction: column;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     scrollbar-gutter: stable both-edges;
     /* Balance the outline rail on both sides. The dock below is in the flow,
        so the timeline ends where it starts and nothing runs under it; a line
