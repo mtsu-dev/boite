@@ -61,7 +61,8 @@ test('a mochi reads every other mochi in one line, its own block changes only in
   expect(agentContext(h.core, profileOf(ada.agent.id)).text).toContain(`${line} Paused.`);
   const listed = agentContextIf(h.core, profileOf(ada.agent.id), null)!;
 
-  // The address is one `boite send` takes from a mochi's thread.
+  // The address is one `boite send` takes from a mochi's thread, as the roster head names it.
+  expect(adaBlock).toContain('`boite send <address> <text>` wakes it');
   const sent = await cli(['send', iris.threadId, 'The tax letter is in Papers.'], ada.threadId);
   expect(sent.err).toBe('');
   expect(sent.code).toBe(0);
