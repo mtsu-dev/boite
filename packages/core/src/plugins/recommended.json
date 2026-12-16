@@ -3,34 +3,34 @@
     "schema": 1,
     "id": "bots",
     "name": "B.O.T.S",
-    "version": "0.1.16",
+    "version": "0.1.21",
     "description": "Little robots on your desktop that follow your Boite agents, answer your questions and keep you company while you work.",
     "homepage": "https://github.com/Skollheim/bots",
     "executable": "bots",
     "artifacts": {
       "win32-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-x86_64-pc-windows-msvc.exe",
-        "sha256": "2d04730442c180197d289e839ce537000b5b50d03ea73f82340e21d11aecab35"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-pc-windows-msvc.exe",
+        "sha256": "9f61d698caced34868dbff574731f1a74ff7e7ac1ba95da112ef70bc3d79c67d"
       },
       "win32-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-aarch64-pc-windows-msvc.exe",
-        "sha256": "ae2572423be48ba61e1650616cbe8096af28855e983fc0d8ff1ff3b0bd9eecf6"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-pc-windows-msvc.exe",
+        "sha256": "54b50085157539c49228e29fa6bf1f9a0b675b069479970b167cd59868a7c562"
       },
       "darwin-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-x86_64-apple-darwin",
-        "sha256": "9453ed0dfbe6525725afb1bb0a706d7f8064d129d357407c654acd59f13e5912"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-apple-darwin",
+        "sha256": "5c777f0caa2b51d29c0ee1f859e2cb93f6990da77499a2e85237a2cbe8e763f5"
       },
       "darwin-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-aarch64-apple-darwin",
-        "sha256": "603d4574950696ce427c8560918e7c83bd6bdde4ee17f6a092b10bd3927d217a"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-apple-darwin",
+        "sha256": "f4742099da7e09a744588dec314104d6dacd03594b51da40c0e76cc8004881a7"
       },
       "linux-x64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-x86_64-unknown-linux-gnu",
-        "sha256": "7c6bf86aae15f002ca0ce3c97147228ff1c837aaee41c129c261fd4695f98b38"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-x86_64-unknown-linux-gnu",
+        "sha256": "dbb0f792f075d5062a50194ca8a8f720b62bcd0f28846e113ad2129ee89709c4"
       },
       "linux-arm64": {
-        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.16/bots-aarch64-unknown-linux-gnu",
-        "sha256": "66b3ed9dd2434eded78aff427d4c85936ef497ca54f0084b5aed766c443d17e9"
+        "url": "https://github.com/Skollheim/bots/releases/download/v0.1.21/bots-aarch64-unknown-linux-gnu",
+        "sha256": "5c94539580c975b54d447cc5c58ddf2e0cf5ee6f066d61e3b47366222016a501"
       }
     },
     "provides": {
@@ -45,30 +45,30 @@
     "schema": 1,
     "id": "douane",
     "name": "Douane",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "description": "Local gateway for AI coding subscriptions: pools Claude, Codex, Grok, Copilot and API key accounts behind one OpenAI and Anthropic compatible endpoint, with quota tracking and a dashboard.",
     "homepage": "https://github.com/klNuno/douane",
     "executable": "douane",
     "artifacts": {
       "win32-x64": {
-        "url": "https://github.com/klNuno/douane/releases/download/v0.3.1/douane-windows-x64.exe",
-        "sha256": "2b5bc989b8966e48f27d9398f9ce4029c75c283bf2713ef215e52f7f3124ff97"
+        "url": "https://github.com/klNuno/douane/releases/download/v0.4.0/douane-windows-x64.exe",
+        "sha256": "0860aa95556c982b41f80ba76ef1f41e7ab8e3c0a3d256f296117ff8cae7b7c9"
       },
       "darwin-arm64": {
-        "url": "https://github.com/klNuno/douane/releases/download/v0.3.1/douane-macos-arm64",
-        "sha256": "e4a19b1fb97f8188b280aed42d6d5b647128e10c41136f5222d06eeaa6510d0a"
+        "url": "https://github.com/klNuno/douane/releases/download/v0.4.0/douane-macos-arm64",
+        "sha256": "c9cf78e06b2f22471f6af65c371b405fd1fb2d70b815d371c20b2041244693a4"
       },
       "darwin-x64": {
-        "url": "https://github.com/klNuno/douane/releases/download/v0.3.1/douane-macos-x64",
-        "sha256": "6e0b48fd80012f53a61a0b64abddcff553d5ed1e511b2d958aaaa16b94ec53f4"
+        "url": "https://github.com/klNuno/douane/releases/download/v0.4.0/douane-macos-x64",
+        "sha256": "017d625fe109b6c350ad39ce367ccaa02fa949b3c800266ba918955c616a2447"
       },
       "linux-x64": {
-        "url": "https://github.com/klNuno/douane/releases/download/v0.3.1/douane-linux-x64",
-        "sha256": "14eb97eeba38df7c54fc863b4ded62b6afdb33282c237b76c8f8d508ed448e73"
+        "url": "https://github.com/klNuno/douane/releases/download/v0.4.0/douane-linux-x64",
+        "sha256": "b2cdf0a922e9fb568fa79585d8f6822a3b656624df2bc97a24d4a35380535a2a"
       },
       "linux-arm64": {
-        "url": "https://github.com/klNuno/douane/releases/download/v0.3.1/douane-linux-arm64",
-        "sha256": "ed41e0b0caa8c4b7bc5e3dfd1433f23fa26db98d7aa4be2a9f6876e5600ea0d3"
+        "url": "https://github.com/klNuno/douane/releases/download/v0.4.0/douane-linux-arm64",
+        "sha256": "a7f139e3cc0aef6c123f62f53bd6b05bdf32e5532b5f4a7f8de3671df928b44e"
       }
     },
     "provides": {

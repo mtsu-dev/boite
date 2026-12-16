@@ -103,6 +103,7 @@ export const strings = {
       compactionByType: 'Compaction by agent type',
       autoResumeLimitedThreads: 'Resume conversations after a usage limit',
       deviceStream: 'Live device stream',
+      codexComputerUse: 'Codex Computer Use',
       discordPresence: 'Discord rich presence',
       cacheKeepalive: 'Keep the prompt cache warm',
       autoGoals: 'Automatic goals',

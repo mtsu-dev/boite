@@ -61,11 +61,16 @@ interface Pending {
   reject: (error: Error) => void;
 }
 
-class RpcCallError extends Error {
+export class RpcCallError extends Error {
   constructor(readonly rpc: RpcError) {
     super(rpc.message);
     this.name = 'RpcCallError';
   }
+}
+
+/** The core's error behind a failed call, with the data it named; null for a socket or local failure. */
+export function rpcErrorOf(error: unknown): RpcError | null {
+  return error instanceof RpcCallError ? error.rpc : null;
 }
 
 export function isMethodNotFound(error: unknown): boolean {

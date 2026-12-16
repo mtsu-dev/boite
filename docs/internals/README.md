@@ -38,6 +38,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Reviewed goals](goals.md): `/goal2`, its fresh reviewer and the checklist of the user's requests.
 - [The project board](board.md): todo columns and reviewed `/goal2` work.
 - [Usage](usage.md): tokens, API estimates, subscription limits and quota alerts.
+- [Whip tally](whips.md): every crack of the Whip per day, conversation and model, and today's count in the rich presence.
 - [Prompt cache timer](prompt-cache.md): cache-lifetime estimates and their limits.
 - [Voice dictation](voice.md): local Whisper, API transcription and microphone access.
 - [Secrets](secrets.md): key-request cards, project secrets, vault storage and masking limits.

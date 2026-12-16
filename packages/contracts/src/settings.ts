@@ -288,6 +288,13 @@ export interface Settings {
    */
   deviceStream?: boolean;
   /**
+   * `boite desktop` drives apps with OpenAI's Codex Computer Use from the
+   * ChatGPT desktop app when this machine has it (Windows and macOS), instead
+   * of agent-desktop (docs/internals/desktop.md#codex-computer-use). An
+   * experiment (`codex-computer-use`). Missing reads as off.
+   */
+  codexComputerUse?: boolean;
+  /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket
    * (docs/internals/presence.md). This machine's own: the chat apps are on the

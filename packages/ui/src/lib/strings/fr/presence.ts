@@ -9,6 +9,8 @@ export const fr: Translation = {
     effect: 'Votre profil Discord montre ce que font vos agents tant que l’application de bureau est ouverte',
     showProjects: 'Afficher le nom des projets',
     showProjectsHint: 'Vos amis voient sur quel projet travaillent les agents. Désactivé : seulement combien d’agents et de sous-agents travaillent',
+    showWhips: 'Afficher les coups de fouet du jour',
+    showWhipsHint: 'Vos amis voient combien de fois vous avez fait claquer le fouet aujourd’hui, sur toutes vos machines. Le compteur repart à zéro à minuit ; Consommation, Fouet garde chaque jour',
     preview: 'Ce que voient vos amis, toujours en anglais',
     playing: 'Joue à',
     elapsed: '{time} écoulées',

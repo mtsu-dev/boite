@@ -340,6 +340,7 @@
   style="--panel-width: {deskOnly ? Math.min(docked, DESK_MAX) : docked}px"
   style:--over-lift={lift.current ? `${lift.current}px` : undefined}
   data-testid="right-panel"
+  data-region="panel"
   bind:this={root}
   use:attach
   use:floatingPanel={{ enabled: rightPanel.floating, maximized: rightPanel.maximized }}

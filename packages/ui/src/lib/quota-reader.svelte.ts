@@ -1,6 +1,6 @@
 import { secureId } from './secure-id';
 import { errorText } from './errors';
-import { RpcErrorCode, providerEnabled, type Account, type AccountQuota, type CoreInfo, type QuotaAlertPeriod, type ProviderSummary, type SubscriptionProxyQuotas } from '@boite/contracts';
+import { RpcErrorCode, providerEnabled, type Account, type AccountQuota, type CoreInfo, type QuotaAlertPeriod, type ProviderSummary, type SubscriptionProxyQuotas, type ThreadSummary } from '@boite/contracts';
 import { RpcFailure, type Client } from './client';
 import { fill, strings } from './strings';
 import { accountName } from './account-name';
@@ -42,6 +42,14 @@ export function shownQuotas(rows: AccountQuota[], accounts?: Account[], provider
     if (quotaProviderOff(row, providers)) return false;
     return accounts?.find((account) => account.id === row.accountId)?.status !== 'unauthenticated';
   });
+}
+
+/** The conversation's account, or its provider's sole gateway row. With several rows the gateway picks per call. */
+export function currentQuotaAccount(rows: readonly AccountQuota[] | null, thread: Pick<ThreadSummary, 'accountId' | 'providerId'> | null): string | null {
+  if (!thread || !rows) return null;
+  if (rows.some(row => row.accountId === thread.accountId)) return thread.accountId;
+  const same = rows.filter(row => row.gateway && row.providerId === thread.providerId);
+  return same.length === 1 ? same[0]!.accountId : null;
 }
 
 /** A provider turned off is not read any more: a row kept from before says nothing current. */

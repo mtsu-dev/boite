@@ -1,4 +1,4 @@
-import { ChangeLog, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages, type RpcEventName, type RpcEvents, type RpcParams, type ThreadListChanges } from '@boite/contracts';
+import { ChangeLog, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages, type RpcEventName, type RpcEvents, type RpcParams, type ThreadListChanges, type ThreadSummary } from '@boite/contracts';
 import type { EventPayload } from '../bus.ts';
 import type { Core } from '../core.ts';
 import { invalidParams } from '../errors.ts';
@@ -6,6 +6,9 @@ import { newId } from '../ids.ts';
 import { recentThreadIds } from '../journal/thread-rows.ts';
 import type { Connection } from '../router.ts';
 import { withLoad } from './records.ts';
+
+/** Thread rows a full read fetches at once. */
+const PAGE_READ_AHEAD = 128;
 
 /**
  * `threads.listChanges`: the sidebar list once, then only the threads that
@@ -40,7 +43,8 @@ export class ThreadListLog {
     const changed = since === undefined ? null : this.log.since(since);
     if (changed === null) return page ? this.#start(connection, cursor) : { kind: 'full', cursor, threads: this.core.threads.list({}) };
     const asked = new Set([...changed, ...this.core.procs.liveThreads()]);
-    const threads = this.core.journal.withSettingsBatch(() => this.core.journal.listThreadsIn(asked).filter(thread => !thread.archived).map(thread => withLoad(this.core, thread)));
+    const threads = this.core.journal.withSettingsBatch(() => this.core.journal.listThreadsIn(asked)
+      .filter(thread => !thread.archived).map(thread => withLoad(this.core, thread)));
     const listed = new Set(threads.map(thread => thread.id));
     const answer: ThreadListChanges = { kind: 'changes', cursor, threads, removed: changed.filter(id => !listed.has(id)) };
     return page && Buffer.byteLength(JSON.stringify(answer)) > THREAD_LIST_PAGE_BYTES ? this.#start(connection, cursor) : answer;
@@ -53,10 +57,17 @@ export class ThreadListLog {
   }
 
   #page(connection: Connection, token: string): ThreadListChanges {
-    const page = this.#pages.get(connection)?.takeBatched(token, ids => this.core.journal.withSettingsBatch(() => {
-      const map = new Map<string, ReturnType<typeof withLoad>>();
-      for (const thread of this.core.journal.listThreadsIn(ids)) map.set(thread.id, withLoad(this.core, thread));
-      return map;
+    // One visibility query per batch, not per row. The batch ends with this page,
+    // so the next one shows a thread archived, removed or renamed in between.
+    let batch = new Map<string, ThreadSummary>();
+    let batchEnd = 0;
+    const page = this.core.journal.withSettingsBatch(() => this.#pages.get(connection)?.take(token, (id, ids, offset) => {
+      if (offset >= batchEnd) {
+        batchEnd = offset + PAGE_READ_AHEAD;
+        batch = new Map(this.core.journal.listThreadsIn(ids.slice(offset, batchEnd)).map(thread => [thread.id, thread]));
+      }
+      const thread = batch.get(id);
+      return thread ? withLoad(this.core, thread) : null;
     }));
     if (!page) throw invalidParams('threads.listChanges.page: expected the next cursor of this connection');
     return page;

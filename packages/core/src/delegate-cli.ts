@@ -4,7 +4,7 @@
  * its model and reasoning, its time, then the one next step that makes sense.
  */
 import { threadActive, CONVERSATION_PROFILE_ID, speedName } from '@boite/contracts';
-import type { Council, DelegatedAgent, DelegationModelChoice, DelegationView, PauseOrigin, RpcParams, WorkflowRun } from '@boite/contracts';
+import type { AgentLetter, Council, DelegatedAgent, DelegationModelChoice, DelegationView, PauseOrigin, RpcParams, WorkflowRun } from '@boite/contracts';
 import type { CoreClient } from './client.ts';
 import { INTERRUPTION_TEXT } from './delegation/interruption.ts';
 import { needLine, worktreeLine } from './delegation/messages.ts';
@@ -87,7 +87,7 @@ function agentRow(agent: DelegatedAgent, now: number, detailed = true): string[]
   const head = `${agent.thread.id} ${state} ${elapsed(end - agent.thread.createdAt)} ${route}${agent.machine ? ` on ${agent.machine.name}` : ''} ${JSON.stringify(agent.thread.title)}`;
   const lines = [head];
   if (wait?.state === 'waiting') lines.push(`  waiting for: ${oneLine(wait.for, 200)} (${elapsed(now - wait.since)})`);
-  if (wait?.state === 'interrupted') lines.push(`  interrupted: ${oneLine(wait.for, 200)} ended without waking it (${INTERRUPTION_TEXT[wait.reason]}); boite delegate send ${agent.thread.id} "<instruction>" resumes it`);
+  if (wait?.state === 'interrupted') lines.push(`  interrupted: ${oneLine(wait.for, 200)} ended without waking it (${INTERRUPTION_TEXT[wait.reason]}); boite send ${agent.thread.id} "<instruction>" resumes it`);
   for (const need of agent.needsInput ?? []) lines.push(needLine(agent.thread.id, need));
   if (agent.worktree) lines.push(`  ${worktreeLine(agent.worktree)}`);
   if (threadActive(agent.thread.status) || !agent.result) return lines;
@@ -136,6 +136,13 @@ export function choiceRow(choice: DelegationModelChoice): string {
   // What a delegating agent needs to route a sound or a video to a model that reads it.
   const media = choice.media?.length ? ` reads=${choice.media.join('|')}` : '';
   return `${choice.providerId}/${choice.model} ${JSON.stringify(choice.name)}${efforts}${speeds}${media}${choice.current ? ' [this conversation]' : ''}`;
+}
+
+/** What a delegation letter became: the answer to a question its child waited on, or mail for its next turn. */
+export function delegateLetterLines(letter: AgentLetter): string[] {
+  return letter.answered
+    ? [`message: ${letter.id}`, `answered: question ${letter.answered}`, 'It goes on with that answer.']
+    : [`message: ${letter.id}`, `status: ${letter.status}`, 'Delivered at its next tool boundary or turn. A receipt is not an answer.'];
 }
 
 export async function delegateCommand(client: CoreClient, threadId: string, rest: string[], options: DelegateOptions, print: Print): Promise<void> {
@@ -244,16 +251,14 @@ export async function delegateCommand(client: CoreClient, threadId: string, rest
       const toThreadId = want(1, 'a parent or child thread id');
       const body = requiredText(rest, 2, 'delegate send needs message text', false);
       const letter = await client.call('delegation.send', { threadId, toThreadId, text: body, requestId });
-      print(letter.answered
-        ? [`message: ${letter.id}`, `answered: question ${letter.answered}`, 'It goes on with that answer.']
-        : [`message: ${letter.id}`, `status: ${letter.status}`, 'Delivered at its next tool boundary or turn. A receipt is not an answer.'], letter);
+      print(delegateLetterLines(letter), letter);
       return;
     }
     case 'wait': {
       const result = await client.call('delegation.wait', { threadId, ...(rest[1] ? { agentId: rest[1] } : {}), ...(options.timeout === undefined ? {} : { timeoutMs: Math.round(options.timeout * 1000) }) });
       const now = Date.now();
       print([`state: ${result.state}`, `timed out: ${result.timedOut ? 'yes' : 'no'}`, ...result.agents.flatMap(agent => agentRow(agent, now)),
-        ...(result.state === 'needs_input' ? ['A subagent waits on someone: answer its question with boite delegate send <thread-id> "<answer>", or ask the user; only the user approves a tool.'] : [])], result);
+        ...(result.state === 'needs_input' ? ['A subagent waits on someone: answer its question with boite send <thread-id> "<answer>", or ask the user; only the user approves a tool.'] : [])], result);
       return;
     }
     case 'result': {

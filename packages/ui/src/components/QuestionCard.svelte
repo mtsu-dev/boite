@@ -2,7 +2,7 @@
   import type { Snippet } from 'svelte';
   import { Check, ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestionMark, Paperclip } from '@lucide/svelte';
   import type { QuestionAnswer, QuestionOption } from '@boite/contracts';
-  import { keepFocus } from '../lib/focus';
+  import { choiceDigit, keepFocus, stepChoice } from '../lib/focus';
   import { glides } from '../lib/motion';
   import { fill, strings } from '../lib/strings';
   import { answerSummary } from '../lib/answer-receipt';
@@ -182,9 +182,10 @@
 
   /** The composer's 1 to 9 still pick once the focus moved onto the choices. */
   function numbered(event: KeyboardEvent): void {
-    if (!/^[1-9]$/.test(event.key) || Number(event.key) > options.length || event.ctrlKey || event.metaKey || event.altKey) return;
+    const digit = choiceDigit(event);
+    if (digit === null || Number(digit) > options.length || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
-    toggle(options[Number(event.key) - 1]!.id);
+    toggle(options[Number(digit) - 1]!.id);
   }
 
   async function pass(): Promise<void> {
@@ -279,6 +280,8 @@
             data-option={option.id}
             disabled={!pending || sent}
             onmousedown={keepFocus}
+            onkeydown={multiple ? undefined : (event) => stepChoice(event)}
+            tabindex={multiple || picked.includes(option.id) || (index === 0 && !options.some(other => picked.includes(other.id))) ? 0 : -1}
             onclick={() => toggle(option.id)}
           >
             <!-- Docked, the row leads with its number, the composer's 1 to 9, which turns to a check in the accent once

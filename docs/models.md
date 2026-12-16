@@ -35,6 +35,9 @@ middle of a conversation without losing it.
   app's language.
 - With Douane, Codex offers the speeds supported by every subscription that
   can serve the selected model for your connection.
+- With Douane, an OpenCode model the gateway routes through OpenRouter offers
+  Fast (fastest providers first) and Economy (cheapest providers first). A
+  change of speed applies from the next message.
 - Refresh models reads the agent's list again. The list also refreshes by
   itself when you reopen the picker after five minutes, and the next time you
   open it after the agent was updated or its settings file edited outside

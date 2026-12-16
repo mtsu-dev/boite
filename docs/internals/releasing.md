@@ -274,6 +274,17 @@ otherwise a development shell can adopt a stable core and journal. Stable and
 nightly share the regular WebView2 profile; Boite Dev has its own. Core adoption
 and version/hash checks belong to the [architecture](architecture.md).
 
+### Nightly retention
+
+Once a nightly is published and the feed names it, the workflow deletes every
+published nightly release past the newest 30 (`scripts/ci/prune-nightlies.ts`).
+Stable releases, drafts and every tag stay. A v2.0.0 server looks for its
+update on GitHub's first page of 100 releases and refuses an answer past 4 MB.
+A nightly lists 26 assets, about 60 KB, so on 2026-12-14 that page reached
+5.5 MB and those servers could no longer check. With 30 nightlies it stays
+near 2 MB. Later cores, the desktop and the changelog read the channel feed or
+page through the listing, and need no older nightly release.
+
 ## The release candidate
 
 A stable release runs in two workflows, so that starting it costs no build.

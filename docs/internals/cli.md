@@ -297,6 +297,17 @@ agent's own tools and `stop` ends it; archiving the conversation stops it too.
 Nothing reaches the user's screen, keyboard or speakers. Details and limits are
 in [desktop.md](desktop.md).
 
+On Windows and macOS, with the owner's `codexComputerUse` setting on (an
+experiment) and the ChatGPT app's Computer Use installed, the backend is
+[Codex Computer Use](desktop.md#codex-computer-use) instead: `status` and
+`help` name it, the words become its tools (`list-apps`, `app-state` or
+`window-state`, `click`, `type`, `key`, `scroll`, `drag`, `set-value`,
+`secondary-action`, `launch`, `activate`, each with `--json-args '<json>'`),
+screenshots are saved as files whose paths are printed, and each app it uses
+asks the owner on a permission card. On Windows it takes the mouse and
+keyboard while a command runs. A command may wait on that card, so desktop
+requests time out after 11 minutes.
+
 ## Pull requests linked to a conversation
 
 `boite pr link <url>` verifies a GitHub pull request and saves its link in the
@@ -590,6 +601,7 @@ boite goal track
 boite threads inbox
 boite threads find <words>
 boite threads read <thread> [--last <n>] [--before <ms>] [--entry <id> [--tool <id>] [--offset <n>]]
+boite send <thread>|<message-id>|<subagent>|<parent> <text> [--wait] [--timeout <s>]
 boite threads send <thread> <text> [--wait] [--timeout <s>]
 boite threads reply <message-id> <text> [--wait] [--timeout <s>]
 boite threads log <thread>
@@ -651,6 +663,10 @@ machine's thread of the same id. `threads read` reads a finished thread under
 the same project and settings rules as a live one, on this machine or on
 another that lets this one read its conversations; a message to it is still
 refused.
+
+With `boite send`, `--wait` waits for a coordination reply and `--timeout`
+limits that wait in seconds. Delegation and mochi steering return immediately.
+Use `boite delegate wait <thread-id>` for a child's result.
 
 `answer` accepts option IDs or labels alone, free text alone, or options
 followed by `--text <note>`. To attach files to an answer, use the conversation

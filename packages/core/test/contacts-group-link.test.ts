@@ -518,6 +518,23 @@ test('a contact without groupLink stays on its member, which still opens its pro
   expect((await x.core.contacts.state()).contacts.find(contact => contact.coreId === cId)).toMatchObject({ heldBy: aId, link: 'connected' });
 }, 60000);
 
+test('linking a contact another member holds names that member, not one of the owner\'s machines, on both sides of the join', async () => {
+  const { a, x, aClient, xClient, cClient, aId, cId, xId } = await setup();
+  // X keeps a copy of the contact A holds once A opens one of X's projects to it.
+  const xray = await project(x, xClient, 'xray');
+  await aClient.call('contacts.grant', { coreId: cId, projectId: xray.id, machine: xId });
+  await waitFor(() => x.core.contacts.members.relayedOf(cId).length === 1, 10000);
+  expect(x.core.contacts.has(cId)).toBe(false);
+  // X's owner joins the contact's invitation again from X.
+  const fromX = await thrown(xClient.call('contacts.join', { link: (await cClient.call('contacts.invite', {})).link }));
+  const alpha = x.core.group.peers().find(peer => peer.coreId === aId)!.name;
+  expect(fromX).toThrow(`link: already a contact of ${alpha}, another machine of this group`);
+  // The contact joins X's invitation: refused without naming the member to another owner.
+  const fromC = await thrown(cClient.call('contacts.join', { link: (await xClient.call('contacts.invite', {})).link }));
+  expect(fromC).toThrow('card: already a contact of another machine of this owner');
+  expect(a.core.contacts.has(cId)).toBe(true);
+}, 60000);
+
 test('a forged move is refused and changes nothing', async () => {
   const { a, x, c, aId, xId, cId } = await setup();
   const { publicKey } = x.core.coordination.card();

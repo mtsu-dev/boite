@@ -43,7 +43,7 @@ export function tellInterrupted(core: Core, thread: ThreadSummary, tasks: string
     source: 'delegation', event: 'delegation.interrupted', threadId: thread.id, turnId: turn.id, data: { parent: parentId, reason },
   });
   const resume = link ? '' : `boite delegate resume ${thread.id} continues it; `;
-  const text = `${thread.title}: interrupted\nIt was waiting on its background work (${tasks}), which ${how}. Its last message was a checkpoint, not its final result. ${resume}boite delegate send ${thread.id} "<instruction>" steers it.`.slice(0, 4000);
+  const text = `${thread.title}: interrupted\nIt was waiting on its background work (${tasks}), which ${how}. Its last message was a checkpoint, not its final result. ${resume}boite send ${thread.id} "<instruction>" steers it.`.slice(0, 4000);
   try {
     if (link) core.delegation.remote.letter(thread.id, { origin: 'result', requestId, text });
     else core.delegation.send({ threadId: thread.id, toThreadId: parentId, requestId, text }, 'result');

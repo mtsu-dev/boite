@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RpcErrorCode, type McpAuthStatus } from '@boite/contracts';
 import { connect } from '../src/client.ts';
+import { mcpFetch, McpSignInNeeded } from '../src/mcp/http.ts';
+import { McpOAuth } from '../src/mcp/oauth.ts';
 import { startOAuthFixture, type OAuthFixture, type OAuthFixtureOptions } from './fixtures/oauth-mcp.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { rejection } from './settle.ts';
@@ -13,11 +16,68 @@ const req = (id: number, method: string, params?: unknown) => ({ jsonrpc: '2.0',
 
 let harness: TestCore;
 const fixtures: OAuthFixture[] = [];
+const realTimers = McpOAuth.timers;
+const realFetch = globalThis.fetch;
 beforeEach(async () => { harness = await startTestCore(); });
 afterEach(async () => {
   await harness.stop();
   for (const fixture of fixtures.splice(0)) await fixture.stop();
+  McpOAuth.timers = realTimers;
+  globalThis.fetch = realFetch;
+  setSystemTime();
 });
+
+const MINUTE = 60_000;
+
+/**
+ * A simulated clock for background renewals: Date.now() stands still until
+ * `advance` moves it and runs the renewal timers that came due. `delays`: how
+ * far away each armed renewal is.
+ */
+function renewalClock() {
+  const timers = new Map<number, { at: number; run: () => void }>();
+  let now = Date.now();
+  let ids = 0;
+  setSystemTime(new Date(now));
+  McpOAuth.timers = {
+    set: (run, ms) => { timers.set(++ids, { at: now + ms, run }); return ids; },
+    clear: handle => { timers.delete(handle as number); },
+  };
+  return {
+    delays: () => [...timers.values()].map(timer => timer.at - now),
+    advance(ms: number): void {
+      now += ms;
+      setSystemTime(new Date(now));
+      for (const [id, timer] of [...timers].filter(([, timer]) => timer.at <= now)) {
+        timers.delete(id);
+        timer.run();
+      }
+    },
+  };
+}
+
+/** Holds the answer to the next refresh_token request until `release`. */
+function holdRefresh(upstream: OAuthFixture) {
+  const entered = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await realFetch(input, init);
+    if (String(input) === `${upstream.issuer}/token` && String(init?.body).includes('grant_type=refresh_token')) {
+      globalThis.fetch = realFetch;
+      entered.resolve();
+      await released.promise;
+    }
+    return response;
+  }) as typeof fetch;
+  return { entered: entered.promise, release: () => released.resolve() };
+}
+
+/** The next `mcp.changed` event. */
+function changed(): Promise<void> {
+  return new Promise(resolve => {
+    const off = harness.core.bus.onAny(name => { if (name === 'mcp.changed') { off(); resolve(); } });
+  });
+}
 
 function fixture(options?: OAuthFixtureOptions): OAuthFixture {
   const started = startOAuthFixture(options);
@@ -366,4 +426,152 @@ test('the proxy forwards the 2026-07-28 request headers and a JSON-RPC error bod
     expect(mismatch.status).toBe(400);
     expect(await mismatch.json()).toEqual({ jsonrpc: '2.0', id: 3, error: { code: -32020, message: 'Mcp-Method or Mcp-Name does not match the body' } });
   } finally { await upstream.stop(true); }
+});
+
+test('a connected server renews in the background 5 minutes before its token ends, unused, retries at most once a minute, and stops when signed out or refused', async () => {
+  const clock = renewalClock();
+  const upstream = fixture({ expiresIn: [120, 3600] });
+  const client = await harness.connect();
+  const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
+  const grants = () => upstream.tokenRequests.map(entry => entry.grant);
+  expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+  // A token that ends within 5 minutes is renewed a minute after the sign-in, not at once.
+  expect(clock.delays()).toEqual([MINUTE]);
+  const first = signInFile()[server.id]!.tokens!;
+
+  clock.advance(MINUTE - 1);
+  expect(grants()).toEqual(['authorization_code']);
+  clock.advance(1);
+  await waitFor(() => grants().length === 2 && clock.delays().length === 1);
+  // Nothing reached the MCP server: the renewal ran on its own, the refresh token rotated, the next one is armed from the new token.
+  expect(upstream.mcpAuthorizations).toEqual([null]);
+  expect(grants()).toEqual(['authorization_code', 'refresh_token']);
+  const renewed = signInFile()[server.id]!.tokens!;
+  expect(renewed.refreshToken).toBe(upstream.current()!.refresh);
+  expect(renewed.refreshToken).not.toBe(first.refreshToken);
+  expect(clock.delays()).toEqual([55 * MINUTE]);
+  expect(await client.call('mcp.oauth.status', { id: server.id })).toEqual({ id: server.id, state: 'connected', expiresAt: Date.now() + 60 * MINUTE });
+
+  // The authorization server is down: tried again a minute later, never sooner, until it answers.
+  upstream.failTokens(2);
+  clock.advance(55 * MINUTE);
+  await waitFor(() => grants().length === 3 && clock.delays().length === 1);
+  expect(clock.delays()).toEqual([MINUTE]);
+  expect(await client.call('mcp.oauth.status', { id: server.id })).toMatchObject({ state: 'connected', error: expect.stringContaining('Could not renew the sign-in') });
+  clock.advance(MINUTE - 1);
+  expect(grants().length).toBe(3);
+  clock.advance(1);
+  await waitFor(() => grants().length === 4 && clock.delays().length === 1);
+  expect(clock.delays()).toEqual([MINUTE]);
+  clock.advance(MINUTE);
+  await waitFor(() => grants().length === 5 && clock.delays()[0] !== undefined && clock.delays()[0]! > MINUTE);
+  expect(clock.delays()).toEqual([55 * MINUTE]);
+  expect((await client.call('mcp.oauth.status', { id: server.id })).error).toBeUndefined();
+
+  // Signing out stops the renewals; a new sign-in arms them again.
+  await client.call('mcp.oauth.disconnect', { id: server.id });
+  expect(clock.delays()).toEqual([]);
+  expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+  expect(clock.delays()).toEqual([55 * MINUTE]);
+
+  // A refused refresh token ends the sign-in, and its renewals with it.
+  upstream.revokeGrants();
+  clock.advance(55 * MINUTE);
+  await waitFor(() => signInFile()[server.id]!.lost === true);
+  expect((await client.call('mcp.oauth.status', { id: server.id })).state).toBe('reconnect');
+  expect(clock.delays()).toEqual([]);
+
+  await harness.core.logs.flush();
+  expect(leaks(filesOutsideSignIns(harness.dataDir), upstream.issued)).toEqual([]);
+});
+
+test('a late renewal never undoes a newer sign-in, a refused request that joins a failing renewal is not sent the same token, and a policy pause keeps the retry pace', async () => {
+  const clock = renewalClock();
+  const upstream = fixture({ expiresIn: [3600] });
+  const client = await harness.connect();
+  const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
+  expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+
+  // The refused renewal answers after the user signed in again, from a server that hands the same refresh token back: the new sign-in stays.
+  const reused = signInFile()[server.id]!.tokens!.refreshToken;
+  upstream.revokeGrants();
+  let held = holdRefresh(upstream);
+  clock.advance(55 * MINUTE);
+  await held.entered;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await realFetch(input, init);
+    if (!String(init?.body).includes('grant_type=authorization_code')) return response;
+    return Response.json({ ...await response.json() as object, refresh_token: reused });
+  }) as typeof fetch;
+  expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+  globalThis.fetch = realFetch;
+  expect(signInFile()[server.id]!.tokens!.refreshToken).toBe(reused);
+  let done = changed();
+  held.release();
+  await done;
+  expect(signInFile()[server.id]!.lost).toBeUndefined();
+  expect(await client.call('mcp.oauth.status', { id: server.id })).toMatchObject({ state: 'connected' });
+  expect(clock.delays()).toEqual([55 * MINUTE]);
+
+  // A request refused while the background renewal fails gets no token, and the sign-in survives.
+  upstream.expireAccess();
+  upstream.failTokens(1);
+  held = holdRefresh(upstream);
+  clock.advance(55 * MINUTE);
+  await held.entered;
+  const proxied = [...harness.core.mcp.resolve(null).values()][0]! as Parameters<typeof mcpFetch>[0];
+  const rejected = proxied.oauth!.rejected;
+  proxied.oauth = { ...proxied.oauth!, rejected: token => { const next = rejected(token); held.release(); return next; } };
+  done = changed();
+  const sent = upstream.mcpAuthorizations.length;
+  const body = JSON.stringify(req(1, 'tools/list'));
+  expect((await rejection(mcpFetch(proxied, 'POST', new Headers(), AbortSignal.timeout(5_000), body))).reason).toBeInstanceOf(McpSignInNeeded);
+  await done;
+  expect(upstream.mcpAuthorizations.length - sent).toBe(1);
+  expect(signInFile()[server.id]!.lost).toBeUndefined();
+  expect((await client.call('mcp.oauth.status', { id: server.id })).state).toBe('connected');
+  expect(clock.delays()).toEqual([MINUTE]);
+
+  // Turning MCP off then on again keeps the minute between two tries.
+  writeFileSync(join(harness.dataDir, 'no-policy.json'), JSON.stringify({ mcp: false }));
+  await client.call('policy.get', {});
+  expect(clock.delays()).toEqual([]);
+  clock.advance(1_000);
+  writeFileSync(join(harness.dataDir, 'no-policy.json'), JSON.stringify({}));
+  await client.call('policy.get', {});
+  expect(clock.delays()).toEqual([MINUTE - 1_000]);
+});
+
+test('a restarted core arms the renewal of a server signed in before; a renewal without refresh_token keeps the old one, without expires_in keeps no end and arms nothing', async () => {
+  await harness.stop();
+  const dir = mkdtempSync(join(tmpdir(), 'boite-oauth-renewal-'));
+  try {
+    harness = await startTestCore({ dataDir: dir });
+    const clock = renewalClock();
+    const upstream = fixture({ expiresIn: [3600], refreshOmits: ['refresh_token', 'expires_in'] });
+    const client = await harness.connect();
+    const server = await client.call('mcp.save', signsIn(upstream.mcpUrl));
+    expect(await signIn(client, server.id, upstream)).toMatchObject({ state: 'connected' });
+    const signed = signInFile()[server.id]!.tokens!;
+    expect(clock.delays()).toEqual([55 * MINUTE]);
+
+    // The core stops with its timers; the next one arms the renewal from the saved sign-in.
+    await harness.stop();
+    expect(clock.delays()).toEqual([]);
+    harness = await startTestCore({ dataDir: dir });
+    expect(clock.delays()).toEqual([55 * MINUTE]);
+
+    clock.advance(55 * MINUTE);
+    await waitFor(() => signInFile()[server.id]!.tokens!.accessToken !== signed.accessToken);
+    const renewed = signInFile()[server.id]!.tokens! as { accessToken: string; refreshToken?: string; expiresAt?: number };
+    expect(renewed.accessToken).toBe(upstream.current()!.access);
+    expect(renewed.refreshToken).toBe(signed.refreshToken);
+    expect(renewed.expiresAt).toBeUndefined();
+    const owner = await harness.connect();
+    expect(await owner.call('mcp.oauth.status', { id: server.id })).toEqual({ id: server.id, state: 'connected' });
+    expect(clock.delays()).toEqual([]);
+  } finally {
+    await harness.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

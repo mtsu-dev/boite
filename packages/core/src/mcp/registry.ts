@@ -63,6 +63,7 @@ export class McpRegistry {
 
   constructor(readonly core: Core) {
     this.oauth = new McpOAuth(core, {
+      list: () => this.#servers(),
       get: id => this.get(id),
       find: id => this.#servers().find(server => server.id === id),
       changed: (id, ended) => {
@@ -225,7 +226,7 @@ export class McpRegistry {
   revokeManaged(): void {
     const reason = this.core.policy.refusal('mcp');
     for (const probe of this.#probes) probe.abort(reason);
-    this.oauth.close();
+    this.oauth.close(false);
     for (const server of this.#servers()) {
       this.#revisions.set(server.id, ++this.#revision);
       this.core.lazyMcp.revoke(server.id, false);

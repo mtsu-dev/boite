@@ -156,6 +156,7 @@ test.each([
   ['cacheKeepalive', 'experiments', 'cache-keepalive', 'advanced', 'System › Keep the prompt cache warm'],
   ['backgroundCompaction', 'advanced', 'background-compaction', 'experiments', 'Experiments › Background compaction'],
   ['deviceStream', 'advanced', 'device-stream', 'experiments', 'Experiments › Live device stream'],
+  ['codexComputerUse', 'advanced', 'codex-computer-use', 'experiments', 'Experiments › Codex Computer Use'],
   ['autoGoals', 'general', 'agent-replies', 'experiments', 'Experiments › Automatic goals'],
   ['contacts', 'general', 'agents-alone', 'experiments', 'Experiments › Contacts'],
   ['experiment.contacts', 'experiments', 'contacts', 'experiments', 'Experiments › Contacts'],

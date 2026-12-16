@@ -12,10 +12,15 @@ export const START_DEADLINE_MS = 90_000;
 /** The timer of one session's start: armed while a turn waits for `init`, cleared by it. */
 export class StartDeadline {
   #timer: ReturnType<typeof setTimeout> | null = null;
+  /** From the first arming to `init` or `clear`: the deadline and what a miss reports to. */
+  #wait: { ms: number; missed: (reason: string) => void } | null = null;
+  /** The CLI compacts before its `init` (`note`). */
+  #held = false;
 
-  /** `missed` gets the reason once `ms` passed with no `clear`. Arming again keeps the first timer. */
+  /** `missed` gets the reason once `ms` passed with no `clear`. Arming again keeps the first timer; a compaction holds it. */
   arm(ms: number, missed: (reason: string) => void): void {
-    if (this.#timer !== null) return;
+    this.#wait ??= { ms, missed };
+    if (this.#timer !== null || this.#held) return;
     this.#timer = setTimeout(() => {
       this.#timer = null;
       missed(`Claude Code did not start within ${ms / 1000} s`);
@@ -24,6 +29,30 @@ export class StartDeadline {
   }
 
   clear(): void {
+    this.#wait = null;
+    this.#held = false;
+    this.#stop();
+  }
+
+  /**
+   * A `system` frame of the CLI: `init` ends the wait. Claude Code runs a
+   * `/compact` prompt before it says `init` (CLI 2.1.346, probed 2026-12-14:
+   * `status: compacting` at 0.6 s, `init` at 67 s on a large session). A
+   * compaction under way proves the CLI started, however long its summary
+   * takes: its `status` holds the deadline, which starts again in full once
+   * the status clears.
+   */
+  note(message: { subtype: string; status?: unknown }): void {
+    if (message.subtype === 'init') return this.clear();
+    if (message.subtype !== 'status' || this.#wait === null) return;
+    const compacting = message.status === 'compacting';
+    if (compacting === this.#held) return;
+    this.#held = compacting;
+    if (compacting) this.#stop();
+    else this.arm(this.#wait.ms, this.#wait.missed);
+  }
+
+  #stop(): void {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
   }

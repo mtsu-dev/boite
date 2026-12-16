@@ -21,6 +21,7 @@
   import ThreadRowDetails from './ThreadRowDetails.svelte';
   import { placeName, type RowPlace } from '../lib/row-place';
   import ThreadHeadline, { pullRequestLabel } from './ThreadHeadline.svelte';
+  import { openExternal } from '../lib/links';
   import ThreadBot from './ThreadBot.svelte';
   import ThreadState from './ThreadState.svelte';
   import { sidebarRows } from '../lib/sidebar-rows.svelte';
@@ -122,6 +123,13 @@
   let typedAt = Number.NEGATIVE_INFINITY;
   const TYPING_SPACE_MS = 1000;
   function rowKey(event: KeyboardEvent) {
+    // The pull request mark is no button inside the row's: Alt+Enter on the row opens it.
+    if (event.key === 'Enter' && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && pullRequest) {
+      event.preventDefault();
+      event.stopPropagation();
+      void openExternal(pullRequest.url);
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === ' ' && event.timeStamp - typedAt < TYPING_SPACE_MS) { typedAt = event.timeStamp; event.preventDefault(); return; }
     if (event.key.length === 1 && event.key !== ' ') { typedAt = event.timeStamp; return; }
@@ -206,6 +214,9 @@
     data-preload-thread={thread.id}
     data-status={thread.status}
     data-pinned={thread.pinned ? 'true' : undefined}
+    data-project-id={thread.projectId ?? undefined}
+    aria-current={open ? 'page' : undefined}
+    aria-keyshortcuts={pullRequest ? 'Alt+Enter' : undefined}
     title={tip}
     onclick={pick}
     onauxclick={(event) => { if (event.button === 1 && tabbable(owner, thread)) { event.preventDefault(); openInTab(owner, thread.id); } }}

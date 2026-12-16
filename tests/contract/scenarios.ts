@@ -17,6 +17,7 @@ import { COUNCIL_SCENARIOS } from './council.ts';
 import { MCP_SCENARIOS } from './mcp.ts';
 import { STATE_SCENARIOS } from './state.ts';
 import { PRESENCE_SCENARIOS } from './presence.ts';
+import { WHIP_SCENARIOS } from './whips.ts';
 import { BOITE_INSTRUCTION_SCENARIOS } from './boite-instructions.ts';
 import { ANNOUNCEMENTS_SCENARIOS } from './announcements.ts';
 import { MESSAGE_SEARCH_SCENARIOS } from './message-search.ts';
@@ -343,6 +344,7 @@ export const SCENARIOS: Record<string, Scenario> = {
   ...MCP_SCENARIOS,
   ...STATE_SCENARIOS,
   ...PRESENCE_SCENARIOS,
+  ...WHIP_SCENARIOS,
   ...BOITE_INSTRUCTION_SCENARIOS,
   ...BRAIN_SKILL_SCENARIOS,
   ...ANNOUNCEMENTS_SCENARIOS,
@@ -648,6 +650,10 @@ export const SCENARIOS: Record<string, Scenario> = {
     await refusedWith(env.call('desktop.run', { threadId, command: [], cwd: setup.projectPath }), RpcErrorCode.InvalidParams);
     await refusedWith(env.call('desktop.run', { threadId, command: ['true'], cwd: 'relative' }), RpcErrorCode.InvalidParams);
     same(await env.call('desktop.stop', { threadId }), { stopped: false }, 'a stop with no desktop');
+    // Codex Computer Use is off by default: agent-desktop is the backend and the broker is refused.
+    same([status.backend, status.computerUse], ['agent-desktop', undefined], 'the backend with Codex Computer Use off');
+    await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: [] as never }), RpcErrorCode.InvalidParams);
+    await refusedWith(env.call('desktop.computerUse', { threadId, tool: 'list_apps', arguments: {} }), RpcErrorCode.Refused);
     // An archived conversation gets no agent-desktop: refused before any download.
     await env.call('threads.archive', { threadId, archived: true });
     await refusedWith(env.call('desktop.tool', { threadId }), RpcErrorCode.Refused);

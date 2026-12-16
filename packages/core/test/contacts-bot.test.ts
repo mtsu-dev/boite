@@ -362,6 +362,7 @@ test('the owner\'s Accept on a talk request the mochi settles lets the mochi act
   const answer = lettersOf(guest, guestThread).find(letter => letter.origin === 'contact' && letter.text.includes('opened its project'))!;
   expect(answer.text).toContain(`${hostName.replace(/\s+/g, '-')}/${hostThread}`);
   expect(answer.text).toContain(`boite threads ask --to ${hostName.replace(/\s+/g, '-')}/<thread-id>`);
+  expect(answer.text).not.toContain('boite send');
   expect(answer.text).not.toContain('boite threads send');
 }, 60000);
 

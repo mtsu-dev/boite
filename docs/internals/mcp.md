@@ -175,7 +175,16 @@ agent cannot start a sign-in or read a token, and no RPC result carries one.
   logs and transcripts, and the proxy's redaction replaces them in results.
 - The proxy (`mcpFetch`) adds the access token, renews it 60 seconds before
   expiry under one lock per server, keeps the old refresh token when the
-  server rotates none, and retries once after a 401. `invalid_grant`,
+  server rotates none, and retries once after a 401. A renewal whose answer
+  has no `expires_in` keeps no end date.
+- A connected server also renews in the background, used or not, so an idle
+  server's refresh token does not lapse: one timer per server, armed from its
+  latest tokens about 5 minutes before they end, at core startup, after a
+  sign-in or a renewal, and when the policy opens MCP again. A failed renewal
+  is tried again a minute later, never sooner; a sign-in counts as a renewal,
+  so a token that ends within 5 minutes waits a minute too. Signing out, a lost sign-in,
+  removing or moving the server, `mcp: false` and core shutdown clear the
+  timer; tokens without a refresh token or a known end arm none. `invalid_grant`,
   `invalid_client` and `unauthorized_client` drop the tokens: the status
   becomes `reconnect` and the proxy answers 503, not 401, so the agent does not
   start an OAuth flow of its own. A 403 `insufficient_scope` records the scope

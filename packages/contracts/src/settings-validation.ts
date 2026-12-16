@@ -385,6 +385,7 @@ const SETTING_RULES: { readonly [K in keyof Settings]-?: FieldRule<K> } = {
   autoResumeLimitedThreads: bool('autoResumeLimitedThreads') as FieldRule<'autoResumeLimitedThreads'>,
   backgroundCompaction: bool('backgroundCompaction') as FieldRule<'backgroundCompaction'>,
   deviceStream: bool('deviceStream') as FieldRule<'deviceStream'>,
+  codexComputerUse: bool('codexComputerUse') as FieldRule<'codexComputerUse'>,
   discordPresence: bool('discordPresence') as FieldRule<'discordPresence'>,
   groupThreads: bool('groupThreads') as FieldRule<'groupThreads'>,
   groupBots: bool('groupBots') as FieldRule<'groupBots'>,

@@ -25,7 +25,7 @@ const APP = ALL.filter(id => !isSettingExperiment(id));
 const FINISHED = EXPERIMENT_IDS.filter((id) => EXPERIMENT_STAGES[id] === 'release');
 
 test('desktop and phone hide experimental settings in Release and offer them on the Nightly Experiments page', async () => {
-  const ids = ['contacts', 'auto-goal', 'background-compaction', 'device-stream'];
+  const ids = ['contacts', 'auto-goal', 'background-compaction', 'device-stream', 'codex-computer-use'];
   // The per-type background switch stays in Advanced (checked below); the rows here left General and Advanced.
   const oldRows = ['setting-contacts', 'setting-auto-goals', 'auto-goal-min-chars', 'device-stream-on'];
   const get = <T extends Element = HTMLElement>(id: string) => document.querySelector<T>(`[data-testid="${id}"]`);
