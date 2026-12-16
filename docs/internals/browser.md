@@ -296,6 +296,40 @@ check on scrapingcourse.com ticked the box, verified, and showed it again, and
 nowsecure.nl stayed on its Turnstile: what passes there is Chrome stable, a
 profile with the cookies of earlier visits, and an address sites trust.
 
+### Passkeys
+
+Headless Chrome cannot draw the dialog of a WebAuthn request. Until
+2026-12-16 `navigator.credentials.get` and `create` waited there until the
+page gave up: Microsoft's sign-in moved to its `fido/get` page ("Face,
+fingerprint, PIN or security key") and stayed, so it never offered the
+password, and neither the agent nor the person in the panel could answer or
+cancel a dialog nobody saw.
+
+`browser/passkeys.ts` gives each tab of the core's own browser Chrome's
+virtual authenticator environment (`WebAuthn.enable`) on the tab's session
+before `browser.ts` lets its page go on, with five authenticators, one per
+transport a site names: `internal`, `usb`, `nfc`, `ble` and `cable`, which
+answers `hybrid`. None holds a credential and each fails user verification:
+a sign-in finds no credential, and a registration fails because Chrome asks
+an authenticator that verifies its user to do so before it makes a credential,
+`userVerification: 'discouraged'` included. Every call settles within
+milliseconds with `NotAllowedError`, what a person who cancels gets, and no
+site is given a credential of a key that does not exist. Measured on
+2026-12-16 with Chrome for Testing 157 on Linux, calls with a credential the
+site knows on each transport, a discoverable one, conditional mediation and
+four kinds of registration: with no authenticator every one waited, and a
+single authenticator left out the transports it does not serve (a `usb` one
+alone left a `hybrid` credential waiting), and one of this computer that
+cannot verify its user made a credential. Chrome has no virtual authenticator
+for `smart-card`, so a credential a site lists for that transport alone still
+waits. A page's `isUserVerifyingPlatformAuthenticatorAvailable()` answers true.
+
+Chrome ends a page's environment when any session of that page detaches, not
+only the one that enabled it: the session `popups.ts` holds a new page with,
+and a viewer's stream once nobody looked for 3 seconds. The tab's session
+sets it again on each `Target.detachedFromTarget` of its target. A tab the
+desktop app hosts keeps its webview's own WebAuthn.
+
 ## Processes and profiles
 
 Each [browser profile](panel.md#browser-profiles) of the machine's settings is
@@ -1217,7 +1251,7 @@ profile across a restart, a profile copied in by the owner, an MP4 recording
 read back, a recording discarded at the end of a turn, a page that sleeps
 once nobody uses it and meets the next command and viewer awake and focused
 (its page busy 400 ms each time it is hidden, so each freeze lands late),
-a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
+a background tab whose screenshot answers once it wakes, one kept awake by `browser.remoteWatch`, and a machine without a browser. `browser-passkeys.test.ts` checks, in a real browser, that passkey sign-ins on each transport and registrations fail at once with `NotAllowedError` on a new tab, after a viewer's stream ended, after a move to another site and in a window the page opened. `browser-stuck.test.ts`, with no browser and a desktop app that never answers, checks that `status` answers and names the command stuck at its `start` step, that a step past its bound fails with the step named, logs `browser.command-stalled` and lets the next command run, and that a command whose caller left before its turn never runs. `browser-abandoned.test.ts` checks, with a real browser, that an `open` given up while a held desktop app started its browser leaves no tab, no request for its page and no change of active tab once the browser answers and the next `open` ran, and that an `evaluate` given up in its `act` step marks its tab: a `snapshot` on it is refused at once, `status` shows the mark until the evaluate ends, and `close` works while it runs. `browser-sleep.test.ts` checks, with the page
 stubbed, that a command arriving during a freeze runs after the wake, and that
 a held or closed tab never sleeps, that a running turn holds an unused
 tab only 5 minutes, and that a wake call that misses its time fails at once and then names who stalled. `AgentBrowserSurface.test.ts` checks that the desktop app

@@ -127,6 +127,11 @@ To sign the agent in to a site:
 When an agent meets a sign-in page, it may ask you in the chat. The question
 card's Open button opens the page in the conversation's browser.
 
+The agent's browser has no passkey or security key. A site that asks for one,
+such as Microsoft after the email, is refused at once as if you had cancelled:
+choose its other way to sign in, a password or a code. Tabs that run in the
+desktop app's own browser (the App window engine on Windows) are not changed.
+
 Settings, Browser, Browser profiles lists the profiles:
 
 - Add profile creates one, named in at most 40 characters; a longer name
