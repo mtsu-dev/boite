@@ -48,7 +48,9 @@ interface Change {
 
 // A steering message can join the same turn without moving the selection revision.
 function stamp({ thread, turn, user }: Snapshot): unknown[] {
-  return [thread.id, thread.projectId, thread.parentThreadId, thread.accountId, thread.selectionVersion ?? 0, turn?.id, user];
+  // Only a successful completion preserves a running turn's stamp. An earlier failure may already be idle.
+  const status = turn?.status === 'running' ? 'done' : turn?.status;
+  return [thread.id, thread.projectId, thread.parentThreadId, thread.accountId, thread.selectionVersion ?? 0, turn?.id, status, user];
 }
 
 function label(provider: string, pick: Picked): string {
@@ -67,6 +69,11 @@ export class AgentModelRequests {
     const to = source === target ? from : this.host.read(target);
     const direct = source === target || to.thread.parentThreadId === source;
     if (!direct && !this.host.reachable(source, target)) throw this.host.refused('target: expected a reachable local thread');
+    for (const { turn } of [from, to]) {
+      if (turn?.status === 'queued' || (turn?.status === 'running' && (turn.execution?.operation === 'keepalive' || turn.execution?.operation === 'compact'))) {
+        throw this.host.refused('threadId: wait for a regular turn');
+      }
+    }
     return { from, to, direct, stamp: JSON.stringify([stamp(from), stamp(to)]) };
   }
 
@@ -83,7 +90,7 @@ export class AgentModelRequests {
     if (model === undefined && effort === undefined) return { ...current, when: 'current' };
     if (from.turn?.status !== 'running') throw this.host.refused('threadId: request a model during a running turn');
     for (const { thread, turn } of [from, to]) {
-      if (turn && turn.status !== 'done' && (turn.status !== 'running' || turn.execution?.selectionVersion !== (thread.selectionVersion ?? 0))) {
+      if (turn?.status === 'running' && turn.execution?.selectionVersion !== (thread.selectionVersion ?? 0)) {
         throw this.host.refused('threadId: wait for a successful turn on the current selection');
       }
     }
@@ -148,7 +155,7 @@ export class AgentModelRequests {
     const { source, target, pick } = change;
     try {
       const { from, to, direct, stamp } = this.#read(source, target);
-      if (stamp !== change.stamp || [from, to].some(s => s.turn && s.turn.status !== 'running' && s.turn.status !== 'done')) return this.#drop(change);
+      if (stamp !== change.stamp) return this.#drop(change);
       if (from.turn?.status === 'running' || to.turn?.status === 'running') return;
       const t = to.thread;
       const { protocol, models } = this.host.catalog(t);
@@ -165,10 +172,11 @@ export class AgentModelRequests {
         const reusable = direct && !warm && !losesSpeed;
         const options: QuestionOption[] = [{ id: 'refuse', label: 'Keep current settings' }, { id: 'once', label: 'Approve once' }];
         if (reusable) options.push({ id: 'allow', label: 'Allow future model and effort changes', description: 'Only for this agent and target, until you pick again or Boite restarts.' });
-        const where = source === target ? 'this conversation' : target;
+        const where = source === target ? 'this conversation' : t.title ? `“${t.title}” (${target})` : target;
+        const oldEffort = t.effort ?? entry.effort?.default ?? 'default';
         const text = [
           t.model === pick.model
-            ? `Change effort from ${t.effort ?? 'default'} to ${pick.effort ?? 'default'} in ${where} from the next turn?`
+            ? `Change effort from ${oldEffort} to ${pick.effort ?? 'default'} in ${where} from the next turn?`
             : `Switch ${where} from ${label(t.providerId, before)} to ${label(t.providerId, pick)} from the next turn?`,
           warm ? 'The next turn may resend the entire conversation without its prompt cache.' : '',
           losesSpeed ? 'This model cannot keep the current speed.' : '',

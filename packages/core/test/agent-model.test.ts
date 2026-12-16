@@ -148,8 +148,15 @@ test('both turns must succeed, and a stopped turn leaves no request for a later 
   expect(card()).toBeUndefined();
   await start();
   await request();
+  await start(target);
+  await request(target);
+  const own = () => owner.call('agent.model', { threadId: target, model: 'echo/slow' });
+  expect(await thrown(own())).toThrow('another model request is pending');
   await finish(threadId, 'error');
   expect(card()).toBeUndefined();
+  expect((await own()).when).toBe('turn-end');
+  await finish(target);
+  expect(h.core.threads.listQuestions(target).some(q => q.modelSwitch)).toBe(true);
   expect(read().model).toBe('echo');
 });
 
@@ -191,4 +198,20 @@ test('coordination access withdrawn before approval leaves the target unchanged'
   await answer('once');
   expect(read(target).model).toBe('echo');
   expect(await thrown(agent.call('agent.model', { threadId, target }))).toThrow('reachable local thread');
+});
+
+test('an already stopped or failed target can change models without restarting', async () => {
+  const target = (await echoThread(h, owner, 'Retry later')).threadId;
+  for (const status of ['stopped', 'error'] as const) {
+    await start(target);
+    await finish(target, status);
+    await start();
+    const model = status === 'stopped' ? 'slow' : 'echo';
+    await agent.call('agent.model', { threadId, target, model: 'echo/' + model });
+    await finish();
+    expect(card()?.text).toContain('Retry later');
+    await answer('once');
+    expect(read(target).model).toBe(model);
+    expect(h.core.journal.lastTurn(target)?.status).toBe(status);
+  }
 });

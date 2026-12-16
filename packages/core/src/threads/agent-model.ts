@@ -17,7 +17,7 @@ export function agentModelRequests(core: Core): AgentModelRequests {
         throw refused('threadId: expected an open local conversation or delegate');
       }
       const turn = core.journal.lastTurn(id);
-      if (turn && (core.journal.stopRequested(turn.id) || turn.execution?.operation === 'keepalive' || turn.execution?.operation === 'compact')) {
+      if (turn?.status === 'running' && core.journal.stopRequested(turn.id)) {
         throw refused('threadId: wait for a regular turn');
       }
       const user = turn && core.journal.db.query<{ id: string }, [string, string]>(

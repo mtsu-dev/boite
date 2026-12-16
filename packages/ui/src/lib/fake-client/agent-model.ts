@@ -12,6 +12,7 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
       const thread = ctx.thread(id);
       if (thread.archived || thread.teamId || thread.councilId) throw refusal('threadId: expected an open local conversation or delegate');
       const turn = thread.turns.at(-1) ?? null;
+      if (ctx.inFlight.get(id)?.cancelled) throw refusal('threadId: wait for a regular turn');
       const user = thread.messages.findLast(m => m.turnId === turn?.id && m.role === 'user')?.id ?? null;
       return { thread, turn, user };
     },
@@ -22,7 +23,8 @@ export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
       return { protocol: provider.protocol, models: modelsOf(ctx, thread.providerId, thread.accountId) };
     },
     validate(thread, pick) {
-      if (ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) throw refusal('threadId: the user has input waiting');
+      if (!ctx.accounts.some(a => a.id === thread.accountId && a.providerId === thread.providerId)) throw refusal('accountId: the selected provider changed');
+      if (ctx.inFlight.get(thread.id)?.steered?.length || ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) throw refusal('threadId: the user has input waiting');
       ctx.agents.assertPick(thread.id, { providerId: thread.providerId, accountId: thread.accountId, model: pick.model });
     },
     apply({ id }, pick) {
