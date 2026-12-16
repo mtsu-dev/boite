@@ -362,7 +362,7 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     await page.settleAnimations();
     expect(await page.evaluate<number>('document.querySelector("[data-testid=context-trigger]").getBoundingClientRect().bottom')).toBeLessThanOrEqual(520);
     // Wrapping and unwrapping the bar must not resize the field inside the observer callback.
-    const transitions = await page.evaluate<{ heights: number[]; errors: string[] }>(`(async () => {
+    const transitions = await page.evaluate<{ heights: [singleRow: number, wrapped: number]; errors: string[] }>(`(async () => {
       const thread = (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread;
       const bar = document.querySelector('[data-composer-bar]');
       const heights = [], errors = [];
