@@ -1,10 +1,12 @@
 # Machines and groups
 
-Boite can drive several computers and servers from one window. Each machine
-runs its own agents on its own files; a group links your machines and phones
-so that each one reaches all the others.
+Connect your own computers and servers in a group to use them from one
+window. Each machine runs its agents against its own files. To share a
+project with another owner, use [Contacts](contacts.md).
 
 ## Make a group
+
+![The Machines tab with Add a device and Link from another machine](images/settings-machines.png)
 
 1. On the first computer, open Settings, Machines and updates. The page opens
    on its Machines tab; under Connect, after the list of machines, press Add a
@@ -92,8 +94,8 @@ They are saved on this device. A server can set its own name, see
 
 ## Move a conversation
 
-On desktop or phone, open the conversation's menu and choose **Move to
-another machine**. The destination needs **Conversations from other machines**
+On desktop or phone, open the conversation's menu and choose Move to
+another machine. The destination needs Conversations from other machines
 enabled and a project for the same Git repository. For a project without Git,
 the folder name must match.
 
@@ -109,7 +111,7 @@ it confirms the move, the original conversation stays locked and the move
 resumes once that machine reconnects. If the prepared folder disappears or
 the destination's branch, commit or transferred changes differ, the
 conversation stays on the original machine. After a successful move, the
-source stays read-only and **Open conversation** opens the destination, even from
+source stays read-only and Open conversation opens the destination, even from
 the archive. You can still pin, archive or delete the source. An agent can
 propose a move in chat. You choose the machine.
 
@@ -205,4 +207,4 @@ while the others are on, or have every machine leave and start a new group.
 - [Updates](updates.md): update every machine from one window.
 - [Contacts](contacts.md): work with another person's Boite.
 - [Coordination](coordination.md): agents talking across machines.
-- Technical reference: [machines](internals/machines.md), [groups](internals/groups.md).
+- See the technical reference on [machines](internals/machines.md), [groups](internals/groups.md).

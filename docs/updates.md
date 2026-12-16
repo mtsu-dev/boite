@@ -1,8 +1,9 @@
 # Updates
 
-Boite checks for new versions of itself and of your agents, and installs them
-without losing the work under way. This page covers both, and what happens to
-an agent that is running when an update starts.
+Open Settings, Machines and updates and select Updates to check Boite and
+your servers. For an agent such as Claude or Codex, open
+[Providers](#how-agents-are-updated). Before you restart, check [what happens
+to running tasks](#what-happens-to-running-agents).
 
 ## How the app updates
 
@@ -110,6 +111,8 @@ and offers the first build of that channel that can read it.
 - An update already downloaded stays ready to install after a restart, even
   when the next check fails.
 
+![The Updates tab with Check for updates and a connected machine on Release](images/updates.png)
+
 ## How agents are updated
 
 Each machine checks its own agents every six hours. Open Settings, Providers
@@ -180,6 +183,6 @@ Messages you send meanwhile wait in the queue and start on the new version.
   and a headless server.
 - [Subagents](subagents.md) and [workflows](workflows.md): delegated work
   across restarts.
-- Technical reference: [desktop updates](internals/updates.md),
+- See the technical reference on [desktop updates](internals/updates.md),
   [agent updates](internals/agent-updates.md),
   [restart handoff](internals/restart-handoff.md).

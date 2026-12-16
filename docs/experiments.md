@@ -1,55 +1,43 @@
 # Experiments
 
-Experiments are features that are not finished yet. They can change or
-disappear, so each one has a switch in Settings, Experiments.
+Open Settings, Experiments in a Nightly or Dev build. These features can
+change or disappear. The page groups the switches by who sees the change.
+Look at the machine name before changing a setting for its agents.
 
-The ten experiments include [Codex Computer Use](#codex-computer-use), [Work details](conversations.md#follow-work-as-it-happens),
-the [new conversation background](#new-conversation-background),
-[Design canvas](design.md),
-[Contacts](contacts.md), [Teams](mochis.md#teams),
-[automatic goals](goals.md#automatic-goals), session import,
-[background compaction](context.md) and the
-[live device stream](devices.md#live-device-stream). With session import on,
-Import a session, in the command palette and a project's menu, opens a Claude
-Code or Codex session started outside Boite as a conversation.
+![Experiments grouped by device and by machine](images/settings-experiments.png)
+
+| On this device | On the selected machine |
+| --- | --- |
+| [New conversation background](#new-conversation-background) changes the empty chat. | [Contacts](contacts.md) connects you with another owner. |
+| [Teams](mochis.md#teams) gives several mochis a shared chat. | [Automatic goals](goals.md#automatic-goals) can start a reviewed goal from a long request. |
+| [Session import](conversations.md#import-a-claude-code-or-codex-session) opens an existing Claude Code or Codex session. | [Background compaction](context.md#automatic-compaction) can summarize a copy while you work. |
+| [Work details](conversations.md#follow-work-as-it-happens) shows progress in the conversation list. | [Live device stream](devices.md#live-device-stream) shows video from a connected Android device. |
+| [Design canvas](design.md) opens artboards in the panel. | [Codex Computer Use](#codex-computer-use) lets an agent operate desktop apps. |
 
 ## Where they exist
 
-Experiments exist in Nightly builds only. A Release has no Experiments page
-and runs none of them, whatever was switched on before.
+Release builds hide the page and turn off experiments. Dev builds label
+each switch to show whether Nightly also includes it.
 
-A few are still being built and exist only in Boite Dev, the build made from
-the source code. There, each switch says whether it is in Nightly too or in
-Dev only.
-
-- To try them, switch the machine to Nightly: in Settings, Machines and
-  updates, change the Release channel to Nightly
-  ([updates](updates.md#switch-between-release-and-nightly)). Nightly may
-  contain unfinished changes.
-- Going back to Release turns every experiment off. Your switches are kept:
-  they are as you left them the next time the machine runs a Nightly.
-- The machine your window is connected to decides. A phone or a browser
-  paired with a machine on a Release has no Experiments page either.
-- When an experiment is finished, it leaves this page and is on for everyone,
-  in a Release too. A finished feature you may want off gets its own switch
-  on the Settings page it belongs to.
+To try an experiment, open Settings, Machines and updates. Select Updates,
+choose Nightly and confirm the [channel switch](updates.md#switch-between-release-and-nightly).
+The machine you connect to determines which experiments you can use.
+A browser connected to a Release build has no Experiments page. If you
+switch back to Release, Boite keeps your choices for the next Nightly.
 
 ## How the switches work
 
-- Contacts, automatic goals, background compaction, the live device stream
-  and Codex Computer Use run on a machine, not in a window: their switch belongs to the
-  machine picked at the top of the page, like the settings in System, and
-  every window connected to it sees the same state.
-- The other switches belong to the device you flip them on. They start off
-  and do not change another computer or phone.
-- For the switches of the device, a phone or a browser starts with those of
-  the desktop app on its computer, and follows it when they change. Settings
-  on a phone has its own Experiments row. Flipping one of them there keeps the
-  phone's own set. From followed by a machine name means the device follows
-  that machine. Local marks a value that differs. Choose Use next to it to
-  restore that one value. Restoring the last difference turns following
-  back on. Same as the computer, or Same as followed by the machine name,
-  restores them all. A machine switch affects every window connected to it.
+The settings under For agents on apply to the selected machine. Every
+window connected to it sees the same choices.
+
+The other switches apply to the device in front of you. A phone or browser
+initially follows the desktop app. Look for From and the machine name.
+Changing a switch on the phone gives it a local override.
+
+- Local marks a value you changed. Choose Use beside it to restore the
+  desktop value. Restoring the last difference resumes automatic following.
+- Same as the computer, or Same as followed by the machine name, restores
+  all the desktop values at once.
 
 ## New conversation background
 
@@ -89,4 +77,4 @@ and keyboard while it acts. Details: [devices](devices.md#codex-computer-use).
 ## Going further
 
 - [Updates](updates.md): Release and Nightly.
-- Technical reference: [experiments](internals/experiments.md).
+- See the technical reference on [experiments](internals/experiments.md).

@@ -1,8 +1,9 @@
 # Run Boite on a server
 
-Boite can run without the desktop app, on a server or a spare Android phone.
-The agents run there under that machine's account, and your desktop app,
-browser and phone connect to it.
+Run Boite without the desktop app on a computer or an Android phone. Agents
+run under the account that starts the server. Use Docker for a container, [a
+standalone installation](#without-docker) for a Linux user service or [Boite
+Server](#on-an-android-phone) for Android.
 
 ## With Docker
 
@@ -112,17 +113,30 @@ can write, under a user service named `boite.service` (or the name in
 `BOITE_SERVER_SERVICE`) with `Restart=on-failure` or `no`. On the server:
 `boite server check`, `boite server update`, `boite server cancel`.
 
-A server run by a systemd user service also chooses its channel there: its
-row has the same Release and Nightly buttons as the app, and Nightly asks for
-the same confirmation. On the server, `boite server channel` shows it,
-`boite server channel stable` or `boite server channel nightly --yes` changes
-it. The server then checks at once, and it may offer a lower version: going
-back to Release offers the newest Release. A Release that cannot read the
-data Nightly wrote is not installed; the row says so until one can. A server
-found on Nightly without that confirmation moves to Release once and installs
-it by itself, from the first Release that keeps this choice; until then it
-stays on its build and its row says so. Docker follows its image tag (`latest` or `nightly`) and the
-Android server its app's setting, so neither offers the choice.
+### Choose a server channel
+
+[See the channel controls under On each machine](images/updates.png).
+
+In Settings, Machines and updates, open Updates and find the systemd
+server under On each machine. Choose Release or Nightly. Confirm the
+switch to Nightly when asked. You can also use the server's command line.
+
+| Action | Command |
+| --- | --- |
+| Check the current channel | `boite server channel` |
+| Follow stable releases | `boite server channel stable` |
+| Confirm the switch to Nightly | `boite server channel nightly --yes` |
+
+The server checks for updates immediately. The latest Release can have a
+lower version number than Nightly. Boite waits for a version that can
+read the data already on the server.
+
+If a server followed Nightly without an explicit choice, it moves to
+Release and waits for a compatible build. If you explicitly set Nightly
+in the server's channel file, Boite keeps that choice.
+
+Docker follows its image tag (`latest` or `nightly`). The Android server
+follows its app setting. Neither shows the server channel buttons.
 
 ## On an Android phone
 
@@ -175,4 +189,4 @@ Chrome starts only without its sandbox, which Boite never turns off.
 - [Machines](machines.md): groups and switching between machines.
 - [Phone](phone.md): HTTPS, installation and notifications.
 - [Updates](updates.md): updating every machine.
-- Technical reference: [server](internals/server.md), [Android](internals/android-server.md).
+- See the technical reference on [server](internals/server.md), [Android](internals/android-server.md).

@@ -1,7 +1,8 @@
 # Supported agents
 
-Boite does not replace your coding agent. It runs the agent you already use,
-with the account you already pay for, and shows its work in one app.
+Find your agent in the table before installing it. Open Settings, Providers
+to check what Boite found on this machine. If your agent already says Ready,
+you can [choose a model](models.md) and start a conversation.
 
 ## The list
 
@@ -19,6 +20,14 @@ with the account you already pay for, and shows its work in one app.
 | [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
 
 ## Connect an agent
+
+The list also shows which agents you can install under Add an agent.
+The example below uses test accounts. Echo only appears in test builds or
+when you explicitly enable it.
+
+![Ready providers and installation options in Settings](images/provider-connect.png)
+
+[See Providers on a phone](images/provider-connect-phone.png).
 
 1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
@@ -101,5 +110,5 @@ model in the agent chip to continue.
 - [Models](models.md): change agent or model inside a conversation.
 - [Usage](usage.md): tokens, cost and subscription limits per agent.
 - [Updates](updates.md): how Boite keeps the agents up to date.
-- Technical reference: [providers](internals/providers.md), for contributors
+- See the technical reference on [providers](internals/providers.md), for contributors
   and for adding an agent to Boite.

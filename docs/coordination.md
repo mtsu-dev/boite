@@ -1,17 +1,17 @@
 # Coordination
 
-Coordination lets the agents of different conversations find each other,
-read each other's conversations and send each other messages. Use it when two
-agents share something: a test service, a port, a disk, a branch.
-
-It is on in every ordinary conversation. You do not send these messages
-yourself: the agents do, and you see them in the chat.
+Agents can find other conversations, read them and exchange messages. For
+example, one can ask another when a shared test service will be free. Open
+Messages in the [panel](panel.md) to see the discussion.
 
 ## How far an agent reaches
 
-On a new install, the agent of an ordinary conversation reaches the
-conversations of its own project only. You choose how far it goes in Settings,
-General, What agents may do alone, under Other conversations an agent reaches:
+On a new installation, ordinary conversations can reach other conversations
+in the same project. Open Settings, General and find What agents may do alone.
+Choose Other conversations an agent reaches. The example shows the widest
+setting.
+
+![Other conversations an agent reaches set to All my machines](images/coordination.png)
 
 | Step | What an agent lists, reads and writes to |
 | --- | --- |
@@ -141,4 +141,4 @@ connections stay open.
 - [Subagents](subagents.md): child conversations that report back.
 - [Mochis](mochis.md): agents that look after projects.
 - [Machines](machines.md) and [Contacts](contacts.md).
-- Technical reference: [coordination](internals/coordination.md).
+- See the technical reference on [coordination](internals/coordination.md).

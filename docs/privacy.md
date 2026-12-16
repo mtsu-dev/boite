@@ -1,13 +1,14 @@
 # Privacy
 
-Boite runs on your machines and keeps your conversations there. This page
-lists what it sends over the network, how to turn off its optional usage
-analytics, and how an organization can lock these choices with a policy file.
+Boite stores conversations on your machines. Agents communicate with their
+providers, and services you enable can make additional connections. Review
+the table below before choosing what to share.
 
 ## What Boite sends over the network
 
-Your agents talk to their own model provider during a turn; Boite does not
-change that traffic. Besides it, Boite connects out for the following:
+To check the settings for a particular connection, find its destination
+in the table. An administrator can [restrict network access](#the-admin-policy-file-for-organizations)
+on a managed machine.
 
 | Purpose | Destination | When | How to stop it |
 | --- | --- | --- | --- |
@@ -19,7 +20,8 @@ change that traffic. Besides it, Boite connects out for the following:
 | Limits | Each provider's usage service, with the account's token | Limits page and sidebar bars | Quota monitoring off for the account |
 | Subscription gateway | The gateway you saved | While it is on | Turn the gateway off |
 | Plugins | The plugin's Git repository and downloads | Install, update checks | Uninstall the plugin |
-| MCP servers | The HTTP servers you added in Settings, MCP Servers | Test, and conversations given the server | Turn the server off or remove it |
+| MCP servers | Servers you add and their sign-in services | Setup, tests, tool calls and background sign-in renewal | Disconnect the account or remove the server |
+| [Mail triggers](mail-trigger.md) | Gmail through the configured MCP server | While a connected mailbox has a Mail trigger | Disconnect the mailbox or remove the trigger |
 | Cloud dictation | Groq or OpenRouter, with your key | Each dictation with the API engine | Settings, Voice: the Local engine, fallback off |
 | Phone notifications | Your browser vendor's push service, encrypted | Each notification | Turn notifications off on the device |
 | Issue reports | GitHub, through your `gh` or a prefilled issue page | When you report a problem | Do not report |
@@ -48,6 +50,8 @@ machine deletes its copies and their key. A revoked connection deletes the
 copies made with it; another connection to the same machine keeps its own.
 
 ## Usage analytics
+
+![Privacy and analytics before the owner has chosen what to share](images/privacy.png)
 
 Boite can count how it is used, to know what to fix first. There are three
 modes:
@@ -142,5 +146,5 @@ key, and [admin policy](internals/enterprise.md) lists every value.
 - [Usage](usage.md): quota reads per account.
 - [Voice](voice.md): local and cloud dictation.
 - [Plugins](plugins.md) and [machines](machines.md): what they connect to.
-- Technical reference: [analytics](internals/analytics.md),
+- See the technical reference on [analytics](internals/analytics.md),
   [network flows](internals/network.md), [admin policy](internals/enterprise.md).

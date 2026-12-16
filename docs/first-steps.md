@@ -1,15 +1,17 @@
 # First steps
 
-The first time Boite opens, a short tour sets it up with you. This page walks
-through the tour, the language and appearance settings, connecting an agent,
-opening a project and sending your first message.
+To try Boite on a project, [connect an agent](#connect-an-agent), [open a
+folder](#open-a-project) and [send a message](#send-your-first-message). You
+can do all three while the tour is open.
 
 ## The tour
 
-On a computer the tour has six screens, in a card at the right edge of the
-window. It does not cover the app: the message box stays in view beside it, and
-you can type and send while the tour is open. Each choice applies at once and
-stays editable in Settings afterwards.
+On a computer, the tour opens beside the message box. Each choice takes
+effect immediately. You can change it later in Settings.
+
+![The welcome screen with language and theme choices beside a conversation](images/tour.png)
+
+[See the welcome screen on a phone](images/phone/tour.png).
 
 | Screen | What it shows | What you choose |
 | --- | --- | --- |
@@ -23,7 +25,7 @@ stays editable in Settings afterwards.
 - One click on the cross closes the tour; Escape does too while the tour has
   the keyboard. Leaving early counts as seen, and nothing you already chose is
   lost.
-- A paired device sees the same six screens. A phone sees two, Welcome and
+- A paired computer sees the same six screens. A phone sees two, Welcome and
   Reach, turned sideways too; upright, they sit in a card at the top of the
   screen with the message box free below.
 - The tour opens once per device. To see it again, use Settings, General,
@@ -55,8 +57,8 @@ existing settings; each one can be changed later on its own.
 | --- | --- | --- |
 | The app opens on | Drafts, in `Documents/Boite` | The last project |
 | The side panel opens on | Files | Changes |
-| Buttons | Essentials: no terminal, no process trace | Every button |
-| Permission mode | Ask, set once | Left as it is |
+| Buttons | Essentials hides the terminal and process trace buttons | Every button |
+| Permission mode | Ask first, set once | Left as it is |
 
 Settings, General, Workspace holds where the app opens and the panel's
 first surface. Settings, Appearance, Buttons picks a set at the top,
@@ -66,14 +68,16 @@ button for Hide this button.
 
 ## Language and appearance
 
+![Settings home with a search field and shortcuts grouped by subject](images/settings.png)
+
 1. Open Settings, Appearance.
 2. At the top, pick the language: System, English or Français. System follows
    your operating system, and any other language falls back to English.
 3. Under it, pick the time format: System, 12-hour or 24-hour. System follows
    your machine's region.
-4. Pick the theme: System, Dark or Light. The same page has the Text font,
-   the Code font, the Interface size and the Chat width.
-4. Point at a color palette or focus it to see a conversation in those
+4. Under Theme, choose System, Dark, Light or Grain. You can also adjust
+   Text font, Code font, Interface size and Chat width here.
+5. Point at a color palette or focus it to see a conversation in those
    colors. Click to apply it. On a touchscreen, tap once to preview it,
    then choose Use to apply it or Back to keep your current colors.
 
@@ -107,11 +111,12 @@ Usage, Whip shows the cracks per day, conversation and model
 ([usage](usage.md#the-whip)), and your Discord status can show today's count
 ([Discord rich presence](discord.md)).
 
+![Appearance settings with language, time format, theme and color palettes](images/settings-appearance.png)
+
 ## Connect an agent
 
-An agent is the AI program that works in your conversations, such as Claude
-Code or Codex. Boite runs one you already pay for. An agent already signed in
-on this computer is picked up on its own.
+If you already signed in to a supported agent in a terminal on this
+computer, check Settings, Providers first. You may already see it there.
 
 1. With nothing connected, the model chip under the message box reads Connect
    an agent. Press it.
@@ -152,7 +157,11 @@ A project is the folder an agent works in.
    project open, it opens in your last project or in Drafts, depending on
    your preset.
 2. Pick the agent and model under the message box.
-3. Type what you want and press Send.
+3. Check the [permission mode](permissions.md) below the box. For a first
+   task, try "Find the instructions for running this project and tell me
+   which command starts it." Press Send.
+4. Read the reply. If it links to a file, open the link to check the
+   instructions in the [panel](panel.md).
 
 A conversation started in Drafts gets its own folder in `Documents/Boite`,
 named after the day and the first words of its title, for example
@@ -165,7 +174,7 @@ On Linux it uses the documents folder your desktop configured.
 
 ### Incognito
 
-To leave nothing behind, turn on Incognito at the right of a draft's header
+To discard a draft when you leave it, turn on Incognito at the right of a draft's header
 before the first send. Leaving the conversation erases it and its folder. What
 the agent's own program writes outside that folder, such as its session files
 in your home folder, stays.
@@ -178,5 +187,5 @@ in your home folder, stays.
   [permissions](permissions.md): working in a conversation.
 - [Voice](voice.md): dictation.
 - [Phone](phone.md): pairing a phone.
-- Technical reference: [the tour](internals/onboarding.md),
+- See the technical reference on [the tour](internals/onboarding.md),
   [language](internals/language.md), [drafts](internals/drafts.md).

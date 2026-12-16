@@ -1,8 +1,8 @@
 # Use Boite from a phone
 
-Your phone opens the Boite of your computers: the agents keep running on the
-machine, and the phone reads, starts and answers conversations. Add the phone
-once and it reaches every machine of your [group](machines.md).
+Pair your phone with a computer or server that runs Boite. The agents keep
+running there while you read replies, send messages and approve requests on
+the phone. Pair once to reach the machines in your [group](machines.md).
 
 ## Pick an app
 
@@ -12,10 +12,9 @@ once and it reaches every machine of your [group](machines.md).
 | Web app on Android | Open a machine's HTTPS address in the browser, then install Boite from the phone's Settings, General, Notifications screen, or the browser's install menu. |
 | Android app, preview | Download `boite-mobile_<version>_android.apk` from a nightly release on the phone, allow the browser to install unknown apps, open Boite. It needs an ARM64 phone on Android 7 or later, and no Chrome. |
 
-The Android app carries its own screens, so each release brings a new APK. It
-looks for one by itself: when Manage machines shows Update available, tap
-Update. The browser downloads the new APK; open it and confirm the install,
-as for the first one. A nightly build carries the night icon, on the home
+The Android app checks for new builds. When Manage machines shows Update
+available, tap Update. Open the APK your browser downloads and confirm
+the installation. A nightly build carries the night icon, on the home
 screen and in the app.
 
 If your phone has the older Android app that opens Boite in Chrome, install
@@ -66,6 +65,13 @@ the waiting screen's buttons, walks through the checks; if the machine's own
 address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
+
+Open Conversations to switch between Projects and Recent. Tap a row to
+open the chat. The gear opens [Settings](images/phone/menu.png).
+
+| Conversation list | Open conversation |
+| --- | --- |
+| ![Projects and recent conversations with the bottom bar](images/phone/conversations.png) | ![An open chat with Panels in the header](images/phone/chat.png) |
 
 - The bottom bar holds Conversations, Limits, Activity and Mochis. Limits
   shows how much each account has left; a dot on it means an account runs
@@ -179,4 +185,4 @@ computer screen.
 - [Mochis](mochis.md): the Mochis tab.
 - [Contacts](contacts.md): other owners' Boites, behind the Contacts button beside the gear or the
   contacts section under the projects.
-- Technical reference: [phone](internals/phone.md), [Android app](internals/android-native.md).
+- See the technical reference on [phone](internals/phone.md), [Android app](internals/android-native.md).

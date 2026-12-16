@@ -1,21 +1,26 @@
 # Models, effort and speed
 
-Each conversation runs on one agent, account and model at a time. You can
-change any of them, along with the reasoning effort and the speed, in the
-middle of a conversation without losing it.
+Use the agent button below the message box to switch models or accounts. The
+conversation stays open. Check [what carries over](#what-carries-over) before
+changing providers during a long task.
 
 ## Pick a model
 
 1. Open the agent chip under the message box (Provider and model).
-2. Choose an agent in the left column, then an account if it has several.
-3. Choose a model. Search models filters the list by name or id; older models
-   sit under Legacy models.
+2. Choose an agent on the left, or across the top on a phone. Choose an
+   account if the agent has more than one.
+3. Type part of a name or ID in Search models. Open Legacy models if you
+   need an older entry. Select the model you want.
 4. Set the effort under the chosen model: its Effort row lists the model's
    levels, and a pick keeps the list open. A lightning mark on another model
    says it has levels, and its tooltip names them. The effort chip beside the
    agent chip sets the same level, and its lightning button cycles the
    Response speed. Its tooltip says what the level changes: a higher one
    thinks longer, answers slower and uses more quota.
+
+![Search and favorite controls in the model picker](images/model-picker.png)
+
+[See the model picker on a phone](images/phone/model-picker.png).
 
 - The star on a model adds it to Favorites, which then heads the column.
   Your favorites follow you on every machine you own. A paired phone or
@@ -141,4 +146,4 @@ Another agent reads them as plain words.
 - [Accounts](accounts.md): several accounts for one agent.
 - [Context](context.md): context usage and compaction.
 - [Usage](usage.md): tokens, cost and limits.
-- Technical reference: [model switching](internals/model-switching.md).
+- See the technical reference on [model switching](internals/model-switching.md).
