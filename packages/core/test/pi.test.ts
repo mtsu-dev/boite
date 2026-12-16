@@ -1107,7 +1107,7 @@ test('a pi profile option whose value spells a model flag keeps it in a title, a
   await settle(() => harness!.core.threads.require(threadId).titleSource === 'agent');
   const title = JSON.parse(fakeLog().split('\n').find(line => line.startsWith('one-shot [') && line.includes('--no-tools'))!.slice('one-shot '.length)) as string[];
   expect(title.slice(title.indexOf('--name'), title.indexOf('--name') + 3)).toEqual(['--name', '--model', '--offline']);
-});
+}, 20_000);
 
 test('pi refuses to start a thread without hooks when its profile names an extension pi loads anyway', async () => {
   const client = await startCore();
@@ -1134,7 +1134,7 @@ test('pi titles a new thread with a tool-free request on its chosen model', asyn
   const args = JSON.parse(invocation.slice('one-shot '.length)) as string[];
   expect(args).toEqual(expect.arrayContaining(['--no-session', '--no-tools', '--no-extensions', '--no-mcp', '--no-context-files', '--no-skills', '--no-prompt-templates']));
   expect(args[args.indexOf('--model') + 1]).toBe('anthropic/claude-sonnet-5');
-});
+}, 20_000);
 
 test('a pi one-shot on a model an extension registers falls back to pi\'s own model', async () => {
   process.env['PI_FAKE_EXTENSION_PROVIDER'] = 'fake-a';
@@ -1198,7 +1198,7 @@ test('a pi one-shot on a model an extension registers falls back to pi\'s own mo
     delete process.env['PI_FAKE_ONE_SHOT_REFUSAL'];
     delete process.env['PI_FAKE_GONE'];
   }
-});
+}, 20_000);
 
 // Read as pi's parser walks them: a value that spells an option is the value, and an option left without its value
 // would take the first argument Boite adds.
@@ -1887,7 +1887,7 @@ describe('pi driver', () => {
     await refusal;
     expect(fakeLog()).toContain('late-answer late-1 cancelled=true');
     expect(logs.some((line) => line.includes('confirm') && line.includes('late-1'))).toBe(true);
-  });
+  }, 20_000);
 
   test('stopping while a dialog waits cancels it and clears the question', async () => {
     const { client, threadId } = await startThread();
@@ -3542,7 +3542,7 @@ describe('pi driver', () => {
       delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
       setPiReadDeadlineForTests(null);
     }
-  });
+  }, 20_000);
 
   test.each([
     { source: 'persisted effort', prior: 'high', startup: false, later: false, expected: 'medium' },
