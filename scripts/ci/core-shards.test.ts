@@ -36,13 +36,13 @@ test('--shard takes <index>/<count> and nothing else', () => {
 test('every sharded core job reads a record of its own runner', () => {
   expect(jobKey('Core tests (Windows x64) 1/2')).toBe('win32-x64');
   expect(jobKey('Core tests (macOS arm64)')).toBe('darwin-arm64');
-  expect(jobKey('Core tests (macOS x64) 2/2')).toBe('darwin-x64');
+  expect(jobKey('Core tests (macOS x64) 3/3')).toBe('darwin-x64');
   expect(jobKey('E2E 1/5')).toBeUndefined();
   const { seconds } = readCoreDurations();
   for (const runner of CORE_ALL.filter((runner) => runner.shards)) expect(Object.keys(seconds)).toContain(jobKey(`Core tests (${runner.name})`)!);
 });
 
-test('the recorded times split the current core files into two shards within 5 % on each sharded runner', () => {
+test('each sharded runner covers every core file once with recorded times within 5 %', () => {
   const files = coreFiles();
   for (const runner of CORE_ALL.filter((runner) => runner.shards)) {
     const shards = coreShards(files, runner.shards!, jobKey(`Core tests (${runner.name})`)!);

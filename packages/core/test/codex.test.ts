@@ -2167,22 +2167,37 @@ describe('codex driver', () => {
     const run = await client.call('workflows.start', { threadId, requestId: 'late-usage', plan: {
       name: 'Late usage', steps: [{ id: 'measure', model: 'codex-fake/fake-codex', task: '[late-context]' }],
     } });
-    const snapshot = () => harness!.core.workflows.get(threadId, run.id);
+    const { core } = harness!;
+    const snapshot = () => core.workflows.get(threadId, run.id);
     const measurements: number[] = [];
-    client.on('workflows.changed', change => {
-      if (change.runId !== run.id) return;
+    // The retired process only drains usage for 250 ms. Release the fake server
+    // on the committed completion, before a slow client can miss that window.
+    core.bus.onCommitted((name, payload) => {
+      if (name !== 'workflows.changed') return;
+      const change = payload as RpcEvents['workflows.changed'];
+      if (change.runId !== run.id || change.threadId !== threadId) return;
       const view = snapshot();
-      if (view.status === 'done') measurements.push(view.usage?.outputTokens ?? 0);
+      if (view.status !== 'done') return;
+      const childId = view.nodes[0]!.instances[0]!.threadId!;
+      if (!core.journal.getThread(childId)?.archived) return;
+      measurements.push(view.usage?.outputTokens ?? 0);
+      if (measurements.length === 1) {
+        writeFileSync(gate, 'ready');
+      }
+    });
+    let clientUsage: number | undefined;
+    const off = client.on('workflows.changed', change => {
+      if (change.runId === run.id && change.threadId === threadId) clientUsage = snapshot().usage?.outputTokens;
     });
     await waitFor(() => ['done', 'failed', 'stopped'].includes(snapshot().status), 3500);
     expect(snapshot()).toMatchObject({ status: 'done' });
-    await waitFor(() => measurements.includes(0), 1500);
+    expect(measurements[0]).toBe(0);
     const childId = snapshot().nodes[0]!.instances[0]!.threadId!;
-    expect(harness!.core.journal.getThread(childId)?.archived).toBe(true);
-    writeFileSync(gate, 'ready');
-    await waitFor(() => harness!.core.journal.getThread(childId)?.context?.tokens === 90, 1500);
-    expect(harness!.core.journal.listTurns(childId).at(-1)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10, buckets: 1 });
-    await waitFor(() => measurements.includes(10), 1500);
+    expect(core.journal.getThread(childId)?.archived).toBe(true);
+    await waitFor(() => core.journal.getThread(childId)?.context?.tokens === 90, 1500);
+    expect(core.journal.listTurns(childId).at(-1)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10, buckets: 1 });
+    await waitFor(() => measurements.includes(10) && clientUsage === 10, 1500);
+    off();
     expect(snapshot().nodes[0]?.instances[0]?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
   }, 10000);
 

@@ -132,7 +132,7 @@ const CORE_QUEUE: CoreRunner[] = [
   { os: 'windows-2025', name: 'Windows x64', shards: 2 },
   { os: 'macos-15', name: 'macOS arm64', shards: 2 },
 ];
-export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 2 }];
+export const CORE_ALL: CoreRunner[] = [...CORE_QUEUE, { os: 'macos-15-intel', name: 'macOS x64', shards: 3 }];
 
 // `queue` gates a merge in the merge queue, `warm` follows it on main, `full`
 // is a release or a manual run. Main runs the extra portable architectures,
@@ -160,7 +160,16 @@ export function ciMode(event: string, force: boolean): Mode {
 // macOS, desktop packages, full E2E, stress, Docker and APKs wait for the queue.
 const CORE_PR: CoreRunner[] = CORE_QUEUE.slice(0, 1);
 
-export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false) {
+type Plan = ReturnType<typeof affectedChecks> & {
+  size: boolean;
+  nativeWindows: boolean;
+  e2e: boolean;
+  e2ePr: boolean;
+  portable: string;
+  coreRunners: string;
+};
+
+export function plan(checks: ReturnType<typeof affectedChecks>, mode: Mode, nativeWindows = false): Plan {
   if (mode === 'pr') {
     const pr = plan({ ...checks, desktop: false, server: false, androidServer: false, stress: false }, 'queue', nativeWindows);
     const runners = nativeWindows ? CORE_QUEUE.filter((runner) => runner.os === 'ubuntu-24.04' || runner.os === 'windows-2025') : CORE_PR;
