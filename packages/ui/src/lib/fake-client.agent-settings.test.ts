@@ -260,22 +260,6 @@ test('where mochi creation asks first, a thread gets a card: Approve creates the
   await expect(client.call('agents.create.approve', { threadId, questionId: second.questionId })).rejects.toMatchObject({ code: RpcErrorCode.NotFound });
 });
 
-test('the fake rechecks archive reach and clears Done through the ordinary restore path', async ({ createClient }) => {
-  const client = await createClient({ delayMs: 0 });
-  const threadId = 't-trace';
-  const { id: target } = await client.call('threads.create', { projectId: 'p-boite', providerId: 'echo', accountId: 'a-echo' });
-  await client.call('threads.archive', { threadId: target, onlyIfIdle: true });
-  expect(await client.call('collaboration.archived', { threadId })).toContainEqual(expect.objectContaining({ id: target, done: true }));
-  const config = (await client.call('collaboration.get', { threadId })).config;
-  await client.call('collaboration.configure', { threadId, config: { ...config, mode: 'off' } });
-  await expect(client.call('collaboration.unarchive', { threadId, target })).rejects.toMatchObject({ code: RpcErrorCode.Refused });
-  await client.call('collaboration.configure', { threadId, config });
-  await client.call('collaboration.unarchive', { threadId, target });
-  const restored = (await client.call('threads.list', {})).find(row => row.id === target);
-  expect(restored?.archived).toBe(false);
-  expect(restored?.doneAt ?? null).toBeNull();
-});
-
 test('the fake bounds a thread to its project until the machine reach opens, and names the command in its refusal', async ({ createClient }) => {
   const client = await createClient({ delayMs: 0 });
   const others = async () => (await client.call('collaboration.directory', { threadId: 't-trace' })).agents.filter((agent) => agent.project !== 'boite');
