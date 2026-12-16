@@ -228,6 +228,7 @@ export function seedDelegationDemo(ctx: FakeContext): void {
   ]);
   ctx.delegationTurns.set(root.id, 4);
   if (ctx.loopDemo) seedLoopDemo(ctx, root.id);
+  else if (ctx.checkpointDemo) seedCheckpointDemo(ctx, root.id);
   else seedWorkflowDemo(ctx, root.id);
 }
 
@@ -334,6 +335,26 @@ function seedLoopDemo(ctx: FakeContext, rootId: ThreadId): void {
     ctx.workflows.finish(run.id, 'fix');
     ctx.workflowLag = -70_000;
     ctx.workflows.finish(run.id, 'review');
+  });
+  ctx.workflowLag = 0;
+}
+
+/** A run held at its checkpoint: the scan done, an independent step at work, the fixes waiting for Continue. */
+function seedCheckpointDemo(ctx: FakeContext, rootId: ThreadId): void {
+  ctx.workflowLag = -180_000;
+  ctx.workflows.hold(() => {
+    const run = ctx.workflows.start(rootId, {
+      name: 'Fix the lexer in phases',
+      steps: [
+        { id: 'scan', title: 'Scan the lexer', profile: 'reviewer', task: 'List the lexer files that mishandle escapes.', output: { files: ['string'] }, checkpoint: true },
+        { id: 'docs', title: 'Update the docs', profile: 'implementer', task: 'Document the escape rules in docs/lexer.md.' },
+        { id: 'tests', title: 'Write failing tests', profile: 'implementer', task: 'Add one failing test per file: {{scan.files}}' },
+        { id: 'fix', title: 'Fix the lexer', profile: 'implementer', task: 'Fix the escapes in {{scan.files}}' },
+        { id: 'review', title: 'Review the fix', profile: 'reviewer', after: ['fix', 'tests'], task: 'Review the lexer diff against the tests. Do not edit files.' }
+      ]
+    }, 'demo-checkpoint', undefined, 'user');
+    ctx.workflowLag = -110_000;
+    ctx.workflows.finish(run.id, 'scan');
   });
   ctx.workflowLag = 0;
 }

@@ -1,12 +1,12 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
-  import { ArrowLeft, Pause, Play, RotateCcw, Square, Workflow, CircleAlert } from '@lucide/svelte';
+  import { ArrowLeft, Pause, Play, RotateCcw, Square, Workflow, CircleAlert, CirclePause, StepForward } from '@lucide/svelte';
   import type { WorkflowRun } from '@boite/contracts';
   import { confirm } from '../lib/confirm.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
   import { clockTime, fullTime } from '../lib/format';
-  import { isLive, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
+  import { heldSteps, isLive, retryable, runProgress, runTiming, stepsLabel, workflowError, workflowTokenLabel } from '../lib/workflow-view';
   import Elapsed from './Elapsed.svelte';
   import WorkflowDetail from './WorkflowDetail.svelte';
   import WorkflowGraph from './WorkflowGraph.svelte';
@@ -20,6 +20,7 @@
   let node = $derived(run.nodes.find(entry => entry.id === selectedId) ?? null);
   let profiles = $derived(store.delegation?.config.profiles ?? []);
   let progress = $derived(runProgress(run));
+  let held = $derived(heldSteps(run));
   let timing = $derived(runTiming(run));
   let tokens = $derived(workflowTokenLabel(run.nodes.flatMap(entry => entry.instances), run.usage, {
     measured: run.nodes.some(node => node.usage !== undefined),
@@ -61,7 +62,13 @@
 
 {#snippet notices()}
   {#if run.error && run.status !== 'done'}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-error" detail={workflowError(run.error, run)} actions={retryable(run) && store.owner ? retryAction : undefined} /></div>{/if}
+  <!-- As a retry, letting the steps after a checkpoint start spends budget: the owner's call, never a phone's. -->
+  {#if held.length}<div class="run-notice"><Notice icon={CirclePause} testid="workflow-held" detail={fill(strings.workflow.heldNotice, { steps: held.map(entry => entry.title).join(', ') })} actions={store.owner ? continueAction : undefined} /></div>{/if}
   {#if !run.delivered && run.deliveryError}<div class="run-notice"><Notice icon={CircleAlert} tone="danger" testid="workflow-delivery-error" detail={run.deliveryError} /></div>{/if}
+{/snippet}
+
+{#snippet continueAction()}
+  <button type="button" class="small" data-testid="workflow-continue" onclick={() => void store.controlWorkflow(run, 'continue')}><StepForward /><span class="ui-label">{strings.workflow.continue}</span></button>
 {/snippet}
 
 {#snippet retryAction()}
@@ -72,17 +79,17 @@
 <section class="run" data-testid="workflow-run" data-run-id={run.id}>
   <header class="run-head">
     <button type="button" class="ghost small icon" aria-label={strings.delegation.backToTeam} title={strings.delegation.backToTeam} data-testid="workflow-run-back" onclick={onback}><ArrowLeft size={15} strokeWidth={1.75} /></button>
-    <div class="title">
-      <h2><Workflow size={15} strokeWidth={1.75} /><span class="ui-label" dir="auto" title={run.name} data-testid="workflow-run-name">{run.name}</span></h2>
+    <h2 class="title"><Workflow size={15} strokeWidth={1.75} /><span class="ui-label" dir="auto" title={run.name} data-testid="workflow-run-name">{run.name}</span></h2>
+    <!-- Each fact carries the dot before it; a line that wraps starts past the clip, so no line opens on a dot. -->
+    <div class="meta-clip">
       <p class="meta" data-testid="workflow-meta">
-        <StatusMark {...workflowTone(run.status, true)} />
-        <span class="ui-label">{strings.workflow.status[run.status]}</span>
-        <span class="ui-label">·</span><span class="ui-label">{stepsLabel(progress)}</span>
-        {#if timing.startedAt !== null}<span class="ui-label">·</span><Elapsed startedAt={timing.startedAt} finishedAt={timing.finishedAt} active={timing.active} />{/if}
-        <span class="ui-label">·</span><span class="ui-label" title={strings.workflow.tokensHelp}>{tokens}</span>
+        <span class="fact lead"><StatusMark {...workflowTone(run.status, true)} /><span class="ui-label">{strings.workflow.status[run.status]}</span></span>
+        <span class="fact"><span class="dot" aria-hidden="true">·</span><span class="ui-label">{stepsLabel(progress)}</span></span>
+        {#if timing.startedAt !== null}<span class="fact"><span class="dot" aria-hidden="true">·</span><Elapsed startedAt={timing.startedAt} finishedAt={timing.finishedAt} active={timing.active} /></span>{/if}
+        <span class="fact"><span class="dot" aria-hidden="true">·</span><span class="ui-label" title={strings.workflow.tokensHelp}>{tokens}</span></span>
         <!-- Runs of one plan share a name: the start and the run id tell them apart, in plain text a phone reaches too. -->
-        <span class="ui-label">·</span><span class="ui-label" title={fullTime(run.createdAt)} data-testid="workflow-started">{fill(strings.workflow.started, { time: clockTime(run.createdAt) })}</span>
-        <span class="ui-label">·</span><span class="ui-label run-id" data-testid="workflow-run-id">{run.id}</span>
+        <span class="fact"><span class="dot" aria-hidden="true">·</span><span class="ui-label" title={fullTime(run.createdAt)} data-testid="workflow-started">{fill(strings.workflow.started, { time: clockTime(run.createdAt) })}</span></span>
+        <span class="fact id"><span class="dot" aria-hidden="true">·</span><span class="ui-label run-id" data-testid="workflow-run-id">{run.id}</span></span>
       </p>
     </div>
     <div class="actions">
@@ -104,7 +111,7 @@
   </header>
 
   <!-- Over a step's detail the notices stay above it; in the graph they scroll with the cards, which they would cut on a short window. -->
-  {#if node}{@render notices()}{/if}
+  {#if node}<div class="over-detail">{@render notices()}</div>{/if}
   <div class="main">
     {#if node}
       <WorkflowDetail {store} {run} {node} {profiles} onback={() => (selectedId = null)} />
@@ -116,16 +123,25 @@
 
 <style>
   .run { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .run-head { flex: none; padding: 8px 10px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); }
-  .title { flex: 1; min-width: 0; }
-  .title h2 { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: var(--text-sm); }
-  .title h2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { margin: 3px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  /* The name and the actions share the first line; the facts get the full width under them, clear of the buttons. */
+  .run-head { flex: none; padding: 10px 12px 11px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; border-bottom: 1px solid var(--color-border); }
+  .title { grid-column: 2; display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; font-size: var(--text-sm); }
+  .title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta-clip { grid-column: 2 / -1; min-width: 0; overflow-x: clip; }
+  .meta { --dot: 13px; margin: 0 0 0 calc(-1 * var(--dot)); display: flex; flex-wrap: wrap; align-items: center; row-gap: 5px; color: var(--color-muted-foreground); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .fact { display: inline-flex; align-items: center; min-width: 0; white-space: nowrap; }
+  .fact.lead { margin-inline-start: var(--dot); gap: 5px; }
+  .fact.id { white-space: normal; }
+  .dot { flex: none; width: var(--dot); text-align: center; }
   .actions { flex: none; display: flex; align-items: center; gap: 4px; }
   .control { gap: 5px; }
   .stop { color: var(--color-danger); }
   .run-id { font-family: var(--font-mono); user-select: all; overflow-wrap: anywhere; }
-  .run-notice { flex: none; margin: 10px 16px 0; }
+  .actions { grid-column: 3; grid-row: 1; }
+  /* Over a step's detail, a gap keeps the notice off the detail's own header. */
+  .run-notice { flex: none; margin: 12px 16px 0; }
+  .over-detail { flex: none; }
+  .over-detail:has(.run-notice) { padding-bottom: 12px; }
   .main .run-notice { margin: 0 0 12px; }
   .main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .main > :global(*) { flex: 1; }
