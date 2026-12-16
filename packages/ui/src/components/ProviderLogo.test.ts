@@ -78,13 +78,14 @@ test('a mark on its own tile draws the tile under the paths', () => {
   expect(svg?.querySelector('path')?.getAttribute('fill-rule')).toBe('evenodd');
 });
 
-test('a raster mark is an image filling its view box', () => {
-  draw('antigravity');
+test.each(['antigravity', 'antigravity-enterprise'])('%s draws the Antigravity image filling its view box', (id) => {
+  draw(id);
 
-  const image = document.querySelector('svg[data-logo=antigravity] image');
+  const svg = document.querySelector(`svg[data-logo="${id}"]`);
+  const image = svg?.querySelector('image');
   expect(image?.getAttribute('href')).toMatch(/antigravity.*\.png|^data:image\/png/);
   expect(image?.getAttribute('width')).toBe('128');
-  expect(document.querySelector('svg[data-logo=antigravity]')?.getAttribute('viewBox')).toBe('0 0 128 128');
+  expect(svg?.getAttribute('viewBox')).toBe('0 0 128 128');
 });
 
 test('a provider nobody drew falls back to its initial', () => {

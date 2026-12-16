@@ -95,7 +95,6 @@ export const providerLogos: Record<string, ProviderLogo> = {
   },
   // `AntigravityIcon`: its png, taken out of T3 Code's data url byte for byte.
   antigravity: antigravityLogo,
-  'antigravity-enterprise': antigravityLogo,
   // `PiAgentIcon`: the white mark on its black rounded square.
   pi: {
     kind: 'paths',
@@ -160,8 +159,8 @@ const gatewayNames: Record<string, string> = { meta: 'muse', mistral: 'vibe', op
  */
 const serviceMarks: Record<string, string> = { mistral: 'vibe', openrouter: 'openrouter' };
 
-/** A second descriptor of an agent that has a mark already: OpenCode 2 is OpenCode's next major. */
-const sameMark: Record<string, string> = { 'opencode-v2': 'opencode' };
+/** Alternate descriptors that share an agent's mark. */
+const sameMark: Record<string, string> = { 'opencode-v2': 'opencode', 'antigravity-enterprise': 'antigravity' };
 
 /**
  * The mark for a Boite provider id or a gateway's id for the same service. An
