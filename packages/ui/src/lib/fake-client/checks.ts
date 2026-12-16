@@ -1,5 +1,6 @@
 import {
   RpcErrorCode,
+  subscriptionProxyOf,
   resolveModelSelection,
   answerAttachmentError,
   type Account,
@@ -9,6 +10,7 @@ import {
   type QuestionRequest,
 } from '@boite/contracts';
 import { RpcFailure } from '../client';
+import type { FakeContext } from './context';
 
 /*
  * The core's refusals, one function per rule, for the in-memory client. Each
@@ -151,8 +153,14 @@ export function turnedOff(provider: ProviderSummary): RpcFailure {
   });
 }
 
+export function checkCliGateway(ctx: FakeContext, provider: ProviderSummary, account: Account): void {
+  if (provider.id === 'antigravity' && account.isolationDir === null && subscriptionProxyOf(ctx.settings, provider)) {
+    throw refused('Turn off the Antigravity gateway before using its CLI account.');
+  }
+}
+
 /** The core's `assertDriverRunnable`, for the fake's providers and accounts. */
-export function checkRunnable(provider: ProviderSummary | undefined, account: Account): void {
+export function checkRunnable(ctx: FakeContext, provider: ProviderSummary | undefined, account: Account): void {
   if (provider !== undefined && provider.enabled === false) throw turnedOff(provider);
   if (provider === undefined || !provider.available) {
     throw new RpcFailure({
@@ -161,6 +169,7 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
       data: { providerId: account.providerId, executable: provider?.executable ?? null },
     });
   }
+  checkCliGateway(ctx, provider, account);
   if (provider.id === 'antigravity' && provider.login === false && account.isolationDir !== null) {
     throw new RpcFailure({
       code: RpcErrorCode.Unavailable,

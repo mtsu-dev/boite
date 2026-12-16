@@ -1,4 +1,4 @@
-import { accountProvider } from './antigravity-cli.ts';
+import { accountProvider, isAgyCli, requireAgy } from './antigravity-cli.ts';
 import { providerOffFailure } from '../policy.ts';
 import type { AccountId, ModelInfo, ProviderId, RpcEvents, RpcParams, RpcResult, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -51,6 +51,7 @@ async function probeProvider(
     throw providerOffFailure(provider.name, core.providers.policyBlock(provider.id), { providerId: provider.id });
   }
 
+  if (isAgyCli(account)) requireAgy(core, provider);
   const proxyModels = await readSubscriptionProxyModels(core, provider);
   const checkMoved = moved === undefined ? undefined : () => { if (moved()) throw new CatalogMoved(); };
   if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model, checkMoved, identity, wholeList);

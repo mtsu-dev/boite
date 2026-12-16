@@ -107,7 +107,7 @@ export function sideQuestionMethods(ctx: FakeContext, fork: (source: Thread, mes
       if (thread.archived) throw refusal('threads.btw.threadId: expected a thread that is not archived');
       requireParent(ctx, thread);
       const provider = ctx.providers.find(entry => entry.id === thread.providerId)!;
-      checkRunnable(provider, ctx.accounts.find(entry => entry.id === thread.accountId)!);
+      checkRunnable(ctx, provider, ctx.accounts.find(entry => entry.id === thread.accountId)!);
       if (!supportsSideQuestions(provider.protocol)) throw refusal(`threads.btw: ${provider.name} does not support side questions`);
       const requests = sideRequests.get(ctx) ?? new Map<string, SideRequest>();
       sideRequests.set(ctx, requests);

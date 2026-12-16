@@ -3,7 +3,7 @@ import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelect
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
-import { turnedOff } from './checks';
+import { checkCliGateway, turnedOff } from './checks';
 import { DATA_DIR } from './shared';
 import type { FakeContext, FakeMethods } from './context';
 import { markBlockedProviders, policyRefusal } from './policy';
@@ -97,6 +97,7 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   }
   // The probe starts the agent: a provider turned off lists nothing.
   if (!providerEnabled(provider)) throw turnedOff(provider);
+  checkCliGateway(ctx, provider, account);
   const dynamic = PROBED_PROTOCOLS.includes(provider.protocol);
   if (dynamic && !provider.available) {
     throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${provider.name} is not available on this machine` });

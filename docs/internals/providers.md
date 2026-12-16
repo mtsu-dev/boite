@@ -1307,7 +1307,9 @@ account in the journal and cleared on removal. Probes and turns use
 environment. The managed server keeps its isolated settings. Both accounts
 share one provider switch and policy. The CLI alone makes Antigravity
 available, even before a managed install. Only managed accounts use the
-Antigravity quota reader.
+Antigravity quota reader. Enabling the Antigravity gateway blocks the CLI
+account's probes and turns until the gateway is off. A missing CLI or an
+active gateway never redirects the CLI account to the managed server.
 
 ## Turning a provider off
 

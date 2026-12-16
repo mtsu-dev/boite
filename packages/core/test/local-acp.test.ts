@@ -9,6 +9,7 @@ import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { countProcesses, readScriptedLog } from './scripted-provider.ts';
 import { InstallManager, type InstallSink } from '../src/providers/install.ts';
 import { settleRemovals } from '../src/providers/removals.ts';
+import { savedCatalogContext } from '../src/providers/saved-catalogs.ts';
 import * as paths from '../src/paths.ts';
 
 /** The fake ACP agent, started the way an owner would type it: `bun <fixture>`. */
@@ -128,9 +129,27 @@ exec "${process.execPath}" "${fixture}"
     const unavailable = await refusal(client.call('turns.start', { threadId: managed.id, prompt: 'personal' }));
     expect(unavailable.code).toBe(RpcErrorCode.Unavailable);
     expect(harness.core.journal.listTurns(managed.id)).toEqual([]);
+    const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
+    const core = harness.core;
+    const env = () => core.accounts.accountEnv(account, core.providers.require(providerId));
+    const settings = core.settings.get();
+    const proxy = spyOn(core.settings, 'get').mockReturnValue({ ...settings, subscriptionProxy: {
+      enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/',
+    } });
+    try {
+      expect(env).toThrow(/gateway/);
+      expect(savedCatalogContext(core, providerId, account.id)).toBeNull();
+      expect((await refusal(client.call('providers.probe', { providerId, accountId: account.id }))).code).toBe(RpcErrorCode.Refused);
+      expect((await refusal(client.call('turns.start', { threadId: thread.id, prompt: 'blocked' }))).code).toBe(RpcErrorCode.Refused);
+      expect(core.journal.listTurns(thread.id)).toEqual([]);
+    } finally { proxy.mockRestore(); }
+    renameSync(agy, agy + '.offline');
+    try {
+      expect(env).toThrow(/Reconnect the Antigravity CLI/);
+      expect(savedCatalogContext(core, providerId, account.id)).toBeNull();
+    } finally { renameSync(agy + '.offline', agy); }
     if (windows) return;
     await client.call('providers.probe', { providerId, accountId: account.id });
-    const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
     await client.call('threads.subscribe', { threadId: thread.id });
     const finished = client.next('turn.finished', (turn) => turn.threadId === thread.id, 20_000);
     await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });

@@ -44,10 +44,17 @@ export function attachedAgy(core: Core): string | null {
   return typeof path === 'string' ? resolveLaunch(profile(path))?.executable ?? null : null;
 }
 
+/** Recheck at launch too, since the gateway or the installation can change while a turn waits. */
+export function requireAgy(core: Core, provider: ProviderDescriptor): string {
+  if (activeSubscriptionProxy(core, provider)) throw refused('Turn off the Antigravity gateway before using its CLI account.');
+  const path = attachedAgy(core);
+  if (path === null) throw refused('Reconnect the Antigravity CLI account in Providers.');
+  return path;
+}
+
 /** The account owns its launch. A missing CLI must never start the personal server. */
 export function accountProvider(core: Core, provider: ProviderDescriptor, account: Account): ProviderDescriptor {
-  if (!isAgyCli(account) || activeSubscriptionProxy(core, provider)) return provider;
-  const path = core.journal.getSetting(AGY_CLI);
-  if (typeof path !== 'string') throw refused('Reconnect the Antigravity CLI account in Providers.');
+  if (!isAgyCli(account)) return provider;
+  const path = requireAgy(core, provider);
   return { ...provider, profiles: { [currentOs()]: profile(path) }, auth: { kind: 'none' } };
 }

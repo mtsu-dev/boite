@@ -634,7 +634,7 @@ export function threadMethods(ctx: FakeContext) {
         if (account.providerId !== provider.id) throw new RpcFailure({ code: RpcErrorCode.Refused,
           message: `accountId: account ${account.id} belongs to provider ${account.providerId}; expected provider ${provider.id}`,
           data: { field: 'accountId', accountId: account.id, providerId: account.providerId, expected: provider.id } });
-        checkRunnable(provider, account);
+        checkRunnable(ctx, provider, account);
       }
       // As the core: echo in default mode keeps its tool-free route.
       if (thread.contactHold && !(provider.protocol === 'echo' && thread.permissionMode === 'default')) throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'shared file policy: this tool has no enforceable shared execution boundary' });

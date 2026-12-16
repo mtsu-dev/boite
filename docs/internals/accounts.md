@@ -259,8 +259,7 @@ indicator. The dialog renders beside the app root, so the link listener that
 hands `http(s)` links to the shell's system browser sits on the document body:
 on the root alone, the dialog's sign-in link did nothing in the desktop app.
 
-An account that answered `unauthenticated`, with no other account of its agent
-signed in, gets a `Sign in again` chip beside
+An account that answered `unauthenticated` gets a `Sign in again` chip beside
 the model chip, and an error in its thread carries the same button. Both open
 the dialog on that account, so the login lands on it instead of creating a
 second one; a default-location account, which Boite never logs in, is told to

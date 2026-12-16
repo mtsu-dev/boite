@@ -46,7 +46,10 @@ export function savedCatalogContext(core: Core, providerId: ProviderId, accountI
   const provider = core.providers.get(providerId);
   const account = core.journal.getAccount(accountId);
   if (provider === undefined || account === null || account.providerId !== providerId) return null;
-  const executable = isAgyCli(account) ? attachedAgy(core) : core.providers.list().loaded.find(summary => summary.id === providerId)?.executable ?? null;
+  const proxy = activeSubscriptionProxy(core, provider);
+  const cli = isAgyCli(account);
+  const executable = cli ? attachedAgy(core) : core.providers.list().loaded.find(summary => summary.id === providerId)?.executable ?? null;
+  if (cli && (proxy || !executable)) return null;
   const login = { status: account.status, identity: account.identity, isolationDir: account.isolationDir };
   // Only pi's rows carry the folder: another protocol's saved list keeps the key it was saved under. pi reads each
   // model's inputs from that folder's `models.json`, so the list holds only while that file, or its absence, does.
@@ -56,7 +59,7 @@ export function savedCatalogContext(core: Core, providerId: ProviderId, accountI
   // A list Codex or an ACP agent gave before `default` left the effort scale and `fast` merged into `priority` is read again.
   const scales = provider.protocol === 'codex-appserver' || provider.protocol === 'acp' ? ['scales-2'] : [];
   const key = createHash('sha256')
-    .update(JSON.stringify([provider, executable, activeSubscriptionProxy(core, provider), login, ...piFolder, ...scales]))
+    .update(JSON.stringify([provider, executable, proxy, login, ...piFolder, ...scales]))
     .digest('base64url');
   return { key, piFile };
 }

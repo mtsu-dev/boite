@@ -234,13 +234,22 @@ export function accountMethods(ctx: FakeContext) {
       if (!provider) throw ctx.notFound('provider', params.providerId);
       const cli = params.antigravityCli;
       if (cli !== undefined) {
-        if (provider.id !== 'antigravity' || provider.enabled === false || ctx.antigravityCli !== null || !cli) {
-          throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Cannot add this CLI account.' });
+        const path = typeof cli === 'string' ? cli.replaceAll('\\', '/') : '';
+        const expected = 'agy or the full path to the Antigravity CLI';
+        if (provider.id !== 'antigravity' || (cli !== 'agy' && (!/^(?:[a-z]:)?\/(?:.*\/)?agy(?:\.exe)?$/i.test(path) || /[\0\r\n]/.test(path)))) {
+          throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'antigravityCli expects ' + expected + ' for Antigravity',
+            data: { field: 'antigravityCli', expected } });
+        }
+        if (provider.enabled === false || subscriptionProxyOf(ctx.settings, provider)) {
+          throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'Enable Antigravity without a gateway before adding its CLI account.' });
+        }
+        if (ctx.antigravityCli !== null) {
+          throw new RpcFailure({ code: RpcErrorCode.Refused, message: 'The Antigravity CLI account is already connected.' });
         }
         ctx.antigravityCli = cli;
         if (!provider.available) {
           Object.assign(provider, { available: true, executable: cli, login: false });
-          announceProviders(ctx, []);
+          announceProviders(ctx, [provider.id]);
         }
       }
       const id = `a-${++ctx.seq}`;
@@ -291,7 +300,7 @@ export function accountMethods(ctx: FakeContext) {
         const provider = ctx.providers.find(p => p.id === account.providerId);
         if (provider && !provider.login) {
           Object.assign(provider, { available: false, executable: null, login: { kind: 'acp' } });
-          announceProviders(ctx, []);
+          announceProviders(ctx, [provider.id]);
         }
       }
       return { ok: true };

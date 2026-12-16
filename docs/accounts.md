@@ -47,6 +47,9 @@ Boite, expand Antigravity and choose Remove on the CLI account. Your CLI stays
 signed in. For a personal account too, install Boite's copy under Installation
 and sign in with Google.
 
+If you use the Douane gateway for Antigravity, turn it off before adding
+or using the CLI account.
+
 ## Your command-line login
 
 Most agents already signed in on this computer show up on their own as
