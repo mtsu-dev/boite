@@ -62,6 +62,7 @@ and the step fails only if the model is still missing.
 | `forEach` | A path to a list. The step runs once per item |
 | `when` | `{ "path", "equals" }`, `{ "path", "notEquals" }`, `{ "path", "in": [values] }`, `{ "path", "notEmpty": true }` or `{ "path", "empty": true }`, with a string, number, boolean or null. A false condition skips the step |
 | `repeat` | Optional. `{ "from", "until", "max" }` runs the steps from `from` to this one again until `until`, a condition like `when`, holds ([loops](#loops)) |
+| `checkpoint` | Optional. `true` holds the steps after this one, and the run's end, once it ended done, until the run continues ([checkpoints](#checkpoints-and-changes-on-the-way)). Not on a step a loop runs again other than its closing step |
 | `output` | The JSON shape the step must return: `"string"`, `"number"`, `"boolean"`, `"any"`, `[shape]` or `{ "key": shape }` |
 | `worktree` | Optional. `true` runs the step in a git worktree of its own on a new branch from the conversation's HEAD, as `delegate spawn --worktree` does ([delegation](delegation.md#children-in-their-own-worktree)). The step's `worktree` record, `boite workflow show <run-id> <step-or-execution>` and the run's summary name the branch to merge, or say it was removed with nothing in it |
 | `machine` | Optional. Another machine of the group, by name or core id prefix as `delegate spawn --machine` takes it. The step runs there ([below](#steps-on-another-machine)). Not with `compute` |
@@ -133,6 +134,42 @@ the field named.
 from an earlier step's output. `when` skips a step from one. `boite workflow
 extend <run-id> <steps>` adds steps to a run that is still running or paused,
 so an agent can plan the next phase after reading the first one.
+
+### Checkpoints and changes on the way
+
+A step with `"checkpoint": true` that ends done holds every step that depends
+on it, directly or not, and the run's end: those steps stay waiting and the run
+stays running, even when the checkpoint is its last step. Steps that do not
+depend on it go on, and a step failing among them fails the run only once the
+checkpoint is continued and the steps after it have run. In a run the agent started, the conversation then gets one
+turn for the checkpoints that came to hold since its last notice
+(`checkpointsNoticed` records each), after any failure notice:
+the step's output or result, the steps waiting behind it, the steps still
+running and the commands below. The owner's runs hold the same way and are
+continued from the panel.
+
+While it holds, the run's conversation may change the steps that have not
+started:
+
+- `boite workflow edit <run-id> <json>` (`workflows.edit`) changes one step.
+  It names the step by `id` and gives only the fields to change; `null` removes
+  a field, as `"when": null`. The step is checked again as `extend` checks a
+  new one, cycles and missing paths included. Only a step that has not started,
+  in a running or paused run and outside every loop, changes, and `repeat` is
+  refused: a loop is added with `extend`.
+- `boite workflow skip <run-id> <step>` (`workflows.control` `skip`) ends such
+  a step skipped, its error `Skipped on request`, as a false `when` does.
+- `boite workflow extend` adds steps, which may depend on the checkpoint.
+- `boite workflow continue <run-id> [step]` (`workflows.control` `continue`)
+  lets the steps after every checkpoint that holds start, or after the one
+  named. A named checkpoint that has not ended yet may be continued ahead: it
+  then never holds. A checkpoint continues once.
+
+An agent changes only the runs it started. Paired phones and plugins may skip
+ordinary waiting steps. They cannot skip or continue a checkpoint because
+either action can start more work. A retried checkpoint that was not continued
+holds again when it ends. `boite workflow show` marks a checkpoint that holds
+with `checkpoint: waiting for boite workflow continue`.
 
 ### Loops
 
@@ -324,8 +361,8 @@ A pause records who set it (`pausedBy`), and that decides who lifts it:
 | The team's pause in Subagents > Settings | never; the run takes the team's origin |
 
 `boite delegate resume` resumes every run a pause held that the agent may lift,
-with the team. The owner resumes any of them. An agent pauses, stops, retries
-and extends only the runs it started. An agent saves new templates but never
+with the team. The owner resumes any of them. An agent pauses, stops, retries,
+extends, edits, skips and continues only the runs it started. An agent saves new templates but never
 replaces one already saved under that name. A paired phone can follow a run and
 stop it; Pause is not offered there, since a phone resumes nothing.
 
@@ -383,6 +420,9 @@ boite workflow show <run-id> --details  # full plan and results
 boite workflow extend <run-id> <steps>
 boite workflow pause|resume|stop <run-id>
 boite workflow retry <run-id> [step]
+boite workflow edit <run-id> <json>     # change a step that has not started
+boite workflow skip <run-id> <step>     # skip a step that has not started
+boite workflow continue <run-id> [step] # let the steps after a checkpoint start
 boite workflow output <json>            # submit from inside a step
 boite workflow templates
 boite workflow save <name> <plan|run-id>

@@ -4,9 +4,11 @@
  * alone the inviting core keeps, so it travels like a password.
  */
 import { createHash, createPublicKey } from 'node:crypto';
+import type { ContactCapabilities } from '@boite/contracts';
 import { invalidParams, unavailable } from '../errors.ts';
 import { isTailnetAddress, isTailnetV6 } from '../group/addresses.ts';
 import { checkBox } from '../group/seal.ts';
+import { checkLanReach, isLanOrigin, LAN_INVITE_VERSION, lanOrigin } from './lan.ts';
 
 export const INVITE_PREFIX = 'boite://contact#';
 /** How long an invitation stays good. */
@@ -27,9 +29,12 @@ export interface Invitation extends ContactCard {
   token: string;
   share: string | null;
   expiresAt: number;
+  /** A local network invitation (`lan.ts`): `url` is a private address, and the link is version 2. */
+  lan?: boolean;
 }
 
-interface Wire { v: 1; c: string; k: string; x: string; m: string; u: string; t: string; s: string | null; e: number }
+/** `v` 2 and `n: 'lan'` for a local network invitation only: a version 1 core refuses it rather than dial a private address. */
+interface Wire { v: 1 | 2; c: string; k: string; x: string; m: string; u: string; t: string; s: string | null; e: number; n?: 'lan' }
 
 export function tokenHash(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -112,6 +117,8 @@ async function systemLookup(host: string): Promise<string[]> {
 export async function checkTailnetName(origin: string, field: string, lookup: Lookup = systemLookup): Promise<void> {
   const url = new URL(origin);
   const host = url.hostname.toLowerCase();
+  // Only a local network invitation's origin is a private address (`contactUrl` refuses one): dialed inside this machine's own network only.
+  if (isLanOrigin(origin)) { checkLanReach(origin, field); return; }
   if (url.protocol !== 'http:' || !isName(host) || host.endsWith('.ts.net')) return;
   let addresses: string[];
   try { addresses = await lookup(host); } catch {
@@ -123,7 +130,7 @@ export async function checkTailnetName(origin: string, field: string, lookup: Lo
 }
 
 export function encodeInvite(invite: Invitation): string {
-  const wire: Wire = { v: 1, c: invite.coreId, k: invite.publicKey, x: invite.box, m: invite.machine, u: invite.url, t: invite.token, s: invite.share, e: invite.expiresAt };
+  const wire: Wire = { v: invite.lan ? LAN_INVITE_VERSION : 1, c: invite.coreId, k: invite.publicKey, x: invite.box, m: invite.machine, u: invite.url, t: invite.token, s: invite.share, e: invite.expiresAt, ...(invite.lan ? { n: 'lan' as const } : {}) };
   return `${INVITE_PREFIX}${Buffer.from(JSON.stringify(wire)).toString('base64url')}`;
 }
 
@@ -141,7 +148,9 @@ export function decodeInvite(link: unknown, now = Date.now()): Invitation {
   } catch {
     throw invalidParams('link: expected base64url JSON after the prefix', { field: 'link' });
   }
-  if (wire.v !== 1) throw invalidParams('link.v: expected 1', { field: 'link.v' });
+  const lan = wire.v === LAN_INVITE_VERSION;
+  if (wire.v !== 1 && !lan) throw invalidParams(`link.v: expected 1 or ${LAN_INVITE_VERSION}; this invitation needs a newer Boite`, { field: 'link.v' });
+  if (lan ? wire.n !== 'lan' : wire.n !== undefined) throw invalidParams(`link.n: expected 'lan' in a version ${LAN_INVITE_VERSION} invitation only`, { field: 'link.n' });
   const card = checkCard({ coreId: wire.c, publicKey: wire.k, box: wire.x, machine: wire.m }, 'link');
   if (typeof wire.t !== 'string' || !/^[0-9a-f]{64}$/.test(wire.t)) throw invalidParams('link.token: expected 64 hex characters', { field: 'link.token' });
   if (!Number.isSafeInteger(wire.e)) throw invalidParams('link.expiresAt: expected a timestamp', { field: 'link.expiresAt' });
@@ -153,5 +162,28 @@ export function decodeInvite(link: unknown, now = Date.now()): Invitation {
     }
     share = wire.s;
   }
+  // A local network link shares nothing through Tailscale.
+  if (lan && share !== null) throw invalidParams('link.share: expected null in a local network invitation', { field: 'link.share' });
+  if (lan) return { ...card, url: lanOrigin(wire.u, 'link.url'), token: wire.t, share, expiresAt: wire.e!, lan: true };
   return { ...card, url: contactUrl(wire.u, 'link.url'), token: wire.t, share, expiresAt: wire.e! };
+}
+
+export const CONTACT_CAPABILITIES = {
+  sharedProjects: 1,
+  humanLetters: 1,
+  directMessages: 1,
+  contactsBot: 1,
+  groupLink: 1,
+  guestSeat: 1,
+  moveCheck: 1,
+} as const satisfies ContactCapabilities;
+
+/** Validated capability flags from a signed `contact.sync` payload. */
+export function parseContactCapabilities(raw: unknown): ContactCapabilities {
+  if (!raw || typeof raw !== 'object') return {};
+  const caps: ContactCapabilities = {};
+  for (const name of Object.keys(CONTACT_CAPABILITIES) as (keyof typeof CONTACT_CAPABILITIES)[]) {
+    if ((raw as Record<string, unknown>)[name] === CONTACT_CAPABILITIES[name]) caps[name] = CONTACT_CAPABILITIES[name];
+  }
+  return caps;
 }

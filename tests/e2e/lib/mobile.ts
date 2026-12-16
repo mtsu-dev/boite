@@ -27,10 +27,13 @@ export async function toMobileList(page: BrowserPage): Promise<void> {
   await page.waitFor(`document.querySelector('${activeTabs}')`);
 }
 
-/** Navigate through the phone's bottom bar, from a conversation too; Settings is the list header's gear. */
+/** The list header's buttons, beside its places: Settings' gear and Contacts. */
+const headerDestinations = new Set(['mobile-settings', 'mobile-contacts']);
+
+/** Navigate through the phone's bottom bar, from a conversation too; Settings and Contacts are the list header's. */
 export async function mobileAction(page: BrowserPage, destination: string): Promise<void> {
   await toMobileList(page);
-  await page.click(destination === 'mobile-settings' ? '[data-testid=mobile-settings]' : `${activeTabs} [data-testid=${destination}]`);
+  await page.click(headerDestinations.has(destination) ? `[data-testid=mobile-header] [data-testid=${destination}]` : `${activeTabs} [data-testid=${destination}]`);
 }
 
 /** A new draft from the thread list's "New" in its header, through its menu where it offers a project too. */
@@ -77,6 +80,8 @@ export async function openSettings(page: BrowserPage): Promise<void> {
  */
 export async function showMobileChat(page: BrowserPage, threadId: string): Promise<void> {
   const list = `document.querySelector('[data-testid=mobile-list]')?.checkVisibility()`;
+  // A slow runner may not have drawn either screen yet: neither is no answer.
+  await page.waitFor(`!!(${list}) || !!document.querySelector('[data-testid=thread-header]')?.checkVisibility()`);
   if (!(await page.evaluate<boolean>(`!!(${list})`))) return;
   await page.click(`[data-testid="mobile-thread-${threadId}"]`);
   await page.waitFor(`!(${list})`);

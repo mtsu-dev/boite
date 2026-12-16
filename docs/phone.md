@@ -67,8 +67,12 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
 
 ## Use it
 
-- The bottom bar holds Conversations, Activity, Contacts when it is on, and Mochis.
-  New, in the conversation list's header, starts a conversation or adds a project.
+- The bottom bar holds Conversations, Limits, Activity and Mochis. Limits
+  shows how much each account has left; a dot on it means an account runs
+  low. Activity's number counts what waits for you. New, in the conversation
+  list's header, starts a conversation or adds a project.
+- Contacts, when it is on, is the button beside the gear in the list's
+  header. Its number counts unread messages; its arrow leads back to the list.
 - Turned sideways, the phone keeps this layout.
 - In Activity, tap a request type to see just those requests. All brings
   back the full list.
@@ -173,6 +177,6 @@ computer screen.
 - [Machines](machines.md): groups, several computers and switching.
 - [Server](server.md): a machine without the desktop app, or on Android.
 - [Mochis](mochis.md): the Mochis tab.
-- [Contacts](contacts.md): other owners' Boites, in the Contacts tab or the
+- [Contacts](contacts.md): other owners' Boites, behind the Contacts button beside the gear or the
   contacts section under the projects.
 - Technical reference: [phone](internals/phone.md), [Android app](internals/android-native.md).

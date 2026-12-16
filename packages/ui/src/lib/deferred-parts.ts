@@ -24,6 +24,7 @@ export const parts = {
   CouncilCard: new LazyComponent(() => import('../components/council/CouncilCard.svelte')),
   QuotaOverview: nested.QuotaOverview,
   LimitsGlance: new LazyComponent(() => import('../components/LimitsGlance.svelte')),
+  MobileLimits: new LazyComponent(() => import('../components/MobileLimits.svelte')),
   PinnedQuota: new LazyComponent(() => import('../components/PinnedQuota.svelte')),
   CoordinationPanel: new LazyComponent(() => import('../components/CoordinationPanel.svelte')),
   UpdatesNotice: new LazyComponent(() => import('../components/UpdatesNotice.svelte')),

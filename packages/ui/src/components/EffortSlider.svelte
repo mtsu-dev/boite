@@ -384,7 +384,7 @@
 .popover { --track-pad: 15px; position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 40; width: 272px; padding: 10px 12px 12px; background: var(--overlay-surface); border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2) var(--ease-out-quint); transform-origin: bottom left; }
 .popover.closing { animation-name: pop-out; pointer-events: none; }
 /* Three columns: the fast bolt on the left, the level in the middle whatever the bolt's width. */
-.heading { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 28px; margin-bottom: 10px; color: var(--color-foreground); font-size: var(--text-base); font-weight: 600; }
+.heading { display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 8px; align-items: center; min-height: 28px; margin-bottom: 10px; color: var(--color-foreground); font-size: var(--text-base); font-weight: 600; }
 /* The one word of the popover. Its two states share a cell, so the name that leaves and the one that arrives cross in place. */
 .level { grid-column: 2; position: relative; display: inline-grid; justify-items: center; white-space: nowrap; letter-spacing: -0.01em; transition: color var(--dur-2); }
 .level.previewing { color: var(--color-muted-foreground); }

@@ -102,6 +102,11 @@ turned on in your system settings, the button is greyed and does nothing.
 To hide the button, turn off Whip in Settings, Appearance. The switch belongs
 to this device.
 
+Every crack is counted, for the conversation open at that moment. Settings,
+Usage, Whip shows the cracks per day, conversation and model
+([usage](usage.md#the-whip)), and your Discord status can show today's count
+([Discord rich presence](discord.md)).
+
 ## Connect an agent
 
 An agent is the AI program that works in your conversations, such as Claude

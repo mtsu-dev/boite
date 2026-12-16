@@ -159,6 +159,7 @@
   style:--sidebar-width={`${width}px`}
   aria-label={label}
   data-testid={testid}
+  data-region={kind === 'sidebar' ? 'sidebar' : undefined}
   data-quota-dock-target=""
   onmousedown={dragTop}
 >

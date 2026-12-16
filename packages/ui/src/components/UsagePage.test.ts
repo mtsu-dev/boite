@@ -596,3 +596,65 @@ test('Open the conversation on a thread page leaves the phone list for the conve
   expect(onopenthread).toHaveBeenCalledOnce();
   expect(owner.open).toHaveBeenCalledWith('echo-thread');
 });
+
+test('the Whip button shows the cracks per day, the most whipped conversation and model, and opens the conversation', async () => {
+  const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'whips.stats' ? {
+    edges: params.edges, buckets: params.edges.slice(1).map((_, index, all) => index === all.length - 1 ? 3 : index === 0 ? 5 : 0),
+    total: 8, unattributed: 1, allTime: 21, lastAt: params.edges.at(-2)! + 5,
+    threads: [
+      { threadId: 'echo-thread', title: 'Lazy refactor', projectId: null, providerId: 'echo', model: 'echo-large', count: 6, lastAt: params.edges.at(-2)! + 5 },
+      { threadId: 'gone-thread', title: 'Old chat', projectId: null, providerId: 'claude', model: null, count: 1, lastAt: params.edges[0]! + 5 }
+    ],
+    models: [{ providerId: 'echo', model: 'echo-large', count: 6 }, { providerId: 'claude', model: null, count: 1 }]
+  } : history(params.edges, 'claude'));
+  const owner = Object.assign(store(call) as object, { threads: [{ id: 'echo-thread' }], open: vi.fn(async () => {}) }) as unknown as Store;
+  mounted = mount(UsagePage, { target: document.body, props: { store: owner, onopenthread: vi.fn() } });
+  await settle();
+  click('[data-testid=usage-whips]');
+  await settle();
+  const text = (selector: string) => document.querySelector(selector)?.textContent?.replace(/\s+/g, ' ').trim();
+  expect(call).toHaveBeenCalledWith('whips.stats', { edges: expect.any(Array) });
+  expect(document.querySelector('[data-testid=usage-whips]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('[data-testid=usage-metric-cost]')).toBeNull();
+  expect([text('[data-testid=whip-total]'), text('[data-testid=whip-today]'), text('[data-testid=whip-streak]'), text('[data-testid=whip-all-time]')]).toEqual(['8', '3', '1 day', '21']);
+  expect(text('[data-testid=whip-best]')).toMatch(/^5 /);
+  expect(text('[data-testid=whip-threads] li.first .name')).toBe('Lazy refactor');
+  expect(text('[data-testid=whip-models] li .name')).toBe('echo-large');
+  expect(text('[data-testid=whip-unattributed]')).toBe('1 crack with no conversation open');
+  // A conversation its machine no longer lists cannot be opened.
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=whip-threads] li button')];
+  expect(rows.map(row => row.disabled)).toEqual([false, true]);
+  rows[0]!.click();
+  expect(owner.open).toHaveBeenCalledWith('echo-thread');
+  click('[data-testid=usage-whips]');
+  await settle();
+  expect(document.querySelector('[data-testid=whip-stats]')).toBeNull();
+  expect(document.querySelector('[data-testid=usage-total]')).not.toBeNull();
+});
+
+test('the Whip tally of one machine leaves out the machines the menu no longer reads', async () => {
+  const machine = (id: string, count: number) => {
+    const call = vi.fn(async (method: string, params: { edges: number[] }) => method === 'whips.stats'
+      ? { edges: params.edges, buckets: params.edges.slice(1).map((_, index) => index === 0 ? count : 0), total: count, unattributed: count, threads: [], models: [], allTime: count, lastAt: null }
+      : history(params.edges, 'echo'));
+    return { id, label: id, store: Object.assign(Object.create({}), store(call), { connection: 'ready' }) as Store };
+  };
+  const here = machine('here', 3);
+  const other = machine('other', 7);
+  workspace.machines = [here, other];
+  try {
+    mounted = page({ store: here.store });
+    await settle();
+    click('[data-testid=usage-whips]');
+    await settle();
+    const total = () => document.querySelector('[data-testid=whip-total]')?.textContent;
+    expect(total()).toBe('10');
+    click('[data-testid=usage-machine-filter]');
+    await settle();
+    click('[data-testid=usage-machine-filter-menu] [data-value="here"]');
+    await settle();
+    expect(total()).toBe('3');
+  } finally {
+    workspace.machines = [];
+  }
+});

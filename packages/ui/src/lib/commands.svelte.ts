@@ -79,6 +79,18 @@ export function appCommands(store: Store, phone: boolean, listShown = false): Pa
       items.push(row('composer-attach', strings.keyboard.commands.composerAttach, words.composerAttach));
     }
   }
+  // Moving the keyboard round the window and the list: the desktop's, whose sidebar sits beside the chat.
+  if (!phone) {
+    if (open || (store.draft !== null && !listShown)) items.push(row('focus-composer', strings.keyboard.commands.focusComposer, words.focusComposer));
+    items.push(row('region-next', strings.keyboard.commands.regionNext, words.region));
+    items.push(row('region-previous', strings.keyboard.commands.regionPrevious, words.region));
+    items.push(row('thread-next', strings.keyboard.commands.threadNext, words.threadStep));
+    items.push(row('thread-previous', strings.keyboard.commands.threadPrevious, words.threadStep));
+    items.push(row('waiting-next', strings.keyboard.commands.waitingNext, words.waiting));
+    items.push(row('waiting-previous', strings.keyboard.commands.waitingPrevious, words.waiting));
+    items.push(row('project-next', strings.keyboard.commands.projectNext, words.projectStep));
+    items.push(row('project-previous', strings.keyboard.commands.projectPrevious, words.projectStep));
+  }
   if (!phone) items.push(row('sidebar', strings.palette.sidebar));
   items.push(row('settings', strings.palette.settings, words.settings));
   items.push(row('appearance', strings.palette.appearance, words.appearance));

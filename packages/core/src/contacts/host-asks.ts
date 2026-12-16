@@ -15,6 +15,14 @@
  * it as the asking thread's, at that thread's address on the holder when the
  * thread is not its own. The contact's answer comes back to the holder, which
  * tells the host (`askedBy`), which tells the asking thread or its member.
+ *
+ * A withdrawn ask (`requests.cancel`) is told to the machines that may hold
+ * it (`cancelTo`, `contact.hand` `withdraw`) on the same timer, for up to 7
+ * days: the Bots host from the asking member, the holder from the Bots host,
+ * the Bots host from a holder whose own thread asked. Each ends its copy and
+ * tells whoever holds it next; one the contact accepted meanwhile ends the
+ * relation it made. A withdraw that comes before its ask is kept
+ * (`WITHDRAWN`), so the ask, when it comes, is never filed or sent.
  */
 import type { AgentContact, ContactRelation, ContactRequest, CoordinationPeer, RpcParams } from '@boite/contracts';
 import { text } from '../coordination-letter.ts';
@@ -37,6 +45,14 @@ import { contactFace } from './face.ts';
 const OFFER_MS = 3500;
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const HOST_GONE = 'Not delivered: the group\'s Mochis host stayed unreachable for 7 days';
+/** Asks withdrawn before they reached this core, by the machine that would send them: never filed or sent when they come. */
+const WITHDRAWN = 'contacts:withdrawn-asks';
+const WITHDRAWN_KEPT = 256;
+/** How a member from before `withdraw` refuses it (`group-link.ts` `handed`): it lists the actions it knows. */
+const OLDER_HAND = /^hand\.action: expected (?!.*\bwithdraw\b)/;
+interface Withdrawn { from: string; id: string; at: number }
+/** What a withdrawn ask's late offer is told: it ended before it came. */
+export interface WithdrawnAsk { id: string; status: 'cancelled' }
 
 function within<T>(job: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -47,6 +63,8 @@ export class ContactHostAsks {
   readonly #core: Core;
   readonly #store: ContactStore;
   readonly #busy = new Set<string>();
+  /** Asks whose withdraw is on its way to the members. */
+  readonly #withdrawing = new Set<string>();
   readonly #pending = new Set<Promise<unknown>>();
   #closed = false;
 
@@ -65,7 +83,7 @@ export class ContactHostAsks {
   }
 
   /** Something still waits on a member: an ask to file, or an answer to tell. The contacts' timer keeps running for it. */
-  waiting(): boolean { return this.#store.requests.list().some(request => request.pendingHost !== undefined || request.pendingMember === true || request.pendingHolder === true); }
+  waiting(): boolean { return this.#store.requests.list().some(request => request.pendingHost !== undefined || request.pendingMember === true || request.pendingHolder === true || request.cancelTo !== undefined); }
 
   // -- The member.
 
@@ -109,6 +127,7 @@ export class ContactHostAsks {
   retry(): void {
     if (this.#closed) return;
     for (const request of this.#store.requests.list()) {
+      if (request.direction === 'out' && request.cancelTo !== undefined) this.withdraw(request.id);
       if (request.direction !== 'out' || this.#busy.has(request.id)) continue;
       if (request.pendingHost !== undefined) this.#run(request.id, () => this.#offer(request.id));
       else if (request.pendingHolder) this.#run(request.id, () => this.#hold(request.id));
@@ -156,6 +175,7 @@ export class ContactHostAsks {
         // The host sent it through this core meanwhile (`sendFor`): that record is the newer one.
         if (!current.pendingHost) return;
         delete current.pendingHost;
+        current.throughHost = true;
         Object.assign(current, { coreId: typeof filed.coreId === 'string' ? filed.coreId : '', contact: typeof filed.contact === 'string' ? filed.contact : '' });
         if (filed.stage === 'bot' || filed.stage === 'owner') current.stage = filed.stage; else delete current.stage;
       });
@@ -183,8 +203,9 @@ export class ContactHostAsks {
     return current;
   }
 
-  /** The ask ends here, and its thread reads why: here, or on its member. */
+  /** The ask ends here, and its thread reads why: here, or on its member. One withdrawn meanwhile stays so. */
   #refuse(id: string, reason: string): void {
+    if (this.#find(id)?.status !== 'pending') return;
     const request = this.#settle(id, current => {
       delete current.pendingHost;
       delete current.pendingHolder;
@@ -199,10 +220,12 @@ export class ContactHostAsks {
   // -- The Bots host.
 
   /** `host-ask` from a member: filed for this core's bot under the member's thread and id, once. */
-  filed(peer: CoordinationPeer, from: AgentContact, payload: unknown): ContactRequest | { retry: true } {
+  filed(peer: CoordinationPeer, from: AgentContact, payload: unknown): ContactRequest | { retry: true } | WithdrawnAsk {
     const p = payload as { id?: unknown; text?: unknown; contact?: unknown; target?: unknown; want?: unknown; gitRemote?: unknown } | null;
     const id = text(p?.id, 'route.ask.id', 100);
     if (!ID.test(id)) throw invalidParams('route.ask.id: expected 1 to 100 letters, digits, - or _');
+    // The member withdrew it before this offer came.
+    if (this.#wasWithdrawn(peer.coreId, id)) return { id, status: 'cancelled' };
     // Another member hosts the bots now: the member asks it at its next try.
     if (this.#core.group.roleOf('botsHome') !== this.#self()) return { retry: true };
     const known = this.#find(id);
@@ -268,7 +291,7 @@ export class ContactHostAsks {
    */
   #rehome(id: string, reason: string): void {
     const request = this.#find(id);
-    if (!request) return;
+    if (request?.status !== 'pending') return;
     if (this.#store.has(request.coreId)) {
       this.#settle(id, current => { delete current.holder; delete current.pendingHolder; delete current.holderAdmission; current.pendingSend = true; });
       this.#store.flush(request.coreId);
@@ -326,14 +349,17 @@ export class ContactHostAsks {
    * core holds, sent from here as the asking thread's, once. A thread of this
    * core asked through the host under the same id: its own request goes.
    */
-  sendFor(peer: CoordinationPeer, payload: unknown): ContactRequest {
+  sendFor(peer: CoordinationPeer, payload: unknown): ContactRequest | WithdrawnAsk {
     const p = payload as { id?: unknown; from?: unknown; coreId?: unknown; admission?: unknown; text?: unknown; want?: unknown; target?: { threadId?: unknown } | null; gitRemote?: unknown } | null;
     const id = text(p?.id, 'route.held.id', 100);
     if (!ID.test(id)) throw invalidParams('route.held.id: expected 1 to 100 letters, digits, - or _');
     if (this.#core.group.roleOf('botsHome') !== peer.coreId) throw refused('route.held: only the group\'s Mochis host sends an ask through this machine');
+    // The Bots host withdrew it before this offer came, or the thread here that asked withdrew it.
+    if (this.#wasWithdrawn(peer.coreId, id)) return { id, status: 'cancelled' };
     const requests = this.#store.requests.list();
     const known = requests.find(entry => entry.id === id && entry.direction === 'out');
     if (known?.askedBy === peer.coreId) return this.#store.requests.view(known);
+    if (known?.askedBy === undefined && known?.from.coreId === this.#self() && known.status === 'cancelled') return { id, status: 'cancelled' };
     const contact = this.#store.find(text(p?.coreId, 'route.held.coreId', 100));
     if (!contact) throw refused(`route.held.coreId: ${contactFace(this.#core)} no longer holds that contact`);
     // The contact was removed and linked again since the ask: the new link never reads an older one's words.
@@ -373,6 +399,100 @@ export class ContactHostAsks {
     this.#store.checkAttestedTier(from.agent);
     return from;
   }
+
+  // -- Withdrawn asks.
+
+  /** The machines in `cancelTo` hear that ask `id` was withdrawn: now, then on the timer until each heard it. */
+  withdraw(id: string): void {
+    if (this.#closed || this.#withdrawing.has(id)) return;
+    this.#withdrawing.add(id);
+    this.#store.arm();
+    this.#run(id, () => this.#tellWithdrawn(id).finally(() => this.#withdrawing.delete(id)));
+  }
+
+  /**
+   * A member that left, answered, even with a refusal, or did not hear it within 7 days, is done; silence, contacts off there
+   * and an older Boite that does not know `withdraw` yet wait: once it updates, it hears it.
+   */
+  async #tellWithdrawn(id: string): Promise<void> {
+    const request = this.#find(id);
+    if (!request?.cancelTo) return;
+    const members = this.#core.group.peers();
+    const expired = Date.now() - (request.decidedAt ?? request.createdAt) > GROUP_LETTER_TTL_MS;
+    const told = request.cancelTo.filter(coreId => expired || !members.some(peer => peer.coreId === coreId));
+    await Promise.all(request.cancelTo.filter(coreId => !told.includes(coreId)).map(async coreId => {
+      const member = members.find(peer => peer.coreId === coreId)!;
+      try { await this.#core.coordination.request(member, 'contact.hand', { action: 'withdraw', id }); told.push(coreId); }
+      catch (error) {
+        if (error instanceof PeerRefusal && !contactsOffWord(error.message) && !error.message.startsWith('unreachable') && !OLDER_HAND.test(error.message)) told.push(coreId);
+        else if (!this.#closed) this.#core.log('info', `contacts: ${member.name} has not heard yet that ${id} was withdrawn (${messageOf(error)})`, { source: 'contacts' });
+      }
+    }));
+    if (told.length === 0) return;
+    this.#settle(id, current => {
+      const left = (current.cancelTo ?? []).filter(coreId => !told.includes(coreId));
+      if (left.length > 0) current.cancelTo = left; else delete current.cancelTo;
+    });
+  }
+
+  /**
+   * `contact.hand` `withdraw`: the member whose thread asked, or the Bots host
+   * that sent an ask through this core, withdrew it. A pending ask ends here and
+   * goes on to whoever may hold it next: the contact, or the member that holds
+   * it. One the contact accepted meanwhile ends the relation it made, here or
+   * at its holder. An ask not here yet is kept as withdrawn, so its offer is
+   * never filed or sent when it comes.
+   */
+  withdrawn(peer: CoordinationPeer, payload: unknown): { ok: true } {
+    const id = text((payload as { id?: unknown } | null)?.id, 'hand.id', 100);
+    if (!ID.test(id)) throw invalidParams('hand.id: expected 1 to 100 letters, digits, - or _');
+    const requests = this.#store.requests.list();
+    // Only the member whose thread asked, or the Bots host an ask came from, withdraws it.
+    const request = requests.find(entry => entry.id === id && entry.direction === 'out' && (entry.askedBy === undefined ? entry.from.coreId === peer.coreId : entry.askedBy === peer.coreId));
+    if (!request) { this.#keepWithdrawn(peer.coreId, id); return { ok: true }; }
+    if (request.status !== 'pending' && request.status !== 'accepted') return { ok: true };
+    const relation = request.status === 'accepted' ? request.relation : undefined;
+    const holder = request.holder !== undefined && request.holder !== peer.coreId ? request.holder : undefined;
+    const linked = request.holder === undefined && this.#store.has(request.coreId);
+    this.#cancel(request, Date.now(), linked);
+    if (holder) request.cancelTo = [holder];
+    this.#store.requests.save(requests);
+    this.#store.changed();
+    if (holder) this.withdraw(id);
+    if (request.pendingCancel) this.#store.flush(request.coreId);
+    if (relation && linked) this.#store.relations.end(entry => entry.coreId === request.coreId && entry.id === relation.id && entry.requestId === id, 'The request that made this relation was withdrawn');
+    return { ok: true };
+  }
+
+  /** A member can withdraw through the group before a previous host hands us its snapshot. */
+  applyWithdrawals(added: StoredRequest[]): void {
+    const early = this.#withdrawnAsks();
+    for (const request of added) {
+      if (request.direction !== 'out' || (request.status !== 'pending' && request.status !== 'accepted')) continue;
+      const withdrawal = early.find(row => row.id === request.id && row.from === request.from.coreId);
+      if (!withdrawal) continue;
+      this.#cancel(request, withdrawal.at, true);
+    }
+  }
+
+  #cancel(request: StoredRequest, at: number, linked: boolean): void {
+    if (linked && request.status === 'pending' && request.stage !== 'bot' && !request.pendingHost) request.pendingCancel = true;
+    request.status = 'cancelled';
+    request.decidedAt = at;
+    for (const key of ['stage', 'plan', 'pendingHost', 'pendingSend', 'pendingHolder', 'pendingMember', 'relation'] as const) delete request[key];
+  }
+
+  #withdrawnAsks(): Withdrawn[] {
+    const now = Date.now();
+    return ((this.#core.journal.getSetting(WITHDRAWN) as Withdrawn[] | undefined) ?? []).filter(entry => now - entry.at < GROUP_LETTER_TTL_MS);
+  }
+
+  #keepWithdrawn(from: string, id: string): void {
+    const kept = this.#withdrawnAsks().filter(entry => entry.from !== from || entry.id !== id);
+    this.#core.journal.setSetting(WITHDRAWN, [...kept, { from, id, at: Date.now() }].slice(-WITHDRAWN_KEPT));
+  }
+
+  #wasWithdrawn(from: string, id: string): boolean { return this.#withdrawnAsks().some(entry => entry.from === from && entry.id === id); }
 
   close(): Promise<unknown> { this.#closed = true; return Promise.allSettled(this.#pending); }
 }

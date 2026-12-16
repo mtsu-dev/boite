@@ -72,6 +72,9 @@ test('durations, sizes, effort levels and quota windows follow the language the 
     expect(bytes(3.5 * 1024 ** 3)).toBe('3,5 Go');
     expect(levelName({ id: 'high', label: 'High' })).toBe('Élevé');
     expect(levelName({ id: 'fast', label: 'Fast' })).toBe('Rapide');
+    // Codex names its tiers itself, in English: they read in the app's language like the rest.
+    expect(levelName({ id: 'priority', label: 'Fast' })).toBe('Rapide');
+    expect(levelName({ id: 'ultrafast', label: 'Ultrafast' })).toBe('Ultra rapide');
     expect(levelName({ id: 'xhigh', label: 'Extra high' })).toBe('Très élevé');
     // A level the app has no word for keeps the provider's.
     expect(levelName({ id: 'turbo', label: 'Turbo' })).toBe('Turbo');

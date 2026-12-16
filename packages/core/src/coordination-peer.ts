@@ -9,7 +9,7 @@ import { verify } from 'node:crypto';
 import type { AgentContact, AgentLetter, CoordinationPeer } from '@boite/contracts';
 import { text } from './coordination-letter.ts';
 import { checkRemoteContact, PARTIAL, readTranscript, searchContacts, searchWords, transcriptQuery, type TranscriptQuery } from './coordination-lookup.ts';
-import { boundedBody, BOT_OPERATIONS, RATE_ERROR, TEAM_OPERATIONS, type BotOperation, type Envelope, type TeamOperation } from './coordination-wire.ts';
+import { boundedBody, BOT_OPERATIONS, HANDOVER_HELD, RATE_ERROR, TEAM_OPERATIONS, type BotOperation, type Envelope, type TeamOperation } from './coordination-wire.ts';
 import { pack, SEALED, sealResponse, unpack, type Sealing } from './group/seal.ts';
 import type { Core } from './core.ts';
 import { invalidParams, refused, RpcFailure } from './errors.ts';
@@ -18,6 +18,7 @@ import { receiveProject } from './contacts/project-relay.ts';
 import { redactSharedText, redactSharedContact } from './contacts/file-policy.ts';
 import { machineSettingChanged, readMachineSetting } from './threads/group-spawn.ts';
 import { policedRoutes } from './coordination-group.ts';
+import { awaitingImport, heldLetter } from './contacts/handover.ts';
 import { assertContacts, contactsPeerRefusal } from './contacts/switch.ts';
 
 /** What the desk reads of the coordination it answers for. */
@@ -142,7 +143,18 @@ export class PeerDesk {
         if (!member && envelope.operation.startsWith('setting.')) throw refused('operation: only a machine of this core\'s group reads or announces its settings');
         if (!member && envelope.operation.startsWith('bot.')) throw refused('operation: only a machine of this core\'s group looks after projects here');
         if (!member && envelope.operation.startsWith('team.')) throw refused('operation: only a machine of this core\'s group takes part in its teams');
-        if (contact) result = await this.contact(currentPeer, envelope.operation, envelope.payload, false, request.signal);
+        // A signed 503 leaves even an older contact's decision queued. A 400 would discard it.
+        if (contact && awaitingImport(this.#core, peer.coreId, envelope.operation, envelope.payload)) {
+          return this.#signed({ nonce: envelope.nonce, error: HANDOVER_HELD }, 503, sealing);
+        }
+        if (contact) {
+          try { result = await this.contact(currentPeer, envelope.operation, envelope.payload, false, request.signal); }
+          catch (error) {
+            // A letter or receipt the host cannot place before the commit would be rejected for good.
+            if (!(error instanceof RpcFailure) || !heldLetter(this.#core, peer.coreId, envelope.operation)) throw error;
+            return this.#signed({ nonce: envelope.nonce, error: HANDOVER_HELD }, 503, sealing);
+          }
+        }
         else if (envelope.operation === 'contact.route') result = await this.#core.coordination.mailboxes.handle(currentPeer, envelope.payload);
         else if (envelope.operation === 'contact.hand') result = await this.#core.contacts.groupLink.handed(currentPeer, envelope.payload);
         else if (envelope.operation === 'directory') result = this.#side.directory();
@@ -263,6 +275,7 @@ export class PeerDesk {
       catch (error) { if (relayed || !(error instanceof RpcFailure)) throw error; }
       return members.receipt(peer.coreId, payload);
     }
+    if (!relayed && operation === 'contact.message') return this.#core.contacts.messages.receive(peer.coreId, payload);
     if (!relayed && operation === 'contact.sync') return this.#core.contacts.synced(peer.coreId, payload);
     if (!relayed && operation === 'contact.ask') {
       const ask = payload as { from?: AgentContact } | null;
@@ -276,8 +289,9 @@ export class PeerDesk {
       return this.#core.contacts.answered(peer.coreId, payload, ((threads ?? []) as AgentContact[]).map(entry => checkRemoteContact(entry, peer)), thread);
     }
     if (!relayed && operation === 'contact.relation') return this.#core.contacts.relations.endedByContact(peer.coreId, payload);
+    if (!relayed && operation === 'contact.cancel') return this.#core.contacts.requests.cancelled(peer.coreId, payload);
     if (!relayed && operation === 'contact.move') return this.#core.contacts.groupLink.moved(peer, payload);
-    throw invalidParams(relayed ? 'operation: expected directory, deliver, receipt, search or read' : 'operation: expected directory, deliver, receipt, search, read, contact.sync, contact.ask, contact.answer, contact.relation or contact.move');
+    throw invalidParams(relayed ? 'operation: expected directory, deliver, receipt, search or read' : 'operation: expected directory, deliver, receipt, search, read, contact.sync, contact.message, contact.ask, contact.answer, contact.relation, contact.cancel or contact.move');
   }
   /** The answer, signed, and sealed back to the asker when its request came sealed. */
   #signed(reply: { nonce: string; result?: unknown; error?: string | undefined; gone?: true; now?: number; retryMs?: number }, status: number, sealing: Sealing | null = null): Response {

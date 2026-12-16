@@ -101,3 +101,23 @@ test('a mention is read with its @ address quoted: PowerShell drops a bare @word
   const client = { call: async () => { throw new Error('no call expected'); } } as unknown as CoreClient;
   expect(await agentsCommand(client, 'thr_self', ['read'], { wait: false }, () => {}).then(() => '', (error: Error) => error.message)).toContain("quote an @ address ('@thr_x')");
 });
+
+test('threads ask --wait on an open conversation waits only for that thread, unless refused', async () => {
+  const waits: unknown[] = [];
+  let status = 'accepted';
+  const client = { call: async (method: string, params: unknown) => {
+    if (method === 'collaboration.ask') return { status, contact: 'Desk', coreId: 'desk', target: { threadId: 'thr_remote' }, followUp: { letterId: 'letter', status: 'queued' } };
+    if (method === 'collaboration.get') return { self: { coreId: 'local', threadId: 'thr_self' } };
+    if (method !== 'collaboration.wait') throw new Error(method);
+    waits.push(params);
+    return { letters: [] };
+  } } as unknown as CoreClient;
+  const args = ['ask', '--to', 'Desk/thr_remote', 'progress?'];
+  await agentsCommand(client, 'thr_self', [...args, '--wait', '--timeout', '7'], { wait: false }, () => {});
+  const printed: string[] = [];
+  await agentsCommand(client, 'thr_self', args, { wait: true, timeout: 3 }, lines => printed.push(...lines));
+  expect(printed.join(' ')).toContain('queued');
+  status = 'refused';
+  await agentsCommand(client, 'thr_self', args, { wait: true }, () => {});
+  expect(waits).toEqual([7000, 3000].map(timeoutMs => ({ threadId: 'thr_self', from: { coreId: 'desk', threadId: 'thr_remote' }, timeoutMs })));
+});

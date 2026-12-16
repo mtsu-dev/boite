@@ -104,6 +104,26 @@ async function restarted(run: (ctx: { client: CoreClient; accountId: string; rea
   }
 }
 
+test('a Codex or ACP list saved under the older reading of speeds and effort scales is read again', async () => {
+  const core = await startTestCore();
+  try {
+    const client = await core.connect();
+    await client.call('providers.setEnabled', { providerId: 'opencode-v2', enabled: true });
+    for (const providerId of ['codex', 'opencode-v2']) {
+      const account = await client.call('accounts.add', { providerId, label: 'Saved before the scales' });
+      const provider = core.core.providers.require(providerId);
+      const stored = core.core.journal.getAccount(account.id)!;
+      const executable = core.core.providers.list().loaded.find(summary => summary.id === providerId)?.executable ?? null;
+      const login = { status: stored.status, identity: stored.identity, isolationDir: stored.isolationDir };
+      const context = createHash('sha256').update(JSON.stringify([provider, executable, activeSubscriptionProxy(core.core, provider), login])).digest('base64url');
+      core.core.journal.setSetting(`model-catalog:${JSON.stringify([providerId, account.id])}`, { context, models: before, probedAt: 1 });
+      expect(readSavedCatalog(core.core, providerId, account.id)).toBeNull();
+    }
+  } finally {
+    await core.stop();
+  }
+});
+
 test('a restarted core answers the saved model list at once and reads a fresh one behind it', () => restarted(async ({ client, accountId, reads, answer }) => {
   const fresh = client.next('providers.probed', event => event.accountId === accountId, 5000);
   const saved = await answered(client.call('providers.probe', { providerId: 'echo', accountId }), 2000);

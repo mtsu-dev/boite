@@ -43,7 +43,7 @@
   import Menu from './Menu.svelte';
   import MachineIcon from './MachineIcon.svelte';
   import { untrack } from 'svelte';
-  import { revealSettingsCard } from '../lib/settings-flash';
+  import { focusSettingsControl, revealSettingsCard } from '../lib/settings-flash';
   import { desktopPage, desktopSettings, familyOf, machinePage, movedTo, navOf, ownerOnly, pageScopeOf, phonePage, SETTINGS_FAMILIES } from '../lib/settings-tabs';
   import { PageScope, providePageScope } from '../lib/page-scope.svelte';
   import { titleSlot } from '../lib/title-slot.svelte';
@@ -398,9 +398,12 @@
   });
   let searching = $derived(query.trim() !== '');
 
+  /** The card whose first control takes the keyboard once its page shows: a setting found by Enter. */
+  let focusFound: string | null = null;
   /** A found setting opens its page at the card that holds it, lit up, as a link from a conversation does. */
-  function open(entry: SettingsEntry) {
+  function open(entry: SettingsEntry, keyboard = false) {
     query = '';
+    focusFound = keyboard ? entry.section : null;
     store.showSettings(entry.tab, entry.section, { flash: entry.section !== null });
   }
 
@@ -419,7 +422,7 @@
     const picked = results[Math.min(active, results.length - 1)];
     if (event.key === 'Enter' && picked) {
       event.preventDefault();
-      open(picked);
+      open(picked, true);
     } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && results.length > 0) {
       event.preventDefault();
       active = (Math.min(active, results.length - 1) + (event.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length;
@@ -445,7 +448,11 @@
     if (!id) return;
     void section?.request;
     let live = true;
-    void tick().then(() => { if (live) revealSettingsCard(id, section?.flash === true, motion()); });
+    void tick().then(() => {
+      if (!live) return;
+      revealSettingsCard(id, section?.flash === true, motion());
+      if (focusFound === id) { focusFound = null; focusSettingsControl(id); }
+    });
     return () => { live = false; };
   });
 </script>

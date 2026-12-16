@@ -167,6 +167,7 @@ export const strings = {
     threadMenu: 'Conversation actions',
     /** A pencil on a thread's row: something typed in its box and not sent. */
     unsentDraft: 'Unsent draft',
+    pullRequestKey: '{key} on the row opens it',
     retitle: 'Regenerate title',
     retitling: 'Writing a title',
     /** What a row shows in place of its time while the agent works or has news. */

@@ -30,12 +30,20 @@ test('owner and paired humans send attested contact letters without model author
   await waitFor(() => a.core.contacts.find(bid)?.capabilities?.humanLetters === 1);
   // Echo is below the default contact agent tier. A human has no model tier.
   const request = { threadId: at.threadId, to, text: 'Please inspect this project. This is not host approval.', requestId: 'human-owner' };
+  // A Contacts reader has no subscription to the thread in Chat.
+  const reader = await b.connect();
+  let refreshed = false;
+  reader.on('contacts.updated', () => {
+    refreshed ||= b.core.coordination.get(bt.threadId).messages.some(letter => letter.text === request.text);
+  });
   const sent = await ac.call('contacts.sendHuman', request);
   expect(sent.origin).toBe('contact-human');
   expect((await ac.call('contacts.sendHuman', request)).id).toBe(sent.id);
   await waitFor(() => b.core.coordination.get(bt.threadId).messages.some(l => l.id === sent.id));
   const received = b.core.coordination.get(bt.threadId).messages.find(l => l.id === sent.id)!;
   expect(received.contact).toEqual({ coreId: aid, name: 'My local contact name' });
+  await waitFor(() => refreshed);
+  reader.close();
   expect(received.origin).toBe('contact-human');
   expect(received.from.agent).toBeUndefined();
   const concurrent = await Promise.all([a.core.coordination.send({...request, requestId:'concurrent'}, true), a.core.coordination.send({...request, requestId:'concurrent'}, true)]);
