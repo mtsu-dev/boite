@@ -295,7 +295,7 @@
   /* A capped list scrolls: a row that shrank instead let its hint run over the next one. */
   .popover > * { flex: none; }
   .popover.panel { width: min(360px, calc(100vw - 24px)); max-width: none; padding: 0; color: var(--color-foreground); overflow: hidden; transform-origin: bottom left; }
-  .popover.panel > :global(.popover-frame) { flex: 1; }
+  .popover.panel > :global(.popover-frame) { flex: 1 1 auto; }
   .popover.panel.anchored { width: max-content; max-width: calc(100vw - 24px); }
 
   .popover.closing {

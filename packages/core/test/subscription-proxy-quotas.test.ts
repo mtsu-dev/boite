@@ -280,6 +280,17 @@ test('the share used outside Douane is kept per window only when it is a percent
   expect(parsed[0]).toEqual({ id: 'w0', label: 'Weekly', usedPercent: 50, resetsAt: null, outsidePercent: 40 });
 });
 
+test('a periodic credit keeps its reset, and one without a date has none', () => {
+  const credits = parseGatewayQuotas({ providers: [{ provider: 'mistral', name: 'Mistral', entries: [{ id: 'key', label: 'Key', credits: [
+    { id: 'mistral-vibe-monthly', label: 'Vibe Code monthly quota', unit: '%', remaining: 62, limit: null, used: 38, reset_at: '2026-11-01T00:00:00Z' },
+    { id: 'balance', label: 'Balance', unit: 'USD', remaining: 4.5, limit: null, used: null, reset_at: 'next month' },
+  ] }] }] }).providers[0]!.entries[0]!.credits;
+  expect(credits).toEqual([
+    { id: 'mistral-vibe-monthly', label: 'Vibe Code monthly quota', unit: '%', remaining: 62, limit: null, used: 38, resetsAt: Date.parse('2026-11-01T00:00:00Z') },
+    { id: 'balance', label: 'Balance', unit: 'USD', remaining: 4.5, limit: null, used: null },
+  ]);
+});
+
 test('local accounts stay stored and come back unchanged when the proxy goes off', async () => {
   gateway = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() { return Response.json(DOUANE); } });
   harness = await startTestCore();

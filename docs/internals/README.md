@@ -38,6 +38,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Reviewed goals](goals.md): `/goal2`, its fresh reviewer and the checklist of the user's requests.
 - [The project board](board.md): todo columns and reviewed `/goal2` work.
 - [Usage](usage.md): tokens, API estimates, subscription limits and quota alerts.
+- [Whip tally](whips.md): every crack of the Whip per day, conversation and model, and today's count in the rich presence.
 - [Prompt cache timer](prompt-cache.md): cache-lifetime estimates and their limits.
 - [Voice dictation](voice.md): local Whisper, API transcription and microphone access.
 - [Secrets](secrets.md): key-request cards, project secrets, vault storage and masking limits.
@@ -62,6 +63,7 @@ working on the code. To learn how to use Boite, read the [user guide](../README.
 - [Agent hooks](hooks.md): hooks on each account and what they blocked.
 - [Plugins](plugins.md): install recommended plugins or a Git URL, and write your own.
 - [Task manager](trace.md#agent-task-manager): CPU, GPU, memory and storage across connected machines.
+- [BoiteOS job wakes](job-wakes.md): `boite threads job-wake`, the turn a BoiteOS job's end opens, its holds and its journal.
 - [Restart handoff](restart-handoff.md): how an update stops running agents and resumes them.
 - [Keeper](keeper.md): thread shells that outlive a core restart or update, and agent sessions on its pipes with committed offsets, on by default on Linux and macOS (`BOITE_KEEPER=0` turns it off).
 

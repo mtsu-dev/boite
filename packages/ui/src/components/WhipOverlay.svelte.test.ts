@@ -5,6 +5,7 @@ import { whip } from '../lib/whip.svelte';
 import { playCrack } from '../lib/whip/crack';
 import WhipButton from './WhipButton.svelte';
 import WhipOverlay from './WhipOverlay.svelte';
+import type { Store } from '../lib/store.svelte';
 
 vi.mock('../lib/whip/crack', () => ({ primeCrackSound: vi.fn(), playCrack: vi.fn(), closeCrackAudio: vi.fn() }));
 const cleanups: (() => Promise<void>)[] = [];
@@ -29,17 +30,20 @@ function toy() {
   const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), bezierCurveTo: vi.fn(), stroke: vi.fn() };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
   const onerror = vi.fn();
-  const overlay = flushSync(() => mount(WhipOverlay, { target, props: { onerror } }));
+  // The machine on screen, with a conversation open: each crack is counted on it.
+  const call = vi.fn(async () => ({ at: Date.now() }));
+  const store = { client: { call }, connection: 'ready', openThread: { id: 'thr_open' } } as unknown as Store;
+  const overlay = flushSync(() => mount(WhipOverlay, { target, props: { store, onerror } }));
   const control = flushSync(() => mount(WhipButton, { target }));
   cleanups.push(async () => { finish(); await unmount(control); await unmount(overlay); target.remove(); });
   const button = target.querySelector('button')!;
   const click = () => flushSync(() => { button.click(); });
   const tick = (now: number) => flushSync(() => { frames.shift()!(now); });
-  return { button, click, tick, finish, animate, onerror };
+  return { button, click, tick, finish, animate, onerror, call };
 }
 
-test('throwing does not shake; the crack of a flick does, with its sound', async () => {
-  const { click, tick, animate, onerror } = toy();
+test('throwing does not shake; the crack of a flick does, with its sound, and counts on the open conversation', async () => {
+  const { click, tick, animate, onerror, call } = toy();
   click();
   expect(whip.held).toBe(true);
   const start = performance.now();
@@ -48,12 +52,14 @@ test('throwing does not shake; the crack of a flick does, with its sound', async
   await Promise.resolve();
   expect(animate).not.toHaveBeenCalled();
   expect(playCrack).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
   for (let frame = 41; frame <= 280 && !vi.mocked(playCrack).mock.calls.length; frame++) {
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 500 + Math.sin(frame / 1.5) * 200, clientY: 400 }));
     tick(start + frame * 1000 / 60);
   }
   expect(playCrack).toHaveBeenCalledOnce();
   await vi.waitFor(() => expect(animate).toHaveBeenCalledOnce());
+  expect(call).toHaveBeenCalledExactlyOnceWith('whips.record', { threadId: 'thr_open' });
   expect(onerror).not.toHaveBeenCalled();
 });
 

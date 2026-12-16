@@ -10,7 +10,7 @@
   import { fill, strings } from '../lib/strings';
   import { creditBalance, exactTime, quotaResetTime, quotaWindowName, tenth, weekdayTime } from '../lib/format';
   import { quotaAccountName, quotaTone, remainingPercent } from '../lib/quota-reader.svelte';
-  import { shownWindows } from '../lib/quota-display';
+  import { creditWindow, shownWindows } from '../lib/quota-display';
   import ProviderLogo from './ProviderLogo.svelte';
   import { QuotaReorder } from '../lib/quota-reorder.svelte';
 
@@ -66,9 +66,9 @@
         {#if onreorder}
           <button type="button" class="logo handle" title={fill(strings.quotas.reorder, { name })} aria-label={fill(strings.quotas.reorder, { name })}
             aria-keyshortcuts="ArrowUp ArrowDown Home End" disabled={reorder.saving} data-testid="usage-limit-reorder"
-            onkeydown={(event) => reorder.keyboard(event, row.accountId)}><ProviderLogo providerId={row.providerId} size={22} /></button>
+            onkeydown={(event) => reorder.keyboard(event, row.accountId)}><ProviderLogo providerId={row.providerId} name={row.gateway ? row.providerName : undefined} size={22} /></button>
         {:else}
-          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} size={22} /></span>
+          <span class="logo" title={row.providerName}><ProviderLogo providerId={row.providerId} name={row.gateway ? row.providerName : undefined} size={22} /></span>
         {/if}
         <div class="identity">
           <strong class="name" title={name}><PrivateText text={name} /></strong>
@@ -115,12 +115,21 @@
         {/if}
         {#each row.gateway?.credits ?? [] as credit (credit.id)}
           {@const unit = credit.unit ? ` ${credit.unit}` : ''}
-          <div class="credit" data-testid="usage-limit-credit">
-            <span class="heading"><Wallet size={13} aria-hidden="true" /><span class="ui-label">{credit.label}</span></span>
-            <span class="amount ui-label">{credit.remaining !== null
-              ? `${credit.limit !== null ? fill(strings.subscriptionProxy.creditOf, { remaining: creditBalance(credit.remaining), limit: creditBalance(credit.limit) }) : creditBalance(credit.remaining)}${unit}`
-              : credit.used !== null ? `${fill(strings.subscriptionProxy.creditUsed, { used: creditBalance(credit.used) })}${unit}` : '–'}</span>
-          </div>
+          {@const amount = credit.remaining !== null
+            ? `${credit.limit !== null ? fill(strings.subscriptionProxy.creditOf, { remaining: creditBalance(credit.remaining), limit: creditBalance(credit.limit) }) : creditBalance(credit.remaining)}${unit}`
+            : credit.used !== null ? `${fill(strings.subscriptionProxy.creditUsed, { used: creditBalance(credit.used) })}${unit}` : '–'}
+          {@const bar = creditWindow(credit, row.windows)}
+          {#if bar}
+            <!-- A credit with a known share is a bar like any window: a percentage reads as what is left, an amount keeps its unit. -->
+            <div class="credit-bar" data-testid="usage-limit-credit" data-bar>
+              <QuotaWindow limit={bar} owner={name} busy={pending} {stale} detail={credit.unit === '%' ? undefined : credit.remaining !== null ? fill(strings.subscriptionProxy.creditLeft, { amount }) : amount} />
+            </div>
+          {:else}
+            <div class="credit" data-testid="usage-limit-credit">
+              <span class="heading"><Wallet size={13} aria-hidden="true" /><span class="ui-label">{credit.label}</span></span>
+              <span class="amount ui-label">{amount}</span>
+            </div>
+          {/if}
         {/each}
         {#if store?.owner}<QuotaReset {row} {store} disabled={pending} />{:else}<QuotaExtras {row} />{/if}
         {#if stale}<small data-testid="usage-limit-stale">{row.checkedAt === null ? strings.quotas.stale : `${strings.quotas.stale} · ${weekdayTime(row.checkedAt)}`}</small>{/if}

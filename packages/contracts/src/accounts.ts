@@ -155,6 +155,8 @@ export interface GatewayQuotaCredit {
   remaining: number | null;
   limit: number | null;
   used: number | null;
+  /** When the allowance refills, for a periodic one (a monthly budget). Absent or null: the gateway named none. */
+  resetsAt?: Timestamp | null;
 }
 
 /**

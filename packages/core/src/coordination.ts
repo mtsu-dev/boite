@@ -15,6 +15,7 @@ import { checkTailnetName } from './contacts/invite.ts';
 import { outgoingContact, incomingContact } from './contacts/human-letters.ts';
 import {contactMailGate, protectLetters} from './contacts/letter-scopes.ts';
 import type { Connection } from './router.ts';
+import { contactRows, type ContactRow } from './journal/contact-rows.ts';
 import { pack, SEALED } from './group/seal.ts';
 import type { Core } from './core.ts';
 import { invalidParams, messageOf, refused, RpcFailure, unavailable } from './errors.ts';
@@ -35,6 +36,10 @@ const HOUR = 3_600_000;
 export const LETTER_RETENTION_MS = 30 * 24 * HOUR;
 /** Marks a pause the core applied by itself, as opposed to the owner's in Communication settings. */
 const AUTO_PAUSE_PREFIX = 'coordination-autopause:';
+/** A thread's communication settings from its saved value, a falsy one counting as none. A bot's thread starts on like any other: it finds, reads and
+ * messages threads without the owner turning it on, and still reaches the threads of its projects as theirs (`resident` letters) whatever this says. */
+function savedConfig(saved: unknown): CoordinationConfig { return (saved as CoordinationConfig | undefined) || defaultCoordinationConfig(); }
+function opens(config: CoordinationConfig, remote: boolean): boolean { return config.mode !== 'off' && (!remote || config.remote); }
 /** Letters one hook, steer or wake hands over. */
 const BATCH = 4;
 /** The longest `collaboration.wait`: a CLI call stays under its five-minute RPC deadline. */
@@ -146,13 +151,7 @@ export class Coordination {
     }
     return { ok: true };
   }
-  config(threadId: string): CoordinationConfig {
-    const saved = this.#core.journal.getSetting(`coordination:${threadId}`) as CoordinationConfig | undefined;
-    if (saved) return saved;
-    // A bot's thread starts on like any other: it finds, reads and messages threads without the owner turning it on,
-    // and still reaches the threads of its projects as theirs (`resident` letters) whatever this says.
-    return defaultCoordinationConfig();
-  }
+  config(threadId: string): CoordinationConfig { return savedConfig(this.#core.journal.getSetting(`coordination:${threadId}`)); }
   /** What a thread's own agent may reach: its config cut to the machine's reach (`coordination-scope.ts`). `letter`: the one it is sending. */
   scope(threadId: string, letter?: Pick<AgentLetter, 'id' | 'to'>): CoordinationScope { return coordinationScope(this.#core, threadId, this.config(threadId), this.trusted(), letter); }
   #saveConfig(threadId: string, config: CoordinationConfig): void {
@@ -256,16 +255,19 @@ export class Coordination {
     // A team chat or a council's salon is no contact: its posts reach only its members, through the team or the council.
     if ((thread.archived && !finished) || thread.teamId || thread.councilId || (config.mode === 'off' && !resident)) throw refused('recipient is unavailable or coordination is disabled');
     const project = thread.projectId === null ? null : this.#core.journal.getProject(thread.projectId);
+    return this.#card({ ...thread, project: project && { name: project.name, archived: project.archived === true }, lastCompletedAt: this.#core.journal.lastCompletedAt(threadId), config, autoPause: config.paused ? this.#core.journal.getSetting(`${AUTO_PAUSE_PREFIX}${threadId}`) : undefined });
+  }
+  #card(t: Omit<ContactRow, 'config'> & { config: CoordinationConfig }): AgentContact {
     return {
-      ...this.#self(threadId), title: thread.title.slice(0, 200), machine: this.#core.info().hostname ?? 'Boite', resources: config.resources, status: thread.status, mode: config.mode,
-      ...(project ? { project: project.name.slice(0, 200) } : {}),
-      agent: `${thread.providerId}${thread.model ? ` ${thread.model}` : ''}`.slice(0, 200),
-      branch: thread.branch === null ? null : thread.branch.slice(0, 200),
-      activeAt: thread.updatedAt,
-      lastCompletedAt: this.#core.journal.lastCompletedAt(threadId),
-      projectArchived: project?.archived === true,
+      ...this.#self(t.id), title: t.title.slice(0, 200), machine: this.#core.info().hostname ?? 'Boite', resources: t.config.resources, status: t.status, mode: t.config.mode,
+      ...(t.project ? { project: t.project.name.slice(0, 200) } : {}),
+      agent: `${t.providerId}${t.model ? ` ${t.model}` : ''}`.slice(0, 200),
+      branch: t.branch === null ? null : t.branch.slice(0, 200),
+      activeAt: t.updatedAt,
+      lastCompletedAt: t.lastCompletedAt,
+      projectArchived: t.project?.archived === true,
       // Paused for a sender only when its letter would wait: one a restart left ends with that letter.
-      paused: config.paused && !this.#wakesForAgent(threadId),
+      paused: t.config.paused && !wakesOnNewLetter(t.autoPause),
     };
   }
   /** This thread as the directory lists it: what a contact request names as its sender. */
@@ -281,12 +283,17 @@ export class Coordination {
   }
   /** Reachable threads, the most recently active first: an old thread never hides a live one. */
   private localDirectory(projectId?: string): AgentContact[] {
-    return this.#core.journal.listThreads(projectId, { includeArchived: false })
-      .filter(t => this.#open(t, projectId === undefined))
-      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100).map(t => this.#contact(t.id));
+    const remote = projectId === undefined;
+    const query = { projectId, configKey: 'coordination:', autoPauseKey: AUTO_PAUSE_PREFIX, remote, unsaved: opens(defaultCoordinationConfig(), remote) };
+    // The query applies `#open` before its limit, except to a config SQLite cannot parse: those are judged here, and a short page reads on.
+    for (let limit = 100; ; limit *= 4) {
+      const rows = contactRows(this.#core.journal.db, { ...query, limit });
+      const open = rows.map(row => ({ ...row, config: savedConfig(row.config) })).filter(row => opens(row.config, remote));
+      if (open.length >= 100 || rows.length < limit) return open.slice(0, 100).map(row => this.#card(row));
+    }
   }
   /** The directory's rule, which another machine's read of a finished thread shares: no team or council, on, and `remote` asks open to other machines. */
-  #open(t: { id: string; teamId?: string | null; councilId?: string | null }, remote: boolean): boolean { const config = this.config(t.id); return !t.teamId && !t.councilId && config.mode !== 'off' && (!remote || config.remote); }
+  #open(t: { id: string; teamId?: string | null; councilId?: string | null }, remote: boolean): boolean { return !t.teamId && !t.councilId && opens(this.config(t.id), remote); }
   /** What this thread may reach on its own core: its project, and every remote-enabled thread when it is one too. */
   #localReach(threadId: string): AgentContact[] {
     const thread = this.#core.threads.require(threadId);

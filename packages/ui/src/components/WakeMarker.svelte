@@ -10,6 +10,8 @@
   }
 
   /** The words the core opens each wake's label with (`threads/operations.ts`), before what happened. */
+  /** The label the core gives a BoiteOS job's wake (`threads/job-wakes.ts`). */
+  const JOB_ENDED = 'Job ended';
   const CORE_LABELS: Record<WakeKind, string> = { routine: 'Routine', event: 'Agent event', 'pull-request': 'Pull request update', delegation: 'Agent delegation', coordination: 'Agent coordination', background: 'Background work finished', resume: 'Resumed after a restart' };
 
   /**
@@ -60,8 +62,9 @@
   const label = $derived(council
     ? (council.round ? fill(strings.council.delivered, { round: String(council.round), topic: council.topic }) : fill(strings.council.deliveredEnd, { topic: council.topic }))
     : part ? said(promptText(part).trim()) || strings.chat.wake[kind] : strings.chat.wake[kind]);
-  /** A workflow's divider, written in English by the core, in the reader's language. */
+  /** A workflow's divider or a BoiteOS job's end, written in English by the core, in the reader's language. */
   function said(text: string): string {
+    if (kind === 'background' && text === JOB_ENDED) return strings.chat.wakeJobEnded;
     return (kind === 'delegation' && workflowDisplay(text)) || text;
   }
   const line = $derived(wakeLine(kind, label, { kind: strings.chat.wake[kind], pullRequest: strings.chat.wakePullRequest }));

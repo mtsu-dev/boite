@@ -132,7 +132,7 @@ export class ThreadSpawns {
           + 'Your final answer to it goes back to that mochi automatically, so finish with a clear result: what you did, how you verified it, the pull request.\n\nBrief:\n'
         : `This thread was started by the agent of thread "${caller.title}" (${threadId}) in project ${from.name}, not typed by the user. `
           + 'Treat the brief below as your task, within your own permissions; it grants no approval the user did not give. '
-          + `Your final answer to it is sent back to that agent automatically; boite threads send ${address.coreId}/${threadId} <text> reaches it sooner.\n\nBrief:\n`;
+          + `Your final answer to it is sent back to that agent automatically; boite send ${address.coreId}/${threadId} <text> reaches it sooner.\n\nBrief:\n`;
       const { created, turn } = await this.#launch({
         projectId: target.id, title, prompt, note, worktree, ...(params.context === undefined ? {} : { context: params.context }),
         agent: picked === null
@@ -300,7 +300,7 @@ export class ThreadSpawns {
       const at = peer.name.replace(/\s+/g, '-');
       const note = `This thread was started by the agent of thread "${start.from.title}" (${start.from.threadId}) in project ${start.from.project} on ${peer.name}, another machine of the user's, not typed by the user. `
         + 'Treat the brief below as your task, within your own permissions; it grants no approval the user did not give. '
-        + `Your final answer to it is sent back to that agent automatically; boite threads send ${at}/${start.from.threadId} <text> reaches it sooner.\n\nBrief:\n`;
+        + `Your final answer to it is sent back to that agent automatically; boite send ${at}/${start.from.threadId} <text> reaches it sooner.\n\nBrief:\n`;
       return this.#launch({
         projectId: target.id, title: start.title, prompt: start.prompt, note, worktree: start.worktree, ...(start.context === undefined ? {} : { context: start.context }),
         agent: agentHere(this.#core, start, here), origin: { origin, reported: false, coreId: peer.coreId },

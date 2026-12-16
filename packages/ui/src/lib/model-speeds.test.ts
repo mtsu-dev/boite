@@ -21,3 +21,11 @@ test('only variants offered by this account form a pair, and an unsupported effo
   expect(speedControl([...models.slice(0, 1), { id: 'other/grok-4.7-fast', name: 'Grok Fast' }], choice).speeds).toEqual([]);
   expect(speedControl([models[0]!, { ...models[1]!, effort: { default: 'low', levels: [effort.levels[0]!] } }], choice).pick('grok-4.7-fast').effort).toBe('low');
 });
+
+test('a model that names its tiers offers them in order, and a choice saved under the old id of the first is on it', () => {
+  const tiers: ModelInfo[] = [{ id: 'gpt-sol', name: 'Sol', speeds: [{ id: 'ultrafast', label: 'Ultrafast' }, { id: 'priority', label: 'Fast' }] }];
+  const control = speedControl(tiers, { ...choice, model: 'gpt-sol', speed: 'fast' });
+  expect(control.speeds.map(entry => entry.id)).toEqual(['priority', 'ultrafast']);
+  expect(control.speed).toBe('priority');
+  expect(speedControl(tiers, { ...choice, model: 'gpt-sol', speed: 'ultrafast' }).speed).toBe('ultrafast');
+});

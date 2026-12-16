@@ -59,7 +59,7 @@ test('a mochi\'s Boite guide is its own prompt, without the thread guide\'s proj
     expect(thread).toContain(projectBound);
     expect(bot).not.toContain(projectBound);
   }
-  for (const own of ['[quiet]', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite thread send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
+  for (const own of ['[quiet]', 'boite mochi remember', 'boite mochi schedule', 'boite mochi watch|unwatch', 'boite mochi new-session','boite settings mochi request', '--open <url>', 'boite send <id> <text>', 'boite answer <id> <ask-id> <option-or-text>']) expect(BOT_GUIDE).toContain(own);
   // The guide-off block leaves out what the Boite guide switch is about: Boite's tools.
   expect(bot).toContain('## Boite tools');
   expect(BOT_GUIDE).not.toContain('## Boite tools');

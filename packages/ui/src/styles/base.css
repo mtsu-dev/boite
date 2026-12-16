@@ -87,6 +87,12 @@ textarea {
   outline-offset: 2px;
 }
 
+/* F6 into the message box: its field wears no ring, so the box does until typing or the pointer moves on. */
+[data-region][data-landed] {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* The field used for a clipboard copy. 16px keeps Safari from zooming on focus. */
 .clipboard-copy-field {
   position: fixed;

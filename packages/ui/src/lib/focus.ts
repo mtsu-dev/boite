@@ -107,16 +107,29 @@ export function reachField(event: MouseEvent, card: HTMLElement | undefined, fie
  * A segmented choice is one radio group, as the thread list's view switch (`ViewSwitch.svelte`):
  * one Tab stop on the value in use, the arrows pick the next one and keep the focus on it.
  * A disabled option is stepped over. With `pick` false the arrows only move the focus, for a
- * choice whose pick starts something heavy, such as a download.
+ * choice whose pick starts something heavy, such as a download. Home and End go to the first and the last.
  */
 export function stepChoice(event: KeyboardEvent, pick = true): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
   const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-  if (step === 0) return;
+  const edge = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null;
+  if (step === 0 && edge === null) return;
   const radio = event.currentTarget as HTMLButtonElement;
   const radios = [...(radio.closest('[role=radiogroup]')?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])].filter((option) => option === radio || !option.disabled);
-  const next = radios[(radios.indexOf(radio) + step + radios.length) % radios.length];
+  const next = edge === 'first' ? radios[0] : edge === 'last' ? radios.at(-1) : radios[(radios.indexOf(radio) + step + radios.length) % radios.length];
   if (!next || next === radio) return;
   event.preventDefault();
   if (pick) next.click();
   next.focus();
+}
+
+/**
+ * The top row picks by position with or without Shift (French AZERTY).
+ * The keypad picks only when it types a digit, since NumLock off turns
+ * the same keys into navigation keys.
+ */
+export function choiceDigit(event: KeyboardEvent): string | null {
+  const physical = /^Digit([1-9])$/.exec(event.code)?.[1];
+  if (physical !== undefined) return physical;
+  return /^[1-9]$/.test(event.key) ? event.key : null;
 }

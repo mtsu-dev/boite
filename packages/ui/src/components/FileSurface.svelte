@@ -1,5 +1,6 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
+  import FileLines from './FileLines.svelte';
   // One file per tab: a text editor with a gutter and a save, a picture with
   // zoom and pan, the native player for a sound or a video, and a download for
   // anything else. Everything reaches the disk through the core, never through
@@ -19,7 +20,7 @@
   import { desktopShell } from '../lib/shell-platform';
   import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
-  import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
+  import { codeLanguage, highlightCode } from '../lib/code-highlight';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -96,7 +97,8 @@
   /** This very text is leaving: another edit can be saved behind it. */
   let saving = $derived(dirty && path !== null && panel.outgoing(path) === draft);
   let readOnly = $derived(content?.kind === 'text' && (content.truncated || !store.owner));
-  let lineCount = $derived(content?.kind === 'text' ? draft.split('\n').length : 0);
+  let lines = $derived(content?.kind === 'text' ? draft.split('\n') : []);
+  let lineCount = $derived(lines.length);
   /** A line the file does not have draws no band: an agent can name one past the end. */
   let highlight = $derived(
     surface.line !== undefined && surface.line >= 1 && surface.line <= lineCount ? surface.line : null
@@ -326,15 +328,6 @@
     offset = node.scrollTop;
   });
 
-  // The same line in the read-only view a paired device gets.
-  let lineList = $state<HTMLOListElement | undefined>(undefined);
-  $effect(() => {
-    const line = highlight;
-    const list = lineList;
-    if (line === null || !list) return;
-    list.querySelector<HTMLElement>(`[data-line="${line}"]`)?.scrollIntoView?.({ block: 'center' });
-  });
-
   // The picture follows the panel's width: a fitted one is fitted again.
   $effect(() => {
     const node = viewport;
@@ -472,17 +465,7 @@
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
     {#if !store.owner}
-    <!-- A paired device only reads: no editor, and lines that wrap to the
-         panel's width, each under its own number, so a phone never scrolls sideways. -->
-    <ol class="lines mono" data-testid="file-lines" aria-label={strings.files.editorLabel} bind:this={lineList}>
-      {#each draft.split('\n') as text, index (index)}
-        <li class="line" class:on={index + 1 === highlight} data-testid="file-line" data-line={index + 1}>
-          <span class="line-number" aria-hidden="true">{index + 1}</span>
-          <!-- highlightCode escapes the file and emits only token spans. -->
-          <span class="line-text code-syntax">{#if colored?.[index] !== undefined}{@html colored[index]}{:else}{codeRow(text)}{/if}</span>
-        </li>
-      {/each}
-    </ol>
+      <FileLines {lines} {colored} {highlight} />
     {:else}
     <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
       <div class="gutter" aria-hidden="true">
@@ -758,52 +741,6 @@
      continues (the edge thumbs only show near an edge). */
   :global(:root.edge-scrollbars) .text { scrollbar-width: auto; }
   :global(:root.edge-scrollbars) .text::-webkit-scrollbar { display: block; width: 10px; height: 10px; }
-
-  /* ------------------------------------------------- the read-only line view */
-
-  .lines {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    padding: 6px 0;
-    overflow-y: auto;
-    overflow-x: hidden;
-    list-style: none;
-    border-top: 1px solid var(--color-border);
-    background: var(--color-surface-2);
-    font-size: var(--text-xs);
-    line-height: 1.6;
-  }
-
-  .line {
-    display: flex;
-    align-items: flex-start;
-  }
-
-  .line.on {
-    background: var(--color-selection);
-  }
-
-  .line-number {
-    flex: none;
-    width: 44px;
-    padding-right: 8px;
-    text-align: right;
-    color: var(--color-subtle);
-    font-variant-numeric: tabular-nums;
-    user-select: none;
-  }
-
-  .line.on .line-number { color: var(--color-foreground); font-weight: 600; }
-
-  .line-text {
-    flex: 1;
-    min-width: 0;
-    padding-right: 10px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    tab-size: 2;
-  }
 
   /* ------------------------------------------------------------- the picture */
 

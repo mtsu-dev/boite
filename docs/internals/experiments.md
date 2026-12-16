@@ -479,7 +479,7 @@ the sidebar's foot unfolds and folds it, remembered on the device,
 and shows a dot while a folded column hides a request. It slides in when
 unfolded, not when the app starts or another machine is picked. The right panel leaves the column its width. A phone
 has no right edge: its list shows the contacts as a section under the
-projects, and the Contacts tab in the bottom navigation opens the page with no contact picked.
+projects, and the Contacts button beside the list header's gear opens the page with no contact picked.
 
 A contact's page shows what it asks, the projects each side shares with the
 other with their read switch, then trust, the eight check words and Remove. With

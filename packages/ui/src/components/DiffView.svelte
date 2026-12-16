@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
   import { diffCounts, diffRows, diffRowsOf, splitRows, type DiffRow, type DiffSource } from '../lib/diff';
   import { diffPrefs } from '../lib/diff-prefs.svelte';
   import { markHtml, markText, wordMarks } from '../lib/diff-words';
@@ -14,6 +15,7 @@
   import { codeLanguage, codeRow, highlightCode } from '../lib/code-highlight';
   import { whenIdle } from '../lib/idle';
   import { boxWidth } from '../lib/box-width';
+  import WindowList from './WindowList.svelte';
 
   let {
     path,
@@ -50,6 +52,65 @@
   let pairs = $derived(split ? splitRows(shown) : []);
   /** The changed words of the drawn rows only: a folded tail costs nothing. */
   let words = $derived(wordMarks(shown));
+  /** Above this many rows an opened single column draws only the rows in its box. */
+  const WINDOW_ROWS = 1000;
+  let rowsBox = $state<HTMLDivElement>();
+  let windowed = $derived(expanded && !grow && !split && rows.length > WINDOW_ROWS);
+  let indexed = $derived(windowed ? rows.map((row, index) => ({ row, index })) : []);
+  /** The longest line, drawn hidden so the rows scroll as far sideways whichever of them are drawn. */
+  let widest = $derived.by(() => {
+    if (!windowed || diffPrefs.wrap) return null;
+    let best: Exclude<DiffRow, { kind: 'gap' }> | null = null;
+    for (const row of rows) if (row.kind !== 'gap' && row.text.length > (best?.text.length ?? -1)) best = row;
+    return best;
+  });
+  /** The heights of the rows drawn before the button, read as it opens them, so the row in view stays put. */
+  let seed: Map<string, number> | null = null;
+  /** Bumped when the code face changes: every height read so far is stale. */
+  let faces = $state(0);
+  /** Row heights by row index, gap rows included. New rows, width, face or wrapping measure them again. */
+  let measured = $derived.by(() => {
+    void [rows, width, diffPrefs.wrap, faces];
+    const heights = seed ?? new Map<string, number>();
+    seed = null;
+    return heights;
+  });
+
+  /** Estimate unseen rows once per layout, from the folded rows or the first new window. */
+  let estimate = $derived(measured.size ? [...measured.values()].reduce((sum, height) => sum + height, 0) / measured.size : 20);
+  $effect(() => {
+    if (!windowed || measured.size) return;
+    let cancelled = false;
+    void tick().then(() => {
+      if (cancelled || !rowsBox) return;
+      const drawn = rowsBox.querySelectorAll('[data-window-key]');
+      let total = 0;
+      for (const row of drawn) total += row.getBoundingClientRect().height;
+      if (total > 0) estimate = total / drawn.length;
+    });
+    return () => { cancelled = true; };
+  });
+
+  function expand(): void {
+    if (!grow && !split && rows.length > WINDOW_ROWS && rowsBox) {
+      const heights = new Map<string, number>();
+      rowsBox.querySelectorAll(':scope > .row').forEach((node, index) => {
+        const height = node.getBoundingClientRect().height;
+        if (height > 0) heights.set(String(index), height);
+      });
+      if (heights.size > 0) seed = heights;
+    }
+    expanded = true;
+  }
+
+  $effect(() => {
+    if (!windowed) return;
+    const changed = () => faces++;
+    const choice = new MutationObserver(changed);
+    choice.observe(document.documentElement, { attributes: true, attributeFilter: ['data-font', 'data-mono'] });
+    document.fonts?.addEventListener('loadingdone', changed);
+    return () => { choice.disconnect(); document.fonts?.removeEventListener('loadingdone', changed); };
+  });
   const language = $derived(codeLanguage(path));
   /** Highlighted lines, kept with the text and grammar they were read from so a changed text never shows stale colors. */
   type Coded = { text: string; grammar: string | null; lines: string[] | null };
@@ -115,7 +176,7 @@
       <DiffOptions split={splittable} />
     </div>
   {/if}
-  <div class="well"><div class="rows mono">
+  <div class="well"><div class="rows mono" bind:this={rowsBox}>
     {#if rows.length === 0 && diffPrefs.ignoreWhitespace && oldText !== newText}
       <p class="same" data-testid="diff-whitespace-only">{strings.chat.diffWhitespaceOnly}</p>
     {:else if split}
@@ -129,25 +190,26 @@
           </div>
         {/if}
       {/each}
+    {:else if windowed}
+      {#if widest}
+        <div class="row widest" aria-hidden="true"><span class="num"></span><span class="gutter"></span><span class="text">{codeRow(widest.text)}</span></div>
+      {/if}
+      {#key measured}
+        <WindowList items={indexed} keyOf={(item) => String(item.index)} scrollRoot={rowsBox} {estimate} measurements={measured}>
+          {#snippet row(item)}{@render unified(item.row)}{/snippet}
+        </WindowList>
+      {/key}
     {:else}
       {#each shown as row, index (index)}
-        {#if row.kind === 'gap'}
-          {@render gap(row.hidden)}
-        {:else}
-          <div class="row {row.kind}" data-kind={row.kind} data-testid="diff-row">
-            <span class="num">{row.kind === 'remove' ? row.oldLine : row.newLine}</span>
-            <span class="gutter">{sign(row.kind)}</span>
-            <span class="text">{@render code(row)}</span>
-          </div>
-        {/if}
+        {@render unified(row)}
       {/each}
     {/if}
     {#if shown.length < rows.length}
-      <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={() => (expanded = true)}>
+      <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={expand}>
         <span class="ui-label">{fill(strings.chat.diffShowAll, { count: String(rows.length) })}</span>
       </button>
     {:else if longLine}
-      <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={() => (expanded = true)}>
+      <button type="button" class="ghost small more" data-testid="diff-show-all" onclick={expand}>
         <span class="ui-label">{strings.chat.diffShowLong}</span>
       </button>
     {/if}
@@ -160,6 +222,18 @@
     <span class="gutter"></span>
     <span class="text">{fill(strings.chat.diffHidden, { count: String(hidden) })}</span>
   </div>
+{/snippet}
+
+{#snippet unified(row: DiffRow)}
+  {#if row.kind === 'gap'}
+    {@render gap(row.hidden)}
+  {:else}
+    <div class="row {row.kind}" data-kind={row.kind} data-testid="diff-row">
+      <span class="num">{row.kind === 'remove' ? row.oldLine : row.newLine}</span>
+      <span class="gutter">{sign(row.kind)}</span>
+      <span class="text">{@render code(row)}</span>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet code(row: Exclude<DiffRow, { kind: 'gap' }>)}
@@ -255,6 +329,12 @@
 
   .pair > .row:first-child {
     border-right: 1px solid var(--color-border);
+  }
+
+  /* Its text overflows the empty box sideways, as wide as a drawn row of it would. */
+  .row.widest {
+    height: 0;
+    visibility: hidden;
   }
 
   .row.empty {

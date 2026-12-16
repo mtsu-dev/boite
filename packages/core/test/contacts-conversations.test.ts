@@ -116,7 +116,7 @@ test('a trusted contact\'s exact target in an opened project connects at once; a
   expect(contacts.find(entry => entry.coreId === hostId)?.relations).toEqual([{ address: `${dashed(hostName)}/${hostThread}`, title: 'Docs upkeep' }]);
   const printed: string[] = [];
   await agentsCommand(guestClient, guestThread, ['contacts'], { wait: false }, lines => { printed.push(...lines); });
-  expect(printed.join('\n')).toContain(`boite threads send ${dashed(hostName)}/${hostThread}`);
+  expect(printed.join('\n')).toContain(`boite send ${dashed(hostName)}/${hostThread}`);
 
   // The mochi's own thread is no target: the request goes to the mochi, which reads why.
   const odd = await guestClient.call('collaboration.ask', { threadId: guestThread, target: `${dashed(hostName)}/${hostBot.threadId}`, text: 'Talk to your Operator directly' });

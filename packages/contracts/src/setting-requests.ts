@@ -535,7 +535,7 @@ export function settingAnswerText(setting: SettingCardAsk, answer: QuestionAnswe
     const name = JSON.stringify(setting.bot.name);
     if (outcome !== 'applied') return `declined: the user did not create the mochi ${name}; nothing was created`;
     const made = (answer.value ?? {}) as { agentId?: string; threadId?: string | null };
-    return `approved: the mochi ${name} exists (${made.agentId ?? 'id unknown'})${made.threadId ? `; its conversation is ${made.threadId}, and boite threads send ${made.threadId} <text> writes to it` : ''}`;
+    return `approved: the mochi ${name} exists (${made.agentId ?? 'id unknown'})${made.threadId ? `; its conversation is ${made.threadId}, and boite send ${made.threadId} <text> writes to it` : ''}`;
   }
   if (setting.kind === 'open' && setting.plugin !== undefined) {
     const source = `${setting.plugin.url}${setting.plugin.ref === null ? '' : ` at ${setting.plugin.ref}`}`;

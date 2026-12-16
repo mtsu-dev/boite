@@ -40,8 +40,10 @@ function creditOf(raw: unknown): GatewayQuotaCredit | null {
   const row = object(raw);
   const id = row && text(row['id'], 80);
   if (!row || !id) return null;
+  const resetsAt = time(row['reset_at']);
   return { id, label: text(row['label'], 80) ?? id, unit: text(row['unit'], 24),
-    remaining: number(row['remaining']), limit: number(row['limit']), used: number(row['used']) };
+    remaining: number(row['remaining']), limit: number(row['limit']), used: number(row['used']),
+    ...(resetsAt === null ? {} : { resetsAt }) };
 }
 
 function array(value: unknown): unknown[] {

@@ -38,7 +38,7 @@ export interface AgentCreateParams {
   projects?: string[];
 }
 
-/** The bot made, and its own conversation once it has one: `boite threads send` writes to it. */
+/** The bot made, and its own conversation once it has one: `boite send` writes to it. */
 export interface AgentCreated {
   agent: AgentProfile;
   threadId: ThreadId | null;

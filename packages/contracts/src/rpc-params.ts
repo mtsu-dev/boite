@@ -3,6 +3,7 @@ import { checkSettingsPatch } from './settings-validation.ts';
 import { withBoiteInstruction } from './boite-instructions.ts';
 import { streamChannelsProblem } from './stream-channels.ts';
 import { presenceParamsProblem } from './presence.ts';
+import { whipRecordProblem, whipStatsProblem } from './whips.ts';
 import { markReadProblem } from './announcements.ts';
 import { MESSAGE_SEARCH_QUERY_LIMIT, MESSAGE_SEARCH_RESULT_LIMIT } from './message-search.ts';
 
@@ -83,6 +84,14 @@ const RPC_PARAMS: { readonly [M in RpcMethodName]?: (params: unknown) => RpcPara
   'presence.set': params => {
     const problem = presenceParamsProblem(params);
     return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['presence.set']['params'] };
+  },
+  'whips.record': params => {
+    const problem = whipRecordProblem(params);
+    return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['whips.record']['params'] };
+  },
+  'whips.stats': params => {
+    const problem = whipStatsProblem(params);
+    return problem ? { ok: false, ...problem } : { ok: true, params: params as RpcMethods['whips.stats']['params'] };
   },
   'announcements.translate': params => {
     const value = params as { version?: unknown; locale?: unknown } | null;

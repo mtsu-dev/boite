@@ -45,6 +45,9 @@ fn reserve(directory: &Path, name: &str) -> Result<(PathBuf, File), String> {
 }
 
 async fn download(directory: &Path, name: &str, url: reqwest::Url, idle_timeout: Duration) -> Result<PathBuf, String> {
+    // rustls 0.23.49 deprecates ring's provider for lacking post-quantum key
+    // exchange; moving the shell to aws-lc-rs is a change of its own.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())

@@ -64,7 +64,7 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // Follow and steer an owner-enabled team from the phone, without changing routes or limits.
   // Bounded child results and event-driven waits expose the same family read scope as delegation.get.
   'delegation.get', 'delegation.result', 'delegation.wait', 'delegation.send', 'delegation.stop',
-  // Follow a workflow, pause or stop it; resume and retry spend budget and are refused to a phone (checked in workflows.control).
+  // A phone may follow, pause or stop a workflow and skip non-checkpoint steps. workflows.control guards actions that release more work.
   'workflows.list', 'workflows.get', 'workflows.control', 'workflows.templates.list',
   // Coordination is visible with the conversation; only the owner enables it. Its contact
   // requests come with it: a phone shows where the thread's own asks stand, as the desktop does.
@@ -285,6 +285,11 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // One thread's turns with their usage and model: what `usage.history` already
   // sums for the device, turn by turn, with no message text.
   'usage.thread',
+  // A paired browser with a wide sidebar can crack the Whip. The core reads
+  // the title and model itself and leaves private conversations unnamed.
+  // Phones read the tally too, with names limited to threads still visible.
+  'whips.record',
+  'whips.stats',
   // The limit bars of the accounts `accounts.list` already names, and the gateway's.
   // A device reads what the core holds: forcing a refresh, switching monitoring and
   // spending a reset stay the owner's (core access.ts).
@@ -429,7 +434,8 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['workflows.check', 'validating a plan against its own profiles, without starting anything'],
   ['workflows.start', 'a graph of child threads on its own model or its owner-approved profiles, with concurrency set in its plan'],
   ['workflows.extend', 'more steps on a run it started, under the same checks'],
-  ['workflows.control', 'pause, stop, resume or retry runs it started; a pause the owner set lifts only once the owner wrote again, and the Settings pause of the team never'],
+  ['workflows.edit', 'changing a step that has not started in a run it started, under the checks of extend'],
+  ['workflows.control', 'pause, stop, resume, retry, continue past a checkpoint or skip a step that has not started, in runs it started; a pause the owner set lifts only once the owner wrote again, and the Settings pause of the team never'],
   ['workflows.output', 'the structured result of the step this thread is, checked against its declared shape'],
   ['workflows.templates.list', 'the plans kept for its own project'],
   ['workflows.templates.save', 'keeping a new plan for its own project, never replacing a saved one; a template runs only through workflows.start'],

@@ -334,6 +334,58 @@ test('a managed nightly server without consent moves to Release once at start, k
   } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a channel file that names Nightly by hand, without consent, keeps Nightly and records that choice as the consent', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-hand-channel-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir);
+  // What the owner of a 2.0.0 server, whose CLI has no `server channel`, writes before installing a nightly by hand.
+  writeFileSync(join(dataDir, 'server-update-channel.json'), '{"channel":"nightly"}');
+  const nightly = '2.1.0-nightly.20261214.1';
+  const server = channelServer(root, { stable: offerOf('2.0.0'), nightly: offerOf('2.1.0-nightly.20261215.1') });
+  const h = await server.start(dataDir, nightly);
+  try {
+    h.core.serverUpdates.start();
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'available');
+    expect(server.asked).toEqual(['nightly']);
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ channel: 'nightly', version: '2.1.0-nightly.20261215.1', movedToRelease: null, pendingMove: null });
+    expect(channelFile(dataDir)).toEqual({ channel: 'nightly', consent: { at: expect.any(String), version: nightly } });
+    expect(existsSync(join(dataDir, 'server-moved-to-release.json'))).toBe(false);
+    expect((await h.core.logs.select(record => record.event === 'server-update.consent', 1))[0]).toMatchObject({ level: 'info', data: { channel: 'nightly' } });
+    expect(server.state.stops).toBe(0);
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a hand-written Nightly whose consent cannot be saved stays on Nightly for that run, warns, and the next start saves it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'boite-server-hand-channel-unsaved-'));
+  const dataDir = join(root, 'data');
+  mkdirSync(dataDir);
+  writeFileSync(join(dataDir, 'server-update-channel.json'), '{"channel":"nightly"}');
+  // Something stands where the channel file is written aside: the start cannot save the consent.
+  const aside = join(dataDir, 'server-update-channel.json.tmp');
+  mkdirSync(aside);
+  const nightly = '2.1.0-nightly.20261214.1';
+  const server = channelServer(root, { stable: offerOf('2.0.0'), nightly: offerOf('2.1.0-nightly.20261215.1') });
+  let h = await server.start(dataDir, nightly);
+  try {
+    h.core.serverUpdates.start();
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'available');
+    expect(server.asked).toEqual(['nightly']);
+    expect(h.core.serverUpdates.snapshot()).toMatchObject({ channel: 'nightly', movedToRelease: null, pendingMove: null });
+    expect(channelFile(dataDir)).toEqual({ channel: 'nightly' });
+    expect(existsSync(join(dataDir, 'server-moved-to-release.json'))).toBe(false);
+    await h.core.logs.flush();
+    expect((await h.core.logs.select(record => record.event === 'server-update.consent', 1))[0]).toMatchObject({ level: 'warn', data: { channel: 'nightly' } });
+    await h.stop();
+
+    rmSync(aside, { recursive: true });
+    h = await server.start(dataDir, nightly);
+    h.core.serverUpdates.start();
+    await waitFor(() => h.core.serverUpdates.snapshot().phase === 'available');
+    expect(channelFile(dataDir)).toEqual({ channel: 'nightly', consent: { at: expect.any(String), version: nightly } });
+    expect(server.state.stops).toBe(0);
+  } finally { await h.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('the owner sets a managed server\'s channel: Nightly only with consent, Release drops it, each change checks at once, other servers refuse', async () => {
   const root = mkdtempSync(join(tmpdir(), 'boite-server-channel-'));
   const dataDir = join(root, 'data');

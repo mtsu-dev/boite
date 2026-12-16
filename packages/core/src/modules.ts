@@ -42,6 +42,7 @@ import { registerGroupMethods } from './group/rpc.ts';
 import { registerTeamMethods } from './teams-entry.ts';
 import { registerCouncilMethods } from './council-entry.ts';
 import { registerPresenceMethods } from './presence-entry.ts';
+import { registerWhipMethods } from './whips.ts';
 import { registerAnnouncementMethods } from './announcements.ts';
 import { registerTerminalMethods } from './terminals.ts';
 import { registerWorkflowMethods } from './workflows.ts';
@@ -86,6 +87,7 @@ export function registerModules(core: Core): void {
   core.router.register('brain.commands', () => mergeCommands(core.brain.commands(), pluginSlashCommands(core.plugins.installedPlugins())));
   core.router.register('brain.configure', params => core.brain.configure(params));
   core.router.register('brain.sync', () => core.brain.sync());
+  core.router.register('brain.linkSkills', params => core.brain.linkSkills(params));
   registerHookMethods(core);
   registerSecretMethods(core);
   registerDesignMethods(core);
@@ -186,6 +188,7 @@ export function registerModules(core: Core): void {
   registerTerminalMethods(core);
   registerWorktreeMethods(core);
   registerPresenceMethods(core);
+  registerWhipMethods(core);
   registerAnnouncementMethods(core);
   // The agent's own door, and the thread surfaces a client shares with it.
   registerAgentMethods(core);

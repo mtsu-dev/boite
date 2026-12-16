@@ -943,6 +943,10 @@ closing menus in the same tick ([jsdom#4347](https://github.com/jsdom/jsdom/issu
 Since 30.1.2 `focus()` refuses an element hidden by `display`, and jsdom never
 matches `:popover-open`, so its own sheet hides every `[popover]`. `test-setup.ts`
 shows them again; the app mounts a popover only while it is open.
+Since 31.1 `setPointerCapture` throws for any pointer but jsdom's mouse, so
+`test-setup.ts` ignores that refusal for dispatched touch and pen events. 31.3
+no longer ships `lib/generated/idl/utils.js`, which Vitest 5.1.2 reads for a
+Blob's bytes, so the UI stays on jsdom 31.2.
 
 `test-setup.ts` also loads the parts the app fetches at idle (`lib/deferred-parts.ts`,
 `lib/nested-parts.ts`, the phone's navigation and the composer's idle cards) before a file's first

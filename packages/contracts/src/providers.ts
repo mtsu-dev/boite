@@ -385,6 +385,15 @@ export interface SpeedTier {
   label: string;
   description?: string;
 }
+/**
+ * The tier of `speeds` a saved or requested id names: that id, or `priority` for `fast`, the id
+ * older Codex catalogs gave that tier and a thread, a profile or a preference may still carry.
+ */
+export function tierOf(speeds: readonly SpeedTier[] | null | undefined, id: string | null | undefined): string | null {
+  if (!speeds || typeof id !== 'string') return null;
+  if (speeds.some(speed => speed.id === id)) return id;
+  return id === 'fast' && speeds.some(speed => speed.id === 'priority') ? 'priority' : null;
+}
 
 export interface ProviderCapabilities {
   approvals: boolean;

@@ -1,5 +1,5 @@
 import { secureId } from '../secure-id';
-import type { ProjectId, RpcEvents, ThreadId, WorkflowRun, WorkflowTemplate } from '@boite/contracts';
+import type { ProjectId, RpcEvents, ThreadId, WorkflowControlAction, WorkflowRun, WorkflowTemplate } from '@boite/contracts';
 import type { Client } from '../client';
 import type { StoreContext } from './context';
 
@@ -16,6 +16,22 @@ interface TemplateRead {
   promise: Promise<void> | null;
 }
 
+interface ReadScope {
+  threadId: ThreadId;
+  client: Client;
+  generation: number;
+  navigation: number;
+}
+
+interface WorkflowsRead extends ReadScope {
+  /** A full list read is due; it wins over the run IDs below. */
+  again: boolean;
+  runs: Set<string>;
+}
+
+const sameScope = (a: ReadScope | null, b: ReadScope): boolean =>
+  !!a && a.threadId === b.threadId && a.client === b.client && a.generation === b.generation && a.navigation === b.navigation;
+
 /** The workflow runs of the open thread's tree and its project's saved plans. */
 export class Workflows {
   /** The workflow runs rooted at the open thread, or at its parent for a step, newest first. */
@@ -26,7 +42,9 @@ export class Workflows {
   workflowsError = $state<string | null>(null);
   workflowsEpoch = 0;
   /** A burst of `workflows.changed` becomes one read: set while one is in flight. */
-  workflowsReading: { threadId: ThreadId; client: Client; generation: number; navigation: number; again: boolean } | null = null;
+  workflowsReading: WorkflowsRead | null = null;
+  /** Who read the published list: a run event may then fetch only that run. */
+  #listed: ReadScope | null = null;
   #templates: TemplateRead | null = null;
 
   constructor(private readonly ctx: StoreContext) {}
@@ -43,6 +61,7 @@ export class Workflows {
   disconnected(): void {
     this.workflowsEpoch++;
     this.workflowsReading = null;
+    this.#listed = null;
     this.#templates = null;
   }
 
@@ -120,8 +139,27 @@ export class Workflows {
     }
     if (!open || (threadId !== open.id && threadId !== open.parentThreadId)) return;
     // Older cores announce template writes with an empty run id on the root.
-    if (runId === '') this.#invalidateTemplates();
-    void s.loadWorkflows(open.id);
+    if (runId === '') {
+      this.#invalidateTemplates();
+      void s.loadWorkflows(open.id);
+    } else this.#refreshRun(open.id, runId);
+  }
+
+  /** A run already listed is fetched alone; anything else may change the list's membership. */
+  #refreshRun(threadId: ThreadId, runId: string): void {
+    const s = this.ctx.store, client = this.ctx.client;
+    if (!client || s.connection !== 'ready') return;
+    const scope = { threadId, client, generation: this.ctx.clientGeneration, navigation: s.navigationGeneration };
+    const reading = this.workflowsReading;
+    if (sameScope(reading, scope)) {
+      if (!reading!.again) reading!.runs.add(runId);
+      return;
+    }
+    if (!sameScope(this.#listed, scope) || !this.workflows.some(run => run.id === runId)) {
+      void s.loadWorkflows(threadId);
+      return;
+    }
+    void this.#read({ ...scope, again: false, runs: new Set([runId]) });
   }
 
   /**
@@ -135,21 +173,47 @@ export class Workflows {
     // A machine that dropped is not asked. The read is tracked on purpose: the
     // effects that call this only load, so they run again once the machine is back.
     if (!client || !threadId || s.openThread?.id !== threadId || s.connection !== 'ready') return;
-    const generation = this.ctx.clientGeneration, navigation = s.navigationGeneration;
+    const scope = { threadId, client, generation: this.ctx.clientGeneration, navigation: s.navigationGeneration };
     const reading = this.workflowsReading;
-    if (reading?.threadId === threadId && reading.client === client && reading.generation === generation && reading.navigation === navigation) {
+    if (sameScope(reading, scope)) {
       // A view that mounts (`join`) takes the answer in flight: nothing changed since it was asked.
-      if (!join) reading.again = true;
+      if (!join) reading!.again = true;
       return;
     }
+    return this.#read({ ...scope, again: true, runs: new Set() });
+  }
+
+  /** Full list reads and single-run fetches for one scope, until no event is left. */
+  async #read(entry: WorkflowsRead): Promise<void> {
+    const s = this.ctx.store, { threadId, client, generation, navigation } = entry;
     const epoch = ++this.workflowsEpoch;
-    const entry = { threadId, client, generation, navigation, again: false };
     this.workflowsReading = entry;
     const current = () => this.ctx.client === client && this.ctx.clientGeneration === generation && s.navigationGeneration === navigation &&
       s.connection === 'ready' && s.openThread?.id === threadId && this.workflowsEpoch === epoch;
     try {
-      do {
+      while (current()) {
+        if (!entry.again) {
+          const ids = [...entry.runs];
+          if (!ids.length) return;
+          entry.runs.clear();
+          if (sameScope(this.#listed, entry) && ids.every(id => this.workflows.some(run => run.id === id))) {
+            const [runs] = await Promise.all([
+              Promise.all(ids.map(runId => client.call('workflows.get', { threadId, runId }))).catch(() => null),
+              this.#loadTemplates(threadId)
+            ]);
+            if (!current()) return;
+            if (entry.again) continue;
+            if (runs) {
+              const byId = new Map(runs.map(run => [run.id, run]));
+              this.workflows = this.workflows.map(run => byId.get(run.id) ?? run);
+              continue;
+            }
+          }
+          // A run outside the list, or one the core no longer finds, can change its membership.
+          entry.again = true;
+        }
         entry.again = false;
+        entry.runs.clear();
         const [runs] = await Promise.all([
           client.call('workflows.list', { threadId }),
           this.#loadTemplates(threadId)
@@ -158,7 +222,8 @@ export class Workflows {
         if (this.workflowsThreadId !== threadId) this.workflowsError = null;
         this.workflows = runs;
         this.workflowsThreadId = threadId;
-      } while (entry.again && current());
+        this.#listed = { threadId, client, generation, navigation };
+      }
     } catch (error) {
       if (current()) this.workflowsError = this.ctx.reason(error);
     } finally {
@@ -175,8 +240,8 @@ export class Workflows {
     return this.workflows.some(run => run.nodes.some(node => node.instances.some(inst => inst.threadId === threadId)));
   }
 
-  /** Pause, resume, stop or retry, sent as the run's root: the core refuses a step thread. */
-  async controlWorkflow(run: WorkflowRun, action: 'pause' | 'resume' | 'stop' | 'retry', stepId?: string): Promise<boolean> {
+  /** Pause, resume, stop, retry, continue past a checkpoint or skip a step, sent as the run's root: the core refuses a step thread. */
+  async controlWorkflow(run: WorkflowRun, action: WorkflowControlAction, stepId?: string): Promise<boolean> {
     const client = this.ctx.client;
     if (!client) return false;
     this.workflowsError = null;

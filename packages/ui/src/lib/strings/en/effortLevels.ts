@@ -12,6 +12,9 @@ export const strings = {
     max: 'Max',
     ultra: 'Ultra',
     ultrathink: 'Ultra',
-    fast: 'Fast'
+    fast: 'Fast',
+    priority: 'Fast',
+    ultrafast: 'Ultrafast',
+    flex: 'Economy'
   }
 } as const;
