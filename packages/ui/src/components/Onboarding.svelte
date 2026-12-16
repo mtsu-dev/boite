@@ -5,6 +5,7 @@
   import { AppWindow, Bell, Check, Languages, MessageCircle, Minimize2, Palette, SquareTerminal, VolumeX, X } from '@lucide/svelte';
   import type { SpeechStatus } from '@boite/contracts';
   import OnboardingScene from './OnboardingScene.svelte';
+  import OnboardingFound from './OnboardingFound.svelte';
   import BoiteMark from './BoiteMark.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
@@ -196,6 +197,8 @@
             </div>
           {/snippet}
           <OnboardingScene scene={example} chapters={examples} onend={holdExample ? undefined : nextExample} onpick={id => { if (id === 'agents' || id === 'voice' || id === 'panel') { example = id; voiceFocus = false; } }} extra={example === 'voice' && store.owner ? voiceSetup : undefined} />
+          <!-- Real state, kept apart from the scenes above, which never show any. -->
+          <OnboardingFound {store} />
         {:else if step === 'usage'}
           <p class="lead">{strings.onboarding.usage.body}</p>
           <OnboardingScene scene="usage" />
@@ -269,7 +272,7 @@
   .answer { display: grid; gap: 4px; }
   .answer strong { font-size: var(--text-base); font-weight: 600; line-height: 1.4; color: var(--color-foreground); }
   .answer span { font-size: var(--text-sm); line-height: 1.5; }
-  .voice-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--color-muted-foreground); }
+  .voice-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 3em; font-size: var(--text-sm); color: var(--color-muted-foreground); }
   .voice-setup progress { display: block; width: 100%; margin-top: 6px; accent-color: var(--color-accent); }
   .quiet-scene { margin: auto; }
   .rows { display: grid; }
@@ -301,7 +304,7 @@
     .panel.closing { animation-name: drop-out; }
     @keyframes drop { from { opacity: 0; transform: translateY(-12px); } }
     @keyframes drop-out { to { opacity: 0; transform: translateY(-12px); } }
-    .screen { padding: 8px 16px 14px; } .segmented { flex-basis: 100%; } .segmented button { flex: 1; }
+    .screen { flex: 1 1 auto; padding: 8px 16px 14px; } .segmented { flex-basis: 100%; } .segmented button { flex: 1; }
     footer { padding: 6px 12px; gap: 4px; } .dot { width: 20px; height: var(--touch-target); } .dot::after { left: 7px; top: 19px; } .dot.on::after { left: 3px; }
   }
   @media (prefers-reduced-motion: reduce) {

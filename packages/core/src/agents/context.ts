@@ -154,7 +154,8 @@ function pullRequestText(pr: AgentWatchPullRequest | null): string {
  * What the block says apart from the desk. Hash the sections independently
  * so a change to one can leave the rest in the existing session.
  */
-interface Section { name: string; text: string; fingerprint?: string }
+/** `quiet`: left out of the hash while empty, so a core that adds it leaves the blocks without it as they were. */
+interface Section { name: string; text: string; fingerprint?: string; quiet?: true }
 interface ContextInputs extends ContextSnapshot { memoryPath: string; sections: Section[]; hash: string }
 
 export interface ContextSnapshot { brainPath: string; fingerprints: Record<string, string>; memory: string }
@@ -185,9 +186,11 @@ function contextInputs(core: Core, agent: AgentProfile, guided: boolean): Contex
     { name: 'Writing to the user', text: writingText(agent) },
     { name: 'Rights', text: rightsText(agent) },
     { name: 'Projects', text: projects },
+    // Only once another mochi exists: the block of a mochi alone stays as it was.
+    { name: 'Mochis', text: store.roster.text(agent), quiet: true },
     { name: 'Mochi guide', text: guided ? '' : unguidedMochiGuide(mochiSkills(core.dataDir, message => core.log('warn', message)), core.settings.get().boiteInstructions) },
   ];
-  const fingerprints = Object.fromEntries(sections.map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
+  const fingerprints = Object.fromEntries(sections.filter(({ text, quiet }) => text || !quiet).map(({ name, text, fingerprint }) => [name, digest(fingerprint ?? text)]));
   return { brainPath: brain.path, memoryPath, memory, sections, fingerprints, hash: digest(JSON.stringify(fingerprints)) };
 }
 

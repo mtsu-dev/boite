@@ -259,6 +259,9 @@ look after the projects of another that its owner entrusted to it:
 that holds the project, each with the mochi's lease, and `bot.event` comes back with a turn, a question or a failure. The
 holding member refuses all of them while its own `groupBots` setting is off
 ([mochis](mochis.md#projects-of-the-other-machines-of-the-group)).
+`bot.roster` is the exception: it carries the asker's list of mochis and
+answers with the member's, whatever `groupBots` says, since it tells who is
+there and opens nothing ([the other mochis](mochis.md#the-other-mochis)).
 
 The `team.*` operations, also sealed and group-only, carry a team between the
 machines of its members: `team.sync` from the machine holding it, `team.post`,

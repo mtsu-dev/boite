@@ -461,3 +461,84 @@ test('in the Linux app, whose webview grants no microphone, the dictation part o
   expect(document.querySelector('[data-testid=onboarding-voice-install]')).toBeNull();
   expect(calls.mock.calls.some(([method]) => method === 'speech.status')).toBe(false);
 });
+
+/** A store on a fake core of its own, for the agents step's "On this computer" rows. */
+async function storeWith(options: ConstructorParameters<typeof FakeClient>[0]): Promise<void> {
+  store.detach();
+  store = new Store();
+  store.attach(new FakeClient({ delayMs: 0, ...options }));
+  await store.connect();
+}
+
+function foundRows(): { provider: string; state: string; text: string }[] {
+  return [...document.querySelectorAll<HTMLElement>('[data-testid=onboarding-found-row]')]
+    .map(row => ({ provider: row.dataset['provider'] ?? '', state: row.dataset['state'] ?? '', text: row.textContent?.trim() ?? '' }));
+}
+
+test('the agents step says which agents this computer has, signed in with the address blurred or not, and the scenes stay made up', async () => {
+  await storeWith({ uninstalled: true, foundAgents: true });
+  await open();
+  await click('onboarding-dot-agents');
+
+  expect(query('[data-testid=onboarding-found]').textContent).toContain('On this computer');
+  expect(foundRows().map(({ provider, state }) => [provider, state])).toEqual([['claude', 'signed-in'], ['codex', 'signed-out']]);
+  const identity = query('[data-testid=onboarding-found-row][data-provider=claude] [data-testid=private-email]');
+  expect(identity.textContent).toBe('you@example.com');
+  expect(identity.classList.contains('private-email')).toBe(true);
+  expect(foundRows()[1]!.text).toContain('Not signed in');
+  expect(query('[data-testid=onboarding-scene]').textContent).not.toContain('you@example.com');
+  expect(document.querySelector('[data-testid=onboarding-found-more]')).toBeNull();
+
+  // Not signed in: the row is the way to Settings, Providers, by click or keyboard.
+  const signIn = query<HTMLButtonElement>('[data-testid=onboarding-found-row][data-provider=codex] button');
+  signIn.click();
+  flushSync();
+  expect(store.page).toBe('settings');
+  expect(store.settingsTab).toBe('accounts');
+  expect(document.querySelector('[data-testid=onboarding-found-row][data-provider=claude] button')).toBeNull();
+});
+
+test('a free agent is ready after signed-in agents, without claiming a login or offering one', async () => {
+  await storeWith({ uninstalled: true, foundAgents: true, freeAgent: true });
+  await open();
+  await click('onboarding-dot-agents');
+
+  const rows = foundRows();
+  expect(rows.map(row => row.state)).toEqual(['signed-in', 'signed-in', 'ready', 'signed-out']);
+  expect(rows[2]).toMatchObject({ provider: 'opencode-v2', text: expect.stringContaining('Ready') });
+  const free = query('[data-testid=onboarding-found-row][data-provider=opencode-v2]');
+  expect(free.querySelector('button, [data-testid=onboarding-found-identity]')).toBeNull();
+});
+
+test('the agents step shows at most four agents, signed in first, then how many more', async () => {
+  await open();
+  await click('onboarding-dot-agents');
+
+  const rows = foundRows();
+  expect(rows).toHaveLength(4);
+  expect(rows.every(row => row.state === 'signed-in')).toBe(true);
+  const listed = store.offeredProviders.filter(provider => provider.available || store.accountsOf(provider.id).length > 0).length;
+  expect(query('[data-testid=onboarding-found-more]').textContent?.trim()).toBe(`+${listed - 4}`);
+});
+
+test('with no agent found the agents step says so in one line that opens Providers', async () => {
+  await storeWith({ uninstalled: true });
+  await open();
+  await click('onboarding-dot-agents');
+
+  expect(foundRows()).toEqual([]);
+  const none = query<HTMLButtonElement>('[data-testid=onboarding-found-none]');
+  expect(none.textContent?.trim()).toBe('No agent found yet');
+  none.click();
+  flushSync();
+  expect(store.settingsTab).toBe('accounts');
+});
+
+test('a paired device reads what the computer has without a way to Settings it cannot open', async () => {
+  await storeWith({ uninstalled: true, foundAgents: true, principal: 'session' });
+  await open();
+  await click('onboarding-dot-agents');
+
+  expect(foundRows().map(row => row.state)).toEqual(['signed-in', 'signed-out']);
+  expect(document.querySelector('[data-testid=onboarding-found] button')).toBeNull();
+});

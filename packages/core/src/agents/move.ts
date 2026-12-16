@@ -619,6 +619,8 @@ export class BotMoves {
     }
     if (thread !== null) this.#hooks.forgetThread(thread.id);
     this.#store.group.profileChanged(agent, { ...agent, projectIds: [] });
+    // Gone from here even when it held no project: the others drop its card.
+    this.#store.roster.left();
     this.#store.changed();
   }
 
