@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { cloud, disk, gradient, mix, paint, paperGrain, rng, saturate, sheet, tau } from '../drawing';
+import { arcPath, cloud, disk, ellipsePath, fillPath, layerAt, linear, mix, outline, paint, paperGrain, radial, rng, saturate, saveAt, sheet, tau, wash } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -23,9 +23,7 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
     cloud(c, w * 0.1, h * 0.11, w * 0.88, h * 0.62, accent, dark ? 0.21 : 0.12);
     cloud(c, w * 0.92, h * 0.94, 0.8 * w, h * 0.63, accent, dark ? 0.17 : 0.14);
     const r = rng(3321);
-    c.save();
-    c.translate(w * 0.57, -18);
-    c.rotate(0.38);
+    saveAt(c, w * 0.57, -18, 0.38);
     for (let i = 0; i < 38; i++) {
       const x = r() * w * 1.52 - w * 0.76;
       cloud(c, x, 0, r() ** 3 * 80 + 12, 100 + r() * 460, accent, r() * 0.057);
@@ -41,13 +39,11 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
   const sphere = sheet(192, 192, (c) => {
     c.translate(96, 96);
     function fill(a) {
-      c.fillStyle = a;
-      c.beginPath();
-      c.arc(0, 0, 84, 0, tau);
-      c.fill();
+      arcPath(c, 0, 0, 84);
+      fillPath(c, a);
     }
     fill(
-      gradient(c.createRadialGradient(7, 11, 0, 0, 0, 84), [
+      radial(c, 7, 11, 0, 0, 0, 84, [
         [0, frost, 0.91],
         [0.27, accent, 0.92],
         [0.58, accent, 0.98],
@@ -57,7 +53,7 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
       ])
     );
     fill(
-      gradient(c.createRadialGradient(-23, 33, 2, 0, 0, 86), [
+      radial(c, -23, 33, 2, 0, 0, 86, [
         [0, ice, 0.96],
         [0.32, frost, 0.65],
         [0.63, accent, 0.03],
@@ -65,29 +61,20 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
         [1, ice, 0.4]
       ])
     );
-    c.beginPath();
-    c.arc(0, 0, 81, 0, tau);
+    arcPath(c, 0, 0, 81);
     c.clip();
     cloud(c, 33, 61, 64, 28, ice, 0.93);
     for (let i = 0; i < 6; i++) {
-      c.beginPath();
-      c.ellipse(0, -32, 102, 69 + i * 1.6, -0.36, 0.74, 2.4);
-      c.strokeStyle = paint(ice, 0.19 - i * 0.024);
-      c.lineWidth = 1.6;
-      c.stroke();
+      ellipsePath(c, 0, -32, 102, 69 + i * 1.6, -0.36, 0.74, 2.4);
+      outline(c, paint(ice, 0.19 - i * 0.024), 1.6);
     }
-    c.save();
-    c.translate(-27, -46);
-    c.rotate(-0.53);
-    c.scale(1, 0.52);
-    c.fillStyle = gradient(c.createLinearGradient(0, -44, 0, 45), [
+    saveAt(c, -27, -46, -0.53, 1, 0.52);
+    ellipsePath(c, 0, 0, 54, 46);
+    fillPath(c, linear(c, 0, -44, 0, 45, [
       [0, ice, 0.93],
       [0.26, ice, 0.79],
       [1, ice, 0.02]
-    ]);
-    c.beginPath();
-    c.ellipse(0, 0, 54, 46, 0, 0, tau);
-    c.fill();
+    ]));
     c.restore();
     cloud(c, -43, -52, 21, 21, ice, 0.89);
     disk(c, -49, -51, 6, ice, 0.97);
@@ -96,17 +83,9 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
   const spark = rng(1379);
   const dust = Array.from({ length: phone ? 35 : 100 }, () => [spark(), spark(), spark(), spark(), spark()]);
   const shade = sheet(w, h, (c) => {
-    c.save();
-    c.translate(w * 0.5, phone ? 328 : 379);
-    c.scale(phone ? 249 : 550, phone ? 194 : 213);
-    c.fillStyle = gradient(c.createRadialGradient(0, 0, 0, 0, 0, 1.1), [
-      [0, paper, 0.99],
-      [0.56, paper, 0.98],
-      [0.75, paper, 0.73],
-      [0.99, paper, 0]
-    ]);
-    c.fillRect(-1.1, -1.1, 2.2, 2.2);
-    c.restore();
+    wash(c, w * 0.5, phone ? 328 : 379, phone ? 249 : 550, phone ? 194 : 213, [
+      [0, paper, 0.99], [0.56, paper, 0.98], [0.75, paper, 0.73], [0.99, paper, 0]
+    ], 0, 0, 1.1);
     paperGrain(c, w, h, ink, paper, 730, 0.02);
   });
   const phase = [0.08, 0.55, 0.91, 1.39, 1.95, 2.95, 3.8, 4.27, 4.65, 5.25, 5.88];
@@ -169,14 +148,13 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
         const [u, v] = trace[j];
         const energy = (1 - j / trace.length) ** 1.54;
         const radius = (0.57 + energy) * s * 3;
-        c.globalAlpha = 1 - (1 - energy * (dark ? 0.36 : 0.22)) ** 2.5;
-        c.drawImage(texture, u - radius, v - radius, radius * 2, radius * 2);
+        layerAt(c, texture, 1 - (1 - energy * (dark ? 0.36 : 0.22)) ** 2.5, u - radius, v - radius, radius * 2, radius * 2);
       }
       c.globalAlpha = 1;
       const [tx, ty] = trace.at(-1);
       function tail(width, tint, opacity) {
         c.beginPath();
-        c.fillStyle = gradient(c.createLinearGradient(x, y, tx, ty), [
+        const color = linear(c, x, y, tx, ty, [
           [0, tint, opacity],
           [0.6, tint, opacity * 0.41],
           [1, tint, 0]
@@ -193,7 +171,7 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
           }
         }
         c.closePath();
-        c.fill();
+        fillPath(c, color);
       }
       tail(s * 0.65, accent, 0.54);
       tail(s * 0.11 + 0.9, frost, 0.66);
@@ -213,8 +191,7 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
       const [x, y, z, depth] = traces[i][0],
         r = sizes[i] * z;
       const a = r * (3.46 + 0.33 * sin(0.89 * t + i));
-      c.globalAlpha = 0.9 + 0.08 * depth;
-      c.drawImage(texture, x - a, y - a, 2 * a, 2 * a);
+      layerAt(c, texture, 0.9 + 0.08 * depth, x - a, y - a, 2 * a, 2 * a);
       c.drawImage(sphere, x - r, y - r, 2 * r, 2 * r);
       const flare = 0.5 + 0.5 * cos(0.7 * t + i * 1.7);
       if (r > 14) {
@@ -226,14 +203,9 @@ const echoes = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (const tap of p.taps)
       if (tap.age < 1.46) {
         const radius = tap.age * scale * 490;
-        c.beginPath();
-        c.arc(tap.x, tap.y, radius, 0, tau);
-        c.strokeStyle = paint(accent, 0.56 * (1 - tap.age / 1.46) ** 3);
-        c.lineWidth = 2;
-        c.stroke();
-        c.strokeStyle = paint(accent, 0.105 * (1 - tap.age / 1.46) ** 3);
-        c.lineWidth = 13;
-        c.stroke();
+        arcPath(c, tap.x, tap.y, radius);
+        outline(c, paint(accent, 0.56 * (1 - tap.age / 1.46) ** 3), 2);
+        outline(c, paint(accent, 0.105 * (1 - tap.age / 1.46) ** 3), 13);
       }
     c.drawImage(shade, 0, 0);
   };

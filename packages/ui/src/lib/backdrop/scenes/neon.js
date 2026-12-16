@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { mix, paint as css, rng, sheet as surface } from '../drawing';
+import { layerAt, linear, mix, paint as css, rectangle, rng, sheet as surface, wash } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -35,30 +35,17 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     return { el, top, depth };
   }
   function box(x, y, a, b, k, opacity = 1) {
-    c.fillStyle = css(k, opacity);
-    c.fillRect(round(x), round(y), round(a), round(b));
+    rectangle(c, css(k, opacity), round(x), round(y), round(a), round(b));
   }
   function line(x, y, u, v, k, opacity = 1, size = 1) {
     const n = max(abs(round(u) - round(x)), abs(round(v) - round(y)), 1);
     for (let i = 0; i <= n; i++) box(x + ((u - x) * i) / n, y + ((v - y) * i) / n, size, size, k, opacity);
   }
   function glow(x, y, rx, ry, k, opacity) {
-    const g = c.createRadialGradient(0, 0, 0, 0, 0, 1);
-    g.addColorStop(0, css(k, opacity));
-    g.addColorStop(0.36, css(k, opacity * 0.48));
-    g.addColorStop(1, css(k, 0));
-    c.save();
-    c.translate(x, y);
-    c.scale(rx, ry);
-    c.fillStyle = g;
-    c.fillRect(-1, -1, 2, 2);
-    c.restore();
+    wash(c, x, y, rx, ry, [[0, k, opacity], [0.36, k, opacity * 0.48], [1, k, 0]]);
   }
-  function wash(x, y, a, b, stops) {
-    const g = c.createLinearGradient(0, y, 0, y + b);
-    for (const [at, k, opacity] of stops) g.addColorStop(at, css(k, opacity));
-    c.fillStyle = g;
-    c.fillRect(x, y, a, b);
+  function skyBand(x, y, a, b, stops) {
+    rectangle(c, linear(c, 0, y, 0, y + b, stops), x, y, a, b);
   }
   function disc(x, y, r, k, a = 1) {
     for (let i = -r; i <= r; i++) {
@@ -66,15 +53,18 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
       box(x - n, y + i, n * 2 + 1, 1, k, a);
     }
   }
-  function marks(x, y, rows, k, s = 1) {
-    rows.forEach((row, j) => {
-      for (let i = 0; i < row.length; i++) if (row[i] !== ' ') box(x + i * s, y + j * s, s, s, k);
+  // The leftmost bit of a row is the left edge of the sprite.
+  function marks(x, y, width, rows, k, s = 1) {
+    rows.forEach((bits, j) => {
+      for (let i = 0; i < width; i++) {
+        if (bits & (1 << (width - 1 - i))) box(x + i * s, y + j * s, s, s, k);
+      }
     });
   }
   const sky = layer(-pad, 0);
   const zenith = base(0.2, 0.3),
     mist = base(0.67, 0.34);
-  wash(-pad, -pad, W + 2 * pad, H + 2 * pad, [
+  skyBand(-pad, -pad, W + 2 * pad, H + 2 * pad, [
     [0, zenith],
     [0.24, base(0.035, 0.075)],
     [0.36, paper],
@@ -171,7 +161,7 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     }
   }
   district(track - 25, 4, 11, 30, base(0.37, 0.45), mist, 0.32);
-  wash(-pad, track - 52, W + 2 * pad, 44, [
+  skyBand(-pad, track - 52, W + 2 * pad, 44, [
     [0, mist, 0],
     [0.73, light, dark ? 0.21 : 0.7],
     [1, mist, 0.41]
@@ -261,13 +251,13 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     spire(443, 280, 14, 0);
     spire(471, 235, 24, 0);
   }
-  wash(-pad, track - 88, W + 2 * pad, 80, [
+  skyBand(-pad, track - 88, W + 2 * pad, 80, [
     [0, mist, 0],
     [0.8, accent, 0.21],
     [1, mist, 0.32]
   ]);
   district(track + 12, 9, 20, 37, steel(0.115), edge, 0.51);
-  wash(-pad, track - 16, W + 2 * pad, 82, [
+  skyBand(-pad, track - 16, W + 2 * pad, 82, [
     [0, night, 0],
     [0.72, night, 0.68],
     [1, night, 1]
@@ -432,11 +422,11 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
   }
   // An invented syllabary. Small signs are punched out of luminous panels.
   const runes = [
-    ['   #   ', '#######', ' #  #  ', ' ##### ', '    #  ', '   #   ', ' ##    '],
-    [' #  #  ', '#######', ' #  #  ', ' ######', ' # #  #', ' # # ##', '  #    '],
-    ['  #    ', '###### ', '  #  # ', '  # ## ', ' ##    ', '# #  # ', '  #### '],
-    ['### ###', '  # # #', '### # #', '#  ####', '###   #', '  #  ##', ' ##    '],
-    ['  # #  ', '#######', '  # #  ', '  ###  ', '### ###', '  # #  ', ' ## ## ']
+    [0b0001000, 0b1111111, 0b0100100, 0b0111110, 0b0000100, 0b0001000, 0b0110000],
+    [0b0100100, 0b1111111, 0b0100100, 0b0111111, 0b0101001, 0b0101011, 0b0010000],
+    [0b0010000, 0b1111110, 0b0010010, 0b0010110, 0b0110000, 0b1010010, 0b0011110],
+    [0b1110111, 0b0010101, 0b1110101, 0b1001111, 0b1110001, 0b0010011, 0b0110000],
+    [0b0010100, 0b1111111, 0b0010100, 0b0011100, 0b1110111, 0b0010100, 0b0110110]
   ];
   const signs = [];
   function sign(x, y, s, lit, first) {
@@ -454,7 +444,7 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (let i = 0; i < 3; i++) {
       const j = y + 4 + i * 10 * s;
       if (!lit) glow(x + a / 2, j + 4 * s, a * 0.7, 6 * s, accent, 0.35);
-      marks(x + 4, j, runes[(first + i) % runes.length], lit ? shadow : lamp, s);
+      marks(x + 4, j, 7, runes[(first + i) % runes.length], lit ? shadow : lamp, s);
     }
     for (let j = 0; j < b; j += 3) box(x + 1, y + j, a - 2, 1, night, 0.12);
     box(x + 4, y + b - 5, a - 8, 1, lit ? seam : neon);
@@ -468,20 +458,21 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     marks(
       x - 8,
       y - 7,
+      17,
       [
-        ' #             # ',
-        ' ##           ## ',
-        ' ###         ### ',
-        ' #####     ##### ',
-        ' ############### ',
-        '#################',
-        '#################',
-        '###  #######  ###',
-        '####  #####  ####',
-        '######## ########',
-        ' ############### ',
-        '  #############  ',
-        '    #########    '
+        0b01000000000000010,
+        0b01100000000000110,
+        0b01110000000001110,
+        0b01111100000111110,
+        0b01111111111111110,
+        0b11111111111111111,
+        0b11111111111111111,
+        0b11100111111100111,
+        0b11110011111001111,
+        0b11111111011111111,
+        0b01111111111111110,
+        0b00111111111111100,
+        0b00001111111110000
       ],
       lamp
     );
@@ -741,20 +732,21 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
   marks(
     cx - 5,
     cy - 13,
+    9,
     [
-      '   #    #',
-      '   ##  ##',
-      '   ######',
-      '   ######',
-      '    #### ',
-      '    ###  ',
-      '   ####  ',
-      '  #####  ',
-      ' ######  ',
-      ' ####### ',
-      '######## ',
-      '######## ',
-      '#########'
+      0b000100001,
+      0b000110011,
+      0b000111111,
+      0b000111111,
+      0b000011110,
+      0b000011100,
+      0b000111100,
+      0b001111100,
+      0b011111100,
+      0b011111110,
+      0b111111110,
+      0b111111110,
+      0b111111111
     ],
     night
   );
@@ -767,7 +759,7 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
   const headlight = sheet(72, 10);
   glow(36, 5, 36, 5, accent, 0.43);
   const shine = sheet(20, 12);
-  wash(0, 0, 20, 12, [
+  skyBand(0, 0, 20, 12, [
     [0, light, 0],
     [0.7, light, 0.12],
     [0.9, light, 0.28],
@@ -793,10 +785,8 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
         }
     }
     function flash(x, y, a, size, k = lamp) {
-      ctx.globalAlpha = a;
-      ctx.drawImage(halo, x - size, y - size, size * 2, size * 2);
-      ctx.fillStyle = css(k);
-      ctx.fillRect(x - 1, y - 1, 2, 2);
+      layerAt(ctx, halo, a, x - size, y - size, size * 2, size * 2);
+      rectangle(ctx, css(k), x - 1, y - 1, 2, 2);
       ctx.globalAlpha = 1;
     }
     function trail(x, y, l, slope, alpha) {
@@ -828,14 +818,11 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
       for (const tap of p.taps) energy = max(energy, near(tap.x, tap.y) * (1 - tap.age / 1.5));
       const phase = ((t * 0.19 + x * 0.01) % 1) * 2;
       if (phase <= 1) {
-        ctx.globalAlpha = 0.35 + energy * 0.55;
-        ctx.drawImage(shine, sx + 3, sy + round((b * 2 - 24) * phase), a * 2 - 6, 24);
+        layerAt(ctx, shine, 0.35 + energy * 0.55, sx + 3, sy + round((b * 2 - 24) * phase), a * 2 - 6, 24);
       }
-      ctx.globalAlpha = 0.1 + 0.07 * sin(t * 2.2 + x) + energy * 0.63;
-      ctx.drawImage(halo, sx - a, sy - b * 0.25, 4 * a, 2.5 * b);
+      layerAt(ctx, halo, 0.1 + 0.07 * sin(t * 2.2 + x) + energy * 0.63, sx - a, sy - b * 0.25, 4 * a, 2.5 * b);
       if (!lit && energy > 0) {
-        ctx.fillStyle = css(lamp, energy * 0.9);
-        ctx.fillRect(sx + 2, sy + 2, 2, b * 2 - 4);
+        rectangle(ctx, css(lamp, energy * 0.9), sx + 2, sy + 2, 2, b * 2 - 4);
         ctx.fillRect(sx + a * 2 - 4, sy + 2, 2, b * 2 - 4);
       }
       ctx.globalAlpha = 1;
@@ -848,13 +835,11 @@ const neon = ({ w, h, paper, ink, accent, dark, phone }) => {
     const ty = track * 2 + py(bridge.depth);
     ctx.drawImage(train, tx, ty - 64, train.width * 2, 72);
     ctx.drawImage(headlight, tx + 2 * trainW - 72, ty - 7, 144, 20);
-    ctx.fillStyle = css(neon, 0.6);
-    ctx.fillRect(tx + 2 * trainW - 38, ty + 1, 36, 1);
+    rectangle(ctx, css(neon, 0.6), tx + 2 * trainW - 38, ty + 1, 36, 1);
     for (let i = 0; i < cars; i++) {
       const pos = tx + i * length * 2;
       if (pos + length * 2 < 0 || pos > w) continue;
-      ctx.globalAlpha = 0.33;
-      ctx.drawImage(headlight, pos, ty + 1, length * 2, 10);
+      layerAt(ctx, headlight, 0.33, pos, ty + 1, length * 2, 10);
     }
     ctx.globalAlpha = 1;
     paint(roof);

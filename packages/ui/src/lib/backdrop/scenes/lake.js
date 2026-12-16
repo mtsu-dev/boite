@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { cloud, disk, gradient, mix, paint, paperGrain, rng, sheet, tau, wrap } from '../drawing';
+import { arcPath, cloud, disk, ellipsePath, fillPath, linear, mix, outline, paint, paperGrain, rectangle, rng, saveAt, sheet, startPath, wrap } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -7,6 +7,7 @@ markFeature('boite-feature:draft-backdrop');
 // through two waves travelling in different directions.
 /** @type {import('../drawing').SceneFactory} */
 const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
+  const { PI, cos, exp, pow, sin } = Math;
   const r = rng(4139),
     shore = phone ? 553 : 650,
     sx = w * (phone ? 0.715 : 0.735),
@@ -22,25 +23,22 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
   const cabinLight = dark ? light : mix(paper, accent, 0.25);
   const bank = sheet(w, shore, (c) => {
     const rect = (x, y, b, d, v, a = 1) => {
-      c.fillStyle = paint(v, a);
-      c.fillRect(x, y, b, d);
+      rectangle(c, paint(v, a), x, y, b, d);
     };
     function path(arr, v, a = 1) {
       c.beginPath();
       for (const [x, y] of arr) c.lineTo(x, y);
       c.closePath();
-      c.fillStyle = paint(v, a);
-      c.fill();
+      fillPath(c, paint(v, a));
     }
-    c.fillStyle = gradient(c.createLinearGradient(0, 0, 0, shore), [
+    rectangle(c, linear(c, 0, 0, 0, shore, [
       [0, tone(0.1)],
       [0.31, paper],
       [0.7, paper],
       [0.81, tone(0.075)],
       [0.96, mix(paper, accent, 0.53)],
       [1, tone(0.83)]
-    ]);
-    c.fillRect(0, 0, w, shore);
+    ]), 0, 0, w, shore);
     cloud(c, w * 0.17, 0, w * 0.5, 195, accent, 0.09);
     cloud(c, sx, sy, sunR * 5, sunR * 2.7, accent, 0.23);
     for (let j = 0; j < (phone ? 85 : 180); j++) {
@@ -50,23 +48,17 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
     }
     disk(c, sx, sy, sunR, accent, 0.94);
     disk(c, sx, sy, sunR, ink, dark ? 0.12 : 0.04);
-    c.strokeStyle = paint(accent, 0.24);
-    c.lineWidth = 0.85;
-    c.beginPath();
-    c.arc(sx, sy, sunR * 1.12, -2.74, -0.45);
-    c.stroke();
+    arcPath(c, sx, sy, sunR * 1.12, -2.74, -0.45);
+    outline(c, paint(accent, 0.24), 0.85);
     for (let j = 0; j < 20; j++) {
       const y = sy + (r() - 0.23) * sunR * 1.2;
       rect(sx - sunR * 1.45 + r() * sunR * 2.85, y, sunR * (0.1 + r()), 0.6 + r() * 1.25, paper, r() * 0.19);
     }
     function fir(x, y, len, v) {
-      c.save();
-      c.translate(x, y);
-      c.rotate((r() - 0.5) * 0.084);
+      saveAt(c, x, y, (r() - 0.5) * 0.084);
       rect(-0.011 * len, -len, 0.022 * len, len + 2, v);
       for (const side of [-1, 1]) {
-        c.beginPath();
-        c.moveTo(0, -len * 1.04);
+        startPath(c, 0, -len * 1.04);
         for (let j = 0; j < 23; j++) {
           const f = 0.07 + j * 0.039,
             q = side * (0.018 + f * 0.139) * (0.57 + r() * 0.68) * len,
@@ -78,8 +70,7 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
           c.lineTo(0, Y);
         }
         c.lineTo(0, 0);
-        c.fillStyle = paint(v);
-        c.fill();
+        fillPath(c, paint(v));
       }
       c.restore();
     }
@@ -92,7 +83,7 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
           ridge.push(a);
           return;
         }
-        const h = [a[0] + gap * 0.5, (a[1] + b[1]) * 0.5 + (r() - 0.5) * Math.pow(gap, 0.74) * bump];
+        const h = [a[0] + gap * 0.5, (a[1] + b[1]) * 0.5 + (r() - 0.5) * pow(gap, 0.74) * bump];
         halve(a, h);
         halve(h, b);
       }
@@ -103,7 +94,7 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
       for (const [x, y] of ridge) mount.lineTo(x, y);
       mount.lineTo(w + 1, shore);
       mount.closePath();
-      c.fillStyle = gradient(c.createLinearGradient(0, shore - 132, 0, shore), [
+      c.fillStyle = linear(c, 0, shore - 132, 0, shore, [
         [0, stone(brightness * 0.72)],
         [1, stone(brightness * 1.1)]
       ]);
@@ -211,8 +202,7 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
     );
     const cx = houseX,
       cy = houseY;
-    c.save();
-    c.translate(cx, cy);
+    saveAt(c, cx, cy);
     if (phone) c.scale(0.69, 0.69);
     const wall = stone(0.045);
     rect(-37, -22, 65, 25, wall);
@@ -316,24 +306,22 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
   const sp = phone ? 76 : 169,
     deep = h - shore;
   const shade = sheet(w, deep, (c) => {
-    c.fillStyle = gradient(c.createLinearGradient(0, 0, 0, deep), [
+    rectangle(c, linear(c, 0, 0, 0, deep, [
       [0, paper, 0.18],
       [0.22, paper, 0.31],
       [0.69, paper, 0.62],
       [1, paper, 0.81]
-    ]);
-    c.fillRect(0, 0, w, deep);
+    ]), 0, 0, w, deep);
     paperGrain(c, w, deep, ink, paper, 891, 0.02);
   });
   const rows = Array.from({ length: deep }, () => r() - 0.5);
   return function draw(c, t, p) {
     c.drawImage(bank, 0, 0);
     for (const [x, y, a, b] of stars) {
-      const glint = (0.5 + 0.5 * Math.sin(a * 50 + t * 1.4)) ** 6;
+      const glint = (0.5 + 0.5 * sin(a * 50 + t * 1.4)) ** 6;
       disk(c, x, y, 0.9 + b, accent, 0.08 + glint * 0.79);
       if (b > 0.5) {
-        c.fillStyle = paint(accent, glint * 0.36);
-        c.fillRect(x - 4, y - 0.5, 8, 1);
+        rectangle(c, paint(accent, glint * 0.36), x - 4, y - 0.5, 8, 1);
         c.fillRect(x - 0.5, y - 4, 1, 8);
       }
     }
@@ -341,16 +329,12 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (let i = 0; i < birds.length; i++) {
       const [off, row, size] = birds[i],
         x = lead + off - 24,
-        y = (phone ? 112 : 129) + row + Math.sin(0.023 * x + 0.3 * t) * 6;
-      const dy = Math.sin(t * (3.25 + i * 0.23) + i * 2) * 0.36 - 0.19;
-      const react = Math.exp(-((p.x - x) ** 2 + (p.y - y) ** 2) / 11400) * p.power;
-      c.save();
-      c.translate(x, y - react * 23);
-      c.rotate(0.15 * Math.cos(i * 3 + 0.4 * t) - 0.28 * react);
-      c.scale(size, size);
+        y = (phone ? 112 : 129) + row + sin(0.023 * x + 0.3 * t) * 6;
+      const dy = sin(t * (3.25 + i * 0.23) + i * 2) * 0.36 - 0.19;
+      const react = exp(-((p.x - x) ** 2 + (p.y - y) ** 2) / 11400) * p.power;
+      saveAt(c, x, y - react * 23, 0.15 * cos(i * 3 + 0.4 * t) - 0.28 * react, size);
       c.fillStyle = paint(cold, 0.49 + size * 0.018);
-      c.beginPath();
-      c.moveTo(-1, dy);
+      startPath(c, -1, dy);
       c.quadraticCurveTo(-0.45, dy - 0.14, 0, -0.045);
       c.quadraticCurveTo(0.47, dy - 0.25, 1, dy + 0.036);
       c.quadraticCurveTo(0.5, dy - 0.04, 0.08, 0.15);
@@ -362,13 +346,13 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (let i = 0; i < 26; i++) {
       const f = wrap(i / 26 + t * 0.13, 1),
         k = phone ? 0.69 : 1;
-      const x = houseX - 6 * k + f * 32 * k + Math.sin(7 * f + t) * f * 5;
+      const x = houseX - 6 * k + f * 32 * k + sin(7 * f + t) * f * 5;
       disk(c, x, houseY - k * (42 + f * 49), (0.7 + f * 5) * k, ink, 0.06 * (1 - f));
     }
     const clicks = p.taps.filter((a) => a.y >= shore - 32);
     for (let y = 0; y < deep; y++) {
       const z = y / deep,
-        swirl = Math.sin(y * 0.34 + 1.12 * t) + Math.cos(y * 1.32 - 0.79 * t) * 0.46 + Math.sin(y * 0.131 - 1.6 * t) * 0.38;
+        swirl = sin(y * 0.34 + 1.12 * t) + cos(y * 1.32 - 0.79 * t) * 0.46 + sin(y * 0.131 - 1.6 * t) * 0.38;
       const a = (swirl + rows[y]) * (1.9 + z * 13);
       const at = Math.round(Math.max(0, y * (0.86 + 0.018 * swirl) + (2 + z * 6) * (swirl + rows[y])));
       c.drawImage(bank, 0, shore - 1 - at, w, 1, a - 30, shore + y, w + 60, 1);
@@ -376,19 +360,17 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
     c.drawImage(shade, 0, shore);
     for (const [u, d, q, b, s] of spark) {
       const y = shore + deep * d;
-      const glint = (0.5 + 0.5 * Math.sin(t * (0.7 + q * 1.6) + b * 38)) ** 2;
-      const x = w * u + Math.sin(t + q * 78) * (2 + d * 6);
-      const path = Math.exp(-Math.pow((x - sx) / (sunR * (0.55 + d * 1.3)), 2));
-      c.fillStyle = paint(path > 0.3 ? light : accent, (0.06 + 0.34 * glint) * (0.56 + path * 1.9) * (1 - d * 0.8));
-      c.fillRect(x, y, 1 + q * (14 + 12 * d), 0.42 + s * 1.16);
+      const glint = (0.5 + 0.5 * sin(t * (0.7 + q * 1.6) + b * 38)) ** 2;
+      const x = w * u + sin(t + q * 78) * (2 + d * 6);
+      const path = exp(-pow((x - sx) / (sunR * (0.55 + d * 1.3)), 2));
+      rectangle(c, paint(path > 0.3 ? light : accent, (0.06 + 0.34 * glint) * (0.56 + path * 1.9) * (1 - d * 0.8)), x, y, 1 + q * (14 + 12 * d), 0.42 + s * 1.16);
     }
     for (const [i, x] of [sx, houseX].entries()) {
       for (let j = 0; j < 44; j++) {
         const z = (j / 44) ** 1.37,
           scale = phone ? 0.68 : 1;
-        const alpha = (0.5 + 0.5 * Math.sin(t * (0.6 + (j % 4) * 0.4) + j * 13.9)) ** 2;
-        c.fillStyle = paint(i ? cabinLight : light, alpha * 0.65 * (1 - z));
-        c.fillRect(x + (Math.sin(74 * j + 0.6 * t) * (0.54 + z) * 25 - 6) * scale, shore + z * deep * 0.95, scale * (4 + alpha * 13), 1.2);
+        const alpha = (0.5 + 0.5 * sin(t * (0.6 + (j % 4) * 0.4) + j * 13.9)) ** 2;
+        rectangle(c, paint(i ? cabinLight : light, alpha * 0.65 * (1 - z)), x + (sin(74 * j + 0.6 * t) * (0.54 + z) * 25 - 6) * scale, shore + z * deep * 0.95, scale * (4 + alpha * 13), 1.2);
       }
     }
     c.save();
@@ -399,23 +381,17 @@ const lake = ({ w, h, paper, ink, accent, dark, phone }) => {
       for (let i = 0; i < 2; i++) {
         const phase = wrap(t * 0.72 + i / 2, 1);
         const span = (phone ? 31 : 47) * phase + 3;
-        c.strokeStyle = paint(light, 0.54 * p.power * Math.sin(Math.PI * phase));
-        c.lineWidth = 1.3;
-        c.beginPath();
-        c.ellipse(p.x, p.y, span, span * 0.24, 0, 0, tau);
-        c.stroke();
+        ellipsePath(c, p.x, p.y, span, span * 0.24);
+        outline(c, paint(light, 0.54 * p.power * sin(PI * phase)), 1.3);
       }
     }
     for (const a of clicks) {
       for (let i = 0; i < 4; i++) {
         const e = a.age - 0.21 * i;
         if (e <= 0 || e >= 3) continue;
-        const size = 86 * Math.pow(e, 0.72) * (phone ? 0.52 : 1);
-        c.strokeStyle = paint(light, 0.78 * (1 - e / 3) ** 2);
-        c.lineWidth = 1.6;
-        c.beginPath();
-        c.ellipse(a.x, a.y, size, size * 0.24, 0, 0, tau);
-        c.stroke();
+        const size = 86 * pow(e, 0.72) * (phone ? 0.52 : 1);
+        ellipsePath(c, a.x, a.y, size, size * 0.24);
+        outline(c, paint(light, 0.78 * (1 - e / 3) ** 2), 1.6);
       }
     }
     c.restore();

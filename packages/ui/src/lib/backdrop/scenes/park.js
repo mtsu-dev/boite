@@ -1,60 +1,36 @@
 import { markFeature } from '@boite/contracts';
-import { mix, paint as col, rng } from '../drawing';
+import { arcPath, disk as dot, ellipsePath, fillPath, linear, mix, outline, paint as col, rectangle, rng, saturate as clip, saveAt, sheet as surface, smoothStep as ease, startPath, wash } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
 /** @type {import('../drawing').SceneFactory} */
 const park = ({ w, h, paper, ink, accent, dark, phone }) => {
-  const { sin, cos, abs, atan2, hypot, min, max, PI, floor } = Math;
+  const { sin, cos, abs, atan2, hypot, min, max, PI, floor, exp } = Math;
   const tau = PI * 2,
     unit = phone ? 0.57 : 1;
   const rand = rng(19841017);
   const range = (a, b) => a + rand() * (b - a);
-  const clip = (x) => min(1, max(0, x));
-  const ease = (x) => ((x = clip(x)), x * x * (3 - 2 * x));
   const shadow = dark ? paper : ink,
     light = dark ? ink : paper;
   const tone = (v, s = 0) => mix(paper, mix(ink, accent, s), v);
   const sheet = (x = w, y = h) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = x;
-    canvas.height = y;
-    const c = canvas.getContext('2d');
+    const c = surface(x, y).getContext('2d');
     c.lineCap = c.lineJoin = 'round';
     return c;
   };
   const paint = (c, color, a = 1) => {
-    c.fillStyle = col(color, a);
-    c.fill();
+    fillPath(c, col(color, a));
   };
   const stroke = (c, color, a = 1, l = 1) => {
-    c.strokeStyle = col(color, a);
-    c.lineWidth = l;
-    c.stroke();
+    outline(c, col(color, a), l);
   };
   function curve(c, x, y, u, v, X, Y, color, a, l) {
-    c.beginPath();
-    c.moveTo(x, y);
+    startPath(c, x, y);
     c.quadraticCurveTo(u, v, X, Y);
     stroke(c, color, a, l);
   }
-  function dot(c, x, y, r, color, a = 1) {
-    c.beginPath();
-    c.arc(x, y, r, 0, tau);
-    paint(c, color, a);
-  }
-  function grad(g, ...stops) {
-    for (const [p, color, alpha] of stops) g.addColorStop(p, col(color, alpha));
-    return g;
-  }
   function pool(c, x, y, r, s, color, a, angle = 0) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(angle);
-    c.scale(r, s);
-    c.fillStyle = grad(c.createRadialGradient(0, 0, 0, 0, 0, 1), [0, color, a], [0.56, color, a * 0.52], [1, color, 0]);
-    c.fillRect(-1, -1, 2, 2);
-    c.restore();
+    wash(c, x, y, r, s, [[0, color, a], [0.56, color, a * 0.52], [1, color, 0]], angle);
   }
 
   // A field guide in miniature. Two halves share a midrib and can fold independently.
@@ -77,9 +53,9 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
         const r =
           65 -
           14 * u * u -
-          19 * Math.exp(-abs(u + 0.04) * 15) -
-          4 * Math.exp(-abs(u - 0.48) * 40) -
-          5 * Math.exp(-abs(u + 0.66) * 32) +
+          19 * exp(-abs(u + 0.04) * 15) -
+          4 * exp(-abs(u - 0.48) * 40) -
+          5 * exp(-abs(u + 0.66) * 32) +
           1.1 * sin(57 * u) +
           0.62 * sin(119 * u) +
           1.4 * cos(16 * u);
@@ -125,8 +101,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
       }
     }
     c.closePath();
-    c.fillStyle = grad(c.createLinearGradient(-18, 20, 12, -42), [0, base], [0.33, mix(base, dye, 0.47)], [0.82, tip], [1, dye]);
-    c.fill();
+    fillPath(c, linear(c, -18, 20, 12, -42, [[0, base], [0.33, mix(base, dye, 0.47)], [0.82, tip], [1, dye]]));
     stroke(c, rim, 0.94, 1.15);
     c.save();
     c.clip();
@@ -138,11 +113,8 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
         curve(c, x * 0.403, y * 0.34 + 0.56 * z + 2, x * 0.7, z * 0.82, x + 1.6, z, rim, 0.44, 0.44);
       } else {
         const len = hypot(x, z - y);
-        c.save();
-        c.translate(0, y);
-        c.rotate(atan2(x, y - z));
-        c.beginPath();
-        c.moveTo(0, 0);
+        saveAt(c, 0, y, atan2(x, y - z));
+        startPath(c, 0, 0);
         c.lineTo(0, -len);
         c.lineTo(len * 0.39, -0.5 * len);
         c.lineTo(5, 0);
@@ -162,8 +134,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     const silhouette = sheet(224, 224);
     silhouette.drawImage(c.canvas, 0, 0);
     silhouette.globalCompositeOperation = 'source-in';
-    silhouette.fillStyle = col(shadow);
-    silhouette.fillRect(0, 0, 224, 224);
+    rectangle(silhouette, col(shadow), 0, 0, 224, 224);
     const soft = sheet(112, 112);
     soft.filter = 'blur(4px)';
     soft.drawImage(silhouette.canvas, 0, 0, 112, 112);
@@ -173,9 +144,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     plates.push(specimen(false, dye), specimen(true, dye));
   }
   function stamp(c, img, x, y, size, angle, a = 1, aspect = 1) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(angle);
+    saveAt(c, x, y, angle);
     c.globalAlpha *= a;
     c.drawImage(img, (-size * aspect) / 2, -size / 2, size * aspect, size);
     c.restore();
@@ -214,8 +183,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     edge = span + unit * 33;
   const start = distance * 0.5 - (phone ? 570 : 925),
     end = distance - start;
-  g.fillStyle = col(tone(0.048, 0.48));
-  g.fillRect(0, 0, w, h);
+  rectangle(g, col(tone(0.048, 0.48)), 0, 0, w, h);
   for (let i = 0; i < (phone ? 60 : 120); i++)
     pool(g, rand() * w, rand() * h, range(40, 200), range(35, 90), i % 3 ? accent : shadow, i % 3 ? 0.054 : 0.26, rand() * PI);
   const ribbon = (width, color, a) => {
@@ -262,20 +230,17 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     g.beginPath();
     for (const pt of cut) g.lineTo(...pt);
     g.closePath();
-    g.fillStyle = grad(
-      g.createLinearGradient(cx - 9, cy - 14, cx + 8, cy + 18),
+    fillPath(g, linear(g, cx - 9, cy - 14, cx + 8, cy + 18, [
       [0, tone(v + (dark ? 0.039 : -0.052), sat)],
       [0.44, tone(v, sat)],
       [1, tone(v + (dark ? -0.045 : 0.045), sat)]
-    );
-    g.fill();
+    ]));
     g.save();
     g.clip();
     for (let i = 0; i < 11; i++) {
       const x = cx + range(-24, 24) * unit,
         y = cy + range(-18, 18) * unit;
-      g.beginPath();
-      g.ellipse(x, y, range(0.4, 6) * unit, range(0.3, 1.7) * unit, range(-1, 0.4), 0, tau);
+      ellipsePath(g, x, y, range(0.4, 6) * unit, range(0.3, 1.7) * unit, range(-1, 0.4));
       paint(g, i % 3 ? shadow : light, i % 3 ? 0.093 : 0.042);
     }
     g.restore();
@@ -283,8 +248,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
       const [x, y] = cut[i],
         [X, Y] = cut[(i + 1) % cut.length],
         l = (Y - y) * 0.62 - (X - x);
-      g.beginPath();
-      g.moveTo(x, y);
+      startPath(g, x, y);
       g.lineTo(X, Y);
       stroke(g, l < 0 ? light : shadow, l < 0 ? range(0.07, 0.22) : 0.38, unit * range(0.8, 2.2));
     }
@@ -324,17 +288,13 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     const bright = mix(blade, light, 0.25);
     pool(c, 5, 6, 56, 48, shadow, 0.7);
     function leaflet(x, y, a, l, r, color) {
-      c.save();
-      c.translate(x, y);
-      c.rotate(a);
-      c.beginPath();
-      c.moveTo(0, 0);
+      saveAt(c, x, y, a);
+      startPath(c, 0, 0);
       c.quadraticCurveTo(-r * 0.8, -l * 0.66, 0, -l);
       c.quadraticCurveTo(r, -l * 0.46, 0, 0);
       paint(c, color);
       stroke(c, shadow, 0.75, 0.66);
-      c.beginPath();
-      c.moveTo(0, 0);
+      startPath(c, 0, 0);
       c.quadraticCurveTo(-r * 0.8, -l * 0.66, 0, -l);
       stroke(c, bright, 0.6, 0.75);
       curve(c, 0, 0, r * 0.08, -l * 0.4, 0, -l * 0.85, light, 0.28, 0.7);
@@ -349,8 +309,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
         leaflet(12 * sin(2 * i), 6 * cos(i), a * 0.68, l, index ? range(19, 31) : range(3, 9), color);
         continue;
       }
-      c.save();
-      c.rotate(a);
+      saveAt(c, 0, 0, a);
       curve(c, 0, 0, sway * 0.1, -l * 0.5, sway, -l, blade, 0.9, 1);
       const n = index === 1 ? 10 : 4;
       for (let j = 1; j <= n; j++) {
@@ -396,21 +355,17 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
 
   // Slatted seat with cast iron arms. Its high back casts a separate comb of shadows.
   function bench(x, y, angle, z) {
-    g.save();
-    g.translate(x, y);
-    g.rotate(angle);
-    g.scale(z, z);
+    saveAt(g, x, y, angle, z);
     const rect = (x, y, w, h, r, fill, line, alpha = 1) => {
       g.beginPath();
       g.roundRect(x, y, w, h, r);
-      g.fillStyle = fill;
-      g.fill();
+      fillPath(g, fill);
       if (line) stroke(g, line, alpha, 0.9);
     };
     const metal = mix(shadow, light, 0.135),
       steel = mix(accent, light, 0.54);
     const bevel = (x, y, u, v, base) =>
-      grad(g.createLinearGradient(x, y, u, v), [0, shadow], [0.13, steel], [0.28, base], [0.62, metal], [0.91, shadow], [1, base]);
+      linear(g, x, y, u, v, [[0, shadow], [0.13, steel], [0.28, base], [0.62, metal], [0.91, shadow], [1, base]]);
     pool(g, 5, 12, 174, 79, shadow, 0.85);
     for (let i = 0; i < 6; i++) rect(-110 + 16, -30 + 12 * i + 20, 220, 10, 2, col(shadow, dark ? 0.68 : 0.31));
     for (const dir of [-1, 1]) {
@@ -431,14 +386,13 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
         226,
         9.5,
         2,
-        grad(
-          g.createLinearGradient(0, y, 0, y + 10),
+        linear(g, 0, y, 0, y + 10, [
           [0, steel],
           [0.14, wood],
           [0.66, mix(wood, shadow, 0.22)],
           [0.91, mix(wood, shadow, 0.5)],
           [1, shadow]
-        ),
+        ]),
         shadow
       );
       for (let j = 0; j < 18; j++) {
@@ -453,8 +407,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
       }
     }
     for (const dir of [-1, 1]) {
-      g.save();
-      g.scale(dir, 1);
+      saveAt(g, 0, 0, 0, dir, 1);
       rect(95, -33, 8, 66, 4, col(shadow, 0.7));
       rect(92, -36, 8, 69, 4, bevel(92, 0, 100, 0, steel), shadow);
       for (const y of [-33, 28]) {
@@ -465,8 +418,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
         dot(g, 95, y - 1, 1.25, steel);
       }
       for (const y of [-22, 17]) {
-        g.beginPath();
-        g.arc(101, y, 5, -1.7, 3.8);
+        arcPath(g, 101, y, 5, -1.7, 3.8);
         stroke(g, shadow, 1, 3.6);
         stroke(g, steel, 0.8, 1.1);
       }
@@ -490,7 +442,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     pool(g, 0.85 * w, 0.15 * h, 241 * unit, 96 * unit, accent, 0.087, -0.74);
   }
   // Branches break up the light on the paving, with softer shadows at the tips.
-  const shade = sheet(Math.ceil(w / 2), Math.ceil(h / 2));
+  const shade = sheet(w / 2, h / 2);
   shade.scale(0.5, 0.5);
   function cast(x, y, a, l, d) {
     const X = x + l * cos(a),
@@ -541,7 +493,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     const bottom = phone ? ease((y - 601) / 82) : 0;
     return (1 - 0.96 * (1 - ease((r - 0.41) / 0.65))) * (1 - bottom * 0.83);
   }
-  const veil = sheet(Math.ceil(w / 4), Math.ceil(h / 4));
+  const veil = sheet(w / 4, h / 4);
   const mask = veil.createImageData(veil.canvas.width, veil.canvas.height);
   for (let j = 0; j < mask.data.length; j += 4) {
     const x = ((j / 4) % mask.width) * 4,
@@ -561,8 +513,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     const bark = tone(0.42, 0.52),
       shine = mix(accent, ink, 0.5);
     function branch(x, y, u, v, X, Y, d) {
-      c.beginPath();
-      c.moveTo(x, y + d);
+      startPath(c, x, y + d);
       c.quadraticCurveTo(u, v + d * 0.42, X, Y);
       c.quadraticCurveTo(u, v - d * 0.62, x, y - d);
       paint(c, mix(bark, shadow, 0.71));
@@ -607,8 +558,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     }
     if (phone && fan) {
       c.globalCompositeOperation = 'destination-in';
-      c.fillStyle = grad(c.createLinearGradient(0, 0, 0, 126), [0, ink, 0], [0.38, ink, 0.12], [1, ink]);
-      c.fillRect(0, 0, 450, 340);
+      rectangle(c, linear(c, 0, 0, 0, 126, [[0, ink, 0], [0.38, ink, 0.12], [1, ink]]), 0, 0, 450, 340);
     }
     return c.canvas;
   }
@@ -624,9 +574,7 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     const l = size / (1 - 0.729 * z),
       co = cos(pitch),
       si = sin(pitch);
-    c.save();
-    c.translate(x, y);
-    c.rotate(a);
+    saveAt(c, x, y, a);
     c.globalAlpha = opacity;
     for (const side of [-1, 1]) {
       const r = roll + side * (0.14 + 0.27 * z);
@@ -716,17 +664,11 @@ const park = ({ w, h, paper, ink, accent, dark, phone }) => {
     ctx.drawImage(g.canvas, 0, 0);
     const wind = sin(t * 0.72) * 0.65 + sin(t * 1.37) * 0.29;
     const scale = phone ? 0.49 : 1;
-    ctx.save();
-    ctx.translate(-9, -12);
-    ctx.rotate(0.014 * wind + p.dy * p.power * 0.016);
-    ctx.scale(scale, scale);
+    saveAt(ctx, -9, -12, 0.014 * wind + p.dy * p.power * 0.016, scale);
     ctx.drawImage(maple, 0, 0);
     ctx.restore();
-    ctx.save();
-    ctx.translate(w + (phone ? 30 : 0), phone ? 658 : h + 11);
-    ctx.rotate(0.023 * wind - p.dx * p.power * 0.021);
     const fanScale = phone ? 0.445 : scale;
-    ctx.scale(-fanScale, -fanScale);
+    saveAt(ctx, w + (phone ? 30 : 0), phone ? 658 : h + 11, 0.023 * wind - p.dx * p.power * 0.021, -fanScale);
     ctx.drawImage(maidenhair, 0, 0);
     ctx.restore();
     air.length = 0;

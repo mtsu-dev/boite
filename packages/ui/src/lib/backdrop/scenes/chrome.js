@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { cloud, disk, gradient, mix, paint, paperGrain, rng, saturate, sheet, tau } from '../drawing';
+import { cloud, disk, ellipsePath, fillPath, linear, mix, outline, paint, paperGrain, rectangle, rng, saturate, saveAt, sheet, startPath, tau } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -133,25 +133,18 @@ const chrome = ({ w, h, paper, ink, accent, dark, phone }) => {
       ];
   const grains = Array.from({ length: phone ? 22 : 47 }, () => [r(), r(), r(), r()]);
   function ring(c, x, y, rx, ry, angle, tone, width, alpha, from = 0, to = tau) {
-    c.strokeStyle = paint(tone, alpha);
-    c.lineWidth = width;
-    c.beginPath();
-    c.ellipse(x, y, rx, ry, angle, from, to);
-    c.stroke();
+    ellipsePath(c, x, y, rx, ry, angle, from, to);
+    outline(c, paint(tone, alpha), width);
   }
   function sweep(c, x, y, sign, u, size, alpha) {
-    c.save();
-    c.translate(x, y);
-    c.scale(size, sign * size);
+    saveAt(c, x, y, 0, size, sign * size);
     c.rotate(-0.16);
-    c.beginPath();
-    c.moveTo(-433, 13);
+    startPath(c, -433, 13);
     c.bezierCurveTo(-207, -44, 4, -86, 261, -76);
     c.bezierCurveTo(552, -65, 219, -2, -135, 41);
     c.bezierCurveTo(206, -22, 436, -65, 186, -67);
     c.bezierCurveTo(-42, -70, -230, -31, -433, 13);
-    c.fillStyle = paint(u, alpha);
-    c.fill();
+    fillPath(c, paint(u, alpha));
     c.restore();
   }
   const backdrop = sheet(w, h, (c) => {
@@ -171,9 +164,7 @@ const chrome = ({ w, h, paper, ink, accent, dark, phone }) => {
             if (z > 0) disk(c, x + m * (px + side * 220), y + m * (py - side * 68 - 0.2 * px), m * z * 3.1, sg > 0 ? accent : ink, 0.43);
           }
       }
-      c.save();
-      c.translate(x, y);
-      c.scale(m, m);
+      saveAt(c, x, y, 0, m);
       c.rotate(-0.26);
       // A pair of broken fan-shaped tracks, cut from one disc.
       for (let j = 0; j < 57; j++) {
@@ -204,35 +195,29 @@ const chrome = ({ w, h, paper, ink, accent, dark, phone }) => {
     paperGrain(c, w, h, ink, paper, 674, 0.027);
   });
   function shine(c, x, y, a, u, alpha) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(-0.18);
+    saveAt(c, x, y, -0.18);
     c.globalAlpha = alpha;
     cloud(c, 0, 0, a, a * 0.93, accent, 0.54);
     for (let i = 0; i < 2; i++) {
       c.scale(1, i ? -0.5 : 1);
       const len = i ? 0.42 : 1;
-      c.beginPath();
-      c.moveTo(-a * len, 0);
+      startPath(c, -a * len, 0);
       c.quadraticCurveTo(-1, -1, 0, -0.72 * a * len);
       c.quadraticCurveTo(1, -1, a * len, 0);
       c.quadraticCurveTo(1, 1, 0, 0.72 * a * len);
       c.quadraticCurveTo(-1, 1, -a * len, 0);
-      c.fillStyle = paint(u);
-      c.fill();
+      fillPath(c, paint(u));
       c.rotate(0.78);
     }
     c.restore();
   }
   function put(c, img, x, y, a, b, angle) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(angle);
+    saveAt(c, x, y, angle);
     c.drawImage(img, -a, -b, a * 2, b * 2);
     c.restore();
   }
   const shade = sheet(w, h, (c) => {
-    c.fillStyle = gradient(c.createLinearGradient(0, 0, 0, h), [
+    rectangle(c, linear(c, 0, 0, 0, h, [
       [0, paper, 0],
       [0.224, paper, 0],
       [0.3, paper, 0.78],
@@ -241,8 +226,7 @@ const chrome = ({ w, h, paper, ink, accent, dark, phone }) => {
       [0.59, paper, 0.47],
       [0.682, paper, 0],
       [1, paper, 0]
-    ]);
-    c.fillRect(0, 0, w, h);
+    ]), 0, 0, w, h);
   });
   return function draw(c, t, p) {
     c.drawImage(backdrop, 0, 0);
@@ -260,11 +244,8 @@ const chrome = ({ w, h, paper, ink, accent, dark, phone }) => {
       const x = x0 + m * (8 * sin(0.64 * t) + 24 * dx),
         y = y0 + m * (12 * sin(tt) + 16 * dy);
       const a = spin + 0.088 * sin(tt + 0.9) + 0.09 * dy + 0.09 * kick;
-      c.save();
-      c.translate(x, y);
-      c.rotate(a);
-      c.scale(m, m);
-      const orbital = gradient(c.createLinearGradient(-327, 0, 334, 0), [
+      saveAt(c, x, y, a, m);
+      const orbital = linear(c, -327, 0, 334, 0, [
         [0, edge, 0.24],
         [0.168, glint, 0.98],
         [0.27, accent],

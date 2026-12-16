@@ -1,6 +1,6 @@
 import { markFeature } from '@boite/contracts';
 import { stilled } from '../motion';
-import { layout, neutral, paint, type Draw, type Input, type Palette, type SceneFactory } from './drawing';
+import { layout, neutral, paint, wash, type Draw, type Input, type Palette, type SceneFactory } from './drawing';
 import { watchPalette } from './palette';
 
 markFeature('boite-feature:draft-backdrop');
@@ -50,16 +50,9 @@ function frameFor(width: number, height: number, heart: number[], page: ReturnTy
 
 function quiet(ctx: CanvasRenderingContext2D, box: CalmBox, paper: Palette['paper']) {
   // The text can wrap or scroll away from its usual spot, notably above a phone keyboard.
-  ctx.save();
-  ctx.translate(box.x + box.width / 2, box.y + box.height / 2);
-  ctx.scale(box.width * 0.72 + 28, box.height * 0.95 + 40);
-  const shade = ctx.createRadialGradient(0, 0, 0.36, 0, 0, 1);
-  shade.addColorStop(0, paint(paper, 0.84));
-  shade.addColorStop(0.55, paint(paper, 0.68));
-  shade.addColorStop(1, paint(paper, 0));
-  ctx.fillStyle = shade;
-  ctx.fillRect(-1, -1, 2, 2);
-  ctx.restore();
+  wash(ctx, box.x + box.width / 2, box.y + box.height / 2, box.width * 0.72 + 28, box.height * 0.95 + 40, [
+    [0, paper, 0.84], [0.55, paper, 0.68], [1, paper, 0]
+  ], 0, 0.36);
 }
 
 function advance(input: Input, target: Input, dt: number): void {

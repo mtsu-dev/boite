@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { gradient as grad, mix, paint as css, rng, sheet } from '../drawing';
+import { fillPath, layerAt, linear, mix, outline, paint as css, rectangle, rng, saturate as unit, saveAt, sheet, smoothStep as smooth, startPath, wash } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -9,8 +9,6 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     W = dark ? ink : paper,
     A = accent;
   const { sin, cos, exp, min, max, abs, pow, round } = Math;
-  const unit = (x) => max(0, min(1, x)),
-    smooth = (x) => unit(x) ** 2 * (3 - 2 * unit(x));
   const grey = (t) => mix(N, W, t),
     tint = (t) => mix(N, A, t),
     hot = (t) => mix(A, W, t);
@@ -25,45 +23,25 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     left = -pad,
     ww = w + 2 * pad;
   const rand = rng(36512);
-  const vertical = (g, a, b, stops) => grad(g.createLinearGradient(0, a, 0, b), stops);
+  const vertical = (g, a, b, stops) => linear(g, 0, a, 0, b, stops);
+  const brush = (color, opacity) => Array.isArray(color) ? css(color, opacity) : color;
   function rect(g, x, y, dx, dy, c, a) {
-    g.fillStyle = Array.isArray(c) ? css(c, a) : c;
-    g.fillRect(x, y, dx, dy);
+    rectangle(g, brush(c, a), x, y, dx, dy);
   }
   function path(g, v) {
-    g.beginPath();
-    g.moveTo(v[0], v[1]);
+    startPath(g, v[0], v[1]);
     for (let i = 2; i < v.length; i += 2) g.lineTo(v[i], v[i + 1]);
   }
   function poly(g, v, c, a) {
     path(g, v);
-    g.fillStyle = Array.isArray(c) ? css(c, a) : c;
-    g.fill();
+    fillPath(g, brush(c, a));
   }
   function line(g, v, c, d = 1, a = 1) {
     path(g, v);
-    g.strokeStyle = css(c, a);
-    g.lineWidth = d;
-    g.stroke();
+    outline(g, css(c, a), d);
   }
   function glow(g, x, y, rx, ry, c, a) {
-    g.save();
-    g.translate(x, y);
-    g.scale(rx, ry);
-    rect(
-      g,
-      -1,
-      -1,
-      2,
-      2,
-      grad(g.createRadialGradient(0, 0, 0, 0, 0, 1), [
-        [0, c, a],
-        [0.24, c, a * 0.63],
-        [0.55, c, a * 0.24],
-        [1, c, 0]
-      ])
-    );
-    g.restore();
+    wash(g, x, y, rx, ry, [[0, c, a], [0.24, c, a * 0.63], [0.55, c, a * 0.24], [1, c, 0]]);
   }
   const flare = sheet(128, 96, (g) => {
     glow(g, 64, 48, 48, 48, A, 0.44);
@@ -73,8 +51,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     rect(g, 60, 46, 8, 4, W);
   });
   function light(g, x, y, r, alpha = 1) {
-    g.globalAlpha = unit(alpha);
-    g.drawImage(flare, x - 1.33 * r, y - r, 2.66 * r, 2 * r);
+    layerAt(g, flare, unit(alpha), x - 1.33 * r, y - r, 2.66 * r, 2 * r);
     g.globalAlpha = 1;
   }
 
@@ -559,8 +536,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     g.beginPath();
     edge(d0, d1, a, ka, false);
     edge(d0, d1, b, kb, true);
-    g.fillStyle = Array.isArray(c) ? css(c, alpha) : c;
-    g.fill();
+    fillPath(g, brush(c, alpha));
   }
   function objects(distance, gap, offset, minZ, maxZ, action) {
     const z0 = offset - (distance % gap);
@@ -572,7 +548,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
   function causeway() {
     const tip = vanishing + 5,
       start = sea + 3;
-    const shade = grad(g.createLinearGradient(0, 0, tip, 0), [
+    const shade = linear(g, 0, 0, tip, 0, [
       [0, tint(0.42), 0.63],
       [1, tint(0.19)]
     ]);
@@ -602,14 +578,12 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
       strip(q - 0.274, q - 0.259, N, 0.58);
       strip(q + 0.216, q + 0.224, W, 0.09);
     }
-    g.globalAlpha = 0.94;
-    g.drawImage(reflection, SX - R * 4, H - 45, R * 8, near * 1.14);
+    layerAt(g, reflection, 0.94, SX - R * 4, H - 45, R * 8, near * 1.14);
     g.globalAlpha = 1;
     for (const [d, sign] of lamps) {
       const x = X(d, 0.74 * sign);
       if (x < -d || x > w + d) continue;
-      g.globalAlpha = unit(d / 45) * 0.88;
-      g.drawImage(reflection, x - d, H + d * 0.76, 2 * d, 3.86 * d);
+      layerAt(g, reflection, unit(d / 45) * 0.88, x - d, H + d * 0.76, 2 * d, 3.86 * d);
       g.globalAlpha = 1;
     }
     const rows = 2;
@@ -702,8 +676,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
           s = d * 0.32;
         if (x > w + s) return;
         rect(g, x - 0.023 * d, y - s * 0.57, 0.04 * d, s, N);
-        g.save();
-        g.translate(x, y - s * 0.5);
+        saveAt(g, x, y - s * 0.5);
         g.transform(1, 0.12, 0, 1, 0, 0);
         rect(g, -s * 0.59, -s * 0.48, s * 1.18, s * 0.96, N);
         rect(g, -s * 0.55, -s * 0.44, s * 1.1, s * 0.88, tint(0.44));
@@ -734,24 +707,9 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
 
   // Leave the heading quiet, with the bridge just outside its left edge.
   const veil = sheet(w, h, (c) => {
-    c.save();
-    c.translate(w * 0.5, phone ? 302 : 301);
-    c.scale(w * (phone ? 0.7 : 0.412), phone ? 156 : 207);
-    rect(
-      c,
-      -1,
-      -1,
-      2,
-      2,
-      grad(c.createRadialGradient(0, 0, 0, 0, 0, 1), [
-        [0, paper, 0.99],
-        [0.51, paper, 0.96],
-        [0.67, paper, 0.78],
-        [0.91, paper, 0.16],
-        [1, paper, 0]
-      ])
-    );
-    c.restore();
+    wash(c, w * 0.5, phone ? 302 : 301, w * (phone ? 0.7 : 0.412), phone ? 156 : 207, [
+      [0, paper, 0.99], [0.51, paper, 0.96], [0.67, paper, 0.78], [0.91, paper, 0.16], [1, paper, 0]
+    ]);
     rect(
       c,
       0,
@@ -789,9 +747,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     objects(distance, 24, 21.7, (F * zoom) / near, 146, (d) => lamps.push([d, -1]));
     lamps.sort((a, b) => a[0] - b[0]);
     g.setTransform(stage.width / w, 0, 0, stage.height / h, 0, 0);
-    g.save();
-    g.translate(w / 2, H + pitch * (phone ? 10 : 17) + 1.55 * sin(t * 0.91) - burst * 4);
-    g.rotate((phone ? 0.046 : 0.035) * steer + 0.007 * sin(0.28 * t) - 0.008);
+    saveAt(g, w / 2, H + pitch * (phone ? 10 : 17) + 1.55 * sin(t * 0.91) - burst * 4, (phone ? 0.046 : 0.035) * steer + 0.007 * sin(0.28 * t) - 0.008);
     g.translate(-w / 2, -H);
     const pan = w * (0.011 * sway - 0.022 * steer);
     g.drawImage(sky, pan - pad, -pad);
@@ -805,7 +761,7 @@ const riviera = ({ w, h, paper, ink, accent, dark, phone }) => {
     const flight = (0.367 + t * 0.012) % 2.45;
     const ax = pan + w * (1.15 - flight),
       ay = 84 + ((flight - 0.367) * w * 91) / tail;
-    const trail = grad(g.createLinearGradient(ax, ay, ax + tail, ay - 91), [
+    const trail = linear(g, ax, ay, ax + tail, ay - 91, [
       [0, silver, 0.51],
       [0.17, A, 0.35],
       [0.7, fog, 0.15],

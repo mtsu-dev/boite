@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { cloud, disk, gradient, mix, paint, paperGrain, rng, saturate, sheet, tau, wrap } from '../drawing';
+import { cloud, disk, fillPath, linear, mix, outline, paint, paperGrain, rectangle, rng, saturate, saveAt, sheet, tau, wrap } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -95,7 +95,7 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
   const front = sheet(w, h, (c) => {
     const high = phone ? 0.28 : 0.285,
       bottom = phone ? 0.557 : 0.614;
-    c.fillStyle = gradient(c.createLinearGradient(0, 0, 0, h), [
+    rectangle(c, linear(c, 0, 0, 0, h, [
       [0, paper, 0.08],
       [0.17, paper, 0.016],
       [high, paper, 0.8],
@@ -104,8 +104,7 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
       [bottom, paper, 0.66],
       [bottom + 0.11, paper, 0],
       [1, paper, 0.04]
-    ]);
-    c.fillRect(0, 0, w, h);
+    ]), 0, 0, w, h);
     paperGrain(c, w, h, ink, paper, 891, 0.023);
   });
   const glow = sheet(124, 124, (c) => {
@@ -115,15 +114,14 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
     disk(c, 62, 62, 4.7, light, 0.97);
   });
   const bright = mix(light, accent, 0.26);
-  function polygon(c, a, b, d, e, color) {
-    c.fillStyle = color;
+  function trace(c, ...points) {
     c.beginPath();
-    c.moveTo(...a);
-    c.lineTo(...b);
-    c.lineTo(...d);
-    c.lineTo(...e);
+    for (const [x, y] of points) c.lineTo(x, y);
+  }
+  function polygon(c, a, b, d, e, color) {
+    trace(c, a, b, d, e);
     c.closePath();
-    c.fill();
+    fillPath(c, color);
   }
   function confetti(c, t, p, inFront) {
     for (const [u, v, s, m, n, b] of floaters) {
@@ -142,22 +140,16 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
       if (n > 0.36) {
         c.drawImage(glow, x - size, y - size, size * 2, size * 2);
         if (n > 0.82) {
-          c.fillStyle = paint(bright, 0.6);
-          c.fillRect(x - 0.54, y + 4, 1, size);
+          rectangle(c, paint(bright, 0.6), x - 0.54, y + 4, 1, size);
         }
       } else {
         const r = size * 0.28;
-        c.save();
-        c.translate(x, y);
-        c.rotate(-0.08 + 0.31 * sin(phase * 0.39));
-        c.scale(0.5 + 0.5 * abs(cos(phase)), 1);
+        saveAt(c, x, y, -0.08 + 0.31 * sin(phase * 0.39), 0.5 + 0.5 * abs(cos(phase)), 1);
         c.strokeStyle = paint(frost, 0.78);
         c.lineWidth = 0.9;
-        c.fillStyle = paint(accent, 0.24);
-        c.fillRect(-r, -r, r * 2, r * 2);
+        rectangle(c, paint(accent, 0.24), -r, -r, r * 2, r * 2);
         c.strokeRect(-r, -r, 2 * r, 2 * r);
-        c.fillStyle = paint(bright, 0.84);
-        c.fillRect(-r, -r, 0.53 * r, 0.53 * r);
+        rectangle(c, paint(bright, 0.84), -r, -r, 0.53 * r, 0.53 * r);
         c.restore();
       }
     }
@@ -220,7 +212,7 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
       const age = wrap(obj.wait + t * 0.195, 1);
       const active = value + 0.34 * energy;
       c.globalAlpha = saturate(0.07 + 0.84 * front + 0.5 * value);
-      const face = gradient(c.createLinearGradient(C[0], C[1], C0[0], C0[1]), [
+      const face = linear(c, C[0], C[1], C0[0], C0[1], [
         [0, mix(steel, accent, 0.18 + active * 0.51), 0.83],
         [0.097, paper, 0.78],
         [0.72, paper, 0.49],
@@ -229,32 +221,15 @@ const memory = ({ w, h, paper, ink, accent, dark, phone }) => {
       polygon(c, C, D, D0, C0, face);
       polygon(c, C, B, B0, C0, paint(paper, 0.46 + side));
       polygon(c, A, B, C, D, paint(mix(slate, accent, 0.3 + energy * 0.46), 0.28 + side + 0.38 * value));
-      c.lineWidth = 0.85;
-      c.beginPath();
-      c.moveTo(...D0);
-      c.lineTo(...D);
-      c.lineTo(...A);
-      c.lineTo(...B);
-      c.lineTo(...B0);
-      c.strokeStyle = paint(frost, 0.2 + 0.39 * value);
-      c.stroke();
-      c.beginPath();
-      c.moveTo(...B);
-      c.lineTo(...C);
-      c.lineTo(...D);
-      c.strokeStyle = paint(bright, 0.26 + 0.36 * active);
-      c.stroke();
-      c.beginPath();
-      c.moveTo(...C);
-      c.lineTo(...C0);
-      c.strokeStyle = paint(accent, 0.33 + 0.38 * value);
-      c.stroke();
+      trace(c, D0, D, A, B, B0);
+      outline(c, paint(frost, 0.2 + 0.39 * value), 0.85);
+      trace(c, B, C, D);
+      outline(c, paint(bright, 0.26 + 0.36 * active), 0.85);
+      trace(c, C, C0);
+      outline(c, paint(accent, 0.33 + 0.38 * value), 0.85);
       if (shine > 0.68) {
-        c.strokeStyle = paint(bright, 0.58 * sin(PI * age));
-        c.beginPath();
-        c.moveTo(...top(-1, 1, age * cap));
-        c.lineTo(...top(1, 1, age * cap));
-        c.stroke();
+        trace(c, top(-1, 1, age * cap), top(1, 1, age * cap));
+        outline(c, paint(bright, 0.58 * sin(PI * age)), 0.85);
       }
       if (active > 0.14 || shine > 0.92) {
         const m = k * (41 + 63 * active);

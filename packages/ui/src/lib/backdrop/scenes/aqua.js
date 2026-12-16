@@ -1,5 +1,5 @@
 import { markFeature } from '@boite/contracts';
-import { gradient as grad, mix, paint as rgba, rng, sheet as layer } from '../drawing';
+import { arcPath, ellipsePath, fillPath, layerAt, linear, mix, outline, paint as rgba, radial, rectangle, rng, saturate as clamp, saveAt, shapePainter, sheet as layer, startPath, tau, wash } from '../drawing';
 
 markFeature('boite-feature:draft-backdrop');
 
@@ -54,9 +54,7 @@ function waveDensity(width, height) {
 
 /** @type {import('../drawing').SceneFactory} */
 const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
-  const { sin, cos, PI, abs, pow, exp, max, min } = Math,
-    tau = 2 * PI;
-  const clamp = (n, lo = 0, hi = 1) => max(lo, min(hi, n));
+  const { sin, cos, PI, abs, pow, exp, max, min, tanh } = Math;
   const white = dark ? ink : paper,
     black = dark ? paper : ink,
     blue = accent;
@@ -65,36 +63,14 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
   const deep = mix(black, blue, 0.36),
     midnight = mix(black, blue, 0.13);
   const rand = rng(38127);
-  const linear = (c, x, y, X, Y, ...stops) => grad(c.createLinearGradient(x, y, X, Y), stops);
-  const radial = (c, x, y, r, ...stops) => grad(c.createRadialGradient(x, y, 0, x, y, r), stops);
   function oval(c, x, y, rx, ry, col, angle = 0) {
-    c.fillStyle = col;
-    c.beginPath();
-    c.ellipse(x, y, rx, ry, angle, 0, tau);
-    c.fill();
+    ellipsePath(c, x, y, rx, ry, angle);
+    fillPath(c, col);
   }
   function haze(c, x, y, rx, ry, col, alpha, angle = 0) {
-    c.save();
-    c.translate(x, y);
-    c.rotate(angle);
-    c.scale(rx, ry);
-    c.fillStyle = radial(c, 0, 0, 1, [0, col, alpha], [0.48, col, alpha * 0.42], [1, col, 0]);
-    c.fillRect(-1, -1, 2, 2);
-    c.restore();
+    wash(c, x, y, rx, ry, [[0, col, alpha], [0.48, col, alpha * 0.42], [1, col, 0]], angle);
   }
-  function path(c, d, fill, edge, width = 1) {
-    const p = typeof d === 'string' ? new Path2D(d) : d;
-    if (fill) {
-      c.fillStyle = fill;
-      c.fill(p);
-    }
-    if (edge) {
-      c.strokeStyle = edge;
-      c.lineWidth = width;
-      c.stroke(p);
-    }
-    return p;
-  }
+  const path = shapePainter('nonzero');
   function jewel(c, x, y, r, a) {
     haze(c, x, y, r * 3.2, r * 3.2, sky, a * 0.42);
     oval(c, x, y, r * 0.2, r * 1.7, rgba(white, a * 0.67));
@@ -110,16 +86,11 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     const fill = (d, col) => path(c, d, col);
     const line = (d, col, width) => path(c, d, null, col, width);
     const shape = new Path2D(
-      'M-91 -1 Q-93 -6 -87 -8 C-69 -20 -57 -40 -23 -46 C28 -56 49 -11 94 -12 Q102 -2 96 10 C52 5 41 45 -14 46 C-50 47 -72 26 -82 11 Q-88 9 -89 5 L-86 2Z'
+      'M-91-1Q-93-6-87-8C-69-20-57-40-23-46C28-56 49-11 94-12Q102-2 96 10C52 5 41 45-14 46C-50 47-72 26-82 11Q-88 9-89 5L-86 2Z'
     );
     c.save();
     c.clip(shape);
-    c.fillStyle = linear(
-      c,
-      0,
-      -49,
-      5,
-      49,
+    rectangle(c, linear(c, 0, -49, 5, 49, [
       [0, white],
       [0.045, ice],
       [0.12, blue],
@@ -129,20 +100,19 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
       [0.87, ice],
       [0.95, white],
       [1, blue]
-    );
-    c.fillRect(-98, -52, 205, 106);
+    ]), -98, -52, 205, 106);
     haze(c, -25, -17, 84, 48, sky, 0.88);
     haze(c, 27, 19, 64, 32, deep, 0.92, -0.42);
     haze(c, 76, 6, 46, 16, ice, 0.92, -0.28);
     // Tilted refracted bands wrap around the shoulder.
     const bands = [
-      'M-65 -36 Q-34 -40 -34 -44 C-24 -22 -40 -1 -48 24 Q-49 -1 -65 -36',
-      'M-21 -48 Q-9 -52 6 -51 C36 -11 -4 3 -2 40 C-24 13 3 -15 -21 -48',
-      'M17 -46 L36 -44 Q63 -19 25 21 Q36 -8 17 -46',
-      'M56 -28 L67 -26 Q80 -9 55 6 Q62 -7 56 -28'
+      'M-65-36Q-34-40-34-44C-24-22-40-1-48 24Q-49-1-65-36',
+      'M-21-48Q-9-52 6-51C36-11-4 3-2 40C-24 13 3-15-21-48',
+      'M17-46L36-44Q63-19 25 21Q36-8 17-46',
+      'M56-28L67-26Q80-9 55 6Q62-7 56-28'
     ];
     for (const band of bands)
-      path(c, band, linear(c, 0, -47, 0, 37, [0, midnight, 0.07], [0.28, midnight, 0.86], [0.6, deep, 0.61], [1, sky, 0]), rgba(ice, 0.22), 0.7);
+      path(c, band, linear(c, 0, -47, 0, 37, [[0, midnight, 0.07], [0.28, midnight, 0.86], [0.6, deep, 0.61], [1, sky, 0]]), rgba(ice, 0.22), 0.7);
     haze(c, -16, 5, 68, 31, blue, 0.32);
     for (let i = -9; i <= 9; i++) {
       const y = 40 * sin(i * 0.157);
@@ -150,35 +120,32 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         const x = -35 + j * 6.8 + 3.4 * (i & 1);
         const yy = y * (1 - 0.007 * max(0, x)) + 2 * sin(x * 0.044) - 2;
         const light = 0.5 + 0.5 * cos(i * 0.54 + j * 0.58);
-        c.beginPath();
-        c.ellipse(x, yy, 4.2, 3.8 - 0.22 * abs(i), -0.18, -1.07, 1.34);
-        c.strokeStyle = rgba(ice, (0.02 + rand() * 0.28) * light + 0.038);
-        c.lineWidth = 0.85;
-        c.stroke();
+        ellipsePath(c, x, yy, 4.2, 3.8 - 0.22 * abs(i), -0.18, -1.07, 1.34);
+        outline(c, rgba(ice, (0.02 + rand() * 0.28) * light + 0.038), 0.85);
         if (rand() < 0.38) oval(c, x + 3, yy + 0.7, rand() * 0.94 + 0.22, rand() * 0.5 + 0.15, rgba(white, 0.13 + rand() * 0.56), -0.54);
       }
     }
-    fill('M-79 -12 Q-29 -80 45 -21 C1 -45 -16 -12 -79 -12', linear(c, -13, -45, -9, -12, [0, white, 0.81], [0.52, ice, 0.35], [1, white, 0.04]));
-    fill('M-48 18 C-3 36 56 -5 102 -4 C51 -7 -12 58 -48 18', linear(c, -27, 34, 48, 5, [0, white, 0.12], [0.37, ice, 0.72], [1, sky, 0.07]));
-    line('M-31 31 C30 34 48 -12 98 -7', rgba(ice, 0.63), 0.88);
-    fill('M-86 9 Q-32 84 57 21 Q-13 57 -86 9', rgba(white, 0.53));
+    fill('M-79-12Q-29-80 45-21C1-45-16-12-79-12', linear(c, -13, -45, -9, -12, [[0, white, 0.81], [0.52, ice, 0.35], [1, white, 0.04]]));
+    fill('M-48 18C-3 36 56-5 102-4C51-7-12 58-48 18', linear(c, -27, 34, 48, 5, [[0, white, 0.12], [0.37, ice, 0.72], [1, sky, 0.07]]));
+    line('M-31 31C30 34 48-12 98-7', rgba(ice, 0.63), 0.88);
+    fill('M-86 9Q-32 84 57 21Q-13 57-86 9', rgba(white, 0.53));
     haze(c, -18, 40, 44, 5, white, 0.93, -0.03);
     // Gill plate, cheek and lower lip
     fill(
-      'M-94 -4 C-73 -30 -42 -40 -32 -24 Q-23 0 -43 26 Q-72 41 -94 -4',
-      radial(c, -64, -6, 39, [0, ice, 0.91], [0.41, blue, 0.87], [0.82, deep, 0.87], [1, sky, 0.96])
+      'M-94-4C-73-30-42-40-32-24Q-23 0-43 26Q-72 41-94-4',
+      radial(c, -64, -6, 0, -64, -6, 39, [[0, ice, 0.91], [0.41, blue, 0.87], [0.82, deep, 0.87], [1, sky, 0.96]])
     );
     haze(c, -54, 16, 25, 11, ice, 0.65, -0.42);
-    fill('M-47 -27 Q-13 -6 -48 28 Q-22 -8 -47 -27', rgba(white, 0.72));
-    line('M-39 -24 Q-26 -6 -41 18', rgba(white, 0.66), 1.2);
-    line('M-47 21 Q-34 10 -36 -7', rgba(deep, 0.8), 2.1);
-    line('M-87 -4 C-81 -14 -72 -17 -65 -18', rgba(ice, 0.93), 1.6);
-    fill('M-91 1 Q-80 5 -72 1 Q-81 8 -91 4', rgba(midnight, 0.87));
-    line('M-91 -1 L-87 -1 M-87 6 L-82 6.8', rgba(white, 0.93), 1.5);
+    fill('M-47-27Q-13-6-48 28Q-22-8-47-27', rgba(white, 0.72));
+    line('M-39-24Q-26-6-41 18', rgba(white, 0.66), 1.2);
+    line('M-47 21Q-34 10-36-7', rgba(deep, 0.8), 2.1);
+    line('M-87-4C-81-14-72-17-65-18', rgba(ice, 0.93), 1.6);
+    fill('M-91 1Q-80 5-72 1Q-81 8-91 4', rgba(midnight, 0.87));
+    line('M-91-1L-87-1M-87 6L-82 6.8', rgba(white, 0.93), 1.5);
     c.restore();
-    path(c, shape, null, linear(c, 0, -46, 0, 45, [0, white], [0.31, ice], [0.58, blue, 0.48], [1, white]), 1.45);
-    line('M-63 -28 C-28 -56 8 -48 29 -33', rgba(white, 0.75), 2.2);
-    fill('M-51 -29 Q-26 -49 5 -39 Q-26 -40 -37 -30 Q-43 -27 -51 -29', rgba(white, 0.9));
+    path(c, shape, null, linear(c, 0, -46, 0, 45, [[0, white], [0.31, ice], [0.58, blue, 0.48], [1, white]]), 1.45);
+    line('M-63-28C-28-56 8-48 29-33', rgba(white, 0.75), 2.2);
+    fill('M-51-29Q-26-49 5-39Q-26-40-37-30Q-43-27-51-29', rgba(white, 0.9));
     fill('M-25 -27 Q-5 -43 28 -25 Q13 -32 -5 -24 T-25 -27', rgba(ice, 0.45));
     haze(c, -26, -39, 31, 9, white, 0.47, -0.25);
     for (let i = 0; i < 38; i++) {
@@ -186,20 +153,18 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         y = -27 + rand() * 10 + 0.006 * (x + 18) ** 2;
       oval(c, x, y, rand() * 1.45 + 0.2, rand() * 0.75 + 0.18, rgba(ice, 0.38 + rand() * 0.61), x * 0.01);
     }
-    c.save();
-    c.translate(-66, -6);
-    c.scale(0.79, 0.79);
+    saveAt(c, -66, -6, 0, 0.79);
     c.translate(66, 5);
     oval(c, -66, -5, 9.7, 9.3, rgba(midnight));
-    oval(c, -66, -5, 8.7, 8.5, linear(c, -67, -14, -65, 3, [0, white], [0.3, sky], [0.64, deep], [1, white]));
+    oval(c, -66, -5, 8.7, 8.5, linear(c, -67, -14, -65, 3, [[0, white], [0.3, sky], [0.64, deep], [1, white]]));
     oval(c, -66.9, -5, 6.1, 6.2, rgba(black));
     oval(c, -68.4, -7.75, 2.1, 1.66, rgba(white), -0.4);
     oval(c, -63.7, -3.3, 0.99, 0.74, rgba(ice, 0.78));
     c.restore();
     // The thin silver crescents break up the reflection on the gill.
-    fill('M-80 -2 Q-73 15 -52 14 Q-69 19 -80 -2', rgba(ice, 0.59));
-    fill('M-56 -19 Q-36 -19 -45 2 Q-42 -12 -56 -19', rgba(ice, 0.75));
-    line('M-75 -6 Q-77 8 -58 5', rgba(deep, 0.45), 0.86);
+    fill('M-80-2Q-73 15-52 14Q-69 19-80-2', rgba(ice, 0.59));
+    fill('M-56-19Q-36-19-45 2Q-42-12-56-19', rgba(ice, 0.75));
+    line('M-75-6Q-77 8-58 5', rgba(deep, 0.45), 0.86);
     for (let i = 0; i < 32; i++) {
       const u = i * 0.194,
         x = -57 + 11 * cos(u * 3.1),
@@ -258,12 +223,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         p.closePath();
         return p;
       }
-      const film = linear(
-        c,
-        o[0],
-        o[1],
-        o[6],
-        o[7],
+      const film = linear(c, o[0], o[1], o[6], o[7], [
         [0, deep, 0.95],
         [0.14, blue, 0.82],
         [0.28, sky, 0.65],
@@ -274,7 +234,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         [0.79, ice, 0.31],
         [0.91, blue, 0.27],
         [1, sky, 0.09]
-      );
+      ]);
       path(c, section(0, n * 8), film, rim, 1);
       // A curved reflection across the thin film, following the ribs as they flex.
       if (detail) {
@@ -301,13 +261,10 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
       }
       for (let i = 0; i <= n; i += detail ? 1 : 2) {
         const j = i * 8;
-        c.beginPath();
-        c.moveTo(o[j], o[j + 1]);
+        startPath(c, o[j], o[j + 1]);
         curve(c, j);
         const outer = i === 0 || i === n;
-        c.strokeStyle = outer ? spark : bright[i];
-        c.lineWidth = outer ? 1.65 : i % 5 === 0 ? 1.18 : 0.54;
-        c.stroke();
+        outline(c, outer ? spark : bright[i], outer ? 1.65 : i % 5 === 0 ? 1.18 : 0.54);
         if (detail && i % 4 === 0) {
           const u = 0.67 + sin(i * 21.6) * 0.18,
             v = 1 - u;
@@ -372,10 +329,8 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     6
   );
   function fish(c, x, y, scale, dir, angle, alpha, phase, beat, kind = 0) {
-    c.save();
+    saveAt(c, x, y, 0, dir * scale, scale);
     c.globalAlpha = alpha;
-    c.translate(x, y);
-    c.scale(dir * scale, scale);
     c.rotate(angle);
     c.scale(1 - 0.036 * (1 + sin(beat)), kind === 1 ? 0.86 : 1);
     if (scale > 0.37) {
@@ -383,15 +338,11 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
       haze(c, -27, -29, 115, 88, sky, 0.15);
     }
     const sway = 0.065 * sin(beat - 0.8);
-    c.save();
-    c.translate(83, 0);
-    c.rotate(sway * 1.68);
-    c.scale(kind === 1 ? 0.75 : 1, 1);
+    saveAt(c, 83, 0, sway * 1.68, kind === 1 ? 0.75 : 1, 1);
     c.translate(-83, 0);
     caudal(c, beat - 1.55, phase, scale > 0.45);
     c.restore();
-    c.save();
-    c.scale(kind === 1 ? 0.85 : 1, kind === 1 ? 0.71 : 1);
+    saveAt(c, 0, 0, 0, kind === 1 ? 0.85 : 1, kind === 1 ? 0.71 : 1);
     dorsal(c, beat + 0.12, phase + 0.87, scale > 0.45);
     anal(c, beat - 0.51, phase + 0.2, scale > 0.45);
     c.restore();
@@ -399,21 +350,14 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (let i = 0; i < 2; i++) {
       const v = beat - 0.87 * i,
         b = -49 - i * 6;
-      c.beginPath();
-      c.moveTo(b, 28);
+      startPath(c, b, 28);
       c.bezierCurveTo(b + 7, 80 + 10 * sin(v), 40 - i * 34, 114 + 9 * sin(v - 1.3), 135 - i * 47, 115 + 11 * sin(v - 2.6));
       c.bezierCurveTo(36 - i * 33, 114 + 9 * sin(v - 1.3), b + 15, 72 + 10 * sin(v), b + 13, 32);
-      c.fillStyle = linear(c, -42, 44, 95, 98, [0, blue, 0.9], [0.35, ice, 0.76], [1, blue, 0.11]);
-      c.fill();
-      c.lineWidth = 0.85;
-      c.strokeStyle = rgba(dark ? ice : blue, 0.79);
-      c.stroke();
+      fillPath(c, linear(c, -42, 44, 95, 98, [[0, blue, 0.9], [0.35, ice, 0.76], [1, blue, 0.11]]));
+      outline(c, rgba(dark ? ice : blue, 0.79), 0.85);
     }
     c.drawImage(body, -106, -66, 225, 132);
-    c.save();
-    c.translate(-34, 10);
-    c.rotate(0.116 * sin(beat * 1.55));
-    c.scale(0.89 + 0.1 * cos(beat * 1.55), 0.91 + 0.1 * sin(beat * 1.55));
+    saveAt(c, -34, 10, 0.116 * sin(beat * 1.55), 0.89 + 0.1 * cos(beat * 1.55), 0.91 + 0.1 * sin(beat * 1.55));
     c.translate(34, -10);
     wing(c, beat * 1.55 - 0.9, phase, scale > 0.4);
     c.restore();
@@ -464,20 +408,14 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     }
   });
   const sea = layer(w, h, (c) => {
-    c.fillStyle = linear(
-      c,
-      0,
-      0,
-      0,
-      h,
+    rectangle(c, linear(c, 0, 0, 0, h, [
       [0, blue, dark ? 0.27 : 0.24],
       [0.14, blue, 0.078],
       [0.3, paper, 0],
       [0.57, paper, 0],
       [0.83, blue, dark ? 0.09 : 0.11],
       [1, blue, dark ? 0.29 : 0.26]
-    );
-    c.fillRect(0, 0, w, h);
+    ]), 0, 0, w, h);
     haze(c, source, 0, phone ? 225 : 496, phone ? 194 : 244, blue, dark ? 0.43 : 0.22);
     haze(c, source, -24, phone ? 160 : 281, 112, ice, dark ? 0.37 : 0.69);
     haze(c, w * 0.1, h, w * 0.52, 206, blue, dark ? 0.17 : 0.16);
@@ -522,8 +460,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
           thick = (0.5 + rand()) * length * (near ? 0.061 : 0.043);
         const side = rand() < 0.52 ? -1 : 1;
         const tip = ex + 0.28 * bend;
-        c.save();
-        c.translate(root, 6);
+        saveAt(c, root, 6);
         const a = [0, 0, ex * 0.65 + bend, -length * 0.54, ex - bend, -length * 0.7, tip, -length];
         const point = (u, d) => {
           const v = 1 - u,
@@ -547,24 +484,19 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         path(
           c,
           blade(-1, 1),
-          linear(
-            c,
-            0,
-            0,
-            tip,
-            -length,
+          linear(c, 0, 0, tip, -length, [
             [0, dark ? black : deep, op],
             [0.44, dark ? midnight : blue, op],
             [0.78, dark ? deep : sky, op * 0.86],
             [1, blue, op * 0.7]
-          )
+          ])
         );
         path(
           c,
           blade(side, -0.11 * side),
-          linear(c, 0, 0, tip, -length, [0, blue, 0.06], [0.4, blue, 0.27], [0.6, ice, near ? 0.21 : 0.07], [0.73, blue, 0.15], [1, ice, 0.29])
+          linear(c, 0, 0, tip, -length, [[0, blue, 0.06], [0.4, blue, 0.27], [0.6, ice, near ? 0.21 : 0.07], [0.73, blue, 0.15], [1, ice, 0.29]])
         );
-        path(c, blade(-side), null, linear(c, 0, 0, tip, -length, [0, sky, 0], [0.7, blue, near ? 0.55 : 0.21], [1, ice, 0.55]), 1.25);
+        path(c, blade(-side), null, linear(c, 0, 0, tip, -length, [[0, sky, 0], [0.7, blue, near ? 0.55 : 0.21], [1, ice, 0.55]]), 1.25);
         if (near) {
           path(c, blade(0.07), null, rgba(sky, 0.36), 0.79);
           for (let j = 0; j < 8; j++) {
@@ -591,11 +523,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
       0,
       49,
       49,
-      radial(
-        c,
-        -3,
-        -6,
-        57,
+      radial(c, -3, -6, 0, -3, -6, 57, [
         [0, blue, 0.012],
         [0.52, blue, 0.05],
         [0.73, blue, 0.16],
@@ -603,24 +531,24 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
         [0.87, blue, 0.57],
         [0.94, ice, 0.89],
         [1, white, 0.84]
-      )
+      ])
     );
     const ball = new Path2D();
     ball.arc(0, 0, 49, 0, tau);
-    path(c, ball, null, linear(c, -11, -49, 17, 49, [0, white], [0.23, ice, 0.8], [0.54, blue, 0.54], [0.8, ice], [1, white]), 2.3);
+    path(c, ball, null, linear(c, -11, -49, 17, 49, [[0, white], [0.23, ice, 0.8], [0.54, blue, 0.54], [0.8, ice], [1, white]]), 2.3);
     path(
       c,
-      'M-41 -9 C-36 -43 1 -54 27 -32 C0 -38 -22 -23 -41 -9',
-      linear(c, -12, -43, -3, -10, [0, white, 0.95], [0.42, white, 0.49], [1, white, 0.05])
+      'M-41-9C-36-43 1-54 27-32C0-38-22-23-41-9',
+      linear(c, -12, -43, -3, -10, [[0, white, 0.95], [0.42, white, 0.49], [1, white, 0.05]])
     );
-    path(c, 'M-35 21 Q0 57 37 15 Q23 48 -11 43 Q-28 39 -35 21', rgba(ice, 0.59));
+    path(c, 'M-35 21Q0 57 37 15Q23 48-11 43Q-28 39-35 21', rgba(ice, 0.59));
     haze(c, -16, -29, 27, 17, white, 0.6, -0.6);
     oval(c, -20, -30, 13, 5.7, rgba(white, 0.99), -0.6);
     oval(c, -34, -16, 3.8, 5.4, rgba(white, 0.95), 0.39);
     oval(c, 23, 32, 8, 2.6, rgba(white, 0.86), -0.65);
     oval(c, 38, -9, 2.1, 6.6, rgba(ice, 0.79), -0.28);
     oval(c, 8, -33, 3.7, 2.8, rgba(ice, 0.75));
-    path(c, 'M-45 0 Q-44 27 -17 40 Q-38 34 -45 0', rgba(white, 0.88));
+    path(c, 'M-45 0Q-44 27-17 40Q-38 34-45 0', rgba(white, 0.88));
     jewel(c, -26, -35, 7, 0.98);
   });
 
@@ -641,8 +569,8 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     c.translate(5, 35);
     path(
       c,
-      'M1 0 C19 -24 42 -26 76 -6 Q92 1 124 -21 Q108 -3 127 17 Q99 7 80 5 C42 13 27 30 1 0 M33 -14 Q56 -30 75 -5 M46 10 Q66 19 75 4',
-      linear(c, 0, -18, 0, 18, [0, dark ? ice : deep], [0.66, blue], [1, dark ? sky : deep])
+      'M1 0C19-24 42-26 76-6Q92 1 124-21Q108-3 127 17Q99 7 80 5C42 13 27 30 1 0M33-14Q56-30 75-5M46 10Q66 19 75 4',
+      linear(c, 0, -18, 0, 18, [[0, dark ? ice : deep], [0.66, blue], [1, dark ? sky : deep]])
     );
   });
   const shoalBack = Array.from({ length: phone ? 5 : 12 }, (_, i) => {
@@ -704,8 +632,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
   function orb(c, x, y, r, alpha) {
     if (alpha <= 0.005) return;
     const s = r * 1.46;
-    c.globalAlpha = clamp(alpha);
-    c.drawImage(bubble, x - s, y - s, 2 * s, 2 * s);
+    layerAt(c, bubble, clamp(alpha), x - s, y - s, 2 * s, 2 * s);
   }
   return function draw(ctx, t, p) {
     const c = ctx;
@@ -725,38 +652,26 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     }
     const drift = p.dx * p.power,
       lift = p.dy * p.power;
-    c.globalAlpha = 0.88 + 0.12 * sin(0.56 * t);
-    c.drawImage(beams, -80 + sin(t * 0.19) * 23 + drift * 28, -11 + 7 * lift);
-    c.globalAlpha = 0.95;
-    c.drawImage(surface, -48 + sin(t * 0.32) * 23 + drift * 13, -9 + sin(t * 0.53) * 4 + 3 * lift);
-    c.globalAlpha = 0.34;
-    c.drawImage(surface, -56 + 17 * cos(t * 0.44), -32 + 7 * cos(t * 0.3), w + 118, 167);
-    c.save();
-    c.translate(0, h);
-    c.scale(1, -1);
-    c.globalAlpha = dark ? 0.24 : 0.31;
-    c.drawImage(surface, -53 + sin(0.22 * t) * 18, -6, w + 112, 77);
+    layerAt(c, beams, 0.88 + 0.12 * sin(0.56 * t), -80 + sin(t * 0.19) * 23 + drift * 28, -11 + 7 * lift);
+    layerAt(c, surface, 0.95, -48 + sin(t * 0.32) * 23 + drift * 13, -9 + sin(t * 0.53) * 4 + 3 * lift);
+    layerAt(c, surface, 0.34, -56 + 17 * cos(t * 0.44), -32 + 7 * cos(t * 0.3), w + 118, 167);
+    saveAt(c, 0, h, 0, 1, -1);
+    layerAt(c, surface, dark ? 0.24 : 0.31, -53 + sin(0.22 * t) * 18, -6, w + 112, 77);
     c.restore();
     for (let i = 0; i < 4; i++) {
       const grass = plants[i],
         side = i < 2 ? 1 : -1;
-      c.save();
-      c.translate(side === 1 ? 0 : w, h);
-      c.scale(side, 1);
+      saveAt(c, side === 1 ? 0 : w, h, 0, side, 1);
       const bend = sin(t * 0.65 + i * 1.5) * 0.032 + drift * 0.056 * side;
       c.transform(1, 0, bend, 1, 0, 0);
-      c.globalAlpha = i % 2 ? 0.91 : 0.69;
-      c.drawImage(grass, -7, -grass.height);
+      layerAt(c, grass, i % 2 ? 0.91 : 0.69, -7, -grass.height);
       c.restore();
     }
     for (let i = 0; i < shoalBack.length; i++) {
       const [x, y, size, q] = shoalBack[i];
-      c.save();
-      c.translate(x + sin(0.22 * t + q * 0.17) * 31 + drift * 17, y + sin(0.7 * t + q) * 6 + lift * 9);
-      c.scale(!phone && i < 6 ? 1 : -1, 1);
+      saveAt(c, x + sin(0.22 * t + q * 0.17) * 31 + drift * 17, y + sin(0.7 * t + q) * 6 + lift * 9, 0, !phone && i < 6 ? 1 : -1, 1);
       c.rotate(0.1 * sin(t + q) + (i < 6 ? -0.13 : 0.08));
-      c.globalAlpha = 0.15 + 0.17 * sin(q) ** 2;
-      c.drawImage(fry, -size / 2, -size / 4, size * (1 + 0.07 * sin(5 * t + q)), size / 2);
+      layerAt(c, fry, 0.15 + 0.17 * sin(q) ** 2, -size / 2, -size / 4, size * (1 + 0.07 * sin(5 * t + q)), size / 2);
       c.restore();
     }
     for (const [x, y, r, q] of dust) {
@@ -777,14 +692,14 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
       const x = ax - dir * (phone ? 20 : 52) * sin(glide) + dir * 3 * cos(beat);
       const y = ay + (phone ? 6 : s > 1 ? 10 : 12) * sin(0.59 * time + q) + 1.2 * sin(beat - 0.4);
       const focus = power * (0.35 + 0.65 * exp(-(((ty - y) / (phone ? 235 : 335)) ** 2)));
-      const dx = Math.tanh(((tx - x + dir * s * 86) / reach) * 0.64) * focus;
-      const dy = Math.tanh(((ty - y) / depth) * 0.53) * focus;
+      const dx = tanh(((tx - x + dir * s * 86) / reach) * 0.64) * focus;
+      const dy = tanh(((ty - y) / depth) * 0.53) * focus;
       let X = x + dx * reach;
       const Y = y + dy * depth;
       // Leave space for the trailing fins as the school follows the pointer.
-      if (!phone && ax < 160) X = ax + 70 * Math.tanh((X - ax) / 70);
-      if (s > 1 && X > ax) X = ax + 72 * Math.tanh((X - ax) / 72);
-      if (phone && s > 0.6) X = ax + 30 * Math.tanh((X - ax) / 30);
+      if (!phone && ax < 160) X = ax + 70 * tanh((X - ax) / 70);
+      if (s > 1 && X > ax) X = ax + 72 * tanh((X - ax) / 72);
+      if (phone && s > 0.6) X = ax + 30 * tanh((X - ax) / 30);
       const pitch = angle - 0.053 * cos(0.59 * time + q) + 0.017 * sin(beat) - dy * (s > 0.6 ? 0.087 : 0.136);
       fish(c, X, Y, s, dir, pitch, a, time + q, beat, kind);
     }
@@ -806,11 +721,8 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
     for (const { x, y, age } of p.taps) {
       if (age < 1.1) {
         c.globalAlpha = (1 - age / 1.1) ** 2 * 0.56;
-        c.strokeStyle = rgba(blue);
-        c.lineWidth = 1.5;
-        c.beginPath();
-        c.arc(x, y, 8 + 73 * age, 0, tau);
-        c.stroke();
+        arcPath(c, x, y, 8 + 73 * age);
+        outline(c, rgba(blue), 1.5);
       }
       for (let j = 0; j < 11; j++) {
         const u = age - j * 0.036;
