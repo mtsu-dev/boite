@@ -43,13 +43,26 @@ test('a folded project keeps both names legible as the manual sidebar widens wit
       if (button.getAttribute('aria-expanded') === 'true') button.click();
     })()`);
     await page.waitFor(`document.querySelectorAll('${card} .head .counter').length === 3 && document.querySelector('${row}[aria-expanded=false] .host-name')`);
-    for (const width of [320, 321]) {
+    // Include the minimum width and both sides of each change in header spacing.
+    for (const width of [321, 320, 300, 281, 280, 265, 240, 239, 208]) {
       await page.evaluate(`globalThis.__boiteTest.workspace.machines[0].store.setSidebarWidth(${width})`);
       await page.settleAnimations();
       const names = await page.evaluate<number[]>(`Array.from(document.querySelectorAll('${row} .names > span'), name => name.getBoundingClientRect().width)`);
       expect(names).toHaveLength(2);
-      expect(Math.min(...names)).toBeGreaterThanOrEqual(30);
+      expect(Math.min(...names), `${width}px`).toBeGreaterThanOrEqual(30);
     }
+    // Exercise three-digit counts without creating hundreds of conversations.
+    const fits = await page.evaluate<boolean[]>(`(() => {
+      const head = document.querySelector('${card} .head');
+      const numbers = [...head.querySelectorAll('.counter > .ui-label:last-child')];
+      for (const number of numbers) number.textContent = '201';
+      return numbers.map(number => number.scrollWidth <= number.clientWidth && number.clientWidth > 0
+        && number.getBoundingClientRect().right <= head.getBoundingClientRect().right);
+    })()`);
+    expect(fits).toEqual([true, true, true]);
+    // The menu must leave the last counter clickable even when it wraps below the name.
+    await page.click(`${card} ${id('project-archived-toggle')}`);
+    await page.waitFor(`document.querySelector('${card} ${id('project-archived')} ${id('done-thread')}')`);
   } finally { await page.close(); }
 });
 

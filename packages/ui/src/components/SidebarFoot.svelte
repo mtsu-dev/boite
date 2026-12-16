@@ -256,8 +256,7 @@
     gap: 2px;
     /* The frame already pads the bottom of the window. Centre the controls in the full band. */
     margin-left: var(--frame-gap);
-    margin-bottom: calc(-1 * var(--frame-gap));
-    padding: var(--frame-gap) 0;
+    padding-top: var(--frame-gap);
     user-select: none;
     -webkit-user-select: none;
     --foot-btn: 32px;

@@ -387,7 +387,7 @@
           aria-label={threadDrag.over === dropKey ? fill(strings.threadMove.dropHere, { project: projectName(project) }) : undefined}
         >
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="head" oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>
+          <div class="head" class:collapsed oncontextmenu={(e) => openProjectMenu(e, machine, project, list)}>
             <button
               class="ghost toggle"
               class:grab={projectView.order === 'manual'}
@@ -628,12 +628,18 @@
   /* Reserve the numbers first. Give spare room to their words before stretching the toggle:
      shrinking both from max-content can truncate the project name by a fraction of a pixel. */
   .head :global(.counters) { flex: 1000 0 min-content; max-width: max-content; }
+  /* A folded card adds the total beside the chevron. If the numbers would crowd out the
+     names, let them wrap together. The menu keeps its slot on the first line. */
+  .head.collapsed { height: auto; flex-wrap: wrap; row-gap: 0; padding-right: calc(var(--icon-button-target) + 4px); }
+  .collapsed .toggle { flex: 2 1 min-content; }
+  .collapsed .names { width: 44px; flex: auto; max-width: max-content; }
+  .head.collapsed :global(.counters) { flex-grow: 1; margin-left: auto; }
+  .collapsed .project-actions { position: absolute; right: 2px; top: 3px; margin-right: 0; }
   @container sidebar (max-width: 280px) {
     .toggle { gap: 4px; padding-right: 0; }
     .offline { padding-left: 26px; }
+    .archived-label { display: none; }
   }
-  /* Narrow, the archived count is a row over its fold (ProjectThreadCounters.svelte `place="archived"`), which names it already. */
-  @container sidebar (max-width: 263.98px) { .archived-label { display: none; } }
   /* The menu keeps its slot at the right end even while hidden, so it sits at the same place on every project and
      the counters never move under the pointer. */
   .project-actions {

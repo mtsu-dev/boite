@@ -445,8 +445,8 @@
   /* Clipped for the fold without being a scroll box. */
   .cards { padding-top: 2px; overflow: clip; }
   .list { margin: 0; padding: 0; list-style: none; }
-  .list:last-child > :global(.mochi-entry:last-child) { margin-bottom: var(--separator-gap); }
+  .cards > :global(:last-child) { margin-bottom: var(--separator-gap); }
   /* As the project list's empty line (Sidebar.svelte). */
-  .none { margin: 0; padding: 4px 10px 8px; color: var(--color-muted-foreground); font-size: var(--text-sm); }
+  .none { margin: 0; padding: 4px 10px 0; color: var(--color-muted-foreground); font-size: var(--text-sm); }
   .reordering { cursor: grabbing; }
 </style>

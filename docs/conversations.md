@@ -160,8 +160,9 @@ The conversations already loaded stay available while Boite reloads it.
 When projects on different machines share a name, the machine name follows
 the project name. Click or tap the project name or its arrow to hide or
 show its conversations. A folded project shows the conversation count next
-to its name. The Done count shows finished conversations. Green marks a
-result you have yet to read.
+to its name. On desktop, the other counts move below the name if they
+don't fit beside it. The Done count shows finished conversations. Green
+marks a result you have yet to read.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no conversation runs and nothing
