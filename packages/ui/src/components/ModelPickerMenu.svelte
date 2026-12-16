@@ -302,10 +302,9 @@
   // Focus the frame until search is ready. Phones keep the keyboard closed until tapped.
   $effect(() => {
     if (!popover.open) return;
-    // A late model list mounts the search field. Keep the user's focus in an open account menu.
-    const target = searchable && searchBox ? searchBox : menu;
-    if (menu && menu !== document.activeElement && menu.contains(document.activeElement)) return;
-    focusInitial(target, menu);
+    // A late search field may take focus from a provider tile, but never from the open account list.
+    if (menu?.querySelector('.accounts')) return;
+    focusInitial(searchable && searchBox ? searchBox : menu, menu);
   });
 
   /**
