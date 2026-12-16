@@ -161,7 +161,7 @@ test('a parent row counts its remote subagent before opening the conversation an
     expect(remote.members(threadId)[0]?.thread.title).toBe(thread.title);
     expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
 
-    // Restoring a parent before its remote archive arrives must not revive the wait.
+    // A retirement ends the wait before the remote machine acknowledges it.
     await report(true);
     const counting = () => workingChildren(remote.members(threadId).map(agent => agent.thread)).get(threadId);
     expect(counting()?.count).toBe(1);

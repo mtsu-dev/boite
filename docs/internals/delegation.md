@@ -165,7 +165,8 @@ in the parent's summary. The list adds those to the subagents it sees locally.
 An idle child counts once while any pull request watch awaits its first read,
 runs checks or sits in the merge queue. A failed read keeps the last known
 state. If the first read never succeeds, the child counts until the watch
-ends. Listening for reviews alone does not count.
+ends. Listening for reviews alone does not count. An interrupted background
+wait takes precedence over a PR watch and takes the idle child out of the count.
 
 Only an active turn (`working`) spins its ring; passive waits never spin and
 pulse their own glyph beside the elapsed clock instead (the bot chip while

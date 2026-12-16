@@ -23,7 +23,7 @@
  * that takes it back from a visible page (battery saver turned on meanwhile)
  * reads as a refusal.
  *
- * A delegated agent stopped on a card is the user's turn. A machine whose core
+ * A delegated agent stopped on a card or only watching a PR lets the screen sleep. A machine whose core
  * predates `WorkingChildren.blocked` reports its children without it: they
  * then count as working, and the screen stays lit while they wait.
  */

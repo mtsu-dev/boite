@@ -83,8 +83,8 @@ export function subagentWorking(thread: ThreadSummary): boolean {
  * A parent's delegated agents still at work, a turn under way or a wait on
  * background work or PR checks, and when the first of them started (null before
  * any has); `asking`, those waiting on the user, busy or not; `blocked`, those
- * of `count` whose turn stopped on the user (a permission or a plan card),
- * missing from older cores. One that asks without stopping still works.
+ * of `count` waiting on a user card or solely on PR checks or the merge queue.
+ * They let the screen sleep. Older cores can omit `blocked`.
  * `timed` of them have a known start and `startSum` adds those starts, so
  * `timed * now - startSum` is the time they have worked together; both are
  * missing from older cores.
@@ -119,6 +119,7 @@ export function workingChildren(threads: readonly ThreadSummary[]): Map<ThreadId
     if (!parent || thread.archived) continue;
     const busy = subagentWorking(thread), asks = needsUser(thread);
     if (!busy && !asks) continue;
+    const blocked = thread.status === 'waiting' || (busy && !threadBusy(thread));
     const held = parents.get(parent) ?? { count: 0, since: null, asking: 0, blocked: 0, timed: 0, startSum: 0 };
     const wait = thread.backgroundWait;
     const waitingSince = wait?.state === 'waiting' ? wait.since : thread.status === 'idle' ? thread.requestSince : null;
@@ -127,7 +128,7 @@ export function workingChildren(threads: readonly ThreadSummary[]): Map<ThreadId
       count: held.count + (busy ? 1 : 0),
       since: started === null ? held.since : held.since === null ? started : Math.min(held.since, started),
       asking: held.asking + (asks ? 1 : 0),
-      blocked: (held.blocked ?? 0) + (thread.status === 'waiting' ? 1 : 0),
+      blocked: (held.blocked ?? 0) + (blocked ? 1 : 0),
       timed: (held.timed ?? 0) + (started === null ? 0 : 1),
       startSum: (held.startSum ?? 0) + (started ?? 0)
     });

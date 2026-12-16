@@ -8,7 +8,7 @@ import type { Store } from './store.svelte';
  * answer once it is given.
  */
 
-/** A subagent at work, or waiting on its own background work, and not an agent's upkeep: the "Waiting on" line counts it. */
+/** The "Waiting on" line counts active subagents and those waiting on background work or PR checks. It excludes upkeep. */
 export function inStrip(store: Store, agent: DelegatedAgent): boolean {
   return subagentWorking(agent.thread) && !upkeepOf(store).has(agent.thread.id);
 }

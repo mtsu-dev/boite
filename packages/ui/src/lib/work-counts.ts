@@ -85,7 +85,7 @@ export function threadsAndMochisAtWork(stores: readonly Store[], mochis: boolean
 }
 
 /**
- * The subagents at work on every machine: each delegated thread mid-turn or waiting on its own background work, as its
+ * Each delegated thread mid-turn or waiting on background work or PR checks on any machine, as its
  * parent's row counts it (contracts workingChildren). Left out: a mochi's helper (its desk or the Threads count show
  * it), anything under an incognito conversation (it stays on its own screen), and an archived project's helpers.
  * The rail's Threads button and the phone's Threads tab show it beside threadsAtWork.
