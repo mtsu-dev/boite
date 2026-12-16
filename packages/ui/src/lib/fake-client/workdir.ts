@@ -1,5 +1,5 @@
 /** A thread's working directory: files, git, the panel and published artifacts. */
-import { ARTIFACT_MAX_BYTES, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, experimentRefusal, validDesignId, validDesignSlug, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
+import { ARTIFACT_MAX_BYTES, browserTabFor, ATTACHMENT_MAX_BYTES, DEVICE_SECRET_DIRS, DEVICE_SECRET_FILE, PANEL_SURFACE_KINDS, experimentRefusal, validDesignId, validDesignSlug, ProofInputError, RpcErrorCode, VIEW_BLOCK_MAX_BYTES, VIEW_DEFAULT_HEIGHT,
   VIEW_MAX_BYTES, VIEW_TITLE_MAX, chatPreviewSizeProblem, deviceBound, proofMessage, proofPart, viewDocument, viewTitleOf,
   type FileContent, type FileEntry, type GitChange, type GitDiff, type GitStatus, type Message, type MessagePart, type PanelSurface, type Thread, type ToolDocument } from '@boite/contracts';
 import { RpcFailure } from '../client';
@@ -200,7 +200,7 @@ export function checkSurface(ctx: FakeContext, thread: Thread, surface: PanelSur
   return { kind: kind as 'trace' | 'tasks' };
 }
 
-export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'browser.command'>) {
+export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'browser.command' | 'browser.remoteStatus'>) {
   const snapshots = ctx.artifacts;
   async function publish(threadId: string, source: string | undefined, parts: MessagePart[]): Promise<Message> {
     const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
@@ -363,9 +363,18 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
       const target = question?.threadId !== thread.id ? undefined : question.open !== undefined ? { kind: 'browser' as const, url: question.open.url } : question.decision?.review;
       if (target === undefined) throw refusal(`questions.openPage: ${questionId} is not a pending question with a page`);
       const surface = checkSurface(ctx, thread, target);
-      if (surface.kind === 'browser') await all()['browser.command']({ threadId: thread.id, action: { kind: 'open', url: surface.url, manual: true } });
-      else ctx.emitToThread(thread.id, 'panel.requested', { threadId: thread.id, surface, at: ctx.now() });
-      return { ok: true as const };
+      if (surface.kind !== 'browser') {
+        ctx.emitToThread(thread.id, 'panel.requested', { threadId: thread.id, surface, at: ctx.now() });
+        return { ok: true as const };
+      }
+      // As the core: the agent's tab already on that page comes forward, else a new tab opens.
+      const found = browserTabFor((await all()['browser.remoteStatus']({ threadId: thread.id })).tabs, surface.url);
+      if (found) {
+        await all()['browser.command']({ threadId: thread.id, tabId: found.tabId, action: { kind: 'activate' } });
+        return { ok: true as const, tabId: found.tabId };
+      }
+      const { tabId } = await all()['browser.command']({ threadId: thread.id, action: { kind: 'open', url: surface.url, manual: true } });
+      return { ok: true as const, ...(tabId ? { tabId } : {}) };
     },
     'git.status': async (params) => {
       const thread = ctx.thread(params.threadId);

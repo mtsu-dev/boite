@@ -219,15 +219,16 @@ export interface QuestionsRpcMethods {
     result: { ok: true };
   };
   /**
-   * Open a pending question's page (`open`) as a new tab of its conversation's
-   * browser. The core reads the address from the question, so a paired phone
-   * subscribed to the conversation opens it without `panel.open`'s surfaces.
-   * A decision card opens its `review` the same way: a page as a tab, a file
-   * or the changes on the conversation's panel.
+   * Open a pending question's page (`open`) in its conversation's browser:
+   * the tab already on that page (`browserTabFor`), else a new one. The core
+   * reads the address from the question, so a paired phone subscribed to the
+   * conversation opens it without `panel.open`'s surfaces. A decision card
+   * opens its `review` the same way: a page as a tab, a file or the changes
+   * on the conversation's panel. `tabId` names the tab a page went to.
    */
   'questions.openPage': {
     params: { threadId: ThreadId; questionId: RequestId };
-    result: { ok: true };
+    result: { ok: true; tabId?: string };
   };
   /** Resolve a pending question without an answer, a steer or a new user message. */
   'questions.skip': {

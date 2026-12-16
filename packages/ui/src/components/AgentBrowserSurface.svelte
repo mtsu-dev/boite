@@ -2,7 +2,7 @@
   import { errorText } from '../lib/errors';
   import { untrack } from 'svelte';
   import { AppWindow, ChevronDown, Cookie, EyeOff, Globe, LoaderCircle, Plus, TriangleAlert, X } from '@lucide/svelte';
-  import { BROWSER_TABS_PER_THREAD, browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
+  import { BROWSER_TABS_PER_THREAD, BROWSER_USER_HOLD_MS, browserProfilesOf, DEFAULT_BROWSER_PROFILE, PRIVATE_BROWSER_PROFILE, REMOTE_WATCH_EVERY_MS, type AgentBrowserStatus, type AgentBrowserTab } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { liveViews, machineName } from '../lib/live-view.svelte';
@@ -13,6 +13,7 @@
   import RemoteBrowser from './RemoteBrowser.svelte';
   import AgentNativeView from './AgentNativeView.svelte';
   import { agentHost } from '../lib/agent-browser-host.svelte';
+  import { browserPicks } from '../lib/agent-browser-watch.svelte';
   import Menu from './Menu.svelte';
 
   /**
@@ -25,8 +26,10 @@
 
   let status = $state.raw<AgentBrowserStatus | null>(null);
   let failure = $state('');
-  /** The tab picked in the strip; absent or closed, the agent's active one. */
+  /** The tab picked in the strip, opened by a question's Open or driven by hand; absent or closed, the agent's active one. */
   let picked = $state<string | null>(null);
+  /** When the user last clicked in the page: until `BROWSER_USER_HOLD_MS` later, an agent's show leaves the view on it. */
+  let drivenAt = -Infinity;
 
   const key = $derived(store.threadKey(threadId));
   // On the machine that runs the browser nothing leaves it: no cover to lift.
@@ -131,6 +134,20 @@
     }
   }
   function pick(tab: AgentBrowserTab) { picked = tab.tabId; drafting = false; failure = ''; }
+  // A question's Open names the tab it showed: the view stays there while the agent works in another.
+  $effect(() => {
+    const asked = browserPicks[key];
+    if (!asked) return;
+    untrack(() => { picked = asked; drafting = false; failure = ''; delete browserPicks[key]; });
+  });
+  /**
+   * A click in the page makes its tab the user's: the agent acting in another
+   * tab no longer swaps the view, and with it the keyboard, from under them.
+   */
+  function drive(event: PointerEvent) {
+    if (drafted || !watched || !(event.target instanceof Element) || !event.target.closest('[data-agent-browser-view]')) return;
+    picked = watched.tabId; drivenAt = performance.now();
+  }
   /** The strip is one stop for Tab: the arrows, Home and End move along it and show the tab they land on. */
   function tabKeys(event: KeyboardEvent) {
     const from = tabs.findIndex((tab) => tab.tabId === watched?.tabId), last = tabs.length - 1;
@@ -155,7 +172,8 @@
       const off = client.on('browser.remoteChanged', (event) => {
         if (stopped || event.threadId !== id) return;
         received = true;
-        if (event.show && event.live) { picked = null; drafting = false; }
+        // An agent's show brings its tab forward, unless the user is busy in the page on screen.
+        if (event.show && event.live && performance.now() - drivenAt >= BROWSER_USER_HOLD_MS) { picked = null; drafting = false; }
         status = { available: status?.available ?? true, ...(status?.reason ? { reason: status.reason } : {}), live: event.live, tabs: event.tabs };
         failure = '';
       });
@@ -175,7 +193,7 @@
   });
 </script>
 
-<section class="agent-browser" data-testid="agent-browser-surface" aria-label={strings.rightPanel.browser}>
+<section class="agent-browser" data-testid="agent-browser-surface" aria-label={strings.rightPanel.browser} onpointerdowncapture={drive}>
   {#if lockedBy(store.policy, 'agentBrowser')}
     <div class="empty" data-testid="agent-browser-policy">
       <AppWindow size={20} strokeWidth={1.75} />
@@ -272,8 +290,10 @@
             </div>
           {/if}
         {/snippet}
+        <div class="view" data-agent-browser-view>
         {#if native && watched.view}<AgentNativeView view={watched.view} url={watched.url} search={policySearch(store.policy)} below={health} />
         {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} below={health} />{/if}
+        </div>
       {/key}
     {/if}
   {/if}
@@ -283,6 +303,7 @@
   .agent-browser { flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; }
   .empty, .cover, .start { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--color-muted-foreground); }
   .cover { background: var(--color-background); }
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .card { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 340px; width: 100%; padding: 20px; border-radius: var(--radius-lg); background: var(--color-surface-2); color: var(--color-foreground); }
   .card button { min-width: 112px; justify-content: center; margin-top: 4px; }
   p { margin: 0; overflow-wrap: anywhere; }

@@ -386,6 +386,9 @@ real('a viewer on another device watches and drives the tab, and hears it come a
     // The button spans 100..300 × 100..180 CSS pixels.
     await phone.call('browser.remoteInput', { threadId, frameId: small.id, input: { kind: 'tap', x: 200 / small.width, y: 140 / small.height, width: small.width, height: small.height } });
     expect(await evaluate('document.title')).toBe('clicked');
+    // The tab is the viewer's now: the agent's clicks and keys keep off it, its reads still answer, and its active tab stays.
+    expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'press', key: 'Tab' } }))).toThrow(`the user is using browser tab ${tabId}`);
+    expect((await agent.call('browser.command', { threadId, tabId, action: { kind: 'snapshot' } })).value).toBeDefined();
     // A computer's keyboard, mouse and clipboard: keys as key events, a paste, a selection read back.
     await Bun.sleep(150);
     let live = await picture(phone.call('browser.remoteFrame', { threadId, tabId }));

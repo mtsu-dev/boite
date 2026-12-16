@@ -6,6 +6,7 @@ import { liveViews } from '../lib/live-view.svelte';
 import { Store } from '../lib/store.svelte';
 import AgentBrowserSurface from './AgentBrowserSurface.svelte';
 import { agentHost } from '../lib/agent-browser-host.svelte';
+import { browserPicks } from '../lib/agent-browser-watch.svelte';
 import { REMOTE_WATCH_EVERY_MS } from '@boite/contracts';
 
 let app: ReturnType<typeof mount> | undefined, client: FakeClient, store: Store;
@@ -80,6 +81,27 @@ test('nothing streams before Show; Show watches the picked tab, Hide covers it a
   await client.call('browser.command', { threadId: thread, tabId: docs.tabId, action: { kind: 'close' } });
   await client.call('browser.command', { threadId: thread, tabId: shop.tabId, action: { kind: 'close' } }); await settle();
   expect(query('agent-browser-start')).not.toBeNull();
+});
+
+test('the tab the user works in stays on screen while the agent acts in another, and a question\'s Open picks its tab', async () => {
+  const docs = await open('https://example.com/docs');
+  const login = await open('https://shop.example/login');
+  liveViews.show('agent-browser', store.threadKey(thread));
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  const selected = () => [...document.querySelectorAll('[data-testid=agent-browser-tab]')].map(tab => tab.getAttribute('aria-selected'));
+  expect(selected()).toEqual(['false', 'true']);
+  // The user clicks into the sign-in page; the agent goes on in its docs tab, which becomes its active one.
+  query('remote-browser-frame')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  await client.call('browser.command', { threadId: thread, tabId: docs.tabId, action: { kind: 'activate' } }); await settle();
+  expect(selected()).toEqual(['false', 'true']);
+  // Nor does the agent's show take the page from under the hand that just clicked it.
+  await client.call('browser.command', { threadId: thread, tabId: docs.tabId, action: { kind: 'show' } }); await settle();
+  expect(selected()).toEqual(['false', 'true']);
+  // Open on a question names the tab it showed, and the panel goes there.
+  browserPicks[store.threadKey(thread)] = docs.tabId!; await settle();
+  expect(selected()).toEqual(['true', 'false']);
+  expect(browserPicks[store.threadKey(thread)]).toBeUndefined();
+  expect(login.tabId).toBeTruthy();
 });
 
 test('the owner opens a page from a new tab, watches it without a cover and closes it with its ×', async () => {

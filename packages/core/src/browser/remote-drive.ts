@@ -6,6 +6,7 @@ import {
 } from '@boite/contracts';
 import type { Connection } from '../router.ts';
 import { refused } from '../errors.ts';
+import { isUserGesture } from './user-hold.ts';
 import { captureFrame, frameUrl, ViewerStream, type PageInfo, type StreamOptions } from './frames.ts';
 import { DEFAULT_MAX_WIDTH, DEFAULT_QUALITY, MAX_SOCKET_BUFFER_BYTES, PushStream, StreamWire, type Picture, type PushOptions } from './push-stream.ts';
 import { chooseScript, EDITABLE_SCRIPT, KEY_CODES, PAGE_INFO_SCRIPT, selectionScript, tapPickerScript } from './scripts.ts';
@@ -399,6 +400,7 @@ export class RemoteDrive {
       throw refused('refresh the live browser before interacting');
     }
     const tab = this.#context.tabOf(threadId, saved.frame.tabId);
+    if (isUserGesture(input)) tab.userAt = Date.now();
     // The button is held on another tab, the one the viewer showed before: it is let go there,
     // and a release that this ends has nothing left to do on the new tab.
     if (input.kind === 'pointer' && held && held.tab !== tab) {

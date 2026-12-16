@@ -323,6 +323,33 @@ export interface BrowserStuckAction { action: BrowserAction['kind']; since: numb
 export interface BrowserPageHealth { loading: boolean; httpError?: number; failedScripts: number }
 export interface AgentBrowserTab { tabId: string; url: string; title: string; profile: string; profileName?: string; active: boolean; view?: string; stuck?: BrowserStuckAction; health?: BrowserPageHealth }
 /**
+ * The conversation's tab already on the page a question asks the user to open
+ * (`boite ask --open`): the agent usually went there first, so Open shows that
+ * tab rather than a second copy. The same address beats the same path, which
+ * beats the same site; the active tab, then the latest, wins a tie.
+ */
+declare const URL: new (value: string) => { protocol: string; hostname: string; origin: string; pathname: string; search: string };
+export function browserTabFor<T extends Pick<AgentBrowserTab, 'url' | 'active'>>(tabs: readonly T[], url: string): T | undefined {
+  const parse = (value: string) => { try { return new URL(value); } catch { return null; } };
+  const wanted = parse(url);
+  if (!wanted || !/^https?:$/.test(wanted.protocol)) return undefined;
+  type Parsed = NonNullable<ReturnType<typeof parse>>;
+  const site = (one: Parsed) => one.hostname.replace(/^www\./, '');
+  const path = (one: Parsed) => one.pathname.replace(/\/+$/, '');
+  const rank = (tab: T) => {
+    const at = parse(tab.url);
+    if (!at || site(at) !== site(wanted)) return 0;
+    if (at.origin !== wanted.origin || path(at) !== path(wanted)) return 1;
+    return at.search === wanted.search ? 3 : 2;
+  };
+  let best: T | undefined, bestRank = 0;
+  for (const tab of tabs) {
+    const score = rank(tab);
+    if (score > bestRank || (score > 0 && score === bestRank && !best?.active)) { best = tab; bestRank = score; }
+  }
+  return best;
+}
+/**
  * What a viewer shows for a conversation: whether its agent has a browser open
  * (`live`), the tabs, and whether this machine can run one at all. `reason`
  * names what is missing when it cannot, such as no Chromium-based browser found.

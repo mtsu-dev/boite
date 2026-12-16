@@ -139,6 +139,12 @@ export const REMOTE_PRESS_MAX = 64;
  */
 export const REMOTE_WATCH_MS = 15_000;
 export const REMOTE_WATCH_EVERY_MS = 5_000;
+/**
+ * A viewer's click, key or scroll keeps the tab theirs this long: the core
+ * refuses an agent's page actions there, and the panel stays on that tab
+ * when the agent works in another one or asks to show it.
+ */
+export const BROWSER_USER_HOLD_MS = 15_000;
 /** The longest selection a viewer copies; a longer one is cut there and marked. */
 export const REMOTE_SELECTION_MAX = 100_000;
 /** What `browser.remoteSelection` answers: the page's selected text, never a password field's. */
