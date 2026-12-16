@@ -82,6 +82,32 @@ test('the backdrop pauses its Canvas 2D loop at rest and while hidden, skips res
   expect(pending.size).toBe(0);
 });
 
+test('resizing a visible animated canvas repaints it before the next frame without advancing time', () => {
+  const { canvas, getBoundingClientRect } = makeCanvas();
+  const draw = vi.fn<Draw>();
+  const raf = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const running = startBackdrop(canvas, () => draw)!;
+  try {
+    raf.mock.calls[0]![0](16);
+    raf.mock.calls[1]![0](60);
+    const rect = getBoundingClientRect();
+    getBoundingClientRect.mockReturnValue({ ...rect, width: 720 });
+    running.settle();
+    expect(draw).toHaveBeenCalledTimes(3);
+    expect(draw.mock.calls[2]![1]).toBe(draw.mock.calls[1]![1]);
+    running.settle();
+    expect(draw).toHaveBeenCalledTimes(3);
+    expect(raf).toHaveBeenCalledTimes(3);
+
+    running.cover(true);
+    getBoundingClientRect.mockReturnValue(rect);
+    running.settle();
+    expect(draw).toHaveBeenCalledTimes(3);
+  } finally {
+    running.stop();
+  }
+});
+
 test('a backdrop mounted while already at rest draws one still frame to become ready and schedules no animation loop', () => {
   document.documentElement.setAttribute('data-at-rest', '');
   const draw = vi.fn<Draw>();

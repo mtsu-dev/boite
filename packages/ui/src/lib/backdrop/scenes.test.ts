@@ -6,7 +6,7 @@ import { strings } from '../strings';
 test('every illustration in the draw has a labelled picker tile and its own factory', async () => {
   expect(BACKDROP_SCENES).toEqual(Object.keys(strings.settings.backdropScenes));
   const factories = await Promise.all(BACKDROP_SCENES.map(async (id) => (await scenes[id]()).default));
-  expect(new Set(factories).size).toBe(12);
+  expect(new Set(factories).size).toBe(BACKDROP_SCENES.length);
   for (const create of factories) expect(typeof create).toBe('function');
 });
 

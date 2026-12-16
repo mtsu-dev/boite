@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
 import { newMobileThread, toMobileList } from './lib/mobile';
@@ -30,17 +30,27 @@ async function settings(page: BrowserPage, tab: string, control: string) {
   await page.waitFor(`document.querySelector('${id('draft-empty')}')`);
 }
 
-test('the new thread background rides its experiment, follows the pick in Appearance and holds still under reduced motion or a cover', async () => {
+let server: Awaited<ReturnType<typeof startDevUi>>;
+let url: string;
+
+// Warm the source modules once, outside the time allowed for browser interactions.
+beforeAll(async () => {
   const port = await freePort();
-  // The page reads the renderer's own counters, by its source URL.
-  const server = await startDevUi(port);
-  let page: BrowserPage | undefined;
+  server = await startDevUi(port);
+  url = `http://127.0.0.1:${port}/?fake=1&contactNotice=0`;
+}, 60_000);
+afterAll(async () => { await server?.close(); });
+
+async function focusDraft(page: BrowserPage) {
+  // A headless window may start unfocused, which correctly puts the app at rest.
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await page.waitFor(`document.querySelector('${id('draft-empty')}')`);
+}
+
+test('the experiment enables the gallery and backgrounds follow the theme and window material', async () => {
+  const page = await BrowserPage.launch({ url });
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1` });
-    // A headless window may start unfocused, which correctly puts the app at rest.
-    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await page.waitFor(`document.querySelector('${id('draft-empty')}')`);
+    await focusDraft(page);
     expect(await page.evaluate(`${CANVAS} === null`)).toBe(true);
     await page.screenshot(shot('off-desktop'));
 
@@ -78,14 +88,12 @@ test('the new thread background rides its experiment, follows the pick in Appear
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await page.click(id('settings-back'));
     await page.waitFor(CANVAS);
-    // The fake client's project request arrives after the draft mounts.
-    await page.evaluate(`document.querySelector('[data-testid=contact-request-dismiss]')?.click()`);
 
     // A solid sky must still let Grain and the shell's window material show through.
     await settings(page, 'appearance', 'backdrop-neon');
     const opacity = async () => {
-      await page!.waitFor(`${CANVAS}?.hasAttribute('data-ready')`);
-      return page!.evaluate<number>(`(async () => {
+      await page.waitFor(`${CANVAS}?.hasAttribute('data-ready')`);
+      return page.evaluate<number>(`(async () => {
         const canvas = ${CANVAS};
         await Promise.all(canvas.getAnimations().map(a => a.finished));
         return Number(getComputedStyle(canvas).opacity);
@@ -103,14 +111,28 @@ test('the new thread background rides its experiment, follows the pick in Appear
       expect(value).toBeGreaterThan(0);
       expect(value).toBeLessThan(1);
     }
+  } finally {
+    await page.close();
+  }
+}, 60_000);
 
-    for (const scene of SCENES) {
+describe('animated backgrounds', () => {
+  let page: BrowserPage;
+  beforeAll(async () => {
+    page = await BrowserPage.launch({ url, experiments: ['draft-backdrop'] });
+    await focusDraft(page);
+    await settings(page, 'appearance', 'theme-light');
+  }, 60_000);
+  afterAll(async () => { await page?.close(); });
+
+  for (const scene of SCENES) {
+    test(`${scene} fits the draft and responds to time and the pointer`, async () => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
       await settings(page, 'appearance', `backdrop-${scene}`);
       await page.waitFor(`${CANVAS}?.dataset.scene === '${scene}' && ${CANVAS}.hasAttribute('data-ready')`);
-      // On the return from a phone width, floating notices cross the composer
-      // on their way to the desktop corner. Check hit testing after they settle.
-      await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity)
-        .map(a => a.finished.catch(() => null))).then(() => null)`);
+      // Check hit testing once the desktop layout has settled after a phone capture.
+      await page.settleAnimations();
       expect(await page.evaluate(`(() => {
         const canvas = ${CANVAS}.getBoundingClientRect(), chat = document.querySelector('${id('chat')}').getBoundingClientRect();
         const input = document.querySelector('${id('composer-input')}').getBoundingClientRect();
@@ -158,12 +180,19 @@ test('the new thread background rides its experiment, follows the pick in Appear
       await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await Bun.sleep(400);
       await page.screenshot(shot(`${scene}-phone`));
-      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-      await page.waitFor(`document.querySelector('${id('nav-settings')}')`);
-    }
+    }, 30_000);
+  }
+});
+
+test('the background pauses under reduced motion and covers, follows the keyboard and density, and turns off', async () => {
+  const page = await BrowserPage.launch({ url, experiments: ['draft-backdrop'] });
+  try {
+    await focusDraft(page);
+    await settings(page, 'appearance', 'backdrop-echoes');
+    await page.waitFor(`${CANVAS}?.hasAttribute('data-ready')`);
 
     // A device that asks for reduced motion gets one still frame, and the motion back when it stops asking.
-    const frames = () => page!.evaluate<number>(`import('/src/lib/backdrop/engine.ts').then(({ stats }) => stats.frames)`);
+    const frames = () => page.evaluate<number>(`import('/src/lib/backdrop/engine.ts').then(({ stats }) => stats.frames)`);
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await Bun.sleep(300);
     const held = await frames();
@@ -229,7 +258,6 @@ test('the new thread background rides its experiment, follows the pick in Appear
     await settings(page, 'experiments', 'experiment-draft-backdrop');
     expect(await page.evaluate(`${CANVAS} === null`)).toBe(true);
   } finally {
-    await page?.close();
-    await server.close();
+    await page.close();
   }
-}, 180_000);
+}, 60_000);

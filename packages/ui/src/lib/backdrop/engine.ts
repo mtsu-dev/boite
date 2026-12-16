@@ -29,7 +29,7 @@ export interface CalmBox {
 export interface BackdropOptions {
   /** Called once the first frame is on the canvas. */
   ready?: () => void;
-  /** Where the words to keep readable are. The scene is dimmed in an oval around them; the middle of the canvas without it. */
+  /** Dim the scene around the words. Without a box the scene stays undimmed. */
   calm?: () => CalmBox | null;
   /** The block formed by the heading and composer. Keep this part in view when cropping. */
   heart?: () => CalmBox | null;
@@ -92,15 +92,17 @@ export function startBackdrop(canvas: HTMLCanvasElement, create: SceneFactory, o
   const hidden = () => stopped || lost || covered || document.hidden;
   const paused = () => asleep || still.matches || root.dataset['motion'] === 'reduced' || root.hasAttribute('data-at-rest');
 
-  function measure() {
+  function measure(): boolean {
     rect = canvas.getBoundingClientRect();
     const { width, height } = rect;
-    if (!width || !height) return;
+    if (!width || !height) return false;
     density = sharp();
     const pixelsWide = Math.round(width * density);
     const pixelsHigh = Math.round(height * density);
-    if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
-    if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
+    const widthChanged = canvas.width !== pixelsWide;
+    const heightChanged = canvas.height !== pixelsHigh;
+    if (widthChanged) canvas.width = pixelsWide;
+    if (heightChanged) canvas.height = pixelsHigh;
     const phone = width < height * 0.85;
     if (phone !== page.phone) {
       page = layout(phone);
@@ -112,6 +114,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, create: SceneFactory, o
     stats.heart[1] = heart ? heart.y + heart.height / 2 : height / 2;
     frame = frameFor(width, height, stats.heart, page);
     dirty = true;
+    return widthChanged || heightChanged;
   }
 
   function draw() {
@@ -190,8 +193,9 @@ export function startBackdrop(canvas: HTMLCanvasElement, create: SceneFactory, o
   }
 
   function settle() {
-    measure();
-    if (paused() && !hidden()) draw();
+    // Resizing clears the canvas. Repaint before the browser presents this frame.
+    const resized = measure();
+    if (!hidden() && (resized || paused())) draw();
   }
 
   function stir() {
