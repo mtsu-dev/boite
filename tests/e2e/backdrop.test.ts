@@ -189,12 +189,15 @@ test('the background pauses under reduced motion and covers, follows the keyboar
   try {
     await focusDraft(page);
     await settings(page, 'appearance', 'backdrop-echoes');
-    await page.waitFor(`${CANVAS}?.hasAttribute('data-ready')`);
+    await page.waitFor(`${CANVAS}?.dataset.scene === 'echoes' && ${CANVAS}.hasAttribute('data-ready')`);
+    // The end of the draft's entrance repositions the illustration, even when paused.
+    await page.settleAnimations();
 
     // A device that asks for reduced motion gets one still frame, and the motion back when it stops asking.
     const frames = () => page.evaluate<number>(`import('/src/lib/backdrop/engine.ts').then(({ stats }) => stats.frames)`);
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await Bun.sleep(300);
+    await page.waitFor("matchMedia('(prefers-reduced-motion: reduce)').matches");
+    await page.settleAnimations();
     const held = await frames();
     await Bun.sleep(500);
     expect(await frames()).toBe(held);
