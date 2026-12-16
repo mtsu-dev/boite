@@ -1,12 +1,12 @@
 /*
  * Finished features this device can still switch off: former experiments that
- * graduated. They are on by default and their switches live in the Settings
+ * graduated. Most are on by default and their switches live in the Settings
  * page they belong to, not on the Experiments page. A finished experiment
  * needs no switch here: it is on in every build (tagged `release` in
  * contracts' `EXPERIMENT_STAGES`, or gone from it). It gets one only when a person would want it off.
- * Only explicit choices are
- * stored, in `localStorage` under `boite.features` as a JSON object of ids to
- * booleans, so a feature nobody touched follows its default.
+ * Choices live in `localStorage` under `boite.features` as a JSON object of
+ * ids to booleans. Flipping one switch stores every feature's state at that
+ * moment, so a feature follows its default only while no switch was flipped.
  *
  * Like `experiments.ts`, nothing here reaches the core and nothing here
  * imports a feature it gates.
