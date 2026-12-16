@@ -85,7 +85,7 @@ under Breakdown says whether Boite has fetched rates.
 
 ![Account quotas and reset times in Limits](images/settings-limits.png)
 
-[See the Limits tab on a phone](images/phone/limits.png).
+[See Limits on a phone](images/phone/limits.png).
 
 Settings, Limits shows the windows each provider last reported for your
 signed-in accounts, such as 5 hours and Weekly, with their reset times.

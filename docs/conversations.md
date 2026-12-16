@@ -412,7 +412,7 @@ replaced.
 
 ## Export a conversation
 
-Choose Export in the conversation or mochi menu, or Export conversation in the
+Choose Export... in the conversation or mochi menu, or Export conversation in the
 Command Palette. Pick Markdown (.md) or HTML (.html), then Download. On desktop,
 Download saves to your Downloads folder and shows the saved path. HTML opens
 offline in a browser. When Markdown is selected, Copy Markdown puts the text on

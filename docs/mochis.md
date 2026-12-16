@@ -500,7 +500,7 @@ On the machine it left, its brain folder is renamed, not deleted.
 
 ## Merge mochis into one
 
-Right-click a mochi in the sidebar and pick Merge into one, or press and hold
+Right-click a mochi in the sidebar and pick Merge into one…, or press and hold
 it on a phone's Mochis screen. Check the mochis that go together, give the
 merged mochi a name and press Merge. The screen shows before the click what the
 merged mochi gets, and how many mochis you will have after. With a single

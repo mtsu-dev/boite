@@ -95,8 +95,8 @@ move the card from In review to Done to confirm the result.
 The board lists a project's cards in four columns: To do, In progress, In
 review and Done. Every conversation of the project shows the same board.
 
-1. Open the panel menu in the conversation header and choose Project board, under
-   Tools, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
+1. Open the panel menu in the conversation header and choose Project board, below
+   the divider, on a desktop or a phone. Ctrl+J also opens the drawer under the chat
    on Project board or Terminal, whichever you used last. Left and Right
    switch between those two tabs.
 2. Press Add a card and write what needs doing.

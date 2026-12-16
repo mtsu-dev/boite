@@ -132,8 +132,9 @@ lower version number than Nightly. Boite waits for a version that can
 read the data already on the server.
 
 If a server followed Nightly without an explicit choice, it moves to
-Release and waits for a compatible build. If you explicitly set Nightly
-in the server's channel file, Boite keeps that choice.
+Release and waits for a compatible build. If you chose Nightly yourself,
+with the channel buttons or `boite server channel nightly --yes`, Boite
+keeps that choice.
 
 Docker follows its image tag (`latest` or `nightly`). The Android server
 follows its app setting. Neither shows the server channel buttons.

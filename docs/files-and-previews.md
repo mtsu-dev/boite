@@ -81,7 +81,7 @@ step and its image.
 ## Links in answers
 
 Open a Markdown link to read the rendered page in the [panel](panel.md#changes-and-files).
-A link to a particular line shows the source alongside the page.
+A link to a particular line shows the source and the page together.
 
 ![The Files tab with a filter for loaded rows and a project README](images/panel-files-desktop.png)
 
