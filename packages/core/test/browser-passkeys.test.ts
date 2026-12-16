@@ -12,11 +12,18 @@ const { real } = browserFixture;
 const SIGN_IN = `<!doctype html><title>Passkey</title>
 <button id="pop" onclick="window.open('/popup', 'signin', 'width=400,height=300')">Sign in in a window</button>`;
 
+/** A sign-in window that asks for a passkey from its first script, before the core could have adopted it as a tab. */
+const POPUP = `<!doctype html><title>Popup</title><script>
+window.early = navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), timeout: 600000, rpId: location.hostname,
+  allowCredentials: [{ type: 'public-key', id: new Uint8Array(16), transports: ['internal', 'hybrid'] }] } }).then(() => 'resolved', error => error.name);
+</script>`;
+
 let site: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
   site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: request => {
     const path = new URL(request.url).pathname;
-    if (path === '/' || path === '/popup') return new Response(SIGN_IN.replace('<title>Passkey', path === '/' ? '<title>Passkey' : '<title>Popup'), { headers: { 'content-type': 'text/html' } });
+    if (path === '/') return new Response(SIGN_IN, { headers: { 'content-type': 'text/html' } });
+    if (path === '/popup') return new Response(POPUP, { headers: { 'content-type': 'text/html' } });
     return new Response('missing', { status: 404 });
   } });
 });
@@ -55,7 +62,10 @@ const refused = (settled: Settled) => {
 };
 
 real('a passkey request fails at once with NotAllowedError, so a sign-in offers its other ways, and no credential is ever made', async () => {
-  const { agent, owner, threadId, evaluate } = browserFixture;
+  const { agent, owner, threadId, evaluate, harness } = browserFixture;
+  const unrefused: string[] = [];
+  const record = harness.core.logs.record.bind(harness.core.logs);
+  harness.core.logs.record = (level, message, context = {}, at) => { if (context.event === 'browser.passkeys-unrefused') unrefused.push(message); record(level, message, context, at); };
   const command = (action: Record<string, unknown>, tabId?: string) =>
     agent.call('browser.command', { threadId, ...(tabId ? { tabId } : {}), action: action as never });
   const opened = await command({ kind: 'open', url: at('localhost') });
@@ -78,5 +88,11 @@ real('a passkey request fails at once with NotAllowedError, so a sign-in offers 
     if (!popup) await Bun.sleep(50);
   }
   expect(popup).toBeDefined();
+  expect(await evaluate(`Promise.race([window.early, new Promise(resolve => setTimeout(() => resolve('pending'), 5000))])`, popup!.tabId)).toBe('NotAllowedError');
   refused(await evaluate(PROBE, popup!.tabId) as Settled);
+  // The window's page closing ends the session that held it with the tab's own: nothing is left to refuse.
+  await evaluate('window.close()', popup!.tabId);
+  await command({ kind: 'close' }, opened.tabId);
+  await Bun.sleep(300);
+  expect(unrefused).toEqual([]);
 }, 120_000);

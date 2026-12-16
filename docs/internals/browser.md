@@ -158,10 +158,11 @@ that race in the same runs, but nothing made it win. The core's own browser
 now auto-attaches to every new page with `waitForDebuggerOnStart`
 (`Target.setAutoAttach` in `browser/engines.ts`), so Chrome holds the page
 before its first request. When a conversation's tab opened it,
-`browser/popups.ts` sends that profile's override on the session that holds
-it, then `Runtime.runIfWaitingForDebugger`, without waiting for either answer:
-Chrome applies a session's commands in the order they arrive. That session
-stays until the window's own tab has the same override, then detaches. Any
+`browser/popups.ts` sends that profile's override and the refusal of passkey
+requests ([Passkeys](#passkeys)) on the session that holds it, then
+`Runtime.runIfWaitingForDebugger`, without waiting for any answer: Chrome
+applies a session's commands in the order they arrive. That session stays
+until the window closes, since its detach would end the refusal. Any
 other new page, the core's own tabs included, goes on at once. Nothing on that
 path may wait: the page that opened the window is stopped too, its
 `window.open` returning only once the window goes on, and a window that a link
@@ -325,10 +326,17 @@ for `smart-card`, so a credential a site lists for that transport alone still
 waits. A page's `isUserVerifyingPlatformAuthenticatorAvailable()` answers true.
 
 Chrome ends a page's environment when any session of that page detaches, not
-only the one that enabled it: the session `popups.ts` holds a new page with,
-and a viewer's stream once nobody looked for 3 seconds. The tab's session
-sets it again on each `Target.detachedFromTarget` of its target. A tab the
-desktop app hosts keeps its webview's own WebAuthn.
+only the one that enabled it, and a request made before the next setting
+waits as before: with no environment a discoverable request fails with
+`NotSupportedError`, one for a known credential waits. A window a tab opens
+gets the environment on the session that held it, before its first script,
+and that session stays until the window closes. A viewer's stream detaches
+its session once nobody looked for 3 seconds, and the core's own tabs start
+with a hold that detaches: the tab's session sets the environment again on
+each `Target.detachedFromTarget` of its target, all six commands sent at
+once. Measured the same day with a request every 2 ms, 15 detaches in 200 let one
+request through before the next setting. A tab the desktop app hosts keeps
+its webview's own WebAuthn.
 
 ## Processes and profiles
 

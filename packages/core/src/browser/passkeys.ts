@@ -19,16 +19,25 @@
  * `isUserVerifyingPlatformAuthenticatorAvailable()` answers true.
  *
  * Chrome ends the environment of a page when any session of that page
- * detaches, not only the one that enabled it: the session that held a new
- * page (`popups.ts`) and a viewer's stream both do. The tab's own session sets
- * it again each time.
+ * detaches, not only the one that enabled it, and a request made before the
+ * next setting waits as before (15 detaches in 200 with a request every
+ * 2 ms, measured the same day). The session that held a new window
+ * (`popups.ts`) sets it before the window's page runs and stays until the
+ * window closes; a viewer's stream detaches once nobody looks, and the tab's
+ * own session then sets it again.
  */
 import type { DiagnosticLogs } from '../logs.ts';
-import { CdpSessionDetachedError } from './cdp.ts';
+import { type Cdp, CdpSessionDetachedError } from './cdp.ts';
 import type { Tab } from './types.ts';
 
 /** The transports of Chrome's virtual authenticators; `cable` answers a site that names `hybrid`. */
 const TRANSPORTS = ['internal', 'usb', 'nfc', 'ble', 'cable'] as const;
+
+/** Each call of a setting, which Chrome answers in milliseconds: a tab waits for it before its page goes on. */
+const SET_MS = 5000;
+
+/** Chrome's answer to a second authenticator of this computer in one environment. */
+const ONE_INTERNAL = /only supports one internal authenticator/;
 
 const refusing = (transport: string) => ({
   protocol: 'ctap2', transport,
@@ -36,28 +45,47 @@ const refusing = (transport: string) => ({
 });
 
 /**
+ * Sets the environment on one session of a page without waiting between
+ * commands: Chrome applies a session's commands in the order they arrive, so
+ * a request the page makes after them is refused.
+ */
+export function refusePasskeysOn(cdp: Pick<Cdp, 'send'>, sessionId: string): Promise<unknown> {
+  return Promise.all([cdp.send('WebAuthn.enable', { enableUI: false }, sessionId, SET_MS),
+    ...TRANSPORTS.map(transport => cdp.send('WebAuthn.addVirtualAuthenticator', { options: refusing(transport) }, sessionId, SET_MS)
+      // The session that held a window set the page's environment first, and Chrome keeps one authenticator of this computer per environment.
+      .catch((error: unknown) => { if (transport !== 'internal' || !ONE_INTERNAL.test(String(error))) throw error; }))]);
+}
+
+/**
  * From before the tab's page runs to the end of its session, each WebAuthn
  * request of the page and of its frames is refused at once. It settles once
- * the first setting holds; a setting Chrome refused is logged, never the end
- * of the tab's own session. The desktop app's webviews keep their own WebAuthn.
+ * the setting holds; a setting Chrome refused is logged unless another follows,
+ * never the end of the tab's own session. The desktop app's webviews keep their own WebAuthn.
  */
 export function refusePasskeys(tab: Pick<Tab, 'engine' | 'targetId' | 'sessionId' | 'threadId' | 'off'>, logs: Pick<DiagnosticLogs, 'record'>): Promise<void> {
   const { engine: { cdp }, targetId, sessionId } = tab;
   let ended = false;
+  let waiting = 0;
   let queue = Promise.resolve();
-  const set = () => queue = queue.then(async () => {
-    if (ended) return;
-    await cdp.send('WebAuthn.enable', { enableUI: false }, sessionId);
-    await Promise.all(TRANSPORTS.map(transport => cdp.send('WebAuthn.addVirtualAuthenticator', { options: refusing(transport) }, sessionId)));
-  }).catch((error: unknown) => {
-    if (ended || error instanceof CdpSessionDetachedError) return;
-    logs.record('warn', `A browser tab could not refuse passkey requests, which then wait until the page gives up: ${error instanceof Error ? error.message : String(error)}`,
-      { source: 'browser', event: 'browser.passkeys-unrefused', threadId: tab.threadId });
-  });
-  const stop = tab.engine.cdp.on('Target.detachedFromTarget', params => {
+  const set = () => {
+    waiting++;
+    queue = queue.then(() => {
+      waiting--;
+      return ended ? undefined : refusePasskeysOn(cdp, sessionId);
+    }).then(() => {}, (error: unknown) => {
+      // A session that detached between two commands ended what the first set: the next setting does it again.
+      if (ended || waiting || error instanceof CdpSessionDetachedError) return;
+      logs.record('warn', `A browser tab could not refuse passkey requests, which then wait until the page gives up: ${error instanceof Error ? error.message : String(error)}`,
+        { source: 'browser', event: 'browser.passkeys-unrefused', threadId: tab.threadId });
+    });
+  };
+  const stop = cdp.on('Target.detachedFromTarget', params => {
     if (params.sessionId === sessionId) { ended = true; stop(); }
-    else if (params.targetId === targetId) void set();
+    else if (params.targetId === targetId) set();
   });
   tab.off.push(() => { ended = true; stop(); });
-  return set();
+  // A session that detached during the first setting queued another: the tab goes on once the last one holds.
+  const settled = async (): Promise<void> => { const last = queue; await last; if (last !== queue) return settled(); };
+  set();
+  return settled();
 }

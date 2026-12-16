@@ -106,7 +106,7 @@ export class AgentBrowser {
   readonly #popups = new BrowserPopups(this.joining, {
     tabAt: (engine, targetId) => this.#tabAt(engine, targetId),
     full: threadId => this.#full(threadId) !== null,
-    attach: (engine, threadId, targetId, url, ready) => this.#attach(engine, threadId, targetId, url, null, undefined, ready),
+    attach: (engine, threadId, targetId, url) => this.#attach(engine, threadId, targetId, url),
   });
   #announce = new Map<ThreadId, ReturnType<typeof setTimeout>>();
   #closed = false;
@@ -277,7 +277,7 @@ export class AgentBrowser {
 
   // ---------- tabs ----------
 
-  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab, ready?: () => void): Promise<Tab> {
+  async #attach(engine: Engine, threadId: ThreadId, targetId: string, url: string, running: Running | null = null, replacing?: Tab): Promise<Tab> {
     const { sessionId } = await engine.cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true });
     const tab: Tab = {
       id: replacing?.id ?? `browser:${crypto.randomUUID()}`, threadId, engine, targetId, sessionId, url, title: replacing?.title ?? '', titled: 0,
@@ -308,7 +308,6 @@ export class AgentBrowser {
     // request fails at once rather than wait for a dialog headless Chrome cannot draw (`browser/passkeys.ts`).
     await Promise.all([engine.identity && engine.cdp.send('Emulation.setUserAgentOverride', { userAgent: engine.identity.userAgent, userAgentMetadata: engine.identity.metadata }, sessionId).catch(() => {}),
       !engine.hosted && refusePasskeys(tab, this.#core.logs)]);
-    ready?.();
     // Only `browser network` reads response bodies (`Network.getResponseBody`): until it starts, Chromium keeps none for this tab.
     await Promise.all([
       engine.cdp.send('Page.enable', {}, sessionId).then(() => engine.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId).catch(() => {})),
