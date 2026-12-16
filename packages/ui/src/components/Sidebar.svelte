@@ -327,7 +327,7 @@
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
         {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
@@ -342,14 +342,14 @@
       <div class="recent-folds">
         {#if working.length > 0}
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
-            <WindowList items={working} keyOf={entry => `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
+            <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
         {#if snoozed.length > 0}
           <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
-            <WindowList items={snoozed} keyOf={entry => `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+            <WindowList items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
@@ -434,14 +434,14 @@
             <div>
               <SharedProjectThreads store={owner} projectId={project.id} active={!collapsed && !away}>
               {#each draftsHere as draft (draft.id)}<DraftRow {owner} entry={draft} />{/each}
-              <WindowList items={fold.shown} keyOf={thread => `${machine.id}\0${thread.id}`} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(`${machine.id}\0${project.id}`)}>
+              <WindowList items={fold.shown} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id]))}>
                 {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
               </WindowList>
               {#if fold.folded.length}<FoldMore count={fold.folded.length} open={fold.open} ontoggle={() => toggleProjectGroup(entry, 'quiet')} />{/if}
               <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} {controls} {collapsed} {away} place="fold" />
               <div id="{controls}-working" hidden={!workingOpen || lists.working.length === 0} data-testid="project-working">
                 {#if workingOpen && lists.working.length > 0}
-                  <WindowList items={lists.working} keyOf={thread => `${machine.id}\0${thread.id}`} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(`${machine.id}\0${project.id}\0working`)}>
+                  <WindowList items={lists.working} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id, 'working']))}>
                     {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
                   </WindowList>
                 {/if}
