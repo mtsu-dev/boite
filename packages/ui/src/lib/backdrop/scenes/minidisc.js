@@ -226,10 +226,11 @@ const minidisc = ({ w, h, paper, ink, accent, dark, phone }) => {
     hi
   );
 
+  // The two flares fade out at x = +/-246, past the recording itself.
   const streak = layer(
+    520,
     440,
-    440,
-    220,
+    260,
     220,
     (c) => {
       // Highlights disperse across the clear land at the edge of the recording.
@@ -574,6 +575,13 @@ const minidisc = ({ w, h, paper, ink, accent, dark, phone }) => {
     1
   );
 
+  const barsX = phone ? -45 : -54, barsY = phone ? 510 : 145;
+  const barsScale = phone ? 0.65 : 1, barsAngle = phone ? 0 : -0.07;
+  function placeBars(c) {
+    c.translate(barsX, barsY);
+    c.rotate(barsAngle);
+    c.scale(barsScale, barsScale);
+  }
   const bed = layer(w, h, 0, 0, (c) => {
     halo(c, phone ? 213 : w - 140, phone ? 56 : h - 90, phone ? 270 : 663, phone ? 207 : 406, accent, dark ? 0.25 : 0.17);
     // The print runs underneath both the cable and the clear cartridge.
@@ -605,13 +613,7 @@ const minidisc = ({ w, h, paper, ink, accent, dark, phone }) => {
     c.restore();
     halo(c, front[0], front[1], phone ? 257 : 524, phone ? 122 : 273, accent, dark ? 0.14 : 0.115);
     c.save();
-    if (phone) {
-      c.translate(-45, 510);
-      c.scale(0.65, 0.65);
-    } else {
-      c.translate(-54, 145);
-      c.rotate(-0.07);
-    }
+    placeBars(c);
     // Long exposure streaks with a dot screen along the envelope.
     for (let i = 0; i < 23; i++) {
       const n = i / 22;
@@ -644,14 +646,8 @@ const minidisc = ({ w, h, paper, ink, accent, dark, phone }) => {
   for (let i = 0; i < 58; i++) cells.fillRect(0, i * 4.5, 5, 2.8);
   function equalizer(c, t, p, kick) {
     c.save();
-    if (phone) {
-      c.translate(-45, 510);
-      c.scale(0.65, 0.65);
-    } else {
-      c.translate(-54, 145);
-      c.rotate(-0.07);
-    }
-    const x0 = phone ? (p.x + 45) / 0.65 : p.x + 54;
+    placeBars(c);
+    const x0 = (cos(barsAngle) * (p.x - barsX) + sin(barsAngle) * (p.y - barsY)) / barsScale;
     const speed = t * 3.1;
     c.fillStyle = col(ink, 0.55);
     for (let i = 0; i < 117; i++) {

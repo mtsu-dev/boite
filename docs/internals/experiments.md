@@ -358,7 +358,9 @@ and keeps its choice while mounted.
 A Release build excludes the feature. When enabled, the canvas in
 `components/backdrop/DraftBackdrop.svelte` loads the Canvas 2D engine and
 the selected module from `lib/backdrop/scenes.ts` together. Each scene
-prepares its layers once per palette and layout. The engine maps the two
+prepares its layers once per palette and layout. Aqua caches the wave
+density per layout, so the preview and the draft can recolour it without
+recalculating the waves. The engine maps the two
 compositions and pointer positions to the same rectangle, caps pixel
 density at two and softens the area behind the measured heading
 (`data-backdrop-calm`). Passive listeners leave scrolling, typing and

@@ -3,6 +3,55 @@ import { gradient as grad, mix, paint as rgba, rng, sheet as layer } from '../dr
 
 markFeature('boite-feature:draft-backdrop');
 
+// Only the two fixed layouts determine refraction. The picker uses the
+// desktop field too, even when it paints a different palette.
+const densities = new Map();
+function waveDensity(width, height) {
+  const key = `${width}x${height}`;
+  const cached = densities.get(key);
+  if (cached) return cached;
+
+  const step = 0.47, margin = 60;
+  const samples = Math.ceil((width + 2 * margin) / step);
+  // Split sin(u + v) into column and row terms. Keep the column terms
+  // only while building the field, so the inner loop needs no trig calls.
+  function wave(amplitude, frequency, phase = 0) {
+    const row = new Float64Array(samples);
+    const sin = new Float64Array(samples), cos = new Float64Array(samples);
+    for (let i = 0, u = -margin; i < samples; i++, u += step) {
+      sin[i] = Math.sin(u * frequency + phase);
+      cos[i] = Math.cos(u * frequency + phase);
+    }
+    return (offset) => {
+      const c = amplitude * Math.cos(offset), s = amplitude * Math.sin(offset);
+      for (let i = 0; i < samples; i++) row[i] = c * sin[i] + s * cos[i];
+      return row;
+    };
+  }
+  const swellX = wave(18, 0.042), swellY = wave(4, 0.024, Math.PI / 2);
+  const driftX = wave(26, 0.023, Math.PI / 2), driftY = wave(5, 0.065);
+  const rippleX = wave(8, 0.091), rippleY = wave(2.4, 0.091);
+  const density = new Float32Array(width * height);
+  for (let v = -25; v < height + 25; v += 0.42) {
+    const sx = swellX(v * 0.083), sy = swellY(v * 0.19);
+    const dx = driftX(-v * 0.103), dy = driftY(-v * 0.105);
+    const rx = rippleX(v * 0.19), ry = rippleY(v * 0.29);
+    for (let i = 0, u = -margin; i < samples; i++, u += step) {
+      const x = u + sx[i] + dx[i] + rx[i];
+      const y = v + sy[i] + dy[i] + ry[i];
+      if (x < 0 || x >= width - 1 || y < 0 || y >= height - 1) continue;
+      const ix = x | 0, iy = y | 0;
+      const j = iy * width + ix, fx = x - ix, fy = y - iy;
+      density[j] += (1 - fx) * (1 - fy);
+      density[j + 1] += fx * (1 - fy);
+      density[j + width] += (1 - fx) * fy;
+      density[j + width + 1] += fx * fy;
+    }
+  }
+  densities.set(key, density);
+  return density;
+}
+
 /** @type {import('../drawing').SceneFactory} */
 const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
   const { sin, cos, PI, abs, pow, exp, max, min } = Math,
@@ -387,22 +436,7 @@ const aqua = ({ w, h, paper, ink, accent, dark, phone }) => {
   const surface = layer(w + 96, 132, (c) => {
     const ww = c.canvas.width,
       hh = c.canvas.height;
-    const density = new Float32Array(ww * hh);
-    for (let v = -25; v < hh + 25; v += 0.42) {
-      for (let u = -60; u < ww + 60; u += 0.47) {
-        const x = u + 18 * sin(u * 0.042 + v * 0.083) + 26 * cos(u * 0.023 - v * 0.103) + 8 * sin(u * 0.091 + v * 0.19);
-        const y = v + 4 * cos(u * 0.024 + v * 0.19) + 5 * sin(u * 0.065 - v * 0.105) + 2.4 * sin(u * 0.091 + v * 0.29);
-        if (x >= 0 && x < ww - 1 && y >= 0 && y < hh - 1) {
-          const j = (y | 0) * ww + (x | 0),
-            fx = x % 1,
-            fy = y % 1;
-          density[j] += (1 - fx) * (1 - fy);
-          density[j + 1] += fx * (1 - fy);
-          density[j + ww] += (1 - fx) * fy;
-          density[j + ww + 1] += fx * fy;
-        }
-      }
-    }
+    const density = waveDensity(ww, hh);
     const field = c.createImageData(ww, hh);
     for (let j = 0; j < density.length; j++) {
       const v = density[j],

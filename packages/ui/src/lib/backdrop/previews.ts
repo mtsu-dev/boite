@@ -5,7 +5,7 @@ import { watchPalette } from './palette';
 
 markFeature('boite-feature:draft-backdrop');
 
-// Only the two small masks per scene survive closing Appearance. Red stores
+// The picker keeps two small masks per scene across visits. Red stores
 // the ink weight, green the accent. Changing the accent needs no new drawing.
 const masks = new Map<string, ImageData>();
 
