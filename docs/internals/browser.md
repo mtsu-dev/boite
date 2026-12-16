@@ -331,7 +331,7 @@ waits as before: with no environment a discoverable request fails with
 `NotSupportedError`, one for a known credential waits. A window a tab opens
 gets the environment on the session that held it, before its first script,
 and that session stays until the window closes. A viewer's stream detaches
-its session once nobody looked for 3 seconds, and the core's own tabs start
+its session when it closes or once nobody looked for 3 seconds, and the core's own tabs start
 with a hold that detaches: the tab's session sets the environment again on
 each `Target.detachedFromTarget` of its target, all six commands sent at
 once. Measured the same day with a request every 2 ms, 15 detaches in 200 let one

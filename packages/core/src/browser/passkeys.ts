@@ -23,7 +23,7 @@
  * next setting waits as before (15 detaches in 200 with a request every
  * 2 ms, measured the same day). The session that held a new window
  * (`popups.ts`) sets it before the window's page runs and stays until the
- * window closes; a viewer's stream detaches once nobody looks, and the tab's
+ * window closes; a viewer's stream detaches when it ends, and the tab's
  * own session then sets it again.
  */
 import type { DiagnosticLogs } from '../logs.ts';

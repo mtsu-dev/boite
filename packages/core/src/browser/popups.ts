@@ -104,9 +104,9 @@ export class BrowserPopups {
     if (adopted.has(info.targetId) || this.tabs.tabAt(engine, info.targetId)) return;
     adopted.add(info.targetId);
     const { threadId } = opener;
-    // A window given up loses the session that held it, then closes.
+    // A window given up loses the session that held it, then closes; one Chrome already reported gone is not noted.
     const giveUp = () => {
-      this.#release(engine, info.targetId);
+      this.#release(engine, info.targetId, adopted.has(info.targetId));
       return engine.cdp.send('Target.closeTarget', { targetId: info.targetId }).then(() => {}, () => {});
     };
     // Reserve in the event's own turn so a burst of windows sees each other.
