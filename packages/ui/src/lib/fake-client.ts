@@ -707,7 +707,7 @@ export class FakeClient implements ObservableClient {
   #answer(ctx: FakeContext): FakeMethods {
     const threads = threadMethods(ctx);
     const projects = projectMethods(ctx);
-    const coordination = coordinationMethods(ctx);
+    const coordination = coordinationMethods(ctx, threads['threads.archive']);
     const methods: FakeMethods = {
       'core.restart': async () => ({ ok: true as const }),
       'core.shutdown': async () => { ctx.agents.close(); await Promise.all([...ctx.threads.keys()].map(id => ctx.stopTurn(id))); setTimeout(() => this.close(), 25); return { ok: true }; },
@@ -729,7 +729,7 @@ export class FakeClient implements ObservableClient {
       ...capabilityMethods(ctx),
       ...threadStatsMethods(ctx),
       ...agentShapeMethods(ctx),
-      ...forkReturnMethods(ctx),
+      ...forkReturnMethods(ctx, coordination['collaboration.send']),
       ...journalInspectionMethods(ctx),
       ...threadMoveMethods(ctx),
       ...fakeMachineMoveMethods(ctx, threads),

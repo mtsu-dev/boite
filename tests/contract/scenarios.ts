@@ -1173,6 +1173,23 @@ export const SCENARIOS: Record<string, Scenario> = {
     check((await env.call('threads.archive', { threadId: created.id, onlyIfIdle: true })).archived, 'the idle thread was not put away');
     check(!(await env.call('threads.archive', { threadId: created.id, archived: false })).archived, 'the completed thread was not restored');
   },
+  'collaboration.unarchive rechecks access and reopens both Done and archived threads': async (env) => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup, 'organizer');
+    const config = (await env.call('collaboration.get', { threadId })).config;
+    for (const done of [true, false]) {
+      const { id: target } = await thread(env, setup, done ? 'finished' : 'saved');
+      await env.call('threads.archive', { threadId: target, onlyIfIdle: done });
+      const listed = (await env.call('collaboration.archived', { threadId })).find(row => row.id === target);
+      check(listed?.archived === true && (listed.done ?? false) === done, 'missing or misclassified archive');
+      await env.call('collaboration.configure', { threadId, config: { ...config, mode: 'off' } });
+      await refusedWith(env.call('collaboration.unarchive', { threadId, target }), RpcErrorCode.Refused);
+      await env.call('collaboration.configure', { threadId, config });
+      same(await env.call('collaboration.unarchive', { threadId, target }), { id: target }, 'reopened thread');
+      const restored = await summary(env, target);
+      check(!restored.archived && restored.doneAt == null, 'the thread is still archived or Done');
+    }
+  },
   'threads.remove hides conversations and undo restores history and the prior archive state': async (env) => {
     const setup = await echo(env);
     const kept = await thread(env, setup);
