@@ -275,6 +275,8 @@ export class AcpTurn extends TurnParts {
    */
   stopNow(): void {
     if (this.settled || this.#status === 'error') return;
+    // Cancellation can close or reject the prompt before finish() runs.
+    this.output?.finish(false);
     this.#status = 'stopped';
   }
 
@@ -359,7 +361,6 @@ export class AcpTurn extends TurnParts {
   finish(response: PromptResponse): void {
     this.#usage = mapUsage(response.usage ?? null, this.#turnCost());
     if (this.output && this.isStopped && !this.stoppedForQueuedInput) {
-      this.output.finish(false);
       this.stopNow();
       return;
     }

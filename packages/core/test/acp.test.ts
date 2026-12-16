@@ -340,11 +340,16 @@ test('ACP delivers queued input after two completed tools arrive in one write', 
   expect(core.composer.storage.get('inputs', threadId).value?.input.queued ?? []).toEqual([]);
 }, 20_000);
 
-test.each(['a stop', 'a queued message', 'a stop racing an outage'] as const)("Antigravity's notice after %s is not drawn as its answer", async (cause) => {
+test.each([
+  ['a stop', '[cancel-notice]'],
+  ['a queued message', '[cancel-notice]'],
+  ['a stop racing an outage', '[failure-on-stop]'],
+  ['a stop followed by a rejected prompt', '[failure-on-stop] [internal]'],
+] as const)("Antigravity's notice after %s is not drawn as its answer", async (cause, directives) => {
   const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
   const core = harness!.core;
   core.providers.require('acp-fake').quirks = ['antigravity'];
-  const prompt = cause === 'a stop racing an outage' ? '[tool] [failure-on-stop] working' : '[tool] [cancel-notice] working';
+  const prompt = `[tool] ${directives} working`;
   const { id: turnId } = await client.call('turns.start', { threadId, prompt });
   await waitFor(() => fakeLog().includes('waiting for cancel'));
   if (cause !== 'a queued message') expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });

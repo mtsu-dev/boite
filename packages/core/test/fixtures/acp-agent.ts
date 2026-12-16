@@ -880,9 +880,9 @@ const app = agent({ name: 'acp-fake' })
             cancels.set(sessionId, resolve);
           });
           cancels.delete(sessionId);
-          if (instructions.includes('[failure-on-stop]')) {
+          if (directive === 'failure-on-stop') {
             await say('Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE');
-            return { stopReason: 'end_turn' };
+            break;
           }
           await say('\n\n');
           await say('The request was cancelled ');
