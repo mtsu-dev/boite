@@ -110,6 +110,15 @@ test('a view published during a turn is drawn at the end of the finished answer,
         await page.evaluate('document.querySelector("[data-testid=inline-view-collapse]").click()');
         await page.waitFor('!document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")');
 
+        // Escape leaves full screen even after a click in the page took the keyboard into its frame.
+        await page.evaluate('document.querySelector("[data-testid=inline-view-expand]").click()');
+        await page.waitFor('document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")');
+        const inside = await page.evaluate<{ x: number; y: number }>('(() => { const r = document.querySelector("[data-testid=inline-view] iframe").getBoundingClientRect(); return { x: r.left + 8, y: r.bottom - 8 }; })()');
+        for (const type of ['mousePressed', 'mouseReleased'] as const) await page.send('Input.dispatchMouseEvent', { type, ...inside, button: 'left', clickCount: 1 });
+        await page.waitFor('document.activeElement === document.querySelector("[data-testid=inline-view] iframe")');
+        for (const type of ['rawKeyDown', 'keyUp'] as const) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.waitFor('!document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")', 5_000);
+
         // Play again loads the page afresh, on an address of its own.
         await page.evaluate('document.querySelector("[data-testid=inline-view-replay]").click()');
         await page.waitFor(`${READY} && document.querySelector("[data-testid=inline-view] iframe").src.split("#")[0] !== ${JSON.stringify(address.split('#')[0])}`);
