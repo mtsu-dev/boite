@@ -3,7 +3,7 @@
  * its edges, each step's route and progress. Pure, so the layout rules are
  * tested without a DOM.
  */
-import { loopBody, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
+import { SKIPPED_ON_REQUEST, loopBody, unchangeable, workflowHeld, workflowLevels, type DelegationProfile, type Usage, type WorkflowCondition, type WorkflowInstance, type WorkflowNode, type WorkflowRun, type WorkflowStepPlan, type WorkflowStepStatus } from '@boite/contracts';
 import { formatTokens } from './format';
 import { fill, strings } from './strings';
 import { totalTokens } from './usage';
@@ -169,6 +169,16 @@ export function isLive(run: WorkflowRun): boolean {
   return run.status === 'running' || run.status === 'paused';
 }
 
+/** The checkpoints that hold a live run: Continue lets the steps after them start. */
+export function heldSteps(run: WorkflowRun): WorkflowNode[] {
+  return isLive(run) ? run.nodes.filter(node => workflowHeld(run, node)) : [];
+}
+
+/** A step Skip may end: it has not started, sits outside any loop, and its run still goes. */
+export function skippable(run: WorkflowRun, node: WorkflowNode): boolean {
+  return run.nodes.includes(node) && unchangeable(run, node.id) === null;
+}
+
 /** Anything a retry could start again. */
 export function retryable(run: WorkflowRun): boolean {
   return run.status !== 'done' && run.nodes.some(node => node.status === 'failed' || node.status === 'stopped' || node.instances.some(inst => inst.status === 'failed' || inst.status === 'stopped'));
@@ -186,6 +196,8 @@ export function shown(value: unknown): string {
  */
 export function workflowDisplay(text: string): string | null {
   if (text === 'Workflow output did not match') return strings.workflow.outputMismatch;
+  const held = /^Workflow "([\s\S]*)" waits after ([\s\S]*)$/.exec(text);
+  if (held) return fill(strings.workflow.checkpointReached, { name: held[1]!, steps: held[2]! });
   const ended = /^Workflow "([\s\S]*)" (finished|failed)$/.exec(text);
   return ended ? fill(ended[2] === 'finished' ? strings.workflow.delivered.done : strings.workflow.delivered.failed, { name: ended[1]! }) : null;
 }
@@ -197,6 +209,7 @@ const REASONS: Record<string, keyof typeof strings.workflow.errors> = {
   'The thread was archived.': 'archived',
   'Conversation deleted': 'deleted',
   'Not started: another step of the run failed': 'notStarted',
+  [SKIPPED_ON_REQUEST]: 'skippedOnRequest',
 };
 const NO_JSON = 'the answer has no ```json block';
 const SPENT = / still did not hold after (\d+) rounds of the loop from /;

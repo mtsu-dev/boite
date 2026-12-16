@@ -253,7 +253,12 @@ test('Douane quotas are native cards grouped by provider, with plan, status, cre
     await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="gateway-quotas"]')).toHaveLength(6));
     expect(document.querySelector('[data-testid="subscription-proxy-dashboard-page"]')).toBeNull();
     const groups = [...document.querySelectorAll<HTMLElement>('[data-testid="gateway-quotas"]')];
-    expect(groups.map(group => group.dataset.provider)).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral', 'openrouter']);
+    expect(groups.map(group => group.dataset.provider)).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral-studio', 'openrouter']);
+    // A route reached with an API key carries its service's mark, on its heading and its rows, under the id its owner gave it.
+    for (const group of groups.slice(4)) {
+      expect(group.querySelectorAll('svg[data-logo]').length).toBe(1 + group.querySelectorAll('[data-testid="usage-limit-provider"]').length);
+      expect(group.querySelector('[data-initial]')).toBeNull();
+    }
     expect(groups[0]!.querySelector('h2')!.textContent).toContain('via Douane');
     const claude = groups[0]!.querySelectorAll('[data-testid="usage-limit-provider"]');
     expect(claude).toHaveLength(2);

@@ -69,6 +69,35 @@ describe('threads.listChanges', () => {
     expect(delta.threads.map(thread => thread.id)).toContain(changed.threadId);
   });
 
+  test('a paged full read fetches rows in batches and rereads each page fresh', async () => {
+    const { client } = await seeded(2000);
+    const db = harness!.core.journal.db;
+    const query = db.query.bind(db);
+    let visibilityQueries = 0;
+    db.query = ((sql: string) => {
+      if (sql.includes('AS incognito_parent')) visibilityQueries += 1;
+      return query(sql);
+    }) as typeof db.query;
+    const first = await client.call('threads.listChanges', { page: true });
+    if (first.kind !== 'full' || !first.next) throw new Error('expected the first of several pages');
+    const firstIds = new Set(first.threads.map(thread => thread.id));
+    const later = (await client.call('threads.list', {})).filter(thread => !firstIds.has(thread.id));
+    const [renamed, archived] = later;
+    if (!renamed || !archived) throw new Error('expected rows left for the next page');
+    await client.call('threads.update', { threadId: renamed.id, title: 'renamed between pages' });
+    await client.call('threads.archive', { threadId: archived.id, archived: true });
+    visibilityQueries = 0;
+    const second = await client.call('threads.listChanges', { page: first.next });
+    db.query = query;
+    if (second.kind !== 'full') throw new Error('expected continuation of the full list');
+    expect(second.next).toBeUndefined();
+    expect(second.threads.find(thread => thread.id === renamed.id)?.title).toBe('renamed between pages');
+    expect(second.threads.map(thread => thread.id)).not.toContain(archived.id);
+    expect(firstIds.size + second.threads.length).toBe(2000);
+    // One query per 128 rows, not one per row.
+    expect(visibilityQueries).toBe(Math.ceil((2001 - firstIds.size) / 128));
+  });
+
   test('a reconnect after one change among two thousand reads that thread alone', async () => {
     const { client, threadId, first } = await seeded(2000);
     expect(first.threads).toHaveLength(2001);

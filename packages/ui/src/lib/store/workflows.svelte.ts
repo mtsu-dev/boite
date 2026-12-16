@@ -1,5 +1,5 @@
 import { secureId } from '../secure-id';
-import type { ProjectId, RpcEvents, ThreadId, WorkflowRun, WorkflowTemplate } from '@boite/contracts';
+import type { ProjectId, RpcEvents, ThreadId, WorkflowControlAction, WorkflowRun, WorkflowTemplate } from '@boite/contracts';
 import type { Client } from '../client';
 import type { StoreContext } from './context';
 
@@ -240,8 +240,8 @@ export class Workflows {
     return this.workflows.some(run => run.nodes.some(node => node.instances.some(inst => inst.threadId === threadId)));
   }
 
-  /** Pause, resume, stop or retry, sent as the run's root: the core refuses a step thread. */
-  async controlWorkflow(run: WorkflowRun, action: 'pause' | 'resume' | 'stop' | 'retry', stepId?: string): Promise<boolean> {
+  /** Pause, resume, stop, retry, continue past a checkpoint or skip a step, sent as the run's root: the core refuses a step thread. */
+  async controlWorkflow(run: WorkflowRun, action: WorkflowControlAction, stepId?: string): Promise<boolean> {
     const client = this.ctx.client;
     if (!client) return false;
     this.workflowsError = null;

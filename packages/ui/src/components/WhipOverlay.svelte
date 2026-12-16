@@ -3,10 +3,13 @@
   import { whip } from '../lib/whip.svelte';
   import { playCrack, closeCrackAudio, primeCrackSound } from '../lib/whip/crack';
   import { shakeWindow, cancelShake } from '../lib/whip/shake';
+  import { recordCrack } from '../lib/whip/tally.svelte';
+  import type { Store } from '../lib/store.svelte';
   import { WhipRope, WHIP, segmentBezier, type Point } from '../lib/whip/physics';
 
   // The frame loop exists only while a rope is visible.
-  let { onerror }: { onerror: (error: unknown) => void } = $props();
+  // `store`: the machine on screen, whose open conversation each crack is counted on.
+  let { store, onerror }: { store: Store; onerror: (error: unknown) => void } = $props();
   let ink = '';
   let outline = '';
   let motion: MediaQueryList;
@@ -96,6 +99,7 @@
       if (cracked) {
         playCrack();
         void shakeWindow().catch(onerror);
+        void recordCrack(store).catch(onerror);
       }
 
       if (current.gone(bounds)) {
