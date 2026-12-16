@@ -158,9 +158,10 @@ If a machine's conversation list is incomplete, press Try again in the list.
 The conversations already loaded stay available while Boite reloads it.
 
 When projects on different machines share a name, the machine name follows
-the project name. Fold a project to hide its conversations. Only while it is
-folded, its heading shows how many conversations it holds, just after the
-project name, on desktop and phone.
+the project name. Click or tap the project name or its arrow to hide or
+show its conversations. A folded project shows the conversation count next
+to its name. The Done count shows finished conversations. Green marks a
+result you have yet to read.
 
 In the Projects view, the projects where something needs you come first.
 Below them, Inactive gathers the projects where no conversation runs and nothing

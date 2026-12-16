@@ -186,7 +186,14 @@
     overflow: hidden;
   }
   /* Opened, the tiles wrap and scroll past three and a half rows, the half row telling there is more: fifty would push the bar off a phone. */
-  .attachments.expanded { flex-wrap: wrap; min-height: calc(8px + 42px); max-height: calc(8px + 3.5 * 42px + 3 * 6px); overflow-y: auto; overscroll-behavior: contain; }
+  .attachments.expanded {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    min-height: calc(8px + 42px);
+    max-height: calc(8px + 3.5 * 42px + 3 * 6px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 
   .attachment, .more {
     position: relative;

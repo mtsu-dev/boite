@@ -835,11 +835,8 @@
     flex: none;
     padding: 8px 20px 16px;
   }
-  /* Centred under the draft's heading: the air above and below is the column's
-     to give, and the horizontal padding is the one the heading uses too. */
-  .composer-wrap.centered {
-    padding: 0 20px;
-  }
+  /* Match the draft heading's inset and let the column centre the pair. */
+  .composer-wrap.centered { padding-block: 0; }
   /* The notice in the box's place keeps the bottom gap; only the strip stays here. */
   .composer-wrap.stopped { padding-bottom: 0; }
   .composer[hidden] { display: none; }
@@ -867,13 +864,8 @@
     box-shadow: var(--composer-rest);
     transition: border-color var(--motion-duration) var(--motion-curve), box-shadow var(--motion-duration) var(--motion-curve);
   }
-  /* The first page on its way is said by the conversation's centre: the box keeps its words at full ink and takes typing. */
-
   /* A card the script focused for a touch screen shows no ring: only a key lights it. */
   .composer:not(.keys):focus-visible { outline: none; }
-
-  /* The strip leaves its own gap. Scrolling the field must not add a partial line of padding. */
-  .composer > :global(.attachments ~ .input-wrap) { --composer-input-top: 0px; }
 
   /* The gap between the card's blocks (ComposerDeck), and the row form of a question in it (ThreadDecision): height, icon box, type. */
   .composer-wrap { --deck-gap: 6px; --dock-row: 28px; --dock-icon: 16px; --dock-type: var(--text-meta); }
@@ -889,14 +881,6 @@
     .composer > :global(.deck) { flex: 0 1 auto; min-height: 0; }
     /* The controls can wrap. Keep a tile row and two lines above their actual height. */
     .composer:has(> :global(.attachments)) { --composer-cap: max(45dvh, var(--bar-height) + 140px); }
-    .composer > :global(.attachments.expanded) { flex-shrink: 1; }
-    /* Reserve the first tile row with its gap (58px) and the card borders (2px).
-       Let the strip scroll before cutting a line in the field. */
-    .composer > :global(.attachments ~ .input-wrap textarea) {
-      --available: calc(var(--composer-cap) - var(--bar-height) - 60px - var(--composer-input-gap, 6px));
-      max-height: min(200px, 30dvh, var(--available));
-      max-height: round(down, min(200px, 30dvh, var(--available)), 1lh);
-    }
   }
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .composer-wrap { --dock-row: 30px; }
