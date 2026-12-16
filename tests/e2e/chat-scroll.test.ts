@@ -584,22 +584,25 @@ for (const phone of [false, true]) {
         wide.dataset.wide = '';
         wide.style.cssText = 'width: 3000px; height: 3000px; flex: none';
         (list.querySelector('.column') ?? list).append(wide);
-        list.scrollTop = 0;
+        // The conversation follows its latest message when the content grows.
+        list.scrollTop = list.scrollHeight;
         const r = list.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       })()`);
-      // The sideways event first; the downward one after it proves the list has handled both.
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX: 240, deltaY: 0 });
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY: 120 });
-      await page.waitFor(`document.querySelector('${list}').scrollTop > 0`);
-      const scrolled = await page.evaluate<{ left: number; top: number }>(`(() => {
+      // Draw the new scroll range before sending input, as in the Windows wheel test above.
+      await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 1 });
+      const top = await page.evaluate<number>(`document.querySelector('${list}').scrollTop`);
+      // Scrolling up confirms the same diagonal stroke reached the list.
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 120, deltaY: -240 });
+      await page.waitFor(`document.querySelector('${list}').scrollTop < ${top}`);
+      const left = await page.evaluate<number>(`(() => {
         const list = document.querySelector('${list}');
         const left = list.scrollLeft;
         // Read before removing: a narrower list clamps its offset back to zero.
         list.querySelector('[data-wide]').remove();
-        return { left, top: list.scrollTop };
+        return left;
       })()`);
-      expect({ list, left: scrolled.left }).toEqual({ list, left: 0 });
+      expect({ list, left }).toEqual({ list, left: 0 });
     }
   }, 30_000);
 }
