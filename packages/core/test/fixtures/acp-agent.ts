@@ -86,7 +86,7 @@ import type {
   Usage,
 } from '@agentclientprotocol/sdk/unstable';
 
-const DIRECTIVE = /\[(agents|background-work|pending-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|cancel-notice|deaf|refuse|internal|crash|noise|big-glog)\]/g;
+const DIRECTIVE = /\[(agents|background-work|pending-work|late-start|tool|documents|big-image|huge-tool|permission|question|thought|usage|compact-usage|compact-quiet|compact-first|usage-held|usage-nosize|late-usage|idle-compact|idle-window|fail-compact|child-usage|slow|cancel-notice|failure-on-stop|deaf|refuse|internal|crash|noise|big-glog)\]/g;
 /** `[mode-switch <id>]`: the agent changes mode on its own before it answers. */
 const MODE_SWITCH = /\[mode-switch ([\w-]+)\]/g;
 const CHUNKS = 3;
@@ -116,6 +116,7 @@ type Directive =
   | 'child-usage'
   | 'slow'
   | 'cancel-notice'
+  | 'failure-on-stop'
   | 'internal'
   | 'deaf'
   | 'refuse'
@@ -870,6 +871,7 @@ const app = agent({ name: 'acp-fake' })
           });
           cancels.delete(sessionId);
           return { stopReason: 'cancelled' };
+        case 'failure-on-stop':
         case 'cancel-notice':
           // Antigravity answers `session/cancel` with a sentence of its own,
           // in message chunks, before the `cancelled` stop reason.
@@ -878,6 +880,10 @@ const app = agent({ name: 'acp-fake' })
             cancels.set(sessionId, resolve);
           });
           cancels.delete(sessionId);
+          if (instructions.includes('[failure-on-stop]')) {
+            await say('Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE');
+            return { stopReason: 'end_turn' };
+          }
           await say('\n\n');
           await say('The request was cancelled ');
           await say('by the client.');

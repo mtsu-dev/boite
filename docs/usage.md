@@ -141,10 +141,12 @@ resume in the banner cancels the automatic resume.
 Subagents also wait for the reset and send their result to the conversation
 that started them. Stopping a subagent or pausing its team cancels its resume.
 
-Claude and Codex try again when the model is at capacity. Antigravity also
-tries again when the account that started the conversation is temporarily
-unavailable. The waits are 30 seconds, 2 minutes and 5 minutes. Stop retrying
-ends the wait.
+Claude and Codex try again when the model is at capacity. Antigravity retries
+temporary account and server failures, lost connections and stream timeouts.
+The waits are 30 seconds, 2 minutes and 5 minutes. Stop retrying ends the wait.
+If the agent already wrote part of the answer or used a tool, Boite asks it
+to continue in the same conversation. Antigravity quota errors use the
+usage limit controls above.
 
 ## The prompt cache timer
 
