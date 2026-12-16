@@ -6,7 +6,7 @@
  * Nothing here runs OpenAI's code: codex-computer-use.live.test.ts does, behind BOITE_E2E_CODEX_CU=1.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { AGENT_ENV, codexComputerUseCallError, RpcErrorCode, type PermissionRequest } from '@boite/contracts';
@@ -530,7 +530,8 @@ describe('boite desktop with Codex Computer Use', () => {
     const state = await cli('app-state', '--app', 'Calculator');
     expect(state.code).toBe(0);
     const path = /image: (.+)\n/.exec(state.out)?.[1];
-    expect(path).toStartWith(join(harness.dataDir, 'boite-computer-use', threadId));
+    // macOS's temporary folder is a symlink (/var -> /private/var): compare real paths.
+    expect(realpathSync(path!)).toStartWith(join(realpathSync(harness.dataDir), 'boite-computer-use', threadId));
     expect(readFileSync(path!).toString('base64')).toBe(PNG);
     expect(state.out).not.toContain(PNG.slice(0, 24));
     const asJson = await cli('app-state', '--app', 'Calculator', '--json');
