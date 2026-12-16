@@ -52,6 +52,7 @@ export const FEATURE_MODULES: Partial<Record<ExperimentId, { ui: string[]; core:
       'packages/ui/src/lib/backdrop/engine.ts',
       'packages/ui/src/lib/backdrop/feature.ts',
       'packages/ui/src/lib/backdrop/palette.ts',
+      'packages/ui/src/lib/backdrop/previews.ts',
       'packages/ui/src/lib/backdrop/scenes.ts',
       'packages/ui/src/lib/backdrop/scenes/neon.js',
       'packages/ui/src/lib/backdrop/scenes/lake.js',

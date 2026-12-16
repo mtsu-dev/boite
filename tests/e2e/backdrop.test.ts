@@ -42,7 +42,6 @@ test('the new thread background rides its experiment, follows the pick in Appear
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await page.waitFor(`document.querySelector('${id('draft-empty')}')`);
     expect(await page.evaluate(`${CANVAS} === null`)).toBe(true);
-    await page.evaluate(`document.querySelector('[data-testid=contact-request-dismiss]')?.click()`);
     await page.screenshot(shot('off-desktop'));
 
     await settings(page, 'experiments', 'experiment-draft-backdrop');
@@ -53,10 +52,19 @@ test('the new thread background rides its experiment, follows the pick in Appear
     // The global control height must not clip a thumbnail or let it cover the next row.
     await page.click(id('nav-settings'));
     await page.click(id('settings-tab-appearance'));
+    await page.click(id('theme-dark'));
     for (const width of [1440, 390]) {
+      if (width === 390) await page.click(id('theme-light'));
       await page.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width === 390 });
       await page.waitFor(`document.querySelectorAll('#settings-backdrop canvas').length === ${SCENES.length}`);
       await page.evaluate(`document.getElementById('settings-backdrop').scrollIntoView({ block: 'center' })`);
+      // Wait for the illustrations themselves, including a palette change on the same picker.
+      await page.waitFor(`[...document.querySelectorAll('#settings-backdrop canvas')].every(tile => {
+        const [r, , , alpha] = tile.getContext('2d').getImageData(tile.width / 2, tile.height / 2, 1, 1).data;
+        return alpha === 255 && (r > 128) === ${width === 390};
+      })`);
+      expect(await page.evaluate(`new Set([...document.querySelectorAll('#settings-backdrop canvas')]
+        .filter(tile => tile.width >= 256 && tile.height >= 174).map(tile => tile.toDataURL())).size`)).toBe(SCENES.length);
       await Bun.sleep(350);
       await page.screenshot(shot(`picker-${width}`));
       expect(await page.evaluate(`[...document.querySelectorAll('#settings-backdrop canvas')].every((tile) => {
@@ -70,6 +78,8 @@ test('the new thread background rides its experiment, follows the pick in Appear
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await page.click(id('settings-back'));
     await page.waitFor(CANVAS);
+    // The fake client's project request arrives after the draft mounts.
+    await page.evaluate(`document.querySelector('[data-testid=contact-request-dismiss]')?.click()`);
 
     // A solid sky must still let Grain and the shell's window material show through.
     await settings(page, 'appearance', 'backdrop-neon');
@@ -96,19 +106,20 @@ test('the new thread background rides its experiment, follows the pick in Appear
 
     for (const scene of SCENES) {
       await settings(page, 'appearance', `backdrop-${scene}`);
-      await page.waitFor(`${CANVAS}?.dataset.scene === '${scene}'`);
-      // Behind the whole column, and never over a control of it.
+      await page.waitFor(`${CANVAS}?.dataset.scene === '${scene}' && ${CANVAS}.hasAttribute('data-ready')`);
+      // On the return from a phone width, floating notices cross the composer
+      // on their way to the desktop corner. Check hit testing after they settle.
+      await page.evaluate(`Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map(a => a.finished.catch(() => null))).then(() => null)`);
       expect(await page.evaluate(`(() => {
         const canvas = ${CANVAS}.getBoundingClientRect(), chat = document.querySelector('${id('chat')}').getBoundingClientRect();
         const input = document.querySelector('${id('composer-input')}').getBoundingClientRect();
         const top = document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2);
         return canvas.width === chat.width && canvas.height === chat.height && !!top?.closest('.composer');
       })()`)).toBe(true);
-      await page.waitFor(`${CANVAS}.hasAttribute('data-ready')`);
       // Built around the heading and the composer together, which sit above the middle of the column: once the
       // screen's entrance has played, the scene's heart is the middle of that block.
       expect(await page.evaluate(`import('/src/lib/backdrop/engine.ts').then(async ({ stats }) => {
-        await Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => null)));
         const drawn = stats.frames;
         while (stats.frames < drawn + 2) await new Promise((next) => setTimeout(next, 30));
         const canvas = ${CANVAS}.getBoundingClientRect();

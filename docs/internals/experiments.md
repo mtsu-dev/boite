@@ -365,11 +365,11 @@ density at two and softens the area behind the measured heading
 controls to the page.
 
 `lib/backdrop/palette.ts` keeps the accent hue and converts the background
-and foreground to grey. The picker uses the same palette to colour two
-rows of thumbnails, one per theme. The red and green channels of
-`lib/backdrop/previews.png` store ink and accent weights. Refresh the strip
-with `bun tests/e2e/backdrop-previews.ts` after changing the illustrations
-or their order.
+and foreground to grey. When the picker scrolls into view,
+`lib/backdrop/previews.ts` draws a still frame from each scene, one per
+animation frame. It keeps only the small ink and accent masks for each
+light or dark composition. A new accent recolours those masks immediately.
+Closing the picker or scrolling away stops pending draws.
 
 The scene eases to a stop after 30 seconds without input. A hidden tab
 or covered draft suspends drawing. Reduced motion and the app's rest
