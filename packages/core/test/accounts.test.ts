@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -564,8 +564,10 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     for (const profile of Object.values(descriptor.profiles)) {
       if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
     }
-    const read = () => existsSync(reads) ? readFileSync(reads, 'utf8').split('\n').filter(Boolean) : [];
+    // macOS can report /private/var for a child started under /var.
+    const read = () => existsSync(reads) ? readFileSync(reads, 'utf8').split('\n').filter(Boolean).map(dir => realpathSync(dir)) : [];
     const account = await signedIn(client, providerId, 'Adopted');
+    const isolationDir = realpathSync(account.isolationDir!);
     const signedOut = await client.call('accounts.add', { providerId, label: 'Signed out' });
     expect(signedOut.status).toBe('unauthenticated');
     expect(harness.core.accounts.require(account.id).identity).toBeNull();
@@ -575,11 +577,11 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     expect(listed.find((entry) => entry.id === account.id)?.identity).toBeNull();
     expect((await updated).status).toBe('ok');
     expect(harness.core.accounts.require(account.id).identity).toBe('work@example.com');
-    expect(read()).toEqual([account.isolationDir!]);
+    expect(read()).toEqual([isolationDir]);
 
     await client.call('accounts.list', {});
     await Bun.sleep(100);
-    expect(read()).toEqual([account.isolationDir!]);
+    expect(read()).toEqual([isolationDir]);
     expect(harness.core.accounts.require(signedOut.id)).toMatchObject({ status: 'unauthenticated', identity: null });
     await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
   });
