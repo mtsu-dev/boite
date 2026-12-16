@@ -57,7 +57,7 @@ export function refusePasskeysOn(cdp: Pick<Cdp, 'send'>, sessionId: string): Pro
 }
 
 /**
- * From before the tab's page runs to the end of its session, each WebAuthn
+ * From before the tab's first address to the end of its session, each WebAuthn
  * request of the page and of its frames is refused at once. It settles once
  * the setting holds; a setting Chrome refused is logged unless another follows,
  * never the end of the tab's own session. The desktop app's webviews keep their own WebAuthn.

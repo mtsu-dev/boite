@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect } from 'bun:test';
+import { Cdp } from '../src/browser/cdp.ts';
 import { createBrowserFixture } from './browser/fixture.ts';
 
 const browserFixture = createBrowserFixture();
@@ -71,10 +72,20 @@ real('a passkey request fails at once with NotAllowedError, so a sign-in offers 
   const opened = await command({ kind: 'open', url: at('localhost') });
   refused(await evaluate(PROBE, opened.tabId) as Settled);
   // Chrome ends the refusal when any session of the page detaches: a viewer's picture opens one, which ends once nobody
-  // has looked for `STREAM_IDLE_MS` (3 s, checked every 3 s, in `remote-drive.ts`).
-  await owner.call('threads.subscribe', { threadId });
-  await owner.call('browser.remoteFrame', { threadId, tabId: opened.tabId, maxWidth: 300, quality: 40 });
-  await Bun.sleep(7000);
+  // has looked for a while (`remote-drive.ts`). The probe runs once Chrome answered that session's detach.
+  const detached: unknown[] = [];
+  const send = Cdp.prototype.send;
+  Cdp.prototype.send = function (this: Cdp, method: string, params?: Record<string, unknown>, sessionId?: string, timeoutMs?: number) {
+    const sent = send.call(this, method, params, sessionId, timeoutMs);
+    if (method === 'Target.detachFromTarget') void sent.then(() => detached.push(params?.sessionId), () => {});
+    return sent;
+  } as typeof send;
+  try {
+    await owner.call('threads.subscribe', { threadId });
+    await owner.call('browser.remoteFrame', { threadId, tabId: opened.tabId, maxWidth: 300, quality: 40 });
+    for (let waited = 0; !detached.length && waited < 30_000; waited += 100) await Bun.sleep(100);
+  } finally { Cdp.prototype.send = send; }
+  expect(detached).toHaveLength(1);
   refused(await evaluate(PROBE, opened.tabId) as Settled);
   // Another site runs in another renderer process: the page it moves to is refused too.
   await command({ kind: 'open', url: at('127.0.0.1') }, opened.tabId);

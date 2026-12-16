@@ -308,9 +308,9 @@ cancel a dialog nobody saw.
 
 `browser/passkeys.ts` gives each tab of the core's own browser Chrome's
 virtual authenticator environment (`WebAuthn.enable`) on the tab's session
-before `browser.ts` lets its page go on, with five authenticators, one per
-transport a site names: `internal`, `usb`, `nfc`, `ble` and `cable`, which
-answers `hybrid`. None holds a credential and each fails user verification:
+before the tab leaves `about:blank` for its first address, with five
+authenticators, one per transport a site names: `internal`, `usb`, `nfc`,
+`ble` and `cable`, which answers `hybrid`. None holds a credential and each fails user verification:
 a sign-in finds no credential, and a registration fails because Chrome asks
 an authenticator that verifies its user to do so before it makes a credential,
 `userVerification: 'discouraged'` included. Every call settles within
