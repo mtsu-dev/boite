@@ -344,12 +344,16 @@ export interface Contact {
   bot?: { threadId: ThreadId; title: string };
   /** The group name the contact's core announced on the sync: its whole group reads as one Boite of that name. Absent for a single machine or an older core. */
   group?: string;
+  /** Linked by a private local network invitation: the guest dials a private address, and only while both machines are on that network. */
+  lan?: true;
   /**
    * Owner-facing only, never sent to a contact: the member of this owner's
    * group that holds the link, when it is not this core. The Bots host lists
    * the contacts other members hold with it, so the owner reads one list.
    */
   heldBy?: string;
+  /** A preview from this machine's private inbox, never sent on the link. */
+  latest?: { text: string; at: Timestamp; unread: number };
 }
 /** An invitation a contact joins with. One use; whoever holds it can join, so it travels like a password. */
 export interface ContactInvite {
@@ -363,11 +367,25 @@ export interface ContactInvite {
    */
   share: { status: 'created'; url: string } | { status: 'manual'; reason: string } | { status: 'none' };
   /**
-   * How the invitee reaches this machine: `tailnet` by its tailnet name, or
-   * `internet` by its contact routes on Tailscale Funnel. Absent from older
-   * cores, which only make `tailnet` links.
+   * How the invitee reaches this machine: `tailnet` by its tailnet name,
+   * `internet` by its contact routes on Tailscale Funnel, or `lan` by its
+   * private local network address (a version 2 link, which an older core
+   * refuses). Absent from older cores, which only make `tailnet` links.
    */
-  via?: 'tailnet' | 'internet';
+  via?: 'tailnet' | 'internet' | 'lan';
+}
+/**
+ * Invitations on the private local network: the address a `lan` invitation
+ * names now, or why none can be made. `policy`: the admin policy turns
+ * `network.lan` off. `bound`: this core answers only on the address it was
+ * started on (`--host`). `none`: no private address (10/8, 172.16/12,
+ * 192.168/16) on a physical adapter. `firewall`: Windows keeps the local
+ * network closed until Boite is allowed on private networks.
+ */
+export interface ContactLanState {
+  /** `http://<private address>:<port>`, or null when `blocked`. */
+  url: string | null;
+  blocked: 'policy' | 'bound' | 'none' | 'firewall' | null;
 }
 /**
  * A contact asks for an agent on a project of this core ("a project like X"),
@@ -413,7 +431,14 @@ export interface ContactRequest {
   /** The git remote the asking agent works on, when it has one: the first thing a request is matched by. */
   gitRemote?: string;
   createdAt: Timestamp;
-  status: 'pending' | 'accepted' | 'refused';
+  /** `cancelled`: this owner withdrew an outgoing request while it waited (`contacts.cancelRequest`); the contact's copy reads `cancelled` too. */
+  status: 'pending' | 'accepted' | 'refused' | 'cancelled';
+  /**
+   * An ask naming exactly a thread this thread is already in relation with:
+   * no request crossed and nobody approved again; its text went to that
+   * thread as this letter (`collaboration.send`). Never stored.
+   */
+  followUp?: { letterId: string; status?: AgentLetter['status'] };
   /** The project opened, once accepted. Its name on the side that opened it. */
   project?: { id: ProjectId; name: string };
   /** Why it was refused, written by the owner, or by the concierge on an older core. */
@@ -432,7 +457,7 @@ export const CONTACT_REQUEST_WANTS = ['talk', 'thread', 'share'] as const;
 export type ContactRequestWant = typeof CONTACT_REQUEST_WANTS[number];
 /**
  * Two threads, one on each side, the Contacts bots put in touch: each may
- * write to the other with `boite threads send` for as long as it lasts,
+ * write to the other with `boite send` for as long as it lasts,
  * whatever projects are opened. A relation lets letters through, never files,
  * reads or commands: the local thread does the work in its own checkout.
  * Either side ends it (`contacts.bot.cut`, `contacts.cutRelation`).
@@ -523,6 +548,18 @@ export interface ContactFunnelState {
   /** Still unpublished long after it was turned on, Funnel was turned off and on again: Tailscale publishes the name then. */
   repaired: boolean;
 }
+export const CONTACT_UNREAD_LIMIT = 2000;
+/** A private message between the two owners. Never part of an agent transcript. */
+export interface ContactMessage {
+  seq: number;
+  id: string;
+  direction: 'in' | 'out';
+  text: string;
+  at: Timestamp;
+  status: 'pending' | 'sending' | 'delivered' | 'rejected' | 'cancelled';
+  /** The recipient last asked this sender to wait for space. */
+  inboxFull?: true;
+}
 export interface ContactsState {
   self: { coreId: string; machine: string };
   contacts: Contact[];
@@ -540,6 +577,12 @@ export interface ContactsState {
   internet?: boolean;
   /** The contact routes on Tailscale Funnel while they are up, null otherwise. Absent from older cores. */
   funnel?: ContactFunnelState | null;
+  /**
+   * Invitations on the private local network (`contacts.invite` with `lan`).
+   * Absent from older cores, which would ignore `lan` and share the machine
+   * instead: a client offers them only when this is present.
+   */
+  lan?: ContactLanState;
   /** Contact mail waiting for this owner, oldest first, at most 50. Absent from older cores. */
   mail?: HeldContactLetter[];
   /** The Contacts bot of this core, null before the Contacts switch made it. Absent from older cores. */
@@ -667,6 +710,15 @@ export interface CoordinationRpcMethods {
   'collaboration.bridge.forward': { params: { coreId: string; body: string; signature: string }; result: CoordinationBridgeResponse };
   /** Only the owner connection that received this request can complete it. */
   'collaboration.bridge.reply': { params: { requestId: string; response: CoordinationBridgeResponse }; result: { ok: true } };
+  /** The private inbox is separate from agents, shared projects and their permissions. */
+  'contacts.topicHistory': {
+    params: { threadId: ThreadId; coreId: string; remoteThreadId: ThreadId; before?: number };
+    result: { messages: { seq: number; letter: AgentLetter }[]; more: boolean };
+  };
+  'contacts.history': { params: { coreId: string; before?: number }; result: { messages: ContactMessage[]; more: boolean } };
+  'contacts.message': { params: { coreId: string; requestId: string; text: string }; result: ContactMessage };
+  'contacts.read': { params: { coreId: string; through: number }; result: { ok: true } };
+  'contacts.cancelMessage': { params: { coreId: string; requestId: string }; result: { cancelled: boolean } };
   /** Contacts, requests, settings and the Tailscale state. Owner only. */
   'contacts.get': { params: Record<string, never>; result: ContactsState };
   /**
@@ -674,9 +726,13 @@ export interface CoordinationRpcMethods {
    * API key is stored, unless `share` is false: the invitee already reaches
    * this machine on Tailscale. `internet`: the invitee is on another network
    * (Headscale, none), so the link names Boite's contact routes on Tailscale
-   * Funnel and shares nothing. Owner only.
+   * Funnel and shares nothing. `lan`: the invitee is on the same private
+   * local network, so the link names this machine's private address, which
+   * answers the contact routes only, and shares nothing; refused with the
+   * reason `ContactsState.lan` gives. At most one of `internet` and `lan`.
+   * Owner only.
    */
-  'contacts.invite': { params: { share?: boolean; internet?: boolean }; result: ContactInvite };
+  'contacts.invite': { params: { share?: boolean; internet?: boolean; lan?: boolean }; result: ContactInvite };
   /**
    * Spends every open invitation unused: a link already sent, or one that
    * leaked, joins nothing any more. Contacts already joined stay. Owner only.
@@ -719,8 +775,12 @@ export interface CoordinationRpcMethods {
   'contacts.settings': { params: { settings: ContactSettings }; result: ContactSettings };
   /** Store or clear the Tailscale API key; it never leaves the core. Owner only. */
   'contacts.tailscaleKey': { params: { key: string | null }; result: ContactTailscale };
-  /** The contacts this thread's agent may write to, with the projects each opened to this core. */
-  'collaboration.contacts': { params: { threadId: ThreadId }; result: { name: string; coreId: string; projects: string[]; link: Contact['link'] }[] };
+  /**
+   * The contacts this thread's agent may write to, with the projects each opened to this core.
+   * `relations`: the contact's threads this thread is in relation with, at the `<contact>/<thread-id>`
+   * address it writes to now with `boite send`. Absent from older cores.
+   */
+  'collaboration.contacts': { params: { threadId: ThreadId }; result: { name: string; coreId: string; projects: string[]; link: Contact['link']; relations?: { address: string; title: string }[] }[] };
   /**
    * A request to a contact. Naming it (`contact`, or `target` as
    * `<contact>/<thread-id>`), the request goes to that contact at once and
@@ -756,6 +816,13 @@ export interface CoordinationRpcMethods {
   'contacts.bot.flag': { params: { threadId: ThreadId; id: string; deliver: boolean; reason?: string }; result: ContactFlag };
   /** The owner ends a relation from the Contacts page. Owner only. */
   'contacts.cutRelation': { params: { id: string }; result: { ok: true } };
+  /**
+   * The owner withdraws an outgoing request of this core while it waits: it
+   * reads `cancelled` here, and the contact's copy too once its core hears it
+   * (retried until heard), which closes the cards it raised. `cancelled` is
+   * false when it was decided meanwhile. Owner only.
+   */
+  'contacts.cancelRequest': { params: { id: string }; result: { cancelled: boolean } };
 }
 
 export interface CoordinationRpcEvents {

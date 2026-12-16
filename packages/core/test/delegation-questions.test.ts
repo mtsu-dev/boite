@@ -47,7 +47,7 @@ test('a child question wakes the parent, ends its wait, and the parent answers i
     const wake = s.turns.get(s.threadId)!.ctx.prompt;
     expect(wake).toContain(s.childId);
     expect(wake).toContain('JSON or SQLite?');
-    expect(wake).toContain(`boite delegate send ${s.childId}`);
+    expect(wake).toContain(`boite send ${s.childId}`);
     expect(wake).toContain('Do not ask the user again in the parent conversation');
     expect(s.letters()).toHaveLength(1);
     // A text that is no option of a question without free text is refused with the options.
@@ -150,10 +150,41 @@ test('delegate wait and delegate send say what the child asks and that the answe
     const waited = await cli('delegate', 'wait', s.childId, '--timeout', '5');
     expect(waited).toContain('state: needs_input');
     expect(waited).toContain(`${s.childId} question `);
-    expect(waited).toContain(`asks (blocked): "Keep the old API?" options: "Yes" | "No"; answer: boite delegate send ${s.childId} "<answer>"`);
+    expect(waited).toContain(`asks (blocked): "Keep the old API?" options: "Yes" | "No"; answer: boite send ${s.childId} "<answer>"`);
     const sent = await cli('delegate', 'send', s.childId, 'No');
     expect(sent).toContain(`answered: question ${ticket.questionId}`);
     expect(await ticket).toEqual({ optionIds: ['n'] });
+  } finally { await s.stop(); }
+});
+
+test('boite send picks the channel from the address: a waiting child, the parent, a peer thread, a message id', async () => {
+  const s = await setup();
+  try {
+    const cli = async (from: string, ...args: string[]) => {
+      let out = '', err = '';
+      const code = await runCli(args, { out: text => { out += text; }, err: text => { err += text; }, env: { BOITE_THREAD_ID: from, BOITE_CORE_URL: s.h.url, BOITE_AGENT_TOKEN: s.h.core.agents.tokenFor(from) }, cwd: s.h.dataDir });
+      expect([code, err]).toEqual([0, '']);
+      return out;
+    };
+    // To a child that waits on a question, the letter is its answer, as delegate send gives.
+    const ticket = s.ask({ text: 'Keep the old API?', options: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }], allowText: true });
+    await waitFor(() => s.letters().length === 1);
+    expect(await cli(s.threadId, 'send', `here/${s.childId}`, 'No')).toContain(`answered: question ${ticket.questionId}`);
+    expect(await ticket).toEqual({ optionIds: ['n'] });
+    // The child reaches its parent by its id alone: a delegation letter, not a coordination one.
+    expect(await cli(s.childId, 'send', s.threadId, 'The schema is ready.')).toContain('Delivered at its next tool boundary or turn.');
+    expect(s.h.core.delegation.get(s.threadId).messages.some(letter => letter.from.threadId === s.childId && letter.text === 'The schema is ready.')).toBe(true);
+    // A thread with no parent or child link gets a coordination letter, answered by its id.
+    const peer = (await echoThread(s.h, s.client, 'Deployment')).threadId;
+    const brief = { mode: 'brief', resources: '', remote: false, paused: false } as const;
+    for (const id of [s.threadId, peer]) s.h.core.coordination.configure(id, brief);
+    const sent = await cli(s.threadId, 'send', peer, 'May I restart the VM?', '--wait', '--timeout', '0');
+    expect(sent).toContain('Deployment');
+    expect(sent).toContain('no answer within 0s');
+    const asked = s.h.core.coordination.get(peer).messages.find(letter => letter.text === 'May I restart the VM?')!;
+    expect(asked.from.threadId).toBe(s.threadId);
+    await cli(peer, 'send', asked.id, 'Wait for the test run.');
+    expect(s.h.core.coordination.get(s.threadId).messages.find(letter => letter.text === 'Wait for the test run.')).toMatchObject({ replyTo: asked.id, from: { threadId: peer } });
   } finally { await s.stop(); }
 });
 

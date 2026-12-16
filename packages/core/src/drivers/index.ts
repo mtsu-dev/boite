@@ -15,6 +15,13 @@ import { echoDriver } from './echo.ts';
 import { lazyDriver } from './lazy.ts';
 import type { Driver, ProbeContext, ProbeFilter, ProbeResult } from './types.ts';
 
+// The media list is static, but only a running Codex session can own a compaction.
+let codex: Driver | undefined;
+async function loadCodex(): Promise<Driver> {
+  codex = (await import('./codex.ts')).createCodexDriver();
+  return codex;
+}
+
 const DRIVERS = new Map<Protocol, Driver>([
   ['echo', echoDriver],
   [
@@ -32,7 +39,7 @@ const DRIVERS = new Map<Protocol, Driver>([
   ],
   [
     'codex-appserver',
-    lazyDriver('codex-appserver', () => import('./codex.ts').then((module) => module.createCodexDriver()), { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA } }),
+    lazyDriver('codex-appserver', loadCodex, { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA, ownBackgroundCompaction: threadId => codex?.capabilities?.ownBackgroundCompaction?.(threadId) === true } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],

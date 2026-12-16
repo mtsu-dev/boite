@@ -31,6 +31,8 @@ export { USAGE } from './cli-help.ts';
 /** Command implementations share one lazy boundary (cli-families.ts). */
 const families = () => import('./cli-families.ts');
 
+const PROOF_USAGE = 'boite proof <output-line> <unchecked> [capture]';
+
 export interface CliIo {
   out(text: string): void;
   err(text: string): void;
@@ -174,6 +176,9 @@ function changeRow(change: GitChange): string {
 
 type Printer = (lines: string[], value: unknown) => void;
 
+/** The most of the wake text `threads job-wake` reads from stdin (docs/internals/job-wakes.md). */
+const JOB_WAKE_STDIN_MAX = 16 * 1024;
+
 /** A command that ran a child: the child's own output and code as it gave them, or the lines with --json. */
 function childOutput(result: { lines: string[]; value: unknown; output?: { stdout: string; stderr: string; exitCode: number } }, json: boolean, io: CliIo, print: Printer): number | undefined {
   if (result.output === undefined || json) { print(result.lines, result.value); return result.output?.exitCode; }
@@ -202,6 +207,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
   const agentCaller = Boolean(io.env[AGENT_ENV.coreUrl] && io.env[AGENT_ENV.token] && io.env[AGENT_ENV.threadId]);
   /** `--rules-file`, read from where the command runs. */
   const readRules = (path: string): string => readFileSync(absolute(io.cwd, path), 'utf8');
+  const agentsOptions = () => ({ ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), wait: parsed.wait, ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }), ...(parsed.last === undefined ? {} : { last: parsed.last }), ...(parsed.before === undefined ? {} : { before: parsed.before }), ...(parsed.entry === undefined ? {} : { entry: parsed.entry }), ...(parsed.offset === undefined ? {} : { offset: parsed.offset }), ...(parsed.tool === undefined ? {} : { tool: parsed.tool }) });
   const commands: Record<string, () => Promise<void | number>> = {
     'journal-check': async () => {
       if (rest.length !== 0 && rest.length !== 2) throw new Usage('journal-check expects no arguments or a cursor table and rowid');
@@ -310,12 +316,20 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
       ], message);
     },
     proof: async () => {
-      if (rest.length < 3 || rest.length > 4) throw new Usage('boite proof <message-id> <output-line> <unchecked> [capture]');
-      const [messageId, line, unchecked, capture] = rest;
-      const message = await client.call('artifacts.prove', {
-        threadId, messageId: messageId!, line: line!, unchecked: unchecked!,
+      if (rest.length < 2 || rest.length > 4) throw new Usage(PROOF_USAGE);
+      const prove = (messageId: string | undefined, [line, unchecked, capture]: string[]) => client.call('artifacts.prove', {
+        threadId, ...(messageId === undefined ? {} : { messageId }), line: line!, unchecked: unchecked!,
         ...(capture === undefined ? {} : { path: absolute(io.cwd, capture) }),
       });
+      // The older form names its message first; the core says whether that word is one of this thread's messages.
+      const older = rest.length > 2 && /^[\w-]+$/.test(rest[0]!);
+      if (rest.length === 4 && !older) throw new Usage(PROOF_USAGE);
+      const message = older ? await prove(rest[0], rest.slice(1)).catch(async (error: unknown) => {
+        // Only the core's "not a message of this thread" names the message it looked for.
+        const rpc = (error as { rpc?: { data?: { messageId?: unknown } } }).rpc;
+        if (rest.length === 3 && rpc?.data?.messageId === rest[0]) return prove(undefined, rest);
+        throw error;
+      }) : await prove(undefined, rest);
       print([`proof: ${message.id}`], message);
     },
     delegate: async () => {
@@ -335,9 +349,28 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     },
     // `threads` alone or `threads list` lists (control-cli.ts); the rest talks to other threads.
     threads: async () => {
+      if (rest[0] === 'job-wake') {
+        if (rest.length !== 3) throw new Usage('threads job-wake needs a thread id and a BoiteOS job id, with the wake text on stdin');
+        const text = io.stdin === undefined || io.stdinIsTerminal ? '' : await io.stdin(JOB_WAKE_STDIN_MAX);
+        const result = await client.call('threads.jobWake', { threadId: rest[1]!, job: rest[2]!, text: Buffer.from(text, 'utf8').subarray(0, JOB_WAKE_STDIN_MAX).toString('utf8') });
+        print([`job-wake: ${result.outcome}${result.outcome === 'ignored' ? `: ${result.reason}` : ''}`], result);
+        return;
+      }
       const { agentsCommand, AgentsUsage } = await families();
       try {
-        await agentsCommand(client, threadId, rest, { ...(parsed.requestId === undefined ? {} : { requestId: parsed.requestId }), wait: parsed.wait, ...(parsed.timeout === undefined ? {} : { timeout: parsed.timeout }), ...(parsed.last === undefined ? {} : { last: parsed.last }), ...(parsed.before === undefined ? {} : { before: parsed.before }), ...(parsed.entry === undefined ? {} : { entry: parsed.entry }), ...(parsed.offset === undefined ? {} : { offset: parsed.offset }), ...(parsed.tool === undefined ? {} : { tool: parsed.tool }) }, print);
+        await agentsCommand(client, threadId, rest, agentsOptions(), print);
+      } catch (error) {
+        if (error instanceof AgentsUsage) throw new Usage(error.message);
+        throw error;
+      }
+    },
+    // One verb for every message an agent writes; the address picks the channel (send-cli.ts). The owner's queues a prompt.
+    send: async () => {
+      const { agentsCommand, AgentsUsage, controlCommand, sendCommand } = await families();
+      const thread = (words: string[]) => controlCommand(client, caller, threadId, { ...parsed, positional: ['thread', ...words] }, print);
+      if (caller === 'owner') return thread(['send', ...rest]);
+      try {
+        await sendCommand(client, threadId, rest, parsed.requestId ?? crypto.randomUUID(), print, { thread, threads: words => agentsCommand(client, threadId, words, agentsOptions(), print) });
       } catch (error) {
         if (error instanceof AgentsUsage) throw new Usage(error.message);
         throw error;
@@ -515,7 +548,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
             `created: ${bot.name} (${bot.id})`,
             `route: ${selection.providerId}/${selection.model ?? 'default'}${selection.effort === null ? '' : ` (${selection.effort})`}`,
             ...(bot.projectIds?.length ? [`projects: ${bot.projectIds.join(', ')}`] : []),
-            ...(conversation === null ? [] : [`conversation: ${conversation}; boite threads send ${conversation} <text> writes to it`]),
+            ...(conversation === null ? [] : [`conversation: ${conversation}; boite send ${conversation} <text> writes to it`]),
             'It introduces itself and schedules what its instructions call for.',
           ], created);
           return;
@@ -691,13 +724,15 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 0;
     }
     if (parsed.positional[0] === 'journal-check' && (io.env[AGENT_ENV.coreUrl] || io.env[AGENT_ENV.token] || io.env[AGENT_ENV.threadId])) throw new Error('boite journal-check is owner-only outside the agent environment');
+    // BoiteOS's wake script may carry the job's BOITE_THREAD_ID; an agent's core address or token is what refuses it.
+    if (parsed.positional[0] === 'threads' && parsed.positional[1] === 'job-wake' && (io.env[AGENT_ENV.coreUrl] || io.env[AGENT_ENV.token])) throw new Error('boite threads job-wake is owner-only outside the agent environment: BoiteOS runs it as the owner');
     if (parsed.positional[0] === 'mcp' && (!io.env[AGENT_ENV.coreUrl] || !io.env[AGENT_ENV.token] || !io.env[AGENT_ENV.threadId])) {
       throw new Error('boite mcp requires the thread-bound agent environment; owner credential fallback is disabled');
     }
     const target = targetOf(parsed, io.env);
     // An agent waiting for an answer holds its call up to five minutes; a secret card or command up to an hour.
     // A window capture may wait ten minutes for the owner's consent.
-    const waits = parsed.positional[0] === 'threads' && (parsed.wait || parsed.positional[1] === 'wait');
+    const waits = (parsed.positional[0] === 'threads' && (parsed.wait || parsed.positional[1] === 'wait')) || (parsed.positional[0] === 'send' && parsed.wait);
     const requestTimeoutMs = waits ? ((await families()).WAIT_MAX_S + 30) * 1000
       : isPluginCommandWord(parsed.positional[0]) ? PLUGIN_COMMAND_TIMEOUT_MS + 60_000
       : parsed.positional[0] === 'secret' ? 3_660_000

@@ -117,6 +117,31 @@ function handleEscape(event: KeyboardEvent, store: Store): void {
   }
 }
 
+/** The moves along the list, which run on arrows by default. */
+const LIST_MOVES = new Set<KeybindingCommand>(['thread-previous', 'thread-next', 'waiting-previous', 'waiting-next', 'project-previous', 'project-next']);
+/** Every key that takes the keyboard elsewhere in the window: none may lead it out of an open modal dialog. */
+const NAVIGATION = new Set<KeybindingCommand>([...LIST_MOVES, 'region-next', 'region-previous', 'focus-composer']);
+
+function inModal(event: KeyboardEvent): boolean {
+  return event.target instanceof Element && event.target.closest('[aria-modal=true], dialog[open]') !== null;
+}
+
+/**
+ * True while something with arrows of its own has the keys: the palette, an
+ * open menu, listbox or picker, the message box's slash or mention list, or a
+ * text field other than the message box (an editor selects with Alt+Shift+arrows).
+ * Alt with an arrow is then theirs, never a jump to another conversation.
+ */
+function arrowsTaken(event: KeyboardEvent, store: Store): boolean {
+  if (event.defaultPrevented || store.paletteOpen) return true;
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return false;
+  if (target.closest('[role=menu], [role=menubar], [role=listbox], [role=combobox], [role=tree], [role=grid], [role=dialog], [aria-modal=true], [popover]')) return true;
+  const box = target.closest('[data-region=composer]');
+  if (!box) return typing(event) || target.closest('[contenteditable]:not([contenteditable=false])') !== null;
+  return box.querySelector('[role=listbox]') != null;
+}
+
 /** Keep shell keys ahead of dialogs, then dispatch the user's keyboard table. */
 export function handleAppKey(event: KeyboardEvent, deps: AppKeyDependencies): void {
   if (handleShellKey(event, deps)) return;
@@ -128,6 +153,8 @@ export function handleAppKey(event: KeyboardEvent, deps: AppKeyDependencies): vo
     handleEscape(event, deps.store);
     return;
   }
+  if (NAVIGATION.has(command) && inModal(event)) return;
+  if (LIST_MOVES.has(command) && arrowsTaken(event, deps.store)) return;
   const handle = appKeyCommands.get(command);
   if (handle) {
     handle(event, deps.store);

@@ -4,6 +4,7 @@ import type { Core } from '../core.ts';
 import { refused, RpcFailure } from '../errors.ts';
 import type { ContactStore } from './store.ts';
 import { TextSocket, UpgradeError } from '../ws-client.ts';
+import { isLanOrigin } from './lan.ts';
 import { checkTailnetName } from './invite.ts';
 import { nameNotFound, publishedAddress } from './public-dns.ts';
 import { assertContacts, contactsOff } from './switch.ts';
@@ -55,16 +56,16 @@ export class ContactRefused extends Error {}
 const LINK_DIAL_MS = 8000;
 
 /** DNS can yield while an administrator disables contacts; admit the dial afterwards. */
-export async function dialContact(core: Core, url: string, headers: Record<string, string>): Promise<TextSocket> {
+export async function dialContact(core: Core, url: string, headers: Record<string, string>, lan = isLanOrigin(url)): Promise<TextSocket> {
   await checkTailnetName(url, 'contact.url');
-  assertContacts(core);
+  assertContacts(core, 'contact.url', lan);
   const target = `${url.replace(/^http/, 'ws')}${CONTACT_LINK_ROUTE}`;
   try { return await TextSocket.connect(target, LINK_DIAL_MS, { headers }); }
   catch (error) {
     // A resolver that still holds "no such name" from before Tailscale published the host's Funnel name.
     const address = nameNotFound(error) ? await publishedAddress(target) : null;
     if (address === null) throw error;
-    assertContacts(core);
+    assertContacts(core, 'contact.url', lan);
     return TextSocket.connect(target, LINK_DIAL_MS, { headers, address });
   }
 }
@@ -125,6 +126,7 @@ export function contactHello(core: Core, store: ContactStore, request: Request):
     // A Bots host's resume (`x-boite-resume`) only finds a contact this core follows already, never a seat it still holds.
     const resume = request.headers.get('x-boite-resume') === '1';
     const contact = store.find(guest) ?? (resume ? undefined : store.groupLink.incoming(guest) ?? store.groupLink.seat(guest));
+    if (contact?.lan && core.policy.networkOff('lan')) return new Response('forbidden', { status: 403 });
     if (!contact || contact.role !== 'host') return unknown(core, request, guest, contact === undefined);
     try {
       const hello = Buffer.from(request.headers.get('x-boite-hello') ?? '', 'base64url').toString('utf8');

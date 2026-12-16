@@ -26,7 +26,7 @@ export async function createFakeThread(ctx: FakeContext, params: RpcParams<'thre
   const model = checkModel(provider, account.id, models, params.model ?? defaultModel(provider), ctx.modelCatalogs.has(provider.id + '::' + account.id));
   const selected = resolveModelSelection(models, params.model, params.effort);
   const effort = checkEffort(provider, models, model, selected?.effort ?? params.effort ?? null);
-  checkSpeed(ctx, params.providerId, params.accountId, model, params.speed ?? null);
+  const speed = checkSpeed(ctx, params.providerId, params.accountId, model, params.speed ?? null);
   const contextMode = fakeContextMode(provider, params.context);
   if (params.incognito === true) {
     // The core's refusals, by field: the drafts only, and a folder it makes itself.
@@ -59,7 +59,7 @@ export async function createFakeThread(ctx: FakeContext, params: RpcParams<'thre
     accountId: params.accountId,
     model,
     effort,
-    speed: params.speed ?? null,
+    speed,
     cwd: placed?.path ?? draftFolder ?? (params.cwd || project.path),
     branch: placed?.branch ?? null,
     branchNamingPending: placed?.namingPending ?? false,

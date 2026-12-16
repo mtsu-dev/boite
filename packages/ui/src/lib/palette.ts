@@ -40,7 +40,7 @@ export interface SearchField {
   penalty?: number;
 }
 
-/** The most rows the list ever holds: every command still fits under the recent threads. */
+/** Default row limit for ranking and for sections without their own cap. */
 export const PALETTE_LIMIT = 40;
 
 function fold(text: string): string {
@@ -179,7 +179,7 @@ export function threadGroup(thread: { archived?: boolean; doneAt?: number | null
 }
 
 /** The most rows a heading holds with nothing typed: the list opens short. Archived threads, projects, files, machines and colour themes wait for a query. */
-export const RESTING_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 6, done: 3, archived: 0, project: 0, file: 0, machine: 0, [BOTS_SECTION]: 3, [THEME_SECTION]: 0 };
+export const RESTING_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 6, done: 3, archived: 0, project: 0, file: 0, machine: 0, [BOTS_SECTION]: 3, command: 50, [THEME_SECTION]: 0 };
 /** The most rows a heading holds under a query, so no group pushes the ones after it out of reach. */
 export const MATCHED_ROWS: Readonly<Record<string, number>> = { needs: 8, running: 8, finished: 8, done: 6, archived: 6, project: 6, file: 6, machine: 6, [BOTS_SECTION]: 6, [THEME_SECTION]: 8 };
 

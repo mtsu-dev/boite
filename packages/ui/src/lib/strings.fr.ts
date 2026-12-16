@@ -93,6 +93,7 @@ import { fr as settings } from './strings/fr/settings';
 import { fr as keyboard } from './strings/fr/keyboard';
 import { fr as experiments } from './strings/fr/experiments';
 import { fr as presence } from './strings/fr/presence';
+import { fr as whips } from './strings/fr/whips';
 import { fr as announcements } from './strings/fr/announcements';
 import { fr as features } from './strings/fr/features';
 import { fr as quotas } from './strings/fr/quotas';
@@ -110,6 +111,7 @@ import { fr as parts } from './strings/fr/parts';
 import { fr as common } from './strings/fr/common';
 import { fr as onboarding } from './strings/fr/onboarding';
 import { fr as contacts } from './strings/fr/contacts';
+import { fr as contactInvite } from './strings/fr/contactInvite';
 import { fr as shared } from './strings/fr/shared';
 import { fr as windows } from './strings/fr/windows';
 import { fr as policy } from './strings/fr/policy';
@@ -204,6 +206,7 @@ export const fr: Translation = {
   ...keyboard,
   ...experiments,
   ...presence,
+  ...whips,
   ...announcements,
   ...features,
   ...quotas,
@@ -221,6 +224,7 @@ export const fr: Translation = {
   ...common,
   ...onboarding,
   ...contacts,
+  ...contactInvite,
   ...shared,
   ...windows,
   ...policy,

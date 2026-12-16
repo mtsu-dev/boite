@@ -357,8 +357,9 @@ test('contacts turned off: no invitation of any kind and no join', async ({ read
   const view = contactsOf(store);
   await view.refresh();
   await show(AddContact, { view });
-  expect(byId<HTMLButtonElement>('contact-invite-tailnet')?.disabled).toBe(true);
-  expect(byId<HTMLButtonElement>('contact-invite-create')?.disabled).toBe(true);
+  // Invite's guide never opens: no answer to where the person is can make a link.
+  expect(byId<HTMLButtonElement>('contact-invite-start')?.disabled).toBe(true);
+  expect(byId('contact-invite-guide')).toBeNull();
   const link = byId<HTMLInputElement>('contact-join-link')!;
   link.value = 'boite-contact:invite';
   link.dispatchEvent(new Event('input', { bubbles: true }));

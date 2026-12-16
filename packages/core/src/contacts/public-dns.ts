@@ -15,20 +15,25 @@ const ZONE = 'ts.net';
 const SERVERS_TTL_MS = 3_600_000;
 const QUERY_TIMEOUT_MS = 2_000;
 let servers: { at: number; addresses: string[] } | null = null;
+let serversInFlight: Promise<string[]> | null = null;
 
 /** Whether `host` is a name Tailscale publishes for Funnel. */
 function isFunnelName(host: string): boolean { return host.toLowerCase().endsWith(`.${ZONE}`); }
 
 async function zoneServers(): Promise<string[]> {
   if (servers !== null && Date.now() - servers.at < SERVERS_TTL_MS) return servers.addresses;
+  if (serversInFlight !== null) return serversInFlight;
   // The zone itself is asked of the system's resolver: it exists, so nothing negative is cached.
   // Loaded when a name is first asked: the core starts without node:dns.
-  const { resolve4, resolveNs } = await import('node:dns/promises');
-  const names = await resolveNs(ZONE);
-  const addresses = (await Promise.all(names.slice(0, 4).map(name => resolve4(name).catch(() => [] as string[])))).flat();
-  if (addresses.length === 0) throw new Error(`no address for the name servers of ${ZONE}`);
-  servers = { at: Date.now(), addresses };
-  return addresses;
+  serversInFlight = (async () => {
+    const { resolve4, resolveNs } = await import('node:dns/promises');
+    const names = await resolveNs(ZONE);
+    const addresses = (await Promise.all(names.slice(0, 4).map(name => resolve4(name).catch(() => [] as string[])))).flat();
+    if (addresses.length === 0) throw new Error(`no address for the name servers of ${ZONE}`);
+    servers = { at: Date.now(), addresses };
+    return addresses;
+  })().finally(() => { serversInFlight = null; });
+  return serversInFlight;
 }
 
 /**

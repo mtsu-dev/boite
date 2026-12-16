@@ -171,6 +171,8 @@ export interface FakeClientOptions {
   delegationDemo?: boolean;
   /** That team's workflow is a fix and review loop in its second round instead, on `?fake=1&team=1&loop=1`. */
   loopDemo?: boolean;
+  /** That team's workflow holds at a checkpoint instead, its fixes waiting for Continue, on `?fake=1&team=1&checkpoint=1`. */
+  checkpointDemo?: boolean;
   /** Two parents at work, one whose sub-agents ask a question and a permission, on `?fake=1&subagents=1`. */
   subagentsDemo?: boolean;
   /** An agent with an entrusted project, a picture, a memory pass and a notice, on `?fake=1&agents=1`. */
@@ -462,6 +464,7 @@ export class FakeContext {
   readonly chunkSize: number | undefined;
   readonly long: boolean;
   readonly loopDemo: boolean;
+  readonly checkpointDemo: boolean;
   readonly suggestDemo: boolean;
   readonly longCopies: number;
   readonly heavy: boolean;
@@ -623,6 +626,7 @@ export class FakeContext {
     this.chunkSize = options.chunkSize ?? tokenStream();
     this.long = options.long ?? false;
     this.loopDemo = options.loopDemo ?? false;
+    this.checkpointDemo = options.checkpointDemo ?? false;
     this.suggestDemo = options.suggestDemo ?? false;
     this.longCopies = options.longCopies ?? 0;
     this.heavy = options.heavy ?? false;

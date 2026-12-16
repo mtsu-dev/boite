@@ -20,6 +20,7 @@ export { botCommand } from './agents/cli.ts';
 export { MAIL_HELP } from './agents/trigger-cli.ts';
 export { DELEGATE_ACTIONS, delegateCommand } from './delegate-cli.ts';
 export { AgentsUsage, WAIT_MAX_S, agentsCommand } from './agents-cli.ts';
+export { sendCommand } from './send-cli.ts';
 export { CONTACTS_HELP, contactsCommand } from './contacts/cli.ts';
 export { WORKFLOW_HELP, workflowCommand } from './workflow-cli.ts';
 export { projectsCommand } from './projects-cli.ts';

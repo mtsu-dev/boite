@@ -17,6 +17,12 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Shift+T | Reopen the conversation archived last |
 | F2 | Rename the open conversation (on a row of the sidebar, that row's conversation; on a project's card, that project) |
 | Alt+1 to Alt+9 | Go to the conversation in that row of the sidebar |
+| Alt+Enter | On a row of the sidebar that shows a pull request, open the pull request |
+| Alt+Up, Alt+Down | Previous or next conversation in the list, round to the other end |
+| Alt+Shift+Up, Alt+Shift+Down | Previous or next conversation waiting for you; on one that waits, first its request |
+| Ctrl+Alt+PageUp, Ctrl+Alt+PageDown | Previous or next project: its newest conversation in the list, or the project's own row |
+| Ctrl+L | Go to the message box (not in a terminal, where it clears the screen) |
+| F6, Shift+F6 | Next or previous area of the window: sidebar, conversation, message box, side panel, tour |
 | Ctrl+S | Fold or unfold the sidebar; in a file editor, save the file |
 | Ctrl+, | Settings (pressed in Settings, the page stays) |
 | Escape | Leave Settings for the conversations; words in its search are cleared first |
@@ -27,6 +33,26 @@ them. In the table, Ctrl means Ctrl on Windows and Linux and Cmd on macOS.
 | Ctrl+Shift+K | Open the tasks surface |
 | Ctrl+W | Close the active surface of the panel, never the window |
 | Ctrl+J | In Conversations, open or hide the terminal or project board under the chat |
+
+## Without a mouse
+
+1. Alt+Down opens the next conversation in the list, and the keyboard lands
+   in its message box. Alt+Up goes back. While a menu or the search is open,
+   its arrows stay its own, and so do a text field's other than the message
+   box. On a Mac, Option+Up and Option+Down in the message box switch
+   conversations instead of moving by paragraph unless you reassign the
+   shortcuts in [Settings, Keyboard](#change-a-shortcut).
+2. Alt+Shift+Down opens the next conversation waiting for you. Press it
+   again to reach its request, then Tab to its buttons and Enter. In an empty
+   message box, Enter allows and Escape denies; 1 to 9 pick a choice of a
+   question, with or without Shift.
+3. F6 moves to the next area: the sidebar on the open row, the conversation on
+   the last message, the message box, then the side panel on its active tab.
+   Left and Right move between the panel's tabs.
+4. Ctrl+L brings the keyboard back to the message box from anywhere else.
+5. In a terminal, its program keeps all of these keys. Ctrl+J hides the
+   terminal and gives the keyboard back to the message box, where they work
+   again.
 
 While a terminal has the keyboard, its own shortcuts come first:
 

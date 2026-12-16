@@ -10,6 +10,7 @@ import type { Core } from './core.ts';
 import { messageOf, RpcFailure } from './errors.ts';
 import { JOIN_ROUTE } from './group.ts';
 import { CONTACT_JOIN_ROUTE, CONTACT_LINK_ROUTE } from './contacts/store.ts';
+import { lanRequestAllowed } from './contacts/lan.ts';
 import type { ContactSocketData } from './contacts/link-hello.ts';
 import { LAZY_MCP_ROUTE } from './mcp/lazy.ts';
 import { tailnetAddress } from './group/addresses.ts';
@@ -455,7 +456,8 @@ export function startServer(options: ServerOptions): RunningServer {
 
   // One set of handlers for every address the core answers on: the sockets,
   // the hello bounds and the broadcast are the core's, not a listener's.
-  const serve = (hostname: string, bind: number) => Bun.serve<SocketData | RelaySocketData | ContactSocketData | StreamSocketData>({
+  // `contactsOnly`: a private address opened for a local network contact alone answers its routes, from private addresses only.
+  const serve = (hostname: string, bind: number, contactsOnly?: () => boolean) => Bun.serve<SocketData | RelaySocketData | ContactSocketData | StreamSocketData>({
     hostname,
     port: bind,
     // HTTP only: the websocket block below keeps Bun's own 120 s and its pings.
@@ -464,6 +466,7 @@ export function startServer(options: ServerOptions): RunningServer {
     fetch(request, self) {
       if (stopping) return new Response('core stopping', { status: 503 });
       const url = new URL(request.url);
+      if (contactsOnly?.() === true && (core.policy.networkOff('lan') || !lanRequestAllowed(url.pathname, self.requestIP(request)?.address ?? null))) return new Response('not found', { status: 404 });
       if (url.pathname.startsWith(AGENT_TRIGGER_WEBHOOK_ROUTE)) {
         if (core.stopping) return new Response('core stopping', { status: 503 });
         const peer = self.requestIP(request)?.address ?? null;

@@ -10,14 +10,13 @@ import { shareProfile } from './profile-share.ts';
 import { prepareLocalProxyKey, proxyKey, validateProxyKey as validateKey, writeProxyKey as writeKey } from './subscription-proxy-auth.ts';
 export { proxyKey, proxyKeyRevision } from './subscription-proxy-auth.ts';
 
-import { activeSubscriptionProxy, PROXY_KEY_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
+import { activeSubscriptionProxy, PROXY_KEY_ENV, PROXY_URL_ENV, proxyApiUrl } from './subscription-proxy/config.ts';
 import { openCodeGatewayEnv } from './subscription-proxy/opencode.ts';
 import { ANTIGRAVITY } from './subscription-proxy/routes.ts';
 
 export { activeSubscriptionProxy, PROXY_PREFIX_ENV, proxyApiUrl, proxyRouteOf } from './subscription-proxy/config.ts';
 export { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from './subscription-proxy/catalog.ts';
 
-const PROXY_URL_ENV = 'BOITE_SUBSCRIPTION_PROXY_URL';
 const CODEX_CATALOG_ENV = 'BOITE_SUBSCRIPTION_PROXY_CODEX_CATALOG';
 const GROK = 'grok';
 

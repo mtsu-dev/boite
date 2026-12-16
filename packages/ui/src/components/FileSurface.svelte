@@ -1,5 +1,6 @@
 <script lang="ts">
   import Notice from './Notice.svelte';
+  import FileLines from './FileLines.svelte';
   // One file per tab: a text editor with a gutter and a save, a picture with
   // zoom and pan, the native player for a sound or a video, and a download for
   // anything else. Everything reaches the disk through the core, never through
@@ -21,7 +22,6 @@
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
   import { codeLanguage, highlightCode } from '../lib/code-highlight';
   import { isMarkdown, MarkdownTab } from '../lib/markdown-view.svelte';
-  import FileLines from './FileLines.svelte';
   import MarkdownFile from './MarkdownFile.svelte';
   import MarkdownViewButtons from './MarkdownViewButtons.svelte';
 
@@ -100,7 +100,8 @@
   /** This very text is leaving: another edit can be saved behind it. */
   let saving = $derived(dirty && path !== null && panel.outgoing(path) === draft);
   let readOnly = $derived(content?.kind === 'text' && (content.truncated || !store.owner));
-  let lineCount = $derived(content?.kind === 'text' ? draft.split('\n').length : 0);
+  let lines = $derived(content?.kind === 'text' ? draft.split('\n') : []);
+  let lineCount = $derived(lines.length);
   /** A line the file does not have draws no band: an agent can name one past the end. */
   let highlight = $derived(
     surface.line !== undefined && surface.line >= 1 && surface.line <= lineCount ? surface.line : null
@@ -362,7 +363,7 @@
 {#snippet source()}
   {#if !store.owner}
     <!-- A paired device only reads. -->
-    <FileLines text={draft} {colored} {highlight} />
+    <FileLines {lines} {colored} {highlight} />
   {:else}
   <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
     <div class="gutter" aria-hidden="true">

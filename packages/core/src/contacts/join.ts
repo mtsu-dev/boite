@@ -47,11 +47,13 @@ function funnelFailure(error: unknown, invite: Invitation): { message: string; r
 
 /** The guest's side: spends the link's token on its host, then keeps the host as a contact and dials it. */
 export async function joinContact(store: ContactStore, core: Core, link: string): Promise<Contact> {
-  assertContacts(core);
   const invite = decodeInvite(link);
+  assertContacts(core, 'contacts.join', invite.lan);
   const self = store.card();
   if (invite.coreId === self.coreId) throw invalidParams('link: this invitation is this core\'s own', { field: 'link' });
   if (store.has(invite.coreId)) throw refused('link: already a contact; remove it first to link again');
+  const holder = store.members.via(invite.coreId);
+  if (holder) throw refused(`link: already a contact of ${holder.name}, another machine of this group; open it from there`);
   if (core.coordination.trusted().some(peer => peer.coreId === invite.coreId)) throw refused('link: that core is already one of your machines');
   const release = store.reserve(invite.coreId);
   try {
@@ -72,7 +74,7 @@ async function spendInvite(store: ContactStore, core: Core, invite: Invitation, 
   type Reply = { nonce?: unknown; card?: unknown; error?: unknown; now?: unknown };
   // The clock retry and Funnel's DNS fallback can both send after contacts were switched off.
   const send = ((url, init) => {
-    assertContacts(core);
+    assertContacts(core, 'contacts.join', invite.lan);
     return fetch(url, init);
   }) as typeof fetch;
   /** One signed join, dated by what is known of the inviter's clock, and its signed answer. */
@@ -91,6 +93,8 @@ async function spendInvite(store: ContactStore, core: Core, invite: Invitation, 
       }, JOIN_TIMEOUT_MS, send);
     } catch (error) {
       if (contactsRefusal(error)) throw error;
+      // A private address: the two machines are not on one network right now, or the inviter's Boite is closed. The token is unspent.
+      if (invite.lan) throw unavailable(`could not reach ${invite.machine} at ${invite.url} on the local network: both machines must be on the same Wi-Fi or wired network, with the inviter's Boite open; then join again`);
       // An https origin is the inviter's Funnel: no share to accept. The token is unspent: the same join works later.
       if (!invite.url.startsWith('https:')) throw unavailable(`could not reach ${invite.machine} at ${invite.url}: accept its Tailscale share, or ask for an invitation for another network, then join again`);
       const failure = funnelFailure(error, invite);
@@ -129,7 +133,8 @@ async function spendInvite(store: ContactStore, core: Core, invite: Invitation, 
   // Checked again after the answer: the host may have joined this core meanwhile.
   const existing = store.find(card.coreId);
   if (existing?.role === 'guest') throw refused('link: already a contact; remove it first to link again');
-  const contact = existing ? store.reciprocal(card.coreId, invite.url) : store.store({ ...card, machine: invite.machine }, 'guest', invite.url);
+  // A host this core turns out to be keeps its own invitation's network; a guest takes this link's.
+  const contact = existing ? store.reciprocal(card.coreId, invite.url, invite.lan === true) : store.store({ ...card, machine: invite.machine }, 'guest', invite.url, invite.lan === true);
   store.arm();
   store.dial(contact);
   return store.view(contact);
@@ -166,7 +171,11 @@ export async function joinRequest(store: ContactStore, core: Core, request: Requ
     if (card.coreId !== guest) throw invalidParams('card.coreId: expected the core named by x-boite-peer');
     // A live invitation first: a caller without one leaves no nonce behind.
     const hash = typeof body.token === 'string' && /^[0-9a-f]{64}$/.test(body.token) ? tokenHash(body.token) : '';
-    if (!store.liveInvites().some(([live]) => live === hash)) throw refused('token: this invitation was already used, cancelled or expired; ask for a new one');
+    const live = store.liveInvites().find(([open]) => open === hash);
+    if (!live) throw refused('token: this invitation was already used, cancelled or expired; ask for a new one');
+    // A local network invitation: this core keeps its private listener open for the guest it brings.
+    const lan = live[1].lan === true;
+    if (lan) core.policy.assert(core.policy.networkOff('lan'), 'network.lan', 'contacts.join');
     if (!verify(null, Buffer.from(`${JOIN_INPUT}${raw}`), card.publicKey, Buffer.from(signature, 'base64'))) throw invalidParams('signature: expected the card\'s key to sign the join');
     store.fresh(guest, nonce, body.at);
     // Spent before anything else changes: a second join with the same link finds nothing.
@@ -175,14 +184,15 @@ export async function joinRequest(store: ContactStore, core: Core, request: Requ
     const existing = store.find(card.coreId);
     if (existing?.role === 'host') throw refused('card: already a contact of this core');
     // Contacts are trusted peers too: only another kind of peer is one of this owner's machines.
+    if (!existing && store.members.relayedOf(card.coreId).length > 0) throw refused('card: already a contact of another machine of this owner');
     if (!existing && core.coordination.trusted().some(peer => peer.coreId === card.coreId)) throw refused('card: that core is already one of this owner\'s machines');
     if (existing) {
       // This core joined the guest's own invitation meanwhile: one relationship stays.
-      store.reciprocal(card.coreId, existing.url);
+      store.reciprocal(card.coreId, existing.url, existing.lan === true, lan);
     } else {
       // Outgoing joins in flight hold their slots: this guest cannot take one of them.
       if (store.occupied(card.coreId) >= store.maxContacts) throw refused(`this core has ${store.maxContacts} contacts already`);
-      store.store(card, 'host');
+      store.store(card, 'host', undefined, lan);
     }
     store.arm();
     store.relisten();

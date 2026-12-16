@@ -3,7 +3,7 @@
  * machine's models, as the core's `chooseModel` (`delegation/routes.ts`) and
  * `memberModels` (`threads/group-spawn.ts`) answer them.
  */
-import { matchSpeed, providerEnabled, RpcErrorCode, SPEED_NEEDS_MODEL, speedRefusal, type DelegationModelChoice, type SettingMachine, type Thread } from '@boite/contracts';
+import { matchSpeed, tierOf, providerEnabled, RpcErrorCode, SPEED_NEEDS_MODEL, speedRefusal, type DelegationModelChoice, type SettingMachine, type Thread } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { fakeCore } from './coordination';
 import { modelsOf, PROBED_PROTOCOLS, probe } from './provider-catalog';
@@ -68,7 +68,7 @@ export function chooseModel(choices: DelegationModelChoice[], caller: Pick<Threa
     }
   }
   const speeds = choice.speeds;
-  let speed = own && speeds?.some(tier => tier.id === caller.speed) ? caller.speed ?? null : null;
+  let speed = own ? tierOf(speeds, caller.speed) : null;
   if (request.speed !== undefined) {
     speed = matchSpeed(speeds, request.speed);
     if (speed === null) throw new RpcFailure({ code: RpcErrorCode.Refused, message: speedRefusal(name, speeds, request.speed), data: speeds === undefined ? { field: 'speed' } : { field: 'speed', expected: speeds.map(tier => tier.id) } });

@@ -126,7 +126,7 @@
   <header>
     <span id={hintId} class="sr-only">{strings.quotas.dragHint}</span>
     <!-- The card's mark, as a project card's tile: the provider every row here belongs to. -->
-    {#if rows[0]}<span class="mark"><ProviderLogo providerId={rows[0].providerId} size={dock ? 18 : 14} /></span>{:else}<Gauge size={dock ? 16 : 14} />{/if}
+    {#if rows[0]}<span class="mark"><ProviderLogo providerId={rows[0].providerId} name={rows[0].gateway ? rows[0].providerName : undefined} size={dock ? 18 : 14} /></span>{:else}<Gauge size={dock ? 16 : 14} />{/if}
     <strong title={store.modelOf(choice)?.name ?? choice?.model ?? ''}>{rows[0]?.providerName ?? strings.quotas.pinnedTitle}</strong>
     <button type="button" class="ghost icon" aria-label={strings.quotas.refresh} title={strings.quotas.refresh} data-testid="pinned-quota-refresh" aria-busy={reader.busy} disabled={!connected || reader.busy} onclick={() => refresh(true)}><RefreshCw size={13} class={reader.busy ? 'spinning' : ''} /></button>
     <button type="button" class="ghost icon" aria-label={strings.quotas.unpin} title={strings.quotas.unpin} data-testid="pinned-quota-unpin" onclick={() => pinnedQuotas.set(false)}><PinOff size={14} /></button>

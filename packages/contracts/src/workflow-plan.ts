@@ -13,7 +13,7 @@ const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const CONVERSATION_PROFILE = 'conversation';
 const RESERVED = new Set(['item', 'index', 'steps']);
 /** The fields a step may carry: a misspelled one would be dropped and the step run without it. */
-const STEP_FIELDS = ['id', 'task', 'title', 'after', 'forEach', 'when', 'output', 'repeat', 'model', 'effort', 'profile', 'context', 'worktree', 'machine', 'project', 'compute'];
+const STEP_FIELDS = ['id', 'task', 'title', 'after', 'forEach', 'when', 'output', 'repeat', 'checkpoint', 'model', 'effort', 'profile', 'context', 'worktree', 'machine', 'project', 'compute'];
 // One greedy class and the spaces trimmed after: `\s*` around a lazy group backtracks quadratically on a long run of spaces.
 const TEMPLATE = /\{\{([^{}]*)\}\}/g;
 
@@ -181,12 +181,13 @@ export function checkSteps(value: unknown, options: CheckOptions, field = 'steps
       repeat = { from: r.from, until, max: max as number };
     }
     if (raw.worktree !== undefined && raw.worktree !== null && typeof raw.worktree !== 'boolean') fail(`${at}.worktree: expected true or false`);
+    if (raw.checkpoint !== undefined && raw.checkpoint !== null && typeof raw.checkpoint !== 'boolean') fail(`${at}.checkpoint: expected true or false`);
     const context = raw.context === undefined || raw.context === null ? undefined : raw.context as WorkflowStepPlan['context'];
     // The shape here; whether the step's provider can honour it is checked with its route.
     if (context !== undefined) {
       try { resolveContext(context); } catch (error) { if (error instanceof ContextRequestError) fail(`${at}.${error.message}`); throw error; }
     }
-    return { id, ...(compute ? {compute} : {}), ...(machine ? { machine } : {}), ...(project ? { project } : {}), ...(profile &&(profile !== CONVERSATION_PROFILE || options.profiles.includes(profile)) ? { profile } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(context !== undefined ? { context } : {}), task, deps: [...deps], ...(title ? { title } : {}), ...(raw.after ? { after: raw.after.map(String) } : {}), ...(forEach ? { forEach } : {}), ...(when ? { when } : {}), ...(output ? { output } : {}), ...(repeat ? { repeat } : {}), ...(raw.worktree === true ? { worktree: true } : {}) };
+    return { id, ...(compute ? {compute} : {}), ...(machine ? { machine } : {}), ...(project ? { project } : {}), ...(profile &&(profile !== CONVERSATION_PROFILE || options.profiles.includes(profile)) ? { profile } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(context !== undefined ? { context } : {}), task, deps: [...deps], ...(title ? { title } : {}), ...(raw.after ? { after: raw.after.map(String) } : {}), ...(forEach ? { forEach } : {}), ...(when ? { when } : {}), ...(output ? { output } : {}), ...(repeat ? { repeat } : {}), ...(raw.worktree === true ? { worktree: true } : {}), ...(raw.checkpoint === true ? { checkpoint: true } : {}) };
   });
   // Existing steps cannot depend on new ones, so a cycle can only run through the new ones.
   const graph = new Map<string, string[]>([...existing.map(s => [s.id, s.after] as const), ...steps.map(s => [s.id, s.deps] as const)]);
@@ -245,6 +246,7 @@ function checkLoops(steps: CheckedStep[], existing: NonNullable<CheckOptions['ex
       const inner = steps.find(s => s.id === id);
       if (!inner) continue;
       if (id !== step.id && inner.repeat) fail(`${at(id)}.repeat: ${id} runs again in the loop of ${step.id}; loops do not nest`);
+      if (id !== step.id && inner.checkpoint) fail(`${at(id)}.checkpoint: ${id} runs again in the loop of ${step.id}; put the checkpoint on ${step.id}, which holds once the loop is over`);
       const away = inner.worktree ? 'worktree' : inner.machine !== undefined ? 'machine' : inner.compute ? 'compute' : null;
       if (away) fail(`${at(id)}.${away}: ${id} runs again in the loop of ${step.id} and reuses its conversation in this checkout; drop ${away}`);
     }

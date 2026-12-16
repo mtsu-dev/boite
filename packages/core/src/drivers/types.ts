@@ -182,6 +182,8 @@ export interface DriverCapabilities {
    * pause (`threads/auto-compact.ts`).
    */
   stepSwap?: boolean;
+  /** The running session owns background compaction from the start of the band. */
+  ownBackgroundCompaction?(threadId: ThreadId): boolean;
 }
 
 /**

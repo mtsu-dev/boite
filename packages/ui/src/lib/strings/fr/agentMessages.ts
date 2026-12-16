@@ -29,7 +29,7 @@ export const fr: Translation = {
       bot: 'Chez {bot}', owner: 'Attend votre réponse sur la page Contacts',
       sent: 'Envoyé à {contact}, en attente de sa réponse', sentUnnamed: 'Envoyé, en attente d\'une réponse',
       touch: 'Répondu : écrire à', opened: 'Répondu : {contact} a ouvert {project}', answered: 'Répondu',
-      refused: 'Refusé : {reason}', refusedPlain: 'Refusé',
+      refused: 'Refusé : {reason}', refusedPlain: 'Refusé', cancelled: 'Annulé',
       linked: 'Mis en relation avec {thread}', shared: '{project} ouvert',
       want: { talk: 'Veut parler à une conversation', thread: 'Veut une nouvelle conversation', share: 'Veut l\'ouverture d\'un projet' },
       id: 'Demande', openAnswer: 'Ouvrir la réponse', expand: 'Voir toute la demande', collapse: 'Réduire'

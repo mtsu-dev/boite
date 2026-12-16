@@ -44,6 +44,8 @@ const FUNNEL_PORTS = [8443, 10000] as const;
 /** How often the mounts are checked from the internet, when they are turned off and on, and when checks stop. */
 export interface FunnelTiming { checkMs: number; repairAfterMs: number; giveUpMs: number; /** The shorter wait between checks at first, and for how long. */ soonMs?: number; soonForMs?: number }
 const TIMING: FunnelTiming = { checkMs: 30_000, repairAfterMs: 10 * 60_000, giveUpMs: 60 * 60_000, soonMs: 5_000, soonForMs: 5 * 60_000 };
+/** Initial readiness probe interval during the soon window, doubling up to `soonMs`. */
+const FUNNEL_RAMP_START_MS = 50;
 
 type ServeConfig = {
   TCP?: Record<string, unknown>;
@@ -91,7 +93,7 @@ export class ContactFunnel {
    * failed: its mounts may be down, so the next window tries again whatever
    * the probe says.
    */
-  private watched: { url: string; since: number; started: number; broken: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  private watched: { url: string; since: number; started: number; broken: boolean; probes: number; timer: ReturnType<typeof setTimeout> | null } | null = null;
   #stopped = false;
   /** Called when `state()` changes. */
   changed: () => void = () => {};
@@ -196,7 +198,7 @@ export class ContactFunnel {
     if (this.#stopped || !origin.startsWith('https:') || this.watched?.url === origin) return;
     this.#unwatch();
     const now = Date.now();
-    this.watched = { url: origin, since: now, started: now, broken: false, timer: null };
+    this.watched = { url: origin, since: now, started: now, broken: false, probes: 0, timer: null };
     this.#health = { url: origin, status: 'checking', checkedAt: null, repaired: false };
     this.changed();
     this.#schedule(0);
@@ -220,6 +222,16 @@ export class ContactFunnel {
     watched.timer.unref?.();
   }
 
+  /** Bounded exponential probe wait during the soon window, capped at `soonMs` then `checkMs`. */
+  #nextDelay(watched: NonNullable<ContactFunnel['watched']>): number {
+    const cap = this.#timing.checkMs;
+    if (this.#timing.soonMs === undefined) return cap;
+    const soon = Date.now() - watched.since < (this.#timing.soonForMs ?? 0);
+    if (!soon) return cap;
+    const soonCap = Math.min(this.#timing.soonMs, cap);
+    return Math.min(FUNNEL_RAMP_START_MS * 2 ** Math.min(watched.probes, 10), soonCap);
+  }
+
   private async check(watched: NonNullable<ContactFunnel['watched']>): Promise<void> {
     let status: ContactFunnelState['status'];
     // The first route is the join, which answers a request naming no peer in its own words.
@@ -231,12 +243,13 @@ export class ContactFunnel {
       watched.since = Date.now();
       if (url !== null) {
         watched.broken = false;
+        watched.probes = 0;
         // `open` may have picked another port: the next checks ask there.
         watched.url = url;
         // Asked again from the next check: what the probe said was about the mounts before.
         this.#health = { url, status: 'checking', checkedAt: this.#health.checkedAt, repaired: true };
         this.changed();
-        this.#schedule(this.#timing.checkMs);
+        this.#schedule(this.#nextDelay(watched));
         return;
       }
       // Not repaired: the next window tries again, and the owner keeps seeing what the probe said.
@@ -247,8 +260,9 @@ export class ContactFunnel {
     if (moved) this.changed();
     if (status === 'ready' || Date.now() - watched.started >= this.#timing.giveUpMs) { this.watched = null; return; }
     // Soon after the mounts came up, or came back, the owner is waiting on this answer to send the link.
-    const soon = Date.now() - watched.since < (this.#timing.soonForMs ?? 0);
-    this.#schedule(soon ? Math.min(this.#timing.soonMs ?? this.#timing.checkMs, this.#timing.checkMs) : this.#timing.checkMs);
+    const delay = this.#nextDelay(watched);
+    watched.probes += 1;
+    this.#schedule(delay);
   }
 
   /** Turns the mounts off and on again, which makes Tailscale publish the name; their origin after, or null when it failed. */
@@ -283,7 +297,10 @@ export class ContactFunnel {
   }
 
   async #read(cli: string[]): Promise<{ dnsName: string; config: ServeConfig }> {
-    const status = await runCli(this.#core, cli, ['status', '--json'], STATUS_TIMEOUT_MS);
+    const [status, serve] = await Promise.all([
+      runCli(this.#core, cli, ['status', '--json'], STATUS_TIMEOUT_MS),
+      runCli(this.#core, cli, ['serve', 'status', '--json'], STATUS_TIMEOUT_MS),
+    ]);
     let parsed: { BackendState?: string; Self?: { DNSName?: string }; CertDomains?: string[] | null };
     try { parsed = JSON.parse(status.stdout) as typeof parsed; } catch {
       throw unavailable('contacts.invite: Tailscale is not running on this machine; start it, then invite again');
@@ -297,7 +314,6 @@ export class ContactFunnel {
     if (!(parsed.CertDomains ?? []).some(domain => normalizeDnsName(domain) === dnsName)) {
       throw unavailable(`contacts.invite: Tailscale Funnel needs HTTPS certificates; turn on MagicDNS and HTTPS at ${TAILSCALE_DNS_ADMIN}, then invite again`, { actionUrl: TAILSCALE_DNS_ADMIN });
     }
-    const serve = await runCli(this.#core, cli, ['serve', 'status', '--json'], STATUS_TIMEOUT_MS);
     let config: ServeConfig = {};
     if (serve.stdout.trim() !== '') {
       try { config = JSON.parse(serve.stdout) as ServeConfig; } catch { throw this.#failure(serve); }

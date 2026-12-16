@@ -4,7 +4,7 @@ import { makeAgent } from './agent-fixture.ts';
 import type { CoreClient } from '../src/client.ts';
 import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { AUTO_COMPACT } from '../src/threads/auto-compact.ts';
-import { BACKGROUND_COMPACT } from '../src/threads/background-compact.ts';
+import { BACKGROUND_COMPACT, fits } from '../src/threads/background-compact.ts';
 import { setDriver } from '../src/drivers/index.ts';
 import { echoDriver } from '../src/drivers/echo.ts';
 import type { StepBoundary, TurnContext, TurnHandle } from '../src/drivers/types.ts';
@@ -437,6 +437,64 @@ describe('background compaction', () => {
     } finally { release(); restore(); client.close(); }
   });
 
+  test('a copy is kept while its summary and what came after it land below the start of the band', async () => {
+    // A small fixed tail bound: the copy's own summary size decides instead.
+    BACKGROUND_COMPACT.tailTokens = 50;
+    const copy = heldCopy();
+    const restore = setDriver('echo', { ...echoDriver, capabilities: {}, startTurn(ctx) {
+      if (isCopy(ctx)) return copy.run(ctx);
+      return echoDriver.startTurn({ ...ctx, step: undefined });
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await turn(client, threadId, 'x'.repeat(760));
+      const source = h.core.journal.getThread(threadId)!;
+      const cut = h.core.journal.lastTurn(threadId)!.id;
+      // 100 tokens more than the copy saw: its 300-token summary plus them stays under 800.
+      await turn(client, threadId, 'y'.repeat(860));
+      expect(h.core.journal.getThread(threadId)!.context?.tokens).toBe(960);
+      copy.release();
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) === (source.sessionGeneration ?? 0) + 1);
+      expect(h.core.journal.getThread(threadId)!.sessionId).toBe(`${source.sessionId}~${cut}`);
+      expect(copy.started()).toBe(1);
+      expect(await compactions(client, threadId)).toEqual([]);
+    } finally { copy.release(); restore(); client.close(); }
+  });
+
+  test('a copy fits while its summary and tail stay below the start of the band', () => {
+    // 80% of a 200 000 limit is 160 000.
+    expect(fits(200_000, 60_000, { postTokens: 20_000 })).toBe(true);
+    expect(fits(200_000, 20_000, { postTokens: 145_000 })).toBe(false);
+    // Still running: no summary size yet, only a tail the size of the limit stops it.
+    expect(fits(200_000, 150_000, null)).toBe(true);
+    expect(fits(200_000, 200_000, null)).toBe(false);
+    // No summary size: the fixed bound, 30 000 tokens or a quarter of the limit.
+    expect(fits(200_000, 30_000, { postTokens: null })).toBe(true);
+    expect(fits(200_000, 30_001, { postTokens: null })).toBe(false);
+    expect(fits(null, 30_001, { postTokens: 10 })).toBe(false);
+  });
+
+  test('a driver that swaps inside a turn takes a ready copy at the pause once a turn like the last would reach the limit', async () => {
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      // No idle moment: only the copy or the limit may compact at a pause.
+      await client.call('settings.set', { autoCompact: { tokens: 1000, moments: [] } });
+      await turn(client, threadId, 'x'.repeat(740));
+      const source = h.core.journal.getThread(threadId)!;
+      const cut = h.core.journal.lastTurn(threadId)!.id;
+      // 840 tokens and no growth known yet: the copy waits for a step at the limit.
+      await Bun.sleep(150);
+      expect(h.core.journal.getThread(threadId)!.sessionGeneration ?? 0).toBe(source.sessionGeneration ?? 0);
+      // 950 tokens, 110 more than the last turn: one more like it would pass 1000.
+      await turn(client, threadId, 'x'.repeat(850));
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) === (source.sessionGeneration ?? 0) + 1);
+      expect(h.core.journal.getThread(threadId)!.sessionId).toBe(`${source.sessionId}~${cut}`);
+      expect(await compactions(client, threadId)).toEqual([]);
+    } finally { client.close(); }
+  });
+
   test('the limit waits for a copy still running rather than compacting while it does', async () => {
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -603,6 +661,66 @@ describe('background compaction', () => {
       await turn(client, threadId, 'next request');
       expect((await client.call('threads.get', { threadId })).context?.pending).toBeUndefined();
     } finally { restore(); client.close(); }
+  });
+
+  test('an agent that compacts in the background by itself gets no copy, and the limit compacts as usual', async () => {
+    let copies = 0;
+    const restore = setDriver('echo', { ...echoDriver, capabilities: { ownBackgroundCompaction: () => true }, startTurn(ctx) {
+      if (isCopy(ctx)) copies += 1;
+      return echoDriver.startTurn({ ...ctx, step: undefined });
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await turn(client, threadId, 'x'.repeat(760));
+      // A turn-end moment inside the band must not open a blocking compaction.
+      await waitFor(() => !h.core.threads.autoCompact.planned(threadId));
+      expect(await compactions(client, threadId)).toHaveLength(0);
+      await turn(client, threadId, 'z'.repeat(950));
+      await waitFor(() => h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact' && h.core.journal.lastTurn(threadId)?.status === 'done');
+      expect(copies).toBe(0);
+    } finally { restore(); client.close(); }
+  });
+
+  test('an agent that compacts in the background by itself still gets a copy with no limit to start its own', async () => {
+    let copies = 0;
+    const restore = setDriver('echo', { ...echoDriver, capabilities: { ownBackgroundCompaction: () => true }, startTurn(ctx) {
+      if (isCopy(ctx)) copies += 1;
+      return echoDriver.startTurn(ctx);
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await client.call('settings.set', { autoCompact: { tokens: null, moments: ['turn-end'] } });
+      await turn(client, threadId, 'short');
+      await waitFor(() => copies > 0 || h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact');
+      expect(copies).toBe(1);
+      expect(await compactions(client, threadId)).toHaveLength(0);
+    } finally { restore(); client.close(); }
+  });
+
+  test('a copy that no longer fits once the limit passed while it ran leaves the thread to compact anyway', async () => {
+    const gate = Promise.withResolvers<void>();
+    let copies = 0;
+    const restore = setDriver('echo', { ...echoDriver, capabilities: {}, startTurn(ctx) {
+      if (!isCopy(ctx)) return echoDriver.startTurn({ ...ctx, step: undefined });
+      copies += 1;
+      return { done: gate.promise.then(() => echoDriver.startTurn(ctx).done), stop: () => gate.resolve() };
+    } });
+    const client = await h.connect();
+    try {
+      const threadId = await setUp(client);
+      await turn(client, threadId, 'x'.repeat(760));
+      const generation = h.core.journal.getThread(threadId)!.sessionGeneration ?? 0;
+      await turn(client, threadId, 'z'.repeat(1300));
+      expect(copies).toBe(1);
+      // The limit's own moment passes first and finds the copy still running, so only its end can act.
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const log = spyOn(h.core, 'log');
+      gate.resolve();
+      await waitFor(() => (h.core.journal.getThread(threadId)!.sessionGeneration ?? 0) > generation || h.core.journal.lastTurn(threadId)?.execution?.operation === 'compact');
+      expect(log.mock.calls.some(([, message]) => message.includes('would not fit under the limit'))).toBe(true);
+    } finally { gate.resolve(); restore(); client.close(); }
   });
 
   test('off, a thread near its limit starts no copy', async () => {

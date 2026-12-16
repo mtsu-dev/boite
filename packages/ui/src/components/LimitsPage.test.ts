@@ -250,10 +250,15 @@ test('Douane quotas are native cards grouped by provider, with plan, status, cre
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   mounted = mount(LimitsPage, { target: document.body, props: { store } });
   try {
-    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="gateway-quotas"]')).toHaveLength(4));
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="gateway-quotas"]')).toHaveLength(6));
     expect(document.querySelector('[data-testid="subscription-proxy-dashboard-page"]')).toBeNull();
     const groups = [...document.querySelectorAll<HTMLElement>('[data-testid="gateway-quotas"]')];
-    expect(groups.map(group => group.dataset.provider)).toEqual(['claude', 'codex', 'antigravity', 'meta']);
+    expect(groups.map(group => group.dataset.provider)).toEqual(['claude', 'codex', 'antigravity', 'meta', 'mistral-studio', 'openrouter']);
+    // A route reached with an API key carries its service's mark, on its heading and its rows, under the id its owner gave it.
+    for (const group of groups.slice(4)) {
+      expect(group.querySelectorAll('svg[data-logo]').length).toBe(1 + group.querySelectorAll('[data-testid="usage-limit-provider"]').length);
+      expect(group.querySelector('[data-initial]')).toBeNull();
+    }
     expect(groups[0]!.querySelector('h2')!.textContent).toContain('via Douane');
     const claude = groups[0]!.querySelectorAll('[data-testid="usage-limit-provider"]');
     expect(claude).toHaveLength(2);
@@ -268,6 +273,15 @@ test('Douane quotas are native cards grouped by provider, with plan, status, cre
     expect(groups[2]!.querySelector('strong')!.textContent).toBe('Antigravity · 10 accounts');
     // A connected native Muse subscription can have no observed quota window yet.
     expect(groups[3]!.textContent).toContain('Muse Code subscription');
+    // An API key's allowance with a known share is a bar with its reset, not a line of text; a balance with no ceiling stays a line.
+    expect(groups[1]!.querySelector('[data-testid="usage-limit-credit"] [role="meter"]')).toBeNull();
+    const monthly = groups[4]!.querySelector<HTMLElement>('[data-testid="usage-limit-credit"][data-bar]')!;
+    expect(monthly.querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('62');
+    expect(monthly.textContent).toMatch(/Vibe Code monthly quota.*62% left.*Resets/);
+    const capped = [...groups[5]!.querySelectorAll<HTMLElement>('[data-testid="usage-limit-credit"][data-bar]')];
+    expect(capped.map(line => line.querySelector('[role="meter"]')!.getAttribute('aria-valuenow'))).toEqual(['16', '95']);
+    expect(capped[0]!.textContent).toMatch(/Effective budget.*3\.2 of 20 USD left/);
+    expect(capped[1]!.textContent).toMatch(/Free models daily.*950 of 1,000 requests left/);
     expect(groups[3]!.querySelectorAll('[role="meter"]')).toHaveLength(0);
     // The gateway's entries are always read: no monitor switch for them.
     expect(document.querySelector('[data-testid="quota-monitor"][data-account-id^="proxy:"]')).toBeNull();
@@ -290,7 +304,7 @@ test('a paired phone shows Douane as native bars, never its embedded dashboard',
   expect(phone.owner).toBe(false);
   mounted = mount(LimitsPage, { target: document.body, props: { store: phone } });
   try {
-    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="gateway-quotas"]')).toHaveLength(4));
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="gateway-quotas"]')).toHaveLength(6));
     expect(document.querySelector('[data-testid="subscription-proxy-dashboard-page"]')).toBeNull();
     expect(document.querySelector('iframe')).toBeNull();
     expect(document.querySelector('[data-testid="limits-error"]')).toBeNull();

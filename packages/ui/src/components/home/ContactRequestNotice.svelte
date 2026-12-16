@@ -5,7 +5,7 @@
   import { ArrowRight, Bell, Check, Mail, X } from '@lucide/svelte';
   import { Closing } from '../../lib/closing.svelte';
   import { contactsShown } from '../../lib/contacts-rail.svelte';
-  import { openContact, waitsForOwner, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
+  import { contactRows, openContact, unreadOf, waitsForOwner, watchContacts, type ContactsView } from '../../lib/contacts.svelte';
   import { count } from '../../lib/format';
   import type { Store } from '../../lib/store.svelte';
   import { fill, strings } from '../../lib/strings';
@@ -37,13 +37,20 @@
     inbox.contacts = mergeAsks(pending).length;
     return () => { inbox.contacts = 0; };
   });
+  $effect(() => {
+    // Counted as the contact rows read it, a contact a group holds twice once.
+    inbox.contactsUnread = unreadOf(contactRows(watched().filter(({ machine }) => machine.store.connection === 'ready')));
+    return () => { inbox.contactsUnread = 0; };
+  });
   let seen = $state<string[]>([]);
   $effect(() => {
     const live = new Set(waiting.map(row => row.key));
     if (seen.some(id => !live.has(id))) seen = seen.filter(id => live.has(id));
   });
   // An ask Activity is drawing has its row there: no bubble over the page for it, its row lit instead (inbox.flash).
-  const next = $derived(pending.find(row => !seen.includes(row.key) && !inbox.listed.has(row.key)));
+  // The contact page already presents this decision, including on narrow screens.
+  const next = $derived(pending.find(row => !seen.includes(row.key) && !inbox.listed.has(row.key)
+    && !(row.machine.store === store && store.page === 'home' && (row.view.inviting || store.contact === (row.request ?? row.letter).coreId))));
   const covered = $derived(pending.find(row => !seen.includes(row.key) && inbox.listed.has(row.key)));
   $effect(() => {
     inbox.flash = covered?.key ?? null;

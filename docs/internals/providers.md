@@ -301,6 +301,20 @@ metadata adds no inferred limits or thinking capability. These values survive
 the persisted catalog, so later spawns keep them. OpenCode still applies its
 own output ceiling; the catalog does not override that runtime policy.
 
+A custom provider's model gets OpenCode's generic effort scale (low, medium,
+high), whatever the model takes. The effort levels the catalog lists
+(`capabilities.effort`, without Claude's `ultrathink`) therefore go into the
+injected model as its `variants`, each one sending its id as
+`reasoningEffort`, so the scale reaches `xhigh` or `max` where the model does
+and a pick is sent upstream as `reasoning_effort`. OpenCode 2 takes a list
+(`[{ id, settings }]`), and an empty one for a model whose catalog row
+refuses effort (`supportsEffort: false`, `capabilities.effort: false` or an
+empty effort list) with no thinking budget, which removes the control. OpenCode 1 takes a map, in which each of its own levels the model
+lacks is `{ disabled: true }`; a model that takes none gets no map and no
+`reasoning` capability. A row that says nothing of effort keeps OpenCode's own
+scale. The stored catalog keeps the levels (at most 12 ids), and
+`providers.models` returns them before any session has probed the model.
+
 OpenCode 1.19 sends `x-opencode-session-id` on every model request and
 `X-Session-Id` for custom providers, using its own conversation ID. A gateway
 can use that ID for signed-thinking replay between tool turns without a
@@ -1390,7 +1404,10 @@ a Job Object and in the trace like any other, then asks the protocol's own quest
   when the session's own last answer does not already report it. OpenCode 2
   puts the effort back on `default` with any model change, so the effort goes
   again after one; a thread with no effort sends `default` when the agent lists
-  it, and a thread back on the agent's own model asks for the model the
+  it (that value is the agent's own choice, not a level: `effortFrom` keeps it
+  out of the scale, orders the levels from the lowest to the highest when it
+  knows them all, and gives the scale no default, which the composer shows as
+  Default beside the slider), and a thread back on the agent's own model asks for the model the
   session opened on. A refused effort is not asked again in that process.
   A model the agent lists without the selected value, or refuses after any
   injected-model retries, stops the turn before its prompt. A later turn can
@@ -1944,6 +1961,14 @@ fresh session whose prompt carries the conversation, the path a refused resume
 takes. A second miss fails the turn with "Claude Code did not start within
 90 s". The deadline is not a setting: a user's `MCP_TIMEOUT` longer than 90 s
 is cut short.
+
+A resumed session whose context passed the CLI's own compaction threshold
+compacts before it says `system/init`: CLI 2.1.346 sends `system/status`
+`compacting` within a second, again every 30 s, and `init` only once the
+summary is written (67 s and 71 s on a large session, measured on
+2026-12-14). While that status says `compacting`, the deadline is held, and
+it starts again in full when the status clears, so a long summary is not
+taken for a CLI that never started.
 
 ## Claude's MCP servers on demand
 

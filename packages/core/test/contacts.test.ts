@@ -597,11 +597,11 @@ test('two invitations for another network at once: the refused one never takes d
 test('a tailnet outside tailscale.com invites someone already on it, and refuses to share this machine with another tailnet', async () => {
   const harness = await startTestCore();
   cores.push(harness);
-  harness.core.contacts.tailscaleState = async () => ({ fqdn: 'boite.net.example.com', apiKey: false, policy: 'unknown' });
+  harness.core.contacts.tailnetName = async () => 'boite.net.example.com';
   expect(await thrown(harness.core.contacts.invite(true))).toThrow('cannot share a machine with another one (Headscale)');
   const invite = await harness.core.contacts.invite(false);
   expect(decodeInvite(invite.link).url).toBe(`http://boite.net.example.com:${harness.core.boundEndpoint().port}`);
-  harness.core.contacts.tailscaleState = async () => ({ fqdn: null, apiKey: false, policy: 'unknown' });
+  harness.core.contacts.tailnetName = async () => null;
   expect(await thrown(harness.core.contacts.invite(false))).toThrow('contacts.invite:');
 }, 30000);
 

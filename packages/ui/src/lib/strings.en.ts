@@ -89,6 +89,7 @@ import { strings as settings } from './strings/en/settings';
 import { strings as keyboard } from './strings/en/keyboard';
 import { strings as experiments } from './strings/en/experiments';
 import { strings as presence } from './strings/en/presence';
+import { strings as whips } from './strings/en/whips';
 import { strings as announcements } from './strings/en/announcements';
 import { strings as features } from './strings/en/features';
 import { strings as quotas } from './strings/en/quotas';
@@ -106,6 +107,7 @@ import { strings as parts } from './strings/en/parts';
 import { strings as common } from './strings/en/common';
 import { strings as onboarding } from './strings/en/onboarding';
 import { strings as contacts } from './strings/en/contacts';
+import { strings as contactInvite } from './strings/en/contactInvite';
 import { strings as shared } from './strings/en/shared';
 import { strings as windows } from './strings/en/windows';
 import { strings as policy } from './strings/en/policy';
@@ -200,6 +202,7 @@ export const strings = {
   ...keyboard,
   ...experiments,
   ...presence,
+  ...whips,
   ...announcements,
   ...features,
   ...quotas,
@@ -217,6 +220,7 @@ export const strings = {
   ...common,
   ...onboarding,
   ...contacts,
+  ...contactInvite,
   ...shared,
   ...windows,
   ...policy,
