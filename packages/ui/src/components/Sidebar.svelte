@@ -153,7 +153,7 @@
   let selected = $derived(projectView.selected(groups));
   let recentGroups = $derived(selected ? [selected] : groups);
   let recent = $derived(
-    showRows && workspace.view === 'recent'
+    workspace.view === 'recent'
       ? recentGroups
           .flatMap(({ machine, project }) =>
             machine.store
@@ -181,14 +181,14 @@
     if (previous.length === rows.length && previous.every((row, index) => row.store === rows[index]?.store && row.threadId === rows[index]?.threadId)) return;
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
-  let working = $derived(showRows && workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  let working = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
   /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
-  let snoozed = $derived(showRows && workspace.view === 'recent'
+  let snoozed = $derived(workspace.view === 'recent'
     ? recentGroups
         .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
         .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
     : []);
-  let attention = $derived(showRows && workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
+  let attention = $derived(recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent);
   const listsFor = projectListMap(hold);
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
@@ -203,7 +203,7 @@
   /** A card lists its done threads under the display menu's switch, or once its own Done count is pressed. */
   const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectGroupOpen(entry, 'done');
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
-  let projectLists = $derived(!showRows || workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
+  let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** What the list draws, in order: a change slides the cards and rows from their old places (lib/list-flip.ts). */
   const layout = $derived(!showRows ? '' : workspace.view === 'recent'
     ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
@@ -213,7 +213,7 @@
   $effect.pre(() => { if (!showRows) return; void layout; untrack(() => flip.measure(scrollRoot)); });
   $effect(() => { if (!showRows) return; void layout; untrack(() => flip.play(scrollRoot)); });
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
-  function projectRows(limit: number, listsMap = projectLists): { store: Store; threadId: ThreadId }[] {
+  function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
     for (const entry of activeGroups) {
       if (rows.length >= limit) break;
@@ -221,7 +221,7 @@
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
       const open = projectGroupOpen(entry, 'working');
-      const { lists } = listsMap.get(projectKey(entry))!;
+      const { lists } = projectLists.get(projectKey(entry))!;
       const { shown } = cardRows(entry, lists.attention);
       for (const thread of open ? [...shown, ...lists.working] : shown) rows.push({ store: entry.machine.store, threadId: thread.id });
       if (doneShown(entry)) rows.push(...projectDoneRows[JSON.stringify(['done', projectKey(entry)])] ?? []);
@@ -229,16 +229,13 @@
     }
     return rows;
   }
+  // The lists are lazy. While collapsed only a shortcut reads them, in the same order as the visible rows.
   function computeRows(limit: number): { store: Store; threadId: ThreadId }[] {
-    if (workspace.view !== 'recent') return projectRows(limit, showRows ? projectLists : listsFor(activeGroups)).concat(idleRows);
-    const liveRecent = showRows ? recent : recentGroups.flatMap(({ machine, project }) => machine.store.threadsOf(project.id).map((thread) => ({ machine, project, thread }))).sort(compareRecent);
-    const liveWorking = showRows ? working : (recentPreferences.groupWorking ? liveRecent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
-    const liveAttention = showRows ? attention : (recentPreferences.groupWorking ? liveRecent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : liveRecent);
-    const liveSnoozed = showRows ? snoozed : (projectThreadView.recent.snoozed ? recentGroups.flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread }))).sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!) : []);
-    return liveAttention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(
+    if (workspace.view !== 'recent') return projectRows(limit).concat(idleRows);
+    return attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(
       doneRows,
-      (projectThreadView.recent.working ? liveWorking : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
-      (projectThreadView.recent.snoozed ? liveSnoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
+      (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
+      (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
       archivedRows,
     );
   }

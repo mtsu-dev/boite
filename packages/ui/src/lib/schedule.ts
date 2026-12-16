@@ -16,7 +16,8 @@ const WEEKEND: number[] = [0, 6];
 export const INTERVALS: number[] = [15, 30, 60, 120, 360, 720, 1440];
 
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-function formatDate(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
+/** Reuse the same date formatter across routine and sidebar rows. */
+export function formatDate(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
   const fullKey = `${locale}\0${key}`;
   let formatter = dateFormatters.get(fullKey);
   if (!formatter) {

@@ -128,14 +128,7 @@
    */
   const answeredBy = $derived.by(() => {
     if (message.role !== 'assistant') return null;
-    const list = store.openThread?.messages;
-    if (!list) {
-      for (let j = message.parts.length - 1; j >= 0; j--) {
-        const part = message.parts[j]!;
-        if (part.type === 'notice' && part.notice.kind === 'model_fallback') return part.notice.to;
-      }
-      return null;
-    }
+    const list = store.openThread?.messages ?? [message];
     for (let i = list.length - 1; i >= 0; i--) {
       const entry = list[i]!;
       if (entry.turnId !== message.turnId) continue;

@@ -10,6 +10,8 @@ import { paragraphBlocks, visibleAnswer } from './message-display';
 import { FenceScan } from './fences';
 import { writtenPlan } from './plan';
 import { blockText } from './markdown';
+import { placedPath } from './answer-text';
+export { placedPath };
 
 export type ViewPart = Extract<MessagePart, { type: 'artifact' }> & { view: InlineView };
 
@@ -40,9 +42,6 @@ function sourceOf(part: ViewPart | PlacedFilePart): string {
   if (part.type === 'artifact' && part.view) return part.view.source ?? part.name;
   return part.source ?? part.name ?? '';
 }
-
-import { placedPath } from './answer-text';
-export { placedPath };
 
 /** The caption a placing line writes between its brackets, empty for none. */
 export function placedCaption(line: string): string {
