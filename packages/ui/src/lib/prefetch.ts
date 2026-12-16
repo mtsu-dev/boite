@@ -65,26 +65,33 @@ export function scheduleIdlePrefetch<Name extends string>(options: {
   let cancelStep: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = options.whenIdle(() => {
+    if (cancelled) return;
     options.onImmediate();
     if (!prefetchAllowed() || options.narrow()) return;
-    timer = setTimeout(() => {
+    const queue = prefetchNames(options.names, options);
+    let index = 0;
+    const next = () => {
       timer = undefined;
+      if (!cancelled) cancelStep = options.whenIdle(step);
+    };
+    const resume = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', resume);
+      next();
+    };
+    const step = () => {
       if (cancelled) return;
-      const queue = prefetchNames(options.names, { tourSeen: options.tourSeen, owner: options.owner });
-      let index = 0;
-      const step = () => {
-        if (cancelled) return;
-        if (document.hidden || options.loading()) {
-          timer = setTimeout(() => { timer = undefined; if (!cancelled) cancelStep = options.whenIdle(step); }, 2_000);
-          return;
-        }
-        if (index < queue.length) {
-          options.need(queue[index++]!);
-          timer = setTimeout(() => { timer = undefined; if (!cancelled) cancelStep = options.whenIdle(step); }, 250);
-        } else options.onFinished();
-      };
-      cancelStep = options.whenIdle(step);
-    }, 12_000);
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', resume);
+        cancelStep = () => document.removeEventListener('visibilitychange', resume);
+      } else if (options.loading()) {
+        timer = setTimeout(next, 2_000);
+      } else if (index < queue.length) {
+        options.need(queue[index++]!);
+        timer = setTimeout(next, 250);
+      } else options.onFinished();
+    };
+    timer = setTimeout(next, 12_000);
   });
   return () => {
     cancelled = true;

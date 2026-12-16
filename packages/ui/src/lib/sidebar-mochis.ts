@@ -10,7 +10,7 @@ import { experimentOn } from './experiments.svelte';
 import { count } from './format';
 import { fill, strings } from './strings';
 import { formatLocale } from './i18n.svelte';
-import { formatDate } from './schedule';
+import { formatDate, localZone } from './schedule';
 
 /**
  * The Mochis category at the head of the desktop's list (SidebarMochis.svelte):
@@ -164,13 +164,11 @@ export function wakeShort(at: number, now: number): string {
  */
 export function wakeFull(at: number, remote: { zone?: string | null } | null): string {
   const locale = formatLocale();
-  const local = formatDate(locale, 'full-short', { dateStyle: 'full', timeStyle: 'short' }, at);
-  if (!remote) return local;
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!remote) return formatDate(locale, 'full-short', { dateStyle: 'full', timeStyle: 'short' }, at);
   const zoned = formatDate(locale, 'full-long', { dateStyle: 'full', timeStyle: 'long' }, at);
   const zone = remote.zone;
-  if (!zone || zone === here) return zoned;
+  if (!zone || zone === localZone()) return zoned;
   let there: string;
-  try { there = formatDate(locale, `hm:${zone}`, { hour: 'numeric', minute: '2-digit', timeZone: zone }, at); } catch { return zoned; }
+  try { there = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit', timeZone: zone }, at); } catch { return zoned; }
   return fill(strings.sidebar.mochis.wakeZone, { date: zoned, time: there, zone });
 }

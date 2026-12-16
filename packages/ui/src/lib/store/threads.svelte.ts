@@ -359,7 +359,8 @@ export class Threads {
           this.loadingThreadId = null; this.loadingBytes = null; return true;
         });
       }
-      paintWhileFetching(local, fetched, newest, page => {
+      // A late device read must neither replace the idle preview nor restart its loading bar.
+      paintWhileFetching(local, fetched, () => !held && newest(), page => {
         if (!this.snapshots.accept(page)) return false;
         snapshot = page;
         this.#unloaded.delete(threadId);

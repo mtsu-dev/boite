@@ -18,10 +18,10 @@ export const INTERVALS: number[] = [15, 30, 60, 120, 360, 720, 1440];
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 /** Reuse the same date formatter across routine and sidebar rows. */
 export function formatDate(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
-  const fullKey = `${locale}\0${key}`;
+  const fullKey = `${locale}\0${key}\0${options.timeZone ?? localZone()}`;
   let formatter = dateFormatters.get(fullKey);
   if (!formatter) {
-    if (dateFormatters.size > 32) dateFormatters.clear();
+    if (dateFormatters.size >= 32) dateFormatters.clear();
     dateFormatters.set(fullKey, formatter = new Intl.DateTimeFormat(locale, options));
   }
   return formatter.format(value);
@@ -53,9 +53,14 @@ function list(items: string[]): string {
 
 const sameDays = (a: number[], b: number[]) => a.length === b.length && a.every(day => b.includes(day));
 
-/** The local time zone, which a new schedule is written in. */
+let renderZone: string | undefined;
+/** Share one lookup across rows in a render, then pick up device time zone changes. */
 export function localZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (renderZone === undefined) {
+    renderZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    queueMicrotask(() => { renderZone = undefined; });
+  }
+  return renderZone;
 }
 
 /** The schedule as one sentence. A daily schedule in another time zone names its zone. */
