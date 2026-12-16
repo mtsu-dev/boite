@@ -1,4 +1,4 @@
-import { BROWSER_USER_HOLD_MS, type BrowserAction } from '@boite/contracts';
+import { BROWSER_USER_HOLD_MS, type BrowserAction, type Principal } from '@boite/contracts';
 import { refused } from '../errors.ts';
 
 /**
@@ -41,4 +41,16 @@ export function userHoldError(held: { id: string; userAt?: number }, action: Bro
 export function keepOffUserTab(held: { id: string; userAt?: number }, action: BrowserAction): void {
   const error = userHoldError(held, action);
   if (error) throw error;
+}
+
+/**
+ * `manual` says a person opened or closed the tab from the panel, which the
+ * hold lets through: only the owner's or a paired device's own call may say
+ * so. An agent's or a plugin's command loses it, so it cannot close or reuse
+ * the tab the user is typing in by claiming to be them.
+ */
+export function callerAction(action: BrowserAction, principal: Principal): BrowserAction {
+  if (principal === 'owner' || principal === 'session' || !('manual' in action)) return action;
+  const { manual: _claimed, ...rest } = action;
+  return rest as BrowserAction;
 }

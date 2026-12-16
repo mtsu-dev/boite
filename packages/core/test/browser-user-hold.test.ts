@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { BROWSER_USER_HOLD_MS as USER_HOLD_MS, browserTabFor, isUserGesture } from '@boite/contracts';
-import { userHoldError } from '../src/browser/user-hold.ts';
+import { callerAction, userHoldError } from '../src/browser/user-hold.ts';
 
 test('a tab the user clicked or typed in refuses the agent\'s page actions for a while, and answers its reads', () => {
   const tab = { id: 'browser:1', userAt: 1_000 };
@@ -47,4 +47,11 @@ test('the tab a question\'s page matches: the same address, then the same page w
   expect(browserTabFor([tab('https://app.example/#/login')], 'https://app.example/')).toBeDefined();
   expect(browserTabFor([tab('https://other.example/login', true)], 'https://shop.example/login')).toBeUndefined();
   expect(browserTabFor([tab('https://shop.example/login')], 'not a url')).toBeUndefined();
+});
+
+test('only the owner or a paired device says a person opened or closed the tab', () => {
+  expect(callerAction({ kind: 'close', manual: true }, 'agent')).toEqual({ kind: 'close' });
+  expect(callerAction({ kind: 'open', url: 'https://a.example/', reuse: true, manual: true }, 'plugin')).toEqual({ kind: 'open', url: 'https://a.example/', reuse: true });
+  expect(callerAction({ kind: 'close', manual: true }, 'owner')).toEqual({ kind: 'close', manual: true });
+  expect(callerAction({ kind: 'close', manual: true }, 'session')).toEqual({ kind: 'close', manual: true });
 });

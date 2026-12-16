@@ -78,7 +78,7 @@ real('a frame asked for before a profile change cannot reopen the retired screen
 real('a manual page reports a document refusal and a late script failure independently', async () => {
   const { owner, agent, threadId } = browserFixture;
   await owner.call('threads.subscribe', { threadId });
-  const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url('/page-health'), manual: true } });
+  const { tabId } = await owner.call('browser.command', { threadId, action: { kind: 'open', url: url('/page-health'), manual: true } });
   type Tabs = Awaited<ReturnType<typeof owner.call<'browser.remoteStatus'>>>['tabs'];
   const mine = (tabs: Tabs) => tabs.find(tab => tab.tabId === tabId);
   /** The tabs the owner sees, once this tab is `ready` or 5 s went by. */
@@ -108,7 +108,7 @@ const addresses = [
 ] as const;
 for (const { when, path, shown } of addresses) {
   real(`a page keeps its own title when the browser names it by its address ${when} the title is read (${path})`, async () => {
-    const { owner, agent, threadId } = browserFixture;
+    const { owner, threadId } = browserFixture;
     await owner.call('threads.subscribe', { threadId });
     const reported: string[] = [];
     const title = async () => (await owner.call('browser.remoteStatus', { threadId })).tabs[0]?.title;
@@ -146,7 +146,7 @@ for (const { when, path, shown } of addresses) {
       return relayed;
     });
     try {
-      const { tabId } = await agent.call('browser.command', { threadId, action: { kind: 'open', url: url(path), manual: true } });
+      const { tabId } = await owner.call('browser.command', { threadId, action: { kind: 'open', url: url(path), manual: true } });
       browserFixture.releaseLaterDialog();
       const status = async () => (await owner.call('browser.remoteStatus', { threadId })).tabs.find(tab => tab.tabId === tabId);
       const until = async (ready: (value: Awaited<ReturnType<typeof status>>) => boolean) => {
@@ -219,7 +219,7 @@ real('a title read that a later title overtook is dropped, even when the page we
     expect(await until(value => value?.title === 'Fixture')).toMatchObject({ title: 'Fixture' });
     // The same page again: until it is read, the tab keeps 'Fixture'. Chrome's address for it waits, so it cannot publish anything.
     armed = true;
-    await agent.call('browser.command', { threadId, action: { kind: 'open', url: url(), reuse: true, manual: true } });
+    await owner.call('browser.command', { threadId, action: { kind: 'open', url: url(), reuse: true, manual: true } });
     await asked.promise;
     // A -> B: the read reaches the page while it says B.
     await evaluate("document.title = 'Other'", tabId);
@@ -389,6 +389,8 @@ real('a viewer on another device watches and drives the tab, and hears it come a
     // The tab is the viewer's now: the agent's clicks and keys keep off it, its reads still answer, and its active tab stays.
     expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'press', key: 'Tab' } }))).toThrow(`the user is using browser tab ${tabId}`);
     expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'close' } }))).toThrow(`the user is using browser tab ${tabId}`);
+    // Claiming to be the panel changes nothing: only the owner's own call is the user's.
+    expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'close', manual: true } }))).toThrow(`the user is using browser tab ${tabId}`);
     expect((await agent.call('browser.command', { threadId, tabId, action: { kind: 'snapshot' } })).value).toBeDefined();
     // A computer's keyboard, mouse and clipboard: keys as key events, a paste, a selection read back.
     await Bun.sleep(150);

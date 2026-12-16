@@ -70,3 +70,17 @@ test('Open shows the tab the agent already has on that page, rather than opening
   expect(tabs.map((tab) => [tab.url, tab.active])).toEqual([['https://ci.example/login?next=%2Fruns', true], ['https://docs.example/', false]]);
   expect(browserPicks[store.threadKey('t-trace')]).toBe(tabId);
 });
+
+test('Open shows the same tab again once its sign-in led it elsewhere, as the core remembers it', async () => {
+  const { client, store } = await setup();
+  const { questionId } = await ask(client, 't-trace', 'https://ci.example/login');
+  await openQuestionPage(store, 't-trace', questionId);
+  const first = browserPicks[store.threadKey('t-trace')]!;
+  expect(first).toBeTruthy();
+  await client.call('browser.command', { threadId: 't-trace', tabId: first, action: { kind: 'navigate', url: 'https://ci.example/runs' } });
+  await client.call('browser.command', { threadId: 't-trace', action: { kind: 'open', url: 'https://docs.example/' } });
+  delete browserPicks[store.threadKey('t-trace')];
+  await openQuestionPage(store, 't-trace', questionId);
+  expect(browserPicks[store.threadKey('t-trace')]).toBe(first);
+  expect((await client.call('browser.remoteStatus', { threadId: 't-trace' })).tabs).toHaveLength(2);
+});

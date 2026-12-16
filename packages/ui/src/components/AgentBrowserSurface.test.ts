@@ -105,7 +105,8 @@ test('the tab the user works in stays on screen while the agent acts in another,
 });
 
 test.each(['key', 'wheel'] as const)('each %s the user sends to the page renews their hold on its tab, past the first click', async (gesture) => {
-  vi.useFakeTimers();
+  // The hold counts on performance.now, which bare fake timers leave running.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] });
   const calls = vi.spyOn(client, 'call');
   const docs = await open('https://example.com/docs');
   await open('https://shop.example/login');

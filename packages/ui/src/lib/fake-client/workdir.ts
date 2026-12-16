@@ -202,6 +202,8 @@ export function checkSurface(ctx: FakeContext, thread: Thread, surface: PanelSur
 
 export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'browser.command' | 'browser.remoteStatus'>) {
   const snapshots = ctx.artifacts;
+  /** The tab Open showed for each question, as the core keeps it. */
+  const pageTabs = new Map<string, string>();
   async function publish(threadId: string, source: string | undefined, parts: MessagePart[]): Promise<Message> {
     const method = parts.length ? 'artifacts.prove' : 'artifacts.publish';
     const thread = ctx.thread(threadId);
@@ -367,13 +369,16 @@ export function workdirMethods(ctx: FakeContext, all: () => Pick<FakeMethods, 'b
         ctx.emitToThread(thread.id, 'panel.requested', { threadId: thread.id, surface, at: ctx.now() });
         return { ok: true as const };
       }
-      // As the core: the agent's tab already on that page comes forward, else a new tab opens.
-      const found = browserTabFor((await all()['browser.remoteStatus']({ threadId: thread.id })).tabs, surface.url);
+      // As the core: the tab Open showed before, wherever its sign-in led it; else the agent's tab already on that page; else a new tab.
+      const key = `${thread.id}:${questionId}`, tabs = (await all()['browser.remoteStatus']({ threadId: thread.id })).tabs;
+      const found = tabs.find((tab) => tab.tabId === pageTabs.get(key)) ?? browserTabFor(tabs, surface.url);
       if (found) {
         await all()['browser.command']({ threadId: thread.id, tabId: found.tabId, action: { kind: 'activate' } });
+        pageTabs.set(key, found.tabId);
         return { ok: true as const, tabId: found.tabId };
       }
       const { tabId } = await all()['browser.command']({ threadId: thread.id, action: { kind: 'open', url: surface.url, manual: true } });
+      if (tabId) pageTabs.set(key, tabId); else pageTabs.delete(key);
       return { ok: true as const, ...(tabId ? { tabId } : {}) };
     },
     'git.status': async (params) => {

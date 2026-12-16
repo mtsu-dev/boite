@@ -527,7 +527,9 @@ only passes over the view and a panel resized on its own do not count. In
 that window the agent's commands that would move the page's focus, scroll it
 or change it (`click`, `fill`, `type`, `press`, `scroll`, `navigate`, `back`,
 a resize and the rest of `MOVES_THE_PAGE`, `open` reusing the tab, and
-`close` unless the panel's × sent it with `manual`) are
+`close` unless the panel's × sent it with `manual`, which counts only from
+the owner or a paired device: `callerAction` drops it from an agent's or a
+plugin's call) are
 refused before the tab becomes the conversation's active one, with how long
 the hold has left. Reads answer, `evaluate` included, since agents read
 pages through it. Before 2026-12-16 an agent that asked the user to sign in
