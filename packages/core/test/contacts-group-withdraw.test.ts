@@ -155,8 +155,11 @@ test('an older member refuses the withdraw action: the ask keeps waiting there u
   expect(requestOn(x, asked.id)?.status).toBe('pending');
   // X updates: the next retry reaches it.
   hostAsks.withdrawn = current;
-  a.core.contacts.hostAsks.retry();
-  await waitFor(() => requestOn(x, asked.id)?.status === 'cancelled' && requestOn(a, asked.id)?.cancelTo === undefined, 10000);
+  await waitFor(() => {
+    // A ignores retries until the previous refusal has made its way back from X.
+    a.core.contacts.hostAsks.retry();
+    return requestOn(x, asked.id)?.status === 'cancelled' && requestOn(a, asked.id)?.cancelTo === undefined;
+  }, 10000);
   // Past the window, an older member's refusal ends the retries without a word to the thread.
   hostAsks.withdrawn = () => { throw invalidParams('hand.action: expected hand, messages, answer, forwarded, bot, holds, reoffer, dial, cancel or pending'); };
   const late = await aClient.call('collaboration.ask', { threadId: aThread, text: 'Still on the train?' });
