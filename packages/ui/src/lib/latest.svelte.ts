@@ -29,6 +29,17 @@ export class UnreadMessages {
     if (seen > at) this.seenLast = list[seen]!.id;
   }
 
+  /** The same, measured in `box` as it read before the batch: the divider already drawn on its first row would push the next ones out of view. */
+  seeArrivalsIn(before: string | undefined, box: HTMLElement, endRoom: number, row: (id: string) => HTMLElement | undefined) {
+    const line = box.querySelector<HTMLElement>('[data-testid=unread-divider]'), top = box.scrollTop;
+    line?.style.setProperty('display', 'none');
+    const bottom = box.getBoundingClientRect().bottom - endRoom;
+    this.seeArrivals(before, id => { const node = row(id); return !!node?.isConnected && node.getBoundingClientRect().top < bottom; });
+    line?.style.removeProperty('display');
+    // Without the divider the list can get shorter than its scroll offset: give the reader's position back.
+    if (box.scrollTop !== top) box.scrollTop = top;
+  }
+
   // Grouped calls and split paragraphs get one divider in the displayed order.
   private index = $derived.by(() => {
     const list = this.timeline();

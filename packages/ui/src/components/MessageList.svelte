@@ -652,10 +652,7 @@
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
-      if (lastArrival !== before) untrack(() => unread.seeArrivals(before, id => {
-        const node = anchors.nodes.get(id);
-        return !!node?.isConnected && node.getBoundingClientRect().top < box.getBoundingClientRect().bottom - endRoom;
-      }));
+      if (lastArrival !== before) untrack(() => unread.seeArrivalsIn(before, box, endRoom, id => anchors.nodes.get(id)));
     }
   });
 
