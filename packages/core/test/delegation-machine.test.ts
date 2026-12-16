@@ -150,13 +150,23 @@ test('a parent row counts its remote subagent before opening the conversation an
     const peer = pc.core.group.peers().find(peer => peer.coreId === deskId)!;
     const watch = { ...pc.core.pullRequestWatches.of(row.id)[0]!, seen: { ...seen, queue: { position: 1 } } };
     const thread = { ...row, title: 'Legacy result', pullRequestWatches: [watch] };
-    const { lastTurn, result } = desk.core.delegation.remote.members(threadId)[0]!;
-    await pc.core.coordination.request(peer, 'delegation.report', { reports: [{
+    const remote = desk.core.delegation.remote;
+    const { lastTurn, result } = remote.members(threadId)[0]!;
+    let at = Date.now() + 1000;
+    const report = (reportsWatchChanges?: true) => pc.core.coordination.request(peer, 'delegation.report', { reports: [{
       key: `state:${row.id}`, parentId: threadId, childId: row.id, requestId: pc.core.delegation.remote.parentOf(row.id)!.requestId,
-      at: Date.now() + 1000, state: { thread, lastTurn, result },
+      at: at++, state: { thread, lastTurn, result, reportsWatchChanges },
     }] });
-    expect(desk.core.delegation.remote.members(threadId)[0]?.thread.title).toBe(thread.title);
+    await report();
+    expect(remote.members(threadId)[0]?.thread.title).toBe(thread.title);
     expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
+
+    // Restoring a parent before its remote archive arrives must not revive the wait.
+    await report(true);
+    const counting = () => workingChildren(remote.members(threadId).map(agent => agent.thread)).get(threadId);
+    expect(counting()?.count).toBe(1);
+    remote.retire(threadId);
+    expect(counting()).toBeUndefined();
   } finally { watches.mockRestore(); }
 });
 

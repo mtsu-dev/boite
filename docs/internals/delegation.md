@@ -162,6 +162,11 @@ A parent's row in the sidebar, the Recent list and the phone's list carries a
 chip with the number of its subagents at work, in every state of the parent.
 The owning core includes the latest reports from subagents on other machines
 in the parent's summary. The list adds those to the subagents it sees locally.
+An idle child counts once while any pull request watch awaits its first read,
+runs checks or sits in the merge queue. A failed read keeps the last known
+state. If the first read never succeeds, the child counts until the watch
+ends. Listening for reviews alone does not count.
+
 Only an active turn (`working`) spins its ring; passive waits never spin and
 pulse their own glyph beside the elapsed clock instead (the bot chip while
 waiting on subagents, `GitMerge` for the merge queue, `GitPullRequest` for CI,
@@ -589,6 +594,12 @@ nothing. The parent's agent still wakes for:
 A child whose parent is on another machine reports every turn as before:
 quiet results stay on one core. Archiving the parent still ends the child's
 watches, so the parent stays open until the pull request is over.
+
+The member also reports when the first PR wait starts or the last one ends
+(`teamState` compares `watching`). The parent ignores watches from older
+members without `ChildState.reportsWatchChanges` and from retired children.
+Otherwise it keeps the last report while a machine is offline. If the machine
+leaves the group, that report can remain out of date.
 
 ### Finished children are put away
 
