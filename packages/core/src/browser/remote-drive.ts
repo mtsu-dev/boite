@@ -1,12 +1,11 @@
 // Validates remote viewers and owns their captures, saved frames and page input.
 import { randomBytes } from 'node:crypto';
 import {
-  BROWSER_STREAM_ROUTE, BrowserStreamClose, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_WATCH_MS,
+  BROWSER_STREAM_ROUTE, BrowserStreamClose, isUserGesture, remoteBrowserInputError, remoteFrameOptionsError, remoteStreamOptionsError, REMOTE_PICKER_MAX, REMOTE_SELECTION_MAX, REMOTE_WATCH_MS,
   type AgentBrowserStatus, type RemoteBrowserFrame, type RemoteBrowserPicker, type RemoteBrowserSelection, type RemoteBrowserStream, type RemoteBrowserUnchanged, type RemoteStreamMessage, type RpcParams, type ThreadId,
 } from '@boite/contracts';
 import type { Connection } from '../router.ts';
 import { refused } from '../errors.ts';
-import { isUserGesture } from './user-hold.ts';
 import { captureFrame, frameUrl, ViewerStream, type PageInfo, type StreamOptions } from './frames.ts';
 import { DEFAULT_MAX_WIDTH, DEFAULT_QUALITY, MAX_SOCKET_BUFFER_BYTES, PushStream, StreamWire, type Picture, type PushOptions } from './push-stream.ts';
 import { chooseScript, EDITABLE_SCRIPT, KEY_CODES, PAGE_INFO_SCRIPT, selectionScript, tapPickerScript } from './scripts.ts';

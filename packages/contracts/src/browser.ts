@@ -101,7 +101,8 @@ export type BrowserAction =
   | { kind: 'screenshot' }
   | { kind: 'resize'; width: number; height: number }
   | { kind: 'reset-viewport' }
-  | { kind: 'close' };
+  /** `manual`: the user closed it from the panel, which a tab they are using does not refuse. */
+  | { kind: 'close'; manual?: boolean };
 
 /** The mouse buttons a click presses, as DevTools names them. */
 export const BROWSER_MOUSE_BUTTONS = ['left', 'right', 'middle', 'back', 'forward'] as const;
@@ -325,22 +326,31 @@ export interface AgentBrowserTab { tabId: string; url: string; title: string; pr
 /**
  * The conversation's tab already on the page a question asks the user to open
  * (`boite ask --open`): the agent usually went there first, so Open shows that
- * tab rather than a second copy. The same address beats the same path, which
- * beats the same site; the active tab, then the latest, wins a tie.
+ * tab rather than a second copy. A match is the same page: the same host
+ * (port included, `www.` and http or https aside) and path, the same query
+ * first. A sign-in wall the page sent the agent to, on its site or another,
+ * counts when its query names the page to come back to (`?next=/orders`). Another page of the same
+ * site is not a match. The active tab, then the latest, wins a tie.
  */
-declare const URL: new (value: string) => { protocol: string; hostname: string; origin: string; pathname: string; search: string };
+declare const URL: new (value: string) => { protocol: string; host: string; pathname: string; search: string; searchParams: { forEach(each: (value: string) => void): void } };
 export function browserTabFor<T extends Pick<AgentBrowserTab, 'url' | 'active'>>(tabs: readonly T[], url: string): T | undefined {
   const parse = (value: string) => { try { return new URL(value); } catch { return null; } };
   const wanted = parse(url);
   if (!wanted || !/^https?:$/.test(wanted.protocol)) return undefined;
   type Parsed = NonNullable<ReturnType<typeof parse>>;
-  const site = (one: Parsed) => one.hostname.replace(/^www\./, '');
+  const host = (one: Parsed) => one.host.replace(/^www\./, '');
   const path = (one: Parsed) => one.pathname.replace(/\/+$/, '');
+  const samePage = (one: Parsed | null) => one !== null && /^https?:$/.test(one.protocol) && host(one) === host(wanted) && path(one) === path(wanted);
+  const returnsHere = (one: Parsed) => {
+    let found = false;
+    one.searchParams.forEach((value) => { if (samePage(parse(value.startsWith('/') && !value.startsWith('//') ? `${wanted.protocol}//${wanted.host}${value}` : value))) found = true; });
+    return found;
+  };
   const rank = (tab: T) => {
     const at = parse(tab.url);
-    if (!at || site(at) !== site(wanted)) return 0;
-    if (at.origin !== wanted.origin || path(at) !== path(wanted)) return 1;
-    return at.search === wanted.search ? 3 : 2;
+    if (!at || !/^https?:$/.test(at.protocol)) return 0;
+    if (samePage(at)) return at.search === wanted.search ? 3 : 2;
+    return returnsHere(at) ? 1 : 0;
   };
   let best: T | undefined, bestRank = 0;
   for (const tab of tabs) {

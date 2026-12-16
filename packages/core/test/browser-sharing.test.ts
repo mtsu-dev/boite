@@ -388,6 +388,7 @@ real('a viewer on another device watches and drives the tab, and hears it come a
     expect(await evaluate('document.title')).toBe('clicked');
     // The tab is the viewer's now: the agent's clicks and keys keep off it, its reads still answer, and its active tab stays.
     expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'press', key: 'Tab' } }))).toThrow(`the user is using browser tab ${tabId}`);
+    expect(await thrown(agent.call('browser.command', { threadId, tabId, action: { kind: 'close' } }))).toThrow(`the user is using browser tab ${tabId}`);
     expect((await agent.call('browser.command', { threadId, tabId, action: { kind: 'snapshot' } })).value).toBeDefined();
     // A computer's keyboard, mouse and clipboard: keys as key events, a paste, a selection read back.
     await Bun.sleep(150);
@@ -467,7 +468,8 @@ real('a viewer on another device watches and drives the tab, and hears it come a
     const onOther = await picture(phone.call('browser.remoteFrame', { threadId, tabId: other }));
     await phone.call('browser.remoteInput', { threadId, frameId: onOther.id, input: { kind: 'pointer', action: 'up', x: 300 / onOther.width, y: 369 / onOther.height, width: onOther.width, height: onOther.height } });
     expect(await evaluate('JSON.stringify(ups)', other)).toBe('[]');
-    await agent.call('browser.command', { threadId, tabId: other, action: { kind: 'close' } });
+    // The viewer just drove it, so the panel's ×, not the agent, closes it.
+    await owner.call('browser.command', { threadId, tabId: other, action: { kind: 'close', manual: true } });
     expect(await evaluate('JSON.stringify(ups)', tabId)).toBe('[220,100,120,140]');
     await evaluate('document.querySelector("#name").type = "password"');
     await act({ kind: 'tap', ...at(150, 230) });

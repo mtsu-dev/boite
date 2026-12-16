@@ -104,6 +104,29 @@ test('the tab the user works in stays on screen while the agent acts in another,
   expect(login.tabId).toBeTruthy();
 });
 
+test.each(['key', 'wheel'] as const)('each %s the user sends to the page renews their hold on its tab, past the first click', async (gesture) => {
+  vi.useFakeTimers();
+  const calls = vi.spyOn(client, 'call');
+  const docs = await open('https://example.com/docs');
+  await open('https://shop.example/login');
+  liveViews.show('agent-browser', store.threadKey(thread));
+  app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
+  await vi.advanceTimersByTimeAsync(300); await settle();
+  const frame = query('remote-browser-frame')!;
+  frame.getBoundingClientRect = () => new DOMRect(0, 0, 780, 600);
+  if (gesture === 'key') {
+    // The click that gave the page the keyboard is older than the hold; the key is not.
+    frame.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(16_000); await settle();
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'x' }));
+  } else frame.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 50, clientX: 20, clientY: 20 }));
+  await settle();
+  const sent = calls.mock.calls.filter(([method]) => method === 'browser.remoteInput').at(-1)?.[1] as { input?: { kind: string } } | undefined;
+  expect(sent?.input?.kind).toBe(gesture === 'key' ? 'press' : 'scroll');
+  await client.call('browser.command', { threadId: thread, tabId: docs.tabId, action: { kind: gesture === 'key' ? 'show' : 'activate' } }); await settle();
+  expect([...document.querySelectorAll('[data-testid=agent-browser-tab]')].map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+});
+
 test('the owner opens a page from a new tab, watches it without a cover and closes it with its ×', async () => {
   const calls = vi.spyOn(client, 'call');
   app = mount(AgentBrowserSurface, { target: document.body, props: { store, threadId: thread } }); await settle();
@@ -138,7 +161,7 @@ test('the owner opens a page from a new tab, watches it without a cover and clos
   expect(tabs().map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true']);
   const opened = (await client.call('browser.remoteStatus', { threadId: thread })).tabs.at(-1)!;
   document.querySelectorAll<HTMLButtonElement>('[data-testid=agent-browser-close]')[1]!.click(); await settle();
-  expect(calls).toHaveBeenCalledWith('browser.command', { threadId: thread, tabId: opened.tabId, action: { kind: 'close' } });
+  expect(calls).toHaveBeenCalledWith('browser.command', { threadId: thread, tabId: opened.tabId, action: { kind: 'close', manual: true } });
   expect(tabs()).toHaveLength(1);
   // The double submit left nothing stuck: the next new tab opens again.
   query('agent-browser-new')!.click(); await settle();

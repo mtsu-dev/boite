@@ -125,7 +125,7 @@
   async function closeTab(tab: AgentBrowserTab) {
     const client = store.client;
     if (!client) return;
-    try { await client.call('browser.command', { threadId, tabId: tab.tabId, action: { kind: 'close' } }); }
+    try { await client.call('browser.command', { threadId, tabId: tab.tabId, action: { kind: 'close', manual: true } }); }
     catch (cause) {
       // A tab that closed meanwhile, its browser gone with it, is what the user wanted: the strip reads the tabs again.
       const next = await client.call('browser.remoteStatus', { threadId }).catch(() => null);
@@ -141,12 +141,14 @@
     untrack(() => { picked = asked; drafting = false; failure = ''; delete browserPicks[key]; });
   });
   /**
-   * A click in the page makes its tab the user's: the agent acting in another
-   * tab no longer swaps the view, and with it the keyboard, from under them.
+   * A press, key, text or scroll in the page makes its tab the user's, renewed
+   * by each one: the agent acting in another tab no longer swaps the view, and
+   * with it the keyboard, from under them.
    */
+  function hold() { if (watched) { picked = watched.tabId; drivenAt = performance.now(); } }
   function drive(event: PointerEvent) {
-    if (drafted || !watched || !(event.target instanceof Element) || !event.target.closest('[data-agent-browser-view]')) return;
-    picked = watched.tabId; drivenAt = performance.now();
+    if (drafted || !(event.target instanceof Element) || !event.target.closest('[data-agent-browser-view]')) return;
+    hold();
   }
   /** The strip is one stop for Tab: the arrows, Home and End move along it and show the tab they land on. */
   function tabKeys(event: KeyboardEvent) {
@@ -292,7 +294,7 @@
         {/snippet}
         <div class="view" data-agent-browser-view>
         {#if native && watched.view}<AgentNativeView view={watched.view} url={watched.url} search={policySearch(store.policy)} below={health} />
-        {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} below={health} />{/if}
+        {:else}<RemoteBrowser {store} {threadId} tabId={watched.tabId} below={health} ondrive={hold} />{/if}
         </div>
       {/key}
     {/if}

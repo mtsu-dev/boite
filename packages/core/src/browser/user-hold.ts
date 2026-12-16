@@ -1,4 +1,4 @@
-import { BROWSER_USER_HOLD_MS, type BrowserAction, type RemoteBrowserInput } from '@boite/contracts';
+import { BROWSER_USER_HOLD_MS, type BrowserAction } from '@boite/contracts';
 import { refused } from '../errors.ts';
 
 /**
@@ -22,15 +22,14 @@ const MOVES_THE_PAGE: ReadonlySet<BrowserAction['kind']> = new Set([
   'navigate', 'history', 'resize', 'reset-viewport', 'preset', 'appearance',
 ]);
 
-/** A viewer's own gesture, not a pointer passing over the view or a panel resized on its own. */
-export function isUserGesture(input: RemoteBrowserInput): boolean {
-  if (input.kind === 'pointer') return input.action !== 'move' || input.buttons === 1;
-  return input.kind !== 'viewport' && input.kind !== 'reset-viewport';
-}
-
-/** The refusal of an agent command on a tab a person drives now, or null. `open` counts when it reuses the tab. */
+/**
+ * The refusal of an agent command on a tab a person drives now, or null.
+ * `open` counts when it reuses the tab, and `close` unless the user closes it.
+ */
 export function userHoldError(held: { id: string; userAt?: number }, action: BrowserAction, now = Date.now()): Error | null {
-  const moves = MOVES_THE_PAGE.has(action.kind) || (action.kind === 'open' && action.reuse === true && action.manual !== true);
+  const moves = MOVES_THE_PAGE.has(action.kind)
+    || (action.kind === 'open' && action.reuse === true && action.manual !== true)
+    || (action.kind === 'close' && action.manual !== true);
   if (!moves || held.userAt === undefined) return null;
   const since = now - held.userAt;
   if (since < 0 || since >= userHold.ms) return null;
