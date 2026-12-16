@@ -33,12 +33,6 @@ mod watchdog;
 mod window;
 mod whip;
 
-// Tauri links its manifest into binaries, but not the library test executable.
-// Native updater tests import TaskDialogIndirect, which needs Common Controls v6.
-#[cfg(all(test, target_os = "windows"))]
-#[link(name = "resource", kind = "static", modifiers = "-bundle")]
-unsafe extern "C" {}
-
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Webview, WindowEvent};
 use watchdog::Seen;
