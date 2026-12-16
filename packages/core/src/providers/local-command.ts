@@ -5,7 +5,7 @@
  * treat it like a file written by hand.
  */
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import {
   checkLocalAcpCommand,
   threadActive,
@@ -17,7 +17,7 @@ import {
 } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { invalidParams, messageOf, notFound, refused } from '../errors.ts';
-import { currentOs, homePath } from '../paths.ts';
+import { currentOs } from '../paths.ts';
 import { clearRemoval, commitRemoval, finishRemoval, REMOVING } from './removals.ts';
 import { launcherScriptOnly, profileFor, resolveCommand } from './resolve.ts';
 import { Rejection, validateDescriptor } from './validate.ts';
@@ -31,16 +31,6 @@ type ProviderList = { loaded: ProviderSummary[]; rejected: ProviderRejected[] };
  * agent on the model it is configured with until `providers.probe` reads its list.
  */
 function localAcpDescriptor(id: ProviderId, command: LocalAcpCommand, executable: { kind: 'file' | 'path'; value: string }, os: Os): Record<string, unknown> {
-  const agy = /^agy(?:\.exe)?$/i.test(basename(executable.value)) && command.args[0] === 'acp';
-  const candidates = [executable];
-  // A desktop process started before the CLI installer can still have the old PATH.
-  // An explicit path always stands alone.
-  if (agy && executable.kind === 'path') {
-    const file = os === 'windows'
-      ? join(process.env.LOCALAPPDATA || join(homePath(), 'AppData', 'Local'), 'agy', 'bin', 'agy.exe')
-      : join(homePath(), '.local', 'bin', 'agy');
-    candidates.push({ kind: 'file', value: file });
-  }
   return {
     id,
     schemaVersion: 1,
@@ -51,14 +41,13 @@ function localAcpDescriptor(id: ProviderId, command: LocalAcpCommand, executable
     profiles: {
       [os]: {
         detect: {},
-        executable: candidates,
+        executable: [executable],
         launch: { args: command.args },
         isolation: {},
         ...(Object.keys(command.env).length === 0 ? {} : { env: command.env }),
       },
     },
     auth: { kind: 'none' },
-    ...(agy ? { quirks: ['antigravity'] } : {}),
     models: [{ id: 'default', name: 'Agent default', default: true }],
     // ACP's own answers decide the rest: `initialize` says whether images and
     // `session/load` are supported, and the driver checks before using either.

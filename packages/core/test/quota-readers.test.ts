@@ -85,7 +85,7 @@ test('OpenCode reads the isolated Go key and sends it only to its fixed usage en
 test('an Antigravity account reads its limits from the server sign-in, renewing the access token only when it runs out', async () => {
   directory = await mkdtemp(join(tmpdir(), 'boite-quota-test-'));
   forgetAntigravityTokens();
-  const core = { accounts: { accountEnv: () => ({ GEMINI_HOME: directory }) }, providers: { require: () => ({ quirks: ['antigravity'], auth: { kind: 'oauth-cli' } }) } } as unknown as Core;
+  const core = { accounts: { accountEnv: () => ({ GEMINI_HOME: directory }) }, providers: { require: () => ({ quirks: ['antigravity'] }) } } as unknown as Core;
   const account = { id: 'acc_agy', providerId: 'antigravity', isolationDir: directory } as Account;
   expect(await thrown(readExtraQuota(core, account))).toThrow('Sign in to Antigravity in Providers');
 

@@ -277,37 +277,38 @@ test('OpenCode shows its replacement and leads with it unless only the obsolete 
 test('Gemini Enterprise uses the local CLI before any managed install, with a path retry and no duplicate', async ({ ready }) => {
   const { store, client } = await ready();
   const call = vi.spyOn(client, 'call');
-  const add = vi.spyOn(store, 'addLocalProvider').mockResolvedValueOnce({ ok: false, field: 'command', message: 'Missing agy' });
+  const add = vi.spyOn(store, 'addAccount').mockImplementationOnce(async (_, failed) => { failed?.('Missing agy'); return null; });
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
   const useCli = () => row('antigravity')?.querySelector<HTMLButtonElement>('[data-testid=antigravity-cli]');
-  expect(useCli()?.textContent).toContain('Use local CLI');
+  expect(useCli()?.textContent).toContain('Use my command-line login');
   useCli()!.click();
   await vi.waitFor(() => expect(row('antigravity')?.textContent).toContain('Missing agy'));
-  expect(add).toHaveBeenCalledWith({ name: 'Antigravity Enterprise', command: 'agy', args: ['acp'], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } });
+  expect(add).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'antigravity', antigravityCli: 'agy' }), expect.any(Function));
   const path = row('antigravity')!.querySelector<HTMLInputElement>('[data-testid=antigravity-path]')!;
   path.value = 'C:/Work Tools/agy.exe';
   path.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   useCli()!.click();
-  await vi.waitFor(() => expect(row('antigravity-enterprise')?.getAttribute('data-step')).toBe('ready'));
-  expect(call).toHaveBeenCalledWith('providers.addLocal', expect.objectContaining({ command: path.value, args: ['acp'] }));
+  await vi.waitFor(() => expect(row('antigravity')?.getAttribute('data-step')).toBe('ready'));
+  expect(call).toHaveBeenCalledWith('accounts.add', expect.objectContaining({ providerId: 'antigravity', antigravityCli: path.value }));
   expect(useCli()).toBeNull();
-  expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
-  await store.removeLocalProvider('antigravity-enterprise');
+  expect(row('antigravity-enterprise')).toBeNull();
+  const accounts = store.accountsOf('antigravity').filter(a => a.isolationDir === null);
+  expect(accounts).toHaveLength(1);
+  expect(row('antigravity')?.textContent).toContain('Antigravity CLI');
+  expect(row('antigravity')?.querySelector('[data-testid=install-start]')).toBeTruthy();
+  await store.removeAccount(accounts[0]!.id);
   await vi.waitFor(() => expect(useCli()).toBeTruthy());
+  expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
 });
 
-test('the Enterprise shortcut follows its own provider policy independently of personal sign-in', async ({ ready }) => {
-  const { store } = await ready({ policy: fakePolicy({ providers: { allow: ['antigravity-enterprise'] } }) });
+test('the Antigravity policy also controls the CLI account', async ({ ready }) => {
+  const { store } = await ready({ policy: fakePolicy({ providers: { allow: ['codex'] } }) });
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  const shortcut = () => row('antigravity')?.querySelector('[data-testid=antigravity-cli]');
   expect(row('antigravity')?.getAttribute('data-enabled')).toBe('false');
-  expect(shortcut()).toBeTruthy();
-  store.policy = fakePolicy({ providers: { allow: ['antigravity'] } });
-  flushSync();
-  expect(shortcut()).toBeNull();
+  expect(row('antigravity')?.querySelector('[data-testid=antigravity-cli]')).toBeNull();
 });
 
 test('a local ACP command is added from its form, a refused field is marked, and the provider leaves from its details', async ({ ready }) => {

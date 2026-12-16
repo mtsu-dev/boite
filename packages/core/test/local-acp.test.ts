@@ -94,6 +94,7 @@ test('agy acp finds a per-user install outside PATH and keeps the CLI configurat
   if (windows) writeFileSync(agy, '');
   else writeFileSync(agy, `#!/bin/sh
 [ "$1" = acp ] && [ "$#" = 1 ] && [ "$GOOGLE_CLOUD_PROJECT" = example-project ] || exit 1
+export AGY_FAKE_LOG="${logFile}"
 exec "${process.execPath}" "${fixture}"
 `, { mode: 0o700 });
   const home = spyOn(paths, 'homePath').mockReturnValue(harness.dataDir);
@@ -104,19 +105,31 @@ exec "${process.execPath}" "${fixture}"
     process.env.GOOGLE_CLOUD_PROJECT = 'example-project';
     process.env.GEMINI_HOME = harness.dataDir;
     mkdirSync(join(harness.dataDir, 'antigravity-acp'));
-    const { providerId, loaded } = await client.call('providers.addLocal', {
-      name: 'Antigravity Enterprise', command: 'agy', args: ['acp'], env: { AGY_FAKE_LOG: logFile },
-    });
-    expect(loaded.find(p => p.id === providerId)).toMatchObject({ executable: agy, login: false });
-    const account = (await client.call('accounts.list', {})).find(a => a.providerId === providerId)!;
-    expect(account.isolationDir).toBeNull();
-    const descriptor = readFileSync(join(harness.dataDir, 'providers', providerId + '.json'), 'utf8');
-    expect(descriptor).not.toContain('example-project');
-    expect(JSON.parse(descriptor).quirks).toEqual(['antigravity']);
+    const providerId = 'antigravity';
+    const input = { providerId, label: 'Work', antigravityCli: 'agy' };
+    const missing = await refusal(client.call('accounts.add', { ...input, antigravityCli: join(bin, 'missing', 'agy') }));
+    expect(missing.data['field']).toBe('antigravityCli');
+    const account = await client.call('accounts.add', input);
+    expect(account).toMatchObject({ providerId, isolationDir: null, status: 'ok' });
+    expect(harness.core.providers.summary(providerId)).toMatchObject({ available: true, executable: agy });
+    expect((await client.call('accounts.list', {})).filter(a => a.providerId === providerId)).toHaveLength(1);
+    expect((await refusal(client.call('accounts.add', input))).code).toBe(RpcErrorCode.Refused);
+    const personal = await client.call('accounts.add', { providerId, label: 'Personal' });
+    expect(personal.isolationDir).not.toBeNull();
+    expect(harness.core.accounts.accountEnv(personal, harness.core.providers.require(providerId))['GEMINI_HOME']).toBe(personal.isolationDir!);
+    expect(harness.core.providers.list().loaded.filter(p => p.id.startsWith('antigravity'))).toHaveLength(1);
     const limits = await harness.core.quotas.list();
     expect(limits.find(row => row.accountId === account.id)).toMatchObject({ status: 'unsupported', error: null });
-    if (windows) return;
     const project = await client.call('projects.add', { path: harness.dataDir, name: 'local' });
+    // A personal sign-in can outlive the managed installation. Only the CLI is installed here.
+    writeFileSync(join(personal.isolationDir!, 'antigravity-acp', 'acp_token.json'), '{}');
+    expect((await client.call('accounts.check', { accountId: personal.id })).status).toBe('ok');
+    const managed = await client.call('threads.create', { projectId: project.id, providerId, accountId: personal.id, title: 'personal' });
+    const unavailable = await refusal(client.call('turns.start', { threadId: managed.id, prompt: 'personal' }));
+    expect(unavailable.code).toBe(RpcErrorCode.Unavailable);
+    expect(harness.core.journal.listTurns(managed.id)).toEqual([]);
+    if (windows) return;
+    await client.call('providers.probe', { providerId, accountId: account.id });
     const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
     await client.call('threads.subscribe', { threadId: thread.id });
     const finished = client.next('turn.finished', (turn) => turn.threadId === thread.id, 20_000);
@@ -126,6 +139,10 @@ exec "${process.execPath}" "${fixture}"
     const log = readScriptedLog(logFile);
     expect(log).toContain('env GEMINI_HOME=' + harness.dataDir);
     expect(log).not.toContain('authenticate oauth-personal');
+    await client.call('accounts.remove', { accountId: account.id });
+    expect(harness.core.providers.summary(providerId)?.available).toBe(false);
+    expect(existsSync(agy)).toBe(true);
+    expect((await client.call('accounts.add', { ...input, antigravityCli: agy })).isolationDir).toBeNull();
   } finally {
     home.mockRestore();
     for (const [key, value] of Object.entries(original)) {

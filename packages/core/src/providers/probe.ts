@@ -1,3 +1,4 @@
+import { accountProvider } from './antigravity-cli.ts';
 import { providerOffFailure } from '../policy.ts';
 import type { AccountId, ModelInfo, ProviderId, RpcEvents, RpcParams, RpcResult, ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
@@ -7,7 +8,7 @@ import { publicModel } from '../drivers/model-capabilities.ts';
 import { mergeProxyModels, readSubscriptionProxyModels, savedRowOffered } from '../subscription-proxy.ts';
 import { invalidParams, refused } from '../errors.ts';
 import { logMessageOf } from '../log-errors.ts';
-import { catalogIdentity } from './catalog-identity.ts';
+import { accountCatalogIdentity } from './catalog-identity.ts';
 import { candidatePrograms, pendingCommandVersion, profileFor } from './resolve.ts';
 import { catalogDropsOf, countCatalogDrop, forgetSavedCatalog, readLegacyNativeList, readNativeList, readSavedCatalog, saveCatalog, saveNativeList, savedCatalogContext } from './saved-catalogs.ts';
 
@@ -143,6 +144,7 @@ async function probeNative(
   identity?: string,
 ): Promise<{ models: ModelInfo[]; probedAt: number }> {
   const account = core.accounts.require(accountId);
+  provider = accountProvider(core, provider, account);
   const threadId = probeThreadId(provider.id, account.id);
   const cleanupContext = { source: provider.id, event: 'provider.probeCleanup', threadId };
   const log = (message: string): void => core.log('warn', `probing ${provider.id}: ${message}`, cleanupContext);
@@ -265,8 +267,7 @@ export function registerProbeMethods(core: Core): ProviderProbe {
     const account = core.journal.getAccount(accountId);
     if (provider === undefined || account === null || account.providerId !== providerId) return null;
     // A file the core cannot stat counts as missing; an error here must not cost the answer.
-    try { return catalogIdentity(provider, core.accounts.profileEnv(account, provider), account.isolationDir !== null); }
-    catch (error) {
+    try { return accountCatalogIdentity(core, provider, account); } catch (error) {
       core.log('warn', `reading what the ${providerId} model list depends on: ${logMessageOf(error)}`);
       return null;
     }

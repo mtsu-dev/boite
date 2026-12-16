@@ -63,15 +63,15 @@ export function cardedCall(turn: Turn | undefined, messages: readonly Message[],
 }
 
 /**
- * The thread's account is signed out and no other account of its agent can
- * take the next turn: an error card carries the way back in (Reconnect)
+ * The thread's account is signed out, and no other account of its agent takes
+ * the next turn unasked: an error card carries the way back in (Reconnect)
  * rather than a Resume.
  */
 export function signedOutAccount(store: Store, threadId: string) {
   const thread = store.openThread;
   if (!thread || thread.id !== threadId || !store.owner) return null;
   const account = store.accountOf(thread.accountId);
-  return account?.status === 'unauthenticated' && store.usableAccountOf(account.providerId, account.id) === null ? account : null;
+  return account?.status === 'unauthenticated' ? account : null;
 }
 
 /**

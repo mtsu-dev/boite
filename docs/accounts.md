@@ -33,22 +33,25 @@ Close the terminal once you are signed in.
 
 1. On the computer that runs your agents, open Antigravity CLI (`agy`) and
    sign in to Gemini Enterprise. Check that the CLI can answer a message.
-2. In Boite, open Settings, Providers. Under Antigravity, choose **Use local
-   CLI** beside Gemini Enterprise. You can skip the Install button.
-3. If Boite cannot find `agy`, enter the full path to the executable and try
-   again. On Windows, run `(Get-Command agy.exe).Source` in PowerShell to
-   see the path.
-4. Choose **Antigravity Enterprise** in the model picker.
+2. Open Settings, Providers in Boite. On the Antigravity row, choose
+   **Use my command-line login** beside Gemini Enterprise. You can skip
+   Install if you only use the CLI.
+3. If Boite cannot find `agy`, enter its full path and try again. On Windows,
+   run `(Get-Command agy.exe).Source` in PowerShell to see the path.
+4. In the model picker, choose Antigravity and the **Antigravity CLI**
+   account. Your personal accounts appear under the same agent.
 
-Boite uses the CLI's current sign-in and settings. If you change accounts
-in the CLI, the next CLI process uses the new account. To disconnect it
-from Boite, expand Antigravity Enterprise and choose Remove provider.
-Your CLI stays signed in.
+Boite uses the current sign-in and settings of the CLI. If you change accounts
+in the CLI, the next CLI process uses the new login. To disconnect it from
+Boite, expand Antigravity and choose Remove on the CLI account. Your CLI stays
+signed in. For a personal account too, install Boite's copy under Installation
+and sign in with Google.
 
 ## Your command-line login
 
-An agent already signed in on this computer shows up on its own as Your
-command-line login. Boite uses that login where it is and moves nothing.
+Most agents already signed in on this computer show up on their own as
+Your command-line login. Antigravity asks you to choose this explicitly.
+Boite uses the login where it is and moves nothing.
 
 Removing it only tells Boite to stop using it: the agent stays signed in on
 your computer, and Boite does not pick it up again by itself. Use my
@@ -63,8 +66,8 @@ command-line login brings it back.
 
 A second account is a Boite account: it keeps its own configuration and
 login files, in Boite's data folder, apart from your terminal login. Pick it
-for a conversation from the account chips in the model picker. Each account
-on the built-in Antigravity row stays separate from the local CLI.
+for a conversation from the account chips in the model picker. Antigravity
+keeps each Boite account separate from the local CLI.
 
 pi can also use API keys from the environment or from the account's own
 `models.json`. Then open its terminal once and close it: the account is ready.
@@ -106,11 +109,12 @@ without it.
 
 ## When an account is signed out or removed
 
-- A conversation is not tied to one account. If its account is signed out or
-  removed, its next message moves it to another signed-in account of the same
-  agent, which reloads its whole context.
-- With no other account available, the message box shows Sign in again, or
-  Account removed. Press it to sign in or pick another model.
+- If the account signs out or you remove it, Boite keeps the conversation
+  and waits for you to sign in again or select another account. This keeps
+  work conversations from continuing under a personal login.
+- Press Sign in again or Account removed in the message box to reconnect or
+  pick another account. Switching accounts shares the conversation context
+  with the account you choose.
 - Removing a Boite account signs it out of Boite and deletes its files. The
   confirmation says how many conversations still use it. You cannot remove
   an account while one of its turns runs or waits in the queue, or while a

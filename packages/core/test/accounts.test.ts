@@ -876,7 +876,7 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     expect(existsSync(account.isolationDir ?? '')).toBe(false);
   });
 
-  test('removing an account hands its threads to another account of the agent on their next turn', async () => {
+  test('removing an account keeps its threads off every other account of the agent until one is chosen in them', async () => {
     const client = await harness.connect();
     const account = await client.call('accounts.add', { providerId: 'echo', label: 'Used' });
     const other = harness.core.accounts.list().find(entry => entry.providerId === 'echo' && entry.id !== account.id)!;
@@ -887,9 +887,14 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     await client.call('accounts.remove', { accountId: account.id });
     expect(existsSync(account.isolationDir ?? '')).toBe(false);
     await client.call('threads.archive', { threadId: thread.id, archived: false });
+    // A work login and a personal one of the same agent look alike: the other account never takes the thread unasked.
+    expect(await thrown(client.call('turns.start', { threadId: thread.id, prompt: 'hello' }))).toThrow('was removed');
+    expect((await client.call('threads.get', { threadId: thread.id })).accountId).toBe(account.id);
+    expect(harness.core.journal.listTurns(thread.id)).toEqual([]);
+    const moved = await client.call('threads.update', { threadId: thread.id, accountId: other.id });
+    expect(moved.accountId).toBe(other.id);
     const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
     expect(turn.execution?.accountId).toBe(other.id);
-    expect((await client.call('threads.get', { threadId: thread.id })).accountId).toBe(other.id);
     await harness.core.scheduler.stopAndWait(thread.id);
   });
 
@@ -944,7 +949,7 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     } finally { await next.close(); }
   });
 
-  test('a thread whose account signed out runs its next turn on another signed-in account of its agent', async () => {
+  test('a thread whose account signed out refuses its next turn rather than run on another signed-in account of its agent', async () => {
     const client = await harness.connect();
     const providerId = await addLoginProvider(harness, client);
     const first = await signedIn(client, providerId, 'First');
@@ -954,9 +959,13 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     rmSync(join(first.isolationDir ?? '', '.credentials.json'));
     expect((await client.call('accounts.check', { accountId: first.id })).status).toBe('unauthenticated');
 
+    expect(await thrown(client.call('turns.start', { threadId: thread.id, prompt: 'hello' }))).toThrow(/not (signed|logged) in/);
+    expect((await client.call('threads.get', { threadId: thread.id })).accountId).toBe(first.id);
+    expect(harness.core.journal.listTurns(thread.id)).toEqual([]);
+    // Choosing the other account in the thread is the way on.
+    await client.call('threads.update', { threadId: thread.id, accountId: second.id });
     const turn = await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
     expect(turn.execution?.accountId).toBe(second.id);
-    expect((await client.call('threads.get', { threadId: thread.id })).accountId).toBe(second.id);
     await harness.core.scheduler.stopAndWait(thread.id);
   });
 

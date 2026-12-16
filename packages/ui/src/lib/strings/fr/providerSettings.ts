@@ -47,7 +47,7 @@ export const fr: Translation = {
     deviceHint: 'Saisissez ce code sur la page de connexion. Boite attend la fin de la connexion.',
     addAccount: 'Ajouter un autre compte',
     useCli: 'Utiliser mon login en ligne de commande',
-    useLocalCli: 'Utiliser le CLI local',
+    cliAccount: 'CLI Antigravity',
     enterprise: 'Gemini Enterprise',
     enterpriseHint: "Connectez-vous d'abord à Gemini Enterprise avec agy sur cette machine. Boite lance agy acp avec cette connexion et ses réglages. Vos comptes personnels restent séparés.",
     agyPath: 'Chemin complet vers agy',

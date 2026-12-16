@@ -36,15 +36,14 @@ async function withSpare(size: { width: number; height: number }): Promise<Brows
 }
 
 /**
- * The orphan first runs on another echo account, so nothing asks for one;
- * once every other echo login reads signed out, it asks for another account.
+ * The orphan never moves to another echo account by itself, signed in or not:
+ * it asks for an account to be chosen in it at once.
  */
 async function openOrphan(page: BrowserPage, name: string): Promise<void> {
   await page.evaluate(`${STORE}.open(window.__thread)`);
   // The composer is drawn: its plus, which holds Attach, is there.
   await page.waitFor(`${STORE}.openThread?.id === window.__thread && document.querySelector('[data-testid="composer-options"]')`);
-  expect(await page.evaluate(`document.querySelector('[data-testid="composer-account-removed"]') === null`)).toBe(true);
-  await page.evaluate(`${STORE}.accounts.filter(account => account.providerId === 'echo').forEach(account => { account.status = 'unauthenticated'; })`);
+  expect(await page.evaluate(`${STORE}.accounts.some(account => account.providerId === 'echo' && account.status !== 'unauthenticated')`)).toBe(true);
   await page.waitFor(`document.querySelector('[data-testid="composer-account-removed"]')`);
   await page.settleAnimations();
   await shot(page, name);
@@ -52,7 +51,7 @@ async function openOrphan(page: BrowserPage, name: string): Promise<void> {
   await page.waitFor(`document.querySelector('[data-testid="composer-picker-menu"]')`);
 }
 
-test('removing an account warns about its conversations, which move to another account of the agent', async () => {
+test('removing an account warns about its conversations, which then wait for an account chosen in them', async () => {
   const page = await withSpare({ width: 1300, height: 850 });
   await page.evaluate(`${STORE}.showSettings('accounts')`);
   const remove = `document.querySelector('[data-testid="account-remove"][data-account-id="' + window.__account + '"]')`;
@@ -61,7 +60,7 @@ test('removing an account warns about its conversations, which move to another a
   await page.waitFor(remove);
   await page.evaluate(`${remove}.click()`);
   await page.waitFor(`document.querySelector('[data-testid="confirm-dialog"]')`);
-  expect(await page.text('[data-testid="confirm-dialog"]')).toContain('1 conversation still uses this account. Its next message moves it');
+  expect(await page.text('[data-testid="confirm-dialog"]')).toContain('1 conversation still uses this account. Pick another account to continue it.');
   await page.settleAnimations();
   await shot(page, 'account-removal-warning-desktop');
   await page.click('[data-testid="confirm-ok"]');
@@ -69,7 +68,7 @@ test('removing an account warns about its conversations, which move to another a
   await openOrphan(page, 'account-removal-chip-desktop');
 }, 60_000);
 
-test('a phone shows the removed account once the agent has no other account', async () => {
+test('a phone shows the removed account while the agent still has another account', async () => {
   const page = await withSpare({ width: 390, height: 844 });
   // Account administration is on desktop; the phone sees the result.
   await page.evaluate(`${STORE}.removeAccount(window.__account)`);

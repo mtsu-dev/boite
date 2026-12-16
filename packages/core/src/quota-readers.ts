@@ -58,7 +58,7 @@ async function request(url: string, token: string, name: string, headers: Record
 
 /** An account of the managed Antigravity server, whose limits come from its own sign-in file. */
 export function readsAntigravitySignIn(provider: ProviderDescriptor | undefined): boolean {
-  return provider?.quirks?.includes('antigravity') === true && provider.auth.kind === 'oauth-cli';
+  return provider?.quirks?.includes('antigravity') === true;
 }
 
 export async function readExtraQuota(core: Core, account: Account): Promise<QuotaWindow[]> {

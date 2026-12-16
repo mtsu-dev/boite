@@ -159,8 +159,8 @@ const gatewayNames: Record<string, string> = { meta: 'muse', mistral: 'vibe', op
  */
 const serviceMarks: Record<string, string> = { mistral: 'vibe', openrouter: 'openrouter' };
 
-/** Alternate descriptors that share an agent's mark. */
-const sameMark: Record<string, string> = { 'opencode-v2': 'opencode', 'antigravity-enterprise': 'antigravity' };
+/** A second descriptor of an agent that has a mark already: OpenCode 2 is OpenCode's next major. */
+const sameMark: Record<string, string> = { 'opencode-v2': 'opencode' };
 
 /**
  * The mark for a Boite provider id or a gateway's id for the same service. An

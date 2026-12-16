@@ -116,7 +116,6 @@
     }
   }
 
-  /** Whether the chevron has anything to open: a row with nothing behind it draws none. */
   function hasDetails(row: ProviderRow): boolean {
     if (row.members.length > 1) return true;
     const provider = row.members[0]!;
@@ -288,14 +287,12 @@
   }
 
   onMount(() => {
-    // The download the row asked for is on disk. The core made the default
-    // account before it said so, which means an existing command-line login already
-    // reads as ready here and only a provider nobody is signed into goes on.
+    // A personal install can finish while the CLI account is already ready.
     const offProviders = store.client?.on('providers.updated', ({ loaded }) => {
       for (const provider of loaded) {
         if (!chained[provider.id] || !provider.available) continue;
         unchain(provider.id);
-        if (stepOf(provider) === 'sign-in') void signIn(provider);
+        if (stepOf(provider) === 'sign-in' || (provider.id === 'antigravity' && provider.login && !store.accountsOf(provider.id).some(a => a.isolationDir !== null && a.status === 'ok'))) void signIn(provider);
       }
     });
     const offInstall = store.client?.on('providers.installProgress', (event) => {
@@ -593,7 +590,10 @@
   {#if install?.state === 'installed' || provider.executable || (provider.source === 'user' && store.owner)}
     <div class="section-head"><span class="section-label"><span class="ui-label">{strings.providerSettings.installation}</span></span></div>
     <dl class="facts">
-      {#if install?.state === 'installed'}
+      {#if on && provider.id === 'antigravity' && !provider.login && install && !gateway && stepOf(provider) !== 'installing'}
+        <div class="fact"><dt>{strings.providerSettings.managedCopy}</dt>
+          <dd class="managed">{@render stepAction(provider, install.state === 'installed' ? 'repair' : 'install', false)}</dd></div>
+      {:else if install?.state === 'installed'}
         <div class="fact">
           <dt>{strings.providerSettings.managedCopy}</dt>
           <dd class="managed">
@@ -686,8 +686,8 @@
         {#if alone}{@render enabledSwitch(lead)}{:else}<span class="switch-slot" aria-hidden="true" data-testid="provider-switch-slot"></span>{/if}
       </div>
     </div>
-    {#if lead.id === 'antigravity' && store.owner && (!off || lead.policy)}
-      <AntigravityCli {store} bind:busy disabled={step === 'installing' || step === 'signing-in'} />
+    {#if lead.id === 'antigravity' && store.owner && !off && !store.gatewayOf(lead.id)}
+      <AntigravityCli {store} bind:busy added={() => (open = { ...open, [row.id]: true })} disabled={step === 'installing' || step === 'signing-in'} />
     {/if}
     {#if !off}{@render progress(lead, step)}{/if}
     {#each row.members as member (member.id)}{@render logins(member)}{/each}

@@ -1,3 +1,4 @@
+import { attachedAgy } from './providers/antigravity-cli.ts';
 import { PolicyStore, policyFileFor } from './policy.ts';
 import { initPricing } from './pricing/index.ts';
 import { MergedPrAsk } from './merged-pr-ask.ts';
@@ -453,6 +454,7 @@ export class Core {
     // A removal the last core stopped in the middle of settles before the first load reads the folder.
     settleRemovals(join(this.dataDir, 'providers'), this.journal, (level, message) => this.log(level, message));
     this.providers = new ProviderRegistry(this.dataDir, message => this.logs.warn(message, { source: 'providers', event: 'provider.revision-key-failed' }));
+    this.providers.antigravityCli = () => attachedAgy(this);
     this.providers.loadSwitches(this.journal.getSetting(PROVIDER_SWITCHES));
     this.providers.policyBlock = (id) => {
       const key = this.policy.providerBlock(id);

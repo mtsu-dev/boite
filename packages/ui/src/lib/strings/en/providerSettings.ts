@@ -46,7 +46,7 @@ export const strings = {
     deviceHint: 'Enter this code on the sign-in page. Boite waits for you to finish.',
     addAccount: 'Add another account',
     useCli: 'Use my command-line login',
-    useLocalCli: 'Use local CLI',
+    cliAccount: 'Antigravity CLI',
     enterprise: 'Gemini Enterprise',
     enterpriseHint: 'Sign in to Gemini Enterprise with agy on this machine first. Boite runs agy acp with that login and its settings. Your personal accounts stay separate.',
     agyPath: 'Full path to agy',

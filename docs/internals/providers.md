@@ -1003,7 +1003,8 @@ The Claude driver loads the SDK's `/core` entry on demand for queries, quota
 reads and protected tools. This entry shares installed dependencies and leaves
 the SDK's unused session helpers out of the core bundle.
 
-Antigravity requires a managed install and always-isolated accounts. Its
+Antigravity uses a managed install for personal sign-in and an explicit
+[CLI account](#gemini-enterprise) for an existing login. Its
 descriptor uses additional fields available to other providers:
 
 - `env`, on an OS profile, is environment every process of the provider gets,
@@ -1295,18 +1296,18 @@ only remove and add.
 
 ### Gemini Enterprise
 
-The Antigravity row offers the owner a shortcut to add a local ACP command
-named `Antigravity Enterprise` (`antigravity-enterprise`). It passes `acp` to
-`agy` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`. No login files or Google
-environment values are copied into the descriptor. The CLI keeps its own
-settings, unlike the managed server with its isolated personal accounts.
+The Antigravity row calls `accounts.add` with `providerId: "antigravity"`
+and `antigravityCli` set to `agy` or its absolute path. After PATH, Boite
+checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy` on
+Linux and macOS. An absolute path has no fallback.
 
-Local `agy acp` commands use the Antigravity protocol quirks. After PATH,
-Boite checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and
-`~/.local/bin/agy` on Linux and macOS. An absolute path has no fallback.
-The usual local provider policy and removal rules apply. The two provider
-ids have independent policy checks. Only managed Antigravity accounts have
-a sign-in file from which Boite can read limits.
+The owner may attach one CLI account. Its resolved path is stored with the
+account in the journal and cleared on removal. Probes and turns use
+`agy acp` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and the CLI's own
+environment. The managed server keeps its isolated settings. Both accounts
+share one provider switch and policy. The CLI alone makes Antigravity
+available, even before a managed install. Only managed accounts use the
+Antigravity quota reader.
 
 ## Turning a provider off
 

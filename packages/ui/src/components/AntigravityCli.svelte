@@ -1,49 +1,42 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { Terminal } from '@lucide/svelte';
-  import { localAcpId } from '@boite/contracts';
-  import { providerBlocked } from '../lib/policy';
   import type { Store } from '../lib/store.svelte';
   import { strings } from '../lib/strings';
   import InfoTip from './InfoTip.svelte';
 
-  let { store, busy = $bindable(), disabled }: { store: Store; busy: string | null; disabled: boolean } = $props();
-  // The name determines the local provider id across languages and reinstalls.
-  const name = 'Antigravity Enterprise';
-  const id = localAcpId(name);
+  let { store, busy = $bindable(), disabled, added }: {
+    store: Store; busy: string | null; disabled: boolean; added: () => void;
+  } = $props();
+  const id = 'antigravity';
   let path = $state('');
   let error = $state('');
-  let needsPath = $state(false);
 
   async function add() {
     if (busy !== null || disabled) return;
-    busy = 'antigravity';
+    busy = id;
     try {
-      const result = await store.addLocalProvider({
-        name, command: path.trim() || 'agy', args: ['acp'], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
-      });
-      if (!result.ok) {
-        error = result.message;
-        needsPath = result.field === 'command';
-        return;
-      }
+      const account = await store.addAccount({
+        providerId: id, label: strings.providerSettings.cliAccount, antigravityCli: path.trim() || 'agy'
+      }, message => { error = message; });
+      if (!account) return;
       path = error = '';
-      needsPath = false;
+      added();
       await tick();
-      document.getElementById('settings-provider-' + result.providerId)?.scrollIntoView?.({ block: 'nearest' });
+      document.getElementById('settings-provider-' + id)?.scrollIntoView?.({ block: 'nearest' });
     } finally { busy = null; }
   }
 </script>
 
-{#if !store.providerOf(id) && !providerBlocked(store.policy, id)}
+{#if !store.accountsOf(id).some(account => account.isolationDir === null)}
   <form onsubmit={(event) => { event.preventDefault(); void add(); }}>
     <span class="label">{strings.providerSettings.enterprise}<InfoTip topic={strings.providerSettings.enterprise} text={strings.providerSettings.enterpriseHint} /></span>
-    {#if needsPath}
+    {#if error}
       <input data-testid="antigravity-path" aria-label={strings.providerSettings.agyPath} placeholder={strings.providerSettings.agyPath}
         bind:value={path} spellcheck="false" autocapitalize="off" autocomplete="off" />
     {/if}
     <button type="submit" class="quiet small" data-testid="antigravity-cli" disabled={busy !== null || disabled}>
-      <Terminal size={14} /><span class="ui-label">{strings.providerSettings.useLocalCli}</span>
+      <Terminal size={14} /><span class="ui-label">{strings.providerSettings.useCli}</span>
     </button>
     {#if error}<span role="alert">{error}</span>{/if}
   </form>

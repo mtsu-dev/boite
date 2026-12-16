@@ -61,10 +61,8 @@ still require the user's answer.
 A compatible model change on the same account follows the driver's existing
 model-switch path. Changing accounts starts a fresh session on the new
 account, with context from the journal, and keeps the session left: each
-account of a thread holds at most one ([switching back](#switching-back)). The core
-makes the same switch by itself when the thread's account signed out and
-another account of the agent is signed in
-([accounts.md](accounts.md#a-conversation-follows-its-agent)).
+account of a thread holds at most one ([switching back](#switching-back)). When the account signs out or is removed, the next turn waits for
+[the user to reconnect or choose an account](accounts.md#a-conversation-stays-on-its-account).
 
 ## Provider defaults
 
@@ -363,8 +361,7 @@ and the turn records them while it still runs; a session lost on resume that
 starts fresh in the same turn overwrites them. A change inside one account
 keeps its session and says the change alone.
 
-A thread the core moved off an account that signed out or was removed
-([accounts](accounts.md)) gets the same line with the reason
+Older turns can still show the reason for an automatic account change
 (`execution.accountLeft`, `TurnSwitch.reason`).
 
 Until a turn runs on a new selection, the client draws the same comparison

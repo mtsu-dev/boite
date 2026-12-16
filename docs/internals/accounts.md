@@ -30,10 +30,11 @@ environment variables, with `{isolationDir}` substituted at spawn:
 - Muse Code moves with the three XDG homes, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`
   and `XDG_STATE_HOME`, and files its login at `muse/auth.json` under the config
   one, which is `~/.config/muse/auth.json` for the default account.
-- Antigravity moves with `GEMINI_HOME`, files `antigravity-acp/acp_token.json`
-  under it, and has no default account at all: its descriptor says
-  `isolation.alwaysIsolated`, so `accounts.add` gives every account a directory
-  of its own whatever the request asked for. The agent reads its user skills
+- Managed Antigravity accounts use `GEMINI_HOME` and store
+  `antigravity-acp/acp_token.json` there. `isolation.alwaysIsolated` keeps
+  ordinary account creation from adopting the user's IDE login. Only an
+  explicit [Antigravity CLI account](providers.md#gemini-enterprise) uses the
+  CLI's own home. The agent reads its user skills
   under `GEMINI_HOME`, so the descriptor shares `config/skills` and
   `antigravity-cli/skills` from the user's own `~/.gemini`; its MCP servers and
   settings stay out. Project skills (`.gemini/skills`, `.agents/skills`, then
@@ -335,11 +336,9 @@ never walks into the user's own `skills` or `plugins`.
 Conversations that name the account stay, archived ones included. `accounts.threads`
 counts them, and the confirmation says how many before anything is deleted. Such a
 conversation keeps its history and its title, and its mode can still change. Its
-next turn moves it to another account of the agent
-([below](#a-conversation-follows-its-agent)). A model change, and a turn when the
-agent has no other account to run on, are refused with `field: accountId` until
-`threads.update` gives it one; the composer then shows an Account removed chip
-that opens the model picker.
+next turn and model changes are refused with `field: accountId` until
+`threads.update` gives it an account. The Account removed chip opens the
+model picker.
 
 ## Transcripts Boite removes
 
@@ -364,30 +363,18 @@ or under an id Boite does not keep, so their transcripts stay where the agent
 wrote them. A path that cannot be listed, read or removed, other than a missing
 one, is reported in one `warn` line per pass and never holds the purge back.
 
-## A conversation follows its agent
+## A conversation stays on its account
 
-A thread records the account its last turn used, yet that account does not hold
-it hostage. `packages/core/src/threads/account-fallback.ts` holds the rule, and
-the in-memory client mirrors it:
+`packages/core/src/threads/account-fallback.ts` and the in-memory client
+keep the selected account even if another login for that provider is ready.
+A provider can have both personal and work logins. A missing or signed-out
+account stops the next turn until the user signs back in or explicitly
+switches accounts. A mochi's grants alone never trigger a switch.
 
-- When a turn starts on a thread whose account was removed or reads
-  `unauthenticated`, the core moves it to another account of the same provider:
-  signed in (`ok`) first, then `unknown`, then `error`. The move is the
-  `threads.update` switch the model picker makes, so the native session of the
-  old login goes and the turn starts a fresh one with the journal's context.
-  The model, effort and speed stay when the new account lists them, else the
-  model alone, else the provider's default model.
-- With no other account able to run, a removed account is refused as above and
-  a signed-out one names itself in the turn's check, as before.
-- A title for such a thread is written on the account its next turn would use.
-- A mochi keeps the account its profile names.
-
-The composer follows the same rule. A draft opens on the remembered account
-while it is signed in, else on another of that provider. The picker shows a
-provider's models for its first signed-in account, and a signed-out account
-chip cannot be picked; it signs in again from Providers. `Sign in again` and
-Account removed appear only when no other account of the agent can take the
-next turn.
+The composer keeps a draft's selected account. The model picker lets the
+user choose a different account. Its normal [context handover](model-switching.md)
+then applies. An explicitly configured route or quota switch keeps its own
+rules.
 
 ## Provider controls and account pools
 

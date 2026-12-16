@@ -188,9 +188,8 @@
   const botRoute = $derived(botProfile && store.owner ? (patch: Partial<AgentSelection>) => saveDefaultRoute(AgentsView.of(store), botProfile, patch) : null);
   /** The bot's account is gone: its chips point at the banner's remedy (`agents/AgentProblem.svelte`). */
   const botGone = $derived(!!botProfile && routeGone(store, botProfile.selection));
-  /** The account behind the box is gone with no other to move to: the box locks, its placeholder the remedy (the banner's or the model chip's). */
-  let accountGone = $derived((botGone || (!!thread && store.accounts.length > 0 && store.accountOf(thread.accountId) === null
-    && store.usableAccountOf(thread.providerId, thread.accountId) === null)));
+  /** The account behind the box is gone, and no other takes the thread unasked: the box locks, its placeholder the remedy (the banner's or the model chip's). */
+  let accountGone = $derived((botGone || (!!thread && store.accounts.length > 0 && store.accountOf(thread.accountId) === null)));
 
   /** The thread's oldest ask to run a tool, on its command row in the timeline; a message sent meanwhile declines it and redirects (`redirect`). */
   let permission = $derived(!thread ? null : store.pendingPermissions.find((request) => request.threadId === thread.id) ?? null);

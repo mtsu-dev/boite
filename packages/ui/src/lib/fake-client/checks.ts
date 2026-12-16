@@ -161,6 +161,13 @@ export function checkRunnable(provider: ProviderSummary | undefined, account: Ac
       data: { providerId: account.providerId, executable: provider?.executable ?? null },
     });
   }
+  if (provider.id === 'antigravity' && provider.login === false && account.isolationDir !== null) {
+    throw new RpcFailure({
+      code: RpcErrorCode.Unavailable,
+      message: "Install Boite's copy of Antigravity in Providers to use this account",
+      data: { providerId: provider.id, accountId: account.id },
+    });
+  }
   if (account.status === 'unauthenticated') {
     throw new RpcFailure({
       code: RpcErrorCode.Unavailable,

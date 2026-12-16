@@ -99,6 +99,7 @@ export function summarize(
   install: ProviderInstall | undefined = profileFor(entry.descriptor)?.install,
   policy?: PolicyRefusalData,
   descriptorRevision?: string,
+  cli?: () => string | null,
 ): ProviderSummary {
   const profile = profileFor(entry.descriptor);
   // A provider that is turned off is listed from what is already known: asking its program its version would start it.
@@ -116,15 +117,16 @@ export function summarize(
     (!fromRelease || installs.installedVersion(entry.descriptor.id) !== null) &&
     detectResolves(profile, current, dataDir) &&
     (profile.executable.length === 0 || executable !== null);
+  const local = !available && entry.descriptor.id === 'antigravity' ? cli?.() : null;
   return {
     id: entry.descriptor.id,
     name: entry.descriptor.name,
     shortName: entry.descriptor.shortName,
     protocol: entry.descriptor.protocol,
     source: entry.source,
-    available,
-    executable,
-    login: loginSummary(entry.descriptor.login, entry.descriptor.protocol),
+    available: available || !!local,
+    executable: local ?? executable,
+    login: local ? false : loginSummary(entry.descriptor.login, entry.descriptor.protocol),
     alwaysIsolated: entry.descriptor.isolation?.alwaysIsolated === true,
     ...(entry.descriptor.auth.optional === true ? { signInOptional: true } : {}),
     models: entry.descriptor.models,
@@ -220,6 +222,8 @@ export class ProviderRegistry {
 
   /** Told when the revision key cannot be saved: every start then makes another, and clients drop their lists each time. */
   readonly #warn: (message: string) => void;
+
+  antigravityCli?: () => string | null;
 
   constructor(dataDir: string, warn: (message: string) => void = () => {}) {
     this.#dataDir = dataDir;
@@ -412,7 +416,7 @@ export class ProviderRegistry {
   list(): ProviderLoadResult {
     return {
       loaded: [...this.entries.values()].map((entry) =>
-        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id), this.#revision(entry.descriptor))),
+        summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(entry.descriptor.id), this.#policyOf(entry.descriptor.id), this.#revision(entry.descriptor), this.antigravityCli)),
       rejected: [...this.rejected],
     };
   }
@@ -565,7 +569,7 @@ export class ProviderRegistry {
 
   summary(id: ProviderId): ProviderSummary | undefined {
     const entry = this.entries.get(id);
-    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id), this.#revision(entry.descriptor));
+    return entry === undefined ? undefined : summarize(entry, this.installs, this.#dataDir, this.#enabledEntry(entry), this.installBlock(id), this.#policyOf(id), this.#revision(entry.descriptor), this.antigravityCli);
   }
 
   /** The file a user descriptor was read from; undefined for a shipped or unknown provider. */

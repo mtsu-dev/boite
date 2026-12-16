@@ -125,7 +125,7 @@ test('a failed account login can be dismissed and removed without restarting', a
   await waitFor(() => !store.accounts.some(account => account.id === 'a-claude-side'));
 });
 
-test('a thread on a signed-out account offers the sign-in only once no other account of its agent can run it', async ({ app: _app }) => {
+test('a thread on a signed-out account offers the sign-in even while another account of its agent is signed in', async ({ app: _app }) => {
   const client = store.client!;
   const account = await client.call('accounts.add', { providerId: 'claude', label: 'Work', useDefaultLocation: false });
   expect(account.status).toBe('unauthenticated');
@@ -133,10 +133,8 @@ test('a thread on a signed-out account offers the sign-in only once no other acc
   const thread = await client.call('threads.create', { projectId: project!.id, providerId: 'claude', accountId: account.id, title: 'Signed out' });
   await waitFor(() => store.threads.some((entry) => entry.id === thread.id));
   await store.open(thread.id);
-  // The signed-in main account takes the next send over, so nothing asks to sign in.
-  await waitFor(() => document.querySelector('[data-testid=composer-options]') !== null);
-  expect(document.querySelector('[data-testid=composer-reconnect]')).toBeNull();
-  for (const entry of store.accounts) if (entry.providerId === 'claude') entry.status = 'unauthenticated';
+  // The main account is signed in, but it may be another person's or another job's: the thread asks for its own login back.
+  expect(store.accounts.some((entry) => entry.providerId === 'claude' && entry.status === 'ok')).toBe(true);
   await waitFor(() => document.querySelector('[data-testid=composer-reconnect]') !== null);
   // It sits on the model chip's line, which a narrow box never splits from it.
   expect(document.querySelector('[data-testid=composer-reconnect]')!.closest('.line')).toBe(document.querySelector('[data-testid=composer-picker]')!.closest('.line'));
@@ -151,8 +149,8 @@ test('a plain thread whose account was removed says so once over the composer, a
   await store.removeAccount(account.id);
   await store.open(thread.id);
   await waitFor(() => document.querySelector('[data-testid=composer-options]') !== null);
-  for (const entry of store.accounts) if (entry.providerId === 'claude') entry.status = 'unauthenticated';
-  // Not a bot: no bot banner, so the composer carries the notice and its own remedy.
+  // The main account stays signed in and still does not take the thread: not a bot, so the composer carries the notice and its own remedy.
+  expect(store.accounts.some((entry) => entry.providerId === 'claude' && entry.status === 'ok')).toBe(true);
   await waitFor(() => document.querySelector('[data-testid=composer-account-removed]') !== null);
   expect(document.querySelector('[data-testid=agent-problem]')).toBeNull();
   expect(document.querySelector('[data-testid=composer-bot-gone]')).toBeNull();

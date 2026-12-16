@@ -1,8 +1,9 @@
+import { AGY_CLI, attachedAgy, isAgyCli, resolveAgy, accountProvider } from './providers/antigravity-cli.ts';
 import { providerOffFailure } from './policy.ts';
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { effectiveCompaction } from '@boite/contracts';
-import type { Account, AccountId, ProviderDescriptor, ProviderId, RpcEvents, TerminalState, ThreadSummary } from '@boite/contracts';
+import type { Account, AccountId, ProviderDescriptor, ProviderId, RpcEvents, RpcParams, TerminalState, ThreadSummary } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { newId } from './ids.ts';
 import { stripAnsi } from './ansi.ts';
@@ -113,19 +114,20 @@ export class AccountStore {
     return row.count;
   }
 
-  add(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): Account {
+  add(params: RpcParams<'accounts.add'>): Account {
     const { account, provider } = this.#store(params);
-    this.prepare(account, provider);
+    if (isAgyCli(account)) this.#core.bus.emit('providers.updated', this.#core.providers.list());
+    else this.prepare(account, provider);
     return this.check(account.id, true);
   }
 
   /** Writes the account, and nothing else: no client hears of it, and its directory is the only file it leaves. */
-  #store(params: { providerId: ProviderId; label: string; useDefaultLocation?: boolean }): { account: Account; provider: ProviderDescriptor } {
+  #store(params: RpcParams<'accounts.add'>): { account: Account; provider: ProviderDescriptor } {
     const provider = this.#core.providers.require(params.providerId);
     const id = newId('acc_');
-    // A provider that is always isolated has no default location to fall back
-    // on: its own login belongs to the user's IDE and is never Boite's to use.
-    const useDefault = params.useDefaultLocation === true && provider.isolation?.alwaysIsolated !== true;
+    // Only the explicit CLI action opts in. A default add never inherits an IDE login.
+    const cli = params.antigravityCli === undefined ? null : resolveAgy(this.#core, provider, params.antigravityCli);
+    const useDefault = cli !== null || (params.useDefaultLocation === true && provider.isolation?.alwaysIsolated !== true);
     if (!useDefault) refuseUnisolable(provider);
     let isolationDir: string | null = null;
     if (!useDefault) {
@@ -144,6 +146,7 @@ export class AccountStore {
     try {
       this.#core.journal.append({ type: 'account.added', threadId: null, version: 1, payload: account }, () => {
         this.#core.journal.putAccount(account);
+        if (cli !== null) this.#core.journal.setSetting(AGY_CLI, cli);
         if (useDefault) this.#core.journal.deleteSetting(`account-default-removed:${provider.id}`);
       });
     } catch (error) {
@@ -196,6 +199,7 @@ export class AccountStore {
         { type: 'account.removed', threadId: null, version: 1, payload: { accountId } },
         () => {
           this.#core.journal.deleteAccount(accountId);
+          if (isAgyCli(account)) this.#core.journal.deleteSetting(AGY_CLI);
           if (account.isolationDir === null) this.#core.journal.setSetting(`account-default-removed:${account.providerId}`, true);
           this.#core.journal.deleteSetting(`account-auth-rejected:${accountId}`);
           dropLoginRevision(this.#core, accountId);
@@ -205,6 +209,7 @@ export class AccountStore {
         },
       );
       this.#refusals.delete(accountId); this.#core.bus.emit('accounts.removed', { accountId });
+      if (isAgyCli(account)) this.#core.bus.emit('providers.updated', this.#core.providers.list());
     } finally { this.#removing.delete(accountId); }
   }
 
@@ -228,7 +233,7 @@ export class AccountStore {
   #statusOf(account: Account): Account['status'] {
     // Judged on what the clients were told of: a reload still running (a removal) may yet put the provider back.
     const provider = this.#core.providers.announcedDescriptor(account.providerId);
-    const status = provider === undefined ? 'error' : this.#sessionStatus(account, provider);
+    const status = provider === undefined ? 'error' : isAgyCli(account) ? (attachedAgy(this.#core) ? 'ok' : 'error') : this.#sessionStatus(account, provider);
     // A session file cannot overrule an authentication refusal from the agent.
     return status !== 'error' && this.#core.journal.getSetting(`account-auth-rejected:${account.id}`) === true ? 'unauthenticated' : status;
   }
@@ -334,6 +339,7 @@ export class AccountStore {
    * agent's own and lands in the account's directory, whatever the proxy is.
    */
   accountEnv(account: Account, provider: ProviderDescriptor, thread: Pick<ThreadSummary, 'parentThreadId' | 'agentSessionId'> = {}, { gateway = true }: { gateway?: boolean } = {}): Record<string, string> {
+    provider = accountProvider(this.#core, provider, account);
     if (profileFor(provider) === undefined) return {};
     this.prepare(account, provider);
     const env = this.profileEnv(account, provider);
