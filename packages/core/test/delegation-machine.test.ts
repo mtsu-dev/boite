@@ -143,6 +143,7 @@ test('a parent row counts its remote subagent before opening the conversation an
     };
     update({ position: 1 });
     await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
+    expect(updates.at(-1)?.remoteSubagents?.watching).toBe(1);
     update(null);
     await waitFor(() => updates.at(-1)?.remoteSubagents === null);
 

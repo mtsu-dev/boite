@@ -94,7 +94,7 @@ export function deviceScreenLock(): ScreenLock | null {
 export function conversationWorks(thread: Pick<ThreadSummary, 'status'> & Partial<Pick<ThreadSummary, 'backgroundWait'>> | null, children: WorkingChildren | null): boolean {
   if (thread === null) return false;
   return thread.status === 'running' || thread.status === 'queued' || thread.backgroundWait?.state === 'waiting'
-    || (children !== null && children.count - (children.blocked ?? 0) > 0);
+    || (children !== null && children.count - (children.blocked ?? 0) - (children.watching ?? 0) > 0);
 }
 
 /** `conversationWorks` for the conversation a machine's Store has open, its delegated agents counted. */
