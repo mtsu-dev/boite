@@ -36,6 +36,7 @@ export const fr: Translation = {
       'agent.desktop': 'Bureau virtuel (Linux)',
       'agent.visuals': 'Visuels dans le chat',
       'agent.view': 'Pages',
+      'agent.decisions': 'Choix non demandés',
       'agent.ask': 'Questions pour vous',
       'agent.secrets': 'Secrets',
       'agent.state': 'État de l\'app et réglages',

@@ -34,6 +34,7 @@ export const strings = {
       'agent.desktop': 'Virtual desktop (Linux)',
       'agent.visuals': 'Visuals in chat',
       'agent.view': 'Pages',
+      'agent.decisions': 'Choices you did not ask for',
       'agent.ask': 'Questions to you',
       'agent.secrets': 'Secrets',
       'agent.state': 'App state and settings',

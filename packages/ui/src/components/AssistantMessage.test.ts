@@ -529,3 +529,50 @@ test('a running turn on a machine out of reach marks its words stale; back in re
   flushSync();
   expect(parts().dataset.stale).toBeUndefined();
 });
+
+test('choices the agent made unasked are one note under the whole answer once it settles; a row hands its other reading to the composer unsent', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  const fence = '```decisions\nKept the CSV export | Drop CSV, keep JSON only\nRead `fast` as a warm start\n```';
+  message.state = 'streaming';
+  message.parts = [
+    { type: 'text', text: `${fence}\n\nI made the export faster.` },
+    { type: 'tool', toolId: 'tool', name: 'Bash', status: 'done', input: { command: 'bun test' }, output: 'ok' },
+    { type: 'text', text: 'Tests pass.\n\n```decisions\nSkipped the Windows run | Run it on Windows too\n```' }
+  ];
+  show(store, message);
+  // While the answer is written its fences stay where they stand, and no note is drawn yet.
+  expect(document.querySelector('[data-testid=unasked-choices]')).toBeNull();
+  message.state = 'complete';
+  flushSync();
+  const note = document.querySelector('[data-testid=unasked-choices]')!;
+  expect(note.textContent).toContain("Choices you didn't ask for");
+  // Under every part of the message, the fence at the top included, and gone from the text.
+  expect(note.closest('.part')).toBe(document.querySelector('.parts > .part:last-child'));
+  expect([...document.querySelectorAll('[data-testid=unasked-choice]')].map(row => row.querySelector('.chosen')!.textContent)).toEqual(['Kept the CSV export', 'Read fast as a warm start', 'Skipped the Windows run']);
+  expect(document.querySelector('[data-testid=unasked-choice] code')?.textContent).toBe('fast');
+  expect(document.body.textContent).not.toContain('Drop CSV, keep JSON only |');
+  expect(document.querySelectorAll('pre')).toHaveLength(0);
+  // A choice with no other reading has nothing to press.
+  const others = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=unasked-choice-other]')];
+  expect(others.map(button => button.textContent)).toEqual(['Drop CSV, keep JSON only', 'Run it on Windows too']);
+  const sent = vi.spyOn(store, 'send');
+  store.composerStates[message.threadId] = { text: 'Also:', attachments: [], queued: [], sending: false, paused: false };
+  others[0]!.click();
+  flushSync();
+  const prefilled = 'Also:\n\nTake the other reading: Drop CSV, keep JSON only';
+  expect(store.composerStates[message.threadId]?.text).toBe(prefilled);
+  expect(store.composerStates[message.threadId]?.selection).toEqual({ start: prefilled.length, end: prefilled.length });
+  expect(sent).not.toHaveBeenCalled();
+});
+
+test('an empty or malformed decisions fence draws nothing at all; one quoted inside another block stays in the answer as written', async () => {
+  const { store } = await openTrace();
+  const message = store.openThread!.messages.at(-1)!;
+  message.parts = [{ type: 'text', text: 'The format:\n\n````md\n```decisions\nA | B\n```\n````\n\n```decisions\nA | B | C\n```\n\n```decisions\n```' }];
+  show(store, message);
+  expect(document.querySelector('[data-testid=unasked-choices]')).toBeNull();
+  expect(document.querySelectorAll('pre')).toHaveLength(1);
+  expect(document.querySelector('pre')!.textContent).toContain('A | B');
+  expect(document.body.textContent).not.toContain('A | B | C');
+});

@@ -1,4 +1,4 @@
-import { boiteInstruction, CHAT_VISUALS, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS, type BoiteInstructions, type EditableBoiteInstructionId } from '@boite/contracts';
+import { boiteInstruction, CHAT_VISUALS, UNASKED_CHOICES, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS, type BoiteInstructions, type EditableBoiteInstructionId } from '@boite/contracts';
 import { REPORT_ISSUE_SKILL } from './builtin-skills.ts';
 
 /**
@@ -6,7 +6,7 @@ import { REPORT_ISSUE_SKILL } from './builtin-skills.ts';
  * reads its defaults: here each block is placed, under its condition, with
  * the owner's edit in place of its default and nothing where they emptied it.
  */
-export { CHAT_VISUALS, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS };
+export { CHAT_VISUALS, UNASKED_CHOICES, OWN_DONE, OWN_ROUTE, OWN_SETTINGS, SHORT_ANSWERS };
 
 type ListedSkill = { name: string; description: string; path: string };
 
@@ -95,6 +95,7 @@ export function agentGuide(asyncQuestions: boolean, logAccess = false, skills: r
     [text(edits, 'agent.windows'), process.platform === 'linux' ? text(edits, 'agent.desktop') : ''].filter(Boolean).join(' '),
     text(edits, 'agent.visuals'),
     text(edits, 'agent.view'),
+    text(edits, 'agent.decisions'),
     asyncQuestions ? text(edits, 'agent.ask') : '',
     text(edits, 'agent.secrets'),
     text(edits, 'agent.state'),

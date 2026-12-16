@@ -248,7 +248,7 @@ export class ParagraphScan {
 /** The fences `lib/rich-markdown.ts` draws, or a formula on lines of its own (`lib/markdown.ts`), in any rendering. */
 const DRAWN = new Set(['mermaid', 'math', 'view']);
 /** The fences it draws only in rich rendering: `lib/native-blocks.ts`. */
-const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats']);
+const DRAWN_RICH = new Set(['steps', 'options', 'bars', 'stats', 'decisions']);
 const DISPLAY_MATH = /^(?:\$\$|\\\[)/;
 
 /**

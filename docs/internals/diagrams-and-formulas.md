@@ -16,7 +16,7 @@ drawing is ready, and shows its source when the drawing fails or never loads.
 | `$$…$$`, `\[…\]` or a ```` ```math ```` block | a display formula |
 | `\(…\)` | a formula in the line |
 | ```` ```view ```` fenced block of HTML, SVG, CSS and script | a page in a sandboxed frame ([view blocks](#view-blocks)) |
-| ```` ```steps ````, ```` ```options ````, ```` ```bars ````, ```` ```stats ```` fenced block | elements the client builds ([native blocks](#native-blocks)) |
+| ```` ```steps ````, ```` ```options ````, ```` ```bars ````, ```` ```stats ````, ```` ```decisions ```` fenced block | elements the client builds ([native blocks](#native-blocks)) |
 | `$…$` | text: a price or `$PATH` stays as written |
 
 `$$` and `\[` open a display formula on a line of their own when the closing
@@ -183,6 +183,28 @@ formula inside a block still copies whole, as its TeX. A bubble or a run of text
 width. Options and stats are cards that wrap on their own (an auto-fit grid);
 under 720px a bar's track goes below its label and value, and a value is drawn at
 most 14 characters wide, cut with an ellipsis, its whole text in a tooltip.
+
+### Choices the agent made unasked
+
+```` ```decisions ```` uses the same grammar, `[* ]chosen [\| other reading]`,
+with a different place. In an answer (`lib/unasked-choices.ts`) a closed,
+top-level block leaves the text once the part has settled (the message is no
+longer streaming, or the part is `complete`) and its rows become one note under
+the whole message (`components/UnaskedChoices.svelte`), drawn by the row that
+draws the message's end. The cut waits for the settle on purpose: the streaming
+readers (`ParagraphScan`, `TextCutScan`) assume a part only grows, and a
+settled part that shrinks makes them read it again from the start. While it
+streams, an open block shows the native placeholder like the other four. In a
+settled block a line that does not fit is dropped; with no line left the block
+draws no note at all, so a malformed fence never leaves a stray code block. A
+block nested in another fence, or still open, stays text. A row's other
+reading is a button that appends `Take the other reading: <other>` to the
+composer draft (`appendComposerText`), puts the caret at its end and focuses
+the box; nothing is sent. Outside an answer (a Markdown preview, a plan) the
+block draws like `options` rows under the same title. The agent is told about
+it by the editable `agent.decisions` instruction (`UNASKED_CHOICES`), which
+sets a high bar (a choice that changes scope, behaviour, data or UX; at most
+three lines) and costs no extra model call.
 
 ## What the agent is told
 
