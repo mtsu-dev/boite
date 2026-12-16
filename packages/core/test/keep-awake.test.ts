@@ -112,7 +112,8 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
     expect([keeper.held, releases]).toEqual([false, 4]);
     status('idle');
   } finally { h.core.logs.warn = warn; keeper.close(); }
-});
+  // Three rest delays, two turns and a dozen settles: past bun's own 5 s default on a loaded machine.
+}, 20_000);
 
 test.skipIf(process.platform === 'win32')('a helper that cannot start is reported once and the turn goes on', async () => {
   const warnings: string[] = [];

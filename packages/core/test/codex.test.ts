@@ -2152,7 +2152,6 @@ describe('codex driver', () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
     const gate = join(harness!.dataDir, 'usage-ready');
     process.env['CODEX_FAKE_USAGE_GATE'] = gate;
-    holdUsageDrain();
     const { finished: firstFinished } = await startTurn(client, threadId, '[late-context]', 20000);
     const first = await firstFinished;
     for (let i = 0; i < 16; i += 1) {
