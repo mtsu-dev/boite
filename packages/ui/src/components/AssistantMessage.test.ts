@@ -555,7 +555,9 @@ test('choices the agent made unasked are one note under the whole answer once it
   expect(document.querySelectorAll('pre')).toHaveLength(0);
   // A choice with no other reading has nothing to press.
   const others = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=unasked-choice-other]')];
-  expect(others.map(button => button.textContent)).toEqual(['Drop CSV, keep JSON only', 'Run it on Windows too']);
+  expect(others.map(button => button.querySelector('.other-text')!.textContent)).toEqual(['Drop CSV, keep JSON only', 'Run it on Windows too']);
+  // Its name is the prompt it writes, in the words shown: no Markdown read aloud.
+  expect(others[1]!.textContent).toBe('Take the other reading: Run it on Windows too');
   // A link in a reading is its words: a press on them takes the reading, it never opens a page.
   expect(others[1]!.querySelector('a')).toBeNull();
   // Search reaches the note as it reaches the answer, so its words light up too.

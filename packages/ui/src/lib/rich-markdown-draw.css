@@ -184,7 +184,7 @@ div.md-math:not(.md-drawn) { white-space: pre-wrap; }
    other reading as its muted detail. */
 .md-decisions-note { color: var(--color-muted-foreground); font-size: var(--text-sm); line-height: 1.5; }
 .md-decisions-title { margin: 0 0 6px; color: var(--color-subtle); }
-.md-decisions { display: flex; flex-direction: column; gap: 4px; }
+.md-decisions { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .md-decision .md-native-title { font-weight: 400; }
 
 /* Each row is its own grid with the same columns: the label takes a share of

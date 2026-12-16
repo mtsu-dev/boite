@@ -26,9 +26,9 @@
         {#if choice.other}
           {@const other = choice.other}
           <button type="button" class="other" data-testid="unasked-choice-other"
-            title={strings.chat.choices.takeOther} aria-label={fill(strings.chat.choices.prompt, { other })}
-            onclick={() => onpick(other)}>
-            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="other-text">{@html unlinked(other)}</span>
+            title={strings.chat.choices.takeOther} onclick={() => onpick(other)}>
+            <!-- Named by what it reads, so a screen reader hears the words shown, not their Markdown. -->
+            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="visually-hidden">{fill(strings.chat.choices.prompt, { other: '' })}</span><span class="other-text">{@html unlinked(other)}</span>
           </button>
         {/if}
       </li>

@@ -1,6 +1,7 @@
 import { messageMatchRanges, type Message, type MessageSearchTerm } from '@boite/contracts';
 import { promptText, readProof, visibleAnswer } from './message-display';
 import { planOf } from './plan';
+import { messageChoices, partChoices, settledText } from './unasked-choices';
 import { fill, strings } from './strings';
 
 /**
@@ -35,9 +36,11 @@ function occurrences(text: string, needle: string): number[] {
  * plan and a council card's title. Other tool cards are folded to one line and left out.
  */
 function readable(message: Message): { part: number; text: string; command?: string }[] {
-  return message.parts.flatMap((part, index) => {
+  const read = message.parts.flatMap((part, index): { part: number; text: string; command?: string }[] => {
     if (part.type === 'text') {
-      const text = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      const shown = message.role === 'user' ? promptText(part) : visibleAnswer(part.text);
+      // Offsets in the text the rows cut (`shownText`): a settled answer's choices left it for the note.
+      const text = settledText(message, part) ? partChoices(part, shown).text : shown;
       const proof = part.proof && message.role === 'assistant' ? readProof(text) : null;
       return [proof ? { part: index, text: `${proof.line}\n${proof.note}`, command: proof.command } : { part: index, text }];
     }
@@ -48,6 +51,15 @@ function readable(message: Message): { part: number; text: string; command?: str
     if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
   });
+  // The note under the answer reads after its last part, past the end of its text, as the row drawing that end shows it.
+  const choices = messageChoices(message);
+  if (!choices.length) return read;
+  const note = [strings.chat.choices.title, ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n');
+  const last = message.parts.length - 1;
+  const end = read.at(-1);
+  if (end?.part === last && !end.command) end.text = `${end.text}\n\n${note}`;
+  else read.push({ part: last, text: note });
+  return read;
 }
 
 /**
