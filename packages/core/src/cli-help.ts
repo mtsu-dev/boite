@@ -196,6 +196,7 @@ ${BOT_HELP}
   workflow show <run-id> [<step-or-execution>|--details]
                                  status by default, a selected result or the full run on request
   workflow extend <run-id> <steps>
+  workflow edit|skip|continue <run-id> ...
   workflow pause|resume|stop <run-id>
   workflow retry <run-id> [step]
   workflow output <json>         a step's structured result, checked on the spot

@@ -6,6 +6,7 @@
  * (`presence.set`, docs/internals/presence.md). Off, or the app gone, the
  * presence is cleared.
  */
+import { untrack } from 'svelte';
 import { type PresenceActivity, type PresenceStatus, type ThreadSummary } from '@boite/contracts';
 import { experimentOn } from '../experiments.svelte';
 import { presenceCore, presenceOn } from '../presence-switch';
@@ -15,9 +16,12 @@ import { subagentsWorkingIn, threadsAndMochisWorkingIn } from '../work-counts';
 import { followAgentDirectories } from '../agent-directory.svelte';
 import { workspace } from '../workspace.svelte';
 import { presenceActivity, type PresenceWork } from './activity';
+import { whipsAcross, whipTally } from '../whip/tally.svelte';
 
 /** This device's choice to name the projects: off by default, since a profile is seen by everyone on the friend list. */
 export const SHOW_PROJECTS_KEY = 'boite.presence.projects';
+/** This device's choice to show the whips cracked today: off by default, a choice for the ones who whip. */
+export const SHOW_WHIPS_KEY = 'boite.presence.whips';
 
 /** How often the tokens of the day are read again while nothing starts or ends: the long turns, and midnight. */
 const TOKENS_EVERY_MS = 60_000;
@@ -45,8 +49,8 @@ export async function tokensToday(store: Store, now = Date.now()): Promise<numbe
   }
 }
 
-function readShowProjects(): boolean {
-  try { return window.localStorage.getItem(SHOW_PROJECTS_KEY) === '1'; } catch { return false; }
+function readSwitch(key: string): boolean {
+  try { return window.localStorage.getItem(key) === '1'; } catch { return false; }
 }
 
 /**
@@ -82,13 +86,17 @@ export function storeWork(store: Store): PresenceWork[] {
 }
 
 class PresencePublisher {
-  showProjects = $state(readShowProjects());
+  showProjects = $state(readSwitch(SHOW_PROJECTS_KEY));
+  showWhips = $state(readSwitch(SHOW_WHIPS_KEY));
   /** What the core last said: which chat apps show it. Null before the first answer. */
   status = $state.raw<PresenceStatus | null>(null);
   /** The tokens every connected machine burned today, null before the first answer. */
   tokens = $state<number | null>(null);
+  /** The whips every connected machine kept since midnight, null before the first answer. */
+  whips = $state<number | null>(null);
   /** Which reading is the latest asked, so a slow answer does not replace a newer one. */
   #tokensAsk = 0;
+  #whipsAsk = 0;
   #settle: ReturnType<typeof setTimeout> | null = null;
   /** When the current stretch of work began, kept while any agent works so a finished one does not reset the timer. */
   #since: number | null = null;
@@ -111,7 +119,8 @@ class PresencePublisher {
     const work = workspace.machinesOr(workspace.active).flatMap(machine => storeWork(machine.store));
     if (work.length === 0) this.#since = null;
     else this.#since ??= Math.max(this.#opened, Math.min(...work.map(each => each.at)));
-    return presenceActivity(work, { projects: this.showProjects, startedAt: this.#since, tokensToday: this.tokens });
+    // Shown, the count reads 0 until the first answer: the line is there from the moment the switch is on.
+    return presenceActivity(work, { projects: this.showProjects, startedAt: this.#since, tokensToday: this.tokens, whipsToday: this.showWhips ? this.whips ?? 0 : null });
   }
 
   /** Reads the day's tokens from every connected machine and sums those that answered. */
@@ -122,9 +131,23 @@ class PresencePublisher {
     this.tokens = total;
   }
 
+  /** Reads today's whips from every connected machine: they reset at local midnight, as the tokens. */
+  async refreshWhips(): Promise<void> {
+    const ask = ++this.#whipsAsk;
+    const total = await whipsAcross(workspace.machinesOr(workspace.active).map(machine => machine.store));
+    if (ask !== this.#whipsAsk) return;
+    this.whips = total;
+  }
+
   setShowProjects(on: boolean): void {
     this.showProjects = on;
     try { window.localStorage.setItem(SHOW_PROJECTS_KEY, on ? '1' : '0'); } catch { /* the choice lasts this session */ }
+  }
+
+  setShowWhips(on: boolean): void {
+    this.showWhips = on;
+    try { window.localStorage.setItem(SHOW_WHIPS_KEY, on ? '1' : '0'); } catch { /* the choice lasts this session */ }
+    if (on) void this.refreshWhips();
   }
 
   /** Follows the work and the switch until the app closes; once. */
@@ -162,8 +185,23 @@ class PresencePublisher {
       });
       $effect(() => {
         if (!this.on) return;
-        const every = setInterval(() => void this.refreshTokens(), TOKENS_EVERY_MS);
+        const whips = this.showWhips;
+        if (whips) void this.refreshWhips();
+        const every = setInterval(() => { void this.refreshTokens(); if (whips) void this.refreshWhips(); }, TOKENS_EVERY_MS);
         return () => clearInterval(every);
+      });
+      // A crack from this app counts at once, the core having kept it; a burst is read back once, when it settles.
+      let cracks = whipTally.cracks;
+      let whipSettle: ReturnType<typeof setTimeout> | null = null;
+      $effect(() => {
+        const now = whipTally.cracks;
+        const added = now - cracks;
+        cracks = now;
+        if (added <= 0 || !this.on || !this.showWhips) return;
+        this.#whipsAsk += 1;
+        this.whips = (untrack(() => this.whips) ?? 0) + added;
+        if (whipSettle !== null) clearTimeout(whipSettle);
+        whipSettle = setTimeout(() => { whipSettle = null; void this.refreshWhips(); }, TOKENS_SETTLE_MS);
       });
       // The chat apps that come and go while it shows.
       $effect(() => {

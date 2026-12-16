@@ -372,15 +372,20 @@ status's `channel` is the channel in force, so a moved nightly build says
 
 **The rule.** It is the desktop's
 ([consent to Nightly](updates.md#consent-to-nightly)). Each start of a managed
-server settles the channel before any check: when the channel in force is
-Nightly and the file holds no consent, it becomes Release, and the same write
+server settles the channel before any check: a Nightly build with no channel
+file becomes Release, and the same write
 stores the move under way as `moving`. The marker follows. A start cut short
 between the two, or a marker that could not be written (a warning in
 the logs), is finished by the next start from `moving`. The marker is history
 and never rewritten: a second move only logs `server-update.moved`. A consent
 keeps Nightly, so an owner who confirms Nightly after the move is never moved
-again. A channel file that cannot be written leaves Release in force for that
-run, logs a warning, and the next start tries again. The status carries the
+again. Boite writes Nightly only with a consent, so a file naming Nightly
+without one was written by hand (a 2.0.0 CLI has no `boite server channel`):
+the start keeps Nightly, records that choice as the consent, with the date
+and the running build, and logs `server-update.consent`. A move whose channel
+file cannot be written leaves Release in force for that run, logs a warning,
+and the next start tries again. A hand-written Nightly whose consent cannot be
+saved stays on Nightly for that run, with the same warning and retry. The status carries the
 marker as `movedToRelease: { at, from }` and the move under way as
 `pendingMove: { at, from, install }`; the row shows its notice only while
 `pendingMove` is set.
@@ -407,9 +412,9 @@ row offers the same Release and Nightly buttons as the app's card
 build's, the check offers the newest build of that channel even when its
 version is lower, as the desktop's `offer_version` does: a nightly server on
 Release is offered the newest Release. A build of the same channel is offered
-only when newer. The lookup reads the GitHub release listing page by page, up
-to ten pages of 100, until one holds a build of the channel, so a run of
-nightlies never hides the newest Release. The offer then passes the same
+only when newer. Without a feed, the lookup reads the GitHub release listing
+page by page, up to 50 pages of 20, until one holds a build of the channel, so
+a run of nightlies never hides the newest Release. The offer then passes the same
 journal test as the desktop: `latest.json`'s `journal_schema` (`0.1.0` without
 the field counts as 50, any other build without it as 0) must be at least
 this core's `SCHEMA_VERSION`. A lower one answers with the `blocked` phase, its

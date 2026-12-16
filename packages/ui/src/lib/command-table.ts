@@ -1,11 +1,15 @@
 // Owns command labels and actions shared by the palette and keyboard settings.
-import type { KeybindingCommand } from '@boite/contracts';
+import { rowAsks, threadState, type KeybindingCommand, type ThreadId, type ThreadSummary } from '@boite/contracts';
+import { tick } from 'svelte';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
 import { lastAnswer } from './message-display';
 import { listGone } from './list-absent';
-import { sidebarRows } from './sidebar-rows.svelte';
+import { drawnProjects, drawnRows, sidebarRows, stepAround } from './sidebar-rows.svelte';
+import { focusComposer, focusWithin } from './focus';
+import { reachable, stepRegion } from './regions';
 import { workspace } from './workspace.svelte';
+import { inbox } from './inbox.svelte';
 import { projectView } from './project-view.svelte';
 import { openTour } from './onboarding.svelte';
 import { fill, strings } from './strings';
@@ -32,6 +36,78 @@ export function drawerCommandAvailable(store: Store): boolean {
 function requestComposer(store: Store, command: 'stash' | 'send-and-draft'): void {
   store.showChat();
   store.composerRequest = { command, pending: true };
+}
+
+const machineOf = (id: string) => workspace.machines.find(machine => machine.id === id);
+const threadOf = (machineId: string, threadId: ThreadId) => machineOf(machineId)?.store.threads.find(thread => thread.id === threadId);
+/** True for the conversation on screen. */
+function onScreen(machineId: string, threadId: ThreadId): boolean {
+  return machineOf(machineId)?.store === workspace.active && workspace.active.openThread?.id === threadId;
+}
+
+/** Opens a conversation and hands the keyboard to its message box, as a click on its row does. */
+async function openToWrite(store: Store, machineId: string, threadId: ThreadId): Promise<void> {
+  const machine = machineOf(machineId);
+  if (!machine) return;
+  store.showChat();
+  await workspace.select(machine.store, threadId);
+  await tick();
+  focusComposer();
+}
+
+/** The previous or next conversation row of the sidebar as drawn, round the list. */
+function stepThread(store: Store, step: 1 | -1): void {
+  const rows = drawnRows();
+  const row = rows[stepAround(rows.length, rows.findIndex(row => onScreen(row.machineId, row.threadId)), step)];
+  if (row) void openToWrite(store, row.machineId, row.threadId);
+}
+
+/** A conversation whose agent waits on a permission or a question, its own or a sub-agent's: the row's "waiting" mark. */
+function waits(machineId: string, thread: ThreadSummary | undefined): boolean {
+  const owner = machineOf(machineId)?.store;
+  return !!owner && !!thread && !thread.archived && threadState(thread, rowAsks(owner, thread.id)) === 'waiting';
+}
+
+/** The card the open conversation asks with, given a focus of its own so Tab goes on to its buttons. */
+function decisionCard(): HTMLElement | null {
+  return reachable(document.querySelector<HTMLElement>('[data-testid=permission-card][data-decision=pending]')
+    ?? document.querySelector<HTMLElement>('[data-testid=thread-decision]'));
+}
+
+/**
+ * The previous or next conversation that waits for the user, in the sidebar's
+ * order and then those it does not draw. The open one waiting takes the
+ * keyboard to its card first.
+ */
+function stepWaiting(store: Store, step: 1 | -1): void {
+  const shown = drawnRows().filter(row => waits(row.machineId, threadOf(row.machineId, row.threadId)));
+  const seen = new Set(shown.map(row => `${row.machineId}\n${row.threadId}`));
+  const rest = workspace.machines.flatMap(machine => machine.store.threads
+    .filter(thread => !thread.parentThreadId && !seen.has(`${machine.id}\n${thread.id}`) && waits(machine.id, thread))
+    .map(thread => ({ machineId: machine.id, threadId: thread.id })));
+  const list = [...shown, ...rest];
+  const at = list.findIndex(row => onScreen(row.machineId, row.threadId));
+  const card = at >= 0 ? decisionCard() : null;
+  if (card && !focusWithin(card)) { card.focus({ preventScroll: false }); return; }
+  const row = list[stepAround(list.length, at, step)];
+  if (row && !onScreen(row.machineId, row.threadId)) void openToWrite(store, row.machineId, row.threadId);
+}
+
+/** The previous or next project of the sidebar: its newest conversation on screen, else its own row. */
+function stepProject(store: Store, step: 1 | -1): void {
+  const projects = drawnProjects();
+  const active = workspace.active;
+  const machineId = workspace.machines.find(machine => machine.store === active)?.id;
+  const projectId = active.openThread?.projectId ?? active.draft?.projectId;
+  // A folded project reached before holds the keyboard on its row and opened nothing: go on from it.
+  const held = projects.findIndex(project => project.header?.contains(document.activeElement));
+  const at = held >= 0 ? held : projects.findIndex(project => project.machineId === machineId && project.projectId === projectId);
+  const target = projects[stepAround(projects.length, at, step)];
+  if (!target) return;
+  const when = (threadId: ThreadId) => { const thread = threadOf(target.machineId, threadId); return thread ? Number(thread.lastUserMessageAt ?? thread.createdAt) : -Infinity; };
+  const newest = target.rows.reduce<(typeof target.rows)[number] | null>((best, row) => best && when(best.threadId) >= when(row.threadId) ? best : row, null);
+  if (newest) void openToWrite(store, newest.machineId, newest.threadId);
+  else target.header?.focus();
 }
 
 // Labels are read when requested so a language change reaches keyboard settings.
@@ -110,6 +186,16 @@ const commandTable: readonly CommandDefinition[] = [
     if (open) { store.showChat(); store.findOpen = true; store.findRequest += 1; }
     else if (store.draft && store.page === 'chat') store.projectChoiceRequest += 1;
   } },
+  // Activity covers the chat with no message box: it closes first.
+  { id: 'focus-composer', label: () => strings.keyboard.commands.focusComposer, run: (store) => { inbox.open = false; if (store.page !== 'chat') store.showChat(); void tick().then(() => focusComposer({ typing: true })); } },
+  { id: 'region-next', label: () => strings.keyboard.commands.regionNext, run: () => { stepRegion(1); } },
+  { id: 'region-previous', label: () => strings.keyboard.commands.regionPrevious, run: () => { stepRegion(-1); } },
+  { id: 'thread-previous', label: () => strings.keyboard.commands.threadPrevious, run: (store) => { stepThread(store, -1); } },
+  { id: 'thread-next', label: () => strings.keyboard.commands.threadNext, run: (store) => { stepThread(store, 1); } },
+  { id: 'waiting-previous', label: () => strings.keyboard.commands.waitingPrevious, run: (store) => { stepWaiting(store, -1); } },
+  { id: 'waiting-next', label: () => strings.keyboard.commands.waitingNext, run: (store) => { stepWaiting(store, 1); } },
+  { id: 'project-previous', label: () => strings.keyboard.commands.projectPrevious, run: (store) => { stepProject(store, -1); } },
+  { id: 'project-next', label: () => strings.keyboard.commands.projectNext, run: (store) => { stepProject(store, 1); } },
   { id: 'subagents', run: (store) => { store.showChat(); store.panel.toggleKind('agents'); } },
   { id: 'task-manager', run: (store) => { store.showSettings('task-manager'); } },
   { id: 'keyboard', ownerOnly: true, run: (store) => { store.showSettings('keyboard'); } },

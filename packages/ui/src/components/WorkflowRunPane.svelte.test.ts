@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { confirm } from '../lib/confirm.svelte';
 import type { WorkflowRun } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
+import { fakeCore } from '../lib/fake-client/coordination';
 import { Store } from '../lib/store.svelte';
 import { setLocaleSetting } from '../lib/i18n.svelte';
 import WorkflowRunPane from './WorkflowRunPane.svelte';
@@ -98,6 +99,65 @@ test("a paused run's header keeps its worked time, its full name and what tells 
     expect(title.title).toBe(name);
     expect(target.querySelector('[data-testid="workflow-run-id"]')?.textContent).toBe(run.id);
     expect(target.querySelector('[data-testid="workflow-started"]')?.textContent).toMatch(/^started /);
+  } finally {
+    await unmount(component); target.remove(); store.detach(); client.close();
+  }
+});
+
+test('a checkpoint that holds says so above the graph with Continue and on its card, and a step that has not started offers Skip', async () => {
+  const client = new FakeClient({ delayMs: 0, coreId: 'checkpoint-pane' });
+  const store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  const started = await client.call('workflows.start', { threadId: 't-trace', requestId: 'pane', plan: { name: 'Checkpoint', steps: [
+    { id: 'scan', title: 'Scan the lexer', task: 'Scan.', checkpoint: true },
+    { id: 'fix', title: 'Fix the lexer', after: ['scan'], task: 'Fix.', checkpoint: true },
+  ] } });
+  fakeCore('checkpoint-pane')!.workflows.finish(started.id, 'scan');
+  const run = await client.call('workflows.get', { threadId: 't-trace', runId: started.id });
+  const props = $state({ store, run, onback() {} });
+  const target = document.createElement('div'); document.body.append(target);
+  const component = mount(WorkflowRunPane, { target, props });
+  const control = vi.spyOn(store, 'controlWorkflow').mockResolvedValue(true);
+  const card = (id: string) => target.querySelector<HTMLButtonElement>(`[data-testid="workflow-node"][data-node-id="${id}"]`)!;
+  try {
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-held"]')?.textContent).toContain('Waiting after Scan the lexer. The steps that follow start when the run continues.');
+    const header = target.querySelector<HTMLButtonElement>('[data-testid="workflow-held"] [data-testid="workflow-continue"]')!;
+    expect(header.textContent?.trim()).toBe('Continue');
+    expect(card('scan').querySelector('.outcome')?.textContent).toBe('Waiting to continue');
+    header.click();
+    expect(control).toHaveBeenLastCalledWith(run, 'continue');
+
+    card('scan').click();
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-detail-checkpoint"]')?.textContent).toBe('Checkpoint: the steps after it wait until the run continues');
+    expect(target.querySelector('[data-testid="workflow-skip-step"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-testid="workflow-continue-step"]')!.click();
+    expect(control).toHaveBeenLastCalledWith(run, 'continue', 'scan');
+
+    target.querySelector<HTMLButtonElement>('[data-testid="workflow-back"]')!.click();
+    flushSync();
+    card('fix').click();
+    store.principal = 'session';
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-skip-step"]')).toBeNull();
+    store.principal = 'owner';
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-continue-step"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-testid="workflow-skip-step"]')!.click();
+    expect(control).toHaveBeenLastCalledWith(run, 'skip', 'fix');
+
+    // Skipped on request, the step says so in muted words, not as a failure.
+    control.mockRestore();
+    await store.controlWorkflow(run, 'skip', 'fix');
+    props.run = await client.call('workflows.get', { threadId: 't-trace', runId: run.id });
+    flushSync();
+    expect(target.querySelector('[data-testid="workflow-skipped"]')?.textContent).toBe('Skipped on request.');
+    expect(target.querySelector('[data-testid="workflow-detail"] .error')).toBeNull();
+    // Nothing waits any more, but the checkpoint still holds the run's end.
+    expect(target.querySelector('[data-testid="workflow-continue"]')).not.toBeNull();
   } finally {
     await unmount(component); target.remove(); store.detach(); client.close();
   }

@@ -12,13 +12,14 @@ export class ThreadListPages {
     return token;
   }
 
-  take(token: string, readThread: (id: string) => ThreadSummary | null): ThreadListChanges | null {
+  /** `ids` and `offset` let `readThread` fetch the rows ahead in one query; what it fetches must not outlive this call. */
+  take(token: string, readThread: (id: string, ids: readonly string[], offset: number) => ThreadSummary | null): ThreadListChanges | null {
     const read = this.#read;
     if (!read || read.token !== token) return null;
     const threads: ThreadSummary[] = [];
     let bytes = 2;
     for (; read.offset < read.ids.length; read.offset++) {
-      const thread = readThread(read.ids[read.offset]!);
+      const thread = readThread(read.ids[read.offset]!, read.ids, read.offset);
       if (!thread || thread.archived) continue;
       const size = utf8Bytes(JSON.stringify(thread)) + 1;
       if (threads.length && bytes + size > THREAD_LIST_PAGE_BYTES) break;

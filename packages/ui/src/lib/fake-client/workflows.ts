@@ -4,14 +4,22 @@ import {
   RpcErrorCode,
   WorkflowPlanError,
   WORKFLOW_LIMITS,
+  applyWorkflowEdit,
   checkPlan,
+  checkWorkflowEdit,
   checkSteps,
+  continueWorkflow,
+  deviceBound,
   openWorkflowNode,
   retryWorkflowSteps,
   settleWorkflowNodes,
   shapeMismatch,
+  skipWorkflowStep,
+  workflowComplete,
+  workflowHeld,
   workflowInstance,
   workflowLevels,
+  workflowPassed,
   workflowValues,
   type DelegationConfig,
   type DelegationWorktree,
@@ -70,7 +78,6 @@ const ACTIVE_RUNS = 3;
 const LIST_LIMIT = 20;
 /** A fake step works for this many ticks of the client's delay before it answers. */
 const STEP_TICKS = 60;
-const ended = (status: WorkflowStepStatus) => status === 'done' || status === 'skipped';
 const broken = (status: WorkflowStepStatus) => status === 'failed' || status === 'stopped';
 
 function addUsage(into: Usage, from: Usage): void {
@@ -209,6 +216,25 @@ export class FakeWorkflows {
       this.#advance(run.id);
       return this.#view(this.#runs.get(run.id)!);
     },
+    'workflows.edit': (params) => {
+      const run = this.#own(params.threadId, params.runId);
+      const key = `${run.id}:${params.requestId}`;
+      const fingerprint = JSON.stringify(['edit', params.step]);
+      const prior = this.#requests.get(key);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) throw refusal('requestId already used for different content');
+        return this.#view(this.#runs.get(prior.runId)!);
+      }
+      const config = this.#team(run.rootThreadId);
+      const step = planError(() => checkWorkflowEdit(run, params.step, config.profiles.map(p => p.id)));
+      if (typeof step === 'string') throw refusal(step);
+      this.#members([step], 'step');
+      applyWorkflowEdit(run, step);
+      this.#requests.set(key, { fingerprint, runId: run.id });
+      this.#save(run);
+      this.#advance(run.id);
+      return this.#view(this.#runs.get(run.id)!);
+    },
     'workflows.control': (params) => this.#view(this.#control(params)),
     'workflows.output': ({ threadId, value }) => {
       const entry = this.#steps.get(threadId);
@@ -329,7 +355,7 @@ export class FakeWorkflows {
 
   /** As the core's `checkRoutes`: a member named, its switch and models asked only when the step starts there. */
   #members(steps: WorkflowStepPlan[], field = 'steps'): void {
-    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, `${field}[${i}]`); });
+    steps.forEach((step, i) => { if (step.machine !== undefined) this.host.member(step.machine, field === 'step' ? field : `${field}[${i}]`); });
   }
 
   #rootOf(threadId: ThreadId): Thread {
@@ -408,7 +434,7 @@ export class FakeWorkflows {
       for (const node of run.nodes) {
         if (node.status !== 'waiting' || node.instances.length) continue;
         const deps = node.after.map(id => run.nodes.find(n => n.id === id)!);
-        if (!deps.every(dep => ended(dep.status))) continue;
+        if (!deps.every(dep => workflowPassed(run, dep))) continue;
         openWorkflowNode(run, node, values, this.host.now(), id => !this.#archived(id));
         progress = true;
       }
@@ -433,8 +459,8 @@ export class FakeWorkflows {
     if (!run.nodes.some(node => node.status === 'running')) {
       const failure = run.nodes.find(node => node.status === 'failed') ?? run.nodes.find(node => broken(node.status));
       // The fake has no parent turn to wait for: the summary counts as handed back at once.
-      if (failure && was === 'running') Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now, delivered: true });
-      else if (!failure && run.nodes.every(node => ended(node.status))) Object.assign(run, { status: 'done', error: null, finishedAt: now, delivered: true });
+      if (failure && was === 'running' && !run.nodes.some(node => workflowHeld(run, node))) Object.assign(run, { status: 'failed', error: `${failure.title}: ${failure.error ?? failure.status}`, finishedAt: now, delivered: true });
+      else if (!failure && workflowComplete(run)) Object.assign(run, { status: 'done', error: null, finishedAt: now, delivered: true });
     }
     this.#save(run);
   }
@@ -554,8 +580,20 @@ export class FakeWorkflows {
         Object.assign(run, { status: 'running', error: null, finishedAt: null, delivered: false });
         break;
       }
+      case 'continue': {
+        if (deviceBound(principal)) throw refusal('continuing a workflow past a checkpoint is an owner action');
+        const continued = planError(() => continueWorkflow(run, params.stepId));
+        if (typeof continued === 'string') throw refusal(continued);
+        break;
+      }
+      case 'skip': {
+        if (params.stepId === undefined) throw invalid('stepId: name the step to skip');
+        const refused = planError(() => skipWorkflowStep(run, params.stepId!, this.host.now(), principal));
+        if (refused) throw refusal(refused);
+        break;
+      }
       default:
-        throw invalid('action: expected pause, resume, stop or retry');
+        throw invalid('action: expected pause, resume, stop, retry, continue or skip');
     }
     this.#save(run);
     this.#advance(run.id);

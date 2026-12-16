@@ -3,6 +3,8 @@
   import { markFeature, type DesignImportSource } from '@boite/contracts';
   import { fileToImportSource } from '../../lib/design/io';
   import { strings } from '../../lib/strings';
+  import { untrack } from 'svelte';
+  import { focusedElement, restoreFocus, trapModalTab } from '../../lib/focus';
 
   markFeature('boite-feature:design');
 
@@ -34,6 +36,14 @@
   function close(): void {
     if (!pending) onclose();
   }
+
+  let dialog = $state<HTMLElement>();
+  // The keyboard enters with the dialog and goes back to what opened it, never to the page, where Escape stops the turn.
+  $effect(() => {
+    const opener = untrack(focusedElement);
+    untrack(() => dialog?.focus({ preventScroll: true }));
+    return () => restoreFocus(opener);
+  });
 
   async function submit(): Promise<void> {
     if (!canSubmit) return;
@@ -85,9 +95,11 @@
     aria-label={strings.design.importTitle}
     tabindex="-1"
     data-testid="design-import-dialog"
+    bind:this={dialog}
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else trapModalTab(e, dialog);
     }}
   >
     <header class="head">
