@@ -83,7 +83,7 @@
     height: 100%;
     width: 40%;
     background: linear-gradient(90deg, transparent, var(--jelly-7), transparent);
-    animation: loading-sweep 1.1s var(--ease-out-quint) infinite var(--loops);
+    animation: loading-sweep 1.1s var(--loop-ease-out-quint-66) infinite var(--loops);
   }
 
   @keyframes loading-sweep {
