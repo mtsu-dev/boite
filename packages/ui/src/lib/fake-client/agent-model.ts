@@ -1,0 +1,45 @@
+import { AgentModelRequests } from '@boite/contracts';
+import type { FakeContext } from './context';
+import { canReachLocal } from './coordination';
+import { modelsOf } from './provider-catalog';
+import { drawAsync } from './requests';
+import { refusal } from './shared';
+
+export function fakeAgentModels(ctx: FakeContext): AgentModelRequests {
+  return new AgentModelRequests({
+    refused: refusal,
+    read(id) {
+      const thread = ctx.thread(id);
+      if (thread.archived || thread.teamId || thread.councilId) throw refusal('threadId: expected an open local conversation or delegate');
+      const turn = thread.turns.at(-1) ?? null;
+      const user = thread.messages.findLast(m => m.turnId === turn?.id && m.role === 'user')?.id ?? null;
+      return { thread, turn, user };
+    },
+    reachable: (source, target) => canReachLocal(ctx, source, target),
+    catalog(thread) {
+      const provider = ctx.providers.find(p => p.id === thread.providerId);
+      if (!provider) throw refusal('providerId: provider is unavailable');
+      return { protocol: provider.protocol, models: modelsOf(ctx, thread.providerId, thread.accountId) };
+    },
+    validate(thread, pick) {
+      if (ctx.composer.records.get(JSON.stringify(['inputs', thread.id]))?.value?.input.queued.length) throw refusal('threadId: the user has input waiting');
+      ctx.agents.assertPick(thread.id, { providerId: thread.providerId, accountId: thread.accountId, model: pick.model });
+    },
+    apply({ id }, pick) {
+      const thread = ctx.thread(id);
+      if (thread.model !== pick.model && thread.context) thread.context = { ...thread.context, window: null };
+      Object.assign(thread, pick, { selectionVersion: (thread.selectionVersion ?? 0) + 1 });
+      ctx.touch(thread);
+    },
+    ask(source, text, options) {
+      const thread = ctx.thread(source);
+      return drawAsync(ctx, thread, thread.turns.at(-1)!, null, { text, options, allowText: false, multiple: false, modelSwitch: true });
+    },
+    withdraw(_, id) {
+      const pending = ctx.pendingQuestions.get(id);
+      ctx.pendingQuestions.delete(id);
+      pending?.resolve(null);
+    },
+    dropped: () => {},
+  });
+}

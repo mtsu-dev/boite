@@ -62,6 +62,8 @@ export interface QuestionRequest {
    * is running or as the next prompt when none is.
    */
   async?: boolean;
+  /** A local model approval. Its answer never starts a turn and expires on restart. */
+  modelSwitch?: true;
   /**
    * A settings card (`settings.request`): the agent asks for a change, or
    * a bot it asked to create (`agents.create` with `agentBotCreation` on `ask`), or

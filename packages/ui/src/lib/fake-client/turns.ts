@@ -108,6 +108,7 @@ export function startTurn(ctx: FakeContext, threadId: ThreadId, prompt: string, 
     ctx.emitToThread(threadId, 'message.completed', { threadId, messageId: user.id, state: 'complete' });
   }
 
+  ctx.agentModels.cancel(threadId);
   thread.status = 'running';
   // As the core's lifecycle: new work takes back the Done its agent asked for while it was unread.
   thread.agentDoneAt = null;
@@ -502,6 +503,7 @@ function finishTurn(ctx: FakeContext, thread: Thread, turn: Turn, message: Messa
   pushScheduler(ctx, turn, 'finished');
   if (!record.cancelled && prompt.includes('[notices]')) exitNotice(ctx, thread, turn);
   // A move the agent asked for during the turn happens now, as the core's turn runner does.
+  ctx.agentModels.finished(thread.id);
   applyFakeMachineMove(ctx, thread);
   applyWaitingMove(ctx, thread.id);
   // Then the Done its agent asked for, as the core's turn runner calls `agentDone.applyWaiting`.

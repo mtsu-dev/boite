@@ -265,7 +265,8 @@ export class TurnRunner {
       return;
     }
     result = settlement.result;
-    const { next, sameSession, threadOwned } = completion;
+    const { sameSession, threadOwned } = completion;
+    let { next } = completion;
     this.threads.progress.end(threadId, turnId);
     if (threadOwned) {
       try {
@@ -298,6 +299,8 @@ export class TurnRunner {
     // change the selection or stop it. Reading the reset can finish later.
     if (limit && !child && !next.archived) void this.threads.limitResumes.turnFailed(next, finished, limit);
     this.#core.bus.emit('thread.updated', withLoad(this.#core, next));
+    // After committed events, before any wake. A changed picker belongs to the next turn.
+    if (this.threads.agentState.models.finished(threadId)) next = this.threads.require(threadId);
     await this.threads.machineMoves.applyWaiting(threadId);
     if (this.threads.machineMoves.blocked(threadId)) return;
     // A move the agent asked for during the turn happens now that no process

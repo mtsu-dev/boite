@@ -342,6 +342,10 @@ function chatOf(thread: Thread): { id: string; role: Thread['messages'][number][
   }));
 }
 
+export function canReachLocal(ctx: FakeContext, source: string, target: string): boolean {
+  return reachable(ctx, source).some(row => row.core === ctx && row.contact.threadId === target);
+}
+
 /** Every contact the thread may reach here and on trusted fake cores, with the core each lives on. */
 function reachable(ctx: FakeContext, threadId: ThreadId): { contact: AgentContact; core: FakeContext }[] {
   const source = ctx.thread(threadId);

@@ -4,6 +4,22 @@ Each conversation runs on one agent, account and model at a time. You can
 change any of them, along with the reasoning effort and the speed, in the
 middle of a conversation without losing it.
 
+## Let an agent request a change
+
+An agent can propose a different model or reasoning effort for future turns
+on the same account. The request waits for the current turn to finish. If another conversation
+is involved, both turns must finish successfully. Approval starts no new work.
+
+- **Keep current settings** declines the request.
+- **Approve once** changes the selection until you or the agent change it again.
+- **Allow future model and effort changes** lets this agent make further changes
+  in this conversation or the specific subagent you approved. Picking a different
+  selection yourself, archiving the conversation or restarting Boite ends that permission.
+
+Other local conversations always need approval. Boite also asks again if a
+change could lose a large, recent prompt cache or the current speed.
+Sending another message or changing the selection cancels a pending request.
+
 ## Pick a model
 
 1. Open the agent chip under the message box (Provider and model).

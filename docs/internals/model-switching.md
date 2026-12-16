@@ -66,6 +66,28 @@ makes the same switch by itself when the thread's account signed out and
 another account of the agent is signed in
 ([accounts.md](accounts.md#a-conversation-follows-its-agent)).
 
+## Agent requests
+
+`agent.model` changes the next selection on the same account. A request
+uses the current model catalog, keeps a compatible speed and defaults to
+the new model's own effort. The caller can name itself, a direct delegate
+or another thread in its local coordination directory. A mochi's allowed
+routes still apply. The general picker method stays closed to agents.
+
+The core and fake client share `AgentModelRequests`. They hold one request
+per target in memory until the source and any running target have succeeded.
+A card in the source asks the owner to approve once, decline, or allow the
+same source to change this target again. Only self and direct delegates can
+get that grant. Dropping speed or risking a warm cache always needs a new
+approval. A restart drops requests and grants.
+
+At settlement and again at approval, the core checks reach, account,
+selection revision, latest turn and last user message on both sides.
+A later turn, a correction within the same turn or a stop cancels the request.
+The synchronous write uses the thread store without automatic quota resume.
+The card answer never enters the prompt queue. The next turn records the
+ordinary switch divider.
+
 ## Provider defaults
 
 Settings > Providers stores a default model and effort per provider on this

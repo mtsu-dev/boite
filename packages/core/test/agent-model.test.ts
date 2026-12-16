@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { AGENT_ENV, type ThreadSummary } from '@boite/contracts';
+import { runCli } from '../src/cli.ts';
+import { connect, type CoreClient } from '../src/client.ts';
+import { setDriver } from '../src/drivers/index.ts';
+import type { TurnResult } from '../src/drivers/types.ts';
+import { newId } from '../src/ids.ts';
+import { dispatchMcpTool } from '../src/mcp/tools.ts';
+import { echoThread, startTestCore, waitFor, type TestCore } from './harness.ts';
+import { thrown } from './settle.ts';
+
+let h: TestCore, owner: CoreClient, agent: CoreClient, threadId: string, restore: () => void;
+const held = new Map<string, (status: TurnResult['status']) => void>();
+const read = (id = threadId) => h.core.threads.require(id);
+const card = () => h.core.threads.listQuestions(threadId).find(q => q.modelSwitch);
+const request = (target = threadId) => agent.call('agent.model', { threadId, target, model: 'echo/vendor/next', effort: 'high' });
+const answer = (choice: string) => owner.call('questions.answer', { threadId, questionId: card()!.id, optionIds: [choice] });
+
+async function start(id = threadId) {
+  const turn = await owner.call('turns.start', { threadId: id, prompt: 'Review' });
+  await waitFor(() => held.has(id) && h.core.threads.runner.handles.has(id));
+  return turn;
+}
+
+async function finish(id = threadId, status: TurnResult['status'] = 'done') {
+  const ended = owner.next('turn.finished', t => t.threadId === id);
+  held.get(id)!(status);
+  await ended;
+}
+
+beforeEach(async () => {
+  h = await startTestCore();
+  owner = await h.connect();
+  const provider = h.core.providers.require('echo');
+  const speeds = [{ id: 'fast', label: 'Fast' }];
+  provider.models = [
+    { id: 'echo', name: 'Echo', speeds },
+    { id: 'vendor/next', name: 'Next', speeds, effort: { levels: [{ id: 'high', label: 'High' }] } },
+    { id: 'slow', name: 'Slow' },
+  ];
+  threadId = (await echoThread(h, owner)).threadId;
+  agent = await connect(h.url, h.core.agents.tokenFor(threadId));
+  restore = setDriver('echo', {
+    protocol: 'echo',
+    startTurn(ctx) {
+      const id = ctx.thread.id;
+      const done = new Promise<TurnResult>(resolve => held.set(id, status => {
+        held.delete(id);
+        resolve({ status, sessionId: 'native', usage: null });
+      }));
+      return { done, stop: () => held.get(id)?.('stopped'), steer: async () => true };
+    },
+  });
+});
+
+afterEach(async () => {
+  agent.close();
+  for (const resolve of held.values()) resolve('stopped');
+  await h.stop();
+  restore();
+});
+
+test('one approval after settlement, no wake, native session and fast tier retained, next turn records switch', async () => {
+  const initial = await owner.call('threads.update', { threadId, speed: 'fast' });
+  await start();
+  expect(await request()).toMatchObject({ when: 'turn-end', speed: 'fast' });
+  expect(await request()).toMatchObject({ when: 'turn-end' });
+  expect(card()).toBeUndefined();
+  expect(read().selectionVersion).toBe(initial.selectionVersion);
+  await finish();
+  expect(h.core.threads.listQuestions(threadId)).toHaveLength(1);
+  expect(read().model).toBe('echo');
+  expect(() => h.core.threads.cards.answerQuestion({ threadId, questionId: card()!.id, optionIds: ['allow'] }, 'another agent')).toThrow('only the owner');
+  await answer('allow');
+  expect(read()).toMatchObject({ model: 'vendor/next', effort: 'high', speed: 'fast', status: 'idle', sessionId: 'native', permissionMode: initial.permissionMode });
+  expect(h.core.journal.listTurns(threadId)).toHaveLength(1);
+  const next = await start();
+  expect(h.core.journal.getTurn(next.id)?.switched?.to.model).toBe('vendor/next');
+  await agent.call('agent.model', { threadId, model: 'echo/echo' });
+  await finish();
+  expect(card()).toBeUndefined();
+  expect(read()).toMatchObject({ model: 'echo', effort: null, speed: 'fast' });
+  await start();
+  await agent.call('agent.model', { threadId, model: 'echo/slow' });
+  await finish();
+  expect(card()?.text).toContain('cannot keep');
+  await answer('refuse');
+  expect(read().speed).toBe('fast');
+});
+
+test('CLI and MCP keep the source identity, require explicit approval for each unrelated target and reject unsupported picks', async () => {
+  const target = (await echoThread(h, owner, 'Other')).threadId;
+  await start();
+  expect(await thrown(agent.call('agent.model', { threadId: target }))).toThrow('is for thread');
+  expect(await thrown(agent.call('threads.update', { threadId, model: 'slow' }))).toThrow('agent');
+  expect(await thrown(agent.call('agent.model', { threadId, model: 'other/slow' }))).toThrow('provider/model');
+  expect(await thrown(agent.call('agent.model', { threadId, effort: 'high' }))).toThrow('effort');
+  expect(await thrown(dispatchMcpTool(agent, threadId, 'boite_thread_model', { threadId: target }))).toThrow();
+  let output = '';
+  const code = await runCli(['thread', 'model', 'echo/vendor/next', '--thread', target, '--effort', 'high'], {
+    env: { [AGENT_ENV.threadId]: threadId, [AGENT_ENV.coreUrl]: h.url, [AGENT_ENV.token]: h.core.agents.tokenFor(threadId) },
+    cwd: read().cwd, out: text => { output += text; }, err: text => { output += text; },
+  });
+  expect({ code, output }).toMatchObject({ code: 0, output: expect.stringContaining(target) });
+  const result = await dispatchMcpTool(agent, threadId, 'boite_thread_model', { target, model: 'echo/vendor/next', effort: 'high' });
+  expect(result.structuredContent).toMatchObject({ result: { threadId: target, when: 'turn-end' } });
+  await finish();
+  expect(card()?.options.map(o => o.id)).toEqual(['refuse', 'once']);
+  await answer('once');
+  expect(read(target).model).toBe('vendor/next');
+  expect(read().model).toBe('echo');
+  expect(h.core.journal.lastTurn(target)).toBeNull();
+});
+
+test('a same-turn correction still reaches the running model and cancels its request', async () => {
+  const turn = await start();
+  await request();
+  expect(await owner.call('turns.steer', { threadId, turnId: turn.id, prompt: 'Keep this model', clientRequestId: 'correction_1', expectedSelectionVersion: 0 })).toEqual({ accepted: true });
+  await finish();
+  expect(card()).toBeUndefined();
+  expect(read().model).toBe('echo');
+});
+
+test('the owner can override a pending choice and a fresh cache warning is decided at settlement', async () => {
+  await start();
+  await request();
+  await finish();
+  await answer('allow');
+  await start();
+  await agent.call('agent.model', { threadId, model: 'echo/echo' });
+  const thread: ThreadSummary = read();
+  h.core.journal.putThread({ ...thread, context: { tokens: 110_000, window: 200_000, at: Date.now() } });
+  await finish();
+  expect(card()?.text).toContain('prompt cache');
+  await owner.call('threads.update', { threadId, model: 'slow' });
+  expect(card()).toBeUndefined();
+  expect(read().model).toBe('slow');
+});
+
+test('both turns must succeed, and a stopped turn leaves no request for a later turn', async () => {
+  const target = (await echoThread(h, owner, 'Other')).threadId;
+  await start(target);
+  await start();
+  await request(target);
+  await finish();
+  expect(card()).toBeUndefined();
+  await finish(target, 'stopped');
+  expect(card()).toBeUndefined();
+  await start();
+  await request();
+  await finish(threadId, 'error');
+  expect(card()).toBeUndefined();
+  expect(read().model).toBe('echo');
+});
+
+test('a direct child grant is scoped to the target, and a manual selection revokes it', async () => {
+  const parent = read();
+  const child = h.core.threads.create({ projectId: parent.projectId!, providerId: 'echo', accountId: parent.accountId, title: 'Child', cwd: parent.cwd },
+    { id: newId('thr_'), branch: null, parentThreadId: threadId });
+  await start();
+  await request(child.id);
+  await finish();
+  expect(card()?.options.some(o => o.id === 'allow')).toBe(true);
+  await answer('allow');
+  expect(read(child.id).model).toBe('vendor/next');
+  await owner.call('threads.update', { threadId, model: 'slow' });
+  await start();
+  await agent.call('agent.model', { threadId, target: child.id, model: 'echo/echo' });
+  await finish();
+  expect(read(child.id).model).toBe('vendor/next');
+  expect(card()?.text).toContain(child.id);
+  await answer('allow');
+  await owner.call('threads.update', { threadId: child.id, model: 'slow' });
+  await start();
+  await request(child.id);
+  await finish();
+  expect(card()?.text).toContain(child.id);
+  expect(read(child.id).model).toBe('slow');
+  await start();
+  expect(card()).toBeUndefined();
+  await finish();
+  expect(read(child.id).model).toBe('slow');
+});
+
+test('coordination access withdrawn before approval leaves the target unchanged', async () => {
+  const target = (await echoThread(h, owner, 'Other')).threadId;
+  await start();
+  await request(target);
+  await finish();
+  h.core.coordination.configure(target, { ...h.core.coordination.config(target), mode: 'off' });
+  await answer('once');
+  expect(read(target).model).toBe('echo');
+  expect(await thrown(agent.call('agent.model', { threadId, target }))).toThrow('reachable local thread');
+});
