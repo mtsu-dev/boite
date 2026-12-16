@@ -353,6 +353,12 @@ export class Threads {
       const ask = preloaded ?? askPage(this.ctx, this, client, threadId, held,
         { ...(previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId ? { previous } : {}), ...(options.requests === false ? { requests: false } : {}), markRead: true }, newest, undefined, options.match?.messageId);
       const { subscribed, fetched } = ask;
+      if (preloaded?.idlePreview && !ready && !held) {
+        paintWhileFetching(preloaded.idlePreview, fetched, newest, page => {
+          this.#unloaded.delete(threadId); held = this.#showHeld(page, navigate, this.rowOf(threadId));
+          this.loadingThreadId = null; this.loadingBytes = null; return true;
+        });
+      }
       paintWhileFetching(local, fetched, newest, page => {
         if (!this.snapshots.accept(page)) return false;
         snapshot = page;

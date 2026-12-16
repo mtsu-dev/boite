@@ -137,6 +137,17 @@ export function mochisListed(stores: readonly Store[]): boolean {
   return experimentOn('resident-agents') && stores.some(store => agentRows(agentDirectory(store).snapshot).length > 0);
 }
 
+const wakeFormatters = new Map<string, Intl.DateTimeFormat>();
+function formatWake(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
+  const fullKey = `${locale}\0${key}`;
+  let formatter = wakeFormatters.get(fullKey);
+  if (!formatter) {
+    if (wakeFormatters.size > 32) wakeFormatters.clear();
+    wakeFormatters.set(fullKey, formatter = new Intl.DateTimeFormat(locale, options));
+  }
+  return formatter.format(value);
+}
+
 /**
  * A card's next wake, its time at the card's right end, kept whole as the
  * column narrows: the time alone today, the short weekday before it within a
@@ -145,12 +156,15 @@ export function mochisListed(stores: readonly Store[]): boolean {
 export function wakeShort(at: number, now: number): string {
   const locale = formatLocale();
   const date = new Date(at);
-  const time = date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const time = formatWake(locale, 'hm', { hour: 'numeric', minute: '2-digit' }, date);
   const start = (value: number) => { const day = new Date(value); day.setHours(0, 0, 0, 0); return day.getTime(); };
   const days = Math.round((start(at) - start(now)) / 86_400_000);
   if (days === 0) return time;
-  if (days > 0 && days < 7) return `${date.toLocaleDateString(locale, { weekday: 'short' })} ${time}`;
-  return date.toLocaleDateString(locale, { day: 'numeric', month: 'short', ...(date.getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) });
+  if (days > 0 && days < 7) return `${formatWake(locale, 'wd', { weekday: 'short' }, date)} ${time}`;
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
+  return sameYear
+    ? formatWake(locale, 'dm', { day: 'numeric', month: 'short' }, date)
+    : formatWake(locale, 'dmy', { day: 'numeric', month: 'short', year: 'numeric' }, date);
 }
 
 /**
@@ -160,13 +174,13 @@ export function wakeShort(at: number, now: number): string {
  */
 export function wakeFull(at: number, remote: { zone?: string | null } | null): string {
   const locale = formatLocale();
-  const local = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'short' });
+  const local = formatWake(locale, 'full-short', { dateStyle: 'full', timeStyle: 'short' }, at);
   if (!remote) return local;
   const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zoned = new Date(at).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'long' });
+  const zoned = formatWake(locale, 'full-long', { dateStyle: 'full', timeStyle: 'long' }, at);
   const zone = remote.zone;
   if (!zone || zone === here) return zoned;
   let there: string;
-  try { there = new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit', timeZone: zone }); } catch { return zoned; }
+  try { there = formatWake(locale, `hm:${zone}`, { hour: 'numeric', minute: '2-digit', timeZone: zone }, at); } catch { return zoned; }
   return fill(strings.sidebar.mochis.wakeZone, { date: zoned, time: there, zone });
 }

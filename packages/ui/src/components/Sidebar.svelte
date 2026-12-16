@@ -153,7 +153,7 @@
   let selected = $derived(projectView.selected(groups));
   let recentGroups = $derived(selected ? [selected] : groups);
   let recent = $derived(
-    workspace.view === 'recent'
+    showRows && workspace.view === 'recent'
       ? recentGroups
           .flatMap(({ machine, project }) =>
             machine.store
@@ -164,7 +164,7 @@
       : []
   );
   /** Recent's second line: where each row lives, once the tiles alone may not tell them apart; this app's own machine goes unsaid. */
-  const places = $derived(workspace.view === 'recent' ? rowPlaces(recent, machines.find(machine => machine.store === workspace.primary)?.id) : () => undefined);
+  const places = $derived(showRows && workspace.view === 'recent' ? rowPlaces(recent, machines.find(machine => machine.store === workspace.primary)?.id) : () => undefined);
   let doneRows = $state.raw<{ store: Store; threadId: ThreadId }[]>([]);
   let archivedRows = $state.raw<{ store: Store; threadId: ThreadId }[]>([]);
   /** Conversations drawn under idle projects whose history is unfolded, after the listed projects. */
@@ -181,14 +181,14 @@
     if (previous.length === rows.length && previous.every((row, index) => row.store === rows[index]?.store && row.threadId === rows[index]?.threadId)) return;
     projectDoneRows = { ...projectDoneRows, [key]: rows };
   }
-  let working = $derived(workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+  let working = $derived(showRows && workspace.view === 'recent' && recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
   /** Hidden until later: the threads put off from Recent's projects, soonest back first, in their own fold. */
-  let snoozed = $derived(workspace.view === 'recent'
+  let snoozed = $derived(showRows && workspace.view === 'recent'
     ? recentGroups
         .flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread })))
         .sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!)
     : []);
-  let attention = $derived(workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
+  let attention = $derived(showRows && workspace.view === 'recent' ? (recentPreferences.groupWorking ? recent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : recent) : []);
   const listsFor = projectListMap(hold);
   /** A card's rows as drawn: what has something to say, then its quiet threads, folded on a big card until asked for.
       `folded` keeps naming the quiet threads once shown (`open`), so the card can fold them back. */
@@ -203,17 +203,17 @@
   /** A card lists its done threads under the display menu's switch, or once its own Done count is pressed. */
   const doneShown = (entry: ProjectEntry) => doneFilter.shown || projectGroupOpen(entry, 'done');
   /** Each listed project's sorted rows, shared by its section and by Alt+digit. */
-  let projectLists = $derived(workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
+  let projectLists = $derived(!showRows || workspace.view === 'recent' ? listsFor([]) : listsFor(activeGroups));
   /** What the list draws, in order: a change slides the cards and rows from their old places (lib/list-flip.ts). */
-  const layout = $derived(workspace.view === 'recent'
+  const layout = $derived(!showRows ? '' : workspace.view === 'recent'
     ? JSON.stringify([working, attention].map(rows => rows.map(({ machine, thread }) => [machine.id, thread.id])))
     : JSON.stringify([sections.working, sections.open, sections.paused, sections.idle].map(list => list.map(projectKey)).concat(
       activeGroups.map(entry => { const lists = projectLists.get(projectKey(entry))?.lists; return lists ? [...lists.attention, ...lists.working].map(thread => thread.id) : []; }))));
   const flip = new ListFlip();
-  $effect.pre(() => { void layout; untrack(() => flip.measure(scrollRoot)); });
-  $effect(() => { void layout; untrack(() => flip.play(scrollRoot)); });
+  $effect.pre(() => { if (!showRows) return; void layout; untrack(() => flip.measure(scrollRoot)); });
+  $effect(() => { if (!showRows) return; void layout; untrack(() => flip.play(scrollRoot)); });
   /** The rows of the listed projects in drawn order, read only as far as the ninth: projects below it cost nothing. */
-  function projectRows(limit: number): { store: Store; threadId: ThreadId }[] {
+  function projectRows(limit: number, listsMap = projectLists): { store: Store; threadId: ThreadId }[] {
     const rows: { store: Store; threadId: ThreadId }[] = [];
     for (const entry of activeGroups) {
       if (rows.length >= limit) break;
@@ -221,7 +221,7 @@
       const fold = sections.working.includes(entry) ? 'working' : sections.paused.includes(entry) ? 'paused' : null;
       if (fold && !projectThreadView.foldOpen(fold)) continue;
       const open = projectGroupOpen(entry, 'working');
-      const { lists } = projectLists.get(projectKey(entry))!;
+      const { lists } = listsMap.get(projectKey(entry))!;
       const { shown } = cardRows(entry, lists.attention);
       for (const thread of open ? [...shown, ...lists.working] : shown) rows.push({ store: entry.machine.store, threadId: thread.id });
       if (doneShown(entry)) rows.push(...projectDoneRows[JSON.stringify(['done', projectKey(entry)])] ?? []);
@@ -229,13 +229,25 @@
     }
     return rows;
   }
+  function computeRows(limit: number): { store: Store; threadId: ThreadId }[] {
+    if (workspace.view !== 'recent') return projectRows(limit, showRows ? projectLists : listsFor(activeGroups)).concat(idleRows);
+    const liveRecent = showRows ? recent : recentGroups.flatMap(({ machine, project }) => machine.store.threadsOf(project.id).map((thread) => ({ machine, project, thread }))).sort(compareRecent);
+    const liveWorking = showRows ? working : (recentPreferences.groupWorking ? liveRecent.filter(({ machine, thread }) => groupWorkingThread(machine.store, thread)) : []);
+    const liveAttention = showRows ? attention : (recentPreferences.groupWorking ? liveRecent.filter(({ machine, thread }) => !groupWorkingThread(machine.store, thread)) : liveRecent);
+    const liveSnoozed = showRows ? snoozed : (projectThreadView.recent.snoozed ? recentGroups.flatMap(({ machine, project }) => machine.store.threadsOf(project.id, true).map(thread => ({ machine, project, thread }))).sort((a, b) => a.thread.snoozedUntil! - b.thread.snoozedUntil!) : []);
+    return liveAttention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(
+      doneRows,
+      (projectThreadView.recent.working ? liveWorking : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
+      (projectThreadView.recent.snoozed ? liveSnoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })),
+      archivedRows,
+    );
+  }
   // Alt+1 to Alt+9 count the rows as drawn: this view, open projects, then unfolded idle history. While Alt is held
   // the nine are frozen (lib/sidebar-rows.svelte.ts) and every drawn row is read, so a frozen row that left the list loses its key.
   $effect(() => {
+    if (!showRows) { sidebarRows.defer(computeRows); return; }
     const limit = sidebarRows.held ? Infinity : 9;
-    sidebarRows.update(workspace.view === 'recent'
-      ? attention.map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })).concat(doneRows, (projectThreadView.recent.working ? working : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), (projectThreadView.recent.snoozed ? snoozed : []).map(({ machine, thread }) => ({ store: machine.store, threadId: thread.id })), archivedRows)
-      : projectRows(limit).concat(idleRows));
+    sidebarRows.update(computeRows(limit));
   });
   /** Alt down shows the rows' numbers and freezes where they lead; up, a lost focus or a hidden window lets them go. */
   function altDown(event: KeyboardEvent) {
@@ -243,7 +255,7 @@
     else if (!event.altKey && sidebarRows.held) sidebarRows.release();
   }
   function altUp(event: KeyboardEvent) { if (event.key === 'Alt' || !event.altKey) sidebarRows.release(); }
-  $effect(() => () => sidebarRows.release());
+  $effect(() => () => { sidebarRows.release(); sidebarRows.defer(null); });
   /** The threads of a project that need the user, its header's count, and how many of them failed; a sub-agent's question counts for its parent. */
   function needsCount(entry: ProjectEntry): { count: number; failed: number } {
     const owner = entry.machine.store;
@@ -318,7 +330,7 @@
         {/each}
       {/each}
       <!-- One history, newest first under the pins (lib/thread-order.ts compareRecent): the marks say what needs you. -->
-      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={62} measurements={measurements('recent')}>
+      <WindowList items={recentDays(attention)} keyOf={entry => 'day' in entry ? `day:${dayDate(entry.day)}` : `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={62} measurements={measurements('recent')}>
         {#snippet row(entry)}{#if 'day' in entry}<ListDay at={entry.day} {now} />{:else}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/if}{/snippet}
       </WindowList>
       <!-- Done is the display menu's filter: on, the finished threads follow the live ones. -->
@@ -333,14 +345,14 @@
       <div class="recent-folds">
         {#if working.length > 0}
           <RecentGroup kind="working" count={working.length} bind:open={projectThreadView.recent.working}>
-            <WindowList items={working} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
+            <WindowList items={working} keyOf={entry => `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={34} measurements={measurements('recent-working')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic showDone where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
         {/if}
         {#if snoozed.length > 0}
           <RecentGroup kind="snoozed" count={snoozed.length} bind:open={projectThreadView.recent.snoozed}>
-            <WindowList items={snoozed} keyOf={entry => JSON.stringify([entry.machine.id, entry.thread.id])} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
+            <WindowList items={snoozed} keyOf={entry => `${entry.machine.id}\0${entry.thread.id}`} {scrollRoot} estimate={46} measurements={measurements('recent-snoozed')}>
               {#snippet row(entry)}<ThreadCard {...entry} {now} classic where={places(entry)} />{/snippet}
             </WindowList>
           </RecentGroup>
@@ -425,14 +437,14 @@
             <div>
               <SharedProjectThreads store={owner} projectId={project.id} active={!collapsed && !away}>
               {#each draftsHere as draft (draft.id)}<DraftRow {owner} entry={draft} />{/each}
-              <WindowList items={fold.shown} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id]))}>
+              <WindowList items={fold.shown} keyOf={thread => `${machine.id}\0${thread.id}`} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(`${machine.id}\0${project.id}`)}>
                 {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
               </WindowList>
               {#if fold.folded.length}<FoldMore count={fold.folded.length} open={fold.open} ontoggle={() => toggleProjectGroup(entry, 'quiet')} />{/if}
               <ProjectThreadCounters {entry} working={lists.working.length} waiting={needs.count} {controls} {collapsed} {away} place="fold" />
               <div id="{controls}-working" hidden={!workingOpen || lists.working.length === 0} data-testid="project-working">
                 {#if workingOpen && lists.working.length > 0}
-                  <WindowList items={lists.working} keyOf={thread => JSON.stringify([machine.id, thread.id])} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(JSON.stringify([machine.id, project.id, 'working']))}>
+                  <WindowList items={lists.working} keyOf={thread => `${machine.id}\0${thread.id}`} {scrollRoot} active={!collapsed} estimate={36} measurements={measurements(`${machine.id}\0${project.id}\0working`)}>
                     {#snippet row(thread)}<ThreadCard {machine} {project} {thread} {now} classic showDone placed={!!host(machine)?.away} />{/snippet}
                   </WindowList>
                 {/if}

@@ -30,10 +30,16 @@ export function alignLoops(doc: Document = document): void {
  * `lib/at-rest.ts` aligns them again when they resume, since a paused loop
  * resumes from wherever the pause found it. Returns the way to stop.
  */
+/** Non-repeating UI transitions that never need 60 Hz phase alignment. */
+const ONE_SHOT = new Set(['screen-in', 'screen-out', 'screen-under-in', 'screen-under-out', 'fade', 'fade-out', 'rise']);
+
 export function watchLoopPhase(doc: Document = document): () => void {
   const started = (event: AnimationEvent) => {
-    if (!(event.target instanceof Element)) return;
-    for (const animation of event.target.getAnimations({ subtree: true })) {
+    if (!(event.target instanceof Element) || ONE_SHOT.has(event.animationName)) return;
+    const animations = event.pseudoElement
+      ? event.target.getAnimations({ subtree: true })
+      : event.target.getAnimations();
+    for (const animation of animations) {
       if (endless(animation) && (animation as CSSAnimation).animationName === event.animationName) alignOnceReady(animation);
     }
   };

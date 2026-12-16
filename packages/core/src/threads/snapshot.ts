@@ -49,14 +49,8 @@ interface CachedResume {
   tailTurns: Turn[];
   anchorOffset: number;
 }
-const PROOF_CACHE_MAX = 64;
+const PROOF_CACHE_MAX = 256;
 const proofCaches = new WeakMap<Journal, Map<string, CachedResume>>();
-
-function dbStamp(journal: Journal): string {
-  const changes = (journal.db.query('SELECT total_changes() AS n').get() as { n: number }).n;
-  const version = (journal.db.query('PRAGMA data_version').get() as { data_version: number }).data_version;
-  return `${changes}:${version}`;
-}
 
 function proofCacheOf(journal: Journal): Map<string, CachedResume> {
   let cache = proofCaches.get(journal);
@@ -89,13 +83,13 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const asked = options.limit ?? MESSAGE_PAGE;
   if (!Number.isFinite(asked)) throw refused('threads.get limit must be a finite number', { limit: options.limit });
   const limit = Math.min(Math.max(1, Math.trunc(asked)), MESSAGE_PAGE_MAX);
-  // The snapshot contains buffered text; later events contain only subsequent text.
-  core.journal.flushDeltas();
+  // The snapshot contains buffered text for this thread; later events contain only subsequent text.
+  core.journal.flushDeltasFor(thread.id);
   core.bus.flush();
   const key = optionsKey(options);
   const known = options.sync && options.sync !== true ? options.sync : undefined;
-  const canCache = !core.journal.hasOpenMessages();
-  const stamp = options.sync && canCache ? dbStamp(core.journal) : null;
+  const canCache = !core.journal.hasOpenMessagesFor(thread.id);
+  const stamp = options.sync && canCache ? core.journal.threadStamp(thread.id) : null;
   const cacheKey = `${thread.id}\0${key}`;
   if (known && after !== undefined && stamp !== null) {
     const cached = proofCaches.get(core.journal)?.get(cacheKey);
@@ -150,7 +144,7 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   const unchanged = tail !== null && after !== undefined && known?.from === after &&
     known.hash === (proof?.from === after ? proof.hash : hash(tail.messages, key));
   const messageOffset = positionOf(core, thread.id, tail === null ? page.messages[0]?.id : after);
-  if (proof && stamp !== null && (page.after === null || page.after === undefined) && dbStamp(core.journal) === stamp) {
+  if (proof && stamp !== null && (page.after === null || page.after === undefined) && core.journal.threadStamp(thread.id) === stamp) {
     const tailMessages = anchorIndex === 0 ? page.messages : page.messages.slice(anchorIndex);
     const tailSent = anchorIndex === 0 ? page.sent : page.sent.slice(anchorIndex);
     // `listMessagesFrom` rejects even a single message above MESSAGE_PAGE_MAX_BYTES; match that cap before caching.

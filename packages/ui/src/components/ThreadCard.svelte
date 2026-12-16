@@ -87,7 +87,7 @@
   /** "Offline" said once: on the place line, unless the card's head, the place's machine or the row's own state
       (work it last saw, ThreadState.svelte) already says it. */
   const chip = $derived(away && !placed && !where?.host?.away && stateForm(kind) !== 'work');
-  let open = $derived(workspace.active === owner && owner.openThread?.id === thread.id);
+  let open = $derived(workspace.active === owner && (owner.loadingThreadId !== null ? owner.loadingThreadId === thread.id : owner.openThread?.id === thread.id));
   /** The rename in progress, bound to the machine and thread it began on. */
   let renaming = $state<ThreadRename | null>(null);
   commitOnUnmount(() => renaming);

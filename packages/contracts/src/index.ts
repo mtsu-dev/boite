@@ -127,6 +127,7 @@ export * from './coordination';
 export * from './group';
 export * from './delegation';
 export * from './brain';
+export * from './boite-instructions-check';
 export * from './boite-instructions';
 export * from './settings-sync';
 export * from './hooks';

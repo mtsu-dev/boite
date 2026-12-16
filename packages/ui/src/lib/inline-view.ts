@@ -41,18 +41,8 @@ function sourceOf(part: ViewPart | PlacedFilePart): string {
   return part.source ?? part.name ?? '';
 }
 
-/**
- * A line of an answer that places a view where it stands: `![title](path)`
- * alone on its line, the path the one `boite view` was run on. The angle
- * bracket form takes a path with spaces.
- */
-const PLACE = /^ {0,3}!\[[^\]\r\n]*\]\([\t ]*(?:<([^>\r\n]+)>|([^\s()]+))[\t ]*\)[\t ]*$/;
-
-/** The path a line places, or null for any other line. */
-export function placedPath(line: string): string | null {
-  const match = PLACE.exec(line);
-  return match ? (match[1] ?? match[2])!.trim() : null;
-}
+import { placedPath } from './answer-text';
+export { placedPath };
 
 /** The caption a placing line writes between its brackets, empty for none. */
 export function placedCaption(line: string): string {

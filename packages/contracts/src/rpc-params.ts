@@ -1,6 +1,6 @@
 import type { RpcMethodName, RpcMethods } from './index.ts';
 import { checkSettingsPatch } from './settings-validation.ts';
-import { withBoiteInstruction } from './boite-instructions.ts';
+import { withBoiteInstruction } from './boite-instructions-check.ts';
 import { streamChannelsProblem } from './stream-channels.ts';
 import { presenceParamsProblem } from './presence.ts';
 import { markReadProblem } from './announcements.ts';

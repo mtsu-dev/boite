@@ -1,6 +1,6 @@
 import type { GoalTrackerModel, ModelFavorite, ModelFavorites, Settings, SubscriptionProxy, TitleModel } from './index.ts';
 import { BROWSER_ENGINES, BROWSER_PROFILE_NAME_MAX, BROWSER_PROFILES_MAX, browserProfileIdError, browserProfileNameError, browserUserAgentError, DEFAULT_BROWSER_PROFILE, type BrowserBuiltinProfiles, type BrowserEngine, type BrowserProfile } from './browser';
-import { checkBoiteInstructions } from './boite-instructions';
+import { checkBoiteInstructions } from './boite-instructions-check';
 import { SYNC_KEY_PATTERN, SYNC_OVERRIDES_MAX } from './settings-sync';
 import { TRANSCRIPT_DAYS_MAX, TRANSCRIPT_MODES, TRANSCRIPT_POLICY_FIELDS, transcriptPolicyValid } from './transcripts';
 import { AGENT_BOT_CREATION, COORDINATION_REACH, type AgentBotCreation, type CoordinationReach } from './settings';

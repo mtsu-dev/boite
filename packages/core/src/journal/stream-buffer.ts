@@ -133,6 +133,36 @@ export class StreamBuffer {
     }
   }
 
+  /** Flushes only deltas queued for `threadId`, leaving other active streams untouched. */
+  flushDeltasFor(threadId: string): void {
+    if (this.#deltas.size === 0 || this.#journal.isClosed()) return;
+    const items: PendingDelta[] = [];
+    for (const [key, item] of this.#deltas) {
+      if (item.threadId !== threadId) continue;
+      items.push(item);
+      this.#deltas.delete(key);
+    }
+    if (items.length === 0) return;
+    if (this.#deltas.size === 0 && this.#deltaTimer !== null) {
+      clearTimeout(this.#deltaTimer);
+      this.#deltaTimer = null;
+    }
+    const stored: PendingDelta[] = [];
+    for (const item of items) {
+      if (this.#open.has(item.messageId)) this.#appendToPart(item.messageId, item.partIndex, item.text);
+      else stored.push(item);
+    }
+    if (stored.length === 0) return;
+    try {
+      this.#db.transaction(() => {
+        for (const item of stored) this.#appendToPart(item.messageId, item.partIndex, item.text);
+      })();
+    } catch (error) {
+      this.#requeue(stored);
+      throw error;
+    }
+  }
+
   /** Writes `hook` with every commit of the streamed parts, in the same transaction. */
   setCommitHook(hook: CommitHook | null): void { this.#hook = hook; }
 
@@ -258,6 +288,15 @@ export class StreamBuffer {
   /** True while any message is streaming. */
   hasOpen(): boolean {
     return this.#open.size > 0;
+  }
+
+  /** True while any message of `threadId` is streaming. */
+  hasOpenFor(threadId: string): boolean {
+    if (this.#open.size === 0) return false;
+    for (const open of this.#open.values()) {
+      if (open.message.threadId === threadId) return true;
+    }
+    return false;
   }
 
   /** Lets go of every held message of these threads, without writing them. */

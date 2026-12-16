@@ -15,10 +15,21 @@ const WEEKEND: number[] = [0, 6];
 /** The intervals a person picks from, in minutes. */
 export const INTERVALS: number[] = [15, 30, 60, 120, 360, 720, 1440];
 
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+function formatDate(locale: string, key: string, options: Intl.DateTimeFormatOptions, value: Date | number): string {
+  const fullKey = `${locale}\0${key}`;
+  let formatter = dateFormatters.get(fullKey);
+  if (!formatter) {
+    if (dateFormatters.size > 32) dateFormatters.clear();
+    dateFormatters.set(fullKey, formatter = new Intl.DateTimeFormat(locale, options));
+  }
+  return formatter.format(value);
+}
+
 /** A weekday's name in the language of the moment, 0 being Sunday. */
 export function weekdayName(day: number, width: 'long' | 'short' | 'narrow' = 'long'): string {
   // 2026-10-04 is a Sunday: day 0, and every other day follows it.
-  return new Date(Date.UTC(2026, 9, 4 + day, 12)).toLocaleDateString(formatLocale(), { weekday: width, timeZone: 'UTC' });
+  return formatDate(formatLocale(), `wd:${width}`, { weekday: width, timeZone: 'UTC' }, Date.UTC(2026, 9, 4 + day, 12));
 }
 
 /** "Every hour", "Every 30 minutes", "Every 2 days": each unit has its own sentence, French agrees them. */
@@ -54,7 +65,7 @@ export function describeSchedule(schedule: AgentSchedule): string {
   const time = clock(schedule.time);
   if (schedule.kind === 'monthly' || schedule.kind === 'yearly') {
     const base = schedule.kind === 'monthly' ? fill(t.monthly, { day: String(schedule.day), time })
-      : fill(t.yearly, { date: new Date(Date.UTC(2000, schedule.month - 1, schedule.day)).toLocaleDateString(formatLocale(), { month: 'long', day: 'numeric', timeZone: 'UTC' }), time });
+      : fill(t.yearly, { date: formatDate(formatLocale(), 'md-utc', { month: 'long', day: 'numeric', timeZone: 'UTC' }, Date.UTC(2000, schedule.month - 1, schedule.day)), time });
     return schedule.timezone === localZone() ? base : `${base} (${schedule.timezone})`;
   }
   const days = schedule.days && schedule.days.length < 7 ? schedule.days : null;
@@ -68,7 +79,7 @@ export function describeSchedule(schedule: AgentSchedule): string {
 /** An `HH:mm` wall time the way this language writes it: "9:00 AM", "09:00". */
 export function clock(time: string): string {
   const [h = 0, m = 0] = time.split(':').map(Number);
-  return new Date(2026, 0, 1, h, m).toLocaleTimeString(formatLocale(), { hour: 'numeric', minute: '2-digit' });
+  return formatDate(formatLocale(), 'hm', { hour: 'numeric', minute: '2-digit' }, new Date(2026, 0, 1, h, m));
 }
 
 /** A routine's name as read: the morning brief Boite named in English reads in the language of the moment. */
@@ -85,11 +96,14 @@ export function nextWakeLine(wake: { label: string; at: number }, now = Date.now
 export function dateTime(at: number, now = Date.now()): string {
   const t = strings.agents.when;
   const locale = formatLocale();
-  const time = new Date(at).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const time = formatDate(locale, 'hm', { hour: 'numeric', minute: '2-digit' }, at);
   const day = dayOffset(at, now);
   if (day === 0) return fill(t.today, { time });
   if (day === 1) return fill(t.tomorrow, { time });
-  const date = new Date(at).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short', ...(new Date(at).getFullYear() !== new Date(now).getFullYear() ? { year: 'numeric' } : {}) });
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  const date = sameYear
+    ? formatDate(locale, 'wd-d-m', { weekday: 'short', day: 'numeric', month: 'short' }, at)
+    : formatDate(locale, 'wd-d-m-y', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }, at);
   return fill(t.dateAt, { date, time });
 }
 

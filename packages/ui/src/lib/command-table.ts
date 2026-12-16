@@ -2,7 +2,7 @@
 import type { KeybindingCommand } from '@boite/contracts';
 import { archiveThread, reopenLastArchived } from './archive';
 import { openArchived } from './archived-view.svelte';
-import { lastAnswer } from './message-display';
+import { lastAnswer } from './answer-text';
 import { listGone } from './list-absent';
 import { sidebarRows } from './sidebar-rows.svelte';
 import { workspace } from './workspace.svelte';

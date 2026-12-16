@@ -60,8 +60,8 @@
    * On a narrow phone (`NARROW`) a list row gives the title its whole width: its mark, its word and its time move to
    * the line under it, before where it lives, and a branch is a mark there that unfolds its name on a line of its own.
    */
-  let { machine, thread, project, now, items, compact = false, reason, at, helpers = [], verb = null, kind: feedKind = null, where, placed = false, onopen, onverb = onopen, onaction }: {
-    machine: Machine; thread: ThreadSummary; project: Project | undefined; now: number; items: MenuItem[]; compact?: boolean;
+  let { machine, thread, project, now, items, hidden = false, compact = false, reason, at, helpers = [], verb = null, kind: feedKind = null, where, placed = false, onopen, onverb = onopen, onaction }: {
+    machine: Machine; thread: ThreadSummary; project: Project | undefined; now: number; items: MenuItem[]; hidden?: boolean; compact?: boolean;
     reason?: string; at?: number; verb?: FeedVerb | null;
     /** Activity's Needs you rows: what the decision is, named on the row's first line (ActivityKind.svelte). */
     kind?: FeedKind | null;
@@ -90,7 +90,7 @@
   const form = $derived(stateForm(kind));
   const away = $derived(owner.connection !== 'ready');
   const showWork = $derived(reason === undefined && !away && (kind === 'waiting' || form === 'work') && experimentOn('work-details') && workEntry);
-  const pr = trackThreadPullRequest(() => ({ owner, thread }));
+  const pr = trackThreadPullRequest(() => ({ owner, thread, hidden: hidden || reason !== undefined }));
   /** A list row's pull request and branch; Activity's cards keep their own lines. */
   const pullRequest = $derived(reason === undefined ? pr.value : null);
   const branch = $derived(reason === undefined ? thread.branch : undefined);

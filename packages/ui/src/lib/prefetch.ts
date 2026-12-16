@@ -48,3 +48,48 @@ export function warmPages(store: Store, agents: boolean): void {
   }
   if (store.owner) void Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-web-links')]).catch(quiet);
 }
+
+/** Staggers optional chunk preloads after the first screen settles without competing with clicks or mobile links. */
+export function scheduleIdlePrefetch<Name extends string>(options: {
+  names: Name[];
+  tourSeen: boolean;
+  owner: boolean;
+  narrow: () => boolean;
+  loading: () => boolean;
+  whenIdle: (run: () => void) => () => void;
+  need: (name: Name) => void;
+  onImmediate: () => void;
+  onFinished: () => void;
+}): () => void {
+  let cancelled = false;
+  let cancelStep: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = options.whenIdle(() => {
+    options.onImmediate();
+    if (!prefetchAllowed() || options.narrow()) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (cancelled) return;
+      const queue = prefetchNames(options.names, { tourSeen: options.tourSeen, owner: options.owner });
+      let index = 0;
+      const step = () => {
+        if (cancelled) return;
+        if (document.hidden || options.loading()) {
+          timer = setTimeout(() => { timer = undefined; if (!cancelled) cancelStep = options.whenIdle(step); }, 2_000);
+          return;
+        }
+        if (index < queue.length) {
+          options.need(queue[index++]!);
+          timer = setTimeout(() => { timer = undefined; if (!cancelled) cancelStep = options.whenIdle(step); }, 250);
+        } else options.onFinished();
+      };
+      cancelStep = options.whenIdle(step);
+    }, 12_000);
+  });
+  return () => {
+    cancelled = true;
+    cancel();
+    if (timer !== undefined) clearTimeout(timer);
+    cancelStep?.();
+  };
+}

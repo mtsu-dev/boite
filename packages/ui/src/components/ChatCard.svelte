@@ -1,6 +1,7 @@
 <script lang="ts">
   import type ChatView from './ChatView.svelte';
   import Deferred from './Deferred.svelte';
+  import ThreadLoading from './ThreadLoading.svelte';
   import ThreadTabStrip from './ThreadTabStrip.svelte';
   import { activityPage } from '../lib/activity-page';
   import type { LazyComponent } from '../lib/lazy-component.svelte';
@@ -21,6 +22,13 @@
 {:else}
   <ThreadTabStrip />
   {#key store}
-    <Deferred part={chatView}>{#snippet children(View)}<View {store} {covered} />{/snippet}</Deferred>
+    <Deferred part={chatView}>
+      {#snippet pending()}
+        {#if store.loadingThreadId !== null}
+          <ThreadLoading progress={store.loadingBytes?.threadId === store.loadingThreadId ? store.loadingBytes : null} />
+        {/if}
+      {/snippet}
+      {#snippet children(View)}<View {store} {covered} />{/snippet}
+    </Deferred>
   {/key}
 {/if}

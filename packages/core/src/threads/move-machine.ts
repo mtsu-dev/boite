@@ -44,26 +44,53 @@ export class ThreadMachineMoves {
   replyMs = 90_000;
 
   constructor(private readonly core: Core, private readonly threads: ThreadStore) {
-    this.receiver = new ThreadMoveReceiver(core);
+    this.receiver = new ThreadMoveReceiver(core, () => this.#arm());
   }
 
   start(): void {
+    if (this.#hasPending()) this.#arm();
+  }
+
+  #hasPending(): boolean {
+    if (this.receiver.hasPending()) return true;
+    if (this.core.journal.isClosed()) return false;
+    const rows = this.core.journal.db
+      .query("SELECT key, value FROM settings WHERE key >= 'thread-machine-out:' AND key < 'thread-machine-out;'")
+      .all() as { key: string; value: string }[];
+    for (const row of rows) {
+      try {
+        const status = (JSON.parse(row.value) as Outgoing | undefined)?.view?.status;
+        if (status === 'waiting' || status === 'moving' || status === 'confirming') return true;
+      } catch { /* ignore malformed entry */ }
+    }
+    return false;
+  }
+
+  #arm(): void {
+    if (this.#timer !== null || this.#closing.signal.aborted) return;
     this.#timer = setInterval(() => {
       void this.recover().catch(error => this.core.log('warn', `Thread move recovery: ${messageOf(error)}`));
     }, RETRY_MS);
     this.#timer.unref();
   }
 
+  #disarm(): void {
+    if (this.#timer !== null) clearInterval(this.#timer);
+    this.#timer = null;
+  }
+
   close(): void {
-    if (this.#timer) clearInterval(this.#timer);
+    this.#disarm();
     this.#closing.abort();
   }
 
   async recover(): Promise<void> {
     if (this.#ticking || this.core.stopping) return;
     this.#ticking = true;
-    try { await this.#tick(); }
-    finally { this.#ticking = false; }
+    try {
+      await this.#tick();
+      if (!this.#hasPending()) this.#disarm();
+    } finally { this.#ticking = false; }
   }
 
   #record(threadId: string): Outgoing | undefined {
@@ -119,12 +146,14 @@ export class ThreadMachineMoves {
 
   #save(threadId: string, id: string, view: ThreadMachineMove): ThreadSummary {
     this.core.journal.setSetting(`${OUT}${threadId}`, { id, view } satisfies Outgoing);
+    if (view.status === 'waiting' || view.status === 'moving' || view.status === 'confirming') this.#arm();
     if (view.status === 'failed') { this.core.wakes.resumeDue(threadId); this.core.jobWakes.resume(threadId); }
     return this.#announce(threadId);
   }
 
   #clear(threadId: string): ThreadSummary {
     this.core.journal.deleteSetting(`${OUT}${threadId}`);
+    if (!this.#hasPending()) this.#disarm();
     return this.#announce(threadId);
   }
 

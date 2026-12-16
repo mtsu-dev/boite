@@ -1,11 +1,9 @@
 import type { MemoryEvent, Message, MessagePart } from '@boite/contracts';
-import { promptText, visibleAnswer } from './message-display';
+import { ITEM, placedPath, promptText, visibleAnswer } from './answer-text';
 import { failedRun, failureKind } from './failed-attempts';
 import { writtenPlan } from './plan';
 import { textSlotEstimate } from './message-window';
-import { placedPath } from './inline-view';
 import { textRevision } from './text-revisions';
-import { ITEM } from './markdown';
 
 /**
  * What the timeline's window counts and measures. A message is one row, except

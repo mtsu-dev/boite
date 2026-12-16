@@ -18,24 +18,36 @@ const same = (a: SidebarRow, b: SidebarRow) => a.store === b.store && a.threadId
  */
 class SidebarRows {
   /** The first nine rows as drawn now. */
-  list = $state.raw<SidebarRow[]>([]);
+  #list = $state.raw<SidebarRow[]>([]);
   /** Every row drawn now, read only while Alt is held: a frozen row still listed below the ninth keeps its number. */
   drawn = $state.raw<SidebarRow[]>([]);
   /** The nine rows at the moment Alt went down, until it comes back up. */
   frozen = $state.raw<SidebarRow[] | null>(null);
+  /** On-demand row resolver used while the sidebar is collapsed so Alt+1..9 stay current without sorting hidden lists. */
+  #deferred = $state.raw<((limit: number) => SidebarRow[]) | null>(null);
 
+  get list(): SidebarRow[] { return this.#deferred ? this.#deferred(9).slice(0, 9) : this.#list; }
   get held(): boolean { return this.frozen !== null; }
 
   /** The sidebar's rows: `all` is every row while Alt is held, the first nine otherwise. */
   update(all: SidebarRow[]): void {
-    this.list = all.slice(0, 9);
+    this.#deferred = null;
+    this.#list = all.slice(0, 9);
     this.drawn = this.frozen ? all : [];
+  }
+
+  /** Defers computing the rows until Alt or Alt+1..9 reads them while the sidebar is hidden. */
+  defer(compute: ((limit: number) => SidebarRow[]) | null): void {
+    this.#deferred = compute;
+    this.#list = [];
+    this.drawn = [];
   }
 
   hold(): void {
     if (this.frozen) return;
-    this.frozen = this.list;
-    this.drawn = this.list;
+    const current = this.list;
+    this.frozen = current;
+    this.drawn = current;
   }
 
   release(): void {
@@ -45,7 +57,8 @@ class SidebarRows {
 
   /** Whether a frozen row is still on the list. */
   #present(row: SidebarRow): boolean {
-    return this.drawn.some(other => same(other, row));
+    const live = this.#deferred ? this.#deferred(Infinity) : this.drawn;
+    return live.some(other => same(other, row));
   }
 
   /** The row Alt+`n` opens: the frozen one while Alt is held, null once it left the list. */

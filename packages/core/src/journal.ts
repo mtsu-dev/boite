@@ -23,8 +23,10 @@ import { PROCESS_COLUMNS, PROCESS_FROM, ProcessRows } from './journal/processes.
 import { archivedThreadCounts, getProject, listProjects, projectIconImage, projectIcons, putProjectIcon, type ProjectIconImage } from './journal/project-rows.ts';
 import { cachePages, runWrite } from './journal/statements.ts';
 import { WAL_LIMIT_BYTES, WalCheckpoints, type WalCheckpointOptions } from './journal/wal-checkpoints.ts';
-import { toAccount, toMessage, toProcess, toThread, toTurn, parseJson } from './journal/rows.ts';
-import { REMOVED_PROJECTS, restoreDeletedRows, threadsWhere, VISIBLE_THREAD_ROWS, VISIBLE_THREADS, writeThread } from './journal/thread-rows.ts';
+import { toAccount, toMessage, toProcess, toThread, toTurn } from './journal/rows.ts';
+import { ensureThreadIndexes, REMOVED_PROJECTS, restoreDeletedRows, threadsWhere, VISIBLE_THREAD_ROWS, VISIBLE_THREADS, writeThread } from './journal/thread-rows.ts';
+import { SettingsCache } from './journal/settings-cache.ts';
+import { installThreadVersionTriggers, threadContentStamp } from './journal/thread-versions.ts';
 import { oneTurn, pageTurns, requestTurnStop, sumSessionUsage, turnStopRequested, writeTurn, type SessionUsage } from './journal/turn-rows.ts';
 import type { AccountRow, MessageRow, ProcessRow, ProjectIconRow, ThreadRow, TurnRow } from './journal/rows.ts';
 import type { DetectedIcon as StoredProjectIcon } from './project-icons.ts';
@@ -84,6 +86,7 @@ export class Journal {
   /** The streaming write path: deltas and the parts of messages still streaming. */
   readonly stream: StreamBuffer;
   private readonly processes: ProcessRows;
+  private readonly settingsCache: SettingsCache;
   private readonly turnListeners = new Set<(turn: Turn) => void>();
   private readonly onError: (message: string) => void;
   private closed = false;
@@ -98,18 +101,16 @@ export class Journal {
     this.db = cachePages(new Database(file, { create: true }));
     this.stream = new StreamBuffer(this.db, this, this.onError);
     this.processes = new ProcessRows(this.db);
+    this.settingsCache = new SettingsCache(this.db);
     try {
-      if ((this.db.query('PRAGMA page_count').get() as { page_count: number }).page_count === 0) this.db.exec('PRAGMA auto_vacuum = INCREMENTAL'); // Only a new file takes it: no `journal/vacuum.ts` ever.
-      this.db.exec('PRAGMA journal_mode = WAL');
-      this.db.exec('PRAGMA synchronous = NORMAL');
-      this.db.exec('PRAGMA busy_timeout = 5000');
-      // The WAL file shrinks back to this at a restart, so it grows past it only once that much was written since.
+      if ((this.db.query('PRAGMA page_count').get() as { page_count: number }).page_count === 0) this.db.exec('PRAGMA auto_vacuum = INCREMENTAL');
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000');
       this.db.exec(`PRAGMA journal_size_limit = ${options.checkpoints?.limitBytes ?? WAL_LIMIT_BYTES}`);
       this.schema = this.db.transaction(() => migrate(this.db, file))();
-      foldStreamingParts(this.db); // What a stream left beside its row when the last core stopped without closing.
-      // An incognito conversation never outlives the core that held it.
+      ensureThreadIndexes(this.db);
+      installThreadVersionTriggers(this.db);
+      foldStreamingParts(this.db);
       this.purgeIncognitoThreads();
-      // Started after the writes above: SQLite checkpoints those itself, as before.
       this.checkpoints = WalCheckpoints.start(this.db, file, this.onError, options.checkpoints, () => this.db.exec('PRAGMA shrink_memory'));
     } catch (error) {
       this.checkpoints?.close();
@@ -120,30 +121,16 @@ export class Journal {
 
   append<T>(event: JournalEvent, apply: (db: Database) => T): T {
     this.flushDeltas();
-    const run = this.db.transaction((): T => {
-      this.writeEvent(event);
-      return apply(this.db);
-    });
-    return run();
+    return this.db.transaction((): T => { this.writeEvent(event); return apply(this.db); })();
   }
 
   appendDelta(threadId: string, messageId: string, partIndex: number, text: string): void {
     this.stream.appendDelta(threadId, messageId, partIndex, text);
   }
 
-  /**
-   * Applies the buffered text. Streamed text is no event of its own: it is
-   * journaled as the message it lands in, between the `message.started`,
-   * `message.part` and `message.completed` events that frame it.
-   */
-  flushDeltas(): void {
-    this.stream.flushDeltas();
-  }
-
-  /** Writes the parts of every streaming message whose row is behind. */
-  persistMessages(): void {
-    this.stream.persistMessages();
-  }
+  flushDeltas(): void { this.stream.flushDeltas(); }
+  flushDeltasFor(threadId: string): void { this.stream.flushDeltasFor(threadId); }
+  persistMessages(): void { this.stream.persistMessages(); }
 
   /**
    * The turn is over: whatever message its driver left open is written and no
@@ -565,11 +552,13 @@ export class Journal {
   }
 
   hasOpenMessages(): boolean { return this.stream.hasOpen(); }
+  hasOpenMessagesFor(threadId: string): boolean { return this.stream.hasOpenFor(threadId); }
+  threadStamp(threadId: string): string { return threadContentStamp(this.db, threadId); }
   /** The streaming messages a socket reads when its stream channels widen, without the means to change them. */
   get streaming(): Pick<StreamBuffer, 'openOf' | 'partType'> { return this.stream; }
 
   listMessages(threadId: string): Message[] {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const rows = this.db
       .query('SELECT * FROM messages WHERE thread_id = ? ORDER BY rowid')
       .all(threadId) as MessageRow[];
@@ -577,7 +566,7 @@ export class Journal {
   }
 
   lastUserMessage(threadId: string, turnId: string): Message | null {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const row = this.db.query("SELECT * FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'user' ORDER BY rowid DESC LIMIT 1")
       .get(threadId, turnId) as MessageRow | null;
     return row === null ? null : this.currentMessage(row);
@@ -585,7 +574,7 @@ export class Journal {
 
   /** The agent's messages of a turn, newest first: a notification reads only as far as the last reply. */
   *walkAgentMessagesBackwards(threadId: string, turnId: string, { blobs = true } = {}): Iterable<Message> {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const statement = this.db.prepare("SELECT * FROM messages WHERE thread_id = ? AND turn_id = ? AND role = 'assistant' ORDER BY rowid DESC");
     try {
       for (const row of statement.iterate(threadId, turnId) as Iterable<MessageRow>) yield blobs ? this.currentMessage(row) : this.stream.openCopy(row.id) ?? toMessage(row);
@@ -599,7 +588,7 @@ export class Journal {
    * ids, roles or states, and never write such a part back.
    */
   *walkTurnMessages(threadId: string, turnId: string, options: { blobs?: boolean } = {}): Iterable<Message> {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const statement = this.db.prepare('SELECT * FROM messages WHERE thread_id = ? AND turn_id = ? ORDER BY rowid');
     try {
       for (const row of statement.iterate(threadId, turnId)) {
@@ -611,7 +600,7 @@ export class Journal {
   /** History one message at a time between exclusive rowids, never from a cached statement a caller could leave half read.
    * `blobs: false` leaves the `part_blobs` values unread, empty and `$blob` marked; `messagePart` reads one. */
   *walkMessages(threadId: string, { after = -1, before = Number.MAX_SAFE_INTEGER, newestFirst = false, blobs = true } = {}): Iterable<Message> {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const statement = this.db.prepare(`SELECT * FROM messages WHERE thread_id = ? AND rowid > ? AND rowid < ? ORDER BY rowid${newestFirst ? ' DESC' : ''}`);
     try {
       for (const row of statement.iterate(threadId, after, before) as Iterable<MessageRow>) yield blobs ? this.currentMessage(row) : this.stream.openCopy(row.id) ?? toMessage(row);
@@ -646,7 +635,7 @@ export class Journal {
   listMessagePage(threadId: string, options: HydrateOptions & { beforeRowid?: number; limit: number; project?: Projection; maxBytes?: number }): MessagePage {
     // Subscribers have already received buffered deltas. A reload must not replace
     // those messages with an older projection while the next delta is streaming.
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const limit = Math.max(1, Math.trunc(options.limit)), budget = options.maxBytes ?? MESSAGE_PAGE_MAX_BYTES;
     const statement = this.db.prepare(options.beforeRowid === undefined
       ? 'SELECT * FROM messages WHERE thread_id = ? ORDER BY rowid DESC LIMIT ?'
@@ -681,7 +670,7 @@ export class Journal {
    * the page reaches the last message.
    */
   listMessagesForward(threadId: string, fromRowid: number, limit: number, project?: Projection, hydration: HydrateOptions | boolean = false, maxBytes = MESSAGE_PAGE_MAX_BYTES): { messages: Message[]; sent: Message[]; after: string | null } {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const cap = Math.max(1, Math.trunc(limit));
     const statement = this.db.prepare('SELECT * FROM messages WHERE thread_id = ? AND rowid >= ? ORDER BY rowid ASC LIMIT ?');
     const messages: Message[] = [], out: Message[] = [];
@@ -727,7 +716,7 @@ export class Journal {
 
   /** The complete reconnect tail, or null when its count or the serialized bytes `project` sends exceed a page. */
   listMessagesFrom(threadId: string, fromRowid: number, limit: number, project?: Projection, hydration: HydrateOptions | boolean = false): { messages: Message[]; sent: Message[] } | null {
-    this.flushDeltas();
+    this.flushDeltasFor(threadId);
     const statement = this.db.prepare('SELECT * FROM messages WHERE thread_id = ? AND rowid >= ? ORDER BY rowid ASC LIMIT ?');
     const messages: Message[] = [], out: Message[] = [];
     let bytes = 2;
@@ -871,18 +860,24 @@ export class Journal {
   // -- settings -------------------------------------------------------------
 
   getSetting(key: string): unknown {
-    const row = this.db.query('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | null;
-    if (row === null) return undefined;
-    return parseJson<unknown>(row.value, `settings.value row ${key}`);
+    return this.settingsCache.get(key);
   }
 
+  withSettingsBatch<T>(fn: () => T): T { return this.settingsCache.withBatch(fn); }
+
   setSetting(key: string, value: unknown): void {
-    this.db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, JSON.stringify(value ?? null));
+    const json = JSON.stringify(value ?? null);
+    this.settingsCache.set(key, json, () => {
+      this.db.query('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, json);
+    });
     this.checkpoints?.noteActivity();
   }
 
   deleteSetting(key: string): void {
-    this.db.query('DELETE FROM settings WHERE key = ?').run(key); this.checkpoints?.noteActivity();
+    this.settingsCache.delete(key, () => {
+      this.db.query('DELETE FROM settings WHERE key = ?').run(key);
+    });
+    this.checkpoints?.noteActivity();
   }
 
   private writeEvent(event: JournalEvent): void {

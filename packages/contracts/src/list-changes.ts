@@ -32,6 +32,35 @@ export class ThreadListPages {
     read.token = `${token.split(':')[0]}:${read.offset}`;
     return { kind: 'full', cursor: read.cursor, threads, next: read.token };
   }
+
+  /** Like `take`, fetching up to `batchSize` rows at a time to avoid one SQL query per thread. */
+  takeBatched(token: string, readBatch: (ids: string[]) => Map<string, ThreadSummary>, batchSize = 256): ThreadListChanges | null {
+    const read = this.#read;
+    if (!read || read.token !== token) return null;
+    const threads: ThreadSummary[] = [];
+    let bytes = 2;
+    let cached = new Map<string, ThreadSummary>();
+    let cachedEnd = read.offset;
+    for (; read.offset < read.ids.length; read.offset++) {
+      if (read.offset >= cachedEnd) {
+        const nextEnd = Math.min(read.ids.length, read.offset + batchSize);
+        cached = readBatch(read.ids.slice(read.offset, nextEnd));
+        cachedEnd = nextEnd;
+      }
+      const thread = cached.get(read.ids[read.offset]!);
+      if (!thread || thread.archived) continue;
+      const size = utf8Bytes(JSON.stringify(thread)) + 1;
+      if (threads.length && bytes + size > THREAD_LIST_PAGE_BYTES) break;
+      threads.push(thread);
+      bytes += size;
+    }
+    if (read.offset === read.ids.length) {
+      this.#read = null;
+      return { kind: 'full', cursor: read.cursor, threads };
+    }
+    read.token = `${token.split(':')[0]}:${read.offset}`;
+    return { kind: 'full', cursor: read.cursor, threads, next: read.token };
+  }
 }
 
 /**

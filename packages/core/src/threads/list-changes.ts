@@ -40,7 +40,7 @@ export class ThreadListLog {
     const changed = since === undefined ? null : this.log.since(since);
     if (changed === null) return page ? this.#start(connection, cursor) : { kind: 'full', cursor, threads: this.core.threads.list({}) };
     const asked = new Set([...changed, ...this.core.procs.liveThreads()]);
-    const threads = this.core.journal.listThreadsIn(asked).filter(thread => !thread.archived).map(thread => withLoad(this.core, thread));
+    const threads = this.core.journal.withSettingsBatch(() => this.core.journal.listThreadsIn(asked).filter(thread => !thread.archived).map(thread => withLoad(this.core, thread)));
     const listed = new Set(threads.map(thread => thread.id));
     const answer: ThreadListChanges = { kind: 'changes', cursor, threads, removed: changed.filter(id => !listed.has(id)) };
     return page && Buffer.byteLength(JSON.stringify(answer)) > THREAD_LIST_PAGE_BYTES ? this.#start(connection, cursor) : answer;
@@ -53,10 +53,11 @@ export class ThreadListLog {
   }
 
   #page(connection: Connection, token: string): ThreadListChanges {
-    const page = this.#pages.get(connection)?.take(token, id => {
-      const thread = this.core.journal.getThread(id);
-      return thread && withLoad(this.core, thread);
-    });
+    const page = this.#pages.get(connection)?.takeBatched(token, ids => this.core.journal.withSettingsBatch(() => {
+      const map = new Map<string, ReturnType<typeof withLoad>>();
+      for (const thread of this.core.journal.listThreadsIn(ids)) map.set(thread.id, withLoad(this.core, thread));
+      return map;
+    }));
     if (!page) throw invalidParams('threads.listChanges.page: expected the next cursor of this connection');
     return page;
   }

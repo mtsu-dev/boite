@@ -1,4 +1,4 @@
-import type { BoiteInstructions } from './boite-instructions';
+import type { BoiteInstructions } from './boite-instructions-check';
 import type { BrowserBuiltinProfiles, BrowserProfile } from './browser';
 import type { AccountId, ProviderId, RequestId } from './ids';
 import type { ExperimentId, FinishedExperimentId } from './experiments.ts';

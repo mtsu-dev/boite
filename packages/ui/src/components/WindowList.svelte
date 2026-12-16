@@ -1,6 +1,6 @@
 <script lang="ts" module>
   /** Under this many rows a list renders whole: a window would cost more than it saves. */
-  export const WINDOW_FROM = 80;
+  export const WINDOW_FROM = 24;
 </script>
 
 <script lang="ts" generics="T">
@@ -34,6 +34,11 @@
     if (next.length === cached.keys.length && next.every((key, index) => key === cached.keys[index])) return cached.keys;
     return cached.keys = next;
   });
+  const keyIndex = $derived.by(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < keys.length; i++) map.set(keys[i]!, i);
+    return map;
+  });
   const sums = $derived.by(() => {
     void revision;
     const result = [0];
@@ -53,7 +58,7 @@
   const rendered = $derived.by(() => {
     const indices = Array.from({ length: range.end - range.start }, (_, index) => range.start + index);
     // A scrolled-away focused button must remain a real focus target. One retained row costs no unbounded range.
-    const focused = focusedKey === null ? -1 : keys.indexOf(focusedKey);
+    const focused = focusedKey === null ? -1 : (keyIndex.get(focusedKey) ?? -1);
     if (active && focused >= 0 && !indices.includes(focused)) indices.push(focused);
     indices.sort((a, b) => a - b);
     const previous = new Map(cached.entries.map(entry => [entry.key, entry]));
@@ -66,7 +71,12 @@
     if (next.length === cached.entries.length && next.every((entry, index) => entry === cached.entries[index])) return cached.entries;
     return cached.entries = next;
   });
-  const bottom = $derived(active ? sums[items.length]! - sums[keys.indexOf(rendered.at(-1)?.key ?? '') + 1]! : 0);
+  const bottom = $derived.by(() => {
+    if (!active) return 0;
+    const last = rendered.at(-1);
+    const lastIdx = last ? (keyIndex.get(last.key) ?? -1) : -1;
+    return sums[items.length]! - sums[lastIdx + 1]!;
+  });
   $effect(() => {
     void rendered;
     const node = focusedNode;
@@ -110,30 +120,44 @@
   });
   /** Watches where the list and its drawn rows sit in the viewport; drawn rows join it as they mount. */
   let placement: IntersectionObserver | null = null;
-  /** Each drawn row and how it reads its height. One observer sizes them all, not one per row. */
-  const placed = new Map<Element, (size?: number) => void>();
+  /** Each drawn row and its key. One observer sizes them all, batched into a single sums update and scroll correction. */
+  const placed = new Map<Element, string>();
+  function applySizes(updates: { key: string; value: number }[]): void {
+    let changed = false;
+    let scrollDelta = 0;
+    const currentSums = scrollRoot ? sums : null;
+    for (const { key, value } of updates) {
+      if (!(value > 0)) continue;
+      const previous = heights.get(key) ?? estimate;
+      if (Math.abs(previous - value) < 0.5) continue;
+      if (currentSums) {
+        const index = keyIndex.get(key) ?? -1;
+        if (index >= 0 && currentSums[index + 1]! <= top) scrollDelta += value - previous;
+      }
+      heights.set(key, value);
+      changed = true;
+    }
+    if (scrollRoot && scrollDelta !== 0) scrollRoot.scrollTop += scrollDelta;
+    if (changed) revision++;
+  }
   const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries) => {
-    for (const entry of entries) placed.get(entry.target)?.(entry.borderBoxSize?.[0]?.blockSize);
+    const updates: { key: string; value: number }[] = [];
+    for (const entry of entries) {
+      const key = placed.get(entry.target);
+      if (!key) continue;
+      const value = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+      updates.push({ key, value });
+    }
+    if (updates.length) applySizes(updates);
   });
   $effect(() => () => sizes?.disconnect());
   function measure(element: HTMLDivElement, key: string) {
-    const read = (size?: number) => {
-      const value = size ?? element.getBoundingClientRect().height;
-      if (!(value > 0)) return;
-      const previous = heights.get(key) ?? estimate;
-      if (Math.abs(previous - value) < 0.5) return;
-      const index = keys.indexOf(key);
-      // Keep the reading anchor stable when a retained row above it changes height.
-      if (scrollRoot && index >= 0 && sums[index + 1]! <= top) scrollRoot.scrollTop += value - previous;
-      heights.set(key, value);
-      revision++;
-    };
-    placed.set(element, read);
+    placed.set(element, key);
     placement?.observe(element);
     // ResizeObserver delivers the initial size with the other rows. Reading it
     // here would lay out the list after each insertion.
     if (sizes) sizes.observe(element);
-    else read();
+    else applySizes([{ key, value: element.getBoundingClientRect().height }]);
     return { destroy: () => { sizes?.unobserve(element); placed.delete(element); placement?.unobserve(element); } };
   }
   function focusables(element: Element): HTMLElement[] {

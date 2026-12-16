@@ -43,9 +43,10 @@
   // `threadId` is read through the parent's conversation object: the derived compares the id alone.
   let id = $derived(threadId);
   let opened = $derived(store.openThread?.id === id);
+  let opening = $derived(store.loadingThreadId === id);
   $effect(() => {
     const target = id;
-    if (!opened || store.connection !== 'ready') return;
+    if (!opened || opening || store.connection !== 'ready') return;
     untrack(() => {
       void store.loadDelegation(target, { join: true });
       void store.loadWorkflows(target, { join: true });

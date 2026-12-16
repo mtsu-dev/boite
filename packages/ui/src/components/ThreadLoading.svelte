@@ -18,6 +18,13 @@
 </script>
 
 <div class="loading" data-testid="thread-loading" role="status" aria-live="polite">
+  <div class="top-bar" aria-hidden="true" data-testid="thread-opening-bar">
+    {#if fraction !== null}
+      <div class="top-fill" style:transform="scaleX({fraction})"></div>
+    {:else}
+      <div class="top-shimmer"></div>
+    {/if}
+  </div>
   <!-- Without a total the shapes alone say it is coming: the old sweep's id stays with them. -->
   <div class="column shapes" aria-hidden="true" data-testid={fraction === null ? 'thread-loading-sweep' : undefined}>
     {#each [0, 1, 2, 3] as group (group)}
@@ -44,6 +51,7 @@
 <style>
   /* The timeline's own geometry, so nothing moves when the page lands. */
   .loading {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -51,8 +59,41 @@
     gap: 28px;
     padding: 20px var(--outline-room);
     overflow: hidden;
-    /* A fast open finishes before this shows: no flash for a short page. */
-    animation: fade var(--dur-3) var(--ease-out-quint) 150ms both;
+  }
+
+  .top-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .top-fill {
+    height: 100%;
+    width: 100%;
+    background: var(--jelly-7);
+    transform-origin: left;
+    transition: transform var(--dur-2) var(--ease-out-quint);
+  }
+
+  .top-shimmer {
+    height: 100%;
+    width: 40%;
+    background: linear-gradient(90deg, transparent, var(--jelly-7), transparent);
+    animation: loading-sweep 1.1s var(--ease-out-quint) infinite var(--loops);
+  }
+
+  @keyframes loading-sweep {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(350%); }
+  }
+
+  @keyframes loading-shapes-in {
+    from { opacity: 0.45; }
+    to { opacity: 1; }
   }
 
   .column {
@@ -78,7 +119,13 @@
   .line.half { width: 40%; }
 
   /* The shapes take the room down to the caption over the composer and fade out there, whatever the window's height. */
-  .shapes { flex: 1; min-height: 0; overflow: hidden; mask-image: linear-gradient(to bottom, var(--color-foreground) calc(100% - 96px), transparent); }
+  .shapes {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, var(--color-foreground) calc(100% - 96px), transparent);
+    animation: loading-shapes-in var(--dur-1) var(--ease-out-quint) both;
+  }
   .shapes > * { flex: none; }
 
   .count { flex: none; gap: 8px; }
@@ -116,8 +163,10 @@
     white-space: nowrap;
   }
 
-  :global(html[data-motion='reduced']) .shape { animation: none; }
+  :global(html[data-motion='reduced']) .shape,
+  :global(html[data-motion='reduced']) .shapes,
+  :global(html[data-motion='reduced']) .top-shimmer { animation: none; }
   @media (prefers-reduced-motion: reduce) {
-    .shape { animation: none; }
+    .shape, .shapes, .top-shimmer { animation: none; }
   }
 </style>
