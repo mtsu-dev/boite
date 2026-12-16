@@ -121,6 +121,8 @@ export type ViewHostMessage =
 export type ViewPageMessage =
   | { type: 'size'; height: number }
   | { type: 'link'; url: string }
+  /** Escape the page left alone: once a click took the keyboard into the frame, the client never sees the key itself. */
+  | { type: 'escape' }
   | { type: 'ready' };
 
 export function readViewMessage(data: unknown): ViewPageMessage | null {
@@ -129,7 +131,7 @@ export function readViewMessage(data: unknown): ViewPageMessage | null {
   if (boiteView !== 1) return null;
   if (type === 'size') return typeof height === 'number' && Number.isFinite(height) && height > 0 ? { type, height } : null;
   if (type === 'link') return typeof url === 'string' && /^https?:\/\//i.test(url) ? { type, url } : null;
-  return type === 'ready' ? { type } : null;
+  return type === 'ready' || type === 'escape' ? { type } : null;
 }
 
 /**
@@ -229,7 +231,8 @@ const DEFAULT_THEME = `:root{--boite-view-scheme:dark;${DARK}${SHAPE}}@media (pr
  * theme into its own <style>. The root color scheme must match the iframe's
  * scheme, or the browser can paint an opaque canvas over the chat background.
  * The bootstrap also drops the theme fragment, reports the measured height
- * and hands clicked links to the client.
+ * and hands clicked links to the client, and an Escape the page did not
+ * handle itself, so the client can leave full screen.
  */
 const BOOTSTRAP = `(function(){var s=document.getElementById("boite-view-theme"),r=document.documentElement,q=${JSON.stringify(REDUCED_CSS)},last=0;` +
   'r.style.setProperty("color-scheme","var(--boite-view-scheme)","important");' +
@@ -239,6 +242,8 @@ const BOOTSTRAP = `(function(){var s=document.getElementById("boite-view-theme")
   'function size(){var h=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(h>0&&h!==last){last=h;post("size",{height:h});}}' +
   'window.addEventListener("message",function(e){var d=e.data;if(!d||d.boiteView!==1||e.source!==window.parent)return;if(d.type==="theme")apply(d.theme);if(d.type==="font"&&window.FontFace&&d.data){try{var f=new FontFace(String(d.family),d.data,d.descriptors||{});document.fonts.add(f);f.load().then(size,size);}catch(x){}}});' +
   'document.addEventListener("click",function(e){var p=e.composedPath?e.composedPath():[],l=null,i,h,u;for(i=0;i<p.length;i++){if(p[i]&&p[i].tagName&&/^a$/i.test(p[i].tagName)&&(p[i].getAttribute("href")!==null||p[i].getAttribute("xlink:href")!==null)){l=p[i];break;}}if(!l)return;h=l.getAttribute("href")||l.getAttribute("xlink:href")||"";if(h.charAt(0)==="#")return;e.preventDefault();try{u=new URL(h,document.baseURI);}catch(x){return;}if(e.isTrusted&&/^https?:$/.test(u.protocol))post("link",{url:u.href});},true);' +
+  // Read once every listener had its turn: a page that uses Escape itself (its own lightbox) calls preventDefault and keeps it.
+  'window.addEventListener("keydown",function(e){if(e.key!=="Escape"||e.isComposing)return;setTimeout(function(){if(!e.defaultPrevented)post("escape",{});},0);});' +
   // A slider is filled up to its thumb: --fill follows the value, whether the reader or the page's script moved it.
   'function fill(e){var a=parseFloat(e.min)||0,z=e.max===""?100:parseFloat(e.max),v=parseFloat(e.value);e.style.setProperty("--fill",(z>a?(v-a)/(z-a)*100:0)+"%");}function fills(){var l=document.querySelectorAll("input[type=range]"),i;for(i=0;i<l.length;i++)fill(l[i]);}' +
   'try{var vd=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value");if(vd&&vd.set)Object.defineProperty(HTMLInputElement.prototype,"value",{configurable:true,enumerable:vd.enumerable,get:vd.get,set:function(v){vd.set.call(this,v);if(this.type==="range")fill(this);}});}catch(x){}' +
