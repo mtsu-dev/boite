@@ -327,29 +327,39 @@ export interface AgentBrowserTab { tabId: string; url: string; title: string; pr
  * The conversation's tab already on the page a question asks the user to open
  * (`boite ask --open`): the agent usually went there first, so Open shows that
  * tab rather than a second copy. A match is the same page: the same host
- * (port included, `www.` and http or https aside) and path, the same query
- * first. A sign-in wall the page sent the agent to, on its site or another,
- * counts when its query names the page to come back to (`?next=/orders`). Another page of the same
- * site is not a match. The active tab, then the latest, wins a tie.
+ * (port included, `www.` and http or https aside) and path, with every query
+ * parameter and the fragment the question names; parameters a sign-in adds
+ * are fine. The same address beats that. A sign-in wall the page sent the
+ * agent to, on its site or another, counts when its query names that page to
+ * come back to (`?next=/orders`, read against the wall's own origin). Another
+ * page of the same site is not a match. The active tab, then the latest, wins
+ * a tie.
  */
-declare const URL: new (value: string) => { protocol: string; host: string; pathname: string; search: string; searchParams: { forEach(each: (value: string) => void): void } };
+interface ParsedUrl { protocol: string; host: string; origin: string; pathname: string; search: string; hash: string; searchParams: { forEach(each: (value: string, name: string) => void): void; getAll(name: string): string[] } }
+declare const URL: new (value: string, base?: string) => ParsedUrl;
 export function browserTabFor<T extends Pick<AgentBrowserTab, 'url' | 'active'>>(tabs: readonly T[], url: string): T | undefined {
-  const parse = (value: string) => { try { return new URL(value); } catch { return null; } };
+  const parse = (value: string, base?: string): ParsedUrl | null => {
+    try { const one = new URL(value, base); return /^https?:$/.test(one.protocol) ? one : null; } catch { return null; }
+  };
   const wanted = parse(url);
-  if (!wanted || !/^https?:$/.test(wanted.protocol)) return undefined;
-  type Parsed = NonNullable<ReturnType<typeof parse>>;
-  const host = (one: Parsed) => one.host.replace(/^www\./, '');
-  const path = (one: Parsed) => one.pathname.replace(/\/+$/, '');
-  const samePage = (one: Parsed | null) => one !== null && /^https?:$/.test(one.protocol) && host(one) === host(wanted) && path(one) === path(wanted);
-  const returnsHere = (one: Parsed) => {
+  if (!wanted) return undefined;
+  const host = (one: ParsedUrl) => one.host.replace(/^www\./, '');
+  const path = (one: ParsedUrl) => one.pathname.replace(/\/+$/, '');
+  const samePage = (one: ParsedUrl | null) => {
+    if (!one || host(one) !== host(wanted) || path(one) !== path(wanted) || (wanted.hash !== '' && one.hash !== wanted.hash)) return false;
+    let all = true;
+    wanted.searchParams.forEach((value, name) => { if (!one.searchParams.getAll(name).includes(value)) all = false; });
+    return all;
+  };
+  const returnsHere = (wall: ParsedUrl) => {
     let found = false;
-    one.searchParams.forEach((value) => { if (samePage(parse(value.startsWith('/') && !value.startsWith('//') ? `${wanted.protocol}//${wanted.host}${value}` : value))) found = true; });
+    wall.searchParams.forEach((value) => { if (/^(https?:\/)?\//.test(value) && samePage(parse(value, wall.origin))) found = true; });
     return found;
   };
   const rank = (tab: T) => {
     const at = parse(tab.url);
-    if (!at || !/^https?:$/.test(at.protocol)) return 0;
-    if (samePage(at)) return at.search === wanted.search ? 3 : 2;
+    if (!at) return 0;
+    if (samePage(at)) return at.search === wanted.search && at.hash === wanted.hash ? 3 : 2;
     return returnsHere(at) ? 1 : 0;
   };
   let best: T | undefined, bestRank = 0;

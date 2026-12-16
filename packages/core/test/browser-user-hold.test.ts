@@ -21,11 +21,11 @@ test('a tab the user clicked or typed in refuses the agent\'s page actions for a
   expect(isUserGesture({ kind: 'text', text: 'hunter2' })).toBe(true);
 });
 
-test('the tab a question\'s page matches: the same address, then the same page, then a sign-in wall coming back to it, the active one on a tie', () => {
+test('the tab a question\'s page matches: the same address, then the same page with what the question names, then a sign-in wall coming back to it, the active one on a tie', () => {
   const tab = (url: string, active = false) => ({ url, active });
   const exact = tab('https://shop.example/login?next=1'), path = tab('http://www.shop.example/login/'), site = tab('https://www.shop.example/account', true);
   expect(browserTabFor([site, path, exact], 'https://shop.example/login?next=1')).toBe(exact);
-  expect(browserTabFor([site, path], 'https://shop.example/login?next=1')).toBe(path);
+  expect(browserTabFor([site, path], 'https://shop.example/login')).toBe(path);
   // Another page of the same site is another page: another pull request, another local server.
   expect(browserTabFor([tab('https://shop.example/a'), site], 'https://shop.example/login')).toBeUndefined();
   expect(browserTabFor([tab('https://github.com/acme/app/pull/12', true)], 'https://github.com/acme/app/pull/13')).toBeUndefined();
@@ -35,6 +35,16 @@ test('the tab a question\'s page matches: the same address, then the same page, 
   expect(browserTabFor([wall], 'https://shop.example/orders')).toBe(wall);
   expect(browserTabFor([site, local], 'https://shop.example/orders')).toBe(local);
   expect(browserTabFor([tab('https://shop.example/login?next=%2Fcart'), site], 'https://shop.example/orders')).toBeUndefined();
+  // A return path is read against the wall's own origin, never the question's.
+  expect(browserTabFor([tab('https://other.example/login?next=%2F')], 'https://shop.example/')).toBeUndefined();
+  expect(browserTabFor([tab('http://localhost:5173/login?next=%2Fsettings')], 'http://localhost:3000/settings')).toBeUndefined();
+  expect(browserTabFor([tab('http://localhost:3000/login?next=%2Fsettings')], 'http://localhost:3000/settings')).toBeDefined();
+  // The query and the fragment the question names are part of its page; what a sign-in adds is not.
+  expect(browserTabFor([tab('https://video.example/watch?v=abc', true)], 'https://video.example/watch?v=def')).toBeUndefined();
+  expect(browserTabFor([tab('https://app.example/#/home', true)], 'https://app.example/#/login')).toBeUndefined();
+  const watch = tab('https://video.example/watch?v=def&t=12');
+  expect(browserTabFor([watch], 'https://video.example/watch?v=def')).toBe(watch);
+  expect(browserTabFor([tab('https://app.example/#/login')], 'https://app.example/')).toBeDefined();
   expect(browserTabFor([tab('https://other.example/login', true)], 'https://shop.example/login')).toBeUndefined();
   expect(browserTabFor([tab('https://shop.example/login')], 'not a url')).toBeUndefined();
 });

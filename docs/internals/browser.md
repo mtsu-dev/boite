@@ -542,10 +542,11 @@ panel's pick applies there.
 
 A question's Open (`questions.openPage`) shows the tab it showed before,
 else the conversation's tab already on that page (`browserTabFor`: the same
-address, then the same host and path, then a sign-in wall whose query names
-that page to come back to; another page of the same site, or another port,
-never matches; the active tab on a tie), and opens a new tab only when none
-is. It answers the tab, which the panel
+address, then the same host, port and path with every query parameter and
+the fragment the question names, then a sign-in wall whose query names that
+page to come back to, read against the wall's own origin; another page of
+the same site, another video id or another port never matches; the active
+tab on a tie), and opens a new tab only when none is. It answers the tab, which the panel
 picks (`browserPicks`).
 
 `open` and `navigate` wait up to 10 seconds for the next page's DOM, never for
