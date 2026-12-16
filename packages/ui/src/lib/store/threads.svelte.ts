@@ -3,7 +3,7 @@ import { messageCopies, RowIndex, threadCopies } from './thread-lookup';
 import type { Message, MessageId, PermissionMode, ProjectId, ProviderId, RpcParams, RpcResult, Thread, ThreadId, ThreadSummary, ThreadUnrewind } from '@boite/contracts';
 import { ReadingCache } from '../reading-cache';
 import { DeviceSnapshots, readingPage } from './device-snapshots';
-import { mergeWorkingChildren, READING_PAGE_BYTES, threadBusy } from '@boite/contracts';
+import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
 import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
@@ -165,14 +165,10 @@ export class Threads {
   /** The owning core projects local and remote children even when another conversation is open. */
   subagentQuestions(threadId: ThreadId): NonNullable<ThreadSummary['subagentQuestions']> { return this.rowOf(threadId)?.subagentQuestions ?? []; }
   /** A question or PR watch alone does not hold a move once the child's turn ends. */
-  #moveBlocked = $derived.by(() => {
-    const parents = new Set<ThreadId>();
-    for (const row of this.threads) {
-      if (row.parentThreadId && !row.archived && threadBusy(row)) parents.add(row.parentThreadId);
-    }
-    return parents;
-  });
-  moveBlocked(threadId: ThreadId): boolean { return this.#moveBlocked.has(threadId); }
+  moveBlocked(threadId: ThreadId): boolean {
+    const children = this.#workingChildren.get(threadId);
+    return children !== undefined && children.count > (children.watching ?? 0);
+  }
 
   /** Compacts the open thread; the compaction turn's id once the core started it, null when it refused (the store shows why). */
   async compact(): Promise<string | null> {

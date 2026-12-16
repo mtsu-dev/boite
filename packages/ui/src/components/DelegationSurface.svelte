@@ -88,7 +88,7 @@
   let headline = $derived(headParts.join(', '));
   /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
   const tools = panelTools();
-  /** Stop all pauses the team, which holds a paused run as it is: offered only while something works. */
+  /** Stop all ends PR watches too. A team that only watches stops without a pause. */
   let busy = $derived(liveAgents.length > 0 || runs.some(entry => entry.status === 'running'));
   /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
   let resuming = $state(new Set<string>());
