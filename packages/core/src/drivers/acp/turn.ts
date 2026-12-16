@@ -274,10 +274,10 @@ export class AcpTurn extends TurnParts {
    * error part; a turn that already failed stays failed.
    */
   stopNow(): void {
-    if (this.settled || this.#status === 'error') return;
+    if (this.settled) return;
     // Cancellation can close or reject the prompt before finish() runs.
     this.output?.finish(false);
-    this.#status = 'stopped';
+    if (this.#status !== 'error') this.#status = 'stopped';
   }
 
   /**

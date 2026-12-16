@@ -3,9 +3,9 @@ import type { TurnContext } from '../src/drivers/types.ts';
 import { AcpTurn } from '../src/drivers/acp/turn.ts';
 import { drawUpdate } from '../src/drivers/acp/updates.ts';
 
-function turnFor(operation: 'compact' | undefined): AcpTurn {
+function turnFor(operation: 'compact' | undefined, quirks: string[] = []): AcpTurn {
   return new AcpTurn({
-    provider: { id: 'acp-fixture' }, sessionId: 'session', thread: { model: 'default', context: null },
+    provider: { id: 'acp-fixture', quirks }, sessionId: 'session', thread: { model: 'default', context: null },
     turn: operation ? { execution: { operation } } : {},
     context: () => {}, reportProgress: () => {},
     emit: { startMessage: () => 'message', part: () => {}, complete: () => {} },
@@ -38,4 +38,17 @@ test('a failed compaction the user stopped ends stopped', async () => {
   turn.finish({ stopReason: 'cancelled' });
   turn.settle();
   expect((await turn.done).status).toBe('stopped');
+});
+
+test('stopping Antigravity after a failed compaction keeps the first error without drawing a late diagnostic', async () => {
+  const turn = turnFor('compact', ['antigravity']);
+  let answer = '';
+  turn.ctx.emit.delta = (_message, _index, text) => { answer += text; };
+  drawUpdate(turn, { sessionUpdate: 'compaction_update', compactionId: 'c1', status: 'failed', error: 'context too large' } as never);
+  turn.markStopped();
+  drawUpdate(turn, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE' } });
+  turn.finish({ stopReason: 'end_turn' });
+  turn.settle();
+  expect(await turn.done).toMatchObject({ status: 'error', error: 'context too large' });
+  expect(answer).toBe('');
 });
