@@ -40,8 +40,10 @@ export function remoteMember(rootId: string, record: RemoteChild): DelegatedAgen
   const lastTurn = state.lastTurn;
   const terminal = lastTurn !== null && !['queued', 'running'].includes(lastTurn.status) && !state.restarting;
   const wait = state.thread.backgroundWait?.state;
+  // A watch copied from an older member's last turn can stay pending indefinitely.
+  const pullRequestWatches = state.reportsWatchChanges ? state.thread.pullRequestWatches : [];
   return {
-    thread: { ...state.thread, parentThreadId: rootId }, profileId: record.profileId, task: record.task, lastTurn, result: state.result,
+    thread: { ...state.thread, parentThreadId: rootId, pullRequestWatches }, profileId: record.profileId, task: record.task, lastTurn, result: state.result,
     ...(terminal && wait !== 'waiting' ? { resultRef: { agentId: childId, turnId: lastTurn.id }, settlement: wait === 'interrupted' ? 'settled' as const : 'result_available' as const } : lastTurn === null ? { settlement: 'settled' as const } : {}),
     ...(state.needsInput?.length ? { needsInput: state.needsInput } : {}), ...(state.worktree ? { worktree: state.worktree } : {}),
     machine: { coreId: record.coreId, name: record.machine },

@@ -43,6 +43,17 @@ test('a subagent between turns stays visible through PR checks and the merge que
   expect(counted()).toMatchObject({ count: 1, since: child.thread.requestSince });
   expect(agentProgress(child)).toMatchObject({ active: true, status: 'background', finishedAt: null });
   const watch = child.thread.pullRequestWatches[0]!;
+  watch.paused = { reason: 'unreachable', until: Date.now() + 60_000, message: 'Offline' };
+  await tick();
+  expect(names()).toContain(child.thread.title);
+  expect(counted()?.count).toBe(1);
+  child.thread.backgroundWait = { state: 'interrupted', for: 'tests', reason: 'core-restarted', at: Date.now() };
+  await tick();
+  expect(names()).not.toContain(child.thread.title);
+  expect(counted()).toBeUndefined();
+  expect(agentProgress(child).status).toBe('interrupted');
+  child.thread.backgroundWait = null;
+  watch.paused = null;
   watch.seen = { ...seen, checks: { ...seen.checks, running: 0 }, queue: { position: 1 } };
   await tick();
   expect(names()).toContain(child.thread.title);

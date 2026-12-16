@@ -98,7 +98,7 @@ const TWIN_MODELS: ModelInfo[] = [
 
 test('a parent row counts its remote subagent before opening the conversation and clears when it finishes', async () => {
   const { held } = answering();
-  const { desk, pc, owner, pcOwner, threadId, spawn } = await setup();
+  const { desk, pc, owner, pcOwner, deskId, threadId, spawn } = await setup();
   const updates: ThreadSummary[] = [];
   owner.on('thread.updated', row => { if (row.id === threadId) updates.push(row); });
   const child = await spawn('Review the index HOLD-ON', '--project', 'notes');
@@ -145,6 +145,18 @@ test('a parent row counts its remote subagent before opening the conversation an
     await waitFor(() => updates.at(-1)?.remoteSubagents?.count === 1);
     update(null);
     await waitFor(() => updates.at(-1)?.remoteSubagents === null);
+
+    // Older members send watches with turn results but never report a watch-only change.
+    const peer = pc.core.group.peers().find(peer => peer.coreId === deskId)!;
+    const watch = { ...pc.core.pullRequestWatches.of(row.id)[0]!, seen: { ...seen, queue: { position: 1 } } };
+    const thread = { ...row, title: 'Legacy result', pullRequestWatches: [watch] };
+    const { lastTurn, result } = desk.core.delegation.remote.members(threadId)[0]!;
+    await pc.core.coordination.request(peer, 'delegation.report', { reports: [{
+      key: `state:${row.id}`, parentId: threadId, childId: row.id, requestId: pc.core.delegation.remote.parentOf(row.id)!.requestId,
+      at: Date.now() + 1000, state: { thread, lastTurn, result },
+    }] });
+    expect(desk.core.delegation.remote.members(threadId)[0]?.thread.title).toBe(thread.title);
+    expect((await owner.call('threads.list', {})).find(row => row.id === threadId)?.remoteSubagents).toBeNull();
   } finally { watches.mockRestore(); }
 });
 
