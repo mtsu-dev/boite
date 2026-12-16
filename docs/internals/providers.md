@@ -1293,6 +1293,21 @@ comes back and the provider stays. Accounts and threads stay, and come back when
 the same name is added again. Both methods are the owner's; there is no edit,
 only remove and add.
 
+### Gemini Enterprise
+
+The Antigravity row offers the owner a shortcut to add a local ACP command
+named `Antigravity Enterprise` (`antigravity-enterprise`). It passes `acp` to
+`agy` and sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`. No login files or Google
+environment values are copied into the descriptor. The CLI keeps its own
+settings, unlike the managed server with its isolated personal accounts.
+
+Local `agy acp` commands use the Antigravity protocol quirks. After PATH,
+Boite checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and
+`~/.local/bin/agy` on Linux and macOS. An absolute path has no fallback.
+The usual local provider policy and removal rules apply. The two provider
+ids have independent policy checks. Only managed Antigravity accounts have
+a sign-in file from which Boite can read limits.
+
 ## Turning a provider off
 
 Every provider has a switch on the Providers page, for a machine that has

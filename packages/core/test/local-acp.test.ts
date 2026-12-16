@@ -9,6 +9,7 @@ import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { countProcesses, readScriptedLog } from './scripted-provider.ts';
 import { InstallManager, type InstallSink } from '../src/providers/install.ts';
 import { settleRemovals } from '../src/providers/removals.ts';
+import * as paths from '../src/paths.ts';
 
 /** The fake ACP agent, started the way an owner would type it: `bun <fixture>`. */
 const FAKE_AGENT = fileURLToPath(new URL('./fixtures/acp-agent.ts', import.meta.url));
@@ -82,6 +83,56 @@ test('a local ACP command becomes a provider that runs a turn with its literal a
   // The warm agent is released with it, and the account waits for the same id to load again.
   await waitFor(() => processes.started.length > 0 && processes.exited.length === processes.started.length);
   expect((await client.call('accounts.list', {})).some((entry) => entry.id === account!.id)).toBe(true);
+});
+
+test('agy acp finds a per-user install outside PATH and keeps the CLI configuration', async () => {
+  const windows = process.platform === 'win32';
+  const bin = windows ? join(harness.dataDir, 'agy', 'bin') : join(harness.dataDir, '.local', 'bin');
+  const agy = join(bin, windows ? 'agy.exe' : 'agy');
+  mkdirSync(bin, { recursive: true });
+  const fixture = fileURLToPath(new URL('./fixtures/antigravity-agent.ts', import.meta.url));
+  if (windows) writeFileSync(agy, '');
+  else writeFileSync(agy, `#!/bin/sh
+[ "$1" = acp ] && [ "$#" = 1 ] && [ "$GOOGLE_CLOUD_PROJECT" = example-project ] || exit 1
+exec "${process.execPath}" "${fixture}"
+`, { mode: 0o700 });
+  const home = spyOn(paths, 'homePath').mockReturnValue(harness.dataDir);
+  const original = { PATH: process.env.PATH, LOCALAPPDATA: process.env.LOCALAPPDATA, GOOGLE_CLOUD_PROJECT: process.env.GOOGLE_CLOUD_PROJECT, GEMINI_HOME: process.env.GEMINI_HOME };
+  try {
+    process.env.PATH = harness.dataDir;
+    process.env.LOCALAPPDATA = harness.dataDir;
+    process.env.GOOGLE_CLOUD_PROJECT = 'example-project';
+    process.env.GEMINI_HOME = harness.dataDir;
+    mkdirSync(join(harness.dataDir, 'antigravity-acp'));
+    const { providerId, loaded } = await client.call('providers.addLocal', {
+      name: 'Antigravity Enterprise', command: 'agy', args: ['acp'], env: { AGY_FAKE_LOG: logFile },
+    });
+    expect(loaded.find(p => p.id === providerId)).toMatchObject({ executable: agy, login: false });
+    const account = (await client.call('accounts.list', {})).find(a => a.providerId === providerId)!;
+    expect(account.isolationDir).toBeNull();
+    const descriptor = readFileSync(join(harness.dataDir, 'providers', providerId + '.json'), 'utf8');
+    expect(descriptor).not.toContain('example-project');
+    expect(JSON.parse(descriptor).quirks).toEqual(['antigravity']);
+    const limits = await harness.core.quotas.list();
+    expect(limits.find(row => row.accountId === account.id)).toMatchObject({ status: 'unsupported', error: null });
+    if (windows) return;
+    const project = await client.call('projects.add', { path: harness.dataDir, name: 'local' });
+    const thread = await client.call('threads.create', { projectId: project.id, providerId, accountId: account.id, title: 'local' });
+    await client.call('threads.subscribe', { threadId: thread.id });
+    const finished = client.next('turn.finished', (turn) => turn.threadId === thread.id, 20_000);
+    await client.call('turns.start', { threadId: thread.id, prompt: 'hello' });
+    const result = await finished;
+    expect(result.status, JSON.stringify(result)).toBe('done');
+    const log = readScriptedLog(logFile);
+    expect(log).toContain('env GEMINI_HOME=' + harness.dataDir);
+    expect(log).not.toContain('authenticate oauth-personal');
+  } finally {
+    home.mockRestore();
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test('a local ACP command is refused with its field before anything is written', async () => {

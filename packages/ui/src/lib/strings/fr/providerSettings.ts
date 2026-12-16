@@ -2,6 +2,10 @@ import type { Translation } from '../../i18n.svelte';
 
 export const fr: Translation = {
   providerSettings: {
+    useLocalCli: 'Utiliser le CLI local',
+    enterprise: 'Gemini Enterprise',
+    enterpriseHint: "Connectez-vous d'abord à Gemini Enterprise avec agy sur cette machine. Boite lance agy acp avec cette connexion et ses réglages. Vos comptes personnels restent séparés.",
+    agyPath: 'Chemin complet vers agy',
     heading: 'Fournisseurs',
     intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex ; chaque fournisseur ici en apporte un. Un agent déjà connecté sur cet ordinateur est repris tout seul.",
     step: {
@@ -26,7 +30,7 @@ export const fr: Translation = {
       opencode: 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
       'opencode-v2': 'Fait tourner des modèles gratuits sans compte. Une connexion ou une clé en ajoute d\'autres.',
       muse: 'Demande une connexion, lancée depuis Boite.',
-      antigravity: 'Demande un compte Google.',
+      antigravity: 'Connexion avec un compte Google personnel.',
       grok: 'Demande une connexion xAI, lancée depuis Boite.',
       hermes: 'Demande un modèle et sa clé, saisis dans Boite.',
       vibe: 'Demande une connexion Mistral dans un navigateur, ou une clé Vibe.',

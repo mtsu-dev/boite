@@ -7,6 +7,7 @@
   import PolicyLock from './PolicyLock.svelte';
   import HarnessUpdatesCard from './HarnessUpdatesCard.svelte';
   import SubscriptionProxySettings from './SubscriptionProxySettings.svelte';
+  import AntigravityCli from './AntigravityCli.svelte';
   import LocalAcpCard from './LocalAcpCard.svelte';
   import SecretsCard from './SecretsCard.svelte';
   import CardScope from './CardScope.svelte';
@@ -25,14 +26,10 @@
   import type { Store } from '../lib/store.svelte';
 
   /**
-   * One row per provider, one next step per row: install what is missing, sign
-   * in when nothing is signed in, nothing once it is ready. A row names no
-   * version: this machine's agents and their updates are one card lower on the
-   * page (`HarnessUpdatesCard.svelte`). Connected providers come first; the rest wait below as the ways to
-   * add one, and the ones turned off close the page, dimmed, with only their
-   * switch to act on. Accounts, the default model and the uninstall sit behind
-   * the row's chevron. A family (OpenCode and OpenCode 2) is one row, each version
-   * in its own block inside it with its own switch.
+   * Connected providers come first, followed by those to add, then those
+   * turned off. Each row offers its next step. Antigravity also offers
+   * the local CLI for work accounts. A family shares one row with its
+   * switches inside. Versions live in HarnessUpdatesCard.
    */
   let { store }: { store: Store } = $props();
   const uid = $props.id();
@@ -689,6 +686,9 @@
         {#if alone}{@render enabledSwitch(lead)}{:else}<span class="switch-slot" aria-hidden="true" data-testid="provider-switch-slot"></span>{/if}
       </div>
     </div>
+    {#if lead.id === 'antigravity' && store.owner && (!off || lead.policy)}
+      <AntigravityCli {store} bind:busy disabled={step === 'installing' || step === 'signing-in'} />
+    {/if}
     {#if !off}{@render progress(lead, step)}{/if}
     {#each row.members as member (member.id)}{@render logins(member)}{/each}
 

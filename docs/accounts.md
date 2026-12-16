@@ -24,9 +24,26 @@ row. In pi, type `/login` and choose your sign-in method. In Hermes Agent,
 choose a model and enter its key. Follow the terminal's prompts, then press
 Close the terminal once you are signed in.
 
-- Antigravity signs in with a Google account.
+- The Antigravity copy Boite installs uses a personal Google account.
+  For a work account, see [Gemini Enterprise](#gemini-enterprise).
 - On a phone connected as the owner, Settings, Providers works as on a
   computer. Other paired devices cannot open it.
+
+## Gemini Enterprise
+
+1. On the computer that runs your agents, open Antigravity CLI (`agy`) and
+   sign in to Gemini Enterprise. Check that the CLI can answer a message.
+2. In Boite, open Settings, Providers. Under Antigravity, choose **Use local
+   CLI** beside Gemini Enterprise. You can skip the Install button.
+3. If Boite cannot find `agy`, enter the full path to the executable and try
+   again. On Windows, run `(Get-Command agy.exe).Source` in PowerShell to
+   see the path.
+4. Choose **Antigravity Enterprise** in the model picker.
+
+Boite uses the CLI's current sign-in and settings. If you change accounts
+in the CLI, the next CLI process uses the new account. To disconnect it
+from Boite, expand Antigravity Enterprise and choose Remove provider.
+Your CLI stays signed in.
 
 ## Your command-line login
 
@@ -46,8 +63,8 @@ command-line login brings it back.
 
 A second account is a Boite account: it keeps its own configuration and
 login files, in Boite's data folder, apart from your terminal login. Pick it
-for a conversation from the account chips in the model picker. Antigravity
-has no command-line login in Boite: each of its accounts is a Boite account.
+for a conversation from the account chips in the model picker. Each account
+on the built-in Antigravity row stays separate from the local CLI.
 
 pi can also use API keys from the environment or from the account's own
 `models.json`. Then open its terminal once and close it: the account is ready.

@@ -35,7 +35,12 @@ to download it, how to install it on each system and which channel to follow.
 
 ## Install on Windows
 
-Run the installer. Running it again for an update or a reinstall replaces the
+Run the x64 installer as your usual Windows user. It installs Boite in
+`%LOCALAPPDATA%\Boite` for your account without asking for administrator
+rights. On a work computer, your organization can still restrict which apps
+you may install or run. If Windows blocks Boite, ask your IT team to approve it.
+
+Running the installer again for an update or a reinstall replaces the
 existing installation in place and keeps your Start menu and desktop
 shortcuts. If Boite is open, the installer asks you to close it first.
 

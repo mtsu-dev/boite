@@ -5,20 +5,21 @@ import type { Account, ProviderSummary } from '@boite/contracts';
 import AccountsPage from './AccountsPage.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { nextAccountLabel, setupStep } from '../lib/provider-setup';
+import { fakePolicy } from '../lib/fake-client/policy';
 
 let mounted: ReturnType<typeof mount> | undefined;
 afterEach(async () => { confirm.answer(false); if (mounted) await unmount(mounted); mounted = undefined; document.body.innerHTML = ''; });
 
 const row = (id: string) => document.querySelector(`[data-testid="provider-settings"][data-provider-id="${id}"]`);
 
-test('every missing provider has exactly one next step in its row', async ({ createStore }) => {
+test('missing providers offer their managed install or setup guide', async ({ createStore }) => {
   const { store, client } = createStore({});
   await client.connect();
   const { loaded } = await client.call('providers.list', {});
   store.providers = loaded.map(provider => ({ ...provider, available: false, executable: null }));
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  // Boite downloads this one: Install, and nothing else to choose from.
+  // The managed copy needs an install before a sign-in.
   expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
   expect(row('antigravity')?.querySelector('[data-testid="install-start"]')).not.toBeNull();
   expect(row('antigravity')?.querySelector('[data-testid="provider-sign-in"]')).toBeNull();
@@ -272,6 +273,42 @@ test('OpenCode shows its replacement and leads with it unless only the obsolete 
   expect(members().map((member) => member.dataset.providerId)).toEqual(['opencode-v2', 'opencode']);
 });
 
+
+test('Gemini Enterprise uses the local CLI before any managed install, with a path retry and no duplicate', async ({ ready }) => {
+  const { store, client } = await ready();
+  const call = vi.spyOn(client, 'call');
+  const add = vi.spyOn(store, 'addLocalProvider').mockResolvedValueOnce({ ok: false, field: 'command', message: 'Missing agy' });
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  const useCli = () => row('antigravity')?.querySelector<HTMLButtonElement>('[data-testid=antigravity-cli]');
+  expect(useCli()?.textContent).toContain('Use local CLI');
+  useCli()!.click();
+  await vi.waitFor(() => expect(row('antigravity')?.textContent).toContain('Missing agy'));
+  expect(add).toHaveBeenCalledWith({ name: 'Antigravity Enterprise', command: 'agy', args: ['acp'], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } });
+  const path = row('antigravity')!.querySelector<HTMLInputElement>('[data-testid=antigravity-path]')!;
+  path.value = 'C:/Work Tools/agy.exe';
+  path.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  useCli()!.click();
+  await vi.waitFor(() => expect(row('antigravity-enterprise')?.getAttribute('data-step')).toBe('ready'));
+  expect(call).toHaveBeenCalledWith('providers.addLocal', expect.objectContaining({ command: path.value, args: ['acp'] }));
+  expect(useCli()).toBeNull();
+  expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
+  await store.removeLocalProvider('antigravity-enterprise');
+  await vi.waitFor(() => expect(useCli()).toBeTruthy());
+});
+
+test('the Enterprise shortcut follows its own provider policy independently of personal sign-in', async ({ ready }) => {
+  const { store } = await ready({ policy: fakePolicy({ providers: { allow: ['antigravity-enterprise'] } }) });
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  const shortcut = () => row('antigravity')?.querySelector('[data-testid=antigravity-cli]');
+  expect(row('antigravity')?.getAttribute('data-enabled')).toBe('false');
+  expect(shortcut()).toBeTruthy();
+  store.policy = fakePolicy({ providers: { allow: ['antigravity'] } });
+  flushSync();
+  expect(shortcut()).toBeNull();
+});
 
 test('a local ACP command is added from its form, a refused field is marked, and the provider leaves from its details', async ({ ready }) => {
   const { store, client } = await ready();
