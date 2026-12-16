@@ -1,4 +1,5 @@
 import { markFeature } from '@boite/contracts';
+import { stilled } from '../motion';
 import { layout, neutral, paint, type Draw, type Input, type Palette, type SceneFactory } from './drawing';
 import { watchPalette } from './palette';
 
@@ -90,7 +91,7 @@ export function startBackdrop(canvas: HTMLCanvasElement, create: SceneFactory, o
   let idle = 0, speed = 1, asleep = false;
   let covered = !!options.covered, lost = false, stopped = false, dirty = true, ready = false;
   const hidden = () => stopped || lost || covered || document.hidden;
-  const paused = () => asleep || still.matches || root.dataset['motion'] === 'reduced' || root.hasAttribute('data-at-rest');
+  const paused = () => asleep || still.matches || stilled() || root.hasAttribute('data-at-rest');
 
   function measure(): boolean {
     rect = canvas.getBoundingClientRect();

@@ -108,6 +108,30 @@ test('resizing a visible animated canvas repaints it before the next frame witho
   }
 });
 
+test('a page that reduces motion before the first frame shows a still scene and resumes when the flag clears', async () => {
+  const { canvas } = makeCanvas();
+  const draw = vi.fn<Draw>();
+  const raf = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+  const running = startBackdrop(canvas, () => draw)!;
+  try {
+    expect(raf).toHaveBeenCalledTimes(1);
+    document.documentElement.dataset['motion'] = 'reduced';
+    await Promise.resolve();
+    expect(cancel).toHaveBeenCalledWith(1);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(raf).toHaveBeenCalledTimes(1);
+
+    delete document.documentElement.dataset['motion'];
+    await Promise.resolve();
+    expect(raf).toHaveBeenCalledTimes(2);
+    raf.mock.calls[1]![0](16);
+    expect(draw).toHaveBeenCalledTimes(2);
+  } finally {
+    running.stop();
+  }
+});
+
 test('a backdrop mounted while already at rest draws one still frame to become ready and schedules no animation loop', () => {
   document.documentElement.setAttribute('data-at-rest', '');
   const draw = vi.fn<Draw>();

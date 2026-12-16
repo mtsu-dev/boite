@@ -51,7 +51,10 @@ category at the head of the thread list (`SidebarMochis.svelte`, mounted by
 drawn for them before any project (`mochisListed`, `lib/sidebar-mochis.ts`).
 The category is a fold like the project sections (`FoldHeader`, fold
 `mochis` of `projectThreadView`, open by default and kept in the startup
-list's layout; a layout saved before it existed restores it open). Its header
+list's layout; a layout saved before it existed restores it open). With no mochi and no team on any connected machine it is one row instead, of
+the fold headers' height: the Mochis glyph and label as a button to the Mochis
+page (its tooltip is `sidebar.mochis.none`) and the owner's `+`, with no count,
+chevron or paragraph; the fold's open state is kept for when a card arrives. Its header
 counts the cards and carries, folded or open, a "Your turn N" chip for the
 cards that wait on the user or failed (`asksCount`). How each stands comes from
 `railBotState` (`lib/app-rail.ts`, which the phone's mochi list reads too); a
