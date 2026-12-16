@@ -51,14 +51,10 @@ function readable(message: Message): { part: number; text: string; command?: str
     if (part.type === 'council' || part.type === 'debate') return [{ part: index, text: fill(strings.council.title, { topic: part.topic }) }];
     return [];
   });
-  // The note under the answer reads after its last part, past the end of its text, as the row drawing that end shows it.
+  // The note under the answer reads after its last part, so it counts as the part past them: its own entry, never
+  // merged with a proof's or missing when the message ends on a tool, on the row that draws the message's end.
   const choices = messageChoices(message);
-  if (!choices.length) return read;
-  const note = [strings.chat.choices.title, ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n');
-  const last = message.parts.length - 1;
-  const end = read.at(-1);
-  if (end?.part === last && !end.command) end.text = `${end.text}\n\n${note}`;
-  else read.push({ part: last, text: note });
+  if (choices.length) read.push({ part: message.parts.length, text: [strings.chat.choices.title, ...choices.flatMap(choice => (choice.other ? [choice.chosen, choice.other] : [choice.chosen]))].join('\n') });
   return read;
 }
 

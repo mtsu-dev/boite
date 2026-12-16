@@ -3,7 +3,7 @@
 An answer, a reasoning block, a plan, a side answer, a Markdown preview
 and the Agents page draw the blocks the Markdown engine
 (`packages/ui/src/lib/markdown.ts`) marks: Mermaid diagrams, LaTeX formulas
-and view blocks everywhere, plus four native blocks drawn from plain
+and view blocks everywhere, plus five native blocks drawn from plain
 lines in rich `Prose` rendering ([native blocks](#native-blocks); in reasoning
 they stay code). A block holds a placeholder until its
 drawing is ready, and shows its source when the drawing fails or never loads.
@@ -138,7 +138,7 @@ plans, side answers, tool Markdown previews, council and team chat, when Chat
 files and previews or direct links is on); elsewhere, reasoning included, they
 stay code.
 
-One grammar serves all four. A line is an item and blank lines are skipped; `|`
+One grammar serves all five. A line is an item and blank lines are skipped; `|`
 splits its fields and `\|` is a literal pipe; a leading `* ` highlights the
 item in the accent, setting `aria-current="step"` when one step is highlighted
 and adding a visually hidden localized cue (`Highlighted` / `Mis en avant`) on

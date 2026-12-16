@@ -15,6 +15,8 @@
   // The whole reading is the button: a link inside it would open a page on the same press. The
   // renderer escapes raw HTML, so every `<a>` here is one it made.
   const unlinked = (text: string) => inline(text, false).replace(/<a\b[^>]*>|<\/a>/g, '');
+  // Named by the words shown, not their Markdown, and from an attribute: a text node, even hidden, is one find would count.
+  const shown = (text: string) => new DOMParser().parseFromString(inline(text, false), 'text/html').body.textContent ?? text;
 </script>
 
 <section class="choices" data-testid="unasked-choices" aria-label={strings.chat.choices.title}>
@@ -26,9 +28,8 @@
         {#if choice.other}
           {@const other = choice.other}
           <button type="button" class="other" data-testid="unasked-choice-other"
-            title={strings.chat.choices.takeOther} onclick={() => onpick(other)}>
-            <!-- Named by what it reads, so a screen reader hears the words shown, not their Markdown. -->
-            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="visually-hidden">{fill(strings.chat.choices.prompt, { other: '' })}</span><span class="other-text">{@html unlinked(other)}</span>
+            title={strings.chat.choices.takeOther} aria-label={fill(strings.chat.choices.prompt, { other: shown(other) })} onclick={() => onpick(other)}>
+            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="other-text">{@html unlinked(other)}</span>
           </button>
         {/if}
       </li>

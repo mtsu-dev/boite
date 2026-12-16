@@ -79,5 +79,9 @@ test('a settled answer is searched as drawn: its choices fence leaves the text a
   expect(hits('streams')).toEqual([{ messageId: 'm-1', nth: 0, part: 0, at: shown.indexOf('streams') }]);
   // The fence's own syntax is nowhere on the page, and the note's words are, after the answer.
   expect(hits('```')).toEqual([]);
-  expect(hits('drop csv').map(hit => hit.at)).toEqual([`${shown}\n\nChoices you didn't ask for\nKept the CSV export\n`.length]);
+  expect(hits('drop csv').map(hit => [hit.part, hit.at])).toEqual([[1, "Choices you didn't ask for\nKept the CSV export\n".length]]);
+  // Its excerpt is its own, even when the message ends on a command's proof.
+  const proved = message('m-2', 'assistant', [{ type: 'text', text }, { type: 'text', proof: true, text: '```\nbun test\n3 passed\n```' }]);
+  const [hit] = findHits([proved], 'drop csv');
+  expect(findExcerpt(proved, hit!, 'drop csv').match).toBe('Drop CSV');
 });
