@@ -8,6 +8,7 @@ export const fr: Translation = {
     intro: "Un agent est le programme d'IA qui travaille dans vos conversations, comme Claude Code ou Codex. Choisissez celui d'un abonnement que vous avez déjà : Boite installe ce qu'il faut et ouvre sa page de connexion.",
     more: 'Autres agents',
     plan: {
+      antigravity: "Google personnel ou Gemini Enterprise",
       claude: 'Avec un forfait Claude Pro ou Max',
       codex: 'Avec un forfait ChatGPT',
       opencode: 'Modèles gratuits, sans compte',

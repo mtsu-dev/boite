@@ -175,6 +175,7 @@ test("Ctrl+J opens a shell under the thread, typing reaches it, and OpenCode sig
     await page.click("[data-testid=settings-tab-accounts]");
     await page.click("[data-testid=provider-settings][data-provider-id=opencode] [data-testid=provider-details-toggle]");
     // The family row holds OpenCode 2 as well: name the OpenCode member.
+    await page.click('[data-testid=account-row][data-account-id=a-opencode] [data-testid=account-options]');
     const login = "[data-testid=provider-member][data-provider-id=opencode] [data-testid=account-login]";
     await page.waitFor(`document.querySelector("${login}")`);
     await page.click(login);

@@ -7,6 +7,7 @@ export const strings = {
     intro: 'An agent is the AI program that works in your conversations, such as Claude Code or Codex. Pick the one of a subscription you already have: Boite installs what it needs and opens its sign-in page.',
     more: 'Other agents',
     plan: {
+      antigravity: "Personal Google account or Gemini Enterprise",
       claude: 'Uses a Claude Pro or Max plan',
       codex: 'Uses a ChatGPT plan',
       opencode: 'Free models, no account needed',

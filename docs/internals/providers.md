@@ -1302,7 +1302,10 @@ checks `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy` on
 Linux and macOS. An absolute path has no fallback.
 
 The owner may attach one CLI account. Its resolved path is stored with the
-account in the journal and cleared on removal. Probes and turns use
+account in the journal and cleared on removal. For interactive sign-in,
+`accounts.loginTerminal` starts the linked executable without arguments in
+the home directory. Linking an existing session skips this step. The status
+reports executable availability only. Probes and turns use
 `agy acp` with `AGY_CLI_DISABLE_AUTO_UPDATE=true` and the CLI's own
 environment. The managed server keeps its isolated settings. Both accounts
 share one provider switch and policy. The CLI alone makes Antigravity

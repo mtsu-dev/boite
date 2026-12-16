@@ -38,6 +38,7 @@ test('an isolated account that is not logged in logs in from the Accounts page',
 
   await waitFor(() => store.accountOf('a-claude-side')?.status === 'ok');
   await waitFor(() => document.querySelector('[data-testid=account-login-row]') === null);
+  await options();
   expect(document.querySelector('[data-testid=account-login]')?.textContent).toContain('Sign in again');
 
   // The store is one module-level singleton: leave the next test on the chat.
@@ -82,11 +83,18 @@ test('Add another pi account opens its own sign-in terminal and explains /login'
   expect(store.accountOf(account.id)?.status).toBe('ok');
 });
 
+async function options() {
+  const selector = '[data-testid=account-row][data-account-id=a-claude-side] [data-testid=account-options]';
+  query<HTMLButtonElement>(selector).click();
+  await waitFor(() => document.querySelector('[data-testid=account-remove]') !== null);
+}
+
 test('account lifecycle removal asks first and cancellation keeps the account', async ({ app: _app }) => {
   store.showSettings('accounts');
   await waitFor(() => document.querySelector('[data-testid=accounts-page]') !== null);
   await openProviderDetails('claude');
-  const selector = '[data-testid=account-remove][data-account-id=a-claude-side]';
+  const selector = '[data-testid=account-remove]';
+  await options();
   expect(document.querySelector(selector)).not.toBeNull();
   query<HTMLButtonElement>(selector).click();
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') !== null);
@@ -94,6 +102,7 @@ test('account lifecycle removal asks first and cancellation keeps the account', 
   query<HTMLButtonElement>('[data-testid=confirm-cancel]').click();
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') === null);
   expect(store.accounts.some((a) => a.id === 'a-claude-side')).toBe(true);
+  await options();
   query<HTMLButtonElement>(selector).click();
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') !== null);
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
@@ -119,7 +128,8 @@ test('a failed account login can be dismissed and removed without restarting', a
   await waitFor(() => document.querySelector('[data-testid=account-login-output]')?.textContent === 'Sign-in failed');
   query<HTMLButtonElement>('[data-testid=account-login-dismiss]').click();
   await waitFor(() => document.querySelector('[data-testid=account-login-row]') === null);
-  query<HTMLButtonElement>('[data-testid=account-remove][data-account-id=a-claude-side]').click();
+  await options();
+  query<HTMLButtonElement>('[data-testid=account-remove]').click();
   await waitFor(() => document.querySelector('[data-testid=confirm-dialog]') !== null);
   query<HTMLButtonElement>('[data-testid=confirm-ok]').click();
   await waitFor(() => !store.accounts.some(account => account.id === 'a-claude-side'));

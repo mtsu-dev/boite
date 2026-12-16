@@ -14,7 +14,7 @@ export function closeTerminal(ctx: FakeContext, id: string): void {
   // As the core's check after the terminal closes: pi wrote its credential
   // store when it started, which names no one.
   account.status = 'ok';
-  if (account.providerId !== 'pi') account.identity = 'you@example.com';
+  if (account.providerId !== 'pi' && account.providerId !== 'antigravity') account.identity = 'you@example.com';
   ctx.emit('accounts.updated', structuredClone(account));
 }
 

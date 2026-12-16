@@ -119,6 +119,20 @@ exec "${process.execPath}" "${fixture}"
     expect(personal.isolationDir).not.toBeNull();
     expect(harness.core.accounts.accountEnv(personal, harness.core.providers.require(providerId))['GEMINI_HOME']).toBe(personal.isolationDir!);
     expect(harness.core.providers.list().loaded.filter(p => p.id.startsWith('antigravity'))).toHaveLength(1);
+    // The interactive login uses the linked executable itself, without the ACP server arguments.
+    const login = { accountId: account.id, cols: 80, rows: 24 };
+    const open = spyOn(harness.core.terminals, 'open').mockImplementation((id, options) => {
+      options.onExit?.();
+      return { id, cwd: options.cwd, output: '' };
+    });
+    try {
+      await client.call('accounts.loginTerminal', login);
+      expect(open).toHaveBeenCalledWith('login:' + account.id, expect.objectContaining({ type: [agy], cwd: harness.dataDir }));
+      expect(open.mock.calls[0]?.[1].env?.['GOOGLE_CLOUD_PROJECT']).toBe('example-project');
+      expect(open.mock.calls[0]?.[1].env?.['GEMINI_HOME']).toBe(harness.dataDir);
+      expect((await refusal(client.call('accounts.loginTerminal', { ...login, accountId: personal.id }))).code).toBe(RpcErrorCode.Refused);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally { open.mockRestore(); }
     const limits = await harness.core.quotas.list();
     expect(limits.find(row => row.accountId === account.id)).toMatchObject({ status: 'unsupported', error: null });
     const project = await client.call('projects.add', { path: harness.dataDir, name: 'local' });
@@ -138,6 +152,7 @@ exec "${process.execPath}" "${fixture}"
     } });
     try {
       expect(env).toThrow(/gateway/);
+      expect((await refusal(client.call('accounts.loginTerminal', login))).code).toBe(RpcErrorCode.Refused);
       expect(savedCatalogContext(core, providerId, account.id)).toBeNull();
       expect((await refusal(client.call('providers.probe', { providerId, accountId: account.id }))).code).toBe(RpcErrorCode.Refused);
       expect((await refusal(client.call('turns.start', { threadId: thread.id, prompt: 'blocked' }))).code).toBe(RpcErrorCode.Refused);

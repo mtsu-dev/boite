@@ -12,6 +12,11 @@ afterEach(async () => { confirm.answer(false); if (mounted) await unmount(mounte
 
 const row = (id: string) => document.querySelector(`[data-testid="provider-settings"][data-provider-id="${id}"]`);
 
+function press(parent: Element | null, id: string) {
+  parent!.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click();
+  flushSync();
+}
+
 test('missing providers offer their managed install or setup guide', async ({ createStore }) => {
   const { store, client } = createStore({});
   await client.connect();
@@ -19,7 +24,9 @@ test('missing providers offer their managed install or setup guide', async ({ cr
   store.providers = loaded.map(provider => ({ ...provider, available: false, executable: null }));
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  // The managed copy needs an install before a sign-in.
+  expect(row('antigravity')?.querySelector('[data-testid=install-start]')).toBeNull();
+  press(row('antigravity'), 'provider-connect');
+  press(row('claude'), 'provider-connect');
   expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
   expect(row('antigravity')?.querySelector('[data-testid="install-start"]')).not.toBeNull();
   expect(row('antigravity')?.querySelector('[data-testid="provider-sign-in"]')).toBeNull();
@@ -28,9 +35,8 @@ test('missing providers offer their managed install or setup guide', async ({ cr
   expect(row('claude')?.querySelector('a')?.getAttribute('href')).toContain('code.claude.com');
   expect(row('claude')?.querySelector('[data-testid="providers-refresh"]')).not.toBeNull();
   expect(document.querySelector('[data-testid=provider-settings] button:disabled')).toBeNull();
-  // On but missing: beside its switch, the row says no list offers it before it is installed.
-  expect(row('antigravity')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
-  expect(row('claude')?.querySelector('[data-testid=provider-offered]')?.textContent).toBe('Offered once installed');
+  expect(row('antigravity')?.querySelector('[data-testid=antigravity-cli]')).not.toBeNull();
+  expect(row('claude')?.querySelector('[data-testid=provider-advanced]')).not.toBeNull();
 });
 
 const provider = (patch: Partial<ProviderSummary>): ProviderSummary => ({
@@ -103,6 +109,7 @@ test('checking a signed-out account reports its connection without probing model
   (row('codex')!.querySelector('[data-testid="provider-details-toggle"]') as HTMLButtonElement).click();
   flushSync();
   const target = document.querySelector(`[data-testid="account-row"][data-account-id="${signedOut!.id}"]`)!;
+  press(target, 'account-options');
   (target.querySelector('[data-testid="account-verify"]') as HTMLButtonElement).click();
   await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toContain('not signed in'));
   expect(calls.mock.calls.some(([method]) => method === 'providers.probe')).toBe(false);
@@ -145,12 +152,34 @@ test('accounts keep their chosen name and reveal the email on demand', async ({ 
   expect(email.getAttribute('aria-pressed')).toBe('false');
   email.click(); flushSync();
   expect(email.classList.contains('revealed')).toBe(true);
+  press(row('claude'), 'account-options');
   (document.querySelector('[data-testid="account-rename"]') as HTMLButtonElement).click(); flushSync();
   const input = document.querySelector('[data-testid="account-name"]') as HTMLInputElement;
   input.value = 'Work'; input.dispatchEvent(new Event('input', { bubbles: true }));
   input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(rename).toHaveBeenCalledWith('a1', 'Work'));
 
+});
+
+test('a missing agent behind a gateway offers installation without a personal or CLI sign-in', async ({ ready }) => {
+  const { store, client } = await ready({ delayMs: 0 });
+  store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: {
+    enabled: true, kind: 'douane', baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/'
+  } });
+  const signIn = vi.spyOn(store, 'loginAccount');
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  const agent = () => row('antigravity');
+  expect(agent()?.getAttribute('data-step')).toBe('install');
+  press(agent(), 'provider-connect');
+  expect(agent()?.querySelector('[data-testid=account-gateway]')?.textContent).toContain('Douane');
+  expect(agent()?.querySelector('[data-testid=install-start]')?.textContent?.trim()).toBe('Install');
+  expect(agent()?.querySelector('[data-testid=antigravity-cli]')).toBeNull();
+  expect(agent()?.textContent).not.toContain('Sign in with Google');
+  press(agent(), 'install-start');
+  await vi.waitFor(() => expect(agent()?.getAttribute('data-step')).toBe('ready'), { timeout: 6000 });
+  expect(signIn).not.toHaveBeenCalled();
+  expect(agent()?.textContent).toContain('via Douane');
 });
 
 test('a proxied provider shows only the gateway account, without actions, and its local accounts come back', async ({ ready }) => {
@@ -193,7 +222,7 @@ test('Muse recognizes the native Meta pool and restores Sign in when Douane is d
   store.accounts = store.accounts.map(account => account.id === muse.id ? { ...account, status: 'unauthenticated' } : account);
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  expect(row('muse')?.textContent).toContain('Not signed in');
+  expect(row('muse')?.querySelector('[data-testid=provider-connect]')?.textContent).toContain('Sign in');
   const douane = { enabled: true, kind: 'douane' as const, baseUrl: 'https://gateway.test/v1', dashboardUrl: 'https://gateway.test/admin/' };
   store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: douane });
   flushSync();
@@ -202,11 +231,11 @@ test('Muse recognizes the native Meta pool and restores Sign in when Douane is d
   expect(store.accounts.find(account => account.id === muse.id)?.status).toBe('unauthenticated');
   store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, enabled: false } });
   flushSync();
-  expect(row('muse')?.textContent).toContain('Not signed in');
+  expect(row('muse')?.querySelector('[data-testid=provider-connect]')?.textContent).toContain('Sign in');
   store.settings = await client.call('subscriptionProxy.configure', { subscriptionProxy: { ...douane, kind: 'cliproxyapi' } });
   flushSync();
   expect(store.gatewayOf('muse')).toBeNull();
-  expect(row('muse')?.textContent).toContain('Not signed in');
+  expect(row('muse')?.querySelector('[data-testid=provider-connect]')?.textContent).toContain('Sign in');
 });
 test('a provider still to set up says what it needs, and a ready one no longer does', async ({ ready }) => {
   const { store } = await ready({ delayMs: 0 });
@@ -215,7 +244,7 @@ test('a provider still to set up says what it needs, and a ready one no longer d
   store.accounts = store.accounts.map(account => codex.includes(account.id) ? { ...account, status: 'unauthenticated' } : account);
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
-  expect(row('codex')?.textContent).toContain('Not signed in');
+  expect(row('codex')?.querySelector('[data-testid=provider-connect]')?.textContent).toContain('Sign in');
   expect(row('codex')?.querySelector('[data-testid="provider-needs"]')?.textContent).toBe('Needs a ChatGPT plan or an OpenAI API key.');
   expect(row('claude')?.textContent).toContain('Ready');
   expect(row('claude')?.querySelector('[data-testid="provider-needs"]')).toBeNull();
@@ -231,6 +260,8 @@ test('the switch turns a provider off through providers.setEnabled and its row m
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
   expect(group('claude')).toBe('providers-connected');
+  press(row('claude'), 'provider-details-toggle');
+  press(row('claude'), 'provider-advanced');
   expect(toggle('claude').checked).toBe(true);
   expect(toggle('claude').getAttribute('role')).toBe('switch');
 
@@ -281,7 +312,9 @@ test('Gemini Enterprise uses the local CLI before any managed install, with a pa
   mounted = mount(AccountsPage, { target: document.body, props: { store } });
   flushSync();
   const useCli = () => row('antigravity')?.querySelector<HTMLButtonElement>('[data-testid=antigravity-cli]');
-  expect(useCli()?.textContent).toContain('Use my command-line login');
+  expect(useCli()).toBeNull();
+  press(row('antigravity'), 'provider-connect');
+  expect(useCli()?.textContent).toContain('Connect my work account');
   useCli()!.click();
   await vi.waitFor(() => expect(row('antigravity')?.textContent).toContain('Missing agy'));
   expect(add).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'antigravity', antigravityCli: 'agy' }), expect.any(Function));
@@ -290,17 +323,35 @@ test('Gemini Enterprise uses the local CLI before any managed install, with a pa
   path.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   useCli()!.click();
-  await vi.waitFor(() => expect(row('antigravity')?.getAttribute('data-step')).toBe('ready'));
+  await vi.waitFor(() => expect(row('antigravity')?.getAttribute('data-step')).toBe('signing-in'));
+  const work = store.accountsOf('antigravity').find(a => a.isolationDir === null)!;
+  expect(store.loginTerminals).toContain(work.id);
+  expect(row('antigravity')?.textContent).toContain('Choose Gemini Enterprise');
+  store.hideLoginTerminal(work.id);
+  flushSync();
   expect(call).toHaveBeenCalledWith('accounts.add', expect.objectContaining({ providerId: 'antigravity', antigravityCli: path.value }));
   expect(useCli()).toBeNull();
   expect(row('antigravity-enterprise')).toBeNull();
   const accounts = store.accountsOf('antigravity').filter(a => a.isolationDir === null);
   expect(accounts).toHaveLength(1);
-  expect(row('antigravity')?.textContent).toContain('Antigravity CLI');
+  expect(row('antigravity')?.textContent).toContain('Gemini Enterprise');
+  press(row('antigravity'), 'account-add');
   expect(row('antigravity')?.querySelector('[data-testid=install-start]')).toBeTruthy();
   await store.removeAccount(accounts[0]!.id);
   await vi.waitFor(() => expect(useCli()).toBeTruthy());
   expect(row('antigravity')?.getAttribute('data-step')).toBe('install');
+});
+
+test('a machine without a managed Antigravity release can still use the CLI', async ({ ready }) => {
+  const { store } = await ready();
+  store.providers = store.providers.map(p => p.id === 'antigravity' ? { ...p, install: null, available: false } : p);
+  delete store.installStates.antigravity;
+  mounted = mount(AccountsPage, { target: document.body, props: { store } });
+  flushSync();
+  press(row('antigravity'), 'provider-connect');
+  expect(row('antigravity')?.getAttribute('data-step')).toBe('manual');
+  expect(row('antigravity')?.querySelector('[data-testid=antigravity-cli]')).not.toBeNull();
+  expect(row('antigravity')?.querySelector('[data-testid=install-start]')).toBeNull();
 });
 
 test('the Antigravity policy also controls the CLI account', async ({ ready }) => {
@@ -383,7 +434,7 @@ test('a local ACP command is added from its form, a refused field is marked, and
   expect(row('claude')?.querySelector('[data-testid="local-acp-remove"]')).toBeNull();
 });
 
-test('every account card lays out the same: name and state first with its sign-in, then Rename, Check connection, Remove last', async ({ ready }) => {
+test('every account keeps secondary actions in its menu, with sign-in visible for a signed-out account', async ({ ready }) => {
   const { store } = await ready({ delayMs: 0 });
   store.providers = [provider({})];
   store.accounts = [account({}), account({ id: 'a2', label: 'Second seat', isolationDir: 'C:/seat', status: 'unauthenticated' })];
@@ -394,13 +445,15 @@ test('every account card lays out the same: name and state first with its sign-i
   const cards = [...row('claude')!.querySelectorAll('[data-testid="account-row"]')];
   expect(cards.length).toBeGreaterThan(1);
   for (const card of cards) {
-    // One action row, in one order, whatever the account's state: a sign-in rides the state line instead.
-    const actions = [...card.querySelectorAll('.account-act > button')].map((button) => button.getAttribute('data-testid'));
-    expect(actions).toEqual(['account-rename', 'account-verify', 'account-remove']);
+    expect(card.querySelector('[data-testid=account-options]')).not.toBeNull();
+    expect(card.querySelector('[data-testid=account-remove]')).toBeNull();
     expect(card.querySelector('.account-line h3')).not.toBeNull();
     const login = card.querySelector('[data-testid="account-login"]');
     if (login) expect(login.closest('.account-line')).not.toBeNull();
   }
+  press(cards[1]!, 'account-options');
+  expect([...cards[1]!.querySelectorAll('[role=menuitem]')].map(button => button.getAttribute('data-testid')))
+    .toEqual(['account-rename', 'account-verify', 'account-remove']);
   expect(cards[1]!.querySelector('.account-line [data-testid="account-login"]')?.textContent).toContain('Sign in');
 });
 

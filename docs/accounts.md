@@ -8,13 +8,14 @@ agents through a subscription gateway.
 
 ## Sign in to an agent
 
-1. Open Settings, Providers.
-2. On the agent's row, press Sign in.
-3. Press Open the sign-in page and finish in your browser. The row turns
-   ready on its own.
-4. If the page gives you a code, paste it in the field under the row and
-   press Send. Codex works the other way: Boite shows a code and you enter it
-   on the sign-in page.
+1. In Settings, Providers, press **Sign in** beside the agent. If you see
+   **Set up**, open the install guide or repair the installation first.
+2. Choose a sign-in method. **Use terminal login** links an existing login
+   on this computer when supported. **Install and sign in** downloads the
+   agent before starting sign-in.
+3. For a browser sign-in, press **Open the sign-in page**. If the page gives
+   you a code, paste it in Boite and press **Send**. For Codex, enter the
+   code Boite shows you on the ChatGPT sign-in page instead.
 
 OpenCode needs no sign-in for its free models: its row reads Ready · free
 models as soon as it is installed. Sign in only to use your own plan or key.
@@ -31,21 +32,29 @@ Close the terminal once you are signed in.
 
 ## Gemini Enterprise
 
-1. On the computer that runs your agents, open Antigravity CLI (`agy`) and
-   sign in to Gemini Enterprise. Check that the CLI can answer a message.
-2. Open Settings, Providers in Boite. On the Antigravity row, choose
-   **Use my command-line login** beside Gemini Enterprise. You can skip
-   Install if you only use the CLI.
-3. If Boite cannot find `agy`, enter its full path and try again. On Windows,
-   run `(Get-Command agy.exe).Source` in PowerShell to see the path.
-4. In the model picker, choose Antigravity and the **Antigravity CLI**
-   account. Your personal accounts appear under the same agent.
+1. Install the Antigravity CLI (`agy`) on the computer that runs your
+   agents. You can skip the download for personal Google accounts.
+2. In Settings, Providers, choose **Sign in** beside Antigravity. If you
+   already have a personal account, open Antigravity and choose **Add
+   another account**.
+3. Choose **Connect my work account**. In the terminal, select Gemini
+   Enterprise and finish in the browser with your work account. Close the
+   terminal when you finish. If already signed in, choose **Already signed
+   in? Use terminal login** to skip opening the terminal.
+4. In the model picker, open Antigravity and choose the account you linked.
+   New links are named **Gemini Enterprise**. Older links may still be named
+   **Antigravity CLI**.
 
-Boite uses the current sign-in and settings of the CLI. If you change accounts
-in the CLI, the next CLI process uses the new login. To disconnect it from
-Boite, expand Antigravity and choose Remove on the CLI account. Your CLI stays
-signed in. For a personal account too, install Boite's copy under Installation
-and sign in with Google.
+If Boite cannot find `agy`, enter its full path and try again. On Windows,
+run `(Get-Command agy.exe).Source` in PowerShell to see the path.
+
+**CLI linked** means Boite found the program. Check the active Google account
+in the terminal before starting a conversation. Changing it there changes the
+login used by the next CLI process. The account menu lets you reopen the
+terminal or remove the link from Boite. Removal leaves the CLI signed in.
+
+For a personal account, choose **Add another account**, then **Sign in with
+Google**. Boite installs its own copy if needed.
 
 If you use the Douane gateway for Antigravity, turn it off before adding
 or using the CLI account.
@@ -57,15 +66,16 @@ Your command-line login. Antigravity asks you to choose this explicitly.
 Boite uses the login where it is and moves nothing.
 
 Removing it only tells Boite to stop using it: the agent stays signed in on
-your computer, and Boite does not pick it up again by itself. Use my
-command-line login brings it back.
+your computer, and Boite does not pick it up again by itself. Choose **Use terminal login** to bring it back.
 
 ## Add a second account for the same agent
 
 1. Open Settings, Providers and find the agent's row.
 2. Press Add another account.
 3. Sign in as above, with the other account.
-4. Press Rename to give it a name you will recognize.
+4. Open the account menu and choose **Rename** to give it a name you
+   will recognize. You can also check the connection or remove the account
+   from this menu.
 
 A second account is a Boite account: it keeps its own configuration and
 login files, in Boite's data folder, apart from your terminal login. Pick it

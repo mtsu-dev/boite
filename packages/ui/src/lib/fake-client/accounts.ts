@@ -372,13 +372,16 @@ export function accountMethods(ctx: FakeContext) {
       const account = ctx.accounts.find((a) => a.id === params.accountId);
       if (!account) throw ctx.notFound('account', params.accountId);
       const provider = ctx.providers.find((p) => p.id === account.providerId);
-      if (!provider?.login || provider.login.kind !== 'terminal') {
+      const cli = account.providerId === 'antigravity' && account.isolationDir === null;
+      if (!provider || provider.enabled === false || (cli
+        ? !ctx.antigravityCli || subscriptionProxyOf(ctx.settings, provider)
+        : !provider.login || provider.login.kind !== 'terminal')) {
         throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider?.name ?? account.providerId} does not sign in from a terminal` });
       }
       const id = `login:${account.id}`;
       const cwd = account.isolationDir ?? 'C:\\Users\\you';
       if (!ctx.terminals.has(id)) {
-        const output = provider.protocol === 'pi'
+        const output = cli ? `PS ${cwd}> & agy\r\nSign in\r\n  Gemini Enterprise\r\n` : provider.protocol === 'pi'
           ? `PS ${cwd}> & pi --no-session\r\npi\r\n`
           : `PS ${cwd}> & ${provider.id} auth login\r\n${FAKE_LOGIN_MENU}`;
         ctx.terminals.set(id, { cwd, output, line: '', history: [] });

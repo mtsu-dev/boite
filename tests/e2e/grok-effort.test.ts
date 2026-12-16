@@ -29,6 +29,7 @@ beforeAll(async () => {
   await page.click('[data-testid=nav-settings]');
   await page.click('[data-testid=settings-tab-accounts]');
   await page.click('[data-provider-id=grok] [data-testid=provider-details-toggle]');
+  await page.click('[data-provider-id=grok] [data-testid=provider-advanced]');
   await page.click('[data-default-provider=grok] [data-testid=composer-effort]');
   await page.waitFor(`document.querySelector('[data-testid=effort-track]')`);
 }, 60_000);

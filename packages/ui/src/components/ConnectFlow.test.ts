@@ -38,3 +38,22 @@ test('the sign-in for more models opens the agent\'s own sign-in on its account'
   (document.querySelector('[data-testid=connect-sign-in-more]') as HTMLButtonElement).click();
   await expect.poll(() => store.loginTerminals).toEqual(['a-opencode-v2']);
 });
+
+test('the first-run dialog can link an existing Gemini Enterprise session without a download or a second login', async ({ createStore }) => {
+  localStorage.clear();
+  const { store, client } = createStore({ delayMs: 0, uninstalled: true });
+  store.attach(client);
+  await store.connect();
+  mounted = mount(ConnectFlow, { target: document.body, props: { store } });
+  store.openConnect('antigravity');
+  flushSync();
+  expect(document.querySelector('[data-testid=connect-install]')?.textContent).toContain('Sign in with Google');
+  document.querySelector<HTMLButtonElement>('[data-testid=antigravity-reuse]')!.click();
+  await expect.poll(() => document.querySelector('[data-testid=connect-use]')).not.toBeNull();
+  expect(store.loginTerminals).toEqual([]);
+  expect(store.installOf('antigravity')?.state).toBe('absent');
+  const [linked] = store.accountsOf('antigravity');
+  expect(linked?.isolationDir).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-testid=connect-use]')!.click();
+  expect(store.defaultChoice()).toMatchObject({ providerId: 'antigravity', accountId: linked!.id });
+});

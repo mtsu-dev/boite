@@ -1,4 +1,4 @@
-import { AGY_CLI, attachedAgy, isAgyCli, resolveAgy, accountProvider } from './providers/antigravity-cli.ts';
+import { AGY_CLI, attachedAgy, isAgyCli, requireAgy, resolveAgy, accountProvider } from './providers/antigravity-cli.ts';
 import { providerOffFailure } from './policy.ts';
 import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -542,8 +542,10 @@ export class AccountStore {
     const account = this.require(accountId);
     const provider = this.#core.providers.require(account.providerId);
     this.#assertOn(provider, accountId);
-    const argv = provider.login?.command;
-    if (provider.login?.terminal !== true || argv === undefined) {
+    // A linked agy signs in through its own menu. Its personal counterpart still uses ACP.
+    const cli = isAgyCli(account) ? requireAgy(this.#core, provider) : null;
+    const argv = cli ? [cli] : provider.login?.command;
+    if (argv === undefined || (!cli && provider.login?.terminal !== true)) {
       throw refused(`${provider.name} does not sign in from a terminal`, {
         accountId,
         providerId: provider.id,
@@ -558,8 +560,10 @@ export class AccountStore {
     const isolationDir = account.isolationDir;
     if (isolationDir !== null) mkdirSync(isolationDir, { recursive: true });
     const place = (value: string) => (isolationDir === null ? value : value.split('{isolationDir}').join(isolationDir));
-    const env = agentEnv(provider, this.accountEnv(account, provider, {}, { gateway: false }));
-    for (const [key, value] of Object.entries(provider.login.env ?? {})) env[key] = place(value);
+    // Apply the same inherited environment rules as the account's conversations.
+    const launch = accountProvider(this.#core, provider, account);
+    const env = agentEnv(launch, this.accountEnv(account, launch, {}, { gateway: false }));
+    for (const [key, value] of Object.entries(cli ? {} : provider.login?.env ?? {})) env[key] = place(value);
     const [first, ...args] = argv.map(place);
     if (first === undefined) throw refused('the login command is empty', { accountId, field: 'login.command' });
     const starting = !this.#core.terminals.has(id);

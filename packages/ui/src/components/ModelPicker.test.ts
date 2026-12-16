@@ -571,9 +571,17 @@ test('a first probe shows a reading column, never the descriptor list it is abou
   expect(legacyFold()).toBeNull();
   expect(document.querySelectorAll('[data-testid=composer-picker-menu] .skeleton').length).toBe(3);
 
+  // The account list can open while the models are still loading.
+  accountButton()!.click();
+  await waitFor(() => accountItems().some(item => item === document.activeElement));
+  const focused = document.activeElement;
   outcome = 'land';
   await waitFor(() => rows() > 0 && probing() === null);
   expect(document.querySelector('[data-model="claude-fable-5-1"]')).not.toBeNull();
+  expect(document.activeElement).toBe(focused);
+  expect(accountItems()).toContain(focused);
+  key(focused!, 'Escape');
+  flushSync();
   expect(legacyFold()).not.toBeNull();
 
   // The account changed, so its answer is gone; this time the agent fails and

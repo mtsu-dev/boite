@@ -111,7 +111,7 @@ Removing a default account opts that provider out of automatic adoption on this
 core. Reloads, managed installs and core restarts respect that choice, even if
 the CLI remains signed in or changes its login. The CLI's own files stay intact,
 and other providers are unaffected. Guided sign-in can still create a new
-isolated account. "Use my command-line login" explicitly restores the CLI
+isolated account. "Use terminal login" explicitly restores the CLI
 account and permits automatic adoption again, through an account added with
 `useDefaultLocation: true`.
 
@@ -377,9 +377,11 @@ rules.
 
 ## Provider controls and account pools
 
-Settings > Providers shows installation and sign-in steps, account labels and
-identities, Check connection, Rename, Remove, Add another account and Use my
-command-line login. Default-location accounts keep their external login.
+Settings > Providers and the guided connection share `ProviderMethods.svelte`.
+Available sign-in methods depend on the descriptor and any existing local
+account. Default-location accounts keep their external login. My accounts
+shows labels and identities. Its account menus offer Check connection,
+Rename and Remove. Advanced settings holds the provider switch and defaults.
 The provider's default model and effort are device preferences. This page shows
 no usage or quotas; [Usage and Limits](usage.md) owns quota sources, freshness,
 credit balances, confirmed banked resets, monitoring and the tray window.

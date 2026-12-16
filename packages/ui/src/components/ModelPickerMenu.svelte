@@ -299,12 +299,13 @@
     return shown !== null && choice?.providerId === shown.id && choice.accountId === shownAccountId && store.modelOf(choice)?.id === model.id;
   }
 
-  // Desktop can type immediately. Phones keep their keyboard closed until tapped. A view without
-  // the field (the favorites, a list still being read) gives the frame the keys: opened from the
-  // message box, they went on into the draft behind the picker.
+  // Focus the frame until search is ready. Phones keep the keyboard closed until tapped.
   $effect(() => {
     if (!popover.open) return;
-    focusInitial(searchable && searchBox ? searchBox : menu, menu);
+    // A late model list mounts the search field. Keep the user's focus in an open account menu.
+    const target = searchable && searchBox ? searchBox : menu;
+    if (menu && menu !== document.activeElement && menu.contains(document.activeElement)) return;
+    focusInitial(target, menu);
   });
 
   /**

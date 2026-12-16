@@ -54,9 +54,12 @@ async function openOrphan(page: BrowserPage, name: string): Promise<void> {
 test('removing an account warns about its conversations, which then wait for an account chosen in them', async () => {
   const page = await withSpare({ width: 1300, height: 850 });
   await page.evaluate(`${STORE}.showSettings('accounts')`);
-  const remove = `document.querySelector('[data-testid="account-remove"][data-account-id="' + window.__account + '"]')`;
+  const options = `document.querySelector('[data-testid="account-row"][data-account-id="' + window.__account + '"] [data-testid="account-options"]')`;
+  const remove = `document.querySelector('[data-testid="account-remove"]')`;
   await page.waitFor(`document.querySelector('[data-provider-id="echo"] [data-testid="provider-details-toggle"]')`);
   await page.click('[data-provider-id="echo"] [data-testid="provider-details-toggle"]');
+  await page.waitFor(options);
+  await page.evaluate(`${options}.click()`);
   await page.waitFor(remove);
   await page.evaluate(`${remove}.click()`);
   await page.waitFor(`document.querySelector('[data-testid="confirm-dialog"]')`);

@@ -12,7 +12,7 @@ with the account you already pay for, and shows its work in one app.
 | [OpenCode 2](https://opencode.ai/v2/docs/) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [OpenCode 1](https://opencode.ai/docs/) (obsolete, replaced by OpenCode 2) | OpenCode | Boite installs it | Install it yourself | Not needed for its free models; from Boite for the others |
 | [Muse Code](https://developer.meta.com/ai/products/muse-code/) | Meta | Boite installs it | Install it yourself | From Boite |
-| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | From Boite, with a Google account |
+| Antigravity | Google | Boite installs it on x64 | Boite installs it on Apple Silicon Macs and x64 Linux | Personal Google account or [Gemini Enterprise](accounts.md#gemini-enterprise) |
 | [Grok](https://grok.com/build) | xAI | Install it yourself | Install it yourself | From Boite |
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
@@ -22,7 +22,7 @@ with the account you already pay for, and shows its work in one app.
 
 1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
-   step instead, such as Install or Sign in. Until the agent is ready, the
+   step, such as Set up or Sign in. Until the agent is ready, the
    row also says what it needs, such as a Claude plan or an Anthropic API key.
 2. Boite installs the agent when it can and tells you the download size
    first. Otherwise it opens the agent's own installer page.
@@ -87,10 +87,11 @@ then appears in the model picker like the others.
 
 ## Hide an agent you do not use
 
-Each card in Settings, Providers has a switch. An agent that is turned off
+In Settings, Providers, open the agent and expand **Advanced settings**.
+Turn off its switch. An agent that is turned off
 disappears from the model picker. Nothing is uninstalled and your sign-in stays.
-An agent turned on but not installed reads "Offered once installed" beside its
-switch: the picker lists it once it is installed.
+To enable it again, find its switch under **Turned off**. The picker lists
+an enabled agent once it is installed.
 A conversation on an agent that is turned off shows Turn on below it, which
 turns the agent back on if you own the machine. You can also pick another
 model in the agent chip to continue.

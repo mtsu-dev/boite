@@ -2,11 +2,12 @@
   import { tick } from 'svelte';
   import { ArrowLeft, Check, ChevronRight, X } from '@lucide/svelte';
   import type { Account, ProviderSummary } from '@boite/contracts';
+  import ProviderMethods from './ProviderMethods.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial } from '../lib/focus';
-  import { bytes, percent } from '../lib/format';
+  import { percent } from '../lib/format';
   import { freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
@@ -91,6 +92,9 @@
   function stepFor(entry: ProviderSummary): SetupStep {
     // A sign-in asked for one account: that account's state decides, not the provider's best.
     const named = accountId ? store.accountsOf(entry.id).find((a) => a.id === accountId) : undefined;
+    if (named?.isolationDir && entry.id === 'antigravity' && !entry.login && entry.available) {
+      return setupStep({ ...entry, available: false }, store.installOf(entry.id), [named], loggingIn);
+    }
     if (named && entry.available && named.status !== 'ok' && !loggingIn(named.id)) return entry.login && (named.isolationDir !== null || inTerminal(entry)) ? 'sign-in' : 'external';
     return setupStep(entry, store.installOf(entry.id), store.accountsOf(entry.id), loggingIn);
   }
@@ -112,6 +116,7 @@
   }
 
   function back() {
+    chained = false;
     providerId = null;
     accountId = null;
     void focusFirst();
@@ -138,7 +143,7 @@
 
   async function startInstall() {
     if (!provider) return;
-    chained = true;
+    chained = !store.gatewayOf(provider.id);
     if (!await store.installProvider(provider.id)) chained = false;
   }
 
@@ -146,7 +151,7 @@
   $effect(() => {
     if (chained && provider?.available && step === 'sign-in') {
       chained = false;
-      void signIn();
+      if (!store.gatewayOf(provider.id)) void signIn();
     }
   });
 
@@ -154,7 +159,7 @@
     if (!provider || detecting) return;
     detecting = true;
     try {
-      if (!provider.available) await store.reloadProviders();
+      if (step === 'manual') await store.reloadProviders();
       else for (const account of accounts) await store.checkAccount(account.id);
     } finally { detecting = false; }
   }
@@ -203,6 +208,7 @@
         {#if provider}
           <button type="button" class="icon ghost small" data-testid="connect-back" aria-label={strings.connect.back} title={strings.connect.back} onclick={back}><ArrowLeft size={16} /></button>
         {/if}
+        {#if provider}<ProviderLogo providerId={provider.id} size={24} />{/if}
         <h2 id="connect-title">{provider ? provider.name : strings.connect.title}</h2>
         <button type="button" class="icon ghost small close" data-testid="connect-close" aria-label={strings.common.close} title={strings.common.close} onclick={() => store.closeConnect()}><X size={16} /></button>
       </div>
@@ -235,32 +241,35 @@
           {/if}
         {:else}
           <div class="step" data-testid="connect-step" data-step={step}>
-            <p class="plan-line"><ProviderLogo providerId={provider.id} size={20} /><span class="ui-label">{planOf(provider)}</span></p>
-            {#if step === 'install'}
-              {#if install?.state === 'failed'}<p class="bad" role="alert">{install.message}</p>{/if}
-              <button type="button" class="primary" data-testid="connect-install" onclick={() => void startInstall()}><span class="ui-label">{fill(strings.connect.install, { provider: provider.name })}</span></button>
-              {#if install?.state === 'absent'}<p class="muted">{fill(strings.connect.installNote, { size: bytes(install.archiveBytes) })}</p>{/if}
+            {#if step === 'install' || step === 'sign-in' || step === 'repair' || (step === 'manual' && provider.id === 'antigravity')}
+              {#if login?.state === 'failed'}<p class="bad" role="alert" data-testid="connect-login-failed">{login.output}</p>{/if}
+              <ProviderMethods {store} {provider} {step} busy={busy || detecting} dialog allowLocal={!accountId}
+                linked={account => accountId = account.id}
+                start={async () => {
+                  if (step === 'manual') return checkAgain();
+                  if (step === 'sign-in') return signIn();
+                  if (step === 'repair') {
+                    const id = provider.id;
+                    await store.uninstallProvider(id);
+                    if (provider?.id !== id || store.installOf(id)?.state !== 'absent') return;
+                  }
+                  await startInstall();
+                }} />
             {:else if step === 'installing'}
               <div class="track" role="progressbar" aria-label={strings.install.progress} aria-valuenow={Math.round(ratio())} aria-valuemin={0} aria-valuemax={100}>
                 <span class="bar" class:indeterminate={install?.state !== 'downloading'} style="width: {ratio()}%"></span>
               </div>
               <p class="muted" role="status">{install?.state === 'downloading' ? fill(strings.install.downloading, { percent: percent(ratio()) }) : install?.state === 'verifying' ? strings.install.verifying : strings.install.extracting}</p>
-              <button type="button" class="quiet small" onclick={() => void store.cancelInstall(provider.id)}><span class="ui-label">{strings.common.cancel}</span></button>
-            {:else if step === 'repair'}
-              <button type="button" class="primary" onclick={async () => { await store.uninstallProvider(provider.id); await startInstall(); }}><span class="ui-label">{strings.install.repair}</span></button>
+              <button type="button" class="quiet small" onclick={() => { chained = false; void store.cancelInstall(provider.id); }}><span class="ui-label">{strings.common.cancel}</span></button>
             {:else if step === 'manual'}
               <p>{fill(strings.connect.manual, { provider: provider.name })}</p>
               <div class="row-actions">
                 {#if SETUP_URLS[provider.id]}<a class="button primary" href={SETUP_URLS[provider.id]} target="_blank" rel="noreferrer" data-testid="connect-installer"><span class="ui-label">{strings.connect.manualOpen}</span></a>{/if}
                 <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
               </div>
-            {:else if step === 'sign-in'}
-              {#if login?.state === 'failed'}<p class="bad" role="alert" data-testid="connect-login-failed">{login.output}</p>{/if}
-              <button type="button" class="primary" data-testid="connect-sign-in" disabled={busy} onclick={() => void signIn()}><span class="ui-label">{fill(strings.connect.signIn, { provider: provider.name })}</span></button>
-              <p class="muted">{strings.connect.signInNote}</p>
             {:else if step === 'signing-in' && loginAccount && store.loginTerminals.includes(loginAccount.id)}
               {@const terminalAccount = loginAccount}
-              <p class="muted">{provider.protocol === 'pi' ? strings.accounts.piTerminalHint : strings.accounts.terminalHint}</p>
+              <p class="muted">{provider.id === 'antigravity' ? strings.providerSettings.enterpriseGuide : provider.protocol === 'pi' ? strings.accounts.piTerminalHint : strings.accounts.terminalHint}</p>
               <div class="screen" data-testid="connect-login-terminal">
                 {#await terminalView() then { default: TerminalView }}
                   <TerminalView
@@ -291,7 +300,8 @@
               <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
             {:else if step === 'ready'}
               {@const free = freeOnly(provider, accounts)}
-              <p class="done" role="status"><Check size={16} /><span class="ui-label">{fill(free ? strings.connect.readyFree : strings.connect.ready, { provider: provider.name })}</span></p>
+              <p class="done" role="status"><Check size={16} /><span class="ui-label">{provider.id === 'antigravity' && accounts.some(a => a.id === accountId && a.isolationDir === null)
+                  ? strings.providerSettings.linkedHint : fill(free ? strings.connect.readyFree : strings.connect.ready, { provider: provider.name })}</span></p>
               <div class="row-actions">
                 <button type="button" class="primary" data-testid="connect-use" onclick={use}><span class="ui-label">{fill(strings.connect.use, { provider: provider.name })}</span></button>
                 <!-- No account needed: a sign-in only adds models, offered after the way to start. -->
@@ -385,7 +395,7 @@
 
   .step { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
   .step p { font-size: var(--text-sm); line-height: 1.5; }
-  .plan-line { display: flex; align-items: center; gap: 8px; color: var(--color-muted-foreground); }
+  .dialog:has(:global([data-testid=provider-methods] article + article)) { width: min(776px, calc(100vw - 32px)); }
   .done { display: flex; align-items: center; gap: 8px; }
   .bad { color: var(--color-danger); white-space: pre-wrap; word-break: break-word; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
