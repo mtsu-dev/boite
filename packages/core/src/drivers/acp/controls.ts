@@ -12,6 +12,7 @@ import type {
 import type { ModelInfo, PermissionMode } from '@boite/contracts';
 import { messageOf } from '../../errors.ts';
 import { PROXY_PREFIX_ENV } from '../../subscription-proxy.ts';
+import { openCodeSpeedModel } from '../../subscription-proxy/opencode.ts';
 import { isAntigravity } from '../antigravity.ts';
 import type { SessionContext } from '../types.ts';
 import { AGENT_DEFAULT_EFFORT, AGENT_OWN_MODEL, agentModelsOf, categoryOption, effortOption, modelsFrom, plainObject, selectValues, type AgentModels } from './models.ts';
@@ -451,7 +452,8 @@ export class SessionControls {
     // out.
     if (isGrok(ctx.provider)) return;
     if (this.#configOptions.length === 0 && !ctx.protectedExecution) return;
-    const model = ctx.thread.model;
+    // A gateway model at a speed tier runs as its twin, which carries the tier.
+    const model = openCodeSpeedModel(ctx.accountEnv, ctx.thread.model, ctx.thread.speed ?? null);
     const effort = ctx.thread.effort;
     // An agent that lists models without a `model` option took it in
     // `applyModel`, which records the model id it asked for.

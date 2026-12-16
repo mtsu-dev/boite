@@ -1,4 +1,5 @@
 import { openCodeCompactionBuffer } from '../../providers/opencode.ts';
+import { openCodeSpeedModel } from '../../subscription-proxy/opencode.ts';
 import type { ProbeFilter, SessionContext } from '../types.ts';
 import { AGENT_OWN_MODEL } from './models.ts';
 
@@ -6,7 +7,7 @@ import { AGENT_OWN_MODEL } from './models.ts';
 export interface CompactionCaches {
   /**
    * OpenCode 2's compaction window per `provider\0account\0folder\0model`, the
-   * model the agent actually runs (`provider/model`) in the conversation's
+   * model the agent runs (gateway speed twins share one key) in the conversation's
    * folder, whose OpenCode configuration may set its own `limit.context` and
    * `limit.input`. Written as the last process there read it: the next process
    * on that model in that folder starts with its owner's limit.
@@ -55,7 +56,10 @@ export function wantedCompactionBuffer(caches: CompactionCaches, ctx: SessionCon
 export function noteCompactionModel(caches: CompactionCaches, ctx: SessionContext, model: string, window: number): void {
   if (model === '') return;
   if (ctx.thread.model === AGENT_OWN_MODEL) for (const key of resolutionKeys(ctx)) caches.resolvedModels.set(key, { cwd: ctx.thread.cwd, model });
-  if (window > 0) caches.compactionWindows.set(compactionModelKey(ctx, model), window);
+  // An injected speed twin copies the base model's limits. Keep that window across speed changes.
+  const base = ctx.thread.model;
+  const key = base && model !== base && model === openCodeSpeedModel(ctx.accountEnv, base, ctx.thread.speed ?? null) ? base : model;
+  if (window > 0) caches.compactionWindows.set(compactionModelKey(ctx, key), window);
 }
 
 /** A conversation archived, deleted or released resumes on its folder's resolution. */
