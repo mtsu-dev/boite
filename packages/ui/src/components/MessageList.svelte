@@ -50,7 +50,7 @@
   import TimelineGap from './TimelineGap.svelte';
   import { latest, UnreadMessages } from '../lib/latest.svelte';
   import { glides } from '../lib/motion';
-  import { BottomEdge, BottomGlide, PointerHold, keysUp, liftPrompt, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
+  import { BottomEdge, BottomGlide, PointerHold, keysUp, pointedTurn, timelineEndRoom, turnOf, typingKey, watchOutsideFocus, watchWheel, wheelsUp } from '../lib/timeline-follow';
   import { selectionClicks } from '../lib/selection-clicks';
   import { editWhole, fillShort, pullNewer, pullOlder } from '../lib/reading-window';
   import { ReadingAnchor, type RowAnchor } from '../lib/reading-anchor';
@@ -118,7 +118,11 @@
   let pinned = $state(savedReading?.pinned ?? true);
   let behind = $state(false);
   const unread = new UnreadMessages(() => timeline, () => behind, savedReading);
-  function markSeen() { unread.seenLast = timeline.at(-1)?.id ?? null; }
+  function markSeen() {
+    // The preview's tail predates the unread reply. Only count arrivals from
+    // the page that actually contains the opening divider.
+    if (!unread.replyId || unread.first) unread.seenLast = timeline.at(-1)?.id ?? null;
+  }
   // The strip above the composer draws the way back (`JumpLatest.svelte`).
   $effect(() => { latest.behind = behind; latest.unseen = cutBelow ? 0 : unread.count; });
   onMount(() => { latest.jump = jump; return () => { if (latest.jump === jump) { latest.jump = null; latest.behind = false; latest.unseen = 0; } }; });
@@ -149,7 +153,7 @@
   function rememberBeforeKey(event: KeyboardEvent) { viaPointer = false; const active = document.activeElement; if (viewport?.contains(active)) { focused = turnOf(active); focusedNode = focused ? active : null; } if (!typingKey(event)) rememberAnchor(); }
   function rememberBeforeClick() { if (anchors.pending) rememberAnchor(); }
   function restoreAnchor(anchor: RowAnchor | undefined = anchors.current) {
-    if (!anchor || !viewport?.isConnected || pinned || navigationTarget || promptTarget) return;
+    if (!anchor || !viewport?.isConnected || pinned || navigationTarget) return;
     const delta = anchors.drift(viewport, anchor);
     if (delta === null) return;
     // A held row was read to the fraction: rounding to the nearest pixel leaves it at most half a pixel off.
@@ -163,38 +167,26 @@
     if (!viewport || !store.readingPositions) return;
     store.readingPositions.delete(threadId);
     const index = slots.save(READING_CACHE_MESSAGES);
-    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, reservePrompt, followPrompt: promptTarget, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
+    store.readingPositions.set(threadId, { top: scrollTop, pinned, seenLast: unread.seenLast, firstUnreadMessageId: pinned && !cutBelow ? undefined : unread.replyId, heights: new Map(heights), anchor: anchors.saved(), height: viewHeight, revision: indexedRevision, slots: index, rows: index && indexedRows ? new WeakRef(indexedRows) : undefined, order: indexedOrder });
     while (store.readingPositions.size > 32) store.readingPositions.delete(store.readingPositions.keys().next().value!);
   });
   let viewHeight = $state(savedReading?.height ?? 0);
-  /** What lies under the last row inside the viewport (`timelineEndRoom`), 20 px until read. */
-  let endRoom = $state(20);
-  const readEndRoom = (box: HTMLElement) => { endRoom = timelineEndRoom(box) ?? endRoom; };
   let navigationTarget = $state<string | null>(null), navigationAnchor: string | null = null; // the element of the target row to align, a heading a link of another slice names
   /** A message search's words in the target row: below the fold once the row's top is aligned, they come up to a third of the view. */
   let navigationWords = $state.raw<Range | null>(null);
   let failureTarget = $state<{ id: string } | null>(null);
-  let promptTarget = $state<string | null>(savedReading?.followPrompt ?? null);
-  let reservePrompt = $state<string | null>(savedReading?.reservePrompt ?? null);
-  let lifting = $state.raw<ReturnType<typeof liftPrompt> | null>(null);
+  // End space belongs to the send in this visit, never to a saved reading position.
+  let reservePrompt = $state<string | null>(null);
   let handledFocus = untrack(() => store.promptFocus);
-  function stopLift() { lifting?.stop(); lifting = null; }
   function releaseNavigation(event?: KeyboardEvent) {
     clearMessageSearch(); releaseAnchor(); navigationTarget = null; navigationAnchor = null; navigationWords = null;
-    // A sent prompt held at the top lets go where the list stands: at its bottom (the answer took it, or the room under
-    // the prompt reaches it) the list follows what comes next, so a press there (a card's Allow once) never leaves it.
-    if (promptTarget) pinned = !!viewport && atBottom(viewport);
-    promptTarget = null;
-    stopLift();
     endGlide(false);
     if (event && !typingKey(event) && keysUp(event, viewport)) { pinned = false; leftBottom = true; }
   }
-  onDestroy(stopLift);
   const activePrompt = $derived.by(() => {
     void measured;
     if (pinned) return drawnPrompts.at(-1)?.id ?? null;
     const total = totals(rows);
-    if (promptTarget && slots.positions.has(promptTarget)) return promptTarget;
     return promptAtRow(drawnPrompts, slots.positions, atOrBefore(total, rows.length, scrollTop + 24));
   });
   const drawnPrompts = $derived(timeline.filter(message => message.role === 'user'));
@@ -210,7 +202,7 @@
     scrollTop = box.scrollTop; return true;
   }
   useMessageSearchJump(() => ({ store, threadId, messages, ready: !!viewport }), jumpToMessage, () => navigationTarget, row => anchors.nodes.get(row), words => { navigationWords = words; });
-  unread.reveal(() => pinned && !navigationTarget && !promptTarget ? viewport : undefined, () => cutBelow, id => anchors.nodes.get(id), jumpToMessage);
+  unread.reveal(() => pinned && !navigationTarget ? viewport : undefined, () => cutBelow, id => anchors.nodes.get(id), jumpToMessage);
 
   function readingPoint() {
     if (pinned) return jump;
@@ -222,13 +214,29 @@
       if (viewport) { scrollTop = restore(viewport); void tick().then(() => restoreAnchor()); }
     };
   }
+  // The refreshed page can replace the preview with a different prefix.
+  // If the saved row is outside the old window, bring it back into the DOM
+  // before the next measurement corrects its exact offset.
+  $effect(() => {
+    const list = rows;
+    const box = viewport;
+    const anchor = !navigationTarget && anchors.restoring ? anchors.current : undefined;
+    const id = navigationTarget ?? anchor?.id;
+    if (!box || !id || pinned || !restoredReading || anchors.nodes.get(id)?.isConnected) return;
+    const index = slots.indexOf(list, id);
+    if (index < 0) return;
+    box.scrollTop = Math.max(0, (totals(list)[index] ?? 0) - (anchor?.offset ?? 0));
+    scrollTop = box.scrollTop;
+  });
+
   // Keep the target aligned as estimated heights become real measurements; wheel, touch, scrollbar and keyboard input return control to the reader.
   $effect(() => {
     const id = navigationTarget;
     const words = navigationWords;
+    if (!id) return;
     void measured;
     void view;
-    if (!id) return;
+    void rows;
     const frame = requestAnimationFrame(() => {
       const box = viewport;
       if (!box || navigationTarget !== id) return;
@@ -253,97 +261,74 @@
   function totals(list: TimelineRow[]): number[] { return slots.totals(list, timelineOrder); }
   // One inter-message gap leaves the previous row entirely above the header.
   const promptInset = GAP;
-  // Keep the remaining screen below the sent prompt. Real response height replaces the
-  // reserved space, including in a virtualized conversation, without moving it. A question
-  // at the composer's top gives it back: the last message then sits right over the question.
-  const promptRoom = $derived.by(() => {
-    void measured;
-    if (!reservePrompt || asking) return 0;
-    const at = rows.findIndex(row => row.id === reservePrompt);
-    if (at < 0) return 0;
-    const total = totals(rows);
-    const content = (total[rows.length] ?? 0) - (total[at] ?? 0) - GAP;
-    return Math.max(0, viewHeight - promptInset - endRoom - content);
-  });
-
-  function promptTop(id: string): number {
-    const box = viewport!;
-    const node = anchors.nodes.get(id);
-    if (node?.isConnected) {
-      node.style.animation = 'none';
-      return box.scrollTop + node.getBoundingClientRect().top - box.getBoundingClientRect().top - promptInset;
+  // Measure from the prompt to the end of the actual column before following
+  // it. Estimated slots would move the previous exchange back for a frame.
+  let room = $state<HTMLDivElement>();
+  function measureRoom(box: HTMLElement) {
+    if (room && column && reservePrompt) {
+      const row = anchors.nodes.get(reservePrompt);
+      const content = row ? column.getBoundingClientRect().bottom - row.getBoundingClientRect().top : box.clientHeight;
+      const height = Math.max(0, box.clientHeight - promptInset - (timelineEndRoom(box) ?? 20) - content);
+      room.style.height = height + 'px';
     }
-    const top = totals(rows)[rows.findIndex(row => row.id === id)];
-    return top ?? box.scrollTop;
+  }
+  function follow(box: HTMLElement) {
+    measureRoom(box);
+    edge.follow(box);
   }
 
-  // Start before the bottom follower sees the local row. Acknowledgement can arrive
-  // on either side of message.started, including after the reader stopped the lift.
+  // There is only one follower. A new local turn temporarily fills the space
+  // under its prompt. Work, a follow-up or a settled turn gives it back. The
+  // reader can leave the end even before the core acknowledges the local row.
   let sentFrom: string | undefined;
+  function followSend(id: string) {
+    releaseNavigation();
+    leftBottom = false;
+    behind = false;
+    unread.replyId = undefined;
+    reservePrompt = id;
+    pinned = true;
+  }
+
   $effect.pre(() => {
     if (!viewport) return;
     const last = messages.at(-1);
     if (last && isSending(last) && last.id !== sentFrom) {
       if (cutBelow) { untrack(() => void store.loadLatest()); return; }
       sentFrom = last.id;
-      untrack(() => lift(last.id));
-    }
-    const local = reservePrompt;
-    if (local && local === sentFrom && last?.id !== local) {
-      const landed = messages.findLast(message => message.role === 'user' && store.landedFrom(message.id) === local);
-      reservePrompt = landed?.id ?? null;
-      if (promptTarget === local) {
-        if (landed) promptTarget = landed.id;
-        else untrack(() => releaseNavigation());
-      }
+      untrack(() => followSend(last.id));
     }
     const request = store.promptFocus;
-    if (!request || request === handledFocus || request.threadId !== threadId) return;
-    const message = messages.findLast(message => message.role === 'user' && message.turnId === request.turnId && message.id !== request.after);
-    if (!message) return;
-    handledFocus = request;
-    if (sentFrom && (message.id === sentFrom || store.landedFrom(message.id) === sentFrom)) return;
-    untrack(() => lift(message.id));
-  });
-
-  function lift(id: string) {
-    releaseNavigation();
-    pinned = false;
-    behind = false;
-    // A prompt sent brings the reader back to the live end, whatever the wheel did before.
-    unread.replyId = undefined;
-    leftBottom = false;
-    reservePrompt = promptTarget = id;
-    lifting = liftPrompt(viewport!, () => promptTop(promptTarget!), (top, finished) => {
-      scrollTop = top;
-      if (finished) lifting = null;
-    });
-  }
-
-  $effect(() => {
-    const id = promptTarget;
-    void measured;
-    void viewHeight;
-    void view;
-    const room = promptRoom;
-    if (!id || lifting || !viewport) return;
-    const frame = requestAnimationFrame(() => {
-      if (!viewport || promptTarget !== id) return;
-      const top = promptTop(id); // Bottom padding can scroll away without cutting off the answer.
-      if (room <= 1 && viewport.scrollHeight - viewport.clientHeight - top > endRoom) {
-        viewport.scrollTop = viewport.scrollHeight;
-        scrollTop = viewport.scrollTop;
-        pinned = true;
-      } else {
-        pinned = false;
-        viewport.scrollTop = top;
-        scrollTop = viewport.scrollTop;
-        behind = false;
-        markSeen();
-        rememberAnchor();
+    if (request && request !== handledFocus && request.threadId === threadId) {
+      const message = messages.findLast(item => item.role === 'user' && item.turnId === request.turnId && item.id !== request.after);
+      if (message) {
+        handledFocus = request;
+        // A steer belongs to the current turn. Neither it nor a late receipt
+        // starts a second navigation after the reader has scrolled away.
+        if (request.after === null && (!sentFrom || (message.id !== sentFrom && store.landedFrom(message.id) !== sentFrom))) {
+          untrack(() => followSend(message.id));
+        }
       }
-    });
-    return () => cancelAnimationFrame(frame);
+    }
+
+    const id = reservePrompt;
+    if (!id || (last?.id === id && isSending(last))) return;
+    const at = messages.findLastIndex(item => item.role === 'user' && (item.id === id || (id === sentFrom && store.landedFrom(item.id) === id)));
+    const prompt = messages[at];
+    // message.started can replace the local prompt before turn.started.
+    const turn = prompt && shownTurns.findLast(item => item.id === prompt.turnId);
+    if (!prompt || asking || (turn && turn.status !== 'queued' && turn.status !== 'running')) {
+      reservePrompt = null;
+      return;
+    }
+    for (let i = at + 1; i < messages.length; i++) {
+      const item = messages[i]!;
+      if (item.role === 'user' || item.turnId !== prompt.turnId || item.parts.some(part => part.type === 'thinking' || part.type === 'tool')) {
+        reservePrompt = null;
+        return;
+      }
+    }
+    reservePrompt = prompt.id;
   });
 
   /** The slice of messages that meets the viewport, the overscan added, and the two heights the spacers carry for the rest.
@@ -392,9 +377,9 @@
     const restoring = anchors.restoring || anchors.held;
     if (deltas.length === 0 && !boxResized && gapFixes.length === 0 && !restoring) return null;
     const needsAnchor = boxResized || restoring || deltas.some(d => d.at <= view.first + 2 || d.next < d.previous);
-    if (needsAnchor && !pinned && !navigationTarget && !promptTarget) rememberAnchor();
+    if (needsAnchor && !pinned && !navigationTarget) rememberAnchor();
     const anchor = anchors.current;
-    if (boxResized && box) { viewHeight = nextViewHeight; readEndRoom(box); }
+    if (boxResized && box) viewHeight = nextViewHeight;
     for (const fix of gapFixes) fix.node.dataset['gap'] = fix.gap;
     if (deltas.length === 0) return { moved: false, restore: needsAnchor, boxResized, anchor };
     const lastId = rows.at(-1)?.id;
@@ -411,7 +396,6 @@
     if (box && shift !== 0 && !pinned) {
       box.scrollTop += shift;
       scrollTop = box.scrollTop;
-      lifting?.shift(shift);
     }
     return { moved: true, restore: needsAnchor, boxResized, anchor };
   }
@@ -440,7 +424,7 @@
       if (height !== undefined && !heights.has(id)) heights.set(id, height);
     }
     // The rest of a cut message is the same message going on: it never rises on its own.
-    if (risen.has(id) || !pinned || !row.first) node.style.animation = 'none';
+    if (risen.has(id) || !pinned || !row.first || isSending(row.message)) node.style.animation = 'none';
     risen.add(id);
     anchors.nodes.set(id, node);
     boxes?.observe(node);
@@ -465,7 +449,6 @@
       }
     }
     viewHeight = box.clientHeight;
-    readEndRoom(box);
     scrollTop = box.scrollTop;
     if (typeof ResizeObserver === 'undefined') return;
     let frame = 0;
@@ -474,7 +457,8 @@
       for (const entry of entries) pending.set(entry.target, entry);
       // Pinned, the list follows what grows at its bottom in this same frame: the observer runs
       // after layout, so the new line is painted already in view (docs/internals/performance.md).
-      if (following()) edge.follow(box);
+      if (following()) follow(box);
+      else if (reservePrompt) measureRoom(box);
       if (frame) return;
       // Applying slot heights inside ResizeObserver can resize that same batch.
       frame = requestAnimationFrame(() => {
@@ -519,7 +503,7 @@
     const rose = moved < -1, descended = moved > 1 && top > scrollTop + 1;
     scrollTop = top;
     if (viewHeight !== client) viewHeight = client;
-    if (navigationTarget || promptTarget) return;
+    if (navigationTarget) return;
     if (glide.active) {
       if (distance > 1) return;
       endGlide(false);
@@ -532,13 +516,14 @@
     const nearBottom = unread.first ? distance <= 1 : distance < 80;
     if (descended && closer && nearBottom) leftBottom = false;
     // A card shrinking can clamp scrollTop before new output grows the list again; so can its own box growing and shrinking back (`relaid`).
+    const wasPinned = pinned;
     pinned = !cutBelow && !leftBottom && (nearBottom || (pinned && (resized || relaid) && !hold.held));
     if (anchors.restoring) pinned = false;
     if (!pinned) anchors.schedule(rememberAnchor);
     // Away from the bottom, the way back shows, whether or not anything new came in.
     behind = !pinned;
     if (pinned) {
-      if (distance <= 1 && (descended || closer)) unread.replyId = undefined;
+      if (distance <= 1 && (!wasPinned || unread.positioned) && (descended || closer)) unread.replyId = undefined;
       markSeen();
     }
     loadAbove(box);
@@ -581,12 +566,12 @@
   const loadAbove = (box: HTMLElement) => positional ? undefined : pullOlder(store, box, LOAD_AT, rows[0]?.id, head => totals(rows)[Math.max(0, head ? rows.findIndex(row => row.id === head) : rows.length)] ?? 0, () => { scrollTop = box.scrollTop; }, id => anchors.nodes.get(id));
   // On a core that places pages, the gap within a screen of the bottom, or `READ_AHEAD` screens of a reader above it, is read before it shows (lib/history-gaps.ts).
   const asked = new RangeAsk(); onDestroy(() => asked.stop());
-  $effect(() => { void [measured, store.loadingRange, rows, viewHeight, pinned, scrollTop]; asked.soon(() => { if (!gapped.gaps.length || store.loadingRange || glide.active || lifting) return null; const total = totals(rows), reach = Math.max(LOAD_AT, viewHeight * (pinned ? 1 : READ_AHEAD)), top = pinned ? (total[rows.length] ?? 0) - viewHeight : scrollTop;
+  $effect(() => { void [measured, store.loadingRange, rows, viewHeight, pinned, scrollTop]; asked.soon(() => { if (!gapped.gaps.length || store.loadingRange || glide.active) return null; const total = totals(rows), reach = Math.max(LOAD_AT, viewHeight * (pinned ? 1 : READ_AHEAD)), top = pinned ? (total[rows.length] ?? 0) - viewHeight : scrollTop;
     return { top, range: wantedRange(total, gapped.gaps, top - reach, top + viewHeight + reach, MESSAGE_PAGE) }; }, ({ from, limit, below }) =>
       // A page landing above the reader can weigh more than its gap: the row at the top of the view stays where it was, drawn.
       loadKeepingReader(landing => store.loadRange(from, limit, landing, below), () => pinned ? undefined : viewport, kept => { const total = totals(rows), at = slots.indexOf(rows, kept.id); if (at >= 0) scrollTop = Math.max(0, (total[at] ?? 0) - kept.offset); anchors.hold({ ...kept, message: anchors.nodes.get(kept.id)?.dataset['message'] ?? kept.id }); }, tick, top => { scrollTop = top; })); });
   // A list too short to scroll asks for the pages beside it, again after each lands (`fillShort`).
-  $effect(() => { void rows.length; void viewHeight; fillShort(viewport, store.openThread?.id === threadId, () => !!(navigationTarget || promptTarget), LOAD_AT, box => { loadAbove(box); pullNewer(store, box, LOAD_AT); }); });
+  $effect(() => { void rows.length; void viewHeight; fillShort(viewport, store.openThread?.id === threadId, () => !!navigationTarget, LOAD_AT, box => { loadAbove(box); pullNewer(store, box, LOAD_AT); }); });
 
   function jump() {
     releaseNavigation();
@@ -597,7 +582,7 @@
     reservePrompt = null;
     behind = false;
     leftBottom = false;
-    // The room reserved under a lifted prompt leaves with this flush: the bottom is read after it.
+    // Measure the destination after the temporary end space is gone.
     void tick().then(() => { if (box.isConnected) descend(box); });
   }
 
@@ -607,7 +592,7 @@
     if (glides() && box.scrollHeight - box.clientHeight - box.scrollTop > 1) { glide.start(box, () => endGlide(true)); return; }
     pinned = true;
     unread.replyId = undefined; markSeen();
-    edge.follow(box);
+    follow(box);
     scrollTop = box.scrollTop;
   }
 
@@ -618,7 +603,7 @@
     const box = viewport;
     if (!box) return;
     if (arrived) {
-      edge.follow(box);
+      follow(box);
       scrollTop = box.scrollTop;
     }
     pinned = arrived || atBottom(box);
@@ -632,18 +617,19 @@
     void timeline.length;
     void rows.length;
     void tail.value;
+    void room;
+    void reservePrompt;
     const box = viewport;
     if (!box) return;
     const opened = shown !== threadId;
     shown = threadId;
-    if ((navigationTarget || promptTarget) && !pinned) {
-      if (!navigationTarget) behind = false;
+    if (navigationTarget && !pinned) {
       untrack(markSeen);
     } else if (opened || pinned) {
       if (opened || untrack(following)) {
         // Followed, the live end lets go of the messages far above it, and the heights measured for them; never those within reach of the view.
         if (untrack(following) && untrack(() => store.releaseOlder(threadId, () => heldNear(totals(rows), rows, messages, viewHeight * (READ_AHEAD + 1), inline.views))) > 0) void tick().then(() => keepOnly([heights, risen], rows, messages));
-        scrolledHeight = box.scrollHeight; edge.follow(box); scrollTop = box.scrollTop;
+        scrolledHeight = box.scrollHeight; follow(box); scrollTop = box.scrollTop;
       }
       pinned = true; behind = false;
       // Keep the opening divider through layout changes, until the live end advances.
@@ -661,7 +647,7 @@
   /** A line lands at the foot of a pinned list: the bottom takes it in, like a new message. */
   function followFoot(): void {
     const box = viewport;
-    if (box && following()) void tick().then(() => { if (following()) edge.follow(box); });
+    if (box && following()) void tick().then(() => { if (following()) follow(box); });
   }
 
   /** The window moving under a pinned viewport changes the spacers: take the bottom again. */
@@ -670,7 +656,7 @@
     if (!untrack(following)) return;
     const box = viewport;
     if (!box) return;
-    edge.follow(box);
+    follow(box);
   });
 
   // Finished and streaming messages are derived apart, so a delta never rescans the thread.
@@ -716,7 +702,7 @@
     hasOlder={store.messagesBefore !== null} loading={store.loadingOlder} loadOlder={() => { if (viewport) { releaseNavigation(); viewport.scrollTop = rows[0]?.gap ? Math.max(0, (totals(rows)[1] ?? 0) - viewport.clientHeight) : 0; pinned = false; loadAbove(viewport); } }} />{/if}
   <!-- Input releases restored and navigation anchors; programmatic corrections keep them. A tap on a phone shows a message's buttons. -->
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={promptTarget || timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
+  <div class="timeline" bind:this={viewport} use:watchWheel={onwheel} use:selectionClicks onclick={reveal.tap} {onscroll} ontouchstart={press} onpointerdown={press} onpointerover={(event) => { pointed = pointedTurn(event); }} onpointerleave={() => { pointed = null; }} onfocusin={(event) => { focused = viaPointer ? null : pointedTurn(event); focusedNode = !viaPointer && event.target instanceof Element ? event.target : null; }} onfocusout={(event) => { focused = viaPointer ? null : turnOf(event.relatedTarget); focusedNode = !viaPointer && event.relatedTarget instanceof Element && viewport?.contains(event.relatedTarget) ? event.relatedTarget : null; }} onkeydown={releaseNavigation} style:padding-top="{promptInset}px" style:--scroll-edge-top="{promptInset}px" style:overflow-anchor={pinned || timeline.at(-1)?.state === 'streaming' ? 'none' : undefined} class:below={!pinned} data-testid="timeline" data-media-gallery data-scroll-root>
     <div class="column" bind:this={column}>
       <!-- paging: the one line the top of the list shows while a page is in flight. -->
       {#if store.loadingOlder}<p class="loading-older" data-testid="loading-older">{strings.chat.loadingOlder}</p>{/if}
@@ -796,7 +782,7 @@
       {#if store.loadingNewer}<p class="loading-older" data-testid="loading-newer">{strings.chat.loadingNewer}</p>{/if}
       <TimelineFoot {store} {threadId} pending={!cutBelow && !isSending(timeline.at(-1) ?? { id: '' })} onlanded={followFoot} />
     </div>
-    {#if promptRoom > 0}<div class="spacer" data-testid="prompt-room" style:height="{promptRoom}px" aria-hidden="true"></div>{/if}
+    {#if reservePrompt}<div bind:this={room} class="spacer" data-testid="prompt-room" aria-hidden="true"></div>{/if}
   </div>
 
 </div>
