@@ -6,7 +6,7 @@
   import MachineIcon from './MachineIcon.svelte';
   import SearchField from './SearchField.svelte';
   import { MessageSquare, Pause, Play, Plus, RotateCcw, Settings, Square, Trash2 } from '@lucide/svelte';
-  import { DEFAULT_DELEGATION_CONFIG, threadActive, threadBusy, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
+  import { DEFAULT_DELEGATION_CONFIG, threadActive, type DelegationConfig, type DelegationProfile } from '@boite/contracts';
   import type { BoundPanel, Surface } from '../lib/right-panel.svelte';
   import { fill, strings } from '../lib/strings';
   import type { Choice, PickPatch, Store } from '../lib/store.svelte';
@@ -89,7 +89,7 @@
   /** A desktop panel's strip is above the bar: there the bar keeps one line (see the style). */
   const tools = panelTools();
   /** Stop all pauses the team, which holds a paused run as it is: offered only while something works. */
-  let busy = $derived(agents.some(agent => threadBusy(agent.thread)) || runs.some(entry => entry.status === 'running'));
+  let busy = $derived(liveAgents.length > 0 || runs.some(entry => entry.status === 'running'));
   /** The interrupted subagents a Resume was just sent to: the button stays off until the core answers. */
   let resuming = $state(new Set<string>());
 

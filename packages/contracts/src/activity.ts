@@ -73,9 +73,15 @@ export function threadState(thread: ThreadStateFields, delegated: Delegated = 0)
   }
 }
 
+/** A PR watch can keep a subagent visible between turns even after it delivered its result. */
+export function subagentWorking(thread: ThreadSummary): boolean {
+  return threadBusy(thread) || (thread.status === 'idle' && !thread.archived && thread.backgroundWait?.state !== 'interrupted'
+    && !!thread.pullRequestWatches?.some(pullRequestWatchWaits));
+}
+
 /**
  * A parent's delegated agents still at work, a turn under way or a wait on
- * their own background work, and when the first of them started (null before
+ * background work or PR checks, and when the first of them started (null before
  * any has); `asking`, those waiting on the user, busy or not; `blocked`, those
  * of `count` whose turn stopped on the user (a permission or a plan card),
  * missing from older cores. One that asks without stopping still works.
@@ -111,11 +117,12 @@ export function workingChildren(threads: readonly ThreadSummary[]): Map<ThreadId
   for (const thread of threads) {
     const parent = thread.parentThreadId;
     if (!parent || thread.archived) continue;
-    const busy = threadBusy(thread), asks = needsUser(thread);
+    const busy = subagentWorking(thread), asks = needsUser(thread);
     if (!busy && !asks) continue;
     const held = parents.get(parent) ?? { count: 0, since: null, asking: 0, blocked: 0, timed: 0, startSum: 0 };
     const wait = thread.backgroundWait;
-    const started = busy ? thread.runningSince ?? (wait?.state === 'waiting' ? wait.since : null) : null;
+    const waitingSince = wait?.state === 'waiting' ? wait.since : thread.status === 'idle' ? thread.requestSince : null;
+    const started = busy ? thread.runningSince ?? waitingSince ?? null : null;
     parents.set(parent, {
       count: held.count + (busy ? 1 : 0),
       since: started === null ? held.since : held.since === null ? started : Math.min(held.since, started),

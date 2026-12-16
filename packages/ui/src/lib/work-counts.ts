@@ -1,4 +1,4 @@
-import { threadBusy, type ThreadSummary } from '@boite/contracts';
+import { subagentWorking, type ThreadSummary } from '@boite/contracts';
 import type { Store } from './store.svelte';
 import { agentDirectory } from './agent-directory.svelte';
 import { threadState } from './thread-state';
@@ -110,7 +110,7 @@ export function subagentsWorkingIn(store: Pick<Store, 'projects' | 'threads'>): 
     return false;
   };
   for (const thread of store.threads) {
-    if (!thread.parentThreadId || thread.archived || !threadBusy(thread)) continue;
+    if (!thread.parentThreadId || thread.archived || !subagentWorking(thread)) continue;
     if (thread.projectId && archived.has(thread.projectId)) continue;
     if (!hidden(thread)) working.push(thread);
   }

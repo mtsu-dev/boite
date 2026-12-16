@@ -1,4 +1,4 @@
-import { delegationNeeds, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
+import { delegationNeeds, pullRequestWatchWaits, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { withLoad } from '../threads/records.ts';
 import { pendingChildFollowUp, taskTurn } from './completion.ts';
@@ -9,8 +9,10 @@ import { turnResult } from './results.ts';
 /** Load and the derived live fields arrive in thread.updated without changing team history. */
 export function teamState(thread: ThreadSummary): string {
   const { load, progress, runningSince, requestSince, waited, backgroundWork, backgroundWait, pendingMove, machineMove, moveNote, pendingAnswers, openQuestions, subagentQuestions, remoteSubagents, retry, recovery, pullRequestWatches, wake, ...stored } = thread;
+  // A remote parent needs to hear when a wait starts or ends, not each check's timestamp.
+  const watching = pullRequestWatches?.some(pullRequestWatchWaits) ?? false;
   // A field null on one row and absent on another (a stored row beside a summary) says the same.
-  return JSON.stringify(Object.fromEntries(Object.entries(stored).filter(([, value]) => value != null).sort(([left], [right]) => left.localeCompare(right))));
+  return JSON.stringify(Object.fromEntries(Object.entries({ ...stored, watching }).filter(([, value]) => value != null).sort(([left], [right]) => left.localeCompare(right))));
 }
 
 /** The status of a child here, also reported to a parent on another machine. */

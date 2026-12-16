@@ -1,4 +1,4 @@
-import { threadBusy, type DelegatedAgent, type Message, type MessagePart, type ThreadRetry, type Turn } from '@boite/contracts';
+import { subagentWorking, type DelegatedAgent, type Message, type MessagePart, type ThreadRetry, type Turn } from '@boite/contracts';
 import { upkeepOf } from './agent-upkeep';
 import type { Store } from './store.svelte';
 
@@ -10,7 +10,7 @@ import type { Store } from './store.svelte';
 
 /** A subagent at work, or waiting on its own background work, and not an agent's upkeep: the "Waiting on" line counts it. */
 export function inStrip(store: Store, agent: DelegatedAgent): boolean {
-  return threadBusy(agent.thread) && !upkeepOf(store).has(agent.thread.id);
+  return subagentWorking(agent.thread) && !upkeepOf(store).has(agent.thread.id);
 }
 
 /** A settings, agent setting or team card the agent stopped for keeps its own card; any other question docks. */
