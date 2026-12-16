@@ -761,7 +761,9 @@ reads the target selection with no model or effort. During a turn it requests
 a change for future turns. Use the exact provider/model from `boite delegate models`.
 The MCP tool `boite_thread_model` takes optional `model`, `effort` and `target`.
 Both use `agent.model` with the authenticated thread as source. Only this
-command interprets the agent's `--thread` as a target. Finish the turn without
+command interprets the agent's `--thread` as a target. During the same turn,
+a valid new request from the same agent replaces its previous request for that
+target. Selecting the current settings withdraws it. Finish the turn without
 waiting for approval. See [model switching](model-switching.md#agent-requests).
 
 `thread done` without an id, or with the agent's own, calls `agent.done`: the

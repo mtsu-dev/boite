@@ -21,6 +21,9 @@ Other local conversations always need approval. Boite also asks again if a
 change could lose a large, recent prompt cache or the current speed.
 Changing the selection or starting another turn cancels a pending request.
 This includes automatic turns that compact history or keep the cache warm.
+Changing the requesting conversation's selection also cancels its requests
+for other conversations and ends its permissions to change them. If you want
+to approve two requests, approve the other conversation first.
 
 ## Pick a model
 

@@ -69,11 +69,6 @@ export class AgentModelRequests {
     const to = source === target ? from : this.host.read(target);
     const direct = source === target || to.thread.parentThreadId === source;
     if (!direct && !this.host.reachable(source, target)) throw this.host.refused('target: expected a reachable local thread');
-    for (const { turn } of [from, to]) {
-      if (turn?.status === 'queued' || (turn?.status === 'running' && (turn.execution?.operation === 'keepalive' || turn.execution?.operation === 'compact'))) {
-        throw this.host.refused('threadId: wait for a regular turn');
-      }
-    }
     return { from, to, direct, stamp: JSON.stringify([stamp(from), stamp(to)]) };
   }
 
@@ -90,6 +85,9 @@ export class AgentModelRequests {
     if (model === undefined && effort === undefined) return { ...current, when: 'current' };
     if (from.turn?.status !== 'running') throw this.host.refused('threadId: request a model during a running turn');
     for (const { thread, turn } of [from, to]) {
+      if (turn?.status === 'queued' || (turn?.status === 'running' && (turn.execution?.operation === 'keepalive' || turn.execution?.operation === 'compact'))) {
+        throw this.host.refused('threadId: wait for a regular turn');
+      }
       if (turn?.status === 'running' && turn.execution?.selectionVersion !== (thread.selectionVersion ?? 0)) {
         throw this.host.refused('threadId: wait for a successful turn on the current selection');
       }
@@ -101,10 +99,9 @@ export class AgentModelRequests {
     const pick = { model: entry.id, effort: level, speed: tierOf(entry.speeds, t.speed) };
     this.host.validate(t, pick);
     const held = this.#pending.get(target);
-    if (held && held.source === source && held.stamp !== stamp) this.#drop(held);
-    else if (held && (held.source !== source || held.pick.model !== pick.model || held.pick.effort !== pick.effort || held.pick.speed !== pick.speed)) {
-      throw this.host.refused('target: another model request is pending');
-    }
+    if (held && (held.source !== source || held.card)) throw this.host.refused('target: another model request is pending');
+    // Only a valid replacement can displace our earlier request. Re-selecting the current pick withdraws it.
+    if (held) this.#drop(held);
     if (pick.model === t.model && pick.effort === t.effort && pick.speed === current.speed) return { ...current, when: 'unchanged' };
     this.#pending.set(target, { source, target, stamp, pick, sourceVersion: from.thread.selectionVersion ?? 0, targetVersion: t.selectionVersion ?? 0 });
     return { ...current, ...pick, when: 'turn-end' };
@@ -174,9 +171,11 @@ export class AgentModelRequests {
         if (reusable) options.push({ id: 'allow', label: 'Allow future model and effort changes', description: 'Only for this agent and target, until you pick again or Boite restarts.' });
         const where = source === target ? 'this conversation' : t.title ? `“${t.title}” (${target})` : target;
         const oldEffort = t.effort ?? entry.effort?.default ?? 'default';
+        const effortChange = t.effort === null && entry.effort?.default === pick.effort
+          ? `Set effort to ${pick.effort} instead of following the model default in ${where} from the next turn?`
+          : `Change effort from ${oldEffort} to ${pick.effort ?? 'default'} in ${where} from the next turn?`;
         const text = [
-          t.model === pick.model
-            ? `Change effort from ${oldEffort} to ${pick.effort ?? 'default'} in ${where} from the next turn?`
+          t.model === pick.model ? effortChange
             : `Switch ${where} from ${label(t.providerId, before)} to ${label(t.providerId, pick)} from the next turn?`,
           warm ? 'The next turn may resend the entire conversation without its prompt cache.' : '',
           losesSpeed ? 'This model cannot keep the current speed.' : '',

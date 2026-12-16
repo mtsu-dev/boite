@@ -215,3 +215,40 @@ test('an already stopped or failed target can change models without restarting',
     expect(h.core.journal.lastTurn(target)?.status).toBe(status);
   }
 });
+
+test('the requester can revise or withdraw its own pick before the turn ends', async () => {
+  await start();
+  await request();
+  await agent.call('agent.model', { threadId, model: 'echo/slow' });
+  await finish();
+  expect(card()?.text).toContain('echo/slow');
+  await answer('refuse');
+  await start();
+  await request();
+  expect((await agent.call('agent.model', { threadId, model: 'echo/echo' })).when).toBe('unchanged');
+  await finish();
+  expect(card()).toBeUndefined();
+  expect(read().model).toBe('echo');
+});
+
+test('pinning the automatic effort names the change even when both levels are high', async () => {
+  h.core.providers.require('echo').models[0]!.effort = { default: 'high', levels: [{ id: 'high', label: 'High' }] };
+  await start();
+  await agent.call('agent.model', { threadId, effort: 'high' });
+  await finish();
+  expect(card()?.text).toContain('high instead of following the model default');
+  await answer('once');
+  expect(read().effort).toBe('high');
+});
+
+test('a queued target remains readable but cannot receive a model change', async () => {
+  const target = (await echoThread(h, owner, 'Queued')).threadId;
+  await start(target);
+  await finish(target);
+  h.core.journal.putTurn({ ...h.core.journal.lastTurn(target)!, status: 'queued' });
+  await start();
+  expect(await agent.call('agent.model', { threadId, target })).toMatchObject({ when: 'current', model: 'echo' });
+  expect(await thrown(request(target))).toThrow('regular turn');
+  await finish();
+  expect(card()).toBeUndefined();
+});
