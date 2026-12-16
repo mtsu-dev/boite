@@ -627,15 +627,16 @@
   }
 
   $effect(() => () => { glide.stop(); hold.release(); });
+  let lastArrival: string | undefined;
   /** Follow new messages and measured tail growth, never text deltas. */
   $effect(() => {
-    void timeline.length;
-    void rows.length;
-    void tail.value;
+    void [timeline.length, rows.length, tail.value];
     const box = viewport;
     if (!box) return;
     const opened = shown !== threadId;
     shown = threadId;
+    const before = lastArrival;
+    lastArrival = untrack(() => timeline.at(-1)?.id);
     if ((navigationTarget || promptTarget) && !pinned) {
       if (!navigationTarget) behind = false;
       untrack(markSeen);
@@ -651,6 +652,7 @@
       untrack(markSeen);
     } else if (!glide.active) {
       behind = true;
+      if (lastArrival !== before) untrack(() => unread.seeArrivalsIn(before, box, endRoom, id => anchors.nodes.get(id)));
     }
   });
 
@@ -887,6 +889,8 @@
   .message { display: flex; flex-direction: column; animation: rise var(--dur-3) var(--ease-out-quint); }
   .unread-divider { display: flex; align-self: stretch; align-items: center; gap: var(--space-2); margin-bottom: var(--chat-block-gap); color: color-mix(in oklab, var(--color-accent) 52%, var(--color-foreground)); font-size: var(--text-xs); font-weight: 600; }
   .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--color-accent); }
+  /* The hover-only agent name already reserves the gap below the line. */
+  @media (hover: hover) { .unread-divider:has(+ :global(.model-attribution:not(.bot))) { margin: var(--space-2) 0 0; } }
   .message.user { align-items: flex-end; }
   /* The rest of a cut message: the gap its first paragraph takes inside a message, and no rise of its own. */
   .message.rest { margin-top: calc(var(--chat-block-gap) - var(--chat-message-gap)); animation: none; }
