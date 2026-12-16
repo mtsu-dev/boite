@@ -265,7 +265,7 @@ test('the phone settings list the desktop\'s families, each page a peer row, Gen
   query<HTMLButtonElement>('[data-testid=settings-tab-appearance]').click();
   await waitFor(() => document.querySelector('[data-testid=appearance-page]') !== null);
   for (const id of ['chat-width-comfortable', 'terminal-gpu', 'settings-buttons', 'start-in-drafts', 'setting-edge-scrollbars', 'setting-chat-artifacts', 'chat-group-changes']) expect(document.querySelector(`[data-testid=${id}]`)).toBeNull();
-  expect(query<HTMLInputElement>('[data-testid=setting-whip]').checked).toBe(true);
+  expect(query<HTMLInputElement>('[data-testid=setting-whip]').checked).toBe(false);
   await back();
 
   // The conversation switches sit under General, as on the desktop.
