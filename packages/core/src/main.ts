@@ -328,6 +328,14 @@ export function main(argv: string[]): void {
     void import('./desktop/launcher.ts').then(launcher => launcher.runDesktopExec(argv.slice(1)));
     return;
   }
+  // Windows Codex Computer Use: the child that holds the official @oai/sky client (desktop/codex-computer-use/sky-host.ts).
+  if (argv[0] === '--codex-computer-use-host') {
+    void import('./desktop/codex-computer-use/sky-host.ts').then(host => host.runCodexComputerUseHost(argv.slice(1))).catch((error: unknown) => {
+      process.stderr.write(`boite-core codex computer use: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exit(1);
+    });
+    return;
+  }
   // The child of the echo driver's `[process]` (drivers/echo-process.ts).
   if (argv[0] === '--echo-agent') {
     void import('./drivers/echo-agent.ts').then(agent => agent.runEchoAgent());

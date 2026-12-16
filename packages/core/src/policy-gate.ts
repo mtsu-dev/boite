@@ -94,6 +94,7 @@ const RULES: Partial<Record<RpcMethodName, Rule>> = {
   'desktop.start': desktopOff,
   'desktop.run': desktopOff,
   'desktop.tool': desktopOff,
+  'desktop.computerUse': desktopOff,
 
   'browser.command': browserOff,
   'browser.importCookies': browserOff,

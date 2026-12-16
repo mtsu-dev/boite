@@ -9,7 +9,10 @@
  * session, and the CLI keeps agent-desktop on them (scope.ts).
  * agent-desktop itself runs from the agent's shell with the environment this
  * returns (desktop-cli.ts), from the pinned build Boite installs
- * (agent-desktop.ts). See docs/internals/desktop.md.
+ * (agent-desktop.ts). With the owner's `codexComputerUse` setting on and the
+ * ChatGPT app's Codex Computer Use on the machine, the commands go to that
+ * broker instead (codex-computer-use/), and on Windows the apps start on the
+ * user's own desktop, where the broker works. See docs/internals/desktop.md.
  */
 import {
   VIRTUAL_DESKTOP_APPS_MAX,
@@ -37,6 +40,7 @@ import type { Connection } from '../router.ts';
 import { processPlatform } from '../platform/index.ts';
 import type { HiddenDesktop, HiddenDesktops } from '../platform/types.ts';
 import { AgentDesktopTool } from './agent-desktop.ts';
+import { CodexComputerUse, type CodexComputerUseOptions } from './codex-computer-use/service.ts';
 import { DESKTOP_MARK, DESKTOP_XDG_DIRS, desktopEnv, sharedDesktopEnv, withDesktopEnv } from './env.ts';
 import { desktopExecCommand } from './launcher.ts';
 import { parsePs, type ProcessEntry } from './scope.ts';
@@ -74,8 +78,8 @@ export function findDesktopTools(platform = process.platform, which: (name: stri
 
 const isTools = (value: DesktopTools | VirtualDesktopSupport): value is DesktopTools => 'xvfb' in value;
 
-/** How this machine makes a desktop. */
-type Backend = { kind: 'x11'; tools: DesktopTools } | { kind: 'windows'; desktops: HiddenDesktops } | { kind: 'macos' };
+/** How this machine makes a desktop. `session`: Windows with Codex Computer Use, the user's own desktop. */
+type Backend = { kind: 'x11'; tools: DesktopTools } | { kind: 'windows' | 'session'; desktops: HiddenDesktops } | { kind: 'macos' };
 const isBackend = (value: Backend | VirtualDesktopSupport): value is Backend => 'kind' in value;
 
 /** Where macOS keeps an app a bare name may mean. */
@@ -276,6 +280,8 @@ export interface VirtualDesktopsOptions {
   agentDesktop?: AgentDesktopTool;
   platform?: NodeJS.Platform;
   hiddenDesktops?: () => Promise<HiddenDesktops>;
+  /** Codex Computer Use, or what its service is built with (tests). */
+  computerUse?: CodexComputerUse | CodexComputerUseOptions;
 }
 
 export class VirtualDesktops {
@@ -286,6 +292,8 @@ export class VirtualDesktops {
   readonly #hiddenDesktops: (() => Promise<HiddenDesktops>) | undefined;
   readonly #tempRoot: string;
   #agentDesktopTool: AgentDesktopTool | undefined;
+  /** The other backend: OpenAI's Codex Computer Use broker, when the owner turned it on and the machine has it. */
+  readonly computerUse: CodexComputerUse;
   readonly #sessions = new Map<string, Session>();
   /** One start per conversation, shared by the calls that arrive meanwhile. */
   readonly #starting = new Map<string, Starting>();
@@ -301,6 +309,7 @@ export class VirtualDesktops {
     this.#hiddenDesktops = options.hiddenDesktops ?? (processPlatform.hiddenDesktops ? () => processPlatform.hiddenDesktops!() : undefined);
     this.#tempRoot = options.tempRoot ?? tmpdir();
     this.#agentDesktopTool = options.agentDesktop;
+    this.computerUse = options.computerUse instanceof CodexComputerUse ? options.computerUse : new CodexComputerUse(core, { tempRoot: this.#tempRoot, ...options.computerUse });
   }
 
   // Made on first use: the core sets its data folder after it builds this service.
@@ -311,8 +320,29 @@ export class VirtualDesktops {
   async status({ threadId }: RpcParams<'desktop.status'>, connection?: Connection): Promise<RpcResult<'desktop.status'>> {
     this.#thread(threadId, connection, true);
     const support = await this.#support();
-    const session = this.#sessions.get(threadId);
-    return { support, session: session ? this.#describe(session) : null };
+    await this.#dropStale(threadId);
+    // Only while the setting is on: off, nothing of the ChatGPT app is looked at.
+    const computerUse = this.computerUse.enabled() ? await this.computerUse.status(threadId) : undefined;
+    const backend = computerUse?.support.available ? 'codex-computer-use' : 'agent-desktop';
+    // On Windows never hand agent-desktop the user's own desktop. Elsewhere status
+    // keeps reporting the desktop until its processes and folder are gone.
+    const open = this.#sessions.get(threadId);
+    const windows = open?.kind === 'windows' || open?.kind === 'session';
+    const session = windows && (open.stopping || (open.kind === 'session' && backend !== 'codex-computer-use')) ? null : open;
+    return {
+      support,
+      session: session ? this.#describe(session) : null,
+      backend,
+      ...(computerUse ? { computerUse } : {}),
+    };
+  }
+
+  /** One Codex Computer Use command, refused unless it is the backend. */
+  async computerUseCall({ threadId, tool, arguments: args }: RpcParams<'desktop.computerUse'>, connection?: Connection): Promise<RpcResult<'desktop.computerUse'>> {
+    if (typeof tool !== 'string' || tool.length === 0 || tool.length > 64) throw invalidParams('tool: expected the name of a Codex Computer Use tool', { field: 'tool' });
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) throw invalidParams('arguments: expected a JSON object', { field: 'arguments' });
+    const thread = this.#thread(threadId, connection);
+    return this.computerUse.call(thread, tool, args);
   }
 
   /** The agent-desktop to run, installed on the first call that needs it. */
@@ -340,6 +370,8 @@ export class VirtualDesktops {
       return isTools(tools) ? { kind: 'x11', tools } : tools;
     }
     if (this.#platform === 'win32') {
+      // Codex Computer Use sends real input to the user's own desktop: its apps start there.
+      const codex = await this.computerUse.active();
       let desktops: HiddenDesktops | undefined;
       try {
         desktops = await this.#hiddenDesktops?.();
@@ -347,6 +379,7 @@ export class VirtualDesktops {
         return { available: false, reason: `hidden desktops did not load: ${messageOf(error)}` };
       }
       if (!desktops) return { available: false, reason: 'this build has no hidden desktops' };
+      if (codex) return { kind: 'session', desktops };
       const problem = desktops.unsupported();
       return problem ? { available: false, reason: problem } : { kind: 'windows', desktops };
     }
@@ -387,7 +420,7 @@ export class VirtualDesktops {
     try {
       const [command, ...words] = session.kind === 'windows' ? desktopExecCommand(session.hidden!.path, [executable, ...args])
         : session.kind === 'macos' ? macosLaunch(executable, args, mark) : [executable, ...args];
-      spawned = this.#core.procs.spawn(SCOPE, command!, words, { agentRoot: false, cwd, env: withDesktopEnv(process.env, session.env) });
+      spawned = this.#core.procs.spawn(SCOPE, command!, words, { agentRoot: false, cwd, env: withDesktopEnv(process.env, session.env), ...(session.kind === 'session' ? { showWindow: true } : {}) });
     } catch (error) {
       throw refused(`${program} did not start: ${messageOf(error)}`, { threadId });
     }
@@ -421,9 +454,11 @@ export class VirtualDesktops {
 
   async stop({ threadId }: RpcParams<'desktop.stop'>, connection?: Connection): Promise<RpcResult<'desktop.stop'>> {
     this.#thread(threadId, connection, true);
+    const broker = this.computerUse.close(threadId, 'asked');
     await this.#starting.get(threadId)?.promise.catch(() => {});
     const session = this.#sessions.get(threadId);
-    if (!session) return { stopped: false };
+    const hadBroker = await broker;
+    if (!session) return { stopped: hadBroker };
     await this.#teardown(threadId, session, 'asked');
     return { stopped: true };
   }
@@ -513,6 +548,7 @@ export class VirtualDesktops {
     if (starting) this.#cancel(starting);
     const session = this.#sessions.get(threadId);
     if (session) this.#track(this.#teardown(threadId, session, 'its conversation was archived'));
+    this.#track(this.computerUse.release(threadId));
   }
 
   /** The core stops: every desktop with it, those still starting included. */
@@ -522,6 +558,7 @@ export class VirtualDesktops {
     for (const start of starting) this.#cancel(start);
     await Promise.allSettled(starting.map(start => start.promise));
     for (const [threadId, session] of this.#sessions) this.#track(this.#teardown(threadId, session, 'Boite stopped'));
+    this.#track(this.computerUse.closeAll());
     await Promise.allSettled(this.#stops);
   }
 
@@ -565,11 +602,27 @@ export class VirtualDesktops {
     }
   }
 
+  /**
+   * Windows: a desktop made for the other backend goes before anything uses it.
+   * The user's own desktop must never outlive Codex Computer Use, or agent-desktop
+   * would act on it without an approval card; a hidden desktop is out of the
+   * broker's sight once Codex Computer Use takes over.
+   */
+  async #dropStale(threadId: string): Promise<void> {
+    const session = this.#sessions.get(threadId);
+    if (!session || (session.kind !== 'windows' && session.kind !== 'session')) return;
+    // A teardown already running: wait for it, so no caller meanwhile sees the old desktop.
+    if (session.stopping) { await session.stopped?.catch(() => {}); return; }
+    if ((session.kind === 'session') === await this.computerUse.active()) return;
+    if (this.#sessions.get(threadId) === session && !session.stopping) await this.#teardown(threadId, session, 'its desktop backend changed');
+  }
+
   async #session(thread: ThreadSummary, width?: number, height?: number): Promise<Session> {
     // Before an open desktop is reused: one started before the protection came on would run programs outside it.
     if (this.#core.procs.protection.policy(thread.id)) {
       throw refused('this conversation runs under execution protection: what its desktop starts would run outside it', { threadId: thread.id });
     }
+    await this.#dropStale(thread.id);
     const open = this.#sessions.get(thread.id);
     if (open && !open.stopping) return open;
     if (this.#closed) throw refused('Boite is stopping', { threadId: thread.id });
@@ -654,17 +707,17 @@ export class VirtualDesktops {
     let hidden: HiddenDesktop | undefined;
     try {
       // Before its folders, so they inherit it.
-      if (backend.kind === 'windows') backend.desktops.privateFolder(dir);
+      if (backend.kind === 'windows' || backend.kind === 'session') backend.desktops.privateFolder(dir);
       for (const sub of ['agent-desktop', 'logs']) mkdirSync(join(dir, sub), { mode: 0o700 });
       hidden = backend.kind === 'windows' ? backend.desktops.create(`boite-${id.slice(0, 16)}`) : undefined;
       if (starting.cancelled || this.#closed || this.#core.threads.require(threadId).archived) throw new Error(CANCELLED);
-      const display = hidden?.name ?? 'background';
+      const display = hidden?.name ?? (backend.kind === 'session' ? 'session' : 'background');
       const session: Session = {
         id, kind: backend.kind, dir, display, width: hidden?.width ?? 0, height: hidden?.height ?? 0, startedAt: Date.now(),
-        env: sharedDesktopEnv(dir, id), stack: [], ...(hidden ? { hidden } : {}), ...(backend.kind === 'windows' ? { desktops: backend.desktops } : {}), apps: [], launches: new Set(), stopping: false,
+        env: sharedDesktopEnv(dir, id), stack: [], ...(hidden ? { hidden } : {}), ...(backend.kind === 'windows' || backend.kind === 'session' ? { desktops: backend.desktops } : {}), apps: [], launches: new Set(), stopping: false,
       };
       this.#sessions.set(threadId, session);
-      this.#core.logs.info(backend.kind === 'windows' ? `Started hidden desktop ${display}` : 'Started a background desktop', { source: 'desktop', event: 'desktop.start', threadId, data: { display, kind: backend.kind } });
+      this.#core.logs.info(backend.kind === 'windows' ? `Started hidden desktop ${display}` : backend.kind === 'session' ? 'Started a desktop on the user\'s session' : 'Started a background desktop', { source: 'desktop', event: 'desktop.start', threadId, data: { display, kind: backend.kind } });
       return session;
     } catch (error) {
       hidden?.close();

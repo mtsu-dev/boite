@@ -1251,6 +1251,7 @@ Real-provider tests use CLI logins and spend tokens. Run selected cases from
 | `BOITE_E2E_COUNCIL=1` | `test/council.live.test.ts`: one [council](council.md) round with real models behind a Douane gateway, in a folder without git; `BOITE_E2E_COUNCIL_PROXY_URL` is the gateway's API URL, `BOITE_E2E_COUNCIL_PROXY_KEY` its key, `BOITE_E2E_COUNCIL_MODELS` the members |
 | `BOITE_E2E_COLD_WAKE=1` | `test/cold-wake.live.test.ts`: one [cold wake of a mochi](context.md#a-mochis-cold-wake) on Claude behind a Douane gateway, more than an hour long; `BOITE_E2E_COLD_WAKE_PROXY_URL` and `BOITE_E2E_COLD_WAKE_PROXY_KEY` as for the council, `BOITE_E2E_COLD_WAKE_VARIANT` `plain` or `compact`, one process each, run together |
 | `BOITE_E2E_CODEX=1` | `test/codex.live.test.ts`: app-server turn and resume |
+| `BOITE_E2E_CODEX_CU=1` | `test/codex-computer-use.live.test.ts`, Windows and macOS: the ChatGPT app's [Codex Computer Use](desktop.md#codex-computer-use) lists apps, opens Calculator (Notepad on Windows), reads its state, clicks one button and stops; it acts on the real screen |
 | `BOITE_E2E_PI=1` | `test/pi.live.test.ts`: turn and resume |
 | `BOITE_E2E_INSTALLS=1` | `test/shipped-installs.live.test.ts`: pinned Codex/OpenCode downloads and versions |
 | `BOITE_E2E_PLUGIN_INSTALL=1` | `test/plugins.install.live.test.ts`: native plugin install/version/uninstall |

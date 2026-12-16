@@ -11,6 +11,7 @@ import { windowsKeepAwake } from './keep-awake.ts';
 import { firewallAllow, firewallQuery } from './firewall.ts';
 import { WindowsExecutionBoundary } from './protected.ts';
 import { treeKill } from './tree-kill.ts';
+import { windowsCodeSignature } from '../code-signature.ts';
 
 export const platform: ProcessPlatform = {
   protectedExecution: new WindowsExecutionBoundary(),
@@ -20,6 +21,7 @@ export const platform: ProcessPlatform = {
   // bun:ffi and the WinRT capture objects load with the first `boite window`, never at startup.
   windowCapture: async () => (await import('./window-capture.ts')).loadWindowCapture(),
   hiddenDesktops: async () => (await import('./hidden-desktop.ts')).hiddenDesktops,
+  codeSignature: (path, signer, run) => windowsCodeSignature(path, signer, run),
   retain(events, protections) {
     jobs.retainJobs(events);
     guard.retainGuard(protections);

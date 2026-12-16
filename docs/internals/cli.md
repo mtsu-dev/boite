@@ -297,6 +297,17 @@ agent's own tools and `stop` ends it; archiving the conversation stops it too.
 Nothing reaches the user's screen, keyboard or speakers. Details and limits are
 in [desktop.md](desktop.md).
 
+On Windows and macOS, with the owner's `codexComputerUse` setting on (an
+experiment) and the ChatGPT app's Computer Use installed, the backend is
+[Codex Computer Use](desktop.md#codex-computer-use) instead: `status` and
+`help` name it, the words become its tools (`list-apps`, `app-state` or
+`window-state`, `click`, `type`, `key`, `scroll`, `drag`, `set-value`,
+`secondary-action`, `launch`, `activate`, each with `--json-args '<json>'`),
+screenshots are saved as files whose paths are printed, and each app it uses
+asks the owner on a permission card. On Windows it takes the mouse and
+keyboard while a command runs. A command may wait on that card, so desktop
+requests time out after 11 minutes.
+
 ## Pull requests linked to a conversation
 
 `boite pr link <url>` verifies a GitHub pull request and saves its link in the

@@ -26,7 +26,7 @@ import type { Settings } from './settings.ts';
  * feature leaves this list once nothing reads its id: an app or a core that
  * hears an id it does not know drops it.
  */
-export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design'] as const;
+export const EXPERIMENT_IDS = ['resident-agents', 'draft-backdrop', 'contacts', 'teams', 'auto-goal', 'session-import', 'background-compaction', 'device-stream', 'work-details', 'design', 'codex-computer-use'] as const;
 export type ExperimentId = (typeof EXPERIMENT_IDS)[number];
 
 /**
@@ -68,6 +68,7 @@ export const EXPERIMENT_STAGES: Record<ExperimentId, FeatureStage> = {
   'device-stream': 'nightly',
   'work-details': 'nightly',
   design: 'nightly',
+  'codex-computer-use': 'nightly',
 };
 
 /**
@@ -85,6 +86,7 @@ export const EXPERIMENT_SETTINGS = {
   'auto-goal': 'autoGoals',
   'background-compaction': 'backgroundCompaction',
   'device-stream': 'deviceStream',
+  'codex-computer-use': 'codexComputerUse',
 } as const satisfies Partial<Record<ExperimentId, keyof Settings>>;
 export type SettingExperimentId = keyof typeof EXPERIMENT_SETTINGS;
 export type ExperimentalSetting = (typeof EXPERIMENT_SETTINGS)[SettingExperimentId];

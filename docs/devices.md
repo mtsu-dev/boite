@@ -116,6 +116,22 @@ sudo apt install xvfb dbus-daemon at-spi2-core openbox
 Windows and macOS need nothing installed. The desktop stops when the agent
 stops it, when you archive the conversation, or when Boite stops.
 
+### Codex Computer Use
+
+On Windows and macOS, the agent can drive your apps through Codex Computer Use,
+which comes with the ChatGPT desktop app, instead of the virtual desktop. It
+is an [experiment](experiments.md#codex-computer-use).
+
+1. In the ChatGPT app, install and turn on Computer Use.
+2. In Boite, Settings, Experiments, turn on Codex Computer Use.
+
+Every agent uses it, whatever its model. The first time an agent acts on an
+app, a card in the conversation asks you to allow it. Apps the agent opens
+show on your screen. On Windows the agent takes the mouse and keyboard while
+it acts and gives them back 15 seconds after its last command, or when its
+turn ends. When the ChatGPT app or its Computer Use is missing, the agent keeps
+the virtual desktop.
+
 ## Limits
 
 - Devices are those of the conversation's own machine. A phone plugged into

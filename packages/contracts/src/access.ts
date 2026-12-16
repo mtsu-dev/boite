@@ -525,6 +525,9 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['desktop.run', 'a program on that desktop, as its shell would start it, kept past the turn until the desktop stops'],
   ['desktop.stop', 'stopping its own conversation\'s desktop and what runs on it'],
   ['desktop.tool', 'the path of the pinned agent-desktop Boite installs for its desktop commands, which it could download itself'],
+  // Codex Computer Use runs in the core, in the user's session, where the agent's sandboxed shell cannot reach it; it
+  // only runs with the owner's codexComputerUse setting on, and every app the broker asks to use is the owner's card.
+  ['desktop.computerUse', 'one Codex Computer Use action for its own conversation, with the owner\'s setting on and each app approved on a card; never another conversation\'s broker'],
   // windows.frame stays with the owner and paired devices: the stream is for the person watching, a screenshot gives
   // the agent the window. windows.consent, windows.allowlist and windows.revoke are the owner's: the agent asks, never answers.
   // devices.stream and devices.clipboard stay with the owner and paired devices: the video is for the person
