@@ -88,8 +88,8 @@ export function threadSnapshot(core: Core, thread: ThreadSummary, after: string 
   core.bus.flush();
   const key = optionsKey(options);
   const known = options.sync && options.sync !== true ? options.sync : undefined;
-  const canCache = !core.journal.hasOpenMessagesFor(thread.id);
-  const stamp = options.sync && canCache ? core.journal.threadStamp(thread.id) : null;
+  const canCache = options.sync && !core.journal.db.inTransaction && !core.journal.hasOpenMessagesFor(thread.id);
+  const stamp = canCache ? core.journal.threadStamp(thread.id) : null;
   const cacheKey = `${thread.id}\0${key}`;
   if (known && after !== undefined && stamp !== null) {
     const cached = proofCaches.get(core.journal)?.get(cacheKey);

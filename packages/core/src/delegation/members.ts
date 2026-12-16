@@ -1,5 +1,6 @@
 import { delegationNeeds, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
+import { VISIBLE_THREAD_ROWS } from '../journal/thread-rows.ts';
 import { withLoad } from '../threads/records.ts';
 import { pendingChildFollowUp, taskTurn } from './completion.ts';
 import { restartCuts } from './restart-cut.ts';
@@ -54,38 +55,39 @@ export function remoteChildBusy(record: RemoteChild): boolean {
     || ['queued', 'running', 'waiting'].includes(state.thread.status) || state.thread.backgroundWait?.state === 'waiting';
 }
 
-const childQuestionCache = new WeakMap<Core, { key: string; byParent: Map<string, { threadId: string; title: string }[]> }>();
+type ChildQuestions = Map<string, { threadId: string; title: string }[]>;
+const questionBatches = new WeakMap<Core, ChildQuestions>();
 
-function localChildQuestionsByParent(core: Core): Map<string, { threadId: string; title: string }[]> {
+/** Share one question lookup only while building a synchronous page of summaries. */
+export function withChildQuestions<T>(core: Core, read: () => T): T {
+  if (questionBatches.has(core)) return read();
+  questionBatches.set(core, localChildQuestionsByParent(core));
+  try { return read(); }
+  finally { questionBatches.delete(core); }
+}
+
+function localChildQuestionsByParent(core: Core): ChildQuestions {
   const ids = [...new Set(core.threads.listQuestions().map(question => question.threadId))];
-  if (ids.length === 0) return new Map();
-  const key = ids.join('\0');
-  const cached = childQuestionCache.get(core);
-  if (cached && cached.key === key) return cached.byParent;
-  const byParent = new Map<string, { threadId: string; title: string }[]>();
+  const byParent: ChildQuestions = new Map();
+  if (!ids.length) return byParent;
+  // Keep the order of the first unanswered question in each conversation.
   const rows = core.journal.db.query(
-    `SELECT id, parent_thread_id, title FROM threads
-      WHERE id IN (SELECT value FROM json_each(?))
-        AND archived = 0
-        AND parent_thread_id IS NOT NULL
-        AND id NOT IN (SELECT thread_id FROM thread_deletions)
-        AND (project_id IS NULL OR project_id NOT IN (SELECT id FROM projects WHERE removed_at IS NOT NULL))`,
+    `SELECT child.id, child.parent_thread_id, child.title FROM json_each(?) AS question
+      JOIN (SELECT id, parent_thread_id, title ${VISIBLE_THREAD_ROWS}
+            AND archived = 0 AND parent_thread_id IS NOT NULL) AS child ON child.id = question.value
+      ORDER BY question.key`,
   ).all(JSON.stringify(ids)) as { id: string; parent_thread_id: string; title: string }[];
   for (const row of rows) {
     const list = byParent.get(row.parent_thread_id);
     if (list) list.push({ threadId: row.id, title: row.title });
     else byParent.set(row.parent_thread_id, [{ threadId: row.id, title: row.title }]);
   }
-  childQuestionCache.set(core, { key, byParent });
-  queueMicrotask(() => {
-    if (childQuestionCache.get(core)?.byParent === byParent) childQuestionCache.delete(core);
-  });
   return byParent;
 }
 
 /** Questions in a child's own conversation that its parent needs to see. */
 export function childQuestions(core: Core, rootId: string): NonNullable<ThreadSummary['subagentQuestions']> {
-  const local = localChildQuestionsByParent(core).get(rootId) ?? [];
+  const local = (questionBatches.get(core) ?? localChildQuestionsByParent(core)).get(rootId) ?? [];
   const remote = core.delegation.remote.members(rootId, true).filter(agent => !agent.thread.archived && agent.needsInput?.some(input => input.kind === 'question'))
     .map(agent => ({ threadId: agent.thread.id, title: agent.thread.title, machine: agent.machine! }));
   return [...local, ...remote];

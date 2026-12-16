@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
 
-const BUMP_SQL = (col: string) =>
-  `INSERT INTO temp._thread_rev (thread_id, rev) VALUES (${col}, 1)
+const bump = (key: string) =>
+  `INSERT INTO _thread_rev (thread_id, rev) VALUES (${key}, 1)
    ON CONFLICT(thread_id) DO UPDATE SET rev = rev + 1`;
+const SETTINGS = '__settings__';
 
 /**
  * Installs an in-memory `TEMP TABLE` and `TEMP TRIGGER`s that increment a
@@ -18,34 +19,29 @@ export function installThreadVersionTriggers(db: Database): void {
       thread_id TEXT PRIMARY KEY,
       rev INTEGER NOT NULL
     );
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_msg_ins AFTER INSERT ON messages BEGIN ${BUMP_SQL('NEW.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_msg_upd AFTER UPDATE ON messages BEGIN ${BUMP_SQL('NEW.thread_id')}; ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_msg_del AFTER DELETE ON messages BEGIN ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_turn_ins AFTER INSERT ON turns BEGIN ${BUMP_SQL('NEW.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_turn_upd AFTER UPDATE ON turns BEGIN ${BUMP_SQL('NEW.thread_id')}; ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_turn_del AFTER DELETE ON turns BEGIN ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_blob_ins AFTER INSERT ON part_blobs BEGIN ${BUMP_SQL('NEW.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_blob_upd AFTER UPDATE ON part_blobs BEGIN ${BUMP_SQL('NEW.thread_id')}; ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_blob_del AFTER DELETE ON part_blobs BEGIN ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_prev_ins AFTER INSERT ON media_previews BEGIN ${BUMP_SQL('NEW.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_prev_upd AFTER UPDATE ON media_previews BEGIN ${BUMP_SQL('NEW.thread_id')}; ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_prev_del AFTER DELETE ON media_previews BEGIN ${BUMP_SQL('OLD.thread_id')}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_set_ins AFTER INSERT ON settings BEGIN ${BUMP_SQL("'__settings__'")}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_set_upd AFTER UPDATE ON settings BEGIN ${BUMP_SQL("'__settings__'")}; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS _tr_set_del AFTER DELETE ON settings BEGIN ${BUMP_SQL("'__settings__'")}; END;
   `);
+  for (const table of ['messages', 'turns', 'part_blobs', 'media_previews', 'settings']) {
+    for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+      const key = table === 'settings' ? `'${SETTINGS}'` : event === 'DELETE' ? 'OLD.thread_id' : 'NEW.thread_id';
+      db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS _rev_${table}_${event} AFTER ${event} ON ${table}
+        BEGIN ${bump(key)}; END`);
+    }
+    // A row moving between threads changes both histories. Ordinary updates only bump once.
+    if (table !== 'settings') db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS _rev_${table}_move
+      AFTER UPDATE OF thread_id ON ${table} WHEN OLD.thread_id IS NOT NEW.thread_id
+      BEGIN ${bump('OLD.thread_id')}; END`);
+  }
 }
 
 /** In-connection write counter for `settings`, plus external `data_version`. */
 export function settingsStamp(db: Database): string {
-  const row = db.query("SELECT COALESCE((SELECT rev FROM temp._thread_rev WHERE thread_id = '__settings__'), 0) AS rev, (SELECT data_version FROM pragma_data_version) AS dv").get() as { rev: number; dv: number };
-  return `${row.rev}:${row.dv}`;
+  return threadContentStamp(db, SETTINGS);
 }
 
 /**
  * Exact content stamp for one thread: its in-connection mutation revision plus
- * SQLite's external-writer `data_version`. Unrelated writes to other threads
- * never invalidate this stamp.
+ * SQLite's external-writer `data_version`. Writes to other threads on the
+ * same connection leave this stamp alone.
  */
 export function threadContentStamp(db: Database, threadId: string): string {
   const row = db.query('SELECT COALESCE((SELECT rev FROM temp._thread_rev WHERE thread_id = ?), 0) AS rev, (SELECT data_version FROM pragma_data_version) AS dv').get(threadId) as { rev: number; dv: number };

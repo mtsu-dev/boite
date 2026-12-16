@@ -14,6 +14,8 @@ import { checkMoveCommit, inspectMoveProject, MOVE_CHUNK_BYTES, moveCandidates, 
 import { withLoad } from './records.ts';
 
 const OUT = 'thread-machine-out:';
+const PENDING_MOVES = `FROM settings WHERE key >= 'thread-machine-out:' AND key < 'thread-machine-out;'
+  AND json_valid(value) AND json_extract(value, '$.view.status') IN ('waiting', 'moving', 'confirming')`;
 const RETRY_MS = 15_000;
 
 interface Outgoing { id: string; view: ThreadMachineMove }
@@ -54,16 +56,7 @@ export class ThreadMachineMoves {
   #hasPending(): boolean {
     if (this.receiver.hasPending()) return true;
     if (this.core.journal.isClosed()) return false;
-    const rows = this.core.journal.db
-      .query("SELECT key, value FROM settings WHERE key >= 'thread-machine-out:' AND key < 'thread-machine-out;'")
-      .all() as { key: string; value: string }[];
-    for (const row of rows) {
-      try {
-        const status = (JSON.parse(row.value) as Outgoing | undefined)?.view?.status;
-        if (status === 'waiting' || status === 'moving' || status === 'confirming') return true;
-      } catch { /* ignore malformed entry */ }
-    }
-    return false;
+    return this.core.journal.db.query(`SELECT 1 ${PENDING_MOVES} LIMIT 1`).get() !== null;
   }
 
   #arm(): void {
@@ -233,7 +226,7 @@ export class ThreadMachineMoves {
 
   async #tick(): Promise<void> {
     await this.receiver.sweep();
-    const records = this.core.journal.db.query("SELECT key, value FROM settings WHERE key >= 'thread-machine-out:' AND key < 'thread-machine-out;' AND json_extract(value, '$.view.status') IN ('waiting', 'moving', 'confirming')").all() as { key: string }[];
+    const records = this.core.journal.db.query(`SELECT key ${PENDING_MOVES}`).all() as { key: string }[];
     for (const { key } of records) {
       if (this.core.stopping) return;
       const threadId = key.slice(OUT.length);

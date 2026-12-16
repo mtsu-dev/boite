@@ -64,10 +64,7 @@ export class LoopWatch {
   #arm(delayMs: number): void {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#currentMs = delayMs;
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
-      this.#tick();
-    }, delayMs);
+    this.#timer = setTimeout(() => this.#tick(), delayMs);
     this.#timer.unref?.();
   }
 
@@ -109,7 +106,7 @@ export class LoopWatch {
       this.#quietTicks += 1;
     }
     const nextMs = this.#adaptive && this.#quietTicks >= 3 ? this.tickMs * 5 : this.tickMs;
-    this.#arm(nextMs);
+    if (this.#timer !== null) this.#arm(nextMs);
   }
 }
 

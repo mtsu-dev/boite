@@ -129,7 +129,7 @@ export class Journal {
   }
 
   flushDeltas(): void { this.stream.flushDeltas(); }
-  flushDeltasFor(threadId: string): void { this.stream.flushDeltasFor(threadId); }
+  flushDeltasFor(threadId: string): void { this.stream.flushDeltas(threadId); }
   persistMessages(): void { this.stream.persistMessages(); }
 
   /**

@@ -181,7 +181,8 @@ export class ThreadStore {
   // -- reads ----------------------------------------------------------------
 
   list(params: { projectId?: ThreadId; includeArchived?: boolean }): ThreadSummary[] {
-    return this.#core.journal.withSettingsBatch(() => this.#core.journal.listThreads(params.projectId, { includeArchived: params.includeArchived === true }).map((thread) => this.#withLoad(thread)));
+    return this.listLog.readBatch(() => this.#core.journal.listThreads(params.projectId, { includeArchived: params.includeArchived === true })
+      .map(thread => this.#withLoad(thread)));
   }
 
   require(threadId: ThreadId): ThreadSummary {

@@ -109,36 +109,12 @@ export class StreamBuffer {
     this.#armDeltaTimer();
   }
 
-  flushDeltas(): void {
-    if (this.#deltaTimer !== null) {
-      clearTimeout(this.#deltaTimer);
-      this.#deltaTimer = null;
-    }
-    if (this.#deltas.size === 0 || this.#journal.isClosed()) return;
-    const items = [...this.#deltas.values()];
-    this.#deltas.clear();
-    const stored: PendingDelta[] = [];
-    for (const item of items) {
-      if (this.#open.has(item.messageId)) this.#appendToPart(item.messageId, item.partIndex, item.text);
-      else stored.push(item);
-    }
-    if (stored.length === 0) return;
-    try {
-      this.#db.transaction(() => {
-        for (const item of stored) this.#appendToPart(item.messageId, item.partIndex, item.text);
-      })();
-    } catch (error) {
-      this.#requeue(stored);
-      throw error;
-    }
-  }
-
-  /** Flushes only deltas queued for `threadId`, leaving other active streams untouched. */
-  flushDeltasFor(threadId: string): void {
+  /** A snapshot drains its own thread only. Commits drain every stream. */
+  flushDeltas(threadId?: string): void {
     if (this.#deltas.size === 0 || this.#journal.isClosed()) return;
     const items: PendingDelta[] = [];
     for (const [key, item] of this.#deltas) {
-      if (item.threadId !== threadId) continue;
+      if (threadId !== undefined && item.threadId !== threadId) continue;
       items.push(item);
       this.#deltas.delete(key);
     }
