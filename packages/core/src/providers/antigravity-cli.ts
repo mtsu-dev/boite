@@ -40,6 +40,8 @@ export function resolveAgy(core: Core, provider: ProviderDescriptor, command: st
 }
 
 export function attachedAgy(core: Core): string | null {
+  // Provider discovery can finish after a crashed core has closed its journal.
+  if (core.journal.isClosed()) return null;
   const path = core.journal.getSetting(AGY_CLI);
   return typeof path === 'string' ? resolveLaunch(profile(path))?.executable ?? null : null;
 }
