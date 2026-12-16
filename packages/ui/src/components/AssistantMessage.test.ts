@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { proofPart, type Message } from '@boite/contracts';
+import { messageSearchTerms, proofPart, type Message } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
-import { findRanges } from '../lib/find';
+import { findRanges, paintMessageSearch } from '../lib/find';
 import { Store } from '../lib/store.svelte';
 import { workspace } from '../lib/workspace.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
@@ -538,7 +538,7 @@ test('choices the agent made unasked are one note under the whole answer once it
   message.parts = [
     { type: 'text', text: `${fence}\n\nI made the export faster.` },
     { type: 'tool', toolId: 'tool', name: 'Bash', status: 'done', input: { command: 'bun test' }, output: 'ok' },
-    { type: 'text', text: 'Tests pass.\n\n```decisions\nSkipped the Windows run | Run it on Windows too\n```' }
+    { type: 'text', text: 'Tests pass.\n\n```decisions\nSkipped the Windows run | Run it on [Windows](https://example.com/ci) too\n```' }
   ];
   show(store, message);
   // While the answer is written its fences stay where they stand, and no note is drawn yet.
@@ -556,6 +556,10 @@ test('choices the agent made unasked are one note under the whole answer once it
   // A choice with no other reading has nothing to press.
   const others = [...document.querySelectorAll<HTMLButtonElement>('[data-testid=unasked-choice-other]')];
   expect(others.map(button => button.textContent)).toEqual(['Drop CSV, keep JSON only', 'Run it on Windows too']);
+  // A link in a reading is its words: a press on them takes the reading, it never opens a page.
+  expect(others[1]!.querySelector('a')).toBeNull();
+  // Search reaches the note as it reaches the answer, so its words light up too.
+  expect(note.contains(paintMessageSearch(document.body, messageSearchTerms('warm start'))?.startContainer ?? null)).toBe(true);
   const sent = vi.spyOn(store, 'send');
   store.composerStates[message.threadId] = { text: 'Also:', attachments: [], queued: [], sending: false, paused: false };
   others[0]!.click();

@@ -11,6 +11,10 @@
    * in the composer for the user to send or change.
    */
   let { choices, onpick }: { choices: readonly UnaskedChoice[]; onpick: (other: string) => void } = $props();
+
+  // The whole reading is the button: a link inside it would open a page on the same press. The
+  // renderer escapes raw HTML, so every `<a>` here is one it made.
+  const unlinked = (text: string) => inline(text, false).replace(/<a\b[^>]*>|<\/a>/g, '');
 </script>
 
 <section class="choices" data-testid="unasked-choices" aria-label={strings.chat.choices.title}>
@@ -24,7 +28,7 @@
           <button type="button" class="other" data-testid="unasked-choice-other"
             title={strings.chat.choices.takeOther} aria-label={fill(strings.chat.choices.prompt, { other })}
             onclick={() => onpick(other)}>
-            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="other-text">{@html inline(other, false)}</span>
+            <CornerDownRight size={13} strokeWidth={1.75} aria-hidden="true" /><span class="other-text">{@html unlinked(other)}</span>
           </button>
         {/if}
       </li>

@@ -127,7 +127,7 @@ export function messageSearchPosition(message: Message, terms: MessageSearchTerm
  * Marks a search's words in a row's text and returns the first, for the caller to bring into view: a long message
  * opens at its top, its words screens below. A part inside another matched part is read once, with it.
  */
-export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"]'): Range | null {
+export function paintMessageSearch(root: HTMLElement, terms: MessageSearchTerm[], selector = '[data-testid="text-part"], .part[data-kind="text"], .part[data-kind="choices"]'): Range | null {
   const ranges: Range[] = [];
   for (const part of root.querySelectorAll(selector)) {
     const outer = part.parentElement?.closest(selector);
