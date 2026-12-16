@@ -496,6 +496,8 @@ test('retained child activity, protected input and undelivered family results ke
   const childProcess = harness.core.procs.spawn(child.id, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: f.checkout });
   try { expect(await service.sweep()).toBe(0); }
   finally { harness.core.procs.killTree(child.id); await childProcess.exited; }
+  // On Windows the registry can still count the child until its native exit event arrives.
+  await harness.core.procs.waitForExit(child.id);
   await f.client.call('threads.focus', { threadId: null, protectedThreadIds: [child.id] });
   expect(await service.sweep()).toBe(0);
   await f.client.call('threads.focus', { threadId: child.id, protectedThreadIds: [child.id] });
