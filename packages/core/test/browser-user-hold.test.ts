@@ -54,4 +54,5 @@ test('only the owner or a paired device says a person opened or closed the tab',
   expect(callerAction({ kind: 'open', url: 'https://a.example/', reuse: true, manual: true }, 'plugin')).toEqual({ kind: 'open', url: 'https://a.example/', reuse: true });
   expect(callerAction({ kind: 'close', manual: true }, 'owner')).toEqual({ kind: 'close', manual: true });
   expect(callerAction({ kind: 'close', manual: true }, 'session')).toEqual({ kind: 'close', manual: true });
+  for (const bad of [null, undefined, 'close']) expect(callerAction(bad as never, 'agent')).toBe(bad as never);
 });

@@ -50,7 +50,8 @@ export function keepOffUserTab(held: { id: string; userAt?: number }, action: Br
  * the tab the user is typing in by claiming to be them.
  */
 export function callerAction(action: BrowserAction, principal: Principal): BrowserAction {
-  if (principal === 'owner' || principal === 'session' || !('manual' in action)) return action;
+  // A malformed action goes on as sent, to the command's own refusal naming it.
+  if (principal === 'owner' || principal === 'session' || typeof action !== 'object' || action === null || !('manual' in action)) return action;
   const { manual: _claimed, ...rest } = action;
   return rest as BrowserAction;
 }
