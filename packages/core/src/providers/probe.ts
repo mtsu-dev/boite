@@ -1,6 +1,6 @@
 import { accountProvider, isAgyCli, requireAgy } from './antigravity-cli.ts';
 import { providerOffFailure } from '../policy.ts';
-import type { AccountId, ModelInfo, ProviderId, RpcEvents, RpcParams, RpcResult, ThreadId } from '@boite/contracts';
+import { subscriptionProxyOnly, subscriptionProxyName, SUBSCRIPTION_PROXY_KIND_PROVIDERS, type AccountId, type ModelInfo, type ProviderId, type RpcEvents, type RpcParams, type RpcResult, type ThreadId } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { discardProbes, forgetProbes, getDriver, holdModels, probedModelsOf, probeModels, readModelsOf, refreshProbes, rememberExternalModels, settleRefresh } from '../drivers/index.ts';
 import { launchTemp, type LaunchTemp } from '../drivers/launch-temp.ts';
@@ -53,6 +53,8 @@ async function probeProvider(
 
   if (isAgyCli(account)) requireAgy(core, provider);
   const proxyModels = await readSubscriptionProxyModels(core, provider);
+  // An agent that runs behind the gateway alone has nothing to list, and nothing to start, without it.
+  if (proxyModels === null && subscriptionProxyOnly(provider)) throw refused(gatewayOnly(provider.id, provider.name), { providerId: provider.id });
   const checkMoved = moved === undefined ? undefined : () => { if (moved()) throw new CatalogMoved(); };
   if (proxyModels !== null) return probeThroughGateway(core, provider, accountId, isCurrent, cleanups, natives, proxyModels, model, checkMoved, identity, wholeList);
   try {
@@ -83,6 +85,12 @@ async function probeProvider(
   }
 }
 
+/** Why an agent that runs behind a subscription proxy alone lists nothing: which gateway it needs. */
+function gatewayOnly(providerId: ProviderId, name: string): string {
+  const kinds = Object.entries(SUBSCRIPTION_PROXY_KIND_PROVIDERS).filter(([, ids]) => ids.includes(providerId)).map(([kind]) => subscriptionProxyName(kind as keyof typeof SUBSCRIPTION_PROXY_KIND_PROVIDERS));
+  return `${name} runs only through ${kinds.join(' or ') || 'a subscription proxy'}; turn it on in Settings to list its model`;
+}
+
 /**
  * The agent's program or model configuration changed while it answered: what
  * it read is not published, cached or saved, and one read starts again.
@@ -109,22 +117,24 @@ async function probeThroughGateway(
   wholeList = false,
 ): Promise<{ result: RpcResult<'providers.probe'>; partial: boolean }> {
   const lane = JSON.stringify([provider.id, accountId]);
+  const proxyOnly = subscriptionProxyOnly(provider);
   let native: ModelInfo[] | null = null;
   try { native = (await probeNative(core, provider, accountId, cleanups, model, checkMoved, identity)).models; }
   catch (error) {
-    if (error instanceof CatalogMoved) throw error;
+    if (error instanceof CatalogMoved || proxyOnly) throw error;
     core.logs.record('warn', logMessageOf(error), { source: provider.id, event: 'provider.probeFailed', threadId: probeThreadId(provider.id, accountId) });
   }
   if (!isCurrent()) throw refused('the subscription proxy changed during discovery; refresh models');
   // A native read that failed while the agent changed is read again too, before the fallback is published.
   checkMoved?.();
-  if (native !== null && (model === undefined || wholeList)) {
+  if (!proxyOnly && native !== null && (model === undefined || wholeList)) {
     natives.set(lane, native);
     try { saveNativeList(core, provider.id, accountId, native); }
     catch (error) { core.log('warn', `saving the ${provider.id} agent list: ${logMessageOf(error)}`); }
   }
   const kept = native ?? natives.get(lane) ?? readNativeList(core, provider.id, accountId) ?? readLegacyNativeList(core, provider.id, accountId);
-  const models = mergeProxyModels(kept ?? [], proxyModels, provider.protocol);
+  // The gateway's reading is the whole list of an agent that runs behind it alone: whatever the agent says it knows stays out.
+  const models = proxyOnly ? proxyModels : mergeProxyModels(kept ?? [], proxyModels, provider.protocol);
   const probedAt = Date.now();
   rememberExternalModels(provider.protocol, provider.id, accountId, models);
   core.bus.emit('providers.probed', { providerId: provider.id, accountId, models, probedAt });

@@ -18,6 +18,7 @@ whole. A queued turn keeps what it was accepted with.
 | Codex | `turn/settings/update`, from the next request | same request, as the service tier |
 | ACP agents | `session/set_config_option`, as the agent applies it | none in the protocol |
 | pi | `set_thinking_level`, from the next model call | none |
+| dsh | `agent.model.select`, from the next model call | none |
 | Grok, Muse, Antigravity | next turn | next turn |
 
 Checked on 2026-10-07. Claude CLI 2.1.291: the tool hooks of the same turn
@@ -63,6 +64,37 @@ model-switch path. Changing accounts starts a fresh session on the new
 account, with context from the journal, and keeps the session left: each
 account of a thread holds at most one ([switching back](#switching-back)). When the account signs out or is removed, the next turn waits for
 [the user to reconnect or choose an account](accounts.md#a-conversation-stays-on-its-account).
+
+## Agent requests
+
+`agent.model` changes the next selection on the same account. A request
+uses the current model catalog, keeps a compatible speed and defaults to
+the new model's own effort. The caller can name itself, a direct delegate
+or another thread in its local coordination directory. A mochi's allowed
+routes still apply. The general picker method stays closed to agents.
+
+The core and fake client share `AgentModelRequests`. They hold one request
+per target in memory until the source and any running target have succeeded.
+A card in the source asks the owner to approve once, decline, or allow the
+same source to change this target again. Only self and direct delegates can
+get that grant. The parent and child can each hold a grant for the child.
+Agent changes preserve both grants. A manual selection on the child revokes
+both, while a manual selection on the parent revokes the parent's grant.
+Dropping speed or risking a warm cache always needs a new approval.
+A restart drops requests and grants.
+
+At settlement and again at approval, the core checks reach, account,
+selection revision, latest turn and last user message on both sides.
+A later conversation turn (including compaction), a correction within the
+same turn or a stop cancels the request. A cache keepalive leaves the
+conversation snapshot intact. An approval during a ping waits for settlement
+and goes through the checks again. A failed or stopped ping, including one
+interrupted to deliver a result, cancels the pending change before settlement.
+An already stopped or failed target can receive a new request without
+resuming its last turn.
+The synchronous write uses the thread store without automatic quota resume.
+The card answer never enters the prompt queue. The next turn records the
+ordinary switch divider.
 
 ## Provider defaults
 

@@ -55,6 +55,7 @@ new mode, in the same conversation.
 | OpenCode, Grok and other ACP agents | Boite picks the agent's own mode with the same meaning. An agent that has no such mode runs the turn anyway. |
 | Antigravity | No limits uses the agent's own option to skip permissions. |
 | pi | No Permissions chip. pi never asks, so no mode can hold it back. |
+| DeepSeek Harness | Ask first starts read-only. Plan mode rejects requests to write. Even No limits keeps the agent inside the project and its own account for file changes. |
 
 ## Approve a request
 

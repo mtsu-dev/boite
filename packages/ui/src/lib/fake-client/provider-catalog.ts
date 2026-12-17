@@ -1,5 +1,6 @@
 /** The provider list, its reload and dry run, and the model catalog a probe reads. */
-import { RpcErrorCode, checkLocalAcpCommand, providerEnabled, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
+import { RpcErrorCode, checkLocalAcpCommand, dshModels, providerEnabled, subscriptionProxyOf, subscriptionProxyOnly, resolveModelSelection, threadActive, tierOf, type Account, type ModelInfo, type ProviderId, type ProviderSummary, type RpcResult, type Thread } from '@boite/contracts';
+import { agentListsModels } from '../agent-listed';
 import { RpcFailure } from '../client';
 import { CLAUDE_MODELS } from './accounts-seed';
 import { MUSE_EFFORT, PI_EFFORT, PROBE_MS, PROBED_MODELS, UPDATABLE_ID } from './providers';
@@ -66,13 +67,10 @@ export function checkSpeed(ctx: FakeContext, providerId: string, accountId: stri
   return tier;
 }
 
-/** The protocols whose models and speed tiers come from the agent, as in the core. */
-export const PROBED_PROTOCOLS = ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'];
-
 /** Match the core's automatic discovery before a new model, effort or speed is checked. */
 export async function discoverSelection(ctx: FakeContext, providerId: string, accountId: string, model: string | null, effort: string | null, speed: string | null): Promise<void> {
   const provider = ctx.providers.find(p => p.id === providerId);
-  if (model === null || !provider || !PROBED_PROTOCOLS.includes(provider.protocol)) return;
+  if (model === null || !provider || !agentListsModels(provider.protocol)) return;
   const listed = resolveModelSelection(modelsOf(ctx, providerId, accountId), model)?.model;
   const missingEffort = effort !== null && listed?.effort === undefined;
   if ((provider.protocol === 'acp' && missingEffort) || (!ctx.modelCatalogs.has(providerId + '::' + accountId) &&
@@ -98,13 +96,22 @@ export async function probe(ctx: FakeContext, providerId: string, accountId: str
   // The probe starts the agent: a provider turned off lists nothing.
   if (!providerEnabled(provider)) throw turnedOff(provider);
   checkCliGateway(ctx, provider, account);
-  const dynamic = PROBED_PROTOCOLS.includes(provider.protocol);
+  const dynamic = agentListsModels(provider.protocol);
   if (dynamic && !provider.available) {
     throw new RpcFailure({ code: RpcErrorCode.Unavailable, message: `${provider.name} is not available on this machine` });
   }
+  // As the core: an agent that runs behind the gateway alone lists nothing
+  // without it, and with it lists only the gateway's one route.
+  const gatewayOnly = subscriptionProxyOnly(provider);
+  if (gatewayOnly && !subscriptionProxyOf(ctx.settings, provider)) {
+    throw new RpcFailure({ code: RpcErrorCode.Refused, message: `${provider.name} runs only through Douane; turn it on in Settings to list its model`, data: { providerId } });
+  }
   let models = structuredClone(provider.models);
   const dropsAt = dropsOf(ctx).get(providerId) ?? 0;
-  if (dynamic) {
+  if (gatewayOnly) {
+    models = dshModels();
+    await new Promise((resolve) => setTimeout(resolve, PROBE_MS));
+  } else if (dynamic) {
     models = provider.protocol === 'claude-sdk' ? structuredClone(CLAUDE_MODELS) : provider.id === UPDATABLE_ID ? structuredClone(PROBED_MODELS) : [
       ...models,
       { id: `${provider.id}-demo`, name: `${provider.name} demo model`, default: false, ...(provider.protocol === 'codex-appserver' ? { media: ['audio' as const], effort: { levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }], default: 'high' }, speeds: [{ id: 'fast', label: 'Fast' }, { id: 'ultrafast', label: 'Ultrafast' }] } : provider.protocol === 'muse' ? { effort: MUSE_EFFORT } : provider.protocol === 'pi' ? { effort: PI_EFFORT, images: false } : {}) }

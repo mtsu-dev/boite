@@ -11,7 +11,7 @@ import { PLUGIN_PERMISSIONS, pluginClosedReason, pluginPermissionFor, type Plugi
 
 /** Dedicated stores can sit inside an otherwise legitimate project root. */
 export const DEVICE_HOME_CREDENTIAL_STORES: readonly string[] = [
-  '.codex', '.claude', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
+  '.codex', '.claude', '.dsh', '.gemini', '.grok', '.hermes', '.pi', '.vibe', '.password-store', '.mozilla',
   '.config/gh', '.config/rclone', '.config/google-chrome', '.config/chromium',
   '.config/muse', '.local/share/muse', '.local/state/muse',
   '.config/opencode', '.local/share/opencode',
@@ -497,6 +497,7 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['agent.spawn', 'a new top-level thread in a project the owner added, on its own model, account and permission mode, within its communication settings and an hourly budget; a thread an agent started cannot start another until the user writes in it'],
   ['agent.move', 'its own thread into a project the owner already registered, applied when its turn ends; never another thread, never a folder the owner did not add'],
   ['agent.proposeMachineMove', 'a card in its own thread; only the owner can pick a destination and move the conversation'],
+  ['agent.model', 'a next-turn model request on its own thread or a local target, subject to owner approval and coordination reach'],
   ['agent.done', 'its own thread into Done once its turn ends, as the user\'s Mark done would; never another thread, and the user can restore it'],
   ['design.list', 'designs stored under .boite/designs/ in its working directory'],
   ['design.get', 'artboards, tokens and user pins of one design in its working directory'],

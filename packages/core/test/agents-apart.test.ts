@@ -44,6 +44,8 @@ const read = (routineId: string) => h.core.workforce.records.get('routine', rout
 function due(routineId: string): void {
   const current = read(routineId);
   h.core.workforce.records.update('routine', current.id, current.revision, { ...current, nextAt: Date.now() - 1000 });
+  // A write behind the API's back wakes the scheduler as the API's own writes do; else it sleeps up to 15 s.
+  h.core.workforce.changed();
 }
 const passes = (threadId: string) => h.core.journal.listThreads().filter(t => t.parentThreadId === threadId);
 /** Every fact the runtime is handed for `agentId` from now on. */

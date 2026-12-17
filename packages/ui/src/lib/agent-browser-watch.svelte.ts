@@ -2,6 +2,13 @@ import type { Store } from './store.svelte';
 import { rightPanel } from './right-panel.svelte';
 import { liveViews } from './live-view.svelte';
 
+/**
+ * The tab a question's Open brought forward, per thread key: the panel's
+ * browser picks it, as a click in its strip would, so the agent working in
+ * another tab meanwhile does not take the view away (`AgentBrowserSurface`).
+ */
+export const browserPicks = $state<Record<string, string>>({});
+
 export function showAgentBrowser(store: Store, threadId: string): void {
   const key = store.threadKey(threadId);
   liveViews.show('agent-browser', key);

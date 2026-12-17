@@ -286,6 +286,8 @@ test('a test keeps the tool names and read-only hints for the mochis\' settings 
 test('disabling MCP aborts in-flight stdio and HTTP probes before their tool lists', async () => {
   const client = await harness.connect();
   const starts = join(harness.dataDir, 'slow-stdio-starts');
+  // The file can already exist while the child is still appending its first PID.
+  writeFileSync(starts, '');
   const local = await client.call('mcp.save', { ...stdio('Slow stdio'), env: { LAZY_MCP_STARTS: starts, LAZY_MCP_INIT_DELAY_MS: '3000' } });
   const methods: string[] = [];
   const upstream = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
@@ -299,8 +301,10 @@ test('disabling MCP aborts in-flight stdio and HTTP probes before their tool lis
   try {
     const remote = await client.call('mcp.save', http(upstream.url.href));
     const pending = Promise.allSettled([local, remote].map(({ id }) => client.call('mcp.test', { id })));
-    await waitFor(() => existsSync(starts) && methods.length === 2);
+    await waitFor(() => readFileSync(starts, 'utf8').endsWith('\n'));
     const pid = Number(readFileSync(starts, 'utf8').trim());
+    expect(pid).toBeGreaterThan(0);
+    await waitFor(() => methods.length === 2);
     writeFileSync(join(harness.dataDir, 'no-policy.json'), JSON.stringify({ mcp: false }));
     await client.call('policy.get', {});
     await waitFor(() => processExited(pid), 1200);

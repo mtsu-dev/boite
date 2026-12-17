@@ -1,4 +1,6 @@
 import {
+  dshModels,
+  DSH_PROVIDER_ID,
   type Account,
   type ModelInfo,
   type ProviderSummary
@@ -230,6 +232,28 @@ export function seedAccounts() {
         planMode: false,
         resume: true
       }
+    },
+    {
+      // As the shipped descriptor: no sign-in of its own, Douane serves its one model.
+      id: DSH_PROVIDER_ID,
+      name: 'DeepSeek Harness',
+      shortName: 'dsh',
+      protocol: 'dsh',
+      login: false,
+      alwaysIsolated: true,
+      source: 'shipped',
+      available: true,
+      executable: 'C:\\Users\\you\\AppData\\Roaming\\npm\\dsh.cmd',
+      models: dshModels(),
+      install: null,
+      capabilities: {
+        approvals: true,
+        hooks: true,
+        checkpoint: true,
+        images: true,
+        planMode: true,
+        resume: true
+      }
     }
   ];
   providers.push(...PROBE_PROVIDERS.map((provider): ProviderSummary => ({
@@ -247,7 +271,7 @@ export function seedAccounts() {
     alwaysIsolated: false
   })));
   // The core's drivers that write titles (`ProviderSummary.titles`).
-  for (const provider of providers) provider.titles = ['claude-sdk', 'codex-appserver', 'echo', 'pi'].includes(provider.protocol);
+  for (const provider of providers) provider.titles = ['claude-sdk', 'codex-appserver', 'echo', 'pi', 'dsh'].includes(provider.protocol);
   // The core's `summarize`: every summary says whether it is on, and an
   // experimental one is off until the user turns it on.
   for (const provider of providers) provider.enabled = provider.experimental !== true;
@@ -270,6 +294,16 @@ export function seedAccounts() {
       isolationDir: `${DATA_DIR}\\accounts\\a-antigravity`,
       // A managed provider is signed into from the Accounts page, once its
       // files are down: nothing on this machine has logged it in yet.
+      status: 'unauthenticated',
+      identity: null,
+      createdAt: T0
+    },
+    {
+      id: 'a-dsh',
+      providerId: DSH_PROVIDER_ID,
+      label: 'DeepSeek Harness',
+      isolationDir: `${DATA_DIR}\\accounts\\a-dsh`,
+      // Signed in exactly while Douane serves it: the seed starts with no gateway on.
       status: 'unauthenticated',
       identity: null,
       createdAt: T0

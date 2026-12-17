@@ -2,6 +2,7 @@ import {dlopen, FFIType, ptr} from 'bun:ffi';
 import {copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, relative, resolve, win32} from 'node:path';
+import {messageOf} from '../../errors.ts';
 import {inside} from '../../contacts/file-policy.ts';
 import {assertExecutionPolicy, type ExecutionPolicy} from '../../execution-policy.ts';
 import type {NativeExecutionBoundary, NativeExecutionSession, ProtectedLaunch, ProtectionRunner} from '../protected.ts';
@@ -51,7 +52,7 @@ export class WindowsExecutionBoundary implements NativeExecutionBoundary {
     const binaries = new Map<string, string>(), aliases = new Map<string, string>();
     let prepared = false, closed = false;
     let launchMode: WindowsLaunchMode = 'run';
-    const close = () => {
+    const close = async () => {
       closed = true;
       const errors: unknown[] = [];
       // Core-owned FFI cleanup still runs after the captured runner has been revoked.
@@ -64,7 +65,7 @@ export class WindowsExecutionBoundary implements NativeExecutionBoundary {
           prepared = false;
         } finally {library.close();}
       }} catch (error) {errors.push(error);}
-      try {checkout.close();} catch (error) {errors.push(error);}
+      try {await checkout.closeAfterExit();} catch (error) {errors.push(error);}
       if (errors.length === 1) throw errors[0];
       if (errors.length) throw new AggregateError(errors, 'execution.windows.cleanup: profile and checkout cleanup failed');
     };
@@ -113,6 +114,11 @@ export class WindowsExecutionBoundary implements NativeExecutionBoundary {
         ambient: join(checkout.scratch, 'ambient-probe'), scratch: checkout.scratch, env}, run);
       assertExecutionPolicy(policy);
       return {launch, flush: () => checkout.flush(), close};
-    } catch (error) {close(); throw error;}
+    } catch (error) {
+      try {await close();} catch (cleanup) {
+        throw new AggregateError([error, cleanup], messageOf(error), {cause: error});
+      }
+      throw error;
+    }
   }
 }

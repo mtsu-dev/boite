@@ -1,14 +1,14 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { ArrowLeft, Check, ChevronRight, X } from '@lucide/svelte';
-  import type { Account, ProviderSummary } from '@boite/contracts';
+  import { subscriptionProxyOnly, type Account, type ProviderSummary } from '@boite/contracts';
   import ProviderMethods from './ProviderMethods.svelte';
   import ProviderLogo from './ProviderLogo.svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial } from '../lib/focus';
   import { percent } from '../lib/format';
-  import { freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { freeOnly, GATEWAY_SECTION, nextAccountLabel, preferCurrentProviders, SETUP_URLS, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -23,17 +23,6 @@
 
   /** What a person who is not a developer is most likely to already pay for. */
   const FEATURED = ['claude', 'codex'];
-  /** Agents Boite cannot download: their own installer is one click away. */
-  const SETUP_URLS: Record<string, string> = {
-    claude: 'https://code.claude.com/docs/en/setup',
-    codex: 'https://developers.openai.com/codex/cli',
-    opencode: 'https://opencode.ai/docs/',
-    'opencode-v2': 'https://opencode.ai/v2/docs/',
-    grok: 'https://grok.com/build',
-    muse: 'https://developer.meta.com/ai/products/muse-code/',
-    pi: 'https://github.com/earendil-works/pi'
-  };
-
   const overlay = new Closing();
   let dialog = $state<HTMLDivElement | undefined>(undefined);
   let providerId = $state<string | null>(null);
@@ -97,7 +86,7 @@
     if (named?.isolationDir && entry.id === 'antigravity' && entry.login === false && entry.available) {
       return setupStep({ ...entry, available: false }, store.installOf(entry.id), [named], loggingIn);
     }
-    if (named && entry.available && named.status !== 'ok' && !loggingIn(named.id)) return entry.login && (named.isolationDir !== null || inTerminal(entry)) ? 'sign-in' : 'external';
+    if (named && entry.available && named.status !== 'ok' && !loggingIn(named.id)) return entry.login && (named.isolationDir !== null || inTerminal(entry)) ? 'sign-in' : subscriptionProxyOnly(entry) ? 'gateway' : 'external';
     return setupStep(entry, store.installOf(entry.id), store.accountsOf(entry.id), loggingIn);
   }
 
@@ -115,6 +104,12 @@
     accountId = null;
     code = '';
     void focusFirst();
+  }
+
+  /** The gateway's card on Providers: the dialog steps aside, since turning Douane on is that page's. */
+  function openGateway() {
+    store.closeConnect();
+    store.showSettings('accounts', GATEWAY_SECTION, { flash: true });
   }
 
   function back() {
@@ -304,6 +299,9 @@
             {:else if step === 'external'}
               <p>{fill(strings.connect.external, { provider: provider.name })}</p>
               <button type="button" class="quiet" disabled={detecting} data-testid="connect-check" onclick={() => void checkAgain()}><span class="ui-label">{strings.connect.checkAgain}</span></button>
+            {:else if step === 'gateway'}
+              <p>{fill(strings.connect.gateway, { provider: provider.name })}</p>
+              <button type="button" class="primary" data-testid="connect-gateway" onclick={openGateway}><span class="ui-label">{strings.connect.gatewayOpen}</span></button>
             {:else if step === 'ready'}
               {@const free = freeOnly(provider, accounts)}
               <p class="done" role="status"><Check size={16} /><span class="ui-label">{!gateway && provider.id === 'antigravity' && accounts.some(a => a.id === accountId && a.isolationDir === null)

@@ -22,7 +22,7 @@
   import { confirm } from '../lib/confirm.svelte';
   import { bytes, percent } from '../lib/format';
   import { providerGroups, type ProviderRow } from '../lib/provider-family';
-  import { connected, freeOnly, nextAccountLabel, preferCurrentProviders, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
+  import { connected, freeOnly, GATEWAY_SECTION, nextAccountLabel, preferCurrentProviders, SETUP_URLS, setupStep, signInTarget, type SetupStep } from '../lib/provider-setup';
   import { fill, strings } from '../lib/strings';
   import type { Store } from '../lib/store.svelte';
 
@@ -53,18 +53,6 @@
   let lastDetect = 0;
 
   let groups = $derived(providerGroups(store.providers, store.shownAccounts()));
-  /** Agents Boite cannot download: their own installer is one click away. */
-  const setupUrls: Record<string, string> = {
-    claude: 'https://code.claude.com/docs/en/setup',
-    codex: 'https://developers.openai.com/codex/cli',
-    opencode: 'https://opencode.ai/docs/',
-    'opencode-v2': 'https://opencode.ai/v2/docs/',
-    grok: 'https://grok.com/build',
-    hermes: 'https://hermes-agent.nousresearch.com/docs/getting-started/installation',
-    muse: 'https://developer.meta.com/ai/products/muse-code/',
-    pi: 'https://github.com/earendil-works/pi',
-    vibe: 'https://github.com/mistralai/mistral-vibe#installation'
-  };
 
   /** The fold's duration, nothing when the system or the app asks for less motion. */
   const fold = (): number =>
@@ -359,8 +347,8 @@
   {#if (step === 'manual' && provider.id !== 'antigravity') || step === 'external'}
     <div class="guide">
       <p class="hint">{fill(step === 'manual' ? strings.connect.manual : strings.connect.external, { provider: provider.name })}</p>
-      {#if step === 'manual' && setupUrls[provider.id]}
-        <a class="button primary" href={setupUrls[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup">{copy.setup}</a>
+      {#if step === 'manual' && SETUP_URLS[provider.id]}
+        <a class="button primary" href={SETUP_URLS[provider.id]} target="_blank" rel="noreferrer" data-testid="provider-setup">{copy.setup}</a>
       {/if}
       <button class="quiet small" data-testid="providers-refresh" disabled={detecting} onclick={() => void detect()}>{copy.refresh}</button>
     </div>
@@ -486,7 +474,7 @@
       <button class="quiet small" data-testid="install-cancel" onclick={() => void cancelInstall(provider)}>{strings.common.cancel}</button>
     </div>
     {@render progress(provider, step)}
-  {:else if on && step !== 'signing-in' && (!gateway || step === 'install' || step === 'repair' || step === 'manual')}
+  {:else if on && step !== 'gateway' && step !== 'signing-in' && (!gateway || step === 'install' || step === 'repair' || step === 'manual')}
     {#if newAccount}
       <div class="section-head">
         <strong>{copy.addAccount}</strong>
@@ -697,7 +685,7 @@
             <span class="needs" data-testid="provider-needs">{gateway ? fill(strings.subscriptionProxy.via, { name: gateway.name }) : lead.id === 'antigravity' ? copy.workChoice : copy.needs[lead.id]}</span>
           {/if}
         </span>
-        {#if off || step === 'ready' || step === 'installing' || step === 'signing-in'}
+        {#if off || step === 'ready' || (step === 'gateway' && expanded) || step === 'installing' || step === 'signing-in'}
           <span class="state" class:connected={!off && step === 'ready'} data-testid="provider-state">
             {#if !off && step === 'ready'}<Check size={15} />{/if}{stateText(lead, step)}
           </span>
@@ -707,6 +695,13 @@
       {#if alone}{@render replacementTip(lead)}{/if}
       {#if off && alone}
         {@render enabledSwitch(lead)}
+      {:else if !off && step === 'gateway'}
+        {#if store.owner}
+          <button class="primary" data-testid="provider-gateway" onclick={() => store.showSettings('accounts', GATEWAY_SECTION, { flash: true })}>{copy.gatewayAction}</button>
+        {/if}
+        {#if expanded || !store.owner}
+          <InfoTip topic={lead.name} text={fill(copy.gatewayHint, { provider: lead.name })} testid="provider-gateway-hint" />
+        {/if}
       {:else if !off && !expanded && step !== 'signing-in' && (step !== 'ready' || free && lead.login)}
         <button class:primary={!free} data-testid={free ? 'provider-sign-in-more' : 'provider-connect'} onclick={(event) => void toggle(row, event.detail === 0)}>
           {setupOnly ? copy.configure : strings.accounts.login}
@@ -766,7 +761,7 @@
   {/if}
   {#if store.owner}<LocalAcpCard {store} />{/if}
   {#if store.owner}<HarnessUpdatesCard {store} />{/if}
-  {#if store.owner}<SubscriptionProxySettings {store} />{/if}
+  {#if store.owner}<SubscriptionProxySettings {store} id="settings-{GATEWAY_SECTION}" />{/if}
   <!-- What agents sign in with beyond a provider: the keys they ask for in a card.
        The browser's logins have their own entry (BrowserPage.svelte). -->
   <SecretsCard {store} />
@@ -879,6 +874,9 @@
     .account-line { gap: 6px; }
     .account-line .avatar { width: 30px; height: 30px; }
     .fact { grid-template-columns: 1fr; gap: 2px; }
+  }
+  @container (max-width: 400px) {
+    .provider[data-step="gateway"].expanded .line .summary { flex-basis: 100%; }
   }
   @container (max-width: 340px) {
     .account-line .avatar { display: none; }

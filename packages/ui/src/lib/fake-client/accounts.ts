@@ -1,5 +1,5 @@
 /** Accounts, their quotas and the fake sign-in a login runs. */
-import { QUOTA_ALERT_MAX, QUOTA_ALERT_PERIODS, quotaAlertThresholds, RpcErrorCode, subscriptionProxyOf, threadActive, type Account, type AccountQuota, type QuotaAlerts, type GatewayQuotaEntry, type QuotaWindow, type RpcEvents, type SubscriptionProxyQuotas } from '@boite/contracts';
+import { QUOTA_ALERT_MAX, QUOTA_ALERT_PERIODS, quotaAlertThresholds, RpcErrorCode, subscriptionProxyOf, subscriptionProxyOnly, threadActive, type ProviderSummary, type Account, type AccountQuota, type QuotaAlerts, type GatewayQuotaEntry, type QuotaWindow, type RpcEvents, type SubscriptionProxyQuotas } from '@boite/contracts';
 import { RpcFailure } from '../client';
 import { announceProviders } from './provider-catalog';
 import { sessionStatus } from './checks';
@@ -62,6 +62,29 @@ export function gatewayQuotas(ctx: FakeContext): SubscriptionProxyQuotas {
   ] };
 }
 
+/** Whether the enabled gateway serves this provider, as the core's session check reads it. */
+function gatewayServes(ctx: FakeContext, provider: ProviderSummary | undefined): boolean {
+  return subscriptionProxyOf(ctx.settings, provider, gatewayQuotas(ctx)) !== null;
+}
+
+/**
+ * As the core: an account of a provider that runs only behind a gateway
+ * (DeepSeek Harness) is signed in exactly while the gateway serves it, so
+ * turning Douane on or off, or switching to CLIProxyAPI, signs it in or out.
+ * `emit` false sets the seed before anyone listens.
+ */
+export function syncGatewayOnlyAccounts(ctx: FakeContext, emit = true): void {
+  for (const account of ctx.accounts) {
+    const provider = ctx.providers.find(p => p.id === account.providerId);
+    if (!subscriptionProxyOnly(provider)) continue;
+    const status = sessionStatus(provider, account, false, gatewayServes(ctx, provider));
+    if (status === account.status) continue;
+    account.status = status;
+    account.identity = null;
+    if (emit) ctx.emit('accounts.updated', structuredClone(account));
+  }
+}
+
 /** The entries as limit rows, the core's `GatewayQuotas.rows`. */
 function gatewayRows(state: SubscriptionProxyQuotas): AccountQuota[] {
   const stale = state.status === 'unavailable';
@@ -85,10 +108,11 @@ export function quotas(ctx: FakeContext): AccountQuota[] {
 function accountQuotas(ctx: FakeContext): AccountQuota[] {
   const accounts = ctx.accounts;
   // As `QuotaStore`: OpenCode keeps its Go login beside a gateway, so its reading stays its own.
-  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && subscriptionProxyOf(ctx.settings, ctx.providers.find(provider => provider.id === providerId), gatewayQuotas(ctx)) !== null;
+  const proxied = (providerId: string) => !isOpenCodeProvider(providerId) && gatewayServes(ctx, ctx.providers.find(provider => provider.id === providerId));
   // As the core: a managed Antigravity account reads its own sign-in, so one
   // not signed in yet reports why instead of limits.
-  const localCli = (account: Account) => account.providerId === 'antigravity' && account.isolationDir === null;
+  const noLocalQuota = (account: Account) => (account.providerId === 'antigravity' && account.isolationDir === null)
+    || subscriptionProxyOnly({ id: account.providerId }) || proxied(account.providerId);
   const signedOut = (account: (typeof accounts)[number]) => account.providerId === 'antigravity'
     && 'status' in account && account.status === 'unauthenticated';
   const enabled = (id: string) => ctx.quotaEnabled[id] !== false;
@@ -101,9 +125,9 @@ function accountQuotas(ctx: FakeContext): AccountQuota[] {
     } : {}),
     accountId: account.id, providerId: account.providerId, providerName: isOpenCodeProvider(account.providerId) ? 'OpenCode Go' : ctx.providers.find((p) => p.id === account.providerId)?.name ?? account.providerId,
     label: account.label, enabled: enabled(account.id),
-    status: localCli(account) || proxied(account.providerId) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
+    status: noLocalQuota(account) || ctx.providers.find(provider => provider.id === account.providerId)?.enabled === false || account.providerId === 'echo' || account.providerId === 'pi' ? 'unsupported' : !enabled(account.id) ? 'disabled' : signedOut(account) ? 'unavailable' : 'ready',
     checkedAt: signedOut(account) ? null : Date.now(), error: signedOut(account) && ctx.quotaEnabled[account.id] !== false ? 'Sign in to Antigravity in Providers to see its limits.' : null,
-    windows: localCli(account) || proxied(account.providerId) || !enabled(account.id) || signedOut(account) ? [] : (ctx.quotaResetsUsed[account.id] ?? 0) > 0 ? [
+    windows: noLocalQuota(account) || !enabled(account.id) || signedOut(account) ? [] : (ctx.quotaResetsUsed[account.id] ?? 0) > 0 ? [
       { id: 'primary', label: '5 hours', usedPercent: 0, resetsAt: null },
       { id: 'secondary', label: 'Weekly', usedPercent: 0, resetsAt: null },
     ] : [
@@ -135,7 +159,8 @@ function cancelLogin(ctx: FakeContext, accountId: string): void {
   loginEvent(ctx, { accountId, state: 'failed', output: running.output, url: running.url, exitCode: 1 });
   const account = ctx.accounts.find((a) => a.id === accountId);
   if (!account) return;
-  account.status = sessionStatus(ctx.providers.find((p) => p.id === account.providerId), account, account.identity !== null);
+  const provider = ctx.providers.find((p) => p.id === account.providerId);
+  account.status = sessionStatus(provider, account, account.identity !== null, gatewayServes(ctx, provider));
   ctx.emit('accounts.updated', structuredClone(account));
 }
 
@@ -262,8 +287,8 @@ export function accountMethods(ctx: FakeContext) {
         identity: null,
         createdAt: ctx.now()
       };
-      account.status = sessionStatus(provider, account, false);
-      account.identity = cli === undefined && account.status === 'ok' ? 'you@example.com' : null;
+      account.status = sessionStatus(provider, account, false, gatewayServes(ctx, provider));
+      account.identity = cli === undefined && account.status === 'ok' && !subscriptionProxyOnly(provider) ? 'you@example.com' : null;
       ctx.accounts.push(account);
       if (account.isolationDir === null) ctx.removedDefaultProviders.delete(account.providerId);
       ctx.emit('accounts.updated', structuredClone(account));
@@ -309,11 +334,12 @@ export function accountMethods(ctx: FakeContext) {
       const account = ctx.accounts.find((a) => a.id === params.accountId);
       if (!account) throw ctx.notFound('account', params.accountId);
       // A finished login left an identity behind: the session it wrote is still there.
-      const status = sessionStatus(ctx.providers.find((p) => p.id === account.providerId), account, account.identity !== null);
+      const provider = ctx.providers.find((p) => p.id === account.providerId);
+      const status = sessionStatus(provider, account, account.identity !== null, gatewayServes(ctx, provider));
       // As the core: an unchanged status writes nothing and tells nobody.
       if (status === account.status) return structuredClone(account);
       account.status = status;
-      account.identity = status === 'ok' ? 'you@example.com' : null;
+      account.identity = status === 'ok' && !subscriptionProxyOnly(provider) ? 'you@example.com' : null;
       ctx.emit('accounts.updated', structuredClone(account));
       return structuredClone(account);
     },

@@ -116,6 +116,7 @@ Before each start, Boite takes them from your usual agent folder:
 | Codex | `config.toml`, `hooks.json`, `AGENTS.md`, `skills`, `rules`, `prompts`, `plugins` |
 | Grok | `config.toml`, `hooks`, `AGENTS.md`, `AGENT.md`, `skills`, `trusted_folders.toml`, `installed-plugins` |
 | pi | `settings.json`, `AGENTS.md`, `APPEND_SYSTEM.md`, `SYSTEM.md`, `extensions`, `skills`, `prompts`, `themes` |
+| DeepSeek Harness | The hooks folder only |
 | OpenCode | `opencode.json`, `opencode.jsonc`, `AGENTS.md`, `package.json`, its plugin, agent, command and skill folders, and `node_modules`; OpenCode 2 also shares `cli.json` |
 | Antigravity | Your user skills from `~/.gemini`; its MCP servers and settings stay out |
 | Hermes Agent | `skills`, `SOUL.md` |
@@ -185,6 +186,26 @@ and OpenCode API keys you tick to Douane, so nobody signs in again. Claude,
 Codex and Grok tokens rotate: once Douane holds one, this machine's copy stops
 working, so turning the gateway off later means signing in again here. API
 keys are copied as they are.
+
+## DeepSeek Harness
+
+Install DeepSeek Harness on the machine that runs your conversations. On Linux
+it needs Landlock and a recent `setpriv` with Landlock support. On a Mac it
+needs the system sandbox. Keep projects outside Boite's data directory.
+
+In Settings, Providers, choose **Set up Douane** beside DeepSeek Harness.
+Connect a Douane gateway with an OpenCode Go subscription and enable it.
+The agent uses that subscription for DeepSeek V4.1 Flash 1214. There is no
+separate DeepSeek sign-in. Turning off Douane makes this agent unavailable.
+
+![The DeepSeek Harness account before and after connecting Douane on a phone](images/dsh-account.png)
+
+Pick DeepSeek Harness in the composer. Effort starts at Max. You can attach
+images or ask the agent to read an image file in the project. If you need
+the agent to inspect an earlier image again, attach it again or give its
+path. Go accepts images in the current request only.
+
+![The DeepSeek Harness tab with its single Go model](images/dsh-picker.png)
 
 ## Going further
 

@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {inside, policyIdentity, secretPath, secretText} from '../contacts/file-policy.ts';
 import {assertExecutionPolicy, executionIdentity, type ExecutionPolicy} from '../execution-policy.ts';
+import {removeDir} from '../fs-retry.ts';
 
 interface FileState {identity: string; digest: string; mode: number; override: boolean}
 const safeName = (name: string): boolean => !/[\\:\x00-\x1f]/.test(name) && !/[. ]$/.test(name);
@@ -217,6 +218,14 @@ export class ProtectedCheckout {
       try { mkdirSync(host, {mode: 0o700}); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
       if (!lstatSync(host).isDirectory() || realpathSync(host) !== host) throw new Error('execution.result: expected a real checkout directory');
       this.directories.set(rel, executionIdentity(host));
+    }
+  }
+
+  /** Windows can hold the working directory briefly after the last job exit. */
+  async closeAfterExit(): Promise<void> {
+    try { this.close(); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EBUSY' || !await removeDir(this.scratch)) throw error;
     }
   }
 

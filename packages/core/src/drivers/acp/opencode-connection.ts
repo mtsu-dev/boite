@@ -497,9 +497,11 @@ export class OpenCodeConnection {
         // again for each queued input, with nothing to show: the turn fails now
         // and the core resumes it at the reset. The retry is of this execution,
         // so no inbox entry waits for it, and its interruption is not a Stop.
+        // The turn ends once OpenCode answered the interrupt: its end can
+        // release the idle process, and closing the connection cancels a
+        // request still in flight, so the retry would only stop with a kill.
         turn.fail(message, undefined, refusal);
-        void this.#finish('end_turn');
-        void this.#interrupt().catch(() => undefined);
+        void this.#finish('end_turn', this.#interrupt().catch(() => undefined));
         break;
       }
       case 'permission.asked': {
@@ -560,7 +562,8 @@ export class OpenCodeConnection {
     void this.#finish(terminal.stopReason);
   }
 
-  async #finish(stopReason: 'end_turn' | 'cancelled'): Promise<void> {
+  /** Ends the prompt once `answered`, a request the turn's end must not cut, has settled too. */
+  async #finish(stopReason: 'end_turn' | 'cancelled', answered?: Promise<unknown>): Promise<void> {
     const pending = this.#pending;
     if (!pending) return;
     this.#pending = null;
@@ -571,6 +574,7 @@ export class OpenCodeConnection {
       const cost = await this.readSessionCost(turn);
       if (this.#current() === turn) this.#sessionCost = turn.costUsdEquivalent = cost;
     }
+    await answered;
     pending.resolve({ stopReason: turn?.isStopped ? 'cancelled' : stopReason, usage: this.#tokens });
   }
 }

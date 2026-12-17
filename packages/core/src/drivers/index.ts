@@ -44,10 +44,11 @@ const DRIVERS = new Map<Protocol, Driver>([
     lazyDriver('codex-appserver', loadCodex, { titles: true, prepare: true, forkSession: true, capabilities: { media: CODEX_MEDIA, ownBackgroundCompaction: threadId => codex?.capabilities?.ownBackgroundCompaction?.(threadId) === true } }),
   ],
   ['muse', lazyDriver('muse', () => import('./muse.ts').then((module) => module.createMuseDriver()), { prepare: true })],
+  ['dsh', lazyDriver('dsh', () => import('./dsh.ts').then(module => module.createDshDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],
   ['pi', lazyDriver('pi', () => import('./pi.ts').then((module) => module.createPiDriver()), { titles: true, prepare: true, sideQuestion: true, forkSession: true })],
 ]);
 
-const RUNNABLE = new Set<Protocol>(['echo', 'claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi']);
+const RUNNABLE = new Set<Protocol>(['echo', 'claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi', 'dsh']);
 
 export function getDriver(protocol: Protocol): Driver {
   const driver = DRIVERS.get(protocol);

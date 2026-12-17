@@ -31,6 +31,7 @@ export function sharedExecutionProtection(protocol: Protocol, nativeAvailable = 
     acp: 'Protected ACP requires verified OpenCode 1.19.3 with its core-owned extension and a native host boundary; generic ACP claims are insufficient',
     muse: 'Muse protected execution requires verified native 1.4.13 with mandatory MCP-only admission and a supported native host boundary',
     pi: 'pi protected tools require its native extension and a supported native host boundary; native approvals remain unavailable',
+    dsh: 'DeepSeek Harness has no verified protected host boundary for its tools yet',
   };
   return {supported: false, reason: reason[protocol]};
 }

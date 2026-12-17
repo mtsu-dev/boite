@@ -91,7 +91,7 @@ test('provider settings show login controls, and quota monitoring lives on the L
   await page.click(id('nav-settings')); await page.click(id('settings-tab-accounts'));
   await page.waitFor(`document.querySelectorAll('${id('provider-settings')}').length > 1`);
   // The page opens as a checklist: one row and at most one next step per provider.
-  expect(await page.evaluate(`[...document.querySelectorAll('${id('provider-settings')}')].every(row => row.querySelectorAll('[data-testid=provider-connect], [data-testid=provider-sign-in-more]').length <= 1)`)).toBe(true);
+  expect(await page.evaluate(`[...document.querySelectorAll('${id('provider-settings')}')].every(row => row.querySelectorAll('[data-testid=provider-connect], [data-testid=provider-sign-in-more], [data-testid=provider-gateway]').length <= 1)`)).toBe(true);
   expect(await page.evaluate(`document.querySelector('${id('account-row')}') === null`)).toBe(true);
   await capture('providers.png');
   // Accounts, the default model and the uninstall sit behind each row's chevron; limits do not.

@@ -11,6 +11,7 @@ import type { StoreContext } from './context';
 import { SvelteMap } from 'svelte/reactivity';
 import { sameJson } from './same-json';
 import { proxyRevision } from './proxy-revision';
+import { agentListsModels } from '../agent-listed';
 
 /**
  * Every model a probe listed on any machine of this client, keyed by provider
@@ -804,7 +805,7 @@ export class Models {
       // The machine's own list, not a scale the copy lent it: a lent level is checked by the model's own read.
       (provider.protocol !== 'acp' || choice.effort === null ||
         this.#resolve(provider.id, this.probedModels[probeKey(provider.id, choice.accountId)] ?? s.modelsOf(provider.id, choice.accountId), choice.model)?.model.effort !== undefined);
-    if (!known && ['claude-sdk', 'acp', 'codex-appserver', 'muse', 'pi'].includes(provider.protocol)) {
+    if (!known && agentListsModels(provider.protocol)) {
       const client = this.ctx.client;
       if (!client) return null;
       const epoch = this.epochOf(choice.providerId, choice.accountId);

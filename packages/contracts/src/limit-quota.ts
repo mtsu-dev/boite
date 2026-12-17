@@ -1,6 +1,6 @@
 import type { GatewayQuotaProvider, QuotaReading, QuotaWindow } from './accounts';
 import type { ProviderDescriptor } from './providers';
-import type { SubscriptionProxy } from './subscription-proxy';
+import { subscriptionProxyOnly, type SubscriptionProxy } from './subscription-proxy';
 
 /**
  * Which subscription quota confirms a usage-limit resume after a switch, and
@@ -44,6 +44,8 @@ export function limitQuotaRoute(provider: RouteProvider, model: string | null, p
     return proxy?.kind === 'douane' && model?.startsWith(`${proxy.kind}/`) ? gateway : null;
   }
   if (proxy) return proxy.kind === 'douane' ? gateway : null;
+  // An agent that runs behind the gateway alone has no reading of its own to fall back to.
+  if (subscriptionProxyOnly(provider)) return null;
   const scoped = spark && provider.protocol === 'codex-appserver';
   return { kind: 'account', windows: quota => applicable(scoped ? quota.scopedWindows?.['spark'] ?? [] : quota.windows) };
 }
@@ -99,6 +101,8 @@ const GATEWAY_ALIAS: Record<string, string[]> = {
   openai: ['codex', 'openai'],
   // Douane reports Muse's native subscription as its Meta pool.
   muse: ['meta'],
+  // DeepSeek Harness spends Douane's OpenCode Go subscription alone (`DSH_GATEWAY_POOL`).
+  dsh: ['opencode_go'],
 };
 
 function gatewayCandidates(provider: RouteProvider, model: string | null): string[] {
