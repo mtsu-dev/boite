@@ -21,6 +21,17 @@ export const HOST_PENDING_MS = 30 * 60_000;
 export const HOST_COMMANDS_KEPT = 50;
 export const HOST_TAIL_MAX = 2000;
 
+/** The profile switch "May ask for access to this machine", part of `AgentProfile`. */
+export interface HostAccessFlag {
+  /**
+   * It may ask, from its own conversation, for administrator access to this
+   * machine (`host.request`); each request still waits for the owner's card.
+   * Only the owner's own save turns it on or off: a save from anyone else, or
+   * one that omits it, keeps it as it was. Missing: false.
+   */
+  hostAccess?: boolean;
+}
+
 /** What BoiteOS measured when the request opened; never supplied by the agent. */
 export interface HostFacts {
   /** The BoiteOS thread the agent runs in. */

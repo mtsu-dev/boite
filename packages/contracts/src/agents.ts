@@ -1,6 +1,7 @@
 import type { DelegationConfig, DelegationProfile, PermissionMode, RequestId } from './index';
 import type { AgentNotify, AgentSettingApplyParams, AgentSettingAsk, AgentSettingRequestParams, AgentSettingsReading, AgentSettingsReadParams } from './agent-setting-requests';
 import type { AgentRights } from './agent-rights.ts';
+import type { HostAccessFlag } from './host-access.ts';
 import type { AgentCreateApproveParams, AgentCreated, AgentCreateParams, AgentCreateResult } from './agent-create';
 import type { AgentNotebook, AgentNotebookText, AgentRecallHit } from './agent-memory';
 import type { AgentDomainsRpcMethods } from './agent-domains';
@@ -251,7 +252,7 @@ export interface AgentSelection {
   effort: string | null;
   permissionMode: PermissionMode;
 }
-export interface AgentProfile extends AgentRecord {
+export interface AgentProfile extends AgentRecord, HostAccessFlag {
   name: string;
   domain: string;
   instructions: string;
@@ -281,13 +282,6 @@ export interface AgentProfile extends AgentRecord {
    * bot never pinned.
    */
   pinned?: boolean;
-  /**
-   * It may ask, from its own conversation, for administrator access to this
-   * machine (`host.request`); each request still waits for the owner's card.
-   * Only the owner's own save turns it on or off: a save from anyone else, or
-   * one that omits it, keeps it as it was. Missing: false.
-   */
-  hostAccess?: boolean;
   /**
    * When it writes to the user on its own (`AGENT_NOTIFY`): `when-needed`,
    * missing on the profile, when the user must act, decide or read what they
