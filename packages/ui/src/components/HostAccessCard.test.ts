@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import type { HostGrantState } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
@@ -157,4 +158,37 @@ test('a close BoiteOS does not confirm keeps the card open with the error and Cl
   const receipt = query('[data-testid=host-access-card]', timeline);
   expect(receipt.dataset.state).toBe('closed');
   expect(receipt.querySelector('[data-testid=host-access-close-error]')).toBeNull();
+});
+
+test('a withdrawal BoiteOS did not confirm shows on the waiting card; a command never started or left without a result never shows as running; a shortened one says so', async () => {
+  const { store, deck } = await asked();
+  const client = store.client as FakeClient;
+  const pending = store.hostCards[0]!;
+  const reason = 'host access: the machine refused: the request table is locked';
+  client.emitHostUpdate({ threadId: pending.threadId, requestId: pending.requestId, status: 'pending', grant: null, withdrawError: reason });
+  await until(() => deck.querySelector('[data-testid=host-access-withdraw-error]') !== null);
+  const waiting = query('[data-testid=host-access-card]', deck);
+  expect(waiting.dataset.state).toBe('pending');
+  const error = query('[data-testid=host-access-withdraw-error]', waiting);
+  expect(error.getAttribute('role')).toBe('alert');
+  expect(error.textContent).toContain('Could not confirm taking this request back');
+  expect(error.title).toBe(reason);
+  expect(query('[data-testid=host-access-allow]', waiting).hasAttribute('disabled')).toBe(false);
+
+  click('[data-testid=host-access-allow]', deck);
+  await until(() => store.hostCards[0]?.grant?.commands.filter(command => command.code !== undefined).length === 3);
+  expect(deck.querySelector('[data-testid=host-access-withdraw-error]')).toBeNull();
+  const grant = JSON.parse(JSON.stringify(store.hostCards[0]!.grant!)) as HostGrantState;
+  const long = ['sh', '-c', `echo ${'x'.repeat(3990)}`];
+  client.emitHostUpdate({ threadId: pending.threadId, requestId: pending.requestId, status: 'open', grant: { ...grant, commands: [
+    ...grant.commands,
+    { n: 4, argv: long, argvCut: true, cwd: '/', atUnixMs: Date.now(), noExit: 'not_started' },
+    { n: 6, argv: ['du', '-sh', '/var'], cwd: '/', atUnixMs: Date.now(), noExit: 'unknown' },
+    { n: 7, argv: ['df', '-h'], cwd: '/', atUnixMs: Date.now() },
+  ] } });
+  await until(() => deck.querySelectorAll('[data-testid=host-access-command]').length === 6);
+  const rows = [...deck.querySelectorAll<HTMLElement>('[data-testid=host-access-command]')].slice(3);
+  expect(rows.map(row => query('[data-testid=host-access-exit]', row).textContent)).toEqual(['Not started', 'No result', 'Running']);
+  expect(rows.map(row => row.querySelector('[data-testid=host-access-argv-cut]')?.textContent ?? null)).toEqual(['Shortened', null, null]);
+  expect(query('[data-testid=host-access-argv-cut]', rows[0]!).title).toContain('keeps the whole command');
 });

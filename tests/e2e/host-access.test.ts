@@ -80,6 +80,20 @@ test('Keeper\'s request waits over the composer, runs its commands once allowed 
   expect(await page.evaluate(card('pending'))).toEqual({ refuse: true, allow: true, close: false, allowFocused: false, commands: 0, changed: 0, fits: true });
   await capture('pending-small-phone.png');
 
+  // The core's state when BoiteOS refused a withdrawal: still waiting, with the error near the top.
+  await page.evaluate(`(async () => {
+    const client = window.__boiteTest.workspace.active.client;
+    const { access: [card] } = await client.call('host.list', {});
+    client.emitHostUpdate({ threadId: card.threadId, requestId: card.requestId, status: 'pending', grant: null, withdrawError: 'host access: the machine refused: the request table is locked' });
+  })()`);
+  await page.waitFor(`!!${visible('[data-testid="host-access-withdraw-error"]')}`);
+  expect(await page.evaluate(card('pending'))).toEqual({ refuse: true, allow: true, close: false, allowFocused: false, commands: 0, changed: 0, fits: true });
+  await capture('withdraw-unconfirmed-small-phone.png');
+  await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
+  await page.waitFor(`!!${visible('[data-testid="host-access-withdraw-error"]')}`);
+  expect(await page.evaluate(card('pending'))).toEqual({ refuse: true, allow: true, close: false, allowFocused: false, commands: 0, changed: 0, fits: true });
+  await capture('withdraw-unconfirmed-desktop.png');
+
   await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
   await page.waitFor(`${card('pending')} !== null`);
   await page.evaluate(`${visible('[data-testid="host-access-minutes-30"]')}.click()`);
@@ -121,6 +135,32 @@ test('Keeper\'s request waits over the composer, runs its commands once allowed 
   await phone();
   await page.waitFor(`${card('open')} !== null`);
 
+  // Attempts that never got an exit and a command the card shortened, as the core marks them.
+  await page.evaluate(`(async () => {
+    const client = window.__boiteTest.workspace.active.client;
+    const { access: [card] } = await client.call('host.list', {});
+    const at = Date.now();
+    client.emitHostUpdate({ threadId: card.threadId, requestId: card.requestId, status: 'open', grant: { ...card.grant, commands: [
+      ...card.grant.commands,
+      { n: 4, argv: ['sh', '-c', 'find /var/log -name "*.gz" -mtime +30 -delete && ' + 'x'.repeat(3900)], argvCut: true, cwd: '/', atUnixMs: at, noExit: 'not_started' },
+      { n: 5, argv: ['du', '-sh', '/var/log'], cwd: '/', atUnixMs: at, noExit: 'unknown' },
+      { n: 6, argv: ['df', '-h', '/'], cwd: '/', atUnixMs: at },
+    ] } });
+  })()`);
+  await page.waitFor(`${visible('[data-testid="host-access-card"][data-state="open"]')}?.querySelectorAll('[data-testid="host-access-command"]').length === 6`);
+  const marks = `[...${visible('[data-testid="host-access-card"][data-state="open"]')}.querySelectorAll('[data-testid="host-access-command"]')].slice(3).map(row => [row.querySelector('[data-testid="host-access-exit"]').textContent, !!row.querySelector('[data-testid="host-access-argv-cut"]')])`;
+  expect(await page.evaluate(marks)).toEqual([['Not started', true], ['No result', false], ['Running', false]]);
+  expect(await page.evaluate(card('open'))).toEqual({ refuse: false, allow: false, close: true, allowFocused: false, commands: 6, changed: 0, fits: true });
+  // On a phone the card scrolls under the composer's cap: bring the new rows up.
+  await page.evaluate(`${visible('[data-testid="host-access-command"][data-n="5"]')}.scrollIntoView({ block: 'center' })`);
+  await capture('not-started-small-phone.png');
+  await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
+  await page.waitFor(`${card('open')} !== null`);
+  expect(await page.evaluate(card('open'))).toEqual({ refuse: false, allow: false, close: true, allowFocused: false, commands: 6, changed: 0, fits: true });
+  await capture('not-started-desktop.png');
+  await phone();
+  await page.waitFor(`${card('open')} !== null`);
+
   await page.evaluate(`${visible('[data-testid="host-access-close"]')}.click()`);
   await page.waitFor(`${card('closed')} !== null && !${visible('[data-testid="host-access-card"][data-state="open"]')}`);
   await page.evaluate(`${visible('[data-testid="host-access-card"][data-state="closed"]')}.scrollIntoView({ block: 'center' })`);
@@ -132,7 +172,7 @@ test('Keeper\'s request waits over the composer, runs its commands once allowed 
   await page.evaluate(`${visible('[data-testid="host-access-card"][data-state="closed"]')}.scrollIntoView({ block: 'center' })`);
   expect(await page.evaluate(card('closed'))).toEqual({ refuse: false, allow: false, close: false, allowFocused: false, commands: 0, changed: 1, fits: true });
   await capture('closed-desktop.png');
-}, 90000);
+}, 120000);
 
 test('the switch in Keeper\'s settings turns its right to ask off and on', async () => {
   await page.navigate(`http://127.0.0.1:${port}${URL_PATH}`);

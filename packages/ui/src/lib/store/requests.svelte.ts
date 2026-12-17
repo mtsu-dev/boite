@@ -223,7 +223,11 @@ export class Requests {
   /** `host.updated` carries the state, not the reason or the facts: a request this page has not seen yet is read whole. */
   mergeHostUpdate(client: Client, update: RpcEvents['host.updated']): void {
     if (this.hostCards.some(card => card.requestId === update.requestId)) {
-      this.setHostCards(this.hostCards.map(card => card.requestId === update.requestId ? { ...card, status: update.status, grant: update.grant } : card));
+      const merged = (card: HostAccessCard): HostAccessCard => {
+        const { withdrawError: _withdrawError, ...rest } = card;
+        return { ...rest, status: update.status, grant: update.grant, ...(update.withdrawError === undefined ? {} : { withdrawError: update.withdrawError }) };
+      };
+      this.setHostCards(this.hostCards.map(card => card.requestId === update.requestId ? merged(card) : card));
       return;
     }
     if (update.status !== 'pending' && update.status !== 'open') return;

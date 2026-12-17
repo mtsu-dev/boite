@@ -38,7 +38,7 @@ function publish(ctx: FakeContext, entry: FakeHostCard): void {
   const part: HostPart = { type: 'host-access', ...structuredClone(rest) };
   entry.message.parts[0] = part;
   ctx.emitToThread(threadId, 'message.part', { threadId, messageId: entry.message.id, partIndex: 0, part: structuredClone(part) });
-  ctx.emit('host.updated', { threadId, requestId: entry.card.requestId, status: entry.card.status, grant: structuredClone(entry.card.grant) });
+  ctx.emit('host.updated', { threadId, requestId: entry.card.requestId, status: entry.card.status, grant: structuredClone(entry.card.grant), ...(entry.card.withdrawError === undefined ? {} : { withdrawError: entry.card.withdrawError }) });
 }
 
 function live(entry: FakeHostCard): boolean {

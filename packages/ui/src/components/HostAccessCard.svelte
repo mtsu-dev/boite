@@ -75,6 +75,12 @@
   }
 
   const argvText = (command: HostCommand): string => command.argv.join(' ');
+  /** Its exit, or why none will come, or running. */
+  const exitText = (command: HostCommand): string =>
+    command.code !== undefined ? fill(s.exitCode, { code: String(command.code) })
+      : command.noExit === 'not_started' ? s.notStarted
+      : command.noExit === 'unknown' ? s.noExit
+      : s.running;
   const plural = (n: number): string => n === 1 ? s.commands.one : fill(s.commands.other, { n: count(n) });
 
   const outcome = $derived(
@@ -87,7 +93,7 @@
   const counts = $derived.by(() => {
     if (shown.status !== 'closed' || !grant) return null;
     const report = grant.closed?.report ?? null;
-    const commands = report?.commands ?? grant.commands.length;
+    const commands = report?.commands ?? grant.commands.filter(command => command.noExit !== 'not_started').length;
     const failed = report?.failed ?? grant.commands.filter(command => command.code !== undefined && command.code !== 0).length;
     return failed > 0 ? `${plural(commands)}, ${fill(s.failed, { n: count(failed) })}` : plural(commands);
   });
@@ -99,11 +105,12 @@
     <ol class="commands" data-testid="host-access-commands">
       {#each grant.commands as command (command.n)}
         {@const failed = command.code !== undefined && command.code !== 0}
-        <li data-testid="host-access-command" data-n={command.n} data-code={command.code}>
+        <li data-testid="host-access-command" data-n={command.n} data-code={command.code} data-no-exit={command.noExit}>
           <button type="button" class="ghost command" aria-expanded={!!unfolded[command.n]} aria-label={fill(s.output, { n: String(command.n) })}
             onmousedown={keepFocus} onclick={() => (unfolded[command.n] = !unfolded[command.n])}>
             <code class="argv" title={argvText(command)}>{argvText(command)}</code>
-            <span class="exit ui-label" class:failed class:ok={command.code === 0} data-testid="host-access-exit">{command.code === undefined ? s.running : fill(s.exitCode, { code: String(command.code) })}</span>
+            {#if command.argvCut}<span class="cut ui-label" data-testid="host-access-argv-cut" title={s.argvCutTitle}>{s.argvCut}</span>{/if}
+            <span class="exit ui-label" class:failed class:ok={command.code === 0} data-testid="host-access-exit">{exitText(command)}</span>
             {#if command.ms !== undefined}<span class="ms ui-label">{millis(command.ms)}</span>{/if}
             <ChevronDown size={14} aria-hidden="true" />
           </button>
@@ -127,6 +134,10 @@
 {:else if pending}
   <div class="host" class:docked data-testid="host-access-card" data-state="pending" role="group" aria-label={s.heading} {@attach docked && moreBelow}>
     <p class="reason" data-testid="host-access-reason">{shown.reason}</p>
+    {#if shown.withdrawError}
+      <!-- BoiteOS did not confirm taking the request back: it still waits for an answer. Near the top, so a phone shows it without scrolling. -->
+      <p class="close-error ui-label" role="alert" data-testid="host-access-withdraw-error" title={shown.withdrawError}><TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />{s.withdrawUnconfirmed}</p>
+    {/if}
     <dl class="facts" data-testid="host-access-facts">
       <div><dt>{s.project}</dt><dd class="mono">{facts.project}</dd></div>
       {#if facts.diskUsedPercent !== null}
@@ -214,7 +225,7 @@
   .alert { color: var(--color-live); }
   .alerts-more { color: var(--color-muted-foreground); }
 
-  /* A close BoiteOS did not confirm: the grant is still open. Worded as SecretCard's error. */
+  /* A close or a withdrawal BoiteOS did not confirm: the grant is still open, or the request still waiting. Worded as SecretCard's error. */
   .close-error {
     display: flex;
     align-items: flex-start;
@@ -249,6 +260,8 @@
   .command > :global(svg) { flex: none; color: var(--color-muted-foreground); transition: transform var(--motion-duration) var(--motion-curve); }
   .command[aria-expanded='true'] > :global(svg) { transform: rotate(180deg); }
   .argv { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-xs); text-align: left; }
+  /* The card shows the command shortened; the journal keeps it whole. */
+  .cut { flex: none; font-size: var(--text-xs); color: var(--color-live); }
   .exit, .ms { flex: none; font-size: var(--text-xs); color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
   .exit.ok { color: var(--color-success); }
   .exit.failed { color: var(--color-danger); }

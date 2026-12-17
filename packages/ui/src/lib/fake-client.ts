@@ -565,6 +565,11 @@ export class FakeClient implements ObservableClient {
     this.#ctx.emit('core.log', { level, message, at: this.#ctx.now(), ...context });
   }
 
+  /** A host access card's state as the core broadcasts it: a withdrawal BoiteOS refused, a command that never started. The demo's next change replaces it. */
+  emitHostUpdate(update: RpcEvents['host.updated']): void {
+    this.#ctx.emit('host.updated', structuredClone(update));
+  }
+
   /** Output a shell writes by itself, cut where the caller wants: a sequence split across two events. */
   emitTerminalOutput(id: string, data: string): void {
     const shell = this.#ctx.terminals.get(id);
