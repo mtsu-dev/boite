@@ -34,6 +34,16 @@ animation frame, computed overflow cached per element, layout read only for the
 containers on the pointer's path, and scroll and wheel listeners only while a
 thumb shows. Turning it off removes the class, the overlay and every listener.
 
+A list that scrolls only down (the conversation, the sidebar, the phone thread
+list, settings pages, menus, sheets and wrapped output wells) sets
+`overflow-x: hidden` beside `overflow-y: auto`. A touchpad stroke is never
+perfectly vertical, so without it a child one pixel too wide lets the whole
+list drift sideways and shows a bottom thumb. Content meant to pan keeps
+`overflow-x: auto`: code blocks, tables, diffs, the file editor, the trace,
+the workflow graph, a zoomed screen and tab strips.
+`bun test tests/e2e/chat-scroll.test.ts` sends a sideways wheel to the
+conversation and the sidebar over a too wide child.
+
 ## Load on press
 
 Always on, with no switch.

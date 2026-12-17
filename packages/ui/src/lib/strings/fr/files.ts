@@ -45,6 +45,10 @@ export const fr: Translation = {
     natural: '{width} x {height}',
     picture: "L'image de ce fichier",
     download: 'Télécharger ce fichier',
+    editSource: 'Modifier le Markdown',
+    showSource: 'Afficher le Markdown',
+    showPage: 'Afficher le rendu',
+    sideBySide: 'Markdown et rendu côte à côte',
     binary: 'Rien ici ne se lit comme du texte.',
     archive: 'Un fichier compressé : téléchargez-le pour le décompresser.'
   }

@@ -315,6 +315,20 @@ lacks is `{ disabled: true }`; a model that takes none gets no map and no
 scale. The stored catalog keeps the levels (at most 12 ids), and
 `providers.models` returns them before any session has probed the model.
 
+OpenCode has no speed control of its own, so each speed tier a catalog row
+lists (`capabilities.speed.options`, as Douane lists `priority` and `flex` on
+OpenRouter's base models) becomes a twin of the injected model under the key
+`<id>@<tier>`, with the same name, limits and variants. On OpenCode 1 the twin
+carries `id: <id>` and `options: { service_tier }`; on OpenCode 2 it carries
+`modelID: <id>` and `body: { service_tier }`. Both versions list the twin and
+send the real id with `service_tier` (1.19.6 and 2.5.1, probed 2026-12-15).
+The picker gets the tiers as the model's `speeds`, and `mergeProxyModels`
+drops the twins from OpenCode's own list, so they show as the model's Speed
+row and never as models. At each turn `applyConfig` sends the twin
+(`openCodeSpeedModel`) when the thread has a speed and the provider block this
+process was given names that twin, and the model itself otherwise; a change
+of speed moves the session at the next turn, like a change of model.
+
 OpenCode 1.19 sends `x-opencode-session-id` on every model request and
 `X-Session-Id` for custom providers, using its own conversation ID. A gateway
 can use that ID for signed-thinking replay between tool turns without a

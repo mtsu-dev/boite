@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -551,6 +551,61 @@ while (!existsSync(${JSON.stringify(gate)})) await Bun.sleep(10);
     expect((await client.call('accounts.check', { accountId: account.id })).status).toBe('ok');
     expect(harness.core.procs.liveCount(`check:${account.id}`)).toBe(0);
     expect(harness.core.providers.installs.leaseCount(providerId)).toBe(0);
+  });
+
+  test('the first list reads, in the background and once per run, the identity of an account that may be signed in', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const reads = join(harness.dataDir, 'identity-reads.log');
+    const script = join(harness.dataDir, 'claude-auth-status.ts');
+    writeFileSync(script, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(reads)}, process.cwd() + '\\n');\nconsole.log(JSON.stringify({ loggedIn: true, email: 'work@example.com' }));`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    }
+    // macOS can report /private/var for a child started under /var.
+    const read = () => existsSync(reads) ? readFileSync(reads, 'utf8').split('\n').filter(Boolean).map(dir => realpathSync(dir)) : [];
+    const account = await signedIn(client, providerId, 'Adopted');
+    const isolationDir = realpathSync(account.isolationDir!);
+    const signedOut = await client.call('accounts.add', { providerId, label: 'Signed out' });
+    expect(signedOut.status).toBe('unauthenticated');
+    expect(harness.core.accounts.require(account.id).identity).toBeNull();
+    const updated = client.next('accounts.updated', (event) => event.id === account.id && event.identity === 'work@example.com');
+
+    const listed = await client.call('accounts.list', {});
+    expect(listed.find((entry) => entry.id === account.id)?.identity).toBeNull();
+    expect((await updated).status).toBe('ok');
+    expect(harness.core.accounts.require(account.id).identity).toBe('work@example.com');
+    expect(read()).toEqual([isolationDir]);
+
+    await client.call('accounts.list', {});
+    await Bun.sleep(100);
+    expect(read()).toEqual([isolationDir]);
+    expect(harness.core.accounts.require(signedOut.id)).toMatchObject({ status: 'unauthenticated', identity: null });
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
+  });
+
+  test('a background identity read that fails leaves the account as it was and tells nobody', async () => {
+    const client = await harness.connect();
+    const providerId = await addLoginProvider(harness, client);
+    const descriptor = harness.core.providers.require(providerId);
+    descriptor.protocol = 'claude-sdk';
+    const reads = join(harness.dataDir, 'identity-reads.log');
+    const script = join(harness.dataDir, 'claude-auth-status.ts');
+    writeFileSync(script, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(reads)}, 'read\\n');\nconsole.log('not json');`);
+    for (const profile of Object.values(descriptor.profiles)) {
+      if (profile) { profile.executable = [{ kind: 'path', value: 'bun' }]; profile.launch = { args: [script] }; }
+    }
+    const account = await signedIn(client, providerId, 'Adopted');
+    const updated: string[] = [];
+    client.on('accounts.updated', (event) => { if (event.id === account.id) updated.push(event.status); });
+    await client.call('accounts.list', {});
+    await waitFor(() => existsSync(reads));
+    await waitFor(() => harness.core.procs.liveCount(`check:${account.id}`) === 0);
+    await Bun.sleep(100);
+    expect(harness.core.accounts.require(account.id)).toMatchObject({ status: 'ok', identity: null });
+    expect(updated).toEqual([]);
   });
 
   test('an account the journal refuses leaves no directory behind', async () => {

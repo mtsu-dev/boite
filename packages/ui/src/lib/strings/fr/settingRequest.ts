@@ -103,6 +103,7 @@ export const fr: Translation = {
       autoResumeLimitedThreads: 'Reprendre les conversations après une limite d\'usage',
       deviceStream: "Flux en direct de l'appareil",
       codexComputerUse: 'Codex Computer Use',
+      dexterPointer: 'Pointeur Dexter',
       discordPresence: 'Statut Discord',
       cacheKeepalive: 'Garder le cache du prompt au chaud',
       autoGoals: 'Objectifs automatiques',

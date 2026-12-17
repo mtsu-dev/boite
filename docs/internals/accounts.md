@@ -151,6 +151,15 @@ Keychain and Credential Manager accounts. Both return the signed-in email. Other
 session-file check. A failed check displays its reason instead of reporting a
 model count. Passive checks do not launch an agent process.
 
+For Claude and Codex providers that use authentication, an account with no
+identity whose status is not `unauthenticated` (a default adopted at startup)
+gets the same fresh read once per core run, in the
+background after a client's first `accounts.list` (`IdentityReads` in
+`packages/core/src/account-identity.ts`), never on the startup path. Reads run one at a
+time; one that answers stores status and identity as the button would and sends
+`accounts.updated`. One that fails stores nothing and sends nothing. An explicit
+check during it waits for it, then runs its own.
+
 A native Claude authentication refusal marks the account signed out, including
 when it happens during preparation before the first prompt. Boite remembers
 the refusal across restarts: a session file alone cannot restore the connected

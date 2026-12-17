@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { connect } from "../../packages/core/src/client.ts";
-import { BrowserPage, freePort } from "./lib/cdp";
+import { BrowserPage } from "./lib/cdp";
 import { pairingUrlOf, startCore } from "./lib/core";
-import { startUi } from "./lib/ui";
+import { suiteUi } from "./lib/suite-ui";
+
+const ui = suiteUi();
 
 async function settled(page: BrowserPage): Promise<void> {
   await page.evaluate("document.fonts.ready");
@@ -35,10 +37,8 @@ async function toggleTerminal(page: BrowserPage): Promise<void> {
 const phone = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
 
 test("Ctrl+J opens a shell under the thread, typing reaches it, and OpenCode signs in from one", async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const page = await BrowserPage.launch({
-    url: `http://127.0.0.1:${port}/?fake=1&open=recent`,
+    url: `${ui.origin}/?fake=1&open=recent`,
     windowSize: { width: 1440, height: 900 },
   });
   try {
@@ -190,15 +190,12 @@ test("Ctrl+J opens a shell under the thread, typing reaches it, and OpenCode sig
     expect(page.errors()).toEqual([]);
   } finally {
     await page.close();
-    await server.close();
   }
 }, 90_000);
 
 test("switching Stores with colliding terminal ids restores the owning screen and routes its keystrokes", async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const page = await BrowserPage.launch({
-    url: `http://127.0.0.1:${port}/?fake=1&open=recent&machines=1`,
+    url: `${ui.origin}/?fake=1&open=recent&machines=1`,
     windowSize: { width: 1440, height: 900 },
   });
   try {
@@ -243,7 +240,6 @@ test("switching Stores with colliding terminal ids restores the owning screen an
     expect(page.errors()).toEqual([]);
   } finally {
     await page.close();
-    await server.close();
   }
 }, 90_000);
 

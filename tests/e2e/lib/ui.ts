@@ -15,11 +15,15 @@ export const fixtureBridge = {
   name: 'boite-e2e-fixture-controls',
   transform(code: string, id: string) {
     if (id.replaceAll('\\', '/') !== join(root, 'src/main.ts').replaceAll('\\', '/')) return;
-    return `${code}\nimport { workspace } from './lib/workspace.svelte.ts';\nimport { setTheme } from './lib/theme.ts';\nimport { setLocaleSetting } from './lib/i18n.svelte.ts';\nimport { appUpdater } from './lib/app-update.svelte.ts';\nglobalThis.__boiteTest = { workspace, setTheme, setLocaleSetting, appUpdater };\n`;
+    return `${code}\nimport { store } from './lib/store.svelte.ts';\nimport { workspace } from './lib/workspace.svelte.ts';\nimport { setTheme } from './lib/theme.ts';\nimport { setLocaleSetting } from './lib/i18n.svelte.ts';\nimport { appUpdater } from './lib/app-update.svelte.ts';\nglobalThis.__boiteTest = { store, workspace, setTheme, setLocaleSetting, appUpdater };\n`;
   },
 };
 
-/** Build fake-client fixtures once in CI, keeping cold transforms outside browser interaction deadlines. */
+/**
+ * CI builds the fake client once under NODE_ENV=test, keeping Svelte's dev
+ * diagnostics. The bundle has minified assets and no Vite hot reload. Use
+ * startDevUi for tests that inspect source module URLs or rely on HMR.
+ */
 export async function startUi(port: number, options: { development?: boolean } = {}): Promise<{ close(): Promise<void> }> {
   const address = { host: '127.0.0.1', port, strictPort: true };
   const shared = process.env.BOITE_E2E_FAKE_UI;

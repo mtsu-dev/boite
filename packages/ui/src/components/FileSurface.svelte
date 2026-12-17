@@ -21,6 +21,9 @@
   import { errorText } from '../lib/errors';
   import { addMentionFromPanel, mentionText, type MentionSource } from '../lib/composer-mention.svelte';
   import { codeLanguage, highlightCode } from '../lib/code-highlight';
+  import { isMarkdown, MarkdownTab } from '../lib/markdown-view.svelte';
+  import MarkdownFile from './MarkdownFile.svelte';
+  import MarkdownViewButtons from './MarkdownViewButtons.svelte';
 
   let { store, surface, panel }: { store: Store; surface: Surface; panel: BoundPanel } = $props();
 
@@ -103,6 +106,15 @@
   let highlight = $derived(
     surface.line !== undefined && surface.line >= 1 && surface.line <= lineCount ? surface.line : null
   );
+
+  /** A Markdown file opens as its page; the head's two buttons show its source, alone or beside the page. */
+  let markdown = $derived(content?.kind === 'text' && isMarkdown(path ?? '', language));
+  const tab = new MarkdownTab(untrack(() => panel), untrack(() => surface));
+  // A line asked for shows the source, where the band is drawn.
+  $effect(() => {
+    const asked = surface;
+    untrack(() => tab.ask(asked));
+  });
 
   function directory(full: string): string {
     const cut = full.lastIndexOf('/');
@@ -317,6 +329,14 @@
     untrack(() => void load(id, wanted));
   });
 
+  // A source shown again (after the page alone) starts at the top: the gutter
+  // and the colors follow the new editor, not the one before.
+  $effect(() => {
+    const node = area;
+    if (!node) return;
+    untrack(() => { offset = node.scrollTop; horizontal = node.scrollLeft; });
+  });
+
   // The line whoever opened the tab named, brought to the middle of the view.
   // It runs again when the same tab is asked for another line.
   $effect(() => {
@@ -340,6 +360,52 @@
   });
 </script>
 
+{#snippet source()}
+  {#if !store.owner}
+    <!-- A paired device only reads. -->
+    <FileLines {lines} {colored} {highlight} />
+  {:else}
+  <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
+    <div class="gutter" aria-hidden="true">
+      <div class="numbers" style="transform: translateY({-offset}px)">
+        {#each Array.from({ length: lineCount }, (_, index) => index + 1) as at (at)}
+          <span class="num" class:on={at === highlight} data-testid="file-line" data-line={at}>{at}</span>
+        {/each}
+      </div>
+    </div>
+    {#if highlight !== null}
+      <div
+        class="band"
+        data-testid="file-highlight"
+        data-line={highlight}
+        style="top: calc(var(--pad) + {(highlight - 1) * LINE - offset}px)"
+      ></div>
+    {/if}
+    <div class="editor" class:colored={colored !== null}>
+      {#if colored !== null}
+        <div class="paint" aria-hidden="true">
+          <!-- highlightCode escapes the file and emits only token spans. -->
+          <pre class="code-syntax" data-testid="file-syntax" data-language={language}
+            style:transform={`translate(${-horizontal}px, ${-offset}px)`}>{@html colored.join('\n')}<br /></pre>
+        </div>
+      {/if}
+      <textarea
+      class="text mono"
+      data-own-scroll
+      wrap="off"
+      spellcheck="false"
+      aria-label={strings.files.editorLabel}
+      data-testid="file-text"
+      readonly={readOnly}
+      bind:this={area}
+      bind:value={() => draft, edit}
+      onkeydown={onEditorKey}
+      onscroll={() => { offset = area?.scrollTop ?? 0; horizontal = area?.scrollLeft ?? 0; }}
+    ></textarea>
+    </div>
+  </div>
+  {/if}
+{/snippet}
 
 <div class="file-surface" data-testid="file-panel" data-path={path ?? ''} data-kind={content?.kind ?? ''}>
   <SurfaceHead>
@@ -402,11 +468,13 @@
             {fill(strings.files.natural, { width: String(natural.width), height: String(natural.height) })}
           </span>
         {:else if content.kind === 'text' && (content.language || language)}
-          <span class="meta ui-label" class:gone={brief} data-testid="file-language">{content.language ?? language}</span>
+          <span class="meta ui-label" class:gone={brief} class:beside-views={markdown} data-testid="file-language">{content.language ?? language}</span>
         {/if}
         <span class="meta ui-label" data-testid="file-size">{bytes(content.bytes)}</span>
       </span>
     {/if}
+
+    {#if markdown}<MarkdownViewButtons {tab} {readOnly} />{/if}
 
     {#if mentionable}
       <button
@@ -445,7 +513,7 @@
         onclick={() => void save()}
       >
         <Save size={13} strokeWidth={1.75} />
-        <span class="ui-label" class:gone={brief}>{saving ? strings.files.saving : strings.common.save}</span>
+        <span class="ui-label" class:gone={brief} class:beside-views={markdown}>{saving ? strings.files.saving : strings.common.save}</span>
       </button>
     {/if}
   </SurfaceHead>
@@ -464,49 +532,7 @@
     {:else if readOnly}
       <p class="notice" data-testid="file-readonly">{strings.files.readOnly}</p>
     {/if}
-    {#if !store.owner}
-      <FileLines {lines} {colored} {highlight} />
-    {:else}
-    <div class="code" data-testid="file-editor" style="--line: {LINE}px; --pad: {PAD}px">
-      <div class="gutter" aria-hidden="true">
-        <div class="numbers" style="transform: translateY({-offset}px)">
-          {#each Array.from({ length: lineCount }, (_, index) => index + 1) as at (at)}
-            <span class="num" class:on={at === highlight} data-testid="file-line" data-line={at}>{at}</span>
-          {/each}
-        </div>
-      </div>
-      {#if highlight !== null}
-        <div
-          class="band"
-          data-testid="file-highlight"
-          data-line={highlight}
-          style="top: calc(var(--pad) + {(highlight - 1) * LINE - offset}px)"
-        ></div>
-      {/if}
-      <div class="editor" class:colored={colored !== null}>
-        {#if colored !== null}
-          <div class="paint" aria-hidden="true">
-            <!-- highlightCode escapes the file and emits only token spans. -->
-            <pre class="code-syntax" data-testid="file-syntax" data-language={language}
-              style:transform={`translate(${-horizontal}px, ${-offset}px)`}>{@html colored.join('\n')}<br /></pre>
-          </div>
-        {/if}
-        <textarea
-        class="text mono"
-        data-own-scroll
-        wrap="off"
-        spellcheck="false"
-        aria-label={strings.files.editorLabel}
-        data-testid="file-text"
-        readonly={readOnly}
-        bind:this={area}
-        bind:value={() => draft, edit}
-        onkeydown={onEditorKey}
-        onscroll={() => { offset = area?.scrollTop ?? 0; horizontal = area?.scrollLeft ?? 0; }}
-      ></textarea>
-      </div>
-    </div>
-    {/if}
+    {#if markdown}<MarkdownFile {tab} text={draft} {store} threadId={threadId ?? undefined} {source} />{:else}{@render source()}{/if}
   {:else if content.kind === 'image'}
     <!-- The picture is placed by hand: `object-fit` would hide the numbers the
          zoom, the pan and the 1:1 button all work on. -->
@@ -607,6 +633,12 @@
   }
 
   .details { display: contents; }
+
+  /* A phone's head has no room for the two view buttons beside the type and
+     Save's word: the buttons already say Markdown, and Save keeps its icon. */
+  @container right-panel (width < 480px) {
+    :global(.panel-toolbar) .beside-views { display: none; }
+  }
 
   /* The desktop tab already names the file. Stack its details before they
      can push the final action past the edge of a narrow panel. */

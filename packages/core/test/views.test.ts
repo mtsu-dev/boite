@@ -143,6 +143,7 @@ test('a frame takes the page\'s own height, else the measure for its width, insi
   expect(viewFrameHeight(view, 780, 90_000)).toBe(2400);
   expect(readViewMessage({ boiteView: 1, type: 'size', height: 300 })).toEqual({ type: 'size', height: 300 });
   expect(readViewMessage({ boiteView: 1, type: 'link', url: 'https://example.com/a' })).toEqual({ type: 'link', url: 'https://example.com/a' });
+  expect(readViewMessage({ boiteView: 1, type: 'escape' })).toEqual({ type: 'escape' });
   for (const bad of [null, { type: 'size', height: 300 }, { boiteView: 1, type: 'size', height: -4 }, { boiteView: 1, type: 'link', url: 'javascript:alert(1)' }]) expect(readViewMessage(bad)).toBeNull();
 });
 

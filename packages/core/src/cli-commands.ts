@@ -76,22 +76,20 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
 
 /** The lines of USAGE for control-cli.ts. */
 export const CONTROL_HELP = `  threads [list] [--project <p>] [--archived]
-                                 the threads you may see and their machine:
-                                 every one here as the owner, those of your
-                                 projects and your desk as a mochi, the ones that
-                                 let you reach them here and on linked machines
-                                 from any other thread. A mochi also lists the
-                                 projects other machines of the group entrusted
-                                 to it, as <machine>/<id>, and names a machine
-                                 it cannot reach (--project <machine>/<name>)
-  thread show <id>               state, pending questions and permissions, last answer;
-                                 from a thread that is not a mochi's, any thread
-                                 boite threads lists, by its address there
+                                 owner: all local threads. Mochi: desk and entrusted
+                                 projects, including <machine>/<id> and unavailable
+                                 machines (--project <machine>/<name>).
+                                 Other agents: reachable threads here and on linked
+                                 machines, or local Done and archives with --archived.
+  thread show <id>               state and last answer, plus pending questions
+                                 and permissions for the owner and mochis
   thread send <id> <text> [--request-id <id>]
                                  queue the owner's prompt, or send an agent's message
   thread done <id>               put a thread that is not at work in Done
                                  (without <id>: this one, once this turn ends)
-  thread stop|archive|unarchive|remove <id>   (remove: owner only)
+  thread unarchive <id>          reopen a Done or archived thread without messaging it
+                                 (ordinary agents: local ids from threads --archived)
+  thread stop|archive|remove <id>   (remove: owner only)
   thread deleted                 list recoverable conversations (owner only)
   thread restore <id>            restore a deleted conversation (owner only)
   thread rename <id> <title>

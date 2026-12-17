@@ -148,7 +148,7 @@
   .spacer { flex: 1; }
   .mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); padding: 1px 8px; border-radius: var(--radius-full); background: var(--color-accent-soft); color: var(--color-accent-ink); font-weight: 500; }
   .mark.muted { color: var(--color-muted-foreground); }
-  .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-foreground); max-height: 220px; overflow: auto; }
+  .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; color: var(--color-foreground); max-height: 220px; overflow-x: hidden; overflow-y: auto; }
   .value { font-family: var(--font-sans); font-style: italic; padding: 0 4px; border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent-ink); }
   .variant { display: grid; gap: var(--space-1); padding-left: var(--space-3); border-left: 2px solid var(--color-border); }
   textarea { width: 100%; min-height: 120px; resize: vertical; font-family: var(--font-mono); font-size: var(--text-xs); }
