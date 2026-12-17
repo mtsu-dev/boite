@@ -27,6 +27,23 @@ export function cascadeRows(items: MenuItem[]): MenuItem[] {
   return rows;
 }
 
+/** A horizontal extent, as `getBoundingClientRect` gives it. */
+export interface Span { left: number; right: number }
+
+/**
+ * Where a submenu `width` wide starts: beside `parent`, the panel it hangs
+ * from. A first submenu opens right, or left when the window ends first; a
+ * deeper one keeps the side its parent opened toward from `behind`, as a
+ * native menu does, since its other side is the menu behind. Inside the
+ * window whatever it takes, over its parent when no side has room.
+ */
+export function cascadeLeft(parent: Span, behind: Span | undefined, width: number, viewport: number, gap: number, margin: number): number {
+  const right = parent.right + gap;
+  const left = parent.left - width - gap;
+  const leftward = behind ? parent.left < behind.left : right + width > viewport - margin;
+  return Math.max(margin, Math.min(leftward ? left : right, viewport - width - margin));
+}
+
 /**
  * The submenus of a desktop menu, opened beside their row on hover, a click,
  * Enter or ArrowRight, as a native menu does. Depth 0 is the menu itself;
