@@ -119,16 +119,23 @@ test('pasted images have linked references and a preview that leaves the compose
       // Typing room keeps the preview open.
       await press(await pointIn('[data-testid=composer-input]'));
       expect(await page.evaluate('document.querySelector("[data-testid=composer-image-preview]") !== null')).toBe(true);
-      // The press outside lands in the thread's last answers only while the list keeps to its bottom.
-      const outside = { x: mobile ? 190 : 800, y: 160 };
-      expect(await page.evaluate(`(() => {
-        const list = document.querySelector('[data-testid=timeline]'), target = document.elementFromPoint(${outside.x}, ${outside.y});
-        return { gap: list.scrollHeight - list.clientHeight - list.scrollTop <= 1 ? 0 : [list.scrollHeight, list.clientHeight, list.scrollTop],
-          jump: !!document.querySelector('[data-testid=jump-to-latest]'),
-          target: list.contains(target) && !target.closest('button, a, [tabindex], [data-role=user]') ? 'inert' : target?.outerHTML.slice(0, 120) };
-      })()`)).toEqual({ gap: 0, jump: false, target: 'inert' });
-      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...outside });
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...outside });
+      // Font metrics can put a message action under a fixed click. Find a quiet spot in the visible list.
+      const { gap, jump, outside } = await page.evaluate<{ gap: number; jump: boolean; outside: { x: number; y: number } }>(`(() => {
+        const list = document.querySelector('[data-testid=timeline]');
+        const rect = list.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        for (let y = rect.top + 10; y < rect.bottom; y += 10) {
+          const target = document.elementFromPoint(x, y);
+          if (list.contains(target) && !target.closest('button, a, [tabindex], [data-role=user]')) {
+            return { gap: list.scrollHeight - list.clientHeight - list.scrollTop,
+              jump: !!document.querySelector('[data-testid=jump-to-latest]'), outside: { x, y } };
+          }
+        }
+        throw new Error('No non-interactive point in the timeline');
+      })()`);
+      expect(gap).toBeLessThanOrEqual(1);
+      expect(jump).toBe(false);
+      await press(outside);
       await page.waitFor('!document.querySelector("[data-testid=composer-image-preview]")');
       expect(await page.evaluate('document.querySelector("[data-testid=composer-input]").value')).toContain('Check the save button.');
       await page.click('[data-testid=composer-image-open]');
@@ -355,8 +362,8 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     // Low context can wrap the controls to a second row. Its warning must stay reachable.
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 520, deviceScaleFactor: 1, mobile: true });
     await page.evaluate(`(async () => {
-      await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('fr');
-      (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = {tokens:190000, window:200000, at:Date.now()};
+      await globalThis.__boiteTest.setLocaleSetting('fr');
+      globalThis.__boiteTest.workspace.active.openThread.context = {tokens:190000, window:200000, at:Date.now()};
     })()`);
     // The trigger already exists. The composer applies the wrapped bar height one frame after resize.
     await page.waitFor(`(() => {
@@ -367,7 +374,7 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     expect(await page.evaluate<number>('document.querySelector("[data-testid=context-trigger]").getBoundingClientRect().bottom')).toBeLessThanOrEqual(520);
     // Wrapping and unwrapping the bar must not resize the field inside the observer callback.
     const transitions = await page.evaluate<{ heights: [singleRow: number, wrapped: number]; errors: string[] }>(`(async () => {
-      const thread = (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread;
+      const thread = globalThis.__boiteTest.workspace.active.openThread;
       const bar = document.querySelector('[data-composer-bar]');
       const heights = [], errors = [];
       const onError = event => errors.push(event.message);
@@ -384,8 +391,8 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     expect(transitions.heights[1]).toBeGreaterThan(transitions.heights[0]);
     expect(transitions.errors).toEqual([]);
     await page.evaluate(`(async () => {
-      (await import('/src/lib/workspace.svelte.ts')).workspace.active.openThread.context = undefined;
-      await (await import('/src/lib/i18n.svelte.ts')).setLocaleSetting('en');
+      globalThis.__boiteTest.workspace.active.openThread.context = undefined;
+      await globalThis.__boiteTest.setLocaleSetting('en');
     })()`);
     await page.type('[data-testid=composer-input]', '');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
