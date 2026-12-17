@@ -311,8 +311,11 @@ export class AgentStore {
    * neither `agents.profile.save` nor `agents.create` makes one, and a save
    * keeps the kind the bot already had whatever the client sends. `retire`:
    * `BuiltinBots.archive` checked that this built-in copy may be archived.
+   * `owner`: the save is the owner's own (the app, the owner CLI, a paired
+   * device); only such a save turns `hostAccess` on or off. Every other save,
+   * the core's own included, keeps the flag the profile had.
    */
-  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin, { retire = false, resumeOnSwitch = false } = {}): AgentProfile {
+  saveProfile(params: AgentSave<AgentProfile>, builtin?: AgentBuiltin, { retire = false, resumeOnSwitch = false, owner = false } = {}): AgentProfile {
     const v = params.value;
     object(v, 'profile'); object(v.selection, 'selection');
     const provider = this.core.providers.require(text(v.selection.providerId, 'selection.providerId', 100));
@@ -346,12 +349,15 @@ export class AgentStore {
     // Profiles saved by older cores also carry `tools`: an edit drops it.
     // A save that omits the pin keeps it: a client that predates it never unpins a bot. Only a pinned bot carries the field.
     const pinned = v.pinned === undefined ? previous?.pinned === true : boolean(v.pinned, 'pinned');
+    // Administrator access to the machine: the owner's alone to allow, so no other save can bring it (docs/internals/host-access.md).
+    const hostAccess = owner && v.hostAccess !== undefined ? boolean(v.hostAccess, 'hostAccess') : previous?.hostAccess === true;
     const value = {
       name: text(v.name, 'name', 100), domain: text(v.domain, 'domain', 500, true), instructions: text(v.instructions, 'instructions', 32000, true),
       avatar: text(v.avatar, 'avatar', 40, true), status: oneOf(v.status, 'status', ['active', 'paused', 'archived']), projectIds,
       selection: { providerId: provider.id, accountId: account.id, model, effort, permissionMode: oneOf(v.selection.permissionMode, 'permissionMode', ['default', 'acceptEdits', 'plan', 'bypassPermissions', 'yolo', 'dontAsk']) },
       ...(kind === undefined ? {} : { builtin: kind }),
       ...(pinned ? { pinned: true } : {}),
+      ...(hostAccess ? { hostAccess: true } : {}),
       ...writingFields(v, previous),
       ...rightsFields(v, previous, kind),
     };
@@ -806,7 +812,8 @@ export function registerPersistentAgents(core: Core): void {
   // A routine's pass run apart reads its mochi's records as the mochi (apart.ts `reader`).
   core.router.register('agents.snapshot', p => store.snapshot(store.apart.reader(p.threadId), p.desk));
   // A built-in bot goes only when the group does not use it: that check waits on the Mochis machine.
-  core.router.register('agents.profile.save', p => store.builtins.archiving(p) ? store.builtins.archive(p) : store.saveProfile(p, undefined, { resumeOnSwitch: true }));
+  core.router.register('agents.profile.save', (p, ctx) => store.builtins.archiving(p) ? store.builtins.archive(p)
+    : store.saveProfile(p, undefined, { resumeOnSwitch: true, owner: ['owner', 'session'].includes(ctx.connection.identity.principal) }));
   core.router.register('agents.picture.put', p => store.pictures.put(p.dataUrl));
   // A paired device draws the pictures too (access.ts); only the owner imports one.
   core.router.register('agents.picture.get', p => store.pictures.get(p.avatar));

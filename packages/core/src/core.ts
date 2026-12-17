@@ -43,6 +43,7 @@ import { ThreadStore } from './threads.ts';
 import { DraftPreparations } from './threads/draft-preparations.ts';
 import { ScheduledWakes } from './threads/scheduled-wakes.ts';
 import { JobWakes } from './threads/job-wakes.ts';
+import { HostAccess } from './host/access.ts';
 import { ThreadSnoozes } from './threads/snoozes.ts';
 import { AttachmentUploads } from './attachment-uploads.ts';
 import { scheduleThreadDeletionRetention } from './threads/deletion-retention.ts';
@@ -214,6 +215,8 @@ export class Core {
   readonly wakes: ScheduledWakes;
   /** The wakes BoiteOS sends when a job an agent started ends (`threads/job-wakes.ts`). */
   readonly jobWakes: JobWakes;
+  /** Administrator access to this machine a mochi asks for and the owner grants (`host/access.ts`). */
+  readonly host: HostAccess;
   /** The threads the owner put off until later (`threads/snoozes.ts`). */
   readonly snoozes: ThreadSnoozes;
   readonly drafts: DraftPreparations;
@@ -474,6 +477,7 @@ export class Core {
     this.threads.autoContinue.previousRunCut();
     this.wakes = new ScheduledWakes(this, this.threads);
     this.jobWakes = new JobWakes(this, this.threads);
+    this.host = new HostAccess(this);
     this.snoozes = new ThreadSnoozes(this);
     this.drafts = new DraftPreparations(this);
     this.attachmentUploads = new AttachmentUploads(this.dataDir, { db: this.journal.db });
@@ -576,6 +580,7 @@ export class Core {
     this.threads.autoContinue.start(interrupted);
     this.threads.cards.restoreAsyncQuestions();
     this.secrets.start();
+    this.host.start();
     // A connected MCP server's sign-in renews before it ends, used or not.
     this.mcp.oauth.resumeRenewals();
     phase('startup.recovered', `Previous run recovered, ${recovered} unfinished turns`, { stuckTurns: recovered });
@@ -696,6 +701,7 @@ export class Core {
     this.threads.resumes.close();
     this.wakes.close();
     this.jobWakes.close();
+    this.host.stop();
     this.snoozes.close();
     this.threads.backgroundLosses.close();
     this.threads.autoContinue.close();
@@ -750,6 +756,7 @@ export class Core {
     this.threads.resumes.close();
     this.wakes.close();
     this.jobWakes.close();
+    this.host.stop();
     this.snoozes.close();
     this.threads.autoContinue.close();
     await this.threads.codeCheckpoints.close();

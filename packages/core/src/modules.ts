@@ -2,6 +2,7 @@ import { registerJournalInspection } from './journal/integrity.ts';
 import type { Core } from './core.ts';
 import { requireAgent } from './threads/agentless.ts';
 import { registerPersistentAgents } from './agents/store.ts';
+import { registerHostMethods } from './host/rpc.ts';
 import { registerNotebookMethods } from './agents/notebooks.ts';
 import { registerDomainMethods } from './agents/domains.ts';
 import { registerOpenMethods } from './agents/open-items.ts';
@@ -78,6 +79,7 @@ export function registerModules(core: Core): void {
   core.router.register('core.desktopUpdateReport', (params, ctx) => core.desktopUpdates.report(params, ctx.connection));
   core.router.register('core.desktopUpdateStatus', () => core.desktopUpdates.snapshot());
   registerPersistentAgents(core);
+  registerHostMethods(core);
   registerNotebookMethods(core);
   registerDomainMethods(core);
   registerOpenMethods(core);

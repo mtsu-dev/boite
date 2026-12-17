@@ -133,6 +133,12 @@ export class PushStore {
         // Only that the user is needed: the push service is a third party, and a value never comes this way.
         const request = payload as RpcEvents['secret.requested'];
         this.notify(request.threadId, { body: 'Needs your answer', label: 'needsYou', kind: 'questions' }, `request-${request.id}`, true);
+      } else if (name === 'host.updated') {
+        // A request for host access waits on the owner; a closed grant is news when it changed a watched file. The reason stays off the push service.
+        const update = payload as RpcEvents['host.updated'];
+        const changed = update.grant?.closed?.report?.changed ?? [];
+        if (update.status === 'pending') this.notify(update.threadId, { body: 'Needs your answer', label: 'needsYou', kind: 'questions' }, `host-${update.requestId}`, true);
+        else if (update.status === 'closed' && changed.length > 0) this.notify(update.threadId, { body: `Host access closed; changed: ${changed.slice(0, 5).join(', ')}`, kind: 'questions' }, `host-${update.requestId}`);
       } else if (name === 'turn.finished') {
         const turn = payload as RpcEvents['turn.finished'];
         if (this.#closed || this.#core.journal.isClosed() || (turn.status !== 'done' && turn.status !== 'error') || !this.reachable()) return;
