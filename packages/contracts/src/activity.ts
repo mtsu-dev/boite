@@ -1,4 +1,5 @@
 import type { ThreadId } from './ids';
+import { pullRequestWatchWaits } from './pull-requests';
 import { threadBusy } from './questions';
 import { threadSnoozed } from './thread-snooze';
 import type { ThreadSummary } from './threads';
