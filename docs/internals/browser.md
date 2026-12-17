@@ -330,7 +330,14 @@ only the one that enabled it, and a request made before the next setting
 waits as before: with no environment a discoverable request fails with
 `NotSupportedError`, one for a known credential waits. A window a tab opens
 gets the environment on the session that held it, before its first script,
-and that session stays until the window closes. A viewer's stream detaches
+and that session stays until the window closes. Headless Chrome cuts the
+WebAuthn connection of some new windows, and every request of that page then
+fails at once with `NotSupportedError` ("Error connecting to Web
+Authentication service") rather than `NotAllowedError`. Measured on
+2026-12-17 over raw CDP, it did so in 6 windows out of 60 with no environment
+at all, where the 53 others waited, and in 10 out of 80 with the
+environment; waiting for the setting's answers before the window ran did not
+prevent it. A viewer's stream detaches
 its session when it closes or once nobody looked for 3 seconds, and the core's own tabs start
 with a hold that detaches: the tab's session sets the environment again on
 each `Target.detachedFromTarget` of its target, all six commands sent at

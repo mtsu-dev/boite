@@ -24,7 +24,12 @@
  * 2 ms, measured the same day). The session that held a new window
  * (`popups.ts`) sets it before the window's page runs and stays until the
  * window closes; a viewer's stream detaches when it ends, and the tab's
- * own session then sets it again.
+ * own session then sets it again. Headless Chrome cuts the WebAuthn
+ * connection of some new windows, and each request of that page then fails
+ * at once with `NotSupportedError` ("Error connecting to Web Authentication
+ * service"): 6 windows in 60 without any environment, whose 53 others waited,
+ * and 10 in 80 with it (raw CDP, 2026-12-17). Waiting for the setting's
+ * answers before the window runs did not prevent it.
  */
 import type { DiagnosticLogs } from '../logs.ts';
 import { type Cdp, CdpSessionDetachedError } from './cdp.ts';
