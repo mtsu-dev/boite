@@ -12,7 +12,7 @@ import type { Parsed } from './cli-args.ts';
 export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
   'help', 'mcp',
   // cli.ts
-  'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'goal', 'issue',
+  'ask', 'attach', 'bot', 'browse', 'browser', 'contacts', 'delegate', 'design', 'desktop', 'device', 'diff', 'goal', 'host', 'issue',
   'journal-check', 'logs', 'open', 'pr', 'preview', 'preview-close', 'projects', 'proof', 'secret', 'send', 'server', 'settings', 'show',
   'state', 'status', 'task', 'team', 'thread', 'threads', 'todo', 'transcripts', 'view', 'where', 'window', 'workflow', 'plugin',
   // control-cli.ts
@@ -71,6 +71,8 @@ export function ownerWithoutThread(parsed: Parsed): boolean {
   if (command === 'threads' && action === 'job-wake') return true;
   // An outside event names its mochi: the owner's terminal or a paired device sends it with no thread.
   if (command === 'bot' && action === 'event') return true;
+  // The owner lists every host access request and closes one by its thread.
+  if (command === 'host' && (action === 'list' || (action === 'close' && parsed.positional.length === 3))) return true;
   return command === 'thread' && action === 'new';
 }
 

@@ -119,6 +119,8 @@ const OWNED: { owns: (positional: string[]) => boolean; help: boolean; text?: (p
   { owns: ([command, action]) => command === 'delegate' && (action === 'council' || action === 'debate'), help: true, text: positional => positional.includes('--'), terminator: true },
   // secret-cli.ts; after `--` every word is the child command's.
   { owns: ([command]) => command === 'secret', help: true, text: positional => positional.includes('--'), terminator: true },
+  // host-cli.ts: `request` reads its own --for.
+  { owns: ([command]) => command === 'host', help: true },
   // `plugin dev --remove <id>`: its flags are its own.
   { owns: ([command]) => command === 'plugin', help: true },
   // agents/cli.ts: `mochi remember` reads --replace and --section itself, `mochi new-session` --note, `mochi open` --waiting, --waits, --blocked and --see, `mochi tidy undo` --force, under any of the mochi's names.

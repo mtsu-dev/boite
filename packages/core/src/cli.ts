@@ -255,6 +255,7 @@ async function run(parsed: Parsed, io: CliIo, client: CoreClient, threadId: stri
     window: async () => childOutput(await (await families()).windowCommand(rest, io, client, threadId), parsed.json, io, print),
     desktop: async () => childOutput(await (await import('./desktop-cli.ts')).desktopCommand(rest, io, client, threadId), parsed.json, io, print),
     secret: async () => childOutput(await (await families()).secretCommand(rest, io, client, threadId), parsed.json, io, print),
+    host: async () => { const result = await (await families()).hostCommand(rest, client, threadId, agentCaller); print(result.lines, result.value); },
     team: async () => childOutput(await (await (await families()).teamCli()).teamCommand(rest, client, threadId, parsed.requestId), parsed.json, io, print),
     // `boite --limit 5 logs` parsed them as globals: they come first, so the command's own flags still win.
     // A global `--level` yields to the command's own `--min-level`, which it would otherwise override.

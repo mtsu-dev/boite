@@ -82,6 +82,8 @@ ${CONTROL_HELP}
   secret ask <NAME> --why <text> ask the user for a key on a card; prints
                                  saved secret:<ref>, declined, cancelled or timed_out
   secret write|run|pipe <ref>    use it without seeing it; boite secret help
+  host request <reason>          mochi only: ask the owner for administrator
+                                 access to this machine; boite host help
   state [settings [page|key]|limits|machines|updates|inbox|tasks|version|route]
                                  what the user sees in Boite, read-only: settings
                                  with what each does, limits, machines, updates,
@@ -214,9 +216,9 @@ ${BOT_HELP}
                                  drive a thread from outside it, as the owner
   --                             ends Boite's flags: the words after it are the command's`;
 
-export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'secret', 'team', 'view', 'window', 'workflow']);
+export const DEFAULT_HELP = new Set(['bot', 'contacts', 'design', 'host', 'secret', 'team', 'view', 'window', 'workflow']);
 const FAMILY_HELP = {
-  browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', logs: 'LOGS_HELP',
+  browser: 'BROWSER_HELP', contacts: 'CONTACTS_HELP', host: 'HOST_HELP', logs: 'LOGS_HELP',
   transcripts: 'TRANSCRIPTS_HELP',
   secret: 'SECRET_HELP', view: 'VIEW_HELP', window: 'WINDOW_HELP', workflow: 'WORKFLOW_HELP',
 } as const;
