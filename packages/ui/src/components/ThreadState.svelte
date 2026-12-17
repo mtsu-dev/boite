@@ -54,7 +54,7 @@
   /** The states that count time: the turn, its sub-agents, or the work it left running. */
   let live = $derived(form === 'work' && kind !== 'queued');
   let { active: watches, paused: pausedWatch } = $derived(pullRequestWait(thread.pullRequestWatches));
-  /** Every watched pull request settled and none paused: still open, waiting on a review or its merge, nothing running. */
+  /** Every watched pull request settled, a paused one included: still open, waiting on a review or its merge, nothing running. */
   let settled = $derived(kind === 'watching' && watches.length === 0 && !pausedWatch);
   let mergeQueue = $derived(!pausedWatch && watches.length > 0 && watches.every(watch => watch.seen?.queue && watch.seen.checks.running === 0));
   let bgKind = $derived((['workflow', 'agent', 'shell'] as const).find(each => (thread.backgroundWork?.kinds ?? []).includes(each)) ?? ('other' as const));
