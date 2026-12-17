@@ -8,7 +8,6 @@ const formats = [
   /\b(?:rk_(?:live|test)_|whsec_|sq0(?:atp|csp)-|shp(?:at|ca|pa|ss)_|xox[baprs]-|xapp-|ntn_|lin_api_|re_)[\w-]{16,}/g,
   /\b(?:secret_|key-)[a-zA-Z0-9]{32,}\b/g,
   /\b(?:eyJ[\w-]{5,}\.[\w-]+\.[\w-]+|SG\.[\w-]{22}\.[\w-]{43}|[MNO][\w-]{22,27}\.[\w-]{6}\.[\w-]{25,})/g,
-  /(?:\b|(?<=\/bot))\d{6,12}:[\w-]{35}/g,
   /https:\/\/(?:hooks\.slack\.com\/services\/[\w-]+\/[\w-]+|(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/\d+)\/[\w-]{16,}/g,
   /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?)-----[\s\S]{1,16384}?-----END \1-----/g
 ];
@@ -24,6 +23,7 @@ const assignment = new RegExp(
 // Each capture ends at the end of the match. Preserve the username, header,
 // command or access key ID (itself detected above) surrounding it.
 const contextual = [
+  /(?:\b|\/bot)(\d{6,12}:[\w-]{35})/g,
   /\b(?:bearer|authorization["']?[ \t]*[:=][ \t]*["']?(?:basic|bot|token|apikey))[ \t]+([\w+~./=-]{8,})/gi,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}["']?[\s,;:|]{1,4}["']?([a-zA-Z0-9/+]{40})(?![\w/+])/g,
   /\b[a-z][\w+.-]{0,30}:\/\/[^\s/:@]*:([^\s/@]+)(?=@)/gi,
