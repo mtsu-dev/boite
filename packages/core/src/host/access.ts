@@ -204,8 +204,10 @@ export class HostAccess {
    * `host.close`: the owner, a paired device or the thread's own agent (access.ts
    * binds an agent to its thread). A pending request is withdrawn; an open grant
    * is revoked, and closes with osd's report when its stream says so in time.
+   * A revoke osd refuses or never answers closes nothing: the card stays open
+   * with the reason until osd's close line comes or the stream ends.
    */
-  async close(params: RpcParams<'host.close'>, by: Principal): Promise<{ closed: boolean; access: HostAccessCard | null }> {
+  async close(params: RpcParams<'host.close'>, by: Principal): Promise<{ closed: boolean; access: HostAccessCard | null; reason?: string }> {
     if (by === 'plugin') throw refused('only the owner or the conversation\'s own mochi closes host access');
     const held = this.#cards.get(params.threadId);
     if (held === undefined || (params.requestId !== undefined && held.card.requestId !== params.requestId)) return { closed: false, access: null };
@@ -216,15 +218,25 @@ export class HostAccess {
       this.#log('host.withdrawn', `Host access request withdrawn (${held.card.hostId})`, held.card, { by });
       return { closed: true, access: held.card };
     }
-    const reported = new Promise<void>(resolve => {
-      this.#closing.set(held.card.requestId, resolve);
-      setTimeout(resolve, CLOSE_WAIT_MS);
-    });
     try { await this.#call({ do: 'revoke', id: held.card.hostId }); } catch (error) {
-      this.#core.log('warn', `host access ${held.card.hostId}: revoke failed: ${messageOf(error)}`, { source: 'host', event: 'host.revoke.failed', threadId: held.card.threadId });
+      const reason = messageOf(error);
+      this.#core.log('warn', `host access ${held.card.hostId}: revoke failed: ${reason}`, { source: 'host', event: 'host.revoke.failed', threadId: held.card.threadId });
+      const grant = held.card.grant;
+      if (this.#cards.get(params.threadId) === held && held.card.status === 'open' && grant !== null) {
+        this.#write(held, 'host.close_failed', { ...held.card, grant: { ...grant, closeError: reason } }, { reason, by });
+      }
+      return { closed: false, access: held.card, reason };
     }
-    await reported;
-    this.#closing.delete(held.card.requestId);
+    if (this.#cards.get(params.threadId) === held) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await new Promise<void>(resolve => {
+        this.#closing.set(held.card.requestId, resolve);
+        timer = setTimeout(resolve, CLOSE_WAIT_MS);
+      });
+      clearTimeout(timer);
+      this.#closing.delete(held.card.requestId);
+    }
+    // osd confirmed the revoke: the grant is closed even when its close line is late.
     if (this.#cards.get(params.threadId) === held) this.#finish(held, 'revoked', null);
     return { closed: true, access: held.card };
   }
@@ -364,7 +376,7 @@ export class HostAccess {
   #finish(held: Held, reason: HostCloseReason, report: HostCloseReport | null): void {
     this.#followers.get(held.card.requestId)?.close();
     this.#followers.delete(held.card.requestId);
-    const grant = held.card.grant ?? { id: held.card.hostId, untilUnix: 0, minutes: held.card.suggestedMinutes, commands: [] };
+    const { closeError: _closeError, ...grant } = held.card.grant ?? { id: held.card.hostId, untilUnix: 0, minutes: held.card.suggestedMinutes, commands: [] };
     this.#settle(held, 'host.close', { ...held.card, status: 'closed', grant: { ...grant, closed: { reason, report } } }, hostClosedText(held.card.hostId, reason, held.total, held.failed), { reason, report });
     this.#closing.get(held.card.requestId)?.();
     this.#log('host.closed', `Host access closed (${held.card.hostId}): ${reason}`, held.card, { reason, commands: held.total, failed: held.failed, changed: report?.changed.length ?? 0 });

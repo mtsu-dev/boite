@@ -168,6 +168,33 @@ test('a run line is acked only once its command is in the journal, and never whe
   expect(storedAtAck).toEqual([[1, true], [3, true]]);
 });
 
+test('a revoke the machine refuses keeps the grant open with the reason, answers closed false and tells the agent nothing', async () => {
+  const { threadId, card } = await granted();
+  fake.refuse('revoke', 'the grant table is locked');
+  const result = await client.call('host.close', { threadId, requestId: card.requestId });
+  expect(result.closed).toBe(false);
+  expect(result.reason).toContain('the machine refused: the grant table is locked');
+  expect(h.core.host.status(threadId)).toMatchObject({ status: 'open', grant: { closeError: result.reason } });
+  expect(await cardPart(threadId)).toMatchObject({ status: 'open', grant: { closeError: result.reason } });
+  expect(hostEvents().at(-1)).toBe('host.close_failed');
+
+  // The agent's own close says the same, not that the grant is gone.
+  fake.refuse('revoke', 'the grant table is locked');
+  const byAgent = await cli(['host', 'close'], threadId);
+  expect(byAgent.out).toContain('not closed: host access: the machine refused: the grant table is locked');
+  expect(byAgent.out).not.toContain('nothing to close');
+  await Bun.sleep(50);
+  expect(told(threadId, 'Host access closed')).toBe(false);
+
+  // osd's close line ends it, and the error goes with the open state.
+  fake.line('h1', { ev: 'close', reason: 'expired', report: null });
+  await waitFor(() => told(threadId, 'Host access closed (h1): expired. 0 commands, 0 failed.'));
+  const closed = await cardPart(threadId);
+  expect(closed.status).toBe('closed');
+  expect(closed.grant!.closed).toEqual({ reason: 'expired', report: null });
+  expect(closed.grant!.closeError).toBeUndefined();
+});
+
 test('the agent closes its own grant from the CLI, and a stream that ends with no close line closes the grant on both sides', async () => {
   const first = await granted();
   expect((await cli(['host', 'close'], first.threadId)).out).toContain('closed: h1 closed');

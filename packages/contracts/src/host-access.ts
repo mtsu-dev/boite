@@ -81,6 +81,11 @@ export interface HostGrantState {
   /** The last `HOST_COMMANDS_KEPT`, newest last. */
   commands: HostCommand[];
   closed?: { reason: HostCloseReason; report: HostCloseReport | null };
+  /**
+   * Why BoiteOS did not confirm the last close asked for. The grant stays
+   * open until BoiteOS's close line comes or its stream ends; gone once closed.
+   */
+  closeError?: string;
 }
 
 /**
@@ -131,10 +136,13 @@ export interface HostAccessRpcMethods {
     params: { threadId: ThreadId; requestId: RequestId; decision: 'grant' | 'deny'; minutes?: HostAccessMinutes };
     result: { access: HostAccessCard };
   };
-  /** Ends the conversation's open grant, or takes back its pending request: the owner, or that conversation's own agent. */
+  /**
+   * Ends the conversation's open grant, or takes back its pending request: the owner, or that conversation's own agent.
+   * `closed: false` with `reason` when BoiteOS did not confirm the close: the grant is still open.
+   */
   'host.close': {
     params: { threadId: ThreadId; requestId?: RequestId };
-    result: { closed: boolean; access: HostAccessCard | null };
+    result: { closed: boolean; access: HostAccessCard | null; reason?: string };
   };
 }
 

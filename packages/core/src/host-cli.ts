@@ -66,6 +66,9 @@ export async function hostCommand(args: string[], client: CoreClient, threadId: 
     const target = agentCaller ? threadId : rest[0] ?? threadId;
     if (target === '') throw new Usage('boite host close needs the thread id from a terminal: boite host close <thread>');
     const result = await client.call('host.close', { threadId: target });
+    if (!result.closed && result.reason !== undefined) {
+      return { lines: [`not closed: ${result.reason}; the grant stays open, and shown to the owner, until BoiteOS closes it`], value: result };
+    }
     return { lines: [result.closed && result.access !== null ? `closed: ${cardLine(result.access)}` : 'nothing to close: no pending request or open grant'], value: result };
   }
   throw new Usage(`boite host: unknown action ${action}; boite host help lists them`);
