@@ -340,7 +340,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated', 'message.restored',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
   'secret.requested', 'secret.resolved', 'secret.held', // Names, reasons, refs and lifetimes, never a value.
-  'host.updated', // A host access card's state: the reason, the commands and their exits, as the card shows them.
+  'host.updated', // A host access card's state: pending, open or closed, the grant's commands and their exits, and a withdrawal error. The reason and facts come with the message part and host.status.
   'scheduler.updated', 'accounts.updated', 'accounts.removed',
   'quotas.updated', 'quotas.progress', 'subscriptionProxy.quotasUpdated', // What quotas.list and subscriptionProxy.quotas answer.
   'quotas.alerted', // One window of a row quotas.list already answers the device.

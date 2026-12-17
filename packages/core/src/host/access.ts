@@ -340,6 +340,12 @@ export class HostAccess {
     }
   }
 
+  /**
+   * The thread was archived or removed. A pending request is marked withdrawn
+   * at once, without waiting for BoiteOS to confirm the revoke: if the revoke
+   * fails, BoiteOS still holds the request until it expires there. An open
+   * grant goes through `close`, which waits for the revoke.
+   */
   #threadEnded(threadId: string): void {
     const held = this.#cards.get(threadId);
     if (held === undefined || this.#stopped) return;

@@ -166,7 +166,7 @@ export interface HostAccessRpcMethods {
 }
 
 export interface HostAccessRpcEvents {
-  /** A request opened, was answered, ran a command or closed: its whole state. */
+  /** A request opened, was answered, ran a command or closed: its status, its grant and a withdrawal error, not the whole card. `host.status` gives the reason and the facts. */
   'host.updated': { threadId: ThreadId; requestId: RequestId; status: HostAccessStatus; grant: HostGrantState | null; withdrawError?: string };
 }
 
