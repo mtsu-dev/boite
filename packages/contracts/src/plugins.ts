@@ -183,6 +183,7 @@ export const PLUGIN_CLOSED: readonly { name: string; reason: string }[] = [
   { name: 'whips.', reason: 'a crack is the person\'s own gesture in the app, and the tally names their conversations' },
   { name: 'secrets.', reason: 'secrets reach only the agent that asked for one' },
   { name: 'secret.', reason: 'secrets reach only the agent that asked for one' },
+  { name: 'host.', reason: 'administrator access to this machine is the owner\'s to grant, from the app or a paired device' },
   { name: 'plugins.', reason: 'installing, removing, granting, turning off and setting up plugins is the owner\'s' },
   { name: 'core.', reason: 'updating, restarting and stopping Boite and the app is the owner\'s' },
   { name: 'policy.', reason: 'policies hold the owner\'s machines to an administrator\'s rules, which a plugin neither reads nor changes' },

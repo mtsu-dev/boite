@@ -282,6 +282,13 @@ export interface AgentProfile extends AgentRecord {
    */
   pinned?: boolean;
   /**
+   * It may ask, from its own conversation, for administrator access to this
+   * machine (`host.request`); each request still waits for the owner's card.
+   * Only the owner's own save turns it on or off: a save from anyone else, or
+   * one that omits it, keeps it as it was. Missing: false.
+   */
+  hostAccess?: boolean;
+  /**
    * When it writes to the user on its own (`AGENT_NOTIFY`): `when-needed`,
    * missing on the profile, when the user must act, decide or read what they
    * asked for; `each-step` after each wake that moved something;

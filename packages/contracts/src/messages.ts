@@ -4,6 +4,7 @@ import type { AgentSettingAsk } from './agent-setting-requests.ts';
 import type { CoreInfo } from './core';
 import type { DecisionAsk } from './decisions.ts';
 import type { ImageMimeType } from './attachment-limits.ts';
+import type { HostAccessCard } from './host-access.ts';
 import type { NativeAgentUpdate } from './delegation';
 import type { PluginActor } from './plugins';
 import type { MessageId, ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
@@ -343,6 +344,12 @@ export type MessagePart =
    * hook that denied a tool call shows on that tool's card instead.
    */
   | { type: 'hook'; event: string; outcome: 'blocked' | 'stopped'; message: string }
+  /**
+   * A mochi asked for access to this machine (`boite host request`). Answered
+   * with `host.answer` by the owner only; the core rewrites the part as the
+   * request is answered, runs commands and closes (`HostAccessCard`).
+   */
+  | ({ type: 'host-access' } & Omit<HostAccessCard, 'threadId'>)
   /**
    * The agent warned that something it saves or reads went wrong, and went on:
    * a quiet notice, not a failure. `detail` is the agent's own account in its

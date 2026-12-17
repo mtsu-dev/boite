@@ -260,6 +260,9 @@ export const DEVICE_METHODS: ReadonlySet<RpcMethodName> = new Set<RpcMethodName>
   // What conversations hold (names, lifetimes, use counts) and revoking one: taking a key back
   // from the phone only removes access, and the list carries no value.
   'secrets.held', 'secrets.revoke',
+  // A host access card answered from the phone, the owner's own say (host/access.ts checks the principal
+  // again: only the owner and a paired device answer, never a plugin). Its state and Close now go with it.
+  'host.answer', 'host.status', 'host.list', 'host.close',
   // A phone says its own language and experiments, so the agent reads the screen the user reads; nothing the core trusts.
   'client.preferences',
   // Read-only Changes and Files panels on the phone: the thread's own changes and files.
@@ -337,6 +340,7 @@ export const DEVICE_EVENTS: ReadonlySet<RpcEventName> = new Set<RpcEventName>([
   'message.started', 'message.delta', 'message.part', 'message.completed', 'message.truncated', 'message.restored',
   'permission.requested', 'permission.resolved', 'question.asked', 'question.answered',
   'secret.requested', 'secret.resolved', 'secret.held', // Names, reasons, refs and lifetimes, never a value.
+  'host.updated', // A host access card's state: the reason, the commands and their exits, as the card shows them.
   'scheduler.updated', 'accounts.updated', 'accounts.removed',
   'quotas.updated', 'quotas.progress', 'subscriptionProxy.quotasUpdated', // What quotas.list and subscriptionProxy.quotas answer.
   'quotas.alerted', // One window of a row quotas.list already answers the device.
@@ -546,6 +550,11 @@ export const AGENT_METHODS: ReadonlyMap<RpcMethodName, string> = new Map<RpcMeth
   ['secrets.list', 'compatibility metadata for its own thread, always an empty list with no values'],
   ['secrets.held', 'the names, lifetimes and refs of the keys its own thread holds, so it finds a ref again; never a value'],
   ['secrets.revoke', 'erasing a key its own thread holds once it no longer needs it; it only removes access'],
+  // Host access (host/access.ts): a mochi with the owner's hostAccess flag asks from its own conversation; the
+  // owner answers on the card (host.answer is never an agent method). BoiteOS runs the commands, not the core.
+  ['host.request', 'a card on its own conversation asking the owner for access to this machine; refused unless the owner turned hostAccess on for this mochi, and only the owner answers it'],
+  ['host.status', 'its own conversation\'s pending request or open grant and the commands it ran'],
+  ['host.close', 'ending its own conversation\'s grant early, or taking back its request; it only removes access'],
   ['agent.state', 'what the user sees in Boite, read-only: version, limits by account label, machines, failing updates, its Activity rows and the task manager; no token, key, address credential or full email'],
   ['agent.settings', 'the settings it may ask the user about, with their values and pages; credentials, accounts and browser profiles are not among them'],
   ['settings.request', 'a settings card on its own thread proposing a change or pointing at a page; only the owner applies it, through settings.set'],
