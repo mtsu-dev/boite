@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SharedProjectRef } from '@boite/contracts';
-import { startTestCore, waitFor, type TestCore } from './harness.ts';
+import { removeDir, startTestCore, waitFor, type TestCore } from './harness.ts';
 import { connect } from '../src/client.ts';
 import { thrown } from './settle.ts';
 import { waitForComputeJob } from './shared-compute-fixture.ts';
@@ -16,7 +16,11 @@ import { COMPACTION_TAIL_PREFIX } from '../src/threads/background-compact.ts';
 const cores: TestCore[] = [], dirs: string[] = [];
 afterEach(async () => {
   for (const h of cores.splice(0).reverse()) await h.stop();
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    await removeDir(dir);
+    // The harness retries transient locks silently. Surface a persistent failure.
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
 });
 async function git(h: TestCore, cwd: string, ...args: string[]) {
   const p = h.core.procs.spawn('thr_fixture', 'git', args, {cwd, env: {GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(h.dataDir, 'no-global-gitconfig')}});

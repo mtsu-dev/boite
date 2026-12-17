@@ -23,6 +23,17 @@ pub(crate) fn prepare_command(command: &mut Command) {
             match value { Some(value) => { command.env(name, value); } None => { command.env_remove(name); } }
         }
     }
+    drop_own_dmabuf(command, DMABUF_OFF_BY_SHELL.load(std::sync::atomic::Ordering::Relaxed));
+}
+
+/// True once the shell itself turned the DMA-BUF renderer off for its own
+/// webview: a value the user exported stays theirs and reaches the agents.
+static DMABUF_OFF_BY_SHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The renderer choice is for the shell's window only. An agent that starts a
+/// WebKitGTK program (a browser, a GUI test) must see the system's default.
+fn drop_own_dmabuf(command: &mut Command, set_by_shell: bool) {
+    if set_by_shell { command.env_remove("WEBKIT_DISABLE_DMABUF_RENDERER"); }
 }
 
 /// What the AppImage runtime and its GTK hook export for the shell's own
@@ -79,6 +90,30 @@ mod tests {
     }
 
     #[test]
+    fn the_dmabuf_renderer_goes_off_on_nvidia_and_in_an_appimage_unless_the_user_chose() {
+        let env = |set: &'static [(&'static str, &'static str)]| move |name: &str| set.iter().find(|(key, _)| *key == name).map(|(_, value)| std::ffi::OsString::from(value));
+        let nvidia = |path: &std::path::Path| path == std::path::Path::new("/proc/driver/nvidia/version");
+        let no_file = |_: &std::path::Path| false;
+        assert!(!disable_dmabuf(env(&[]), no_file));
+        assert!(disable_dmabuf(env(&[]), nvidia));
+        assert!(disable_dmabuf(env(&[("APPIMAGE", "/tmp/Boite.AppImage")]), no_file));
+        assert!(disable_dmabuf(env(&[("APPDIR", "/tmp/.mount_BoiteAb12")]), no_file));
+        assert!(!disable_dmabuf(env(&[("WEBKIT_DISABLE_DMABUF_RENDERER", "0"), ("APPIMAGE", "/tmp/Boite.AppImage")]), nvidia));
+        assert!(!disable_dmabuf(env(&[("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]), no_file));
+    }
+
+    #[test]
+    fn the_shells_own_renderer_choice_never_reaches_an_agent() {
+        let removed = |command: &Command| command.get_envs().any(|(name, value)| name == "WEBKIT_DISABLE_DMABUF_RENDERER" && value.is_none());
+        let mut ours = Command::new("true");
+        drop_own_dmabuf(&mut ours, true);
+        assert!(removed(&ours));
+        let mut users = Command::new("true");
+        drop_own_dmabuf(&mut users, false);
+        assert!(!removed(&users));
+    }
+
+    #[test]
     #[cfg(not(target_os = "macos"))]
     fn a_notification_passes_its_text_as_arguments_and_never_as_script() {
         let args = |command: &Command| command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
@@ -116,13 +151,19 @@ fn which(name: &str) -> Option<std::path::PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|path| path.is_file())
 }
 
-/// WebKitGTK's DMA-BUF renderer paints an empty window on the NVIDIA
-/// proprietary driver. A user who set the variable either way keeps his choice.
 pub(crate) fn before_webview() {
-    if cfg!(target_os = "linux") && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-        && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+    if cfg!(target_os = "linux") && disable_dmabuf(|name| std::env::var_os(name), |path| path.exists()) {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        DMABUF_OFF_BY_SHELL.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// WebKitGTK's DMA-BUF renderer paints an empty window on the NVIDIA
+/// proprietary driver, and inside an AppImage it costs several times the CPU
+/// of the .deb on an animated page. A value the user set, even `0`, wins.
+pub(crate) fn disable_dmabuf(var: impl Fn(&str) -> Option<std::ffi::OsString>, exists: impl Fn(&std::path::Path) -> bool) -> bool {
+    var("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+        && (var("APPIMAGE").is_some() || var("APPDIR").is_some() || exists(std::path::Path::new("/proc/driver/nvidia/version")))
 }
 
 /// Send a desktop notification via libnotify. A click does not open the

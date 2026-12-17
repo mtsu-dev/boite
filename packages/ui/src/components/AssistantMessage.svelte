@@ -87,9 +87,6 @@
     changes?: { at: number; line: Snippet<[inline: boolean]> };
   } = $props();
 
-  /** Longer than this, a text before a step is a report of its own and keeps its bubble. */
-  const NARRATION_MAX = 320;
-
   function lastTextIndex(message: Message): number {
     return message.parts.findLastIndex(part => part.type === 'text');
   }
@@ -120,14 +117,8 @@
   const compacting = $derived(execution?.operation === 'compact' ||
     store.openThread?.progress?.turnId === message.turnId && store.openThread.progress.phase === 'compacting');
   const caretAt = $derived(message.state === 'streaming' ? lastTextIndex(message) : -1);
-  /**
-   * The agent's last step in this message. A short text before it is
-   * narration between calls ("Now the tests"), drawn muted without a bubble:
-   * only what it says after its last step reads as an answer.
-   */
+  /** Until the message ends, even a closed text part can still be followed by a call. */
   const lastStepAt = $derived(message.role === 'assistant' ? message.parts.findLastIndex(part => part.type === 'tool' || part.type === 'thinking') : -1);
-  /** Read on the whole text of the part, never on a slice of it: the last slice of a long report is no narration. */
-  const narrates = (index: number, text: string) => index < lastStepAt && text.length <= NARRATION_MAX;
   /** Whether a page of the turn stands at a cut, on either side of it: the bubbles there do not join. */
   const placesPage = (paths: readonly string[] | undefined) => !!views?.length && !!paths?.some(path => viewAt(views, path));
   /** A slice's bubble continues the slice above and below it, unless a page stands at the cut (`TextSlice.pages`). */
@@ -223,10 +214,11 @@
     {@const whole = part.type === 'text' ? shownTextOf(message, part) : ''}
     {@const shownText = sliced ? whole.slice(sliced.start, sliced.end) : whole}
     {@const open = !sliced || sliced.end === undefined}
-    {@const narrated = part.type === 'text' && message.role === 'assistant' && narrates(index, whole.trim())}
+    {@const narrated = part.type === 'text' && index < lastStepAt}
+    {@const plain = narrated || (part.type === 'text' && message.role === 'assistant' && message.state === 'streaming')}
     {#if (part.type !== 'text' || shownText.trim().length > 0) && !(asking && part.type === 'question' && questionDocked(store, part))}
-    <!-- Narration is a class, not another branch: the paragraphs already drawn stay the same nodes when a step arrives after them. -->
-    <div class="part" class:narration={narrated} data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
+    <!-- A later step confirms narration without replacing the paragraphs already on screen. -->
+    <div class="part" class:plain data-kind={part.type} data-testid={narrated ? 'narration' : undefined}>
       {#if part.type === 'text'}
         {@const proof = part.proof && !sliced ? readProof(shownText) : null}
         {#if part.proof && !sliced?.start}<ProofOutput {store} {threadId} source={part.proofSource} />{/if}
@@ -240,7 +232,7 @@
         {:else if !sliced && writtenPlan(shownText) && !(index === caretAt && part.complete !== true)}
           {@render plan(shownText)}
         {:else}
-        <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={message.role === 'assistant' && !narrated}
+        <Prose text={shownText} revision={textRevision(part)} live={open && index === caretAt && part.complete !== true} bubble={plain ? 'plain' : message.role === 'assistant'}
           joined={sliced ? joins(sliced) : undefined} anchor={sliced && reveal ? toHeading(index, whole) : undefined}
           typing={open && !compacting && latestInTurn && !toolRunning && message.role === 'assistant' && store.connection === 'ready' && store.openThread?.status === 'running' && index === message.parts.length - 1 && index === caretAt && part.complete !== true} {store} {threadId}
           views={message.role === 'assistant' ? views : undefined} />
@@ -381,8 +373,7 @@
   .model-attribution.bot { gap: 8px; opacity: 1; color: var(--instrument-ink); }
   .face { display: inline-flex; flex: none; }
   @media (hover: none) { .model-attribution { opacity: 1; } }
-  /* Narration between calls: the agent thinking aloud, read at the answer's size and quieter only by its colour. */
-  .part.narration { padding: 0 2px; color: var(--color-muted-foreground); }
+  .part.plain { color: var(--color-muted-foreground); }
   .stale .part[data-kind='text'] { color: var(--color-muted-foreground); }
   .stale .part[data-kind='text'] :global(.prose) { font-size: var(--text-sm); line-height: 1.5; }
   .system-event { display: flex; align-items: flex-start; gap: 8px; color: var(--color-muted-foreground); }

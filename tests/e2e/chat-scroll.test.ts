@@ -493,6 +493,83 @@ test('cancelling Find keeps the first unread reply in view as the conversation n
   expect(Math.abs(await page.evaluate<number>(offset) - 20)).toBeLessThan(2);
 }, 30_000);
 
+test('a reply that arrives in view is read, one that arrives below the fold is new', async () => {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
+  await page.navigate(url);
+  await page.waitFor(`document.querySelector('${timeline}')`);
+  await settled();
+  await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout')`);
+  await page.waitFor(`document.querySelector('[data-testid=prompt-room]') && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+  await settled();
+  const arrive = (id: string) => page.evaluate(`(() => {
+    const messages = window.__boiteTest.workspace.active.openThread.messages;
+    const last = messages.findLast(message => message.role === 'assistant');
+    messages.push({ ...JSON.parse(JSON.stringify(last)), id: '${id}', parts: [{ type: 'text', text: 'One more line.' }] });
+  })()`);
+  const divider = `document.querySelector('[data-testid=unread-divider]')?.closest('article')?.dataset.mid ?? null`;
+  // A notch up leaves the live end, the room under the prompt still on screen: the reply lands in it, before the reader's eyes.
+  await page.evaluate(`(() => {
+    const box = document.querySelector('${timeline}');
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+    box.scrollTop -= 40;
+  })()`);
+  await page.waitFor(`document.querySelector('${jump}')`);
+  await arrive('m-in-view');
+  await page.waitFor(`document.querySelector('[data-mid="m-in-view"]')`);
+  await settled();
+  expect(await page.evaluate(divider)).toBeNull();
+  expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('Jump to newest');
+  // Far up the history, the next one comes in out of sight: it is new, and its line waits for the reader below.
+  await page.evaluate(`(() => { const box = document.querySelector('${timeline}'); box.dispatchEvent(new WheelEvent('wheel', { deltaY: -1500, bubbles: true })); box.scrollTop -= 1500; })()`);
+  await settled();
+  await arrive('m-below');
+  await page.waitFor(`document.querySelector('${jump}')?.textContent.trim() === '1 new message'`);
+  // Short of the end, where reaching it would clear the line.
+  await page.evaluate(`document.querySelector('${timeline}').scrollTop += 1400`);
+  await page.waitFor(`${divider} === 'm-below'`);
+  // Once something is unread, a later reply landing in view adds to the count and leaves the line at the first one.
+  await settled();
+  await arrive('m-next');
+  await page.waitFor(`document.querySelector('[data-mid="m-next"]')`);
+  await settled();
+  expect(await page.evaluate(divider)).toBe('m-below');
+  expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('2 new messages');
+}, 30_000);
+
+for (const phone of [false, true]) test(`two replies arriving together in view are both read (${phone ? 'phone' : 'desktop'})`, async () => {
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: phone });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: 844, deviceScaleFactor: 1, mobile: phone });
+  try {
+    await page.navigate(url);
+    await page.waitFor(`document.querySelector('${timeline}')`);
+    await settled();
+    await page.evaluate(`window.__boiteTest.workspace.active.send('Review the layout')`);
+    await page.waitFor(`document.querySelector('[data-testid=prompt-room]') && window.__boiteTest.workspace.active.openThread.status === 'idle'`);
+    await settled();
+    // Far enough up that the second reply starts a few pixels above the end room: the divider drawn on the first one must not push it out.
+    await page.evaluate(`(() => {
+      const box = document.querySelector('${timeline}');
+      box.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      box.scrollTop -= ${phone ? 225 : 285};
+    })()`);
+    await page.waitFor(`document.querySelector('${jump}')`);
+    await settled();
+    await page.evaluate(`(() => {
+      const messages = window.__boiteTest.workspace.active.openThread.messages;
+      const last = messages.findLast(message => message.role === 'assistant');
+      messages.push(...[0, 1].map(i => ({ ...JSON.parse(JSON.stringify(last)), id: 'm-pair' + i, parts: [{ type: 'text', text: 'Row ' + i }] })));
+    })()`);
+    await page.waitFor(`document.querySelector('[data-mid="m-pair1"]')`);
+    await settled();
+    const second = await page.evaluate<number>(`(() => { const box = document.querySelector('${timeline}'); return document.querySelector('[data-mid="m-pair1"]').getBoundingClientRect().top - box.getBoundingClientRect().bottom; })()`);
+    expect(second).toBeLessThan(0);
+    expect(await page.evaluate(`document.querySelector('[data-testid=unread-divider]')`)).toBeNull();
+    expect(await page.evaluate(`document.querySelector('${jump}')?.textContent.trim()`)).toBe('Jump to newest');
+  } finally {
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  }
+}, 30_000);
+
 test('a row growing above a reader just off the bottom leaves the reader there', async () => {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
   await page.navigate(url);
