@@ -169,12 +169,27 @@ test.skipIf(process.platform !== 'linux')('on a Linux machine with logind, the h
   const list = () => { const run = Bun.spawnSync({ cmd: ['systemd-inhibit', '--list', '--no-pager'], stdout: 'pipe', stderr: 'pipe' }); return run.exitCode === 0 ? run.stdout.toString() : null; };
   const commands = keepAwakeCommands('linux');
   if (commands.length === 0 || list() === null) { console.log('keep awake on logind: not checked, this machine has no systemd-inhibit or no system bus'); return; }
+  // A synchronous --list can block delivery of the sleep refusal that starts the idle fallback.
+  // systemd-inhibit runs its command only after acquiring the lock. Signal that point before exec'ing cat.
+  const ready = join(h.dataDir, 'inhibitor-ready');
+  const who = `Boite-${process.pid}`;
+  for (const command of commands) {
+    command[2] = `--who=${who}`;
+    command.splice(-1, 0, '/bin/sh', '-c', ': > "$1" && exec "$2"', 'hold', ready);
+  }
+  const ourRows = () => list()?.split('\n').filter(line => line.trimStart().split(/\s+/)[0] === who);
   let lost: string | null = null;
   const release = posixKeepAwake(commands, reason => { lost = reason; })!;
   try {
-    await waitFor(() => lost !== null || (list() ?? '').includes('Boite'));
+    let rows: string[] | undefined;
+    await waitFor(() => {
+      if (lost !== null) return true;
+      if (!existsSync(ready)) return false;
+      rows = ourRows();
+      return !!rows?.length;
+    });
     if (lost !== null) { console.log(`keep awake on logind: refused here, ${lost}`); return; }
-    console.log(`keep awake on logind: held\n${list()!.split('\n').filter(line => line.includes('Boite')).join('\n')}`);
+    console.log(`keep awake on logind: held\n${rows!.join('\n')}`);
   } finally { release(); }
-  await waitFor(() => !(list() ?? '').includes('Boite'));
+  await waitFor(() => ourRows()?.length === 0);
 });
