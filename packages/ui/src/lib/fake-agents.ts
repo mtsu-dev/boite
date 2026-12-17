@@ -544,6 +544,7 @@ export class FakeAgents {
     }
     const { id: _id, revision: _revision, createdAt: _created, updatedAt: _updated, builtin: _builtin, pinned: sentPin, notify: sentNotify, watchMinutes: sentWatch, rights: sentRights, hostAccess: sentHost, ...rest } = p.value as AgentProfile;
     if (sentPin !== undefined && typeof sentPin !== 'boolean') this.refuse('pinned: expected a boolean');
+    if (sentHost !== undefined && typeof sentHost !== 'boolean') throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: 'hostAccess: expected a boolean' });
     // As the core's `writingFields`: an omitted field keeps its value, a default leaves the record.
     const notify = sentNotify === undefined ? previous?.notify : sentNotify;
     const watch = sentWatch === undefined ? previous?.watchMinutes : sentWatch;

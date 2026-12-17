@@ -36,4 +36,19 @@ export const HOST_ACCESS_SCENARIOS: Record<string, Scenario> = {
     const closed = await env.call('host.close', { threadId: thread.id });
     check(!closed.closed && closed.access === null, `close answered ${JSON.stringify(closed)}`);
   },
+  'host access: the owner turns the switch on with a boolean, and anything else is refused naming the field': async (env: ContractEnv) => {
+    const { loaded } = await env.call('providers.list', {});
+    const provider = loaded.find(entry => entry.protocol === 'echo');
+    check(provider, 'no echo provider');
+    const account = (await env.call('accounts.list', {})).find(entry => entry.providerId === provider.id);
+    check(account, 'no echo account');
+    const selection = { providerId: provider.id, accountId: account.id, model: null, effort: null, permissionMode: 'default' as const };
+    const value = { name: 'Host switch', domain: '', instructions: '', avatar: '', selection, status: 'paused' as const, projectIds: [] };
+    let refused: { code: number; message: string } | null = null;
+    try { await env.call('agents.profile.save', { value: { ...value, hostAccess: 'yes' as never } }); } catch (error) { refused = { code: failure(error).code, message: error instanceof Error ? error.message : String(error) }; }
+    check(refused !== null, 'a hostAccess that is not a boolean was saved');
+    check(refused.code === RpcErrorCode.InvalidParams && refused.message.includes('hostAccess: expected a boolean'), `a hostAccess that is not a boolean answered ${JSON.stringify(refused)}`);
+    const saved = await env.call('agents.profile.save', { value: { ...value, hostAccess: true } });
+    check(saved.hostAccess === true, `the switch saved as ${JSON.stringify(saved.hostAccess)}`);
+  },
 };
