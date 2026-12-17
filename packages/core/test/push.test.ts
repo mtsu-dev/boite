@@ -275,6 +275,23 @@ test('questions and permissions push immediately even when their thread is atten
   expect(deliveries).toHaveLength(2);
 });
 
+test('a closed host grant that changed long paths pushes a body as short as any other', async () => {
+  const paired = session();
+  harness.core.push.subscribe(paired.id, subscription());
+  const deliveries: { body: string; tag: string }[] = [];
+  harness.core.push.send = async (_target, payload) => { deliveries.push(JSON.parse(payload)); };
+  const client = await harness.connect();
+  const { threadId } = await echoThread(harness, client);
+  const changed = Array.from({ length: 5 }, (_, index) => `modified /etc/${String(index).repeat(480)}`);
+  const grant = { id: 'h1', untilUnix: 0, minutes: 15, commands: [], closed: { reason: 'expired', report: { changed, commands: 0, failed: 0 } } };
+  harness.core.bus.emit('host.updated', { threadId, requestId: 'hreq_long', status: 'closed', grant } as unknown as RpcEvents['host.updated']);
+  await waitFor(() => deliveries.length === 1);
+  expect(deliveries[0]!.tag).toBe('host-hreq_long');
+  expect(deliveries[0]!.body.startsWith('Host access closed; changed: modified /etc/')).toBe(true);
+  // `notificationExcerpt`'s 140 characters and the mark of a cut.
+  expect(deliveries[0]!.body.length).toBeLessThanOrEqual(141);
+});
+
 test('a notification carries the icon badge: the threads waiting on the user, the notified one included', async () => {
   const paired = session();
   harness.core.push.subscribe(paired.id, subscription());

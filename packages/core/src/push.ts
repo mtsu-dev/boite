@@ -138,7 +138,7 @@ export class PushStore {
         const update = payload as RpcEvents['host.updated'];
         const changed = update.grant?.closed?.report?.changed ?? [];
         if (update.status === 'pending') this.notify(update.threadId, { body: 'Needs your answer', label: 'needsYou', kind: 'questions' }, `host-${update.requestId}`, true);
-        else if (update.status === 'closed' && changed.length > 0) this.notify(update.threadId, { body: `Host access closed; changed: ${changed.slice(0, 5).join(', ')}`, kind: 'questions' }, `host-${update.requestId}`);
+        else if (update.status === 'closed' && changed.length > 0) this.notify(update.threadId, { body: notificationExcerpt(`Host access closed; changed: ${changed.slice(0, 5).join(', ')}`), kind: 'questions' }, `host-${update.requestId}`);
       } else if (name === 'turn.finished') {
         const turn = payload as RpcEvents['turn.finished'];
         if (this.#closed || this.#core.journal.isClosed() || (turn.status !== 'done' && turn.status !== 'error') || !this.reachable()) return;
