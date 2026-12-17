@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2, Users } from '@lucide/svelte';
-  import type { MessagePart, QuestionRequest, SecretRequest, ThreadSummary } from '@boite/contracts';
+  import { Bot, ChevronDown, ChevronLeft, ChevronRight, KeyRound, Mail, MessageCircleQuestionMark, Scale, Settings2, ShieldAlert, Users } from '@lucide/svelte';
+  import type { HostAccessCard, MessagePart, QuestionRequest, SecretRequest, ThreadSummary } from '@boite/contracts';
   import type { Store } from '../lib/store.svelte';
   import { fill, strings } from '../lib/strings';
   import { decisionTail } from '../lib/decision-tail.svelte';
@@ -24,7 +24,8 @@
   /*
    * What the thread asks the user, attached to the top of the composer card:
    * its questions (the ones it stopped for first, then the ones it asked
-   * without stopping), its secrets, and its subagents' questions, each titled
+   * without stopping), its secrets, its requests for this machine (while
+   * pending, then while their access is open), and its subagents' questions, each titled
    * with the subagent's name. Several stand in one stack behind a pager
    * ("Question 1 of 3", a row of its own over the question); each keeps what
    * was picked while another is on screen. The
@@ -37,7 +38,7 @@
   let { store, threadId }: { store: Store; threadId: string } = $props();
 
   let children = $derived(new Map(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => [row.id, row] as const)));
-  type Asked = QuestionRequest & { secret?: SecretRequest };
+  type Asked = QuestionRequest & { secret?: SecretRequest; host?: HostAccessCard };
   let asked: Asked[] = $derived.by(() => {
     // A setting, an agent's setting or a team request the agent stopped for keeps its card in the timeline.
     const questions: Asked[] = store.pendingQuestions.filter((question) => (question.threadId === threadId || children.has(question.threadId))
@@ -45,9 +46,13 @@
     const secrets: Asked[] = store.pendingSecrets
       .filter((request) => request.threadId === threadId || children.has(request.threadId))
       .map((secret) => ({ id: secret.id, threadId: secret.threadId, turnId: secret.turnId, text: secret.reason, options: [], allowText: false, multiple: false, createdAt: secret.createdAt, secret }));
+    // A request for this machine waits here while it is pending, and stays while its access is open (Close now).
+    const hosts: Asked[] = store.hostCards
+      .filter((card) => card.threadId === threadId)
+      .map((host) => ({ id: host.requestId, threadId: host.threadId, turnId: '', text: host.reason, options: [], allowText: false, multiple: false, createdAt: host.createdAt, host }));
     // The thread's own before its subagents', what stopped it before what did not, then oldest first.
-    const rank = (ask: Asked) => (ask.threadId === threadId ? 0 : 2) + Number(ask.async === true || !!ask.secret);
-    return [...questions, ...secrets].sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt);
+    const rank = (ask: Asked) => (ask.threadId === threadId ? 0 : 2) + Number(ask.async === true || !!ask.secret || !!ask.host);
+    return [...questions, ...secrets, ...hosts].sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt);
   });
   /** Subagents whose question this machine does not hold (another machine, a list not read yet): a way into their conversation. */
   let unread = $derived(store.subagentQuestions(threadId).filter((child) => !asked.some((ask) => ask.threadId === child.threadId)));
@@ -66,7 +71,7 @@
   });
   /** A plain question draws its own head (`QuestionCard`): the fold sits in it, the pager on its own row over it. */
   // A build without the Teams has no team card (lib/teams-entry.ts): a request a Nightly left is a plain question there, so it can still be answered or refused.
-  const plain = (question: Asked) => !question.secret && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess && !(question.team && lazyTeamCard && experimentOn('teams'));
+  const plain = (question: Asked) => !question.secret && !question.host && !question.setting && !question.agentSetting && !question.decision && !question.mailAccess && !(question.team && lazyTeamCard && experimentOn('teams'));
   // A card's "Answer in writing" brings that question up.
   $effect(() => {
     const chosen = repliesOf(store).chosen;
@@ -93,7 +98,7 @@
   /** The question on screen; one the box can answer becomes the box's, unless the user set the thread's questions aside. */
   function show(next: Asked): void {
     shownId = next.id;
-    if (next.allowText && !next.secret && next.threadId === threadId && !repliesOf(store).ignored[next.id]) repliesOf(store).chosen = next.id;
+    if (next.allowText && !next.secret && !next.host && next.threadId === threadId && !repliesOf(store).ignored[next.id]) repliesOf(store).chosen = next.id;
   }
 
   /** The card's own Answer sends the question on screen, then shows the one after it rather than the first left. */
@@ -165,17 +170,17 @@
       {/if}
       {#if !plain(shown)}
       <div class="activity-row question-row">
-        {#if shown.secret}<KeyRound size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.mailAccess}<Mail size={16} />{:else if shown.team}<Users size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
+        {#if shown.secret}<KeyRound size={16} />{:else if shown.host}<ShieldAlert size={16} />{:else if shown.setting?.kind === 'bot'}<Bot size={16} />{:else if shown.setting}<Settings2 size={16} />{:else if shown.agentSetting}<Bot size={16} />{:else if shown.decision}<Scale size={16} />{:else if shown.mailAccess}<Mail size={16} />{:else if shown.team}<Users size={16} />{:else}<MessageCircleQuestionMark size={16} />{/if}
         <button type="button" class="ghost objective question-toggle" aria-expanded={questionOpen}
           title={foldTitle(shown.id)} data-testid="activity-question-toggle"
           onclick={() => toggleQuestion(shown!.id)}>
-          <span class="question-line ui-label">{shown.secret ? shown.secret.name : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
+          <span class="question-line ui-label">{shown.secret ? shown.secret.name : shown.host ? strings.hostAccess.heading : questionOpen ? (shown.setting ? settingHeading(shown.setting) : shown.agentSetting ? fill(strings.agentSettingRequest.heading, { name: shown.agentSetting.agentName }) : shown.decision ? strings.decisions.heading : shown.mailAccess ? strings.mailAccess.heading : shown.team ? teamHeading(shown.team) : strings.chat.questionAsyncHeading) : shown.text}</span>
           <ChevronDown size={16} class={questionOpen ? 'turned' : ''} />
         </button>
         {#if shown.secret}
           <InfoTip text={strings.secrets.neverShown} topic={strings.secrets.cardLabel} />
         {/if}
-        {#if !shown.secret && replyOf(store, shown.id).replying}
+        {#if !shown.secret && !shown.host && replyOf(store, shown.id).replying}
           <span data-testid="composer-reply" data-question={shown.id} hidden></span>
         {/if}
         {@render pager()}
@@ -194,6 +199,9 @@
           {#if question.secret}
           {@const secret = secretPart(question.secret)}
           <Deferred part={parts.SecretCard}>{#snippet children(SecretCard)}<SecretCard {store} threadId={question.threadId} part={secret} docked />{/snippet}</Deferred>
+          {:else if question.host}
+          {@const host = question.host}
+          <Deferred part={parts.HostAccessCard}>{#snippet children(HostCard)}<HostCard {store} threadId={host.threadId} card={host} docked />{/snippet}</Deferred>
           {:else if question.agentSetting}
           <AgentSettingCard {store} threadId={question.threadId} questionId={question.id} text={question.text} setting={question.agentSetting} answer={null} pending docked
             respond={(optionId) => store.answerQuestion(question.threadId, question.id, [optionId])} />

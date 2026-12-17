@@ -323,6 +323,11 @@ export function listen(ctx: StoreContext, client: Client): void {
     requests.resolveSecret(requestId);
   });
   on('secret.held', ({ threadId, held }) => requests.mergeHeldSecrets(threadId, held));
+  on('host.updated', (update) => {
+    // A new request needs the owner's answer, like a question; the card says what it is.
+    if (update.status === 'pending' && !requests.hostCards.some(card => card.requestId === update.requestId)) layout.notify('questions', update.threadId, null);
+    requests.mergeHostUpdate(client, update);
+  });
 
   // A shell loop can start and end dozens of processes a second. The first
   // visible reader gets a snapshot, then both views share the bounded live list.

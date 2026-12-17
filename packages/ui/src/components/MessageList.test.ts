@@ -220,6 +220,7 @@ const store = {
   pendingQuestions: [],
   pendingPermissions: [],
   pendingSecrets: [],
+  hostCards: [],
   subagentQuestions: () => []
 } as unknown as Store;
 
@@ -827,7 +828,7 @@ function pagedStore(overrides: Partial<Record<string, unknown>> = {}): {
   // The real store flips `loadingOlder` for the length of the call and never
   // starts a second one; a page that never resolves is what holds it open here.
   const paged: Record<string, unknown> = {
-    threads: [], pendingQuestions: [], pendingPermissions: [], pendingSecrets: [], subagentQuestions: () => [],
+    threads: [], pendingQuestions: [], pendingPermissions: [], pendingSecrets: [], hostCards: [], subagentQuestions: () => [],
     permissionRequests: {},
     answer: async () => {},
     messagesBefore: 'm-before',

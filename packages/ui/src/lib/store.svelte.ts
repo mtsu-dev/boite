@@ -727,6 +727,10 @@ export class Store {
   hasRequest(...args: Parameters<Requests['hasRequest']>) { return this.#ctx.requests.hasRequest(...args); }
   get pendingSecrets() { return this.#ctx.requests.pendingSecrets; }
   get secrets(): HeldSecrets { return this.#ctx.requests; }
+  /** Host access requests and open grants: store/requests.svelte.ts. */
+  get hostCards() { return this.#ctx.requests.hostCards; }
+  answerHost(...args: Parameters<Requests['answerHost']>) { return this.#ctx.requests.answerHost(...args); }
+  closeHost(...args: Parameters<Requests['closeHost']>) { return this.#ctx.requests.closeHost(...args); }
   set pendingQuestions(value) { this.#ctx.requests.pendingQuestions = value; }
   get questionRequests() { return this.#ctx.requests.questionRequests; }
   set questionRequests(value) { this.#ctx.requests.questionRequests = value; }

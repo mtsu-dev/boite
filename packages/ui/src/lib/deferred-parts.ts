@@ -9,7 +9,7 @@ export const lazyTeamCard = typeof __BOITE_HAS_TEAMS__ === 'undefined' || __BOIT
 /**
  * Components that rows and bars of the first screen hold but do not draw on
  * it: the image viewer, the dictation panel's microphone, a diff, the quota
- * popup's table and the limits glance, question, secret, team and council cards, the coordination
+ * popup's table and the limits glance, question, secret, host access, team and council cards, the coordination
  * settings, the updates card, a robot's face and the model picker's popover.
  * Each is its own chunk; the place asks when it mounts
  * (`components/Deferred.svelte`), and App fetches them all once the app is
@@ -21,6 +21,7 @@ export const parts = {
   DiffView: new LazyComponent(() => import('../components/DiffView.svelte')),
   QuestionCard: new LazyComponent(() => import('../components/QuestionCard.svelte')),
   SecretCard: new LazyComponent(() => import('../components/SecretCard.svelte')),
+  HostAccessCard: new LazyComponent(() => import('../components/HostAccessCard.svelte')),
   CouncilCard: new LazyComponent(() => import('../components/council/CouncilCard.svelte')),
   QuotaOverview: nested.QuotaOverview,
   LimitsGlance: new LazyComponent(() => import('../components/LimitsGlance.svelte')),

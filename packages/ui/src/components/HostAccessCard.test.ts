@@ -1,0 +1,126 @@
+import { afterEach, expect, test } from 'vitest';
+import { flushSync, mount, tick, unmount } from 'svelte';
+import { FakeClient } from '../lib/fake-client';
+import { Store } from '../lib/store.svelte';
+import AssistantMessage from './AssistantMessage.svelte';
+import ThreadDecision from './ThreadDecision.svelte';
+
+const mounted: ReturnType<typeof mount>[] = [];
+const closers: (() => void)[] = [];
+
+afterEach(async () => {
+  for (const component of mounted.splice(0)) await unmount(component);
+  for (const close of closers.splice(0)) close();
+  document.body.innerHTML = '';
+});
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i++) { await tick(); await Promise.resolve(); }
+  flushSync();
+}
+
+async function until(check: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await settle();
+  }
+}
+
+function query<T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T {
+  const node = root.querySelector<T>(selector);
+  if (!node) throw new Error(`no ${selector}`);
+  return node;
+}
+
+function click(selector: string, root: ParentNode = document): void {
+  query(selector, root).click();
+  flushSync();
+}
+
+/** Keeper's request, drawn in the timeline and over the composer as the chat draws them. */
+async function asked() {
+  const client = new FakeClient({ delayMs: 0, hostDemo: true });
+  const store = new Store();
+  store.attach(client);
+  closers.push(() => { store.detach(); client.close(); });
+  await store.connect();
+  await until(() => store.hostCards.length === 1);
+  const threadId = store.hostCards[0]!.threadId;
+  await store.open(threadId);
+  await settle();
+  const message = store.openThread!.messages.find(entry => entry.parts[0]?.type === 'host-access');
+  if (!message) throw new Error('the card was not drawn');
+  const timeline = document.createElement('div');
+  const deck = document.createElement('div');
+  deck.dataset.testid = 'composer';
+  document.body.append(timeline, deck);
+  mounted.push(mount(AssistantMessage, { target: timeline, props: { store, threadId, message, signedOut: null, showModel: false } }));
+  mounted.push(mount(ThreadDecision, { target: deck, props: { store, threadId } }));
+  await settle();
+  return { store, timeline, deck };
+}
+
+test('pending: the reason and the facts, the suggestion picked, Refuse before Allow and nothing focused', async () => {
+  const { store, timeline, deck } = await asked();
+  expect(query('[data-testid=host-access-docked]', timeline).dataset.state).toBe('pending');
+  const card = query('[data-testid=host-access-card]', deck);
+  expect(card.dataset.state).toBe('pending');
+  expect(query('[data-testid=host-access-reason]', card).textContent).toContain('97% full');
+  const facts = query('[data-testid=host-access-facts]', card).textContent ?? '';
+  expect(facts).toContain('demo');
+  expect(facts).toContain('97% used');
+  expect(facts).toContain('Data partition 97% full');
+  expect(query('[data-testid=host-access-minutes-15]', card).getAttribute('aria-checked')).toBe('true');
+  const buttons = [...card.querySelectorAll<HTMLElement>('[data-testid=host-access-refuse], [data-testid=host-access-allow]')].map(button => button.dataset.testid);
+  expect(buttons).toEqual(['host-access-refuse', 'host-access-allow']);
+  expect(document.activeElement).not.toBe(query('[data-testid=host-access-allow]', card));
+  expect(query('[data-testid=host-access-allow]', card).autofocus).toBe(false);
+
+  click('[data-testid=host-access-minutes-30]', card);
+  expect(query('[data-testid=host-access-minutes-30]', card).getAttribute('aria-checked')).toBe('true');
+  click('[data-testid=host-access-allow]', card);
+  await until(() => store.hostCards[0]?.status === 'open');
+  expect(store.hostCards[0]!.grant!.minutes).toBe(30);
+});
+
+test('refused, the request leaves the composer and the timeline keeps its receipt', async () => {
+  const { store, timeline, deck } = await asked();
+  click('[data-testid=host-access-refuse]', deck);
+  await until(() => store.hostCards.length === 0 && timeline.querySelector('[data-testid=host-access-card]') !== null);
+  expect(deck.querySelector('[data-testid=host-access-card]')).toBeNull();
+  const receipt = query('[data-testid=host-access-card]', timeline);
+  expect(receipt.dataset.state).toBe('denied');
+  expect(query('[data-testid=host-access-outcome]', receipt).textContent).toBe('Refused by you');
+});
+
+test('open: the time left, each command with its exit and output, and Close now; closed: the reason, the counts and what changed', async () => {
+  const { store, timeline, deck } = await asked();
+  click('[data-testid=host-access-allow]', deck);
+  await until(() => store.hostCards[0]?.grant?.commands.filter(command => command.code !== undefined).length === 3);
+
+  expect(query('[data-testid=host-access-docked]', timeline).dataset.state).toBe('open');
+  const card = query('[data-testid=host-access-card]', deck);
+  expect(card.dataset.state).toBe('open');
+  expect(query('[data-testid=host-access-left]', card).textContent).toMatch(/left$/);
+  const commands = [...card.querySelectorAll<HTMLElement>('[data-testid=host-access-command]')];
+  expect(commands.map(row => row.querySelector('.argv')?.textContent)).toEqual(['df -h /', 'du -sh /var/log/journal', 'journalctl --vacuum-size=200M']);
+  expect(commands.map(row => query('[data-testid=host-access-exit]', row).textContent)).toEqual(['Exit 0', 'Exit 0', 'Exit 1']);
+  expect(query('[data-testid=host-access-exit]', commands[2]!).classList.contains('failed')).toBe(true);
+  expect(card.querySelector('[data-testid=host-access-tail]')).toBeNull();
+  click('button', commands[2]!);
+  expect(query('[data-testid=host-access-tail]', card).textContent).toContain('Device or resource busy');
+  expect(query('[data-testid=host-access-close]', card).classList.contains('danger')).toBe(true);
+
+  click('[data-testid=host-access-close]', card);
+  await until(() => store.hostCards.length === 0 && timeline.querySelector('[data-testid=host-access-card]') !== null);
+  expect(deck.querySelector('[data-testid=host-access-card]')).toBeNull();
+  const receipt = query('[data-testid=host-access-card]', timeline);
+  expect(receipt.dataset.state).toBe('closed');
+  expect(receipt.dataset.reason).toBe('revoked');
+  expect(query('[data-testid=host-access-outcome]', receipt).textContent).toBe('Closed by you');
+  expect(query('[data-testid=host-access-counts]', receipt).textContent).toBe('3 commands, 1 failed');
+  expect(query('[data-testid=host-access-changed]', receipt).textContent).toContain('/etc/systemd/journald.conf');
+  expect(receipt.querySelector('button')).toBeNull();
+});

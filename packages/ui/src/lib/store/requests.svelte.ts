@@ -1,4 +1,4 @@
-import { RpcErrorCode, type Attachment, type PermissionRequest, type QuestionRequest, type RequestId, type SecretHeld, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
+import { RpcErrorCode, type Attachment, type HostAccessCard, type HostAccessMinutes, type PermissionRequest, type QuestionRequest, type RequestId, type RpcEvents, type SecretHeld, type SecretRequest, type Thread, type ThreadId } from '@boite/contracts';
 import { mergeRequests, requestsOf, type RequestScope } from '../requests';
 import { needsUser } from '../thread-state';
 import type { StoreContext } from './context';
@@ -20,6 +20,9 @@ export class Requests {
   /** The core keeps a key for the lifetime a card picks; an older one spends it on its first use, so its cards offer no choice. */
   secretLifetimes = $state(false);
   pendingPermissions = $state<PermissionRequest[]>([]);
+  /** The host access requests waiting for the owner and the grants open on this machine (`host.list`, `host.updated`). */
+  hostCards = $state<HostAccessCard[]>([]);
+  #hostExpiry: ReturnType<typeof setTimeout> | undefined;
   /**
    * Kept after the answer so a resolved card still shows what was asked. Only
    * the open thread has cards on the screen, so only its entries are held: this
@@ -162,6 +165,8 @@ export class Requests {
     this.pendingSecrets = [];
     this.heldSecrets = [];
     this.secretLifetimes = false;
+    clearTimeout(this.#hostExpiry);
+    this.hostCards = [];
   }
 
   /** Null from a core older than lifetimes, which holds nothing past one use. */
@@ -187,6 +192,66 @@ export class Requests {
       await client.call('secrets.revoke', { threadId, ref });
       if (!this.ctx.currentClient(client, generation)) return false;
       this.heldSecrets = this.heldSecrets.filter(row => row.ref !== ref);
+      return true;
+    } catch (error) {
+      if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);
+      return false;
+    }
+  }
+
+  /** Every pending request and open grant of this machine; none from a core without host access. */
+  readHostCards(client: Client): Promise<HostAccessCard[]> {
+    return client.call('host.list', {}).then(result => result.access, (error: unknown) => {
+      if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return [];
+      throw error;
+    });
+  }
+
+  /** Pending requests until they expire, and open grants: what the composer of their conversation shows. */
+  setHostCards(rows: HostAccessCard[]): void {
+    clearTimeout(this.#hostExpiry);
+    const now = Date.now();
+    this.hostCards = rows.filter(card => card.status === 'open' || (card.status === 'pending' && card.expiresAt > now));
+    const next = Math.min(...this.hostCards.filter(card => card.status === 'pending').map(card => card.expiresAt));
+    if (Number.isFinite(next)) this.#hostExpiry = setTimeout(() => this.setHostCards(this.hostCards), Math.max(0, next - now));
+  }
+
+  #putHostCard(card: HostAccessCard): void {
+    this.setHostCards([...this.hostCards.filter(row => row.requestId !== card.requestId), card]);
+  }
+
+  /** `host.updated` carries the state, not the reason or the facts: a request this page has not seen yet is read whole. */
+  mergeHostUpdate(client: Client, update: RpcEvents['host.updated']): void {
+    if (this.hostCards.some(card => card.requestId === update.requestId)) {
+      this.setHostCards(this.hostCards.map(card => card.requestId === update.requestId ? { ...card, status: update.status, grant: update.grant } : card));
+      return;
+    }
+    if (update.status !== 'pending' && update.status !== 'open') return;
+    const generation = this.ctx.clientGeneration;
+    void client.call('host.status', { threadId: update.threadId }).then(({ access }) => {
+      if (access && this.ctx.currentClient(client, generation) && !this.hostCards.some(card => card.requestId === access.requestId)) this.#putHostCard(access);
+    }, () => undefined);
+  }
+
+  /** The owner's answer to a host access card. False gives the card its buttons back, and the error is shown. */
+  answerHost(threadId: ThreadId, requestId: RequestId, decision: 'grant' | 'deny', minutes?: HostAccessMinutes): Promise<boolean> {
+    return this.#once(`host:${requestId}`, () => this.#hostCall(client => client.call('host.answer', { threadId, requestId, decision, ...(minutes === undefined ? {} : { minutes }) }), requestId));
+  }
+
+  /** Ends the conversation's open grant now, or takes back its request. */
+  closeHost(threadId: ThreadId, requestId: RequestId): Promise<boolean> {
+    return this.#once(`host-close:${requestId}`, () => this.#hostCall(client => client.call('host.close', { threadId, requestId }), requestId));
+  }
+
+  async #hostCall(send: (client: Client) => Promise<{ access: HostAccessCard | null }>, requestId: RequestId): Promise<boolean> {
+    const client = this.ctx.client;
+    const generation = this.ctx.clientGeneration;
+    if (!client) return false;
+    try {
+      const { access } = await send(client);
+      if (!this.ctx.currentClient(client, generation)) return false;
+      if (access) this.#putHostCard(access);
+      else this.setHostCards(this.hostCards.filter(card => card.requestId !== requestId));
       return true;
     } catch (error) {
       if (this.ctx.currentClient(client, generation)) this.ctx.fail(error);

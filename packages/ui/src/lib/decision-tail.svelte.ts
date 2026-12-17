@@ -18,9 +18,10 @@ export const decisionTail = $state<{ away: boolean; card: HTMLElement | null; fo
 
 /**
  * What the top of this thread's composer asks (`ThreadDecision`): its own
- * questions and its subagents', their secrets, and the subagents' questions
- * this machine only knows by name. A setting, an agent's setting or a team
- * request the agent stopped for keeps its own card in the timeline.
+ * questions and its subagents', their secrets, the subagents' questions
+ * this machine only knows by name, and its host access request or open grant.
+ * A setting, an agent's setting or a team request the agent stopped for keeps
+ * its own card in the timeline.
  */
 export function questionsWaiting(store: Store, threadId: string): number {
   const children = new Set(store.threads.filter((row) => row.parentThreadId === threadId && !row.archived).map((row) => row.id));
@@ -29,6 +30,7 @@ export function questionsWaiting(store: Store, threadId: string): number {
     && (question.async === true || !(question.setting || question.agentSetting || question.team)));
   const held = new Set([...questions, ...store.pendingSecrets.filter(near)].map((ask) => ask.threadId));
   return questions.length + store.pendingSecrets.filter(near).length
+    + store.hostCards.filter((card) => card.threadId === threadId).length
     + store.subagentQuestions(threadId).filter((child) => !held.has(child.threadId)).length;
 }
 

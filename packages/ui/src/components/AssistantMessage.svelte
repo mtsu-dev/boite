@@ -334,6 +334,8 @@
         />{/snippet}</Deferred>
       {:else if part.type === 'secret_request'}
         <Deferred part={parts.SecretCard}>{#snippet children(SecretCard)}<SecretCard {store} threadId={message.threadId} {part} />{/snippet}</Deferred>
+      {:else if part.type === 'host-access'}
+        <Deferred part={parts.HostAccessCard}>{#snippet children(HostAccessCard)}<HostAccessCard {store} threadId={message.threadId} card={part} />{/snippet}</Deferred>
       {:else if part.type === 'council' || part.type === 'debate'}
         <!-- Drawn wherever the build holds the Council (every build today, lib/council-entry.ts). -->
         <Deferred part={parts.CouncilCard}>{#snippet children(CouncilCard)}<CouncilCard {store} threadId={message.threadId} {part} />{/snippet}</Deferred>

@@ -195,6 +195,7 @@ export class Connection {
             boardDemo: params.get('board') === '1',
             watchDemo: params.get('watch') === '1',
             secretDemo: params.get('secret') === '1',
+            hostDemo: params.get('host') === '1',
             suggestDemo: params.get('suggest') === '1',
             windowsDemo: params.get('windows') === '1',
             councilDemo: params.get('council') === '1',
@@ -861,6 +862,7 @@ export class Connection {
       slice(s.owner ? client.call('accounts.logins', {}) : Promise.resolve([]), rows => accounts.restoreLogins(rows, loginRevision)),
       slice(client.call('keybindings.get', {}), value => { if (revisions.keybindings === this.ctx.metadataRevision.keybindings) s.keybindings = value; }),
       slice(requests.readHeldSecrets(client), rows => { requests.heldSecrets = rows ?? []; requests.secretLifetimes = rows !== null; }),
+      slice(requests.readHostCards(client), rows => requests.setHostCards(rows)),
       // A core older than the admin policy has none to tell: nothing is locked.
       slice(client.call('policy.get', {}).catch((error: unknown) => {
         if (error instanceof RpcFailure && error.code === RpcErrorCode.MethodNotFound) return null;
