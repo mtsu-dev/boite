@@ -16,6 +16,7 @@ if (!process.argv.includes('serve')) {
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let ended = false;
+  let retryingQuota = false;
   let failedCostReadsLeft = 0;
   let holdCostReload = false;
   let inboxSequence = 0;
@@ -115,6 +116,7 @@ if (!process.argv.includes('serve')) {
       if (instructions.includes('[quota-retry]') || instructions.includes('[rate-retry]')) {
         // OpenCode's retry of a provider error: a spent quota retries until interrupted, a passing rate limit then answers.
         const quota = instructions.includes('[quota-retry]');
+        retryingQuota = quota;
         event('session.execution.started', {});
         event('session.retry.scheduled', { assistantMessageID: 'msg_answer', attempt: 2, at: Date.now() + 900_000, error: quota
           ? { type: 'provider.rate-limit', message: 'OpenCode Go usage limit reached (weekly, resets in 2d 18h).', status: 429, retryAfterMs: 237_600_000 }
@@ -205,6 +207,8 @@ if (!process.argv.includes('serve')) {
       return Response.json({ data: inbox });
     }
     if (url.pathname.endsWith('/interrupt')) {
+      // Let the final cost read finish while the quota interrupt is still in flight.
+      if (retryingQuota) await Bun.sleep(75);
       trace('interrupt');
       clearTimeout(timer);
       if (!ended) event('session.execution.interrupted', {});
