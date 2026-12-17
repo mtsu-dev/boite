@@ -25,6 +25,7 @@
   import AgentMachine from './AgentMachine.svelte';
   import AgentConnectors from './AgentConnectors.svelte';
   import AgentWhenItWrites from './AgentWhenItWrites.svelte';
+  import AgentHostAccess from './AgentHostAccess.svelte';
   import AgentRights from './AgentRights.svelte';
   import AgentProjectPicker from './AgentProjectPicker.svelte';
   import AgentDomains from './AgentDomains.svelte';
@@ -375,6 +376,7 @@
       </div>
       {#if profile}<AgentMachine {view} agent={stored() ?? profile} />{/if}
       {#if profile}<AgentWhenItWrites {view} agent={stored() ?? profile} />{/if}
+      {#if profile}<AgentHostAccess {view} agent={stored() ?? profile} />{/if}
       {#if builtin && view.store.owner}
         <div class="agent-field agent-reset">
           <span>{labels.builtin.reset}<small class="hint">{labels.builtin.resetHint}</small></span>
