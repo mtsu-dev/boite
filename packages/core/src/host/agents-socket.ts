@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { connect, type Socket } from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 
 /**
  * A client of the BoiteOS agents socket, for its `host` op: one JSON line per
@@ -42,11 +43,13 @@ export function unwrapHost(value: unknown): Line {
 
 function request(host: Line): string { return `${JSON.stringify({ op: 'host', host, accept: 'application/json' })}\n`; }
 
-/** Calls `onLine` with each complete line; false once a line runs past `LINE_MAX`. */
-function lineReader(onLine: (line: string) => void): (chunk: Buffer | string) => boolean {
+/** Calls `onLine` with each complete line; false once a line runs past `LINE_MAX`. Exported for its test. */
+export function lineReader(onLine: (line: string) => void): (chunk: Buffer | string) => boolean {
   let buffer = '';
+  // A character split across two chunks is held until its last byte comes.
+  const decoder = new StringDecoder('utf8');
   return chunk => {
-    buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk);
     for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
       const line = buffer.slice(0, end).trim();
       buffer = buffer.slice(end + 1);
