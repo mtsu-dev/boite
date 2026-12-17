@@ -56,9 +56,10 @@ removal rebuilds the groups behind it too.
 
 `bun scripts/ci/queue-health.ts` prints how many of the queue's last 10
 validations with a verdict passed, over 12 hours at most, and the failed ones.
-A group passed when its run did and failed when one of its jobs did; a run
-cancelled with no failed job, rebuilt behind another group's failure, has no
-verdict. Under 80 % the queue is frozen: only pull requests that fix a test or
+A group passed when its run did and failed when one of its jobs did, or went
+over its time limit: GitHub reports that job as cancelled, first of its run,
+with an annotation the script reads. Any other cancelled run, rebuilt behind
+another group's failure, has no verdict. Under 80 % the queue is frozen: only pull requests that fix a test or
 CI (`test:`, `ci:` or `fix(ci):` titles) enter it, and the others wait, green
 or not, until the rate is back. Fewer than 5 verdicts are no rate and leave it
 open. From 2026-12-15 to 2026-12-17, 53 of the 210 groups that reached a
@@ -304,8 +305,9 @@ In the merge queue (`BOITE_TEST_RETRY=failed`, set by `ci.yml` on
 or not: alone in a fresh process in the core suite and the E2E shards, in
 place in the UI suite (`retry` in `vitest.config.ts`). More than five failures
 in a core file or an E2E shard, a crash or a timed-out file still fail at
-once, and so does a test that fails its retry. A test that passes it leaves a
-`Flaky test passed on retry` warning naming it, which
+once, and so does a test that fails its retry or that the retry did not run
+again: the job passes only when each one passed there. A test outside the list
+that passes it leaves a `Flaky test passed on retry` warning naming it, which
 `queue-health.ts --flaky` counts. Pull requests, main and full runs keep the
 quarantine rule alone, so a flaky test still fails there until it is fixed.
 From 2026-12-15 to 2026-12-17 the queue passed 25 % of its groups; without

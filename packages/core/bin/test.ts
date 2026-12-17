@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { coreFiles, coreShards, parseShard, runnerKey } from '../../../scripts/ci/core-shards.ts';
-import { announce, announceFlaky, namePattern, retries } from '../../../scripts/ci/flaky.ts';
+import { announce, announceFlaky, namePattern, ranAgain, retries } from '../../../scripts/ci/flaky.ts';
 import { buildLauncher } from './build-launcher.ts';
 
 // Fresh processes avoid reusing native runtime state between test files.
@@ -114,7 +114,8 @@ async function runFile(file: string) {
   if (retry) {
     announce(retry);
     const second = await attempt(file, ['-t', namePattern(retry)]);
-    if (second.code === 0) {
+    // bun exits 0 when the pattern selects only some of them: each must have run again.
+    if (second.code === 0 && ranAgain(second.output, retry, [resolve(core, 'test', file)])) {
       announceFlaky(retry);
       totals.fail -= retry.length;
       totals.pass += retry.length;

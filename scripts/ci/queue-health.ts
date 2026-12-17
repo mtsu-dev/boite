@@ -14,8 +14,11 @@ export const HOURS = 12;
 export const MINIMUM = 5;
 export const THRESHOLD = 0.8;
 
+/** GitHub's annotation on a job stopped at its `timeout-minutes`. */
+const TIMED_OUT = 'exceeded the maximum execution time';
+
 type Run = { id: number; head_sha: string; head_branch: string; conclusion: string | null; created_at: string };
-type Check = { id: number; name: string; conclusion: string | null; details_url: string | null; output: { annotations_count: number } };
+type Check = { id: number; name: string; conclusion: string | null; completed_at: string | null; details_url: string | null; output: { annotations_count: number } };
 type Annotation = { path: string; title: string | null; message: string | null };
 export type Verdict = 'passed' | 'failed';
 
@@ -28,6 +31,15 @@ export function verdict(conclusion: string | null, jobs: (string | null)[]): Ver
   if (conclusion === 'success') return 'passed';
   if (conclusion === 'failure' || conclusion === 'timed_out') return 'failed';
   return jobs.some(job => job === 'failure' || job === 'timed_out') ? 'failed' : undefined;
+}
+
+/**
+ * The cancelled job that stopped first, the only one that can have stopped by
+ * itself: a job over its time limit reports `cancelled`, the queue then drops
+ * the group and GitHub cancels the rest of its run.
+ */
+export function stoppedFirst<T extends { conclusion: string | null; completed_at: string | null }>(checks: T[]): T | undefined {
+  return checks.filter(check => check.conclusion === 'cancelled' && check.completed_at !== null).sort((a, b) => Date.parse(a.completed_at!) - Date.parse(b.completed_at!))[0];
 }
 
 export function health(verdicts: Verdict[]): { passed: number; failed: number; rate: number | undefined; frozen: boolean } {
@@ -67,7 +79,9 @@ if (import.meta.main) {
     const checks = needsJobs
       ? (await api<{ check_runs: Check[] }>(`repos/{owner}/{repo}/commits/${run.head_sha}/check-runs?per_page=100`)).check_runs.filter(check => check.details_url?.includes(`/runs/${run.id}/`))
       : undefined;
-    const result = verdict(run.conclusion, checks?.map(check => check.conclusion) ?? []);
+    let result = verdict(run.conclusion, checks?.map(check => check.conclusion) ?? []);
+    const first = result === undefined && checks ? stoppedFirst(checks) : undefined;
+    if (first && (await api<Annotation[]>(`repos/{owner}/{repo}/check-runs/${first.id}/annotations`)).some(({ message }) => message?.includes(TIMED_OUT))) result = 'failed';
     if (result) counted.push({ run, result, ...(checks ? { checks } : {}) });
   }
   const { passed, failed, rate, frozen } = health(counted.map(({ result }) => result));

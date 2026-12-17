@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FLAKY_TITLE } from './flaky.ts';
-import { flakyTests, health, MINIMUM, verdict, type Verdict } from './queue-health.ts';
+import { flakyTests, health, MINIMUM, stoppedFirst, verdict, type Verdict } from './queue-health.ts';
 
 test('a cancelled group failed only when one of its jobs did', () => {
   expect(verdict('success', [])).toBe('passed');
@@ -12,6 +12,14 @@ test('a cancelled group failed only when one of its jobs did', () => {
   expect(verdict('cancelled', ['success', 'timed_out'])).toBe('failed');
   // Rebuilt behind another group's failure: no verdict of its own.
   expect(verdict('cancelled', ['success', 'cancelled', 'skipped', null])).toBeUndefined();
+});
+
+test('the job that may have hit its time limit is the first one cancelled', () => {
+  const check = (name: string, conclusion: string | null, completed_at: string | null) => ({ name, conclusion, completed_at });
+  const late = check('macOS', 'cancelled', '2026-12-17T17:22:55Z');
+  const first = check('Linux arm64', 'cancelled', '2026-12-17T17:22:01Z');
+  expect(stoppedFirst([check('Lint', 'success', '2026-12-17T17:10:00Z'), late, first, check('queued', null, null)])).toBe(first);
+  expect(stoppedFirst([check('Lint', 'success', '2026-12-17T17:10:00Z')])).toBeUndefined();
 });
 
 test('the queue freezes under 80 % of enough verdicts', () => {

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { failedIn, failedTests, namePattern, QUARANTINE, quarantined, retries, RETRY_LIMIT } from './flaky.ts';
+import { failedIn, failedTests, namePattern, QUARANTINE, quarantined, ranAgain, retries, RETRY_LIMIT } from './flaky.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const entry = (file: string, name: string) => ({ file, test: name, reason: 'seen' });
@@ -95,6 +95,46 @@ test('the merge queue retries any named failure, other runs only the quarantined
   // A crash, or an error no test owns, still fails at once.
   expect(retries('Segmentation fault\n', [file], true, list)).toBeUndefined();
   expect(retries('(fail) new [1ms]\n 2 fail\n', [file], true, list)).toBeUndefined();
+  // The same name in another file of the run is not the quarantined test.
+  const other = 'packages/core/test/b.test.ts';
+  const elsewhere = `${file}:\n(pass) known [1ms]\n\n${other}:\n(fail) known [1ms]\n\n 1 pass\n 1 fail\n`;
+  expect(retries(elsewhere, [file, other], false, list, ROOT)).toBeUndefined();
+  expect(retries(elsewhere, [file, other], true, list, ROOT)).toEqual([{ file: other, test: 'known' }]);
+  expect(retries(elsewhere.replace('(pass) known', '(fail) known').replace(`${other}:\n(fail)`, `${other}:\n(pass)`), [file, other], false, list, ROOT)).toEqual(list);
+});
+
+test('a retry counts only when every failed test ran again and passed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-flaky-'));
+  try {
+    const file = join(dir, 'fixture.test.ts');
+    writeFileSync(file, [
+      "import { describe, test } from 'bun:test';",
+      "test('in Settings > Experiments', () => {});",
+      "describe('group', () => { test('nested', () => {}); });",
+      "test('other', () => { throw new Error('must not run'); });",
+    ].join('\n'));
+    const at = relative(ROOT, file).replaceAll('\\', '/');
+    const real = [{ file: at, test: 'in Settings > Experiments' }, { file: at, test: 'group > nested' }];
+    const gone = { file: at, test: '(unnamed)' };
+    // bun names its passing tests to a person and to CI, and only counts them to an agent.
+    const { AI_AGENT: _agent, CLAUDECODE: _claude, ...plain } = process.env;
+    for (const env of [plain, { ...plain, CLAUDECODE: '1' }]) {
+      const run = (entries: { test: string }[]) => {
+        const child = Bun.spawnSync([process.execPath, 'test', file, '-t', namePattern(entries)], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+        return { code: child.exitCode, output: child.stdout.toString() + child.stderr.toString() };
+      };
+      // A test whose own name holds the separator is selected like a nested one.
+      const both = run(real);
+      expect(both.code).toBe(0);
+      expect(ranAgain(both.output, real, [file], dir)).toBe(true);
+      // bun exits 0 although the pattern found only two of the three.
+      const partial = run([...real, gone]);
+      expect(partial.code).toBe(0);
+      expect(ranAgain(partial.output, [...real, gone], [file], dir)).toBe(false);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the retry pattern selects exactly the quarantined tests in bun', () => {

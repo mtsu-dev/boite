@@ -33,6 +33,7 @@ const HANG_REPORT = resolve(ROOT, process.env.BOITE_HANG_REPORT ?? 'tests/e2e/.a
 export const QUARANTINE: Quarantined[] = JSON.parse(readFileSync(resolve(import.meta.dir, 'quarantine.json'), 'utf8')).tests;
 
 const FAILED = /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/;
+const PASSED = /^\(pass\) (.+?)(?: \[[\d.]+m?s\])?$/;
 const repoPath = (file: string, from = ROOT) => relative(ROOT, resolve(from, file)).replaceAll('\\', '/');
 
 /** bun test output without colors, or the failures it lists again under "N tests failed:" before the counts of several files. */
@@ -54,20 +55,35 @@ export function failedTests(output: string): string[] | undefined {
  * before the tests of each, as `::group::<path>:` on GitHub Actions.
  */
 export function failedIn(output: string, files: string[], cwd = process.cwd()): { file: string; test: string }[] | undefined {
-  const names = failedTests(output);
-  if (!names) return undefined;
+  if (!failedTests(output)) return undefined;
+  const failed = namedIn(output, FAILED, files, cwd);
+  return failed.every((entry): entry is { file: string; test: string } => entry.file !== undefined) ? failed : undefined;
+}
+
+/** The tests `marker` names, each with the file it ran in when the output tells. */
+function namedIn(output: string, marker: RegExp, files: string[], cwd: string): { file: string | undefined; test: string }[] {
   const ran = files.map(file => repoPath(file));
-  if (ran.length === 1) return names.map(test => ({ file: ran[0]!, test }));
-  const failed: { file: string; test: string }[] = [];
-  let file: string | undefined;
+  const named: { file: string | undefined; test: string }[] = [];
+  let file = ran.length === 1 ? ran[0] : undefined;
   for (const line of lines(output)) {
-    const header = line.match(/^(?:::group::)?(\S.*\.test\.ts):$/)?.[1];
-    const test = line.match(FAILED)?.[1];
+    const header = ran.length === 1 ? undefined : line.match(/^(?:::group::)?(\S.*\.test\.ts):$/)?.[1];
+    const test = line.match(marker)?.[1];
     if (header !== undefined) file = ran.find(candidate => candidate === repoPath(header, cwd));
-    else if (test !== undefined && file === undefined) return undefined;
-    else if (test !== undefined) failed.push({ file: file!, test });
+    else if (test !== undefined) named.push({ file, test });
   }
-  return failed;
+  return named;
+}
+
+/**
+ * Whether a retry that exited 0 ran every test it was for: bun exits 0 when
+ * its pattern selects only some of them, so a test it could not select again
+ * would pass unseen. bun names no passing test to an agent: its count then
+ * stands in.
+ */
+export function ranAgain(output: string, entries: Retry[], files: string[], cwd = process.cwd()): boolean {
+  const passed = namedIn(output, PASSED, files, cwd);
+  if (!passed.length) return lines(output).reduce((sum, line) => sum + Number(line.match(/^\s*(\d+) pass$/)?.[1] ?? 0), 0) >= entries.length;
+  return entries.every(entry => passed.some(({ file, test }) => test === entry.test && (file === undefined || file === entry.file)));
 }
 
 /** The entries that cover every failed test of these files (absolute or repo-relative), or undefined when one is not quarantined. */
@@ -83,18 +99,22 @@ export function quarantined(names: string[] | undefined, files: string[], list =
  * one. With `any`, every failure bun named, RETRY_LIMIT at most.
  */
 export function retries(output: string, files: string[], any = RETRY_FAILED, list = QUARANTINE, cwd = process.cwd()): Retry[] | undefined {
-  const listed = quarantined(failedTests(output), files, list);
-  if (listed || !any) return listed;
   const failed = failedIn(output, files, cwd);
-  if (!failed || failed.length > RETRY_LIMIT) return undefined;
-  const entries = failed.map(({ file, test }) => list.find(entry => entry.file === file && entry.test === test) ?? { file, test });
-  return entries.filter((entry, at) => entries.findIndex(other => other.file === entry.file && other.test === entry.test) === at);
+  // No file per failure (bun prints none to an agent): the names alone find the quarantined ones.
+  if (!failed) return quarantined(failedTests(output), files, list);
+  const entries: Retry[] = failed.map(({ file, test }) => list.find(entry => entry.file === file && entry.test === test) ?? { file, test });
+  const once = entries.filter((entry, at) => entries.findIndex(other => other.file === entry.file && other.test === entry.test) === at);
+  if (once.every(entry => entry.reason !== undefined)) return once;
+  return any && failed.length <= RETRY_LIMIT ? once : undefined;
 }
 
-/** A `bun test -t` pattern selecting exactly these tests: bun prints `a > b` and matches `a b`. */
+/**
+ * A `bun test -t` pattern selecting these tests: bun prints `a > b` and matches
+ * `a b` for a test `b` in a group `a`, and `a > b` for a test of that very name.
+ */
 export function namePattern(entries: { test: string }[]): string {
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return `^(?:${entries.map(entry => entry.test.split(' > ').map(escape).join(' ')).join('|')})$`;
+  return `^(?:${entries.map(entry => entry.test.split(' > ').map(escape).join('(?: > | )')).join('|')})$`;
 }
 
 /** Before the retry: the quarantined tests it runs again, with their reason. */
@@ -217,12 +237,13 @@ if (import.meta.main) {
     const again = [...new Set(retry.map(entry => entry.file))];
     console.log(`\nRetrying ${retry.length} failed test(s) once in ${again.join(', ')}`);
     const second = await run([process.execPath, 'test', ...again.map(file => resolve(ROOT, file)), '-t', namePattern(retry)], deadline);
+    const ran = second.code !== 0 || ranAgain(second.output, retry, again);
     if (second.stopped !== undefined) fail(second.stopped);
-    else if (second.code === 0) {
+    else if (second.code === 0 && ran) {
       console.log('Failed tests passed on retry');
       announceFlaky(retry);
-    } else console.log('Failed tests failed again');
-    process.exitCode = second.stopped === undefined ? second.code : 1;
+    } else console.log(ran ? 'Failed tests failed again' : 'A failed test did not run again');
+    process.exitCode = second.stopped === undefined && ran ? second.code : 1;
   } else process.exitCode = first.code;
 }
 
