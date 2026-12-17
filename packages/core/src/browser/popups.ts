@@ -1,4 +1,5 @@
 import type { ThreadId } from '@boite/contracts';
+import { showIdentity } from './chromium.ts';
 import type { TabsJoining } from './joining.ts';
 import { refusePasskeysOn } from './passkeys.ts';
 import type { Engine, Tab } from './types.ts';
@@ -69,8 +70,7 @@ export class BrowserPopups {
     const ours = info.type === 'page' && !!info.openerId
       && (this.#adopted.get(engine)?.has(info.targetId) || !!this.tabs.tabAt(engine, info.openerId))
       && !this.#released.get(engine)?.delete(info.targetId);
-    const identity = engine.identity;
-    if (ours && identity) void engine.cdp.send('Emulation.setUserAgentOverride', { userAgent: identity.userAgent, userAgentMetadata: identity.metadata }, sessionId).catch(() => {});
+    if (ours) void showIdentity(engine.cdp, engine.identity, sessionId);
     if (ours) void refusePasskeysOn(engine.cdp, sessionId).catch(() => {});
     const going = engine.cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
     if (!ours) return void going.then(() => detach(engine, sessionId));

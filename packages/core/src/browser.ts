@@ -38,7 +38,7 @@ import type { Connection } from './router.ts';
 import { refused } from './errors.ts';
 import { keepOffUserTab } from './browser/user-hold.ts';
 import { machineName } from './paths.ts';
-import { findChromium } from './browser/chromium.ts';
+import { findChromium, showIdentity } from './browser/chromium.ts';
 import { PageProbes, PROBE_TIMEOUT_MS, type PageProbe, type ViewCheckOptions } from './browser/probe.ts';
 import { TabRecorder } from './browser/recorder.ts';
 import { errorDocument, freshCalls, namesAddress, retitle, watchPage } from './browser/page-events.ts';
@@ -305,10 +305,8 @@ export class AgentBrowser {
     on('Page.frameNavigated', params => { const frame = params.frame as { id: string }; if (tab.frames.size < 500) tab.frames.add(String(frame.id)); });
     // A frame moving to another process (`swap`) is still the page's: only a removed one goes.
     on('Page.frameDetached', params => { if (params.reason !== 'swap') tab.frames.delete(String(params.frameId)); });
-    // Before its first request: the page, its workers and its requests say what a browser with a window says, and a passkey
-    // request fails at once rather than wait for a dialog headless Chrome cannot draw (`browser/passkeys.ts`).
-    await Promise.all([engine.identity && engine.cdp.send('Emulation.setUserAgentOverride', { userAgent: engine.identity.userAgent, userAgentMetadata: engine.identity.metadata }, sessionId).catch(() => {}),
-      !engine.hosted && refusePasskeys(tab, this.#core.logs)]);
+    // Before its first request: a windowed browser's identity, and passkey requests refused at once (`browser/passkeys.ts`).
+    await Promise.all([showIdentity(engine.cdp, engine.identity, sessionId), !engine.hosted && refusePasskeys(tab, this.#core.logs)]);
     // Only `browser network` reads response bodies (`Network.getResponseBody`): until it starts, Chromium keeps none for this tab.
     await Promise.all([
       engine.cdp.send('Page.enable', {}, sessionId).then(() => engine.cdp.send('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId).catch(() => {})),
