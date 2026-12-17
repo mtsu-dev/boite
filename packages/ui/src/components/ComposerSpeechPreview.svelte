@@ -13,7 +13,7 @@
   .speech-preview { padding: 0 14px 6px; min-width: 0; }
   .speech-status { font-size: var(--text-xs); color: var(--color-muted-foreground); }
   .speech-preview.error .speech-status { color: var(--color-danger); }
-  .speech-preview p { margin: 2px 0 0; font-size: var(--text-sm); line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; max-height: 3em; overflow-y: auto; }
+  .speech-preview p { margin: 2px 0 0; font-size: var(--text-sm); line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; max-height: 3em; overflow-x: hidden; overflow-y: auto; }
 
   @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px) {
     .speech-preview { padding: 0 16px 8px; }

@@ -1,14 +1,17 @@
 # Accounts
 
-An agent is the AI program that works in your conversations, such as Claude
-Code or Codex. Settings, Providers lists them, those to add under Add an agent.
-Boite runs each agent with your own sign-in. You can use the login you already
-have in a terminal, add a second account for the same agent, or send several
-agents through a subscription gateway.
+Open Settings, Providers on the machine that runs the agent. Expand its row
+to check the account before signing in. You can reuse [a command-line
+login](#your-command-line-login), [add another
+account](#add-a-second-account-for-the-same-agent) or use [a subscription
+proxy](#the-subscription-proxy).
 
 ## Sign in to an agent
 
-1. Open Settings, Providers.
+[See Providers on desktop](images/provider-connect.png) or [on a phone with owner access](images/provider-connect-phone.png).
+
+1. Find the agent in Providers. If it appears under Add an agent, follow
+   the [installation steps](supported-agents.md#connect-an-agent) first.
 2. On the agent's row, press Sign in.
 3. Press Open the sign-in page and finish in your browser. The row turns
    ready on its own.
@@ -52,7 +55,9 @@ has no command-line login in Boite: each of its accounts is a Boite account.
 pi can also use API keys from the environment or from the account's own
 `models.json`. Then open its terminal once and close it: the account is ready.
 
-Settings shows each account's name and its email. Emails stay blurred until
+Settings shows each account's name and its email. Boite asks Claude and
+Codex for the email of a signed-in account on its own, a few seconds after
+opening, so you do not need to press Check connection. Emails stay blurred until
 you hover them, tap them on a phone, or press Reveal email.
 Everywhere else in the app, in the limits, menus and dialogs, an email in an
 account's name is blurred the same way and shows when you point at it. A system
@@ -77,6 +82,7 @@ Before each start, Boite takes them from your usual agent folder:
 | Codex | `config.toml`, `hooks.json`, `AGENTS.md`, `skills`, `rules`, `prompts`, `plugins` |
 | Grok | `config.toml`, `hooks`, `AGENTS.md`, `AGENT.md`, `skills`, `trusted_folders.toml`, `installed-plugins` |
 | pi | `settings.json`, `AGENTS.md`, `APPEND_SYSTEM.md`, `SYSTEM.md`, `extensions`, `skills`, `prompts`, `themes` |
+| DeepSeek Harness | The hooks folder only |
 | OpenCode | `opencode.json`, `opencode.jsonc`, `AGENTS.md`, `package.json`, its plugin, agent, command and skill folders, and `node_modules`; OpenCode 2 also shares `cli.json` |
 | Antigravity | Your user skills from `~/.gemini`; its MCP servers and settings stay out |
 | Hermes Agent | `skills`, `SOUL.md` |
@@ -146,11 +152,31 @@ Codex and Grok tokens rotate: once Douane holds one, this machine's copy stops
 working, so turning the gateway off later means signing in again here. API
 keys are copied as they are.
 
+## DeepSeek Harness
+
+Install DeepSeek Harness on the machine that runs your conversations. On Linux
+it needs Landlock and a recent `setpriv` with Landlock support. On a Mac it
+needs the system sandbox. Keep projects outside Boite's data directory.
+
+In Settings, Providers, choose **Set up Douane** beside DeepSeek Harness.
+Connect a Douane gateway with an OpenCode Go subscription and enable it.
+The agent uses that subscription for DeepSeek V4.1 Flash 1214. There is no
+separate DeepSeek sign-in. Turning off Douane makes this agent unavailable.
+
+![The DeepSeek Harness account before and after connecting Douane on a phone](images/dsh-account.png)
+
+Pick DeepSeek Harness in the composer. Effort starts at Max. You can attach
+images or ask the agent to read an image file in the project. If you need
+the agent to inspect an earlier image again, attach it again or give its
+path. Go accepts images in the current request only.
+
+![The DeepSeek Harness tab with its single Go model](images/dsh-picker.png)
+
 ## Going further
 
 - [Supported agents](supported-agents.md): every agent and how to connect it.
 - [Usage](usage.md): limits and quotas per account.
 - [Models](models.md): picking an agent, model and account.
 - [Plugins](plugins.md): the Douane plugin and account pools.
-- Technical reference: [accounts](internals/accounts.md),
+- See the technical reference on [accounts](internals/accounts.md),
   [providers](internals/providers.md#subscription-proxy).

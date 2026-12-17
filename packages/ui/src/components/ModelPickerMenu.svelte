@@ -19,6 +19,7 @@
   import type { ResolvedFavorite } from '../lib/model-favorites.svelte';
   import { desktopSettings } from '../lib/settings-tabs';
   import { levelName } from '../lib/format';
+  import { agentListsModels } from '../lib/agent-listed';
 
   /**
    * The model picker's popover, its own chunk: only a click on the chip
@@ -104,7 +105,7 @@
     try {
       const provider = owner.providerOf(instance.providerId);
       if (!provider) return;
-      const native = agentListed(provider.protocol);
+      const native = agentListsModels(provider.protocol);
       const select = (rows: ModelInfo[], id: string | null) => {
         const resolved = resolveModelSelection(rows, id, effort);
         // A level the landing model does not offer (another login's) leaves it on its default.
@@ -132,11 +133,6 @@
       apply(select(models, model));
       if (close) popover.close();
     } finally { if (epoch === pickEpoch) pickPending = false; }
-  }
-
-  /** The agent owns its list, so the core only accepts a model it read from it. */
-  function agentListed(protocol: string | undefined): boolean {
-    return protocol === 'claude-sdk' || protocol === 'acp' || protocol === 'codex-appserver' || protocol === 'muse' || protocol === 'pi';
   }
 
   function pickFavorite(entry: ResolvedFavorite) {
@@ -207,7 +203,7 @@
   // Nothing is asked of a provider whose executable is not on the machine.
   $effect(() => {
     if (!popover.open || favoritesOpen || !shown || needsInstall) return;
-    if (!agentListed(shown.protocol)) return;
+    if (!agentListsModels(shown.protocol)) return;
     const accountId = shownAccountId;
     if (accountId === null) return;
     const id = shown.id;
@@ -225,7 +221,7 @@
       const seen = new Set<string>();
       for (const entry of favorites) {
         const key = entry.providerId + '::' + entry.accountId;
-        if (seen.has(key) || !agentListed(store.providerOf(entry.providerId)?.protocol)) continue;
+        if (seen.has(key) || !agentListsModels(store.providerOf(entry.providerId)?.protocol)) continue;
         seen.add(key);
         store.lookModels(entry.providerId, entry.accountId);
       }
@@ -690,6 +686,7 @@
     gap: 1px;
     padding: 6px;
     min-height: 0;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
     touch-action: pan-y;
@@ -716,7 +713,7 @@
   .main-models .provider-head:has(:global(.accounts)) { flex-direction: column; align-items: stretch; }
   .head-search { flex: 1 1 120px; min-width: 0; }
   .head-search :global(.search-bar) { position: static; margin: 0; padding: 0; background: none; }
-  .model-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px; }
+  .model-list { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 6px; }
   /* One provider: its model list is the whole popover, the refresh sits in the list's head. */
   .popover.single { grid-template-columns: minmax(0, 1fr); width: min(320px, calc(100vw - 32px)); height: auto; max-height: min(360px, 45dvh); }
   .single .main-models { grid-area: 1 / 1; border-left: none; }

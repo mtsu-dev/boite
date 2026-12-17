@@ -1,10 +1,12 @@
 # The agent's browser
 
-When an agent needs a web page, it opens it in a browser on the machine that
-runs its conversation. You watch the same tabs from the panel, on the desktop
-or a phone, and you can click, type and sign in there yourself.
+Ask the agent to open a page. Its browser runs on the machine that hosts the
+conversation. Open Browser in the [panel](panel.md) to watch the same tab,
+click a control or finish a sign-in.
 
-![The agent's browser shown live in the panel](images/agent-browser-live-desktop.png)
+![The agent browser showing an example page beside a conversation](images/agent-browser-live-desktop.png)
+
+[See the browser on a phone](images/agent-browser-return-phone.png).
 
 ## What the agent can do
 
@@ -60,7 +62,7 @@ Engine is Chrome.
 
 ## Watch the agent's pages
 
-For the conversation you're viewing, **Boite browser in the background**
+For the conversation you're viewing, Boite browser in the background
 appears above the conversation list while the agent has tabs open. Select it
 to see the active tab. The agent can also show a tab when it has something
 to share or needs you to act on the page.
@@ -76,16 +78,20 @@ conversation and leaves the tabs open.
   word, scroll with the wheel. Copy, cut and paste use your own clipboard.
   A ring around the page shows it has your keyboard. Press Escape twice, or
   click elsewhere, to give the keyboard back to the app; Tab then moves on.
+- While you use a page, the agent keeps its hands off it: for 15 seconds
+  after your last click, key or scroll there, it can read the page but not
+  click, type or scroll in it. The panel stays on your tab while the agent
+  works in another one, even when the agent asks to show its own.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
-- Press **+** to open a tab of your own, then enter an address. The agent sees
+- Press + to open a tab of your own, then enter an address. The agent sees
   it and can use it. While the browser starts, the new tab says the page is
   loading; if the page goes at once, its address stays to try again. A tab's close button closes it, the agent's tabs
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
 - Tabs narrow to share the bar; past that, the tabs scroll with the wheel
-  while **+** and the cookies pill stay in place. The left and right arrows,
+  while + and the cookies pill stay in place. The left and right arrows,
   Home and End move between tabs.
 - The page takes the size of the panel that shows it and follows it when you
   resize the panel. Use Display to give the shared page a size of its own:
@@ -109,6 +115,8 @@ the server returns an HTTP error or a script fails to load.
 
 ## Sign-ins and profiles
 
+![Browser profiles and the choice of where to open new tabs](images/settings-browser.png)
+
 The agent's sign-ins live on the machine that runs the agent, not on the
 device you watch from. Each browser profile keeps its own cookies and
 sign-ins after a restart. A private tab keeps nothing once the last private
@@ -125,7 +133,8 @@ To sign the agent in to a site:
 2. Open the site in a new tab and sign in there.
 
 When an agent meets a sign-in page, it may ask you in the chat. The question
-card's Open button opens the page in the conversation's browser.
+card's Open the page button shows the agent's tab already on that page, or
+opens the page in a new tab of the conversation's browser when there is none.
 
 Settings, Browser, Browser profiles lists the profiles:
 
@@ -199,4 +208,4 @@ tabs: the agent uses the browser described in
 - [Devices](devices.md): simulators, emulators and desktop windows.
 - [Phone](phone.md): the agent's browser on a paired phone.
 - [Accounts](accounts.md): signing in to the agents themselves.
-- Technical reference: [the agent's browser](internals/browser.md)
+- See the technical reference on [the agent's browser](internals/browser.md)

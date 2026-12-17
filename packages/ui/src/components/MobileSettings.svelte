@@ -385,7 +385,7 @@
   .settings-screen[data-slide='out'] { animation-name: screen-out; }
   .settings-screen[data-slide='under-in'] { animation-name: screen-under-in; }
   .settings-screen[data-slide='under-out'] { animation-name: screen-under-out; }
-  .home, .detail { animation: fade var(--dur-2) var(--ease-out-quint); min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .home, .detail { animation: fade var(--dur-2) var(--ease-out-quint); min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
   .settings-screen:is([data-slide], .arrived) > :is(.home, .detail) { animation: none; }
   .home { padding: var(--space-4); }
   .home > :global(.policy-banner) { margin-bottom: var(--space-5); }

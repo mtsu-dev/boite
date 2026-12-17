@@ -520,6 +520,37 @@ never runs; one already running finishes, since it may be changing the page.
 
 ### Actions and input
 
+A tab a viewer drives is theirs for `BROWSER_USER_HOLD_MS` (15 s) after
+their last gesture (`browser/user-hold.ts`): a tap, a drag, a press or a drag
+of the pointer, a key, text, a scroll, a navigation or a pick. A pointer that
+only passes over the view and a panel resized on its own do not count. In
+that window the agent's commands that would move the page's focus, scroll it
+or change it (`click`, `fill`, `type`, `press`, `scroll`, `navigate`, `back`,
+a resize and the rest of `MOVES_THE_PAGE`, `open` reusing the tab, and
+`close` unless the panel's × sent it with `manual`, which counts only from
+the owner or a paired device: `callerAction` drops it from an agent's or a
+plugin's call) are
+refused before the tab becomes the conversation's active one, with how long
+the hold has left. Reads answer, `evaluate` included, since agents read
+pages through it. Before 2026-12-16 an agent that asked the user to sign in
+and went on working clicked and typed in the page the user was typing in.
+The panel keeps the same tab: a pointer press in the page picks it, as a
+click in the strip does, and each gesture `RemoteBrowser` forwards renews
+that (`ondrive`, the same `isUserGesture` as the core), so the agent acting
+in another tab no longer swaps the view and the keyboard away, and an
+agent's `show` within the hold leaves it there (`AgentBrowserSurface.svelte`). A tab the desktop app hosts
+gets its input in its own webview, which the core does not see: only the
+panel's pick applies there.
+
+A question's Open (`questions.openPage`) shows the tab it showed before,
+else the conversation's tab already on that page (`browserTabFor`: the same
+address, then the same host, port and path with every query parameter and
+the fragment the question names, then a sign-in wall whose query names that
+page to come back to, read against the wall's own origin; another page of
+the same site, another video id or another port never matches; the active
+tab on a tie), and opens a new tab only when none is. It answers the tab, which the panel
+picks (`browserPicks`).
+
 `open` and `navigate` wait up to 10 seconds for the next page's DOM, never for
 the load event, which an image or a script that never finishes can hold back;
 a page still loading by then is returned with `loading: true` rather than an

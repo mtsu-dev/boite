@@ -1,4 +1,4 @@
-import { nativeModelId, type ModelInfo, type Protocol } from '@boite/contracts';
+import { DSH_GATEWAY_ROUTE, dshModels, nativeModelId, subscriptionProxyName, subscriptionProxyOnly, type ModelInfo, type Protocol } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import type { ProviderDescriptor } from '@boite/contracts';
 import { unavailable } from '../errors.ts';
@@ -101,6 +101,12 @@ export async function readSubscriptionProxyModels(core: Core, provider: Provider
   if (!body || typeof body !== 'object' || !Array.isArray(body.data) || body.data.length > 10_000) throw unavailable('Subscription proxy model discovery expected a bounded data array');
   const rows = catalogRows(body.data);
   if (isOpenCode(provider.id)) return openCodeModels(core, proxy, rows);
+  // DeepSeek Harness spends one route and offers that model alone, as its descriptor names it: the gateway's
+  // other models never join, and its row (name, efforts) does not replace the fixed one.
+  if (subscriptionProxyOnly(provider)) {
+    if (!rows.some(row => row.id === DSH_GATEWAY_ROUTE)) throw unavailable(`${subscriptionProxyName(proxy.kind)} does not serve ${DSH_GATEWAY_ROUTE}, the only model ${provider.name} runs on`);
+    return dshModels();
+  }
   const claude = provider.protocol === 'claude-sdk';
   const offered = rows.filter(row => nativeRouteOffered(row, claude));
   if (!offered.length) throw unavailable(`Subscription proxy listed no compatible models for ${provider.name}`);

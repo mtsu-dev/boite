@@ -82,7 +82,7 @@ export class Coordination {
       receive: (letter, threadId) => this.#core.journal.append({ type: 'coordination.received', threadId, version: 1, payload: letter }, () => this.#put(letter, 'in', threadId)),
       kick: threadId => this.#kick(threadId), changed: threadId => this.#changed(threadId), handToWaiter: threadId => this.#handToWaiter(threadId, null), self: threadId => this.#self(threadId) });
     this.#lookups = new CoordinationLookups(core, {
-      selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.#localReach(threadId), readable: (threadId, targetId) => this.#readable(threadId, targetId),
+      selfId: () => this.#self('').coreId, config: threadId => this.scope(threadId), own: threadId => this.config(threadId), trusted: () => this.trusted(), localReach: threadId => this.localReach(threadId), readable: (threadId, targetId) => this.#readable(threadId, targetId),
       contact: (threadId, resident, finished) => this.#contact(threadId, resident, finished), checkLookupAccess: (threadId, remote) => this.checkLookupAccess(threadId, remote), mailboxes: this.mailboxes,
     });
     this.desk = new PeerDesk(core, {
@@ -239,7 +239,7 @@ export class Coordination {
   #count(threadId: string, direction: string): number {
     return (this.#core.journal.db.query('SELECT count(*) AS n FROM coordination_letters WHERE thread_id = ? AND direction = ? AND created_at > ?').get(threadId, direction, Date.now() - HOUR) as { n: number }).n;
   }
-  /** A thread `#localReach` leaves out (finished, or past its cap) that `threadId` may still read, under the same project and settings rule; a message to it stays refused. */
+  /** A thread `localReach` leaves out (finished, or past its cap) that `threadId` may still read, under the same project and settings rule; a message to it stays refused. */
   #readable(threadId: string, targetId: string): AgentContact | undefined {
     const reader = this.#core.threads.require(threadId);
     const target = this.#core.journal.getThread(targetId);
@@ -295,7 +295,7 @@ export class Coordination {
   /** The directory's rule, which another machine's read of a finished thread shares: no team or council, on, and `remote` asks open to other machines. */
   #open(t: { id: string; teamId?: string | null; councilId?: string | null }, remote: boolean): boolean { return !t.teamId && !t.councilId && opens(this.config(t.id), remote); }
   /** What this thread may reach on its own core: its project, and every remote-enabled thread when it is one too. */
-  #localReach(threadId: string): AgentContact[] {
+  localReach(threadId: string): AgentContact[] {
     const thread = this.#core.threads.require(threadId);
     const config = this.scope(threadId);
     if (thread.archived || config.mode === 'off') return [];

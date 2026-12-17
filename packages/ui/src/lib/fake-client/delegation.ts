@@ -4,7 +4,8 @@ import { collectNativeAgents, collectProcessAgents, CONVERSATION_PROFILE_ID, DEF
 import { fakeContextMode } from './context-mode';
 import { RpcFailure } from '../client';
 import { addUsage, emptyUsage, toSummary } from './shared';
-import { modelsOf, PROBED_PROTOCOLS, probe } from './provider-catalog';
+import { agentListsModels } from '../agent-listed';
+import { modelsOf, probe } from './provider-catalog';
 import type { FakeContext, FakeMethods } from './context';
 import { delegationProject } from './delegation-project';
 import { accountFor, memberModels, modelChoices } from './thread-models';
@@ -36,7 +37,7 @@ function pickSpeed(ctx: FakeContext, route: ChildRoute, wanted: string | undefin
   const speed = matchSpeed(speeds, wanted);
   if (speed !== null) return speed;
   // As in the core: unread only while an agent that owns its list has given none.
-  const unread = speeds === undefined && PROBED_PROTOCOLS.includes(ctx.providers.find(provider => provider.id === route.providerId)?.protocol ?? '') && !ctx.modelCatalogs.has(route.providerId + '::' + route.accountId);
+  const unread = speeds === undefined && agentListsModels(ctx.providers.find(provider => provider.id === route.providerId)?.protocol) && !ctx.modelCatalogs.has(route.providerId + '::' + route.accountId);
   throw new RpcFailure({ code: RpcErrorCode.Refused, message: speedRefusal(`${route.providerId}/${route.model}`, unread ? null : speeds ?? [], wanted) });
 }
 
@@ -453,7 +454,7 @@ export function delegationMethods(ctx: FakeContext) {
       // and a failed read is reported, never thrown. The fake's probe only clones
       // fixtures, so it cannot fail; this method skips the core's no-logged-in-account case.
       const unavailable: { providerId: string; reason: string }[] = [];
-      await Promise.all(ctx.providers.filter(provider => provider.available && providerEnabled(provider) && PROBED_PROTOCOLS.includes(provider.protocol)).map(async provider => {
+      await Promise.all(ctx.providers.filter(provider => provider.available && providerEnabled(provider) && agentListsModels(provider.protocol)).map(async provider => {
         const account = accountFor(ctx, parent, provider.id);
         if (!account || ctx.modelCatalogs.has(provider.id + '::' + account.id)) return;
         await probe(ctx, provider.id, account.id).catch((error: unknown) => { unavailable.push({ providerId: provider.id, reason: errorText(error) }); });

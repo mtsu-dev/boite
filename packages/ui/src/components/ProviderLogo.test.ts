@@ -28,7 +28,7 @@ function pathsOf(providerId: string) {
 }
 
 test('every agent Boite ships and each gateway service has a mark, and only those', () => {
-  expect(Object.keys(providerLogos).sort()).toEqual(['antigravity', 'claude', 'codex', 'grok', 'muse', 'opencode', 'openrouter', 'pi', 'vibe']);
+  expect(Object.keys(providerLogos).sort()).toEqual(['antigravity', 'claude', 'codex', 'dsh', 'grok', 'muse', 'opencode', 'openrouter', 'pi', 'vibe']);
 });
 
 test('a gateway name for a shipped agent draws that agent, not an initial', () => {

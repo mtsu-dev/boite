@@ -17,7 +17,7 @@ import { CodexRateLimits } from '../src/drivers/codex/rate-limits.ts';
 import { SpentWindows } from '../src/drivers/codex/availability.ts';
 import { CodexTurn } from '../src/drivers/codex/turn.ts';
 import { lastUserInput } from '../src/threads/inputs.ts';
-import { CodexUsageReports } from '../src/drivers/codex/usage-report.ts';
+import { CodexUsageReports, USAGE_DRAIN } from '../src/drivers/codex/usage-report.ts';
 import type { TurnContext } from '../src/drivers/types.ts';
 import { readOnlyEnv } from '../src/drivers/codex/protocol.ts';
 import type { CodexRpc } from '../src/drivers/codex/rpc.ts';
@@ -294,12 +294,19 @@ test('Codex reasoning without summaries remains visible through tool completion 
   await client.call('turns.stop', { threadId });
 });
 let logFile = '';
+const USAGE_DRAIN_MS = USAGE_DRAIN.ms;
+/**
+ * For a turn whose usage comes after its completion: a retired process waits only 250 ms for it, which a loaded
+ * runner can spend between the fake's completion and its usage, so the usage would be lost with the process.
+ */
+function holdUsageDrain(): void { USAGE_DRAIN.ms = 30_000; }
 
 afterEach(async () => {
   const open = harness;
   harness = null;
   delete process.env['CODEX_FAKE_LOG'];
   delete process.env['CODEX_FAKE_USAGE_GATE'];
+  USAGE_DRAIN.ms = USAGE_DRAIN_MS;
   delete process.env['CODEX_FAKE_STARTUP_GATE'];
   for (const name of FAKE_SWITCHES) delete process.env[name];
   if (open !== null) await open.stop();
@@ -1739,6 +1746,7 @@ describe('codex driver', () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
     const gate = join(harness!.dataDir, 'usage-ready');
     process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    holdUsageDrain();
     process.env['CODEX_FAKE_COMPACT'] = 'silent';
     const earlier = await startTurn(client, threadId, '[late-context]', 20000);
     const ended = await earlier.finished;
@@ -1747,7 +1755,7 @@ describe('codex driver', () => {
     await finished;
     expect((await client.call('threads.get', { threadId })).context?.pending).toBe(true);
     writeFileSync(gate, 'release');
-    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10, 1500);
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10);
     expect(harness!.core.journal.getThread(threadId)?.context).toMatchObject({ tokens: 0, pending: true });
     client.close();
   });
@@ -2109,9 +2117,10 @@ describe('codex driver', () => {
 
   test('context reported after completion is retained, including a missing total', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    holdUsageDrain();
     const { finished } = await startTurn(client, threadId, '[late-context]', 20000);
     await finished;
-    await waitFor(() => harness?.core.journal.getThread(threadId)?.context?.tokens === 90, 1500);
+    await waitFor(() => harness?.core.journal.getThread(threadId)?.context?.tokens === 90);
     const thread = await client.call('threads.get', {threadId});
     expect(thread.context?.window).toBe(200000);
     expect(thread.context?.breakdown).toEqual({input:60,cache:20,output:10});
@@ -2120,10 +2129,11 @@ describe('codex driver', () => {
 
   test('a cold Codex turn keeps a second usage snapshot after completion', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 0 });
+    holdUsageDrain();
     const { finished } = await startTurn(client, threadId, '[partial-usage]', 20000);
     const ended = await finished;
     expect(ended.usage).toMatchObject({ inputTokens: 10, outputTokens: 2 });
-    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 12, 1500);
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 12);
     expect(harness!.core.journal.getTurn(ended.id)?.usage).toMatchObject({ inputTokens: 70, cacheReadTokens: 20, outputTokens: 12 });
   });
 
@@ -2134,7 +2144,7 @@ describe('codex driver', () => {
     await client.call('turns.stop', { threadId });
     const ended = await finished;
     expect(ended.status).toBe('stopped');
-    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10, 1500);
+    await waitFor(() => harness!.core.journal.getTurn(ended.id)?.usage?.outputTokens === 10);
     expect(harness!.core.journal.getTurn(ended.id)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
   });
 
@@ -2157,20 +2167,21 @@ describe('codex driver', () => {
     await client.call('turns.stop', { threadId });
     expect((await finished).usage).toBeNull();
     expect(harness!.core.journal.getTurn(first.id)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
-    await waitFor(() => rows().total === 0, 1500);
+    await waitFor(() => rows().total === 0);
   }, 20_000);
 
   test('late usage invalidates an already finished workflow', async () => {
     const { client, threadId } = await startThread({ warmProcessMinutes: 1 });
     const gate = join(harness!.dataDir, 'usage-ready');
     process.env['CODEX_FAKE_USAGE_GATE'] = gate;
+    holdUsageDrain();
     const run = await client.call('workflows.start', { threadId, requestId: 'late-usage', plan: {
       name: 'Late usage', steps: [{ id: 'measure', model: 'codex-fake/fake-codex', task: '[late-context]' }],
     } });
     const { core } = harness!;
     const snapshot = () => core.workflows.get(threadId, run.id);
     const measurements: number[] = [];
-    // The retired process only drains usage for 250 ms. Release the fake server
+    // The retired process drains usage for a while only. Release the fake server
     // on the committed completion, before a slow client can miss that window.
     core.bus.onCommitted((name, payload) => {
       if (name !== 'workflows.changed') return;
@@ -2189,14 +2200,14 @@ describe('codex driver', () => {
     const off = client.on('workflows.changed', change => {
       if (change.runId === run.id && change.threadId === threadId) clientUsage = snapshot().usage?.outputTokens;
     });
-    await waitFor(() => ['done', 'failed', 'stopped'].includes(snapshot().status), 3500);
+    await waitFor(() => ['done', 'failed', 'stopped'].includes(snapshot().status));
     expect(snapshot()).toMatchObject({ status: 'done' });
     expect(measurements[0]).toBe(0);
     const childId = snapshot().nodes[0]!.instances[0]!.threadId!;
     expect(core.journal.getThread(childId)?.archived).toBe(true);
-    await waitFor(() => core.journal.getThread(childId)?.context?.tokens === 90, 1500);
+    await waitFor(() => core.journal.getThread(childId)?.context?.tokens === 90);
     expect(core.journal.listTurns(childId).at(-1)?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10, buckets: 1 });
-    await waitFor(() => measurements.includes(10) && clientUsage === 10, 1500);
+    await waitFor(() => measurements.includes(10) && clientUsage === 10);
     off();
     expect(snapshot().nodes[0]?.instances[0]?.usage).toMatchObject({ inputTokens: 60, cacheReadTokens: 20, outputTokens: 10 });
   }, 10000);

@@ -599,7 +599,7 @@ export class RemoteDelegation {
     const turn = state.lastTurn;
     const restarting = turn?.status === 'stopped' && restartContinues(this.#core, turn);
     const workflowStop = workflowStopReceipt(this.#parents.get(childId)?.workflowStop, turn, id => this.#core.journal.getTurn(id));
-    return { ...state, ...(project === undefined ? {} : { project }), ...(restarting ? { restarting: true as const } : {}), ...(workflowStop ? { workflowStop } : {}) };
+    return { ...state, reportsWatchChanges: true, ...(project === undefined ? {} : { project }), ...(restarting ? { restarting: true as const } : {}), ...(workflowStop ? { workflowStop } : {}) };
   }
 
   /** Each child here tells its parent where it stands: at boot, and once a restart's continuations went on. */

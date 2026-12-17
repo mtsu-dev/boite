@@ -295,6 +295,19 @@ export interface Settings {
    */
   codexComputerUse?: boolean;
   /**
+   * `boite desktop point "<instruction>"` asks a Dexter-1 server to move the
+   * mouse on the conversation's Linux desktop
+   * (docs/internals/desktop.md#dexter-pointer). An experiment
+   * (`dexter-pointer`). Missing reads as off.
+   */
+  dexterPointer?: boolean;
+  /**
+   * The Dexter server's WebSocket address, `ws://` or `wss://`, such as
+   * `ws://192.0.2.10:8765/ws`. Its key is not a setting: the core keeps it
+   * in an owner-only file (`desktop.pointerKey`). Missing or null: none.
+   */
+  dexterPointerUrl?: string | null;
+  /**
    * The desktop app of this computer shows "Playing Boite" in the chat apps
    * listening here, Discord and the clients that read its socket
    * (docs/internals/presence.md). This machine's own: the chat apps are on the

@@ -102,22 +102,37 @@ test('a view published during a turn is drawn at the end of the finished answer,
         await page.screenshot(join(SHOTS, `inline-view-desktop-${other}.png`));
         await page.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(before)}`);
 
-        await page.evaluate('document.querySelector("[data-testid=inline-view-expand]").click()');
+        await page.click('[data-testid=inline-view-expand]');
         await page.waitFor('document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")');
         expect(await page.evaluate<string>('document.querySelector("[data-testid=inline-view] iframe").src')).toBe(address);
         await Bun.sleep(300);
         await page.screenshot(join(SHOTS, 'inline-view-desktop-full.png'));
-        await page.evaluate('document.querySelector("[data-testid=inline-view-collapse]").click()');
+        await page.click('[data-testid=inline-view-collapse]');
         await page.waitFor('!document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")');
 
+        // Escape leaves full screen even after a click in the page took the keyboard into its frame.
+        await page.click('[data-testid=inline-view-expand]');
+        await page.waitFor('document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")');
+        // The toggle event updates the controls and frame size after :popover-open changes.
+        await page.waitFor('document.querySelector("[data-testid=inline-view-collapse]")');
+        const inside = await page.evaluate<{ x: number; y: number }>('(() => { const r = document.querySelector("[data-testid=inline-view] iframe").getBoundingClientRect(); return { x: r.left + 8, y: r.bottom - 8 }; })()');
+        for (const type of ['mousePressed', 'mouseReleased'] as const) await page.send('Input.dispatchMouseEvent', { type, ...inside, button: 'left', clickCount: 1 });
+        await page.waitFor('document.activeElement === document.querySelector("[data-testid=inline-view] iframe")');
+        for (const type of ['rawKeyDown', 'keyUp'] as const) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+        await page.waitFor('!document.querySelector("[data-testid=inline-view] .stage").matches(":popover-open")', 5_000);
+
         // Play again loads the page afresh, on an address of its own.
-        await page.evaluate('document.querySelector("[data-testid=inline-view-replay]").click()');
+        await page.click('[data-testid=inline-view-replay]');
         await page.waitFor(`${READY} && document.querySelector("[data-testid=inline-view] iframe").src.split("#")[0] !== ${JSON.stringify(address.split('#')[0])}`);
       }
 
-      await page.send('Page.reload', {});
+      await page.reload();
       await page.waitFor('document.querySelector("[data-testid=status-connection]")?.dataset.state === "ready"');
-      if (mobile) await mobileAction(page, 'mobile-conversations');
+      if (mobile) {
+        // The phone briefly shows the list before restoring the conversation over it.
+        await page.waitFor('document.querySelector("[data-testid=mobile-back]")');
+        await mobileAction(page, 'mobile-conversations');
+      }
       await page.click(mobile ? `[data-testid="mobile-thread-${thread.id}"]` : `[data-thread-id="${thread.id}"]`);
       await page.waitFor(READY);
       expect(await page.evaluate('!!Array.from(document.querySelectorAll("[data-testid=message]")).at(-1)?.querySelector("[data-testid=inline-view]")')).toBe(true);

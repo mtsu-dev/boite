@@ -55,8 +55,8 @@ export interface TimelineRow {
  * its end when `end` is unset (the last slice, the one a streamed answer
  * still grows). A slice only draws its characters: what the answer means is
  * decided on the whole text when it is cut and carried here. A cut text is
- * never a written plan (`textPieces` leaves plans whole) nor narration (it is
- * longer than any). `pages` are the paths the lines on either side of its top
+ * never a written plan (`textPieces` leaves plans whole).
+ * `pages` are the paths the lines on either side of its top
  * cut (`above`) and its bottom cut (`below`) place (`placedPath`): where one
  * names a page of the turn, the page stands at the cut and the bubbles on its
  * two sides do not join. Unset when none does.

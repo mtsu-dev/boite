@@ -1,17 +1,17 @@
 # Coordination
 
-Coordination lets the agents of different conversations find each other,
-read each other's conversations and send each other messages. Use it when two
-agents share something: a test service, a port, a disk, a branch.
-
-It is on in every ordinary conversation. You do not send these messages
-yourself: the agents do, and you see them in the chat.
+Agents can find other conversations, read them and exchange messages. For
+example, one can ask another when a shared test service will be free. Open
+Messages in the [panel](panel.md) to see the discussion.
 
 ## How far an agent reaches
 
-On a new install, the agent of an ordinary conversation reaches the
-conversations of its own project only. You choose how far it goes in Settings,
-General, What agents may do alone, under Other conversations an agent reaches:
+On a new installation, ordinary conversations can reach other conversations
+in the same project. Open Settings, General and find What agents may do alone.
+Choose Other conversations an agent reaches. The example shows the widest
+setting.
+
+![Other conversations an agent reaches set to All my machines](images/coordination.png)
 
 | Step | What an agent lists, reads and writes to |
 | --- | --- |
@@ -40,6 +40,10 @@ General, What agents may do alone, under Other conversations an agent reaches:
   cross.
 - Send a message, or reply to one, and wait for the answer.
 - Wake an idle conversation with a message.
+- When you ask an agent to sort conversations, it can list and reopen
+  conversations in Done and Archived on this machine. Each one it lists or
+  reopens must be an ordinary conversation within its reach. Reopening
+  cancels the Done deletion date and sends no message.
 - Start a new conversation in another project, whose first answer comes back
   as a message.
 
@@ -82,7 +86,7 @@ Open the side panel's menu and choose Linked conversations.
   exchanged messages with another one.
 - A pause Boite set by itself, after a restart or a failed turn, ends with
   your next message.
-- An archived conversation is left out of the list and receives no message.
+- An archived conversation stays out of the open list and receives no message.
   An agent allowed to reach it can still read it.
 - Only the owner changes these settings. A paired device can look at them.
 - A mochi's conversation starts with coordination on like any other. Its letters to
@@ -141,4 +145,4 @@ connections stay open.
 - [Subagents](subagents.md): child conversations that report back.
 - [Mochis](mochis.md): agents that look after projects.
 - [Machines](machines.md) and [Contacts](contacts.md).
-- Technical reference: [coordination](internals/coordination.md).
+- See the technical reference on [coordination](internals/coordination.md).

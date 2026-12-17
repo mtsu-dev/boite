@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp';
 import { closeDisplayOptions, openProjectFilter, showThreadView } from './lib/views.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 let server: { close(): Promise<void> };
 let page: BrowserPage;
 const id = (name: string) => `[data-testid="${name}"]`;
@@ -12,11 +12,11 @@ async function capture(name: string) {
   await page.screenshot(join(import.meta.dir,'.artifacts',`${name}.png`));
 }
 async function update(code: string) {
-  await page.evaluate(`(async () => { const { workspace } = await import('/src/lib/workspace.svelte.ts'); const store = workspace.active; const thread = store.openThread; ${code} })()`);
+  await page.evaluate(`(async () => { const { workspace } = globalThis.__boiteTest; const store = workspace.active; const thread = store.openThread; ${code} })()`);
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({url:`http://127.0.0.1:${port}/?fake=1&open=recent&machines=1`,windowSize:{width:1300,height:850}});
   await page.waitFor(`document.querySelector('[data-thread-id="t-trace"]')`);
   await page.click('[data-thread-id="t-trace"]');

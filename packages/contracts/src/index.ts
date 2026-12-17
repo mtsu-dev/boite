@@ -110,11 +110,14 @@ export * from './scheduler';
 export * from './settings';
 export { defaultSettings } from './settings-defaults';
 export * from './subscription-proxy';
+export * from './dsh';
 export * from './keybindings';
 export * from './imports';
 export * from './transcripts';
 export * from './core';
 export * from './agent-door';
+export * from './agent-model';
+export * from './switch-warning';
 export * from './state';
 export * from './activity';
 export * from './harness-updates';
@@ -277,7 +280,7 @@ export interface RpcEvents extends
 export type RpcEventName = keyof RpcEvents;
 
 export { uploadedFile, UPLOAD_CHUNK_BYTES, uploadChunkBytes, attachmentError, answerAttachmentError, decodedBytes, imageAttachmentBlocker, mediaInputOf } from './attachment-validation.ts';
-export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
+export { AUTO_COMPACT_CACHE_SECONDS, AUTO_COMPACT_MOMENTS, AUTO_COMPACT_TOKENS, DEFAULT_AUTO_COMPACT, AUTO_GOAL_MIN_CHARS, CACHE_KEEPALIVE_HOURS, MODEL_FAVORITES_MAX, checkSettingsPatch, compareModelFavorites, DEXTER_URL_EXPECTED, dexterServerUrl, keepLaterFavorites, type AutoCompact, type AutoCompactMoment, type CacheKeepalive } from './settings-validation.ts';
 export { checkRpcParams } from './rpc-params.ts';
 export { defaultTitleModel } from './title-models.ts';
 export { ChangeLog, LIST_CHANGES_IDS, listCursorProblem, THREAD_LIST_PAGE_BYTES, ThreadListPages } from './list-changes.ts';

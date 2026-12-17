@@ -523,9 +523,12 @@ the projects entrusted to it, then the threads on its desk that are not among
 them; each of those desk lines ends with `desk=started` (the mochi started it),
 `desk=entrusted` (the owner entrusted that thread to it) or `desk=followed`
 (it wrote to it, answered for it or watches it). With `--archived`, the owner
-and a mochi see the archived threads instead of the open ones. Any other thread
-sees the open threads coordination lets it reach, here and on linked machines,
-and its `--archived` is refused.
+and a mochi see the archived threads instead of the open ones. An ordinary
+thread lists open contacts here and on linked machines by default. With
+`--archived` it lists reachable local conversations marked `done` or
+`archived`. Read one with `boite threads read '@thread-id'` and reopen it
+with `boite thread unarchive <id>`. This clears its Done expiry without
+sending a message or restoring a deleted conversation.
 
 The old spellings still work and print nothing more: `boite agents <x>` is
 `boite threads <x>`; `boite bot <x>` and `boite agent <x>` are `boite mochi
@@ -558,7 +561,8 @@ boite threads [list] [--project <p>] [--archived]
 boite thread show <id>           state, pending questions and permissions, last answer
 boite thread send <id> <text> [--request-id <id>]
 boite thread done <id>           put a thread that is not at work in Done
-boite thread stop|archive|unarchive|remove <id>
+boite thread unarchive <id>      reopen a Done or archived thread
+boite thread stop|archive|remove <id>
 boite thread deleted             list conversations the owner can restore
 boite thread restore <id>       restore a conversation from that list
 boite thread rename <id> <title>
@@ -755,6 +759,16 @@ page as a new tab of the conversation's browser instead, which becomes the
 active tab of `boite browser`. A client watching the conversation brings it
 forward; one that opens the conversation later finds it among the tabs without
 the panel opening on it.
+
+`boite thread model [provider/model] [--effort <level>] [--thread <local-id>]`
+reads the target selection with no model or effort. During a turn it requests
+a change for future turns. Use the exact provider/model from `boite delegate models`.
+The MCP tool `boite_thread_model` takes optional `model`, `effort` and `target`.
+Both use `agent.model` with the authenticated thread as source. Only this
+command interprets the agent's `--thread` as a target. During the same turn,
+a valid new request from the same agent replaces its previous request for that
+target. Selecting the current settings withdraws it. Finish the turn without
+waiting for approval. See [model switching](model-switching.md#agent-requests).
 
 `thread done` without an id, or with the agent's own, calls `agent.done`: the
 thread goes to Done when the current turn ends, or at once when idle, through

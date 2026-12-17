@@ -18,6 +18,18 @@ import type { Store } from './store.svelte';
 /** Files dropped on the shell window, wherever they land (`lib/native-drop.ts`). */
 export { receiveDroppedFiles } from './native-drop';
 
+/** When the clipboard carries a file the accompanying text stays out of the box. */
+export function takePastedFiles(event: ClipboardEvent, take: (files: File[]) => void): boolean {
+  const files = Array.from(event.clipboardData?.items ?? [])
+    .filter(item => item.kind === 'file')
+    .map(item => item.getAsFile())
+    .filter((file): file is File => file !== null);
+  if (!files.length) return false;
+  event.preventDefault();
+  take(files);
+  return true;
+}
+
 /** Claim browser file drops and leave other drag payloads to their handlers. */
 export function allowFileDrop(event: DragEvent): void {
   if (!Array.from(event.dataTransfer?.items ?? []).some((item) => item.kind === 'file')) return;

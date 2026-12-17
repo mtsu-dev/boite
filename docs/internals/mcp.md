@@ -235,6 +235,7 @@ for conversations.
 | ACP | HTTP entries in session new and load, when the agent advertises HTTP MCP. OpenCode 2 native receives remote MCP entries in its launch environment. |
 | Muse | Native `mcp_servers` overrides with `transport: streamable_http`, the loopback URL and an authorization header expanded from the environment. Requires Muse 1.4.13+ (verified with Muse 1.4.14). If `.muse-version` is absent and `--version` (bounded to 2 s) fails transiently, the host is not reused across turns so the next turn retries the check. |
 | pi and echo | No Boite-managed MCP transport. |
+| dsh | Streamable HTTP via the SDK MCP manager, with the thread token resolved at launch and Boite tool search. |
 
 ## Tool search
 

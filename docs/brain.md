@@ -1,9 +1,8 @@
 # Brain
 
-The brain is a folder of instructions and skills that every agent in Boite
-shares. Connect it once and Claude Code, Codex and the others all start each
-conversation with the same rules and the same skill catalog. Keep it in Git to
-use the same brain on several computers.
+Keep shared instructions and skills in one folder and connect it on each
+machine that runs agents. Boite calls this folder the brain. Keep it in Git
+if you want to [sync changes](#sync-between-computers) across computers.
 
 ## Connect a folder
 
@@ -17,6 +16,8 @@ Each machine keeps its own path, so the same repository can live in different
 places on different computers. Change folder opens the path field in the
 folder's card, with the path selected so typing replaces it. Disconnect
 removes the setting and leaves your files alone.
+
+![Instructions and skills with the brain folder field and a summary of hooks by agent](images/settings-brain.png)
 
 ## What Boite reads
 
@@ -119,12 +120,12 @@ text Boite adds to what agents read, grouped by when it is sent: Every
 message, Conversation start, Mochi prompt, Subagents and Coordination. Each
 block shows the text agents get now.
 
-- **Edit** opens the block in a text box; **Save** keeps your text. The block
-  then carries an **Edited** mark.
+- Edit opens the block in a text box; Save keeps your text. The block
+  then carries an Edited mark.
 - Save an empty block to leave it out: agents no longer get it.
-- **Reset** puts one block back to Boite's text, and **Reset all**, at the
+- Reset puts one block back to Boite's text, and Reset all, at the
   top of the card, puts every block back. Both ask you to confirm first.
-- Blocks marked **Read-only** are written by Boite itself and cannot be
+- Blocks marked Read-only are written by Boite itself and cannot be
   edited. Each shows its whole text; a highlighted part, such as the parent
   conversation or a skill's path, is a value Boite fills in for each conversation.
   A block whose text changes with the case, such as a subagent whose parent
@@ -192,5 +193,5 @@ and Codex, and in Boite's own background checks.
 - [Plugins](plugins.md): Boite's own extensions.
 - [Accounts](accounts.md): separate accounts and what they share.
 - [Subagents](subagents.md): context modes that leave the brain out.
-- Technical reference: [brain](internals/brain.md),
+- See the technical reference on [brain](internals/brain.md),
   [hooks](internals/hooks.md).

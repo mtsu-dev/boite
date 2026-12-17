@@ -15,12 +15,12 @@ import { echoThread, removeDir, startTestCore, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { rejection } from './settle.ts';
 
-const HELLO_TIMEOUT_MS = 200;
-
 let harness: TestCore;
 
+// The default hello window: a short one would close the clients of every test in the file whose hello a loaded
+// runner answers late. The test of that window starts its own core.
 beforeEach(async () => {
-  harness = await startTestCore({ helloTimeoutMs: HELLO_TIMEOUT_MS });
+  harness = await startTestCore();
 });
 
 afterEach(async () => {
@@ -649,7 +649,7 @@ describe('server', () => {
     expect(await closed).toBe(RpcCloseCode.Unauthorized);
     expect(answered).toBe(false);
 
-    // A core that waits longer for hello than this file's 200 ms, so the sockets stay pending.
+    // A core that waits longer for hello than the default, so the sockets stay pending.
     const patient = await startTestCore({ helloTimeoutMs: 10_000 });
     const waiting: WebSocket[] = [];
     const owner: WebSocket[] = [];
@@ -715,9 +715,12 @@ describe('server', () => {
   });
 
   test('no hello inside the window closes 4001', async () => {
-    const socket = rawSocket();
-    await opened(socket);
-    expect(await closeCode(socket)).toBe(RpcCloseCode.Unauthorized);
+    const hasty = await startTestCore({ helloTimeoutMs: 200 });
+    try {
+      const socket = new WebSocket(hasty.url.replace('http', 'ws') + RPC_PATH);
+      await opened(socket);
+      expect(await closeCode(socket)).toBe(RpcCloseCode.Unauthorized);
+    } finally { await hasty.stop(); }
   });
 
   test('a wrong token closes 4001', async () => {

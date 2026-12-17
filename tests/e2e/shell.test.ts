@@ -827,7 +827,12 @@ shellTest('voice capture loads its packaged worklet under the native content sec
 shellTest('a Whip crack moves the native window and restores its position', async () => {
   if (!page) throw new Error('the shell page is missing');
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-  // The Whip is on by default (Settings > Appearance).
+  // The Whip is off by default: turn it on in Settings > Appearance.
+  await page.click(testid('nav-settings'));
+  await page.click(testid('settings-tab-appearance'));
+  await page.waitFor(`document.querySelector('${testid('setting-whip')}')`);
+  await page.click(testid('setting-whip'));
+  await page.click(testid('settings-back'));
   await page.waitFor(`document.querySelector('[data-testid=whip-button]')`);
   const result = await page.evaluate<{ origin: { x: number; y: number }; final: { x: number; y: number }; moved: boolean }>(`(async () => {
     const position = () => window.__TAURI_INTERNALS__.invoke('plugin:window|outer_position', { label: 'main' });

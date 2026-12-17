@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  answerAttachmentError, ATTACHMENTS_PER_TURN, COMPACTION_FAILED, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
+  trackQueuedPastes, answerAttachmentError, ATTACHMENTS_PER_TURN, COMPACTION_FAILED, ATTACHMENTS_TOTAL_MAX_BYTES, composerActivity, composerBatch, composerBytes, composerInputThreadId,
   attachmentError, composerPage, composerRevision, COMPOSER_RECORD_MAX_BYTES, decodedBytes, isComposerActivity, isComposerKey, previewReferencesError, privateTerminalComposerId, providerSupportsSteering, RpcErrorCode,
   type Attachment, type ComposerChoice, type ComposerCursor, type ComposerQueuedPrompt, type ComposerRecord, type ComposerValue, type RpcEventName, type RpcEvents,
 } from '@boite/contracts';
@@ -68,6 +68,10 @@ export class FakeComposerState {
     if (bytes > COMPOSER_RECORD_MAX_BYTES) throw new RpcFailure({ code: RpcErrorCode.InvalidParams, message: `composer.value: expected at most ${COMPOSER_RECORD_MAX_BYTES} serialized UTF-8 bytes` });
     if (owner) this.owners.set(key, owner);
     this.records.set(key, record);
+    for (const client of this.clients) {
+      trackQueuedPastes(client.secretPastes, record, Date.now());
+      for (const [ref, paste] of client.secretPastes) if (!paste.queuedIn && paste.expiresAt <= Date.now()) client.secretPastes.delete(ref);
+    }
     // As the core, a Send now lasts only while the queue holds something; the turn's boundary outlives an emptied queue.
     if (section === 'inputs' && !value?.input.queued.length) this.forced.delete(id);
     const revision = previous && composerRevision(record, previous, () => bytes);

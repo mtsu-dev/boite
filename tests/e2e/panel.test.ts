@@ -252,6 +252,9 @@ test('the tree opens on a directory, the editor lands on a line, and a picture z
 
   // A click on a file is a tab of its own; the agent's `show file:line` is the same tab at a line.
   await page.click(`${id('files-row')}[data-path="docs/guide/editor.md"]`);
+  // A Markdown file opens as its page; the head button turns it to its source.
+  await page.waitFor(`document.querySelector('${id('file-markdown-toggle')}')?.dataset.view === 'preview'`);
+  await page.click(id('file-markdown-toggle'));
   await page.waitFor(`document.querySelector('${id('file-text')}')?.value.includes('# The editor')`);
   await onStore(`store.panel.openFile('src/lib/store.svelte.ts', 64);`);
   await page.waitFor(`document.querySelector('${id('file-highlight')}')?.dataset.line === '64'`);
@@ -323,6 +326,8 @@ test('the tree opens on a directory, the editor lands on a line, and a picture z
 
 test('an unsaved edit survives a tab switch and its tab asks before closing, at both widths', async () => {
   await onStore(`store.panel.closeAll(); store.panel.openFile('README.md');`);
+  await page.waitFor(`document.querySelector('${id('file-markdown-toggle')}')?.dataset.view === 'preview'`);
+  await page.click(id('file-markdown-toggle'));
   await page.waitFor(`document.querySelector('${id('file-text')}')?.value.includes('# boite')`);
   await page.evaluate(`(() => { const area = document.querySelector('${id('file-text')}'); area.value += 'An edit nobody saved.\\n'; area.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await page.waitFor(`document.querySelector('${id('file-dirty')}')`);

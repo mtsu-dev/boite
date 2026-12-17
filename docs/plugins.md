@@ -1,15 +1,15 @@
 # Plugins
 
-A plugin adds to Boite without a change to the app. It can give your agents
-new `boite` commands, skills and guide lines, add slash commands to the
-message box, run a background service, start a desktop app beside Boite, or
-put its own buttons, panel tabs and commands in Boite's window.
+Open Settings, Plugins to add commands, skills or background services.
+Plugins can also add buttons and tabs to Boite or launch a desktop app.
 
-A plugin is a program that runs on the machine hosting your core. Boite checks
-the download against the SHA-256 its manifest publishes, but does not sandbox
-it: install one only if you trust whoever publishes it.
+Install plugins only from publishers you trust. A plugin runs on the host
+machine without a sandbox. Boite checks the download against the checksum
+the publisher supplies. That check cannot tell you whether the code is safe.
 
 ## Install a plugin
+
+![Plugins with a search field, status filters and From a URL](images/settings-plugins.png)
 
 Settings, Plugins is a grid of cards: your installed plugins first, then the
 recommended ones. Search plugins finds one by name or author, and Show narrows
@@ -169,4 +169,4 @@ from a folder, and how to get a plugin recommended.
 - [Brain](brain.md): shared instructions and skills, with no program to run.
 - [Secrets](secrets.md): what agents can and cannot read.
 - [Accounts](accounts.md): Boite's own accounts per agent.
-- Technical reference: [plugins](internals/plugins.md).
+- See the technical reference on [plugins](internals/plugins.md).

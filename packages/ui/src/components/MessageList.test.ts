@@ -268,6 +268,35 @@ test('the top fade is told the padding a sent prompt gets, so it stays at the he
   expect(timeline.style.getPropertyValue('--scroll-edge-top')).toBe(timeline.style.paddingTop);
 });
 
+test('a receipt before turn.started keeps the prompt in place until the agent starts work', async ({ createStore }) => {
+  const { store: owner, client } = createStore({ delayMs: 0 });
+  owner.attach(client); await owner.connect(); await owner.open('t-trace');
+  const current = owner.openThread!;
+  const threadId = current.id;
+  const messages = reactive<Message[]>([]);
+  stubLayout(VIEW_HEIGHT);
+  vi.spyOn(owner, 'landedFrom').mockImplementation(id => id === 'receipt' ? 'local:pending' : undefined);
+  running = mount(MessageList, { target: document.body, props: { store: owner, threadId, messages } });
+  flushSync();
+  const prompt: Message = { id: 'local:pending', threadId, turnId: 'local:pending', role: 'user', state: 'complete', createdAt: 1, parts: [{ type: 'text', text: 'Review the layout' }] };
+  messages.push(prompt);
+  flushSync();
+  const room = () => document.querySelector('[data-testid=prompt-room]');
+  expect(room()).not.toBeNull();
+  messages[0] = { ...prompt, id: 'receipt', turnId: 'accepted' };
+  flushSync();
+  expect(room()).not.toBeNull();
+  current.turns.push({ ...current.turns[0]!, id: 'accepted', status: 'queued' });
+  flushSync();
+  expect(room()).not.toBeNull();
+  current.turns.at(-1)!.status = 'running';
+  flushSync();
+  expect(room()).not.toBeNull();
+  messages.push({ ...prompt, role: 'assistant', id: 'work', turnId: 'accepted', parts: [{ type: 'thinking', text: 'Checking' }] });
+  flushSync();
+  expect(room()).toBeNull();
+});
+
 test('a press inside a sent prompt\'s answer that already took the bottom keeps following it, as Allow once on a card under a long message', async ({ createStore }) => {
   const { store: owner, client } = createStore({ delayMs: 0 });
   owner.attach(client); await owner.connect(); await owner.open('t-trace');
@@ -277,13 +306,6 @@ test('a press inside a sent prompt\'s answer that already took the bottom keeps 
     ...Array.from({ length: 12 }, (_, at): Message => ({ id: `m-long-${at}`, threadId, turnId: 'turn-prompt', role: 'assistant', state: 'complete', createdAt: 2 + at, parts: [{ type: 'text', text: `Line ${at} of a long answer` }] })),
   ];
   stubLayout(messages.length * ESTIMATE);
-  // The prompt stands at the top of the list, wherever it is scrolled: the lift reads where it is drawn.
-  const rect = Element.prototype.getBoundingClientRect;
-  Element.prototype.getBoundingClientRect = function (this: Element) {
-    const box = this.closest('[data-testid=timeline]');
-    return box && box !== this && (this.matches('[data-mid="m-prompt"]') || this.querySelector('[data-mid="m-prompt"]')) ? new DOMRect(0, 20 - box.scrollTop, 100, ESTIMATE) : rect.call(this);
-  };
-  onTestFinished(() => { Element.prototype.getBoundingClientRect = rect; });
   // The store's prompt focus, as Send sets it, without sending.
   const focus = reactive({ value: null as Store['promptFocus'] });
   const sent = new Proxy(owner, { get: (target, key) => {
@@ -295,7 +317,11 @@ test('a press inside a sent prompt\'s answer that already took the bottom keeps 
   const box = document.querySelector<HTMLDivElement>('[data-testid=timeline]')!;
   const frames = async () => { for (let frame = 0; frame < 4; frame += 1) { flushSync(); await new Promise(resolve => requestAnimationFrame(resolve)); } flushSync(); };
   await frames();
-  // The prompt was just sent: it lifts to the top, and its answer outgrew the room under it, so the list took its bottom.
+  box.scrollTop -= 800;
+  box.dispatchEvent(new Event('scroll'));
+  flushSync();
+  expect(box.classList.contains('below')).toBe(true);
+  // A local send returns to the live end, even when its long answer is already here.
   focus.value = { threadId, turnId: 'turn-prompt', after: null };
   await frames();
   expect(box.classList.contains('below')).toBe(false);
@@ -1189,13 +1215,21 @@ test('a thread reopened where the reader left it, above the bottom, counts what 
 });
 
 test('a saved message anchor is rendered even when the old scroll offset points elsewhere', () => {
-  const messages = thread(500);
+  const messages = reactive(thread(500));
   stubLayout(messages.length * ESTIMATE);
   const reading = { ...store, readingPositions: new Map([['t-long', { top: 80, pinned: false, heights: new Map(), anchor: { id: 'm-250', offset: 0 }, height: VIEW_HEIGHT }]]) } as unknown as Store;
   running = mount(MessageList, { target: document.body, props: { store: reading, threadId: 't-long', messages } });
   flushSync();
   expect(shownIds()).toContain('m-250');
-  expect(document.querySelector<HTMLElement>('[data-testid=timeline]')!.scrollTop).toBe(250 * ESTIMATE);
+  const box = document.querySelector<HTMLElement>('[data-testid=timeline]')!;
+  expect(box.scrollTop).toBe(250 * ESTIMATE);
+  // A cached preview paints first. The fresh page brings a different prefix
+  // before the saved message, with no user scroll to recalculate the window.
+  messages.splice(0, 180);
+  scrollHeight = messages.length * ESTIMATE;
+  flushSync();
+  expect(shownIds()).toContain('m-250');
+  expect(box.scrollTop).toBe(70 * ESTIMATE);
 });
 
 test('reopening an unchanged reading window reuses its slot totals and turn order', async ({ ready }) => {

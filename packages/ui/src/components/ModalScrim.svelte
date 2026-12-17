@@ -3,15 +3,23 @@
   import type { Closing } from '../lib/closing.svelte';
   import { focusedElement, restoreFocus } from '../lib/focus';
 
-  let { overlay, onclose, sheet = false, children }: {
+  let { overlay, onclose, sheet = false, portal = false, children }: {
     overlay: Closing;
     onclose: () => void;
     sheet?: boolean;
+    /** Escape a nested stacking context, e.g. the message box beneath notifications. */
+    portal?: boolean;
     children: Snippet;
   } = $props();
   let frame = $state<HTMLDivElement>();
   let previous: HTMLElement | null = null;
   let wasOpen = false;
+
+  function lift(node: HTMLElement) {
+    if (!portal) return;
+    document.body.append(node);
+    return { destroy: () => node.remove() };
+  }
 
   $effect(() => {
     if (overlay.open) {
@@ -34,7 +42,7 @@
 </script>
 
 <div class="scrim" class:sheet class:closing={overlay.closing} role="presentation" bind:this={frame}
-  use:overlay.attach onanimationend={overlay.end}
+  use:lift use:overlay.attach onanimationend={overlay.end}
   onclick={(event) => { if (event.target === event.currentTarget && event.detail < 2) onclose(); }}>
   {@render children()}
 </div>

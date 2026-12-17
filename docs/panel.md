@@ -1,27 +1,22 @@
 # The right panel
 
-The panel sits beside a conversation and shows what the agent works on: the
-files it changed, the project's files, its tasks, its processes and its
-browser. It reads the conversation's own working directory, on the machine
-that runs it.
+Open the panel beside the conversation to inspect the files the agent
+changed, run a review or watch a browser. Each conversation keeps its own
+tabs. Files and Changes use its working folder, including its worktree if it
+has one.
 
-![The Changes tab beside a conversation](images/panel-changes-desktop.png)
+![Changes beside the conversation that added a signup form](images/panel-changes-desktop.png)
+
+[See the same diff on a phone](images/panel-changes-phone.png).
 
 ## Open the panel
 
-1. Press the panel icon at the right of the conversation header, or Ctrl+Alt+B.
-2. Pick a surface in the panel's menu. Its search field takes what you type:
-   a few letters keep the surfaces that match, and Enter opens the first
-   whose name holds them. In a short window the list scrolls, and the row cut
-   at its foot fades out.
-   An empty panel shows a card per surface with its letter in the corner;
-   with the pointer or the keyboard in the panel, that letter opens it: B the
-   Browser, D the Device panel, M Messages, and G the [Design canvas](design.md)
-   when it is turned on in [Experiments](experiments.md).
-3. Press **+** in the tab strip to open another surface beside the first.
-   The active tab shows its name and a close button. The other
-   tabs show their icon, named when you point at them. A middle click closes
-   any tab.
+1. Press the panel icon at the right of the conversation header or use
+   Ctrl+Alt+B. On a phone, tap Panels.
+2. If the panel is empty, choose a card. With focus in the panel, you can
+   also press the letter on the card. For example, B opens Browser.
+3. To add a tab, press + in the tab strip. Type part of a name and press
+   Enter to open the first match. A middle click closes a tab.
 4. Drag the panel's left edge to resize it. The active tab stays in view
    even if you reverse the drag. Escape cancels a drag.
    Double-click the edge to reset the width to 420 px. Repeat to restore
@@ -45,6 +40,13 @@ each surface.
 
 ## What each surface shows
 
+![Panel choices with Design canvas enabled](images/panels.png)
+
+[See the panel menu on a phone](images/phone/panels.png).
+
+The choices depend on your permissions, enabled experiments and button
+settings. A paired device can have fewer choices than the owner.
+
 | Surface | What it shows |
 | --- | --- |
 | Changes | The working tree's changed files, or the files the agent changed in a folder without Git. Click one to see its diff. |
@@ -54,7 +56,8 @@ each surface.
 | Processes | The processes of this conversation ([task manager](task-manager.md)). The menu lists it once Customize shows it. |
 | Browser | The browser the agent drives ([the agent's browser](browser.md)). |
 | Preview | A local page the agent opened for you, in a tab named after the page. It opens by itself when the agent shares the page, and is not in the menu. |
-| Device | Simulators and emulators ([devices](devices.md)). |
+| Device | Simulators, emulators and connected Android devices ([devices](devices.md)). |
+| Design | Artboards and feedback pins when [Design canvas](design.md) is on. |
 | Window | A desktop window an agent watches ([devices](devices.md)). It opens by itself when an agent starts watching, and is not in the menu. |
 | Subagents | The conversation's subagents and workflow runs ([subagents](subagents.md)). |
 | Messages | What the agents said to each other ([coordination](coordination.md)). |
@@ -92,6 +95,12 @@ and message this conversation ([coordination](coordination.md)).
   limit opens read only. An
   unsaved edit stays with its tab when you switch tabs or conversations, close
   the panel or restart the app, and closing the tab asks first.
+- Markdown files open as rendered pages. Choose the pencil to edit the
+  source or the eye to read the page. A read-only view lets you inspect
+  the source without editing it. Choose Markdown and page side by side
+  to see both. In a narrow panel the page appears below the source. The
+  preview follows unsaved edits and scrolls with the source. A link to a
+  line opens both views at that line.
 - An image opens fitted to the panel; one smaller than the panel opens at its
   own size. The wheel zooms, a drag pans, and the
   bar has Fit and 1:1. A PDF up to 8 MB shows its pages, with a download link
@@ -104,7 +113,13 @@ or Deleted. A row opens the file in a File tab. In the desktop app on its own
 machine, Show in folder opens your file manager with the file selected; it
 never runs the file.
 
+![A project README open as a rendered Markdown page](images/markdown.png)
+
+[See the rendered page on a phone](images/markdown-phone.png).
+
 ## Tasks and pull requests
+
+![Goal and todos with a project todo awaiting confirmation](images/panel-tasks-desktop.png)
 
 The Goal and todos tab has four sections:
 
@@ -203,4 +218,4 @@ screen.
 - [Terminal](terminal.md): a shell under the chat.
 - [Task manager](task-manager.md): processes, CPU and memory.
 - [Phone](phone.md): the app on a paired phone.
-- Technical reference: [panel](internals/panel.md)
+- See the technical reference on [panel](internals/panel.md)

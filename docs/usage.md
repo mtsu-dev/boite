@@ -1,12 +1,12 @@
 # Usage, cost and limits
 
-Boite records the tokens every turn reports, prices them at public API rates,
-and shows the subscription limits each agent reports for your accounts. Use
-it to see where your quota goes and to get warned before you run out.
+Open Settings, Usage to compare work by provider, project or time period.
+Open Settings, Limits to see how much of a subscription remains. API estimate
+uses public rates and can differ from your bill.
 
 ## The Usage page
 
-Open Settings, Usage.
+![Usage by provider with a partial token count and daily totals](images/settings-usage.png)
 
 1. Pick the range, 7, 30 or 90 days, and the measure: Tokens, API estimate or
    Turns. Every card follows them. A turn is one message sent to an agent and
@@ -83,6 +83,10 @@ under Breakdown says whether Boite has fetched rates.
 
 ## Subscription limits
 
+![Account quotas and reset times in Limits](images/settings-limits.png)
+
+[See Limits on a phone](images/phone/limits.png).
+
 Settings, Limits shows the windows each provider last reported for your
 signed-in accounts, such as 5 hours and Weekly, with their reset times.
 
@@ -141,10 +145,12 @@ resume in the banner cancels the automatic resume.
 Subagents also wait for the reset and send their result to the conversation
 that started them. Stopping a subagent or pausing its team cancels its resume.
 
-Claude and Codex try again when the model is at capacity. Antigravity also
-tries again when the account that started the conversation is temporarily
-unavailable. The waits are 30 seconds, 2 minutes and 5 minutes. Stop retrying
-ends the wait.
+Claude and Codex try again when the model is at capacity. Antigravity retries
+temporary account and server failures, lost connections and stream timeouts.
+The waits are 30 seconds, 2 minutes and 5 minutes. Stop retrying ends the wait.
+If the agent already wrote part of the answer or used a tool, Boite asks it
+to continue in the same conversation. Antigravity quota errors use the
+usage limit controls above.
 
 ## The prompt cache timer
 
@@ -182,5 +188,5 @@ one-hour Claude cache and 10 on a 30-minute OpenAI cache.
 - [Context](context.md): the context meter and compaction.
 - [Models](models.md): changes that affect the cache.
 - [Phone](phone.md): notifications on a paired phone.
-- Technical reference: [usage](internals/usage.md),
+- See the technical reference on [usage](internals/usage.md),
   [prompt cache](internals/prompt-cache.md).

@@ -29,6 +29,7 @@
  * each), answers, and 300 ms later files the first one's report and exits 3
  * at once, before a held turn's next read.
  */
+import { Database } from 'bun:sqlite';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
@@ -106,6 +107,18 @@ function controls(state: { model: string; level: string }): Record<string, unkno
 
 const sessions = new Map<string, { model: string; level: string }>();
 const sessionFile = (id: string) => join(process.env['GEMINI_HOME'] ?? '', 'antigravity-acp', `${id}.json`);
+
+function step(id: string, type: number, body: string): void {
+  const dir = join(dirname(sessionFile(id)), 'conversations');
+  mkdirSync(dir, { recursive: true });
+  const db = new Database(join(dir, `${id}.db`));
+  try {
+    db.run('CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)');
+    db.run('INSERT INTO steps(step_type, step_payload) VALUES (?, ?)', [type, Buffer.from(body)]);
+  } finally {
+    db.close();
+  }
+}
 
 /** The scopes of the real sign-in link: the third is the one a cut link loses. */
 const SCOPES = [
@@ -264,6 +277,52 @@ const app = agent({ name: 'agy-fake' })
     const update = (body: Record<string, unknown>): Promise<void> =>
       client.notify('session/update', { sessionId: params.sessionId, update: body as never });
     const say = (text: string): Promise<void> => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+    if (text.includes('scenario:notices')) {
+      await say('gemini-old is no longer available. Using gemini-new.\n\n');
+      await say("Note: browser automation is unavailable this session, so I'll continue without it. The browser tool provider (chrome-devtools-mcp, launched via npx) could not be started: offline.\n\n");
+      await say('Python is no longer available. Using Node.\n\n');
+      await say('Warning: the build is slow.\nStatus: running.\n');
+    }
+    if (text.includes('scenario:connection-lost')) {
+      await say('Partial reply.');
+      await say('Agent connection was lost and could not be re-established: socket closed');
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:stream-drop') || text.includes('scenario:network-drop')) {
+      await say('Partial reply');
+      await say('.');
+      step(params.sessionId, 17, text.includes('scenario:network-drop')
+        ? 'request failed: Post "https://example.invalid/stream": EOF2&step-id'
+        : 'request failed: stream idle timeout');
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:split-outage')) {
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'Read', status: 'completed' });
+      for (const fragment of 'Agent execution error: Error 503, Message: Backend busy, Status: UNAVAILABLE') await say(fragment);
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:quota-text')) {
+      await say('Usage Limit Reached\n\nYou have reached your current quota for this period. Your limit will reset in 1 hour, 2 minutes.');
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:quota')) {
+      step(params.sessionId, 17, 'Error 429, Message: No more requests., Status: RESOURCE_EXHAUSTED, Details: [reason:QUOTA_EXHAUSTED quotaResetDelay:1h2m retryDelay:5s]');
+      await say('No more requests.');
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:refusal')) return { stopReason: 'refusal' as const };
+    if (text.includes('scenario:invalid')) {
+      await say('Plan ');
+      await say('B');
+      step(params.sessionId, 17, 'INVALID_ARGUMENT (code 400): Bad input.\u001aPrivate stack');
+      return { stopReason: 'end_turn' as const };
+    }
+    if (text.includes('scenario:planner-quote')) {
+      step(params.sessionId, 15, TEMPORARY_ACCOUNT_ERROR);
+      await say(TEMPORARY_ACCOUNT_ERROR);
+      return { stopReason: 'end_turn' as const };
+    }
     if (text.includes('scenario:transient-error')) {
       await update({ sessionUpdate: 'tool_call', toolCallId: `${params.sessionId}:read`, title: 'Read the report', kind: 'read', status: 'completed' });
       await say(TEMPORARY_ACCOUNT_ERROR);

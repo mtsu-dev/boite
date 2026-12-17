@@ -164,8 +164,11 @@ export class Threads {
 
   /** The owning core projects local and remote children even when another conversation is open. */
   subagentQuestions(threadId: ThreadId): NonNullable<ThreadSummary['subagentQuestions']> { return this.rowOf(threadId)?.subagentQuestions ?? []; }
-  /** A move waits on the children at work; one that only asks, its turn over, does not hold it. */
-  moveBlocked(threadId: ThreadId): boolean { return (this.#workingChildren.get(threadId)?.count ?? 0) > 0; }
+  /** A question or PR watch alone does not hold a move once the child's turn ends. */
+  moveBlocked(threadId: ThreadId): boolean {
+    const children = this.#workingChildren.get(threadId);
+    return children !== undefined && children.count > (children.watching ?? 0);
+  }
 
   /** Compacts the open thread; the compaction turn's id once the core started it, null when it refused (the store shows why). */
   async compact(): Promise<string | null> {

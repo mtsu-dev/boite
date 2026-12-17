@@ -114,7 +114,7 @@
   .held { display: flex; flex-direction: column; width: 100%; max-width: var(--content); min-width: 0; margin: 0 auto; }
   .answers { display: flex; flex-direction: column; min-width: 0; }
   /* The subagents' asks: the conversation's width, never taller than a third of the window, the rest scrolls. */
-  .child-asks { display: flex; flex-direction: column; flex: none; width: 100%; max-width: var(--content); min-width: 0; max-height: 36vh; margin: 0 auto; padding-bottom: 4px; overflow-y: auto; scrollbar-width: thin; }
+  .child-asks { display: flex; flex-direction: column; flex: none; width: 100%; max-width: var(--content); min-width: 0; max-height: 36vh; margin: 0 auto; padding-bottom: 4px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
 
   /* The card: on the composer card's top edge, its width, its surface and edge,
      the top corners rounded and no gap, so card and foot read as one object

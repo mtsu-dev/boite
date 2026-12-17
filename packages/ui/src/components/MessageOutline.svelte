@@ -260,7 +260,7 @@
   .marker.active { color: var(--color-accent); }
   .marker.active i { transform: scaleX(calc((16 + 6 * var(--weight, 0)) / 22)); opacity: 1; box-shadow: 0 0 8px oklch(from var(--color-accent) l c h / 0.55); }
   /* The group menu is placed from script: reduced motion's blanket transition would slide it there. */
-  .group-menu { position: fixed; z-index: 30; width: min(300px, calc(100vw - 70px)); max-height: 264px; overflow-y: auto; padding: 6px; border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); background: var(--overlay-surface); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2); transition-property: none; }
+  .group-menu { position: fixed; z-index: 30; width: min(300px, calc(100vw - 70px)); max-height: 264px; overflow-x: hidden; overflow-y: auto; padding: 6px; border: 1px solid var(--overlay-edge); border-radius: var(--radius-overlay); background: var(--overlay-surface); box-shadow: var(--shadow-overlay); animation: pop var(--dur-2); transition-property: none; }
   .group-menu.closing { animation-name: pop-out; pointer-events: none; }
   .group-menu button { width: 100%; height: auto; min-height: var(--control); padding: 6px 8px; gap: 10px; justify-content: flex-start; text-align: left; font-size: var(--text-sm); }
   .group-menu button span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -273,7 +273,7 @@
   p { margin: 0; line-height: 1.5; color: var(--color-foreground); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   /* A finger has no hover to open the rail: wider rows, and the rail scrolls when a short timeline cannot hold it. */
   @media (pointer: coarse) {
-    .outline { max-height: min(60%, 320px); overflow-y: auto; scrollbar-width: none; }
+    .outline { max-height: min(60%, 320px); overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
     /* A finger's width and height per entry, flush with the screen edge; the timeline keeps its text clear of it. */
     .outline { left: 0; width: var(--touch-target); }
     .outline button { width: 100%; }

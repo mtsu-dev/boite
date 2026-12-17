@@ -30,6 +30,7 @@ export const ISOLATION_DEFAULTS: Record<string, string[]> = {
   XDG_STATE_HOME: ['.local', 'state'],
   XDG_CACHE_HOME: ['.cache'],
   CODEX_HOME: ['.codex'],
+  DSH_HOME: ['.dsh'],
   CLAUDE_CONFIG_DIR: ['.claude'],
   GROK_HOME: ['.grok'],
   PI_CODING_AGENT_DIR: ['.pi', 'agent'],

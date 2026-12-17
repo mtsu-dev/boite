@@ -2,21 +2,21 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { BrowserPage, freePort } from './lib/cdp';
+import { BrowserPage } from './lib/cdp';
 import { removeDirectory } from './lib/cleanup';
-import { startUi } from './lib/ui';
+import { suiteUi } from './lib/suite-ui.ts';
 import { ATTACHMENTS_PER_TURN } from '../../packages/contracts/src/index.ts';
+
+const ui = suiteUi();
 
 async function escape(page: BrowserPage) {
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
 }
 
 test('height-capped desktop popovers can scroll to their last action', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1100, height: 760 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1100, height: 760 } });
     await page.waitFor('document.querySelector("[data-testid=composer-mode]")');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 220, deviceScaleFactor: 1, mobile: false });
     // The composer row draws the context meter once the context matters (from 70% used): this thread's is made 75% used.
@@ -45,15 +45,13 @@ test('height-capped desktop popovers can scroll to their last action', async () 
     expect(list.scroll).toBeGreaterThan(list.client);
     expect(list.squashed).toBe(0);
     await page.screenshot(join(import.meta.dir, '.artifacts', 'draft-project-menu-short.png'));
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('unread attachments survive text edits and explicit removals during storage failure', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1` });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1` });
     await page.type('[data-testid=composer-input]', 'Keep one attachment');
     await page.evaluate(`(() => { const data = new DataTransfer(); for (const name of ['remove.txt', 'keep.txt']) data.items.add(new File([name], name, {type:'text/plain'})); document.querySelector('[data-testid=composer-input]').dispatchEvent(new ClipboardEvent('paste', {clipboardData:data,bubbles:true})); })()`);
     await page.waitFor('document.querySelectorAll("[data-testid=composer-attachment]:not([data-loading])").length === 2');
@@ -76,15 +74,13 @@ test('unread attachments survive text edits and explicit removals during storage
     expect(await page.evaluate('document.querySelectorAll("[data-testid=composer-attachment]").length')).toBe(1);
     expect(await page.evaluate('document.querySelector("[data-testid=composer-attachment]").textContent')).toContain('keep.txt');
     expect(await page.evaluate('globalThis.__boiteTest.workspace.active.composerStates.draft.attachments.map(a => atob(a.data))')).toEqual(['keep.txt']);
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('a blocked journal does not block startup or overwrite unread drafts', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1` });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1` });
     await page.type('[data-testid=composer-input]', 'An older durable draft');
     expect(await page.evaluate('globalThis.__boiteTest.workspace.active.flushDrafts()')).toBe(true);
     await page.evaluate('Object.keys(localStorage).filter(k => k.startsWith("boite.unsent")).forEach(k => localStorage.removeItem(k))');
@@ -101,15 +97,13 @@ test('a blocked journal does not block startup or overwrite unread drafts', asyn
     expect(await page.evaluate('Array.from(document.querySelectorAll("[data-testid=draft-row]")).map(row => row.textContent).join(" ")')).toContain('An older durable draft');
     await page.click(`[data-testid=thread-row][data-thread-id="${id}"]`);
     await page.waitFor('document.querySelector("[data-testid=composer-input]")?.value === "A reply during the storage failure"');
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('drafts survive reload and composer menus stay above the chrome', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1`, windowSize: { width: 1100, height: 760 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1`, windowSize: { width: 1100, height: 760 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     // Longer than the list is wide: the row cuts it, and never widens its card.
     const kept = 'A draft worth keeping, long enough to run past the edge of the list: one line of it would be several columns wide';
@@ -186,14 +180,12 @@ test('drafts survive reload and composer menus stay above the chrome', async () 
     await page.settleAnimations();
     await page.screenshot(join(import.meta.dir, '.artifacts', 'overlays-phone.png'));
     expect(page.errors()).toEqual([]);
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 120_000);
 
 test('unsent text survives the browser process being killed', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const profile = mkdtempSync(join(tmpdir(), 'boite-e2e-draft-restart-'));
-  const options = { url: `http://127.0.0.1:${port}/?fake=1`, userDataDir: profile };
+  const options = { url: `${ui.origin}/?fake=1`, userDataDir: profile };
   let page: BrowserPage | undefined;
   try {
     page = await BrowserPage.launch(options);
@@ -217,14 +209,12 @@ test('unsent text survives the browser process being killed', async () => {
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.click(`[data-testid=thread-row][data-thread-id="${thread}"]`);
     await page.waitFor('document.querySelector("[data-testid=composer-input]")?.value === "Recover this reply too"');
-  } finally { await page?.close(); await server.close(); await removeDirectory(profile); }
+  } finally { await page?.close(); await removeDirectory(profile); }
 }, 120_000);
 
 test('a 60k-character draft and its images survive the browser being killed within the journal pause', async () => {
-  const port = await freePort();
-  const server = await startUi(port);
   const profile = mkdtempSync(join(tmpdir(), 'boite-e2e-draft-pause-'));
-  const options = { url: `http://127.0.0.1:${port}/?fake=1`, userDataDir: profile };
+  const options = { url: `${ui.origin}/?fake=1`, userDataDir: profile };
   const input = '[data-testid=composer-input]';
   const files = '(globalThis.__boiteTest.workspace.active.composerStates.draft?.attachments.filter(file => file.data && !file.pendingDraftAsset).length ?? 0)';
   let page: BrowserPage | undefined;
@@ -256,5 +246,5 @@ test('a 60k-character draft and its images survive the browser being killed with
     await page.waitFor(`document.querySelector("${input}")?.value.length > 0`);
     expect(await page.evaluate<string>(`document.querySelector("${input}").value`)).toBe(typed);
     await page.waitFor(`${files} === ${ATTACHMENTS_PER_TURN}`);
-  } finally { await page?.close(); await server.close(); await removeDirectory(profile); }
+  } finally { await page?.close(); await removeDirectory(profile); }
 }, 180_000);
