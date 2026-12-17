@@ -165,7 +165,9 @@
     <div class="discussion" class:draft-body={!thread && !sending && !store.loadingThreadId} bind:this={discussion} data-testid={!thread && !sending && !store.loadingThreadId ? 'draft-empty' : undefined}>
     {#if pinnedQuotas.current.pinned}<div class="quota-room" bind:this={quotaRoom} aria-hidden="true"></div>{/if}
     {#if store.loadingThreadId !== null && (!thread || store.loadingThreadId !== thread.id || messages.length === 0)}
-      <ThreadLoading progress={store.loadingBytes?.threadId === store.loadingThreadId ? store.loadingBytes : null} />
+      {#if store.showThreadLoading}
+        <ThreadLoading progress={store.loadingBytes?.threadId === store.loadingThreadId ? store.loadingBytes : null} />
+      {/if}
     {:else if thread}
       <!-- One timeline per thread: the heights it measured and the ids that
            already played the rise belong to that thread alone, and kept across

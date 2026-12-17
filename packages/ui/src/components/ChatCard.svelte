@@ -24,7 +24,7 @@
   {#key store}
     <Deferred part={chatView}>
       {#snippet pending()}
-        {#if store.loadingThreadId !== null}
+        {#if store.showThreadLoading}
           <ThreadLoading progress={store.loadingBytes?.threadId === store.loadingThreadId ? store.loadingBytes : null} />
         {/if}
       {/snippet}

@@ -6,7 +6,7 @@ import { DeviceSnapshots, readingPage } from './device-snapshots';
 import { mergeWorkingChildren, READING_PAGE_BYTES } from '@boite/contracts';
 import { DeferredParts } from './deferred-parts';
 import { askPage, resumedPage, ThreadPreloads } from './thread-preload';
-import { markThreadOpened, openThreadRequests, paintWhileFetching, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
+import { markThreadOpened, openThreadRequests, paintThreadPreviews, reloadThreadPage, retireThreadOpen, showThreadTrace, threadGone, unsubscribeThreads, type PreviewOrigin } from './thread-open';
 import { publishSearchJump, lightPage, NewerPages, type ReadingPosition } from './reading-pages.svelte';
 import { LiveWeights } from './live-weights.svelte';
 export type { ReadingPosition } from './reading-pages.svelte';
@@ -34,6 +34,7 @@ export class Threads {
   openThread = $state<Thread | null>(null);
   /** True while a page of older messages is in flight, so the timeline can say so. */
   loadingOlder = $state(false);
+  readingSnapshot = $state(false);
   loadingThreadId = $state<ThreadId | null>(null);
   /** How much of the loading thread's page arrived, against the core's own total; null until a slice says it. */
   loadingBytes = $state<{ threadId: ThreadId; received: number; total: number } | null>(null);
@@ -341,7 +342,8 @@ export class Threads {
     } else if (held) held = this.#showHeld(held, navigate, row);
     else if (row) this.#showSummary(row, navigate);
     const local = !options.match && !ready && !held ? (preloaded?.snapshot?.read ?? (this.snapshots.mayHold(threadId) ? this.snapshots.read(threadId) : undefined)) : undefined;
-    // The device's own copy is still being read: the chat shows the page on its way, not a blank one under the title.
+    // Keep navigation pending while a known local copy can still beat the network.
+    this.readingSnapshot = !!local;
     this.loadingThreadId = ready || held ? null : threadId;
     this.loadingBytes = this.loadingThreadId ? preloaded?.progress ?? null : null;
     const deselected = deselect ? s.selectDelegatedAgent(null) : Promise.resolve();
@@ -356,24 +358,14 @@ export class Threads {
       const ask = preloaded ?? askPage(this.ctx, this, client, threadId, held,
         { ...(previous && previous !== threadId && previous !== delegation.delegationSubscribedThreadId ? { previous } : {}), ...(options.requests === false ? { requests: false } : {}), markRead: true }, newest, undefined, options.match?.messageId);
       const { subscribed, fetched } = ask;
-      if (preloaded?.idlePreview && !ready && !held) {
-        paintWhileFetching(preloaded.idlePreview, fetched, newest, page => {
-          this.#unloaded.delete(threadId); held = this.#showHeld(page, navigate, this.rowOf(threadId));
-          this.loadingThreadId = null; this.loadingBytes = null; return true;
-        });
-      }
-      // A late device read must neither replace the idle preview nor restart its loading bar.
-      paintWhileFetching(local, fetched, () => !held && newest(), page => {
-        if (!this.snapshots.accept(page)) return false;
-        snapshot = page;
+      const idle = !ready && !held ? preloaded?.idlePreview : undefined;
+      paintThreadPreviews(idle, local, fetched, newest, (page, device) => {
+        if (device && !this.snapshots.accept(page)) return false;
+        if (device) snapshot = page;
         this.#unloaded.delete(threadId);
         held = this.#showHeld(page, navigate, this.rowOf(threadId));
         this.loadingThreadId = null; this.loadingBytes = null; return true;
-      }, () => {
-        if (loaded) return;
-        this.loadingThreadId = threadId;
-        this.loadingBytes = preloaded?.progress ?? null;
-      });
+      }, () => { this.readingSnapshot = false; });
       requests = openThreadRequests(this.ctx, client, threadId, fetched, preloaded, bundled, options.requests !== false);
       await (subscribed ?? fetched);
       if (!newest()) {

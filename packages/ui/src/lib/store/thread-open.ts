@@ -67,8 +67,21 @@ export async function unsubscribeThreads(ctx: StoreContext): Promise<void> {
   await Promise.all(ids.map(threadId => client.call('threads.unsubscribe', { threadId }).catch(() => undefined)));
 }
 
+/** An idle preview can replace a device copy. A late device read must never undo it. */
+export function paintThreadPreviews(
+  idle: Promise<Thread | undefined> | undefined, local: Promise<Thread | undefined> | undefined,
+  network: Promise<unknown>, newest: () => boolean, paint: (page: Thread, device: boolean) => boolean, onMiss: () => void,
+): void {
+  let previewed = false;
+  paintWhileFetching(idle, network, newest, page => {
+    previewed = paint(page, false);
+    return previewed;
+  });
+  paintWhileFetching(local, network, () => !previewed && newest(), page => paint(page, true), onMiss);
+}
+
 /** The device can fill the summary unless a page or an authoritative refusal arrived first. */
-export function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => boolean, onMiss?: () => void): void {
+function paintWhileFetching(local: Promise<Thread | undefined> | undefined, network: Promise<unknown>, newest: () => boolean, paint: (page: Thread) => boolean, onMiss?: () => void): void {
   if (!local) return;
   let answered = false;
   let settled = false;
