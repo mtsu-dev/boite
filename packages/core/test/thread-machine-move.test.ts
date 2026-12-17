@@ -700,6 +700,7 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
   let preparedPath = '';
   let switched = false;
   let checkedBranch = false;
+  let restored = false;
   destination.core.worktrees.git = async (...args) => {
     const result = await run(...args);
     const [, cwd, command] = args;
@@ -708,6 +709,8 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
       git(preparedPath, 'switch', '-qc', 'local-save');
     }
     if (switched && command.includes('symbolic-ref') && result.stdout.trim() === 'refs/heads/local-save') checkedBranch = true;
+    // The directory reappears before Git finishes rewriting its .git file.
+    if (checkedBranch && command[0] === 'worktree' && command[1] === 'move' && command[3] === preparedPath && result.code === 0) restored = true;
     return result;
   };
   source.core.coordination.request = async (peer, operation, payload) => {
@@ -718,7 +721,7 @@ test('a checkout taken over after the cleanup starts keeps its new branch and fi
     return request(peer, operation, payload);
   };
   expect(await owner.call('threads.moveToMachine', move)).toMatchObject({ machineMove: { status: 'failed' } });
-  await waitFor(() => checkedBranch && existsSync(preparedPath));
+  await waitFor(() => restored && existsSync(preparedPath));
   expect(git(preparedPath, 'branch', '--show-current').trim()).toBe('local-save');
   expect(readFileSync(join(preparedPath, 'guide.txt'), 'utf8')).toBe('Keep the imported file on this branch.\n');
 });
