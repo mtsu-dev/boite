@@ -66,6 +66,10 @@ the old image: an older version may not read newer data. Do not update with
   `https://` address, under `environment:` of the service in `compose.yaml`.
   A value in `.env` alone does not reach the server. Never expose plain HTTP
   to the internet.
+- [Secret cards](secrets.md#from-a-phone-or-another-device) take a value only
+  over a link the server knows is encrypted. With this `compose.yaml`, it sees
+  a proxy on the host, or in another container, come from Docker's network
+  like any plain HTTP client, so there a card can be declined but not filled.
 
 ## Without Docker
 
@@ -73,8 +77,12 @@ From a checkout of Boite, `bun run build:ui` then `bun run build:core:linux`
 build a Linux x64 server. Copy `packages/core/dist/boite-core-linux-x64` as
 `boite-core`, `packages/core/dist/boite`, and `packages/ui/dist` as `ui`, into
 one folder such as `~/.local/lib/boite/`. Give it a private address and a
-fixed port, never a public address: the connection is not encrypted. Keep it
-running with `loginctl enable-linger <account>` and a systemd user service:
+fixed port, never a public address: the connection is not encrypted. For
+HTTPS, run a reverse proxy on the same machine that forwards WebSockets to that
+address and keeps the `Host` and `Origin` headers, and add
+`--public-url <its exact https:// address>` to `ExecStart`: secret cards then
+take a value through it. Keep it running with
+`loginctl enable-linger <account>` and a systemd user service:
 
 ```ini
 # ~/.config/systemd/user/boite.service

@@ -3,6 +3,7 @@ import type { Channel, RpcEventName, RpcEvents, ThreadId } from '@boite/contract
 import { AGENT_TRIGGER_WEBHOOK_ROUTE, FILE_ROUTE, RPC_MAX_FRAME_BYTES, RPC_PATH, RpcCloseCode, VIEW_ROUTE, SUBSCRIBED_EVENTS, agentHearsEvent } from '@boite/contracts';
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { eventThreadId, type BroadcastOptions, type EventPayload } from './bus.ts';
 import { mayReceiveEvent } from './access.ts';
@@ -27,7 +28,7 @@ import { handleFrame, isLivenessHello, refuseFrame } from './server/frame.ts';
 import { authenticateToken } from './server/hello.ts';
 import { FrameQueue } from './server/frame-queue.ts';
 import { requiresThreadSubscription } from './server/event-scope.ts';
-import { NetworkWatch, ownerPresent } from './network-watch.ts';
+import { externalAddresses, NetworkWatch, ownerPresent } from './network-watch.ts';
 import { extraNetwork } from './server/extra-listeners.ts';
 import { staticFile } from './server/static-ui.ts';
 import { Refusals } from './server/refusals.ts';
@@ -125,22 +126,20 @@ function servedOrigin(core: Core, origin: string | null, host: string | null): v
 }
 
 /**
- * The names a client dials this machine by whose hop nobody reads, when a
- * forwarder hands its socket over from loopback (`encryptedLink`): the tailnet
+ * `encryptedLink` for a socket being upgraded, from this machine's interfaces
+ * read once, now, so a new lease or adapter counts at once. The names whose hop
+ * nobody reads, when a forwarder here hands the socket over: the tailnet
  * address, and the public address once it is HTTPS.
  */
-function encryptedHosts(core: Core): string[] {
-  const hosts: string[] = [];
-  const tailnet = tailnetAddress();
-  if (tailnet !== null) hosts.push(tailnet);
-  const published = core.settings.get().publicUrl;
-  if (published) {
-    try {
-      const url = new URL(published);
-      if (url.protocol === 'https:') hosts.push(hostName(url.host));
-    } catch { /* Not an address: nothing to trust. */ }
-  }
-  return hosts;
+function linkEncrypted(core: Core, address: string | null, headers: Headers): boolean {
+  const interfaces = networkInterfaces();
+  const tailnet = tailnetAddress(interfaces);
+  const hosts = tailnet === null ? [] : [tailnet];
+  try {
+    const url = new URL(core.settings.get().publicUrl ?? '');
+    if (url.protocol === 'https:') hosts.push(hostName(url.host));
+  } catch { /* No address, or not one: nothing to trust. */ }
+  return encryptedLink(address, headers.get('host'), headers.get('origin'), headers.get(RELAYED_LINK_HEADER), tailnet !== null, hosts, externalAddresses(() => interfaces));
 }
 
 /**
@@ -583,7 +582,7 @@ export function startServer(options: ServerOptions): RunningServer {
             core.log('warn', `refused a relayed websocket: ${refusal}`, { source: 'connections', event: 'connection.preauth-refused' });
             return new Response('too many connections waiting for hello', { status: 503 });
           }
-          const encrypted = encryptedLink(self.requestIP(request)?.address ?? null, request.headers.get('host'), origin, request.headers.get(RELAYED_LINK_HEADER), tailnetAddress() !== null, encryptedHosts(core));
+          const encrypted = linkEncrypted(core, self.requestIP(request)?.address ?? null, request.headers);
           const pipe = relays.pipe(relayed.coreId, peer, !isLoopbackHost(request.headers.get('host')), encrypted);
           if (self.upgrade(request, { data: { relay: pipe } })) return undefined;
           pipe.close(1000);
@@ -610,7 +609,7 @@ export function startServer(options: ServerOptions): RunningServer {
         // this machine is served there, and the others of its group accept that origin from now on. Learned
         // before any hello, so a phone's first page, which holds no key yet, already opens the way to the others.
         const connection = new ServerConnection(core, !isLoopbackHost(request.headers.get('host')));
-        connection.encrypted = encryptedLink(self.requestIP(request)?.address ?? null, request.headers.get('host'), origin, request.headers.get(RELAYED_LINK_HEADER), tailnetAddress() !== null, encryptedHosts(core));
+        connection.encrypted = linkEncrypted(core, self.requestIP(request)?.address ?? null, request.headers);
         if (self.upgrade(request, { data: { connection, peer } })) {
           // A page of this machine, at an origin it trusts itself and that names the host the socket asked for:
           // this machine is served there, and the others of its group accept that origin from now on. Learned at

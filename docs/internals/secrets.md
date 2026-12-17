@@ -142,6 +142,19 @@ address, a proxy serving the HTTPS public address) hands over a loopback socket:
 the core counts it when the client dialled its tailnet address or the HTTPS
 public address's name. A group relay must also attest to its client's encrypted hop.
 
+When the core listens on a private address only, that forwarder's socket comes
+from the machine's own address instead of loopback. `encryptedLink`
+(`packages/core/src/server/peer.ts`) takes the machine's addresses, read from
+its interfaces at each upgrade, and treats such a peer as a forwarder: a TCP
+handshake from an address this machine holds completes only here, since the
+answer to it never leaves the machine. It counts on an HTTPS `Origin` or a
+`Host` among the encrypted names, never on a loopback `Host` or on the private
+address as `Host`, which a plain relay on another port would forward from a
+LAN client too. IPv6 link-local addresses are left out, since another link
+can hold the same one. In the Docker image, a proxy on the host or in another
+container reaches the core from the bridge, not from one of the container's
+own addresses, and stays plain.
+
 Agents can ask for and use refs only in their own conversation. Owners and
 paired devices can read pending metadata and answer cards, with the encrypted
 link requirement enforced by the real core.
