@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { botView } from '../src/contacts/bot.ts';
 import { moveInput } from '../src/contacts/group-link.ts';
 import { dialContact, type ContactSocketData } from '../src/contacts/link-hello.ts';
+import { removeDir } from '../src/fs-retry.ts';
 import { contactsBotOf } from './contacts-fixture.ts';
 import { startTestCore, waitFor, type TestCore } from './harness.ts';
 import { thrown } from './settle.ts';
@@ -18,7 +19,10 @@ const servers: ReturnType<typeof Bun.serve>[] = [];
 afterEach(async () => {
   for (const core of cores.splice(0)) await core.stop();
   for (const server of servers.splice(0)) server.stop(true);
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of scratch.splice(0)) {
+    // Windows can hold the restarted core's journal briefly. Report a lock that persists.
+    if (!await removeDir(dir)) rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 /** C cannot reach X's tailnet address: on another network, it cannot resolve the Bots host's name. */

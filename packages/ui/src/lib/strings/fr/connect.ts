@@ -11,7 +11,8 @@ export const fr: Translation = {
       claude: 'Avec un forfait Claude Pro ou Max',
       codex: 'Avec un forfait ChatGPT',
       opencode: 'Modèles gratuits, sans compte',
-      'opencode-v2': 'Modèles gratuits, sans compte'
+      'opencode-v2': 'Modèles gratuits, sans compte',
+      dsh: "Avec l'abonnement OpenCode Go de Douane"
     },
     otherPlan: 'Avec votre compte {provider}',
     install: 'Installer {provider}',
@@ -21,6 +22,8 @@ export const fr: Translation = {
     manual: "{provider} s'installe avec son propre installateur. Lancez-le, puis vérifiez à nouveau ici.",
     manualOpen: "Ouvrir la page d'installation",
     external: '{provider} se connecte depuis sa propre fenêtre. Connectez-vous là-bas, puis vérifiez à nouveau.',
+    gateway: '{provider} passe uniquement par Douane. Activez Douane dans Fournisseurs, puis revenez.',
+    gatewayOpen: 'Configurer Douane',
     checkAgain: 'Vérifier à nouveau',
     ready: '{provider} est connecté.',
     readyFree: '{provider} est prêt avec ses modèles gratuits. Aucun compte nécessaire.',

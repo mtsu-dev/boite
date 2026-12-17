@@ -148,6 +148,7 @@ test('a once routine that ran stays done: resuming it fires nothing, a new date 
   const routine = await client.call('agents.routine.save', { value: routineValue({ name: 'Tomorrow', prompt: 'Look once', schedule: { kind: 'once', at: Date.now() + 86_400_000 } }) });
   const ran = h.core.workforce.records.get('routine', routine.id);
   h.core.workforce.records.update('routine', ran.id, ran.revision, { ...ran, nextAt: Date.now() - 1000 });
+  h.core.workforce.changed();
   await waitFor(() => h.core.workforce.records.get('routine', routine.id).lastOutcome === 'done', 10_000);
   const done = h.core.workforce.records.get('routine', routine.id);
   expect([done.enabled, done.nextAt]).toEqual([false, null]);

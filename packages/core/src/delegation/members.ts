@@ -1,4 +1,4 @@
-import { delegationNeeds, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
+import { delegationNeeds, pullRequestWatchWaits, threadBusy, type AgentLetter, type DelegatedAgent, type ThreadSummary } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { withLoad } from '../threads/records.ts';
 import { pendingChildFollowUp, taskTurn } from './completion.ts';
@@ -9,8 +9,10 @@ import { turnResult } from './results.ts';
 /** Load and the derived live fields arrive in thread.updated without changing team history. */
 export function teamState(thread: ThreadSummary): string {
   const { load, progress, runningSince, requestSince, waited, backgroundWork, backgroundWait, pendingMove, machineMove, moveNote, pendingAnswers, openQuestions, subagentQuestions, remoteSubagents, retry, recovery, pullRequestWatches, wake, ...stored } = thread;
+  // A remote parent needs to hear when a wait starts or ends, not each check's timestamp.
+  const watching = pullRequestWatches?.some(pullRequestWatchWaits) ?? false;
   // A field null on one row and absent on another (a stored row beside a summary) says the same.
-  return JSON.stringify(Object.fromEntries(Object.entries(stored).filter(([, value]) => value != null).sort(([left], [right]) => left.localeCompare(right))));
+  return JSON.stringify(Object.fromEntries(Object.entries({ ...stored, watching }).filter(([, value]) => value != null).sort(([left], [right]) => left.localeCompare(right))));
 }
 
 /** The status of a child here, also reported to a parent on another machine. */
@@ -38,8 +40,10 @@ export function remoteMember(rootId: string, record: RemoteChild): DelegatedAgen
   const lastTurn = state.lastTurn;
   const terminal = lastTurn !== null && !['queued', 'running'].includes(lastTurn.status) && !state.restarting;
   const wait = state.thread.backgroundWait?.state;
+  // An older member's last turn or a pending remote archive can leave a stale watch.
+  const pullRequestWatches = state.reportsWatchChanges && !record.retired ? state.thread.pullRequestWatches : [];
   return {
-    thread: { ...state.thread, parentThreadId: rootId }, profileId: record.profileId, task: record.task, lastTurn, result: state.result,
+    thread: { ...state.thread, parentThreadId: rootId, pullRequestWatches }, profileId: record.profileId, task: record.task, lastTurn, result: state.result,
     ...(terminal && wait !== 'waiting' ? { resultRef: { agentId: childId, turnId: lastTurn.id }, settlement: wait === 'interrupted' ? 'settled' as const : 'result_available' as const } : lastTurn === null ? { settlement: 'settled' as const } : {}),
     ...(state.needsInput?.length ? { needsInput: state.needsInput } : {}), ...(state.worktree ? { worktree: state.worktree } : {}),
     machine: { coreId: record.coreId, name: record.machine },

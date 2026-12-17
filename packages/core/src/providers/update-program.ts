@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { sep } from 'node:path';
 import { currentOs } from '../paths.ts';
+import { PROXY_KEY_ENV, PROXY_URL_ENV } from '../subscription-proxy/config.ts';
 import { npmInstallOf, unwritableDir } from './npm.ts';
 
 /** True when the path sits under that directory, a sibling sharing its first letters left out. */
@@ -37,7 +38,9 @@ export function whoRuns(): string {
  * The environment an agent's own program runs under here. An npm install is
  * updated by `npm install -g`, which writes under npm's configured prefix: it
  * is pointed at the prefix the running copy lives in, whatever the user's npm
- * configuration names, so the updater replaces the copy Boite runs.
+ * configuration names, so the updater replaces the copy Boite runs. The
+ * gateway's address and key, which the core may have inherited from an agent
+ * that started it, never reach an updater or a version read.
  */
 export function updaterEnv(program: string, updateEnv: Record<string, string>, npmPrefix?: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {};
@@ -45,6 +48,7 @@ export function updaterEnv(program: string, updateEnv: Record<string, string>, n
   const prefix = npmPrefix ?? npmInstallOf(program)?.prefix ?? null;
   for (const [key, value] of Object.entries(process.env)) {
     if (prefix !== null && key.toLowerCase() === 'npm_config_prefix') continue;
+    if (key.toUpperCase() === PROXY_URL_ENV || key.toUpperCase() === PROXY_KEY_ENV) continue;
     env[key] = value;
   }
   if (prefix !== null) env['npm_config_prefix'] = prefix;

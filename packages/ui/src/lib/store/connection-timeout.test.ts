@@ -7,7 +7,7 @@ import { Store } from '../store.svelte';
 import { strings } from '../strings';
 
 // A first handshake allowed longer than the store's own 12 s wait, as on a slow link: the wait gives up first.
-vi.mock('../ws-client-utils', async (original) => ({ ...(await original<typeof import('../ws-client-utils')>()), openDeadline: () => 30_000 }));
+vi.mock('../ws-client-utils', async (original) => ({ ...(await original<typeof import('../ws-client-utils')>()), openDeadline: () => 30_000, defaultBackoff: () => 0 }));
 
 test('a remembered machine whose handshake outlasts the 12 s wait says so, keeps trying, and connects once its socket answers', async () => {
   vi.useFakeTimers();
@@ -76,6 +76,7 @@ test('an older tab reconnects with the replacement key after a delayed revocatio
   const publicKey = key.export({ type: 'spki', format: 'pem' }).toString();
   const coreId = createHash('sha256').update(publicKey).digest('hex');
   let revoked: string | null = null;
+  let interruptNext = false;
   const sockets: PairingSocket[] = [];
   class PairingSocket implements SocketLike {
     onopen: SocketLike['onopen'] = null;
@@ -85,7 +86,10 @@ test('an older tab reconnects with the replacement key after a delayed revocatio
     helloDeviceId: string | null = null;
     constructor() {
       sockets.push(this);
-      queueMicrotask(() => this.onopen?.());
+      if (interruptNext) {
+        interruptNext = false;
+        queueMicrotask(() => this.onclose?.({ code: 1006 }));
+      } else queueMicrotask(() => this.onopen?.());
     }
     send(raw: string): void {
       const { id, method, params } = JSON.parse(raw);
@@ -116,7 +120,12 @@ test('an older tab reconnects with the replacement key after a delayed revocatio
     revoked = old;
     sockets[0]!.onclose?.({ code: RpcCloseCode.DeviceRevoked });
     await vi.waitFor(() => expect(first.pairingRequired).toBe(true), { timeout: 5_000 });
+    // The replacement's first socket drops before hello. Its automatic retry must dismiss the pairing prompt.
+    interruptNext = true;
     await first.connectEndpoint({ url, token: '', grant: 'replacement' }, true);
+    expect(first.pairingRequired).toBe(true);
+    await vi.waitFor(() => expect(first.connection).toBe('ready'), { timeout: 5_000 });
+    expect(first.pairingRequired).toBe(false);
     const replacement = heldDeviceKey()!.id;
     expect(replacement).not.toBe(old);
     late.onclose?.({ code: RpcCloseCode.DeviceRevoked });

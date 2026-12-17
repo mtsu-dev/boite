@@ -101,7 +101,8 @@ address does not load either, check Tailscale, the VPN or the Wi-Fi.
   scroll and type in the field below the preview.
 - Settings, General, In the conversation, Keep the screen on keeps the phone's
   screen lit while the conversation you look at, or one of its agents, works.
-  It is off by default and set on each phone. The screen may turn off again
+  It is off by default and set on each phone. Waiting for pull request checks
+  or a merge alone lets the screen sleep. The screen may turn off again
   when the work ends, when the turn waits on your answer, when something
   covers the conversation, or when Boite goes to the background or loses its
   machine; it comes back on when you return to work still running. The web

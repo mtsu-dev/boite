@@ -205,12 +205,12 @@ test('pull requests, main pushes and forced runs pick their mode', () => {
   expect(ciMode('schedule', false)).toBe('full');
 });
 
-test('main pushes run affected tests while warming the extra portable architectures', () => {
+test('main pushes run affected tests and the portable architectures the queue leaves out', () => {
   const all = affectedChecks(['packages/core/src/main.ts']);
   const queue = plan(all, 'queue');
   expect(queue).toMatchObject({ core: true, web: true, desktop: true, server: true, e2e: true });
   const runners = (portable: string) => JSON.parse(portable).map((platform: { runner: string; target?: string }) => platform.target ?? platform.runner);
-  expect(runners(queue.portable)).toEqual(['ubuntu-22.04', 'macos-15']);
+  expect(runners(queue.portable)).toEqual(['ubuntu-22.04']);
   const warm = plan(all, 'warm');
   expect(warm).toMatchObject({ core: true, web: true, desktop: true, server: true, e2e: true, stress: true });
   // Intel macOS is cross-built on Apple Silicon: no portable leg waits for an Intel runner.
@@ -236,18 +236,20 @@ test('a pull request runs only the Linux checks and leaves the rest to the merge
   expect(plan(affectedChecks(['README.md']), 'pr')).toMatchObject({ ...none, e2e: false, size: false });
 });
 
-test('the merge queue runs every check the changes select, on every pull request platform', () => {
+test('the merge queue runs every check the changes select, on Linux x64 and Windows', () => {
   const queue = plan(affectedChecks(['unknown']), 'queue', true);
   expect(queue).toMatchObject({ ...allChecks, telemetry: false, e2eTypes: false, e2e: true, nativeWindows: true });
-  expect(JSON.parse(queue.coreRunners).map((runner: { os: string }) => runner.os)).toEqual(['ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-2025', 'macos-15']);
-  expect(JSON.parse(queue.portable)).toHaveLength(2);
+  expect(JSON.parse(queue.coreRunners).map((runner: { os: string }) => runner.os)).toEqual(['ubuntu-24.04', 'windows-2025']);
+  expect(JSON.parse(queue.portable).map((platform: { id: string }) => platform.id)).toEqual(['linux-x64']);
 });
 
-test('the merge queue runs the core suite without the Intel Mac; main, releases and manual runs keep it', () => {
+test('the merge queue runs the core suite without a Mac or arm64 runner; main, releases and manual runs keep them', () => {
   const all = affectedChecks(['packages/core/src/main.ts']);
   const runners = (mode: 'queue' | 'warm' | 'full') => JSON.parse(plan(all, mode).coreRunners).map((runner: { os: string }) => runner.os);
-  expect(runners('queue')).toEqual(['ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-2025', 'macos-15']);
-  for (const mode of ['warm', 'full'] as const) expect(runners(mode)).toEqual([...runners('queue'), 'macos-15-intel']);
+  expect(runners('queue')).toEqual(['ubuntu-24.04', 'windows-2025']);
+  for (const mode of ['warm', 'full'] as const) expect(runners(mode)).toEqual(['ubuntu-24.04', 'ubuntu-24.04-arm', 'windows-2025', 'macos-15', 'macos-15-intel']);
+  // A pull request's protection inputs still reach both queue runners.
+  expect(JSON.parse(plan(all, 'pr', true).coreRunners).map((runner: { os: string }) => runner.os)).toEqual(runners('queue'));
   // ci.yml names each core job after its runner: `Core tests (macOS x64)`.
   expect(JSON.parse(plan(all, 'full').coreRunners).map((runner: { name: string }) => runner.name))
     .toEqual(['Linux x64', 'Linux arm64', 'Windows x64', 'macOS arm64', 'macOS x64']);

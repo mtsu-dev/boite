@@ -3,6 +3,7 @@ import { mount, unmount } from 'svelte';
 import App from '../App.svelte';
 import { store } from '../lib/store.svelte';
 import { closeTour } from '../lib/onboarding.svelte';
+import { addedOnly } from '../lib/composer-size';
 
 /**
  * Where the engine sizes the box itself (`field-sizing: content`), a keystroke
@@ -101,9 +102,10 @@ test('without field-sizing a key that adds text the box still fits lays out noth
   vi.spyOn(CSS, 'supports').mockImplementation(((...args: string[]) => args[0] === 'field-sizing' ? false : supports(...args)) as typeof CSS.supports);
   const field = await openComposer();
   let tall = 40;
+  let height = 40;
   Object.defineProperty(field, 'scrollHeight', { configurable: true, get: () => tall });
-  Object.defineProperty(field, 'clientHeight', { configurable: true, get: () => 40 });
-  Object.defineProperty(field, 'offsetHeight', { configurable: true, get: () => 40 });
+  Object.defineProperty(field, 'clientHeight', { configurable: true, get: () => height });
+  Object.defineProperty(field, 'offsetHeight', { configurable: true, get: () => height });
   const heights: string[] = [];
   const style = field.style;
   const set = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'height')?.set;
@@ -124,9 +126,25 @@ test('without field-sizing a key that adds text the box still fits lays out noth
   tall = 60;
   await key('hello\nw');
   expect(heights).toEqual(['auto', '60px']);
+  // At the eight-line cap the box scrolls, with no further height writes.
+  heights.length = 0;
+  height = 176;
+  tall = 400;
+  await key('hello\nworld');
+  expect(heights).toEqual([]);
   // A deletion can shrink it, so it is measured from scratch.
   heights.length = 0;
   tall = 40;
   await key('hello');
   expect(heights).toEqual(['auto', '40px']);
+});
+
+test('only an edit that added characters and removed none counts as growing', () => {
+  expect(addedOnly('the quick', 'the quick b')).toBe(true);
+  expect(addedOnly('the quick', 'the q!uick')).toBe(true);
+  expect(addedOnly('the quick', 'the quick\n')).toBe(true);
+  expect(addedOnly('the quick', 'the quic')).toBe(false);
+  expect(addedOnly('the quick', 'the brown fox')).toBe(false);
+  expect(addedOnly('the quick', 'the quick')).toBe(false);
+  expect(addedOnly('', 'a')).toBe(true);
 });

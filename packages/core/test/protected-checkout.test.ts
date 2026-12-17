@@ -1,10 +1,40 @@
 import { expect, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs';
+import * as promises from 'node:fs/promises';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { captureExecutionPolicy } from '../src/execution-policy.ts';
 import { ProtectedCheckout } from '../src/platform/protected-checkout.ts';
+import { thrown } from './settle.ts';
+
+test.each([false, true])('a busy scratch directory is retried after revocation and reports a persistent lock (locked: %s)', async locked => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-private-exit-')));
+  const checkout = join(root, 'project');
+  mkdirSync(checkout);
+  const view = new ProtectedCheckout(captureExecutionPolicy({
+    scope: { kind: 'job', id: 'exit', associationId: 'fixture', grantRevision: 1 },
+    checkout, credentialPaths: [], expiresAt: Date.now() + 60_000,
+  }), root);
+  const remove = fs.rmSync;
+  const retry = promises.rm;
+  const lock = spyOn(promises, 'rm').mockImplementation(async (path, options) => {
+    if (locked && path === view.scratch) throw Object.assign(new Error('still locked'), { code: 'EBUSY' });
+    await retry(path, options);
+  });
+  const busy = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
+    if (path === view.scratch) throw Object.assign(new Error('directory still held'), { code: 'EBUSY' });
+    remove(path, options);
+  });
+  try {
+    const closing = view.closeAfterExit();
+    expect(() => view.flush()).toThrow('private view is closed');
+    if (locked) expect(await thrown(closing)).toThrow('directory still held');
+    else await closing;
+    expect(lock.mock.calls.filter(([path]) => path === view.scratch)).toHaveLength(locked ? 20 : 1);
+    expect(existsSync(view.scratch)).toBe(locked);
+  } finally { busy.mockRestore(); lock.mockRestore(); rmSync(root, { recursive: true, force: true }); }
+});
 
 test('a temporary directory alias produces a canonical private checkout without exposing secrets', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-private-alias-')));

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { coreFiles, coreShards, parseShard, runnerKey } from '../../../scripts/ci/core-shards.ts';
-import { announce, failedTests, namePattern, quarantined } from '../../../scripts/ci/flaky.ts';
+import { announce, announceFlaky, namePattern, ranAgain, retries } from '../../../scripts/ci/flaky.ts';
 import { buildLauncher } from './build-launcher.ts';
 
 // Fresh processes avoid reusing native runtime state between test files.
@@ -106,14 +106,17 @@ async function runFile(file: string) {
   for (const field of ['pass', 'skip', 'fail'] as const) {
     totals[field] += Number(first.output.match(new RegExp(`(?:^|\\n)\\s*(\\d+) ${field}\\s*(?:\\n|$)`))?.[1] ?? 0);
   }
-  // A known flaky test gets one more run on its own (scripts/ci/quarantine.json).
+  // A known flaky test gets one more run on its own (scripts/ci/quarantine.json);
+  // in the merge queue, so does any failed test bun named (scripts/ci/flaky.ts).
   const retry = first.code !== 0 && !first.overdue && !halted
-    ? quarantined(failedTests(first.output), [resolve(core, 'test', file)])
+    ? retries(first.output, [resolve(core, 'test', file)])
     : undefined;
   if (retry) {
     announce(retry);
     const second = await attempt(file, ['-t', namePattern(retry)]);
-    if (second.code === 0) {
+    // bun exits 0 when the pattern selects only some of them: each must have run again.
+    if (second.code === 0 && ranAgain(second.output, retry, [resolve(core, 'test', file)])) {
+      announceFlaky(retry);
       totals.fail -= retry.length;
       totals.pass += retry.length;
       retried.push(...retry.map(entry => `${file} > ${entry.test}`));
@@ -141,5 +144,6 @@ try {
 }
 
 console.log(`\nCore: ${totals.pass} pass, ${totals.skip} skip, ${totals.fail} fail; ${completed}/${files.length} files; ${((performance.now() - started) / 1000).toFixed(2)} s`);
+if (retried.length) console.log(`Passed on retry:\n${retried.join('\n')}`);
 if (failures.length) console.error(`Failed files:\n${failures.join('\n')}`);
 process.exitCode = interrupted ? 130 : failures.length ? 1 : 0;

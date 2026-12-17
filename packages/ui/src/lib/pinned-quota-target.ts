@@ -1,7 +1,9 @@
-import { subscriptionProxyOf, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
+import { DSH_GATEWAY_POOL, DSH_PROVIDER_ID, subscriptionProxyOf, subscriptionProxyOnly, type AccountQuota, type ProviderSummary, type Settings } from '@boite/contracts';
 
 /** The upstream route wins over names inside it: openrouter/anthropic/claude is OpenRouter. */
 function gatewayProvider(model: string | null, provider: Pick<ProviderSummary, 'id' | 'protocol'>): string | null {
+  // DeepSeek Harness spends one route of Douane's OpenCode Go pool, whatever model it names.
+  if (provider.id === DSH_PROVIDER_ID) return DSH_GATEWAY_POOL;
   let route = model?.trim().toLowerCase() ?? '';
   while (/^(douane|cliproxyapi)\//.test(route)) route = route.slice(route.indexOf('/') + 1);
   const slash = route.indexOf('/');
@@ -25,6 +27,8 @@ export function pinnedQuotaRows(
 ): AccountQuota[] {
   if (!choice || !provider || choice.providerId !== provider.id) return [];
   const proxy = subscriptionProxyOf(settings, provider);
+  // A provider with no sign-in of its own has no reading but its gateway's.
+  if (!proxy && subscriptionProxyOnly(provider)) return [];
   const openCode = provider.id === 'opencode' || provider.id === 'opencode-v2';
   // OpenCode also serves its own catalog while a gateway is configured.
   const gatewayModel = /^(douane|cliproxyapi)\//i.test(choice.model?.trim() ?? '');

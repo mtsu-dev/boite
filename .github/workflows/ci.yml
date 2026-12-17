@@ -59,6 +59,9 @@ concurrency:
 
 env:
   CARGO_BUILD_JOBS: 8
+  # In the merge queue a failed test that its runner names runs once more;
+  # elsewhere only the quarantined ones do (docs/internals/ci.md#run-modes-and-platforms).
+  BOITE_TEST_RETRY: ${{ github.event_name == 'merge_group' && 'failed' || 'quarantined' }}
 
 jobs:
   # The plan alone gates the other jobs; the repository checks run beside them.
@@ -110,6 +113,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          fail-on-scopes: runtime, development, unknown
+          fail-on-severity: low
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
@@ -167,9 +178,9 @@ jobs:
   # `shards`, not a matrix: a skipped job then reports its own fixed name
   # (docs/internals/ci.md#check-names). Each runs when coreRunners lists its
   # label; the quotes keep `ubuntu-24.04` from matching `ubuntu-24.04-arm`. The
-  # merge queue leaves out the Intel Mac. For isolated test edits queueCoreTests
-  # narrows Windows and Arm shards (an empty shard keeps all its files). PRs run Linux x64, plus
-  # Windows and its native fixtures for protection inputs.
+  # merge queue leaves out both Macs and Linux arm64. Isolated test edits
+  # narrow only the Windows shards (queueCoreTests). Pull requests run Linux
+  # x64, plus Windows and its native fixtures for protection inputs.
   core-linux-x64-1:
     name: Core tests (Linux x64) 1/2
     needs: changes

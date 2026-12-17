@@ -1,20 +1,20 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { BrowserPage, freePort } from './lib/cdp';
-import { startDevUi } from './lib/ui';
+import { BrowserPage } from './lib/cdp';
+import { suiteUi } from './lib/suite-ui.ts';
+
+const ui = suiteUi();
 
 test('goals and loops accept pasted images in existing threads and drafts on desktop and phone', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     for (const [kind, phone, draft] of [['goal', false, false], ['goal', true, true], ['loop', true, false], ['loop', false, true]] as const) {
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: phone ? 844 : 900, deviceScaleFactor: 1, mobile: phone });
-      await page.evaluate(`import('/src/lib/store.svelte.ts').then(async ({store}) => {
+      await page.evaluate(`(async () => { const { store } = globalThis.__boiteTest;
         store.error = null;
         ${draft ? 'store.startDraft(store.projects[0].id);' : "await store.open('t-trace');"}
-      })`);
+      })()`);
       await page.waitFor('document.querySelector("[data-testid=composer-input]")');
       const prompt = kind === 'goal' ? '/goal Match the reference' : '/loop 2 Check the reference';
       await page.type('[data-testid=composer-input]', prompt);
@@ -30,9 +30,9 @@ test('goals and loops accept pasted images in existing threads and drafts on des
       })()`);
       await page.waitFor('document.querySelector("[data-testid=composer-attachment]")');
       await page.click('[data-testid=composer-send]');
-      await page.waitFor(`import('/src/lib/store.svelte.ts').then(({store}) => store.openThread?.activity?.${kind}?.status === 'complete')`);
-      expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => store.error)`)).toBeNull();
-      const sent = await page.evaluate<{ id: string; images: number }[]>(`import('/src/lib/store.svelte.ts').then(({store}) => store.openThread.messages.filter(m => m.role === 'user' && m.parts.some(p => p.type === 'text' && p.text.includes('the reference') && p.activity?.kind === '${kind}')).map(m => ({ id: m.id, images: m.parts.filter(p => p.type === 'image').length })))`);
+      await page.waitFor(`globalThis.__boiteTest.store.openThread?.activity?.${kind}?.status === 'complete'`);
+      expect(await page.evaluate(`globalThis.__boiteTest.store.error`)).toBeNull();
+      const sent = await page.evaluate<{ id: string; images: number }[]>(`globalThis.__boiteTest.store.openThread.messages.filter(m => m.role === 'user' && m.parts.some(p => p.type === 'text' && p.text.includes('the reference') && p.activity?.kind === '${kind}')).map(m => ({ id: m.id, images: m.parts.filter(p => p.type === 'image').length }))`);
       expect(sent.map(message => message.images)).toEqual(kind === 'goal' ? [1] : [1, 0]);
       const bubble = `[data-mid="${sent[0]!.id}"]`;
       await page.waitFor(`document.querySelector(${JSON.stringify(bubble)})`);
@@ -51,15 +51,13 @@ test('goals and loops accept pasted images in existing threads and drafts on des
       await page.click('[data-testid=image-viewer-close]');
       await page.waitFor('!document.querySelector("[data-testid=image-viewer]")');
     }
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('pasted images have linked references and a preview that leaves the composer usable', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.type('[data-testid=composer-input]', 'Compare these screens: ');
     for (const title of ['Checkout settings', 'Payment methods']) {
@@ -150,17 +148,14 @@ test('pasted images have linked references and a preview that leaves the compose
     expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 90_000);
 
 test('a pasted image shows at once as a loading tile, the box keeps taking keys and Send waits for the read', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
-    await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => store.open('t-trace'))`);
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    await page.evaluate(`globalThis.__boiteTest.store.open('t-trace')`);
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.type('[data-testid=composer-input]', 'Look at');
     // A slow read, as on a big picture or a weak machine: nothing is read until the test lets it.
@@ -174,7 +169,7 @@ test('a pasted image shows at once as a loading tile, the box keeps taking keys 
       ctx.fillStyle = '#182534'; ctx.font = '32px sans-serif'; ctx.fillText('Slow picture', 40, 80);
       window.slowPicture = await new Promise(resolve => canvas.toBlob(resolve));
     })()`);
-    const before = await page.evaluate<number>(`import('/src/lib/store.svelte.ts').then(({store}) => store.openThread.messages.length)`);
+    const before = await page.evaluate<number>(`globalThis.__boiteTest.store.openThread.messages.length`);
     // The paste and the checks run in one task: the tile and the reference are there before anything is read.
     const pasted = await page.evaluate<{ tiles: number; loading: number; value: string }>(`(() => {
       const transfer = new DataTransfer(); transfer.items.add(new File([window.slowPicture], 'slow.png', { type: 'image/png' }));
@@ -192,26 +187,24 @@ test('a pasted image shows at once as a loading tile, the box keeps taking keys 
     expect(await page.evaluate('document.querySelector("[data-testid=composer-input]").value')).toBe('Look at [Image 1] and tell me');
     await page.evaluate(`document.querySelector('[data-testid=composer-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
     await page.waitFor('document.querySelector("[data-testid=composer-send][data-waiting]")');
-    expect(await page.evaluate<number>(`import('/src/lib/store.svelte.ts').then(({store}) => store.openThread.messages.length)`)).toBe(before);
+    expect(await page.evaluate<number>(`globalThis.__boiteTest.store.openThread.messages.length`)).toBe(before);
     for (const phone of [false, true]) {
       await page.send('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1280, height: phone ? 844 : 900, deviceScaleFactor: 1, mobile: phone });
       await page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await page.screenshot(join(import.meta.dir, '.artifacts', `image-loading-${phone ? 'phone' : 'desktop'}.png`));
     }
     await page.evaluate('window.releaseReads()');
-    await page.waitFor(`import('/src/lib/store.svelte.ts').then(({store}) => store.openThread.messages.some(m => m.role === 'user' && m.parts.some(p => p.type === 'text' && p.text === 'Look at [Image 1] and tell me') && m.parts.filter(p => p.type === 'image').length === 1))`);
+    await page.waitFor(`globalThis.__boiteTest.store.openThread.messages.some(m => m.role === 'user' && m.parts.some(p => p.type === 'text' && p.text === 'Look at [Image 1] and tell me') && m.parts.filter(p => p.type === 'image').length === 1)`);
     expect(await page.evaluate('document.querySelector("[data-testid=composer-input]").value')).toBe('');
-    expect(await page.evaluate(`import('/src/lib/store.svelte.ts').then(({store}) => store.error)`)).toBeNull();
+    expect(await page.evaluate(`globalThis.__boiteTest.store.error`)).toBeNull();
     expect(page.errors()).toEqual([]);
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('the list keeps to its bottom when the image preview closes and opens again before the next frame', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.evaluate(`(async () => {
       const canvas = document.createElement('canvas'); canvas.width = 960; canvas.height = 540;
@@ -246,16 +239,13 @@ test('the list keeps to its bottom when the image preview closes and opens again
     expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 60_000);
 
 test('the paint layer breaks lines where the box does at a fractional width', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     // A command keeps the paint layer over the box, as an image reference does.
     await page.type('[data-testid=composer-input]', '/goal');
@@ -286,15 +276,13 @@ test('the paint layer breaks lines where the box does at a fractional width', as
     expect(lines.box, `no line ended in the first half of a pixel: ${lines.widths.join(', ')}`).toBe(1);
     expect(lines.paint).toBe(1);
     expect(lines.paintWidth).toBe(lines.boxWidth);
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 60_000);
 
 test('a full attachment strip stays one row and folds the rest behind a +N tile', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.evaluate(`(async () => {
       const transfer = new DataTransfer();
@@ -374,16 +362,13 @@ test('a full attachment strip stays one row and folds the rest behind a +N tile'
     expect(page.errors()).toEqual([]);
   } finally {
     await page?.close();
-    await server.close();
   }
 }, 90_000);
 
 test('fifty pasted screenshots fit one turn, shown on desktop and phone', async () => {
-  const port = await freePort();
-  const server = await startDevUi(port);
   let page: BrowserPage | undefined;
   try {
-    page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
+    page = await BrowserPage.launch({ url: `${ui.origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
     await page.waitFor('document.querySelector("[data-testid=composer-input]")');
     await page.type('[data-testid=composer-input]', 'Fifty problems, one screenshot each ');
     // Phone and desktop captures of a chat, noisy enough to weigh a few MB as PNG, all in one paste.
@@ -410,11 +395,11 @@ test('fifty pasted screenshots fit one turn, shown on desktop and phone', async 
       }
       document.querySelector('[data-testid=composer-input]').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
     })()`, 180_000);
-    const heldNow = `import('/src/lib/store.svelte.ts').then(({ store }) => {
+    const heldNow = `(() => { const { store } = globalThis.__boiteTest;
       const state = Object.values(store.composerStates).find(one => one.attachments.length > 0);
       return { count: state?.attachments.length ?? 0, total: state?.attachments.reduce((sum, one) => sum + Math.floor(one.data.length * 3 / 4), 0) ?? 0, error: store.error };
-    })`;
-    await page.waitFor(`${heldNow}.then(held => held.count === 50 || held.error)`, 240_000);
+    })()`;
+    await page.waitFor(`(held => held.count === 50 || held.error)(${heldNow})`, 240_000);
     const held = await page.evaluate<{ count: number; total: number; error: string | null }>(heldNow);
     expect(held.error).toBeNull();
     expect(held.count).toBe(50);
@@ -430,5 +415,5 @@ test('fifty pasted screenshots fit one turn, shown on desktop and phone', async 
       await page.screenshot(join(import.meta.dir, '.artifacts', `fifty-images-${phone ? 'phone' : 'desktop'}.png`));
     }
     expect(page.errors()).toEqual([]);
-  } finally { await page?.close(); await server.close(); }
+  } finally { await page?.close(); }
 }, 600_000);

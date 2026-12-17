@@ -93,6 +93,12 @@ export class PushStream {
     this.#off = this.cdp.on('Page.screencastFrame', (params, session) => { if (session === sessionId) this.#frame(params); });
     await this.#startScreencast(1);
     if (!this.#started) await this.still();
+    // A replacement target can have no surface yet. An idle page may never
+    // draw again, so retry once and let the viewer reconnect if still blank.
+    if (this.closed || this.#started) return;
+    await Bun.sleep(REFRESH_MS);
+    if (!this.#started) await this.still();
+    if (!this.closed && !this.#started) throw new Error('the browser did not provide a first picture');
   }
 
   /** Where the pictures go; those that waited go first. */
@@ -103,6 +109,7 @@ export class PushStream {
 
   #push(picture: Picture): void {
     if (this.closed) return;
+    this.#started = true;
     if (this.#take) { this.#take(picture); return; }
     // Dropped frames must still release Chromium.
     if (this.#output.length >= VIEWER_OUTPUT_LIMIT) { picture.ack(); return; }
@@ -129,7 +136,6 @@ export class PushStream {
   #frame(frame: Record<string, unknown>): void {
     const session = this.#session;
     if (this.closed || !session || typeof frame.data !== 'string') return;
-    this.#started = true;
     // The same picture again shows nothing new: Chromium draws one on every screencast of the tab for a
     // still any viewer takes. Taken for a burst, two viewers of a page at rest would take stills for each other.
     const repeat = frame.data === this.#lastData;

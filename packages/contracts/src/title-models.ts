@@ -18,6 +18,8 @@ export const TITLE_MODEL_DEFAULTS: Readonly<Record<string, TitleModelRule>> = {
   claude: { families: [/(?:^|-)haiku(?:-|$)/i], fallback: 'haiku' },
   codex: { families: [/-luna$/i, /-mini$/i], fallback: 'gpt-6-luna' },
   opencode: { families: [], fallback: 'openai/gpt-6-luna' },
+  // DeepSeek Harness has one model, its only Douane route (`DSH_GATEWAY_ROUTE`).
+  dsh: { families: [], fallback: 'opencode_go/deepseek-v4.1-flash' },
 };
 
 /** A provider of another id on the same agent takes that agent's defaults. */

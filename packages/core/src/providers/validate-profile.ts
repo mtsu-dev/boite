@@ -106,10 +106,10 @@ export function checkProfiles(value: unknown, file: string, protocol: Protocol):
     }
     // Only these drivers launch the program with the descriptor's arguments after
     // it, which is what `node <script>` needs; the SDK and app-server drivers do not.
-    if (protocol !== 'pi' && protocol !== 'acp') {
+    if (protocol !== 'pi' && protocol !== 'dsh' && protocol !== 'acp') {
       profiles[os]!.executable.forEach((candidate, index) => {
         if (candidate.kind === 'npm') {
-          reject(file, `profiles.${os}.executable[${index}].kind`, 'path or file for this protocol', `an npm candidate needs the pi or acp protocol, not ${protocol}`);
+          reject(file, `profiles.${os}.executable[${index}].kind`, 'path or file for this protocol', `an npm candidate needs the pi, dsh or acp protocol, not ${protocol}`);
         }
       });
     }

@@ -17,6 +17,7 @@ with the account you already pay for, and shows its work in one app.
 | [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/installation) | Nous Research | Install it yourself | Install it yourself | From Boite, by choosing a model and its key |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe#installation) | Mistral AI | Install it yourself | Install it yourself | From Boite, in a browser or with a Vibe key |
 | [pi](https://github.com/earendil-works/pi) | Earendil Works | Install it yourself | Install it yourself | Type `/login` in Boite's sign-in terminal |
+| [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) | DeepSeek | Use a connected Linux or Mac host | Install it yourself | OpenCode Go in Douane |
 
 ## Connect an agent
 
@@ -56,6 +57,7 @@ individual switches.
 | Hermes Agent | Yes | No | Yes | No | No | No |
 | Mistral Vibe | Yes | No | Yes | No | No | No |
 | pi | On models that read images | No | No | Yes | Yes | Yes |
+| DeepSeek Harness | Yes | Yes | Yes | Yes | Yes | Yes |
 
 - On a pi model that takes text only, you can still attach other files. If
   you switch to that model with an image in your draft, or add an image while
