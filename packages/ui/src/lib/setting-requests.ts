@@ -5,7 +5,7 @@
  * are in `packages/contracts/src/setting-requests.ts`, the core's cards in
  * `packages/core/src/threads/cards.ts`.
  */
-import { COORDINATION_REACH, EXPERIMENT_STAGES, REQUESTABLE_SETTINGS, TRANSCRIPT_MODES, experimentOf, experimentOfSetting, isExperimentId, settingExperimentKey, type AutoCompactMoment, type ExperimentalSetting, type ProviderSummary, type RequestableKey, type RequestableSetting, type SettingAsk, type SettingCardAsk } from '@boite/contracts';
+import { COORDINATION_REACH, EXPERIMENT_STAGES, REQUESTABLE_SETTINGS, TRANSCRIPT_MODES, experimentOf, experimentOfSetting, isExperimentId, settingExperimentKey, storageCleanupOf, type StorageCleanup, type AutoCompactMoment, type ExperimentalSetting, type ProviderSummary, type RequestableKey, type RequestableSetting, type SettingAsk, type SettingCardAsk } from '@boite/contracts';
 import { experimentCopy } from './experiment-copy';
 import { movedTo, settingsDestination, type SettingsTab } from './settings-tabs';
 import { formatLocale } from './i18n.svelte';
@@ -101,6 +101,7 @@ export function settingHelp(key: RequestableKey): string | null {
     threadDoneRetentionDays: [s.archived.doneRetentionHint],
     threadDeletionRetentionDays: [s.deleted.retentionHint],
     transcriptStorage: [s.transcripts.help],
+    storageCleanup: [worktrees.cleanupHint, worktrees.keepWhenHint, worktrees.idleDaysHint, worktrees.scratchFoldersHint],
     worktreeStorage: [`${worktrees.storageProject}: ${worktrees.storageProjectHint} .boite/worktrees`, `${worktrees.storageShared}: ${worktrees.storageSharedHint}`, worktrees.storageNewOnly],
     focusGuard: [effects.focusGuard],
     muteAgents: [effects.muteAgents],
@@ -158,6 +159,16 @@ export function settingValueText(key: RequestableKey, value: unknown, providers:
   if (key === 'worktreeStorage') {
     const directory = typeof object.directory === 'string' ? object.directory : null;
     return object.mode === 'shared' && directory !== null ? fill(words.worktreeShared, { dir: directory }) : words.worktreeProject;
+  }
+  if (key === 'storageCleanup') {
+    const cleanup = storageCleanupOf({ storageCleanup: object as Partial<StorageCleanup> as StorageCleanup });
+    const worktrees = strings.settings.worktrees;
+    return fill(words.cleanupSummary, {
+      keep: cleanup.worktreeKeepWhen === 'any-local-files' ? worktrees.keepAnyFile : worktrees.keepUncommitted,
+      idle: String(cleanup.worktreeIdleDays),
+      folders: cleanup.scratchFolders.length === 0 ? words.none : cleanup.scratchFolders.join(', '),
+      scratch: String(cleanup.scratchAfterDays),
+    });
   }
   if (key === 'titleModel' && typeof object.model === 'string') {
     const provider = providers.find((entry) => entry.id === object.providerId);

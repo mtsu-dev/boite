@@ -556,6 +556,10 @@ boite projects add <folder> [--name <name>] [--machine <name>]
                                  machine or another of the group
 boite projects archive|unarchive|remove <project>
                                  the owner's; removing leaves the folder on disk
+boite projects recoveries        files kept after a worktree removal, owner only
+boite projects cleanup [apply]   what the worktree and scratch cleanup would
+                                 delete and why the rest stays; apply does it.
+                                 Owner only
 boite threads [list] [--project <p>] [--archived]
                                  the threads you may see and their machine
 boite thread show <id>           state, pending questions and permissions, last answer

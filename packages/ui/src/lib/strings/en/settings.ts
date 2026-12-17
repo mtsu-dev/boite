@@ -483,7 +483,7 @@ export const strings = {
       storageInvalid: 'Enter an absolute folder path on the machine that runs your agents.',
       storageSaveFailed: 'Could not save the storage location. Check the path and connection, then try again.',
       heading: 'Worktrees',
-      intro: 'A worktree is a copy of the project on its own branch, so a conversation works without touching your checkout. It stays on disk after its conversation is archived. Removing one deletes the folder and its branch.',
+      intro: 'A worktree is a copy of the project on its own branch, so a conversation works without touching your checkout. Boite deletes it once nothing would be lost (Cleanup below). Removing one here deletes the folder and its branch.',
       show: 'Show worktrees',
       noProject: 'No git project on this machine.',
       empty: 'No worktree left.',
@@ -497,7 +497,23 @@ export const strings = {
       archivedThread: 'conversation archived: "{title}"',
       heldHint: 'A conversation works here: archive it first',
       forceTitle: 'Remove {name} anyway?',
-      forceBody: 'It has {reasons}. Removing it deletes the folder and its branch, and that work is lost.'
+      forceBody: 'It has {reasons}. Removing it deletes the folder and its branch, and that work is lost.',
+      cleanup: 'Cleanup',
+      cleanupHint: 'Once a conversation or subagent is finished, Boite deletes its worktree when no work would be lost. A merged branch goes with it; other branches stay and the next message restores the folder.',
+      keepWhen: 'Keep a worktree that has',
+      keepUncommitted: 'Uncommitted changes',
+      keepAnyFile: 'Any local file',
+      keepWhenHint: 'Uncommitted changes: ignored files such as node_modules or build output do not keep it. Any local file: ignored files keep it too.',
+      idleDays: 'Retire unused worktrees after',
+      idleDaysHint: 'A conversation still open but idle this long loses its worktree folder; its branch stays and its next message restores it. 0 never retires.',
+      days: 'days',
+      scratchFolders: 'Scratch folders',
+      scratchFoldersHint: 'One absolute folder per line. Boite deletes what sits directly inside once it has been untouched long enough, unless a conversation, a process or unpushed git work is in it.',
+      scratchDays: 'Delete scratch after',
+      scratchKeep: 'Never delete',
+      scratchKeepHint: 'Folder names inside a scratch folder, one per line.',
+      cleanupInvalid: 'Check the values: days from 0 to 3650 (1 for scratch), absolute folders, names without a slash.',
+      cleanupSaveFailed: 'Could not save the cleanup settings. Check the values and connection, then try again.'
     },
   }
 } as const;

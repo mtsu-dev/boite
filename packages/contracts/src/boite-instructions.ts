@@ -142,7 +142,7 @@ export const BOITE_INSTRUCTION_BLOCKS = [
   { id: 'every.shortAnswers', group: 'every', editable: true, text: SHORT_ANSWERS },
 
   { id: 'agent.intro', group: 'agent', editable: true, text: 'You run in Boite: Markdown chat on desktop and phone, with a panel and process tracing. `boite help` lists commands.' },
-  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops.' },
+  { id: 'agent.where', group: 'agent', editable: true, text: '`boite where` shows cwd/project/branch. Stay in the checkout. Use a wait command or completion event. Avoid sleep loops. Delete scratch folders you created once done.' },
   { id: 'agent.pr', group: 'agent', editable: true, text: 'Link each PR with `boite pr link <url>`, then `boite pr watch` for CI, reviews and conflicts. Do not poll.' },
   { id: 'agent.done', group: 'agent', editable: true, text: OWN_DONE },
   { id: 'agent.panel', group: 'agent', editable: true, text: 'Panel: `boite show <file>[:line]`, `boite diff`, `boite browse <url>`, `boite preview <file.html>`. Chat opens `path:line`. `boite attach <file>` (512 MB). Put `![caption](file)` alone on a line. `boite proof <output-line> <unchecked> [capture]` shares the newest command whose output holds that line.' },

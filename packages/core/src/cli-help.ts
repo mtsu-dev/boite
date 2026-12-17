@@ -26,6 +26,7 @@ export const USAGE = `usage: boite <command> [args] [--json]
   projects archive|unarchive|remove <p>
                                  the owner's; removing leaves the folder on disk
   projects recoveries            list files kept after worktree removal, owner only
+  projects cleanup [apply]       list, then remove, settled worktrees and old scratch folders, owner only
 ${CONTROL_HELP}
   attach <file>                  publish a file in chat, up to 512 MB
   proof <output-line> <unchecked> [capture]

@@ -70,6 +70,7 @@ export const strings = {
     none: 'None',
     worktreeProject: 'Inside each project',
     worktreeShared: 'In {dir}',
+    cleanupSummary: 'Keeps {keep}; retires after {idle} days; scratch {folders} after {scratch} days',
     compactAt: 'From {tokens} tokens',
     compactAny: 'At any size',
     keys: {
@@ -81,6 +82,7 @@ export const strings = {
       threadDeletionRetentionDays: 'Purge deleted conversations after',
       transcriptStorage: 'Conversation storage mode',
       worktreeStorage: 'Where new worktrees go',
+      storageCleanup: 'Worktree and scratch cleanup',
       focusGuard: 'Keep agent windows out of the foreground',
       muteAgents: 'Mute agent audio',
       coordinationReach: 'How far a conversation reaches other conversations',

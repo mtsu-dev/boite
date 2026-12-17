@@ -10,7 +10,7 @@
  */
 
 import { lstat, stat } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Project, ProjectId, ThreadId, ThreadSummary, WorktreeEntry } from '@boite/contracts';
 import type { Core } from './core.ts';
 import { folderGone, invalidParams, messageOf, refused } from './errors.ts';
@@ -62,7 +62,18 @@ interface GitRun {
  * How a branch may go once its worktree is removed: at `sha`, and with
  * `requireContainment` only while another branch holds that commit.
  */
-type BranchProof = { sha: string; branch: string | null; requireContainment?: true };
+/** `keep`: the branch stays whatever holds its commit. */
+type BranchProof = { sha: string; branch: string | null; requireContainment?: true; keep?: true };
+
+/** How `removeSettled` goes beyond its strict default. */
+export interface SettledRemoval {
+  keepBranch?: boolean;
+  dropIgnored?: boolean;
+  retiring?: readonly ThreadId[];
+}
+
+/** Where a retired checkout's commits that only its HEAD log reached are kept. */
+export const KEPT_REFS = 'refs/boite/kept';
 
 /** A default branch as `for-each-ref` reads it. */
 export interface DefaultHead { ref: string; oid: string }
@@ -283,8 +294,14 @@ export class WorktreeSweep {
    * takes no git lock, as on main). `late` is asked again as the removal takes its
    * reservation. The branch then goes only if it still points at that head
    * and no other worktree has it. Any ignored file keeps the worktree.
+   *
+   * `options.keepBranch` retires the folder alone: an unmerged head passes,
+   * its branch stays with every commit, and commits only the checkout's HEAD
+   * log holds get a ref under `refs/boite/kept/`. `options.dropIgnored`
+   * deletes ignored files instead of keeping the worktree for them.
+   * `options.retiring` names open, idle threads that give the checkout up.
    */
-  async removeSettled(project: Project, checked: CheckedWorktree, merged: { sha: string; branch: string | null } | null, late?: LateRefusal): Promise<{ branch: string | null; branchDeleted: boolean }> {
+  async removeSettled(project: Project, checked: CheckedWorktree, merged: { sha: string; branch: string | null } | null, late?: LateRefusal, options: SettledRemoval = {}): Promise<{ branch: string | null; branchDeleted: boolean }> {
     const { path } = checked;
     const listed = await this.listed(project);
     const target = listed.find((worktree) => worktree.path === path);
@@ -292,13 +309,15 @@ export class WorktreeSweep {
     if (target === undefined || changed !== null) {
       throw refused(`${path} is no longer the worktree the cleanup checked: ${changed}`, { projectId: project.id, path });
     }
-    await assertCheckoutVacant(this.core, project, target.path);
+    const retiring = options.retiring ?? [];
+    await assertCheckoutVacant(this.core, project, target.path, retiring);
     const entry = await this.describe(project, target, checked.key, await this.holders(project, listed));
     if (entry.missing) throw refused(`${path} is already gone`, { projectId: project.id, path });
     if (entry.dirty) throw refused('This worktree has uncommitted changes.', { projectId: project.id, path, dirty: true });
     const proof: BranchProof | null = merged !== null && checked.head === merged.sha ? merged : null;
-    if (entry.unmerged && proof === null) throw refused('This worktree has commits on no other branch.', { projectId: project.id, path, unmerged: true });
-    const branchDeleted = await this.detach(project, path, target, proof ?? { sha: checked.head, branch: checked.branch, requireContainment: true }, { checked, late });
+    if (entry.unmerged && proof === null && options.keepBranch !== true) throw refused('This worktree has commits on no other branch.', { projectId: project.id, path, unmerged: true });
+    const rule: BranchProof = options.keepBranch === true ? { sha: checked.head, branch: checked.branch, keep: true } : proof ?? { sha: checked.head, branch: checked.branch, requireContainment: true };
+    const branchDeleted = await this.detach(project, path, target, rule, { checked, late, dropIgnored: options.dropIgnored === true, retiring });
     return { branch: checked.branch, branchDeleted };
   }
 
@@ -320,7 +339,7 @@ export class WorktreeSweep {
    * (`branch -D`); a proof deletes it only while it still points at the
    * proved head (`update-ref -d` compares first) and no worktree has it.
    */
-  private async detach(project: Project, path: string, target: Listed, branchRule: 'force' | 'merged-only' | BranchProof, settledBy?: { checked: CheckedWorktree; late?: LateRefusal }): Promise<boolean> {
+  private async detach(project: Project, path: string, target: Listed, branchRule: 'force' | 'merged-only' | BranchProof, settledBy?: { checked: CheckedWorktree; late?: LateRefusal; dropIgnored?: boolean; retiring?: readonly ThreadId[] }): Promise<boolean> {
     // A vanished directory loses its registration to the same unforced `remove` (git 2.55 exits 0 on it).
     const removal = ['worktree', 'remove', ...(branchRule === 'force' ? ['--force'] : []), target.path];
     // Reserve immediately after the final occupancy check and hold through removal.
@@ -328,6 +347,8 @@ export class WorktreeSweep {
     // A proof comes from `removeSettled` alone, for a checkout on its branch at the proved head.
     const settled = typeof branchRule === 'string' || target.branch === null || settledBy === undefined ? null : {
       branch: target.branch, head: branchRule.sha, folder: settledBy.checked.folder,
+      dropIgnored: settledBy.dropIgnored === true,
+      keepOrphansUnder: `${KEPT_REFS}/${basename(path).replace(/[^A-Za-z0-9_-]+/g, '-') || 'worktree'}`,
     };
     const remove = () => {
       if (typeof branchRule === 'string') return git(removal);
@@ -345,13 +366,13 @@ export class WorktreeSweep {
         const changed = now === undefined ? 'git no longer lists it' : now.locked !== null ? 'git keeps it locked' : await this.changedSince(project, now, settledBy.checked);
         if (changed !== null) return { code: 1, stdout: '', stderr: `it is no longer the worktree the cleanup checked: ${changed}` };
       }
-      return withVacantCheckout(this.core, project, target.path, remove, [path], undefined, settledBy?.late);
+      return withVacantCheckout(this.core, project, target.path, remove, [path], settledBy?.retiring ?? [], settledBy?.late);
     });
     if (removed.code !== 0) {
       throw refused(`git worktree remove failed for ${path}: ${removed.stderr.trim() || `exit ${removed.code}`}`, { projectId: project.id, path });
     }
     let branchDeleted = false;
-    if (target.branch !== null) {
+    if (target.branch !== null && !(typeof branchRule !== 'string' && branchRule.keep === true)) {
       const deleted = typeof branchRule === 'string'
         ? await this.registered(project, () => this.git(project, project.path, ['branch', branchRule === 'force' ? '-D' : '-d', target.branch!]))
         : await this.deleteProvedBranch(project, target.branch, branchRule, settledBy?.late);

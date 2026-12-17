@@ -681,8 +681,14 @@ path recorded in the log, where the owner can inspect and remove them. Git
 deletes the branch only if it still points to the reserved commit. The result
 ends with
 `Worktree kept: <path> on branch <branch>, N commits beyond <base>`,
-uncommitted changes noted, and the `git merge <branch>` to run.
-Boite does not merge for the parent. A removed worktree is made again, from
+uncommitted changes noted, and the `git merge <branch>` to run; without
+uncommitted changes it adds that Boite removes the folder once the child is
+done. Boite does not merge for the parent. Retiring a child asks the
+[settled worktree cleanup](development.md#settled-worktree-cleanup) for a pass
+30 seconds later, which deletes the kept worktree's folder with no hour of
+grace unless it holds uncommitted changes; the branch stays unless its
+commits are on another branch or in a merged pull request, and the record
+reads `removed` once the branch went. A removed worktree is made again, from
 its source's current commit, if the child gets another turn. If a kept
 worktree is removed outside Boite, the next turn can reattach its surviving
 branch. Restore the branch first if it is missing too.

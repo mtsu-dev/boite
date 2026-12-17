@@ -69,6 +69,7 @@ export const fr: Translation = {
     none: 'Aucun',
     worktreeProject: 'Dans chaque projet',
     worktreeShared: 'Dans {dir}',
+    cleanupSummary: 'Garde : {keep} ; retire après {idle} jours ; temporaires {folders} après {scratch} jours',
     compactAt: 'À partir de {tokens} jetons',
     compactAny: 'Quelle que soit la taille',
     keys: {
@@ -80,6 +81,7 @@ export const fr: Translation = {
       threadDeletionRetentionDays: 'Purger les conversations supprimées après',
       transcriptStorage: 'Mode de stockage des conversations',
       worktreeStorage: 'Emplacement des nouveaux worktrees',
+      storageCleanup: 'Nettoyage des worktrees et dossiers temporaires',
       focusGuard: 'Garder les fenêtres des agents en arrière-plan',
       muteAgents: 'Couper le son des agents',
       coordinationReach: "Jusqu'où une conversation atteint les autres",
