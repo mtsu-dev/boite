@@ -93,7 +93,7 @@ export function seedHostDemo(ctx: FakeContext): void {
   const requestId = `hreq_${++ctx.seq}`;
   const card: HostAccessCard = {
     requestId, threadId: thread.id, hostId: 'h_demo1', reason: 'The data partition is 97% full: check what grew and trim the system journal.', suggestedMinutes: 15,
-    facts: { thread: 'demo-keeper', project: 'demo', uid: 1000, diskUsedPercent: 97, diskFreeBytes: 7_600_000_000, alerts: ['Data partition 97% full'], session: null },
+    facts: { thread: 'demo-keeper', project: 'demo', uid: 1000, diskUsedPercent: 97, diskFreeBytes: 7_600_000_000, alerts: ['Data partition 97% full'], alertsMore: 2, session: null },
     status: 'pending', createdAt: at - 30_000, expiresAt: at + 30 * 60_000, grant: null,
   };
   const { threadId: _threadId, ...rest } = card;

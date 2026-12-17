@@ -96,6 +96,31 @@ test('Keeper\'s request waits over the composer, runs its commands once allowed 
   expect(await page.evaluate(card('open'))).toEqual({ refuse: false, allow: false, close: true, allowFocused: false, commands: 3, changed: 0, fits: true });
   await capture('open-small-phone.png');
 
+  // The core's answer when BoiteOS refuses the revoke: not closed, the card still open with the reason.
+  await page.evaluate(`(() => {
+    const client = window.__boiteTest.workspace.active.client;
+    const call = client.call.bind(client);
+    window.__hostCall = call;
+    client.call = async (method, params) => {
+      if (method !== 'host.close') return call(method, params);
+      const { access } = await call('host.status', { threadId: params.threadId });
+      const reason = 'host access: the machine refused: the grant table is locked';
+      return { closed: false, reason, access: { ...access, grant: { ...access.grant, closeError: reason } } };
+    };
+  })()`);
+  await page.evaluate(`${visible('[data-testid="host-access-close"]')}.click()`);
+  await page.waitFor(`!!${visible('[data-testid="host-access-close-error"]')}`);
+  expect(await page.evaluate(`${visible('[data-testid="host-access-close-error"]')}.textContent`)).toContain('Could not confirm the close');
+  expect(await page.evaluate(card('open'))).toEqual({ refuse: false, allow: false, close: true, allowFocused: false, commands: 3, changed: 0, fits: true });
+  await capture('close-unconfirmed-small-phone.png');
+  await page.send('Emulation.setDeviceMetricsOverride', DESKTOP);
+  await page.waitFor(`!!${visible('[data-testid="host-access-close-error"]')}`);
+  expect(await page.evaluate(card('open'))).toEqual({ refuse: false, allow: false, close: true, allowFocused: false, commands: 3, changed: 0, fits: true });
+  await capture('close-unconfirmed-desktop.png');
+  await page.evaluate(`window.__boiteTest.workspace.active.client.call = window.__hostCall`);
+  await phone();
+  await page.waitFor(`${card('open')} !== null`);
+
   await page.evaluate(`${visible('[data-testid="host-access-close"]')}.click()`);
   await page.waitFor(`${card('closed')} !== null && !${visible('[data-testid="host-access-card"][data-state="open"]')}`);
   await page.evaluate(`${visible('[data-testid="host-access-card"][data-state="closed"]')}.scrollIntoView({ block: 'center' })`);

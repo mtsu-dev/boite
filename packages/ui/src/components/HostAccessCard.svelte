@@ -44,6 +44,8 @@
   const leftMs = $derived(grant ? Math.max(0, grant.untilUnix * 1000 - now) : 0);
   const left = $derived(elapsed(leftMs));
   const facts = $derived(shown.facts);
+  /** The alerts BoiteOS held but left out of the list. */
+  const alertsMore = $derived(Math.max(0, facts.alertsMore ?? 0));
 
   // The clock ticks every second while the grant is open; a waiting card turns to expired at its deadline.
   $effect(() => {
@@ -128,7 +130,7 @@
       {#if facts.diskUsedPercent !== null}
         <div><dt>{s.disk}</dt><dd>{fill(s.diskUsed, { used: count(facts.diskUsedPercent), free: bytes(facts.diskFreeBytes) })}</dd></div>
       {/if}
-      <div><dt>{s.alerts}</dt><dd>{#if facts.alerts.length === 0}{s.noAlerts}{:else}{#each facts.alerts as alert, index (index)}<span class="alert">{alert}</span>{/each}{/if}</dd></div>
+      <div><dt>{s.alerts}</dt><dd>{#if facts.alerts.length === 0 && !alertsMore}{s.noAlerts}{:else}{#each facts.alerts as alert, index (index)}<span class="alert">{alert}</span>{/each}{#if alertsMore}<span class="alerts-more" data-testid="host-access-alerts-more">{fill(s.alertsMore, { n: count(alertsMore) })}</span>{/if}{/if}</dd></div>
     </dl>
     <div class="segmented minutes" role="radiogroup" aria-label={s.durationLabel} data-testid="host-access-minutes">
       {#each HOST_ACCESS_MINUTES as step (step)}
@@ -149,6 +151,10 @@
       <span class="left ui-label" data-testid="host-access-left">{fill(s.left, { left })}</span>
       <span class="until ui-label">{fill(s.until, { time: dayClock(grant.untilUnix * 1000) })}</span>
     </p>
+    {#if grant.closeError}
+      <!-- BoiteOS did not confirm the close: still open, and Close now asks again. Under the clock, so a phone shows it without scrolling. -->
+      <p class="close-error ui-label" role="alert" data-testid="host-access-close-error" title={grant.closeError}><TriangleAlert size={14} strokeWidth={1.75} aria-hidden="true" />{s.closeUnconfirmed}</p>
+    {/if}
     {@render commandList()}
     <DecisionActions>
       <button type="button" class="secondary danger" data-testid="host-access-close" disabled={busy} onmousedown={keepFocus} onclick={close}><span class="ui-label">{s.closeNow}</span></button>
@@ -204,6 +210,19 @@
   .facts dd { margin: 0; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
   .mono, .argv, .tail, .changed ul { font-family: var(--font-mono); }
   .alert { color: var(--color-live); }
+  .alerts-more { color: var(--color-muted-foreground); }
+
+  /* A close BoiteOS did not confirm: the grant is still open. Worded as SecretCard's error. */
+  .close-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    color: var(--color-danger);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .close-error > :global(svg) { flex: none; margin-top: 2px; }
 
   /* Three steps share the card's width, so none runs past it on a phone. */
   .minutes { display: flex; align-self: stretch; min-width: 0; }

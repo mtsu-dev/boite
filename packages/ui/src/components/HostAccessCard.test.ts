@@ -72,6 +72,7 @@ test('pending: the reason and the facts, the suggestion picked, Refuse before Al
   expect(facts).toContain('demo');
   expect(facts).toContain('97% used');
   expect(facts).toContain('Data partition 97% full');
+  expect(query('[data-testid=host-access-alerts-more]', card).textContent).toBe('+2 more');
   expect(query('[data-testid=host-access-minutes-15]', card).getAttribute('aria-checked')).toBe('true');
   const buttons = [...card.querySelectorAll<HTMLElement>('[data-testid=host-access-refuse], [data-testid=host-access-allow]')].map(button => button.dataset.testid);
   expect(buttons).toEqual(['host-access-refuse', 'host-access-allow']);
@@ -123,4 +124,37 @@ test('open: the time left, each command with its exit and output, and Close now;
   expect(query('[data-testid=host-access-counts]', receipt).textContent).toBe('3 commands, 1 failed');
   expect(query('[data-testid=host-access-changed]', receipt).textContent).toContain('/etc/systemd/journald.conf');
   expect(receipt.querySelector('button')).toBeNull();
+});
+
+test('a close BoiteOS does not confirm keeps the card open with the error and Close now, until the grant closes', async () => {
+  const { store, timeline, deck } = await asked();
+  click('[data-testid=host-access-allow]', deck);
+  await until(() => store.hostCards[0]?.grant?.commands.filter(command => command.code !== undefined).length === 3);
+  const client = store.client as FakeClient;
+  const call = client.call.bind(client);
+  const reason = 'host access: the machine refused: the grant table is locked';
+  // The core's answer to a revoke BoiteOS refused: not closed, the card still open with the reason.
+  client.call = (async (method: string, params: unknown) => {
+    if (method !== 'host.close') return call(method as never, params as never);
+    const card = store.hostCards[0]!;
+    return { closed: false, reason, access: { ...card, grant: { ...card.grant!, closeError: reason } } };
+  }) as typeof client.call;
+  click('[data-testid=host-access-close]', deck);
+  await until(() => deck.querySelector('[data-testid=host-access-close-error]') !== null);
+  const card = query('[data-testid=host-access-card]', deck);
+  expect(card.dataset.state).toBe('open');
+  const error = query('[data-testid=host-access-close-error]', card);
+  expect(error.getAttribute('role')).toBe('alert');
+  expect(error.textContent).toContain('Could not confirm the close');
+  expect(error.title).toBe(reason);
+  expect(query('[data-testid=host-access-close]', card).hasAttribute('disabled')).toBe(false);
+  expect(timeline.querySelector('[data-testid=host-access-card][data-state=closed]')).toBeNull();
+
+  // Asked again and confirmed, the card closes and the error goes with it.
+  client.call = call;
+  click('[data-testid=host-access-close]', deck);
+  await until(() => store.hostCards.length === 0 && timeline.querySelector('[data-testid=host-access-card]') !== null);
+  const receipt = query('[data-testid=host-access-card]', timeline);
+  expect(receipt.dataset.state).toBe('closed');
+  expect(receipt.querySelector('[data-testid=host-access-close-error]')).toBeNull();
 });
