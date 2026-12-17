@@ -6,6 +6,27 @@ import { join } from 'node:path';
 import { captureExecutionPolicy } from '../src/execution-policy.ts';
 import { ProtectedCheckout } from '../src/platform/protected-checkout.ts';
 
+test('a busy scratch directory is removed after exit with the checkout already revoked', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-private-exit-')));
+  const checkout = join(root, 'project');
+  mkdirSync(checkout);
+  const view = new ProtectedCheckout(captureExecutionPolicy({
+    scope: { kind: 'job', id: 'exit', associationId: 'fixture', grantRevision: 1 },
+    checkout, credentialPaths: [], expiresAt: Date.now() + 60_000,
+  }), root);
+  const remove = fs.rmSync;
+  const busy = spyOn(fs, 'rmSync').mockImplementation((path, options) => {
+    if (path === view.scratch) throw Object.assign(new Error('directory still held'), { code: 'EBUSY' });
+    remove(path, options);
+  });
+  try {
+    const closing = view.closeAfterExit();
+    expect(() => view.flush()).toThrow('private view is closed');
+    await closing;
+    expect(existsSync(view.scratch)).toBe(false);
+  } finally { busy.mockRestore(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a temporary directory alias produces a canonical private checkout without exposing secrets', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'boite-private-alias-')));
   let view: ProtectedCheckout | undefined;
