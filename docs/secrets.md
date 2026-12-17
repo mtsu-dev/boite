@@ -8,8 +8,13 @@ files and commands the agent names until then.
 ## Paste a key into a message
 
 When Boite recognizes an API key in pasted text, **API key detected** opens
-before the paste enters your draft. Pick a lifetime (1 hour by default) and
-choose **Protect the key**. Boite replaces each recognized key with a reference
+before the paste enters your draft. Check the masked preview. The eye button
+shows one key at a time. If you paste several keys, the list shows each
+distinct value once, in the order you pasted them.
+
+Pick a lifetime (1 hour by default) and choose **Protect the key** or
+**Protect the keys**. The same lifetime applies to the whole list, up to 64
+keys per paste. Boite replaces every occurrence it recognizes with a reference
 and leaves your other words intact. The agent chooses the variable name when
 it uses the key.
 
@@ -21,9 +26,11 @@ revoke the key in **Keys for agents**.
 
 Escape or the close button discards the paste. **Paste anyway (not good)**
 inserts the original text, which can be saved on disk and sent to the agent.
-Detection covers common key formats and assignments such as `API_KEY=...`.
-It can miss keys, especially ones you type by hand. When in doubt, ask the
-agent to open a Secret Drop card.
+Boite checks common key formats, assignments such as `API_KEY=...`,
+authorization headers and some random-looking values on their own lines.
+Check the draft before sending it. A key with no distinctive format can
+look like an ordinary identifier, and typing a key bypasses the paste check.
+When in doubt, ask the agent to open a Secret Drop card.
 
 ## Give an agent a key
 

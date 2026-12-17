@@ -1745,11 +1745,47 @@ test('pasting a key waits outside the draft and undo history, then replaces just
   await waitFor(() => input().value === 'Keep this sentence');
 });
 
+test('pasted keys are previewed in order and revealed individually without entering the draft', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  const first = 'sk-' + 'sample'.repeat(5) + '1234';
+  const next = 'hf_' + 'another'.repeat(5) + '5678';
+  const raw = [first, next, first].join('\n');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  const dialog = query('[data-testid=paste-key]');
+  const keys = () => [...dialog.querySelectorAll('li code')].map(code => code.textContent);
+  expect(keys()).toEqual([expect.stringMatching(/^sk-.*1234$/), expect.stringMatching(/^hf_.*5678$/)]);
+  expect(dialog.innerHTML).not.toContain(first);
+  expect(dialog.innerHTML).not.toContain(next);
+  const buttons = dialog.querySelectorAll<HTMLButtonElement>('li button');
+  buttons[1]!.click();
+  await waitFor(() => keys()[1] === next);
+  expect(dialog.innerHTML).not.toContain(first);
+  expect(input().value).toBe('');
+  expect(JSON.stringify(store.composerStates)).not.toContain(next);
+  buttons[0]!.click();
+  await waitFor(() => keys()[0] === first && !dialog.innerHTML.includes(next));
+  window.dispatchEvent(new Event('blur'));
+  await waitFor(() => !dialog.innerHTML.includes(first));
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => input().value.includes('secret:sec_'));
+  const refs = input().value.split('\n');
+  expect(refs).toHaveLength(3);
+  expect(refs.every(ref => /^secret:sec_paste_\w+$/.test(ref))).toBe(true);
+  expect(refs[0]).toBe(refs[2]);
+  expect(refs[0]).not.toBe(refs[1]);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+  expect(pasteText(first)).toBe(false);
+  await waitFor(() => document.querySelectorAll('[data-testid=paste-key] li').length === 1);
+  expect(query('[data-testid=paste-key]').innerHTML).not.toContain(first);
+});
+
 test('Escape discards the paste and only Paste anyway inserts the original text', async ({ app: _app }) => {
   await type('Start ');
   const raw = 'API_KEY=synthetic-value';
   expect(pasteText(raw)).toBe(false);
   await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  expect(query('[data-testid=paste-key] code').textContent).toBe('••••ue');
   press('Escape');
   await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
   expect(input().value).toBe('Start ');

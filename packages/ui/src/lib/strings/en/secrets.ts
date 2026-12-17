@@ -2,8 +2,14 @@ export const strings = {
   /** Temporary secret cards: metadata only, never the value. */
   secrets: {
     detected: 'API key detected',
+    detectedMany: '{count} API keys detected',
+    showKey: 'Show key {number}',
+    hideKey: 'Hide key {number}',
+    tooMany: 'Only the first {max} keys are shown. Paste up to {max} keys at a time to protect them.',
     warning: "Agent conversations are saved in *PLAIN TEXT* on disk, and this key will be sent to the agent in *PLAIN TEXT*. You’d better protect it.",
+    warningMany: "Agent conversations are saved in *PLAIN TEXT* on disk, and these keys will be sent to the agent in *PLAIN TEXT*. You’d better protect them.",
     protect: 'Protect the key',
+    protectMany: 'Protect the keys',
     pasteAnyway: 'Paste anyway (not good)',
     failed: 'Couldn’t protect the key. Nothing was pasted. Check your connection and update Boite on the host.',
     cardLabel: 'Secret requested by the agent',

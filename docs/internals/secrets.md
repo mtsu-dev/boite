@@ -14,7 +14,11 @@ components `SecretCard.svelte` (the card and its receipt) and
 ## Protected pastes
 
 `PasteKeyDialog.svelte` intercepts a recognized text paste before native
-insertion. The client checks the link and host support with `secrets.list`
+insertion. The local detector in `lib/pasted-keys.ts` finds token formats,
+credential fields, authorization headers and standalone opaque values.
+The dialog lists masked previews in first-occurrence order. Revealing a
+value renders it locally until hidden, another reveal, window blur or close.
+The client checks the link and host support with `secrets.list`
 before sending values through `secrets.protect`. A refusal leaves the draft
 alone. Only an explicit override inserts the raw paste.
 

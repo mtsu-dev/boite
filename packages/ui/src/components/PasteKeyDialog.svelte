@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { ShieldAlert, X } from '@lucide/svelte';
-  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, type SecretLifetime } from '@boite/contracts';
+  import { Eye, EyeOff, ShieldAlert, X } from '@lucide/svelte';
+  import { SECRET_DEFAULT_LIFETIME, SECRET_LIFETIMES, SECRET_PASTE_BATCH_LIMIT, type SecretLifetime } from '@boite/contracts';
   import { onDestroy, tick } from 'svelte';
   import { Closing } from '../lib/closing.svelte';
   import { mobileOverlay } from '../lib/mobile-history';
   import { focusInitial, stepChoice, trapModalTab } from '../lib/focus';
   import { pastedKeys } from '../lib/pasted-keys';
   import type { Store } from '../lib/store.svelte';
-  import { strings } from '../lib/strings';
+  import { fill, strings } from '../lib/strings';
   import ModalScrim from './ModalScrim.svelte';
 
   let { store }: { store: Store } = $props();
@@ -19,15 +19,27 @@
   let lifetime = $state<SecretLifetime>(SECRET_DEFAULT_LIFETIME);
   let busy = $state(false);
   let error = $state('');
-  // The clipboard lives only in this callback. No component state, draft, history or RPC sees it before consent.
+  // Keep the clipboard in local callbacks. Only render a full key on explicit reveal.
   let choose: ((secure: boolean) => Promise<void>) | undefined;
+  let previews = $state.raw<string[]>([]);
+  let reveal = $state<((index: number) => string) | undefined>();
+  let revealed = $state<number | null>(null);
+  let count = $state(0);
+  const many = $derived(count > 1);
+  const tooMany = $derived(count > SECRET_PASTE_BATCH_LIMIT);
+
+  function preview(value: string) {
+    return value.length < 32 ? '••••' + value.slice(-2) : value.slice(0, 6) + '••••••••' + value.slice(-4);
+  }
 
   function close() {
     choose = undefined;
+    revealed = null;
+    reveal = undefined;
     overlay.hide();
   }
 
-  onDestroy(() => { choose = undefined; });
+  onDestroy(() => { choose = undefined; reveal = undefined; });
   $effect(() => { if (overlay.open) return mobileOverlay(close); });
   $effect(() => {
     const owner = store, thread = store.openThread?.id, draft = store.draft?.id;
@@ -48,6 +60,7 @@
     async function answer(secure: boolean) {
       if (busy) return;
       if (!current() || !keys) return close();
+      revealed = null;
       let insertion = raw;
       if (secure) {
         busy = true;
@@ -77,11 +90,15 @@
       box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
     }
     choose = answer;
+    count = keys.values.length;
+    previews = keys.values.slice(0, SECRET_PASTE_BATCH_LIMIT).map(preview);
+    reveal = i => keys.values[i]!;
+    revealed = null;
     lifetime = SECRET_DEFAULT_LIFETIME;
     busy = false;
     error = '';
     overlay.show();
-    void tick().then(() => focusInitial(protect, dialog));
+    void tick().then(() => focusInitial(tooMany ? dialog : protect, dialog));
     return true;
   }
 
@@ -95,17 +112,31 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={keydown} />
+<svelte:window onkeydowncapture={keydown} onblur={() => revealed = null} />
 {#if overlay.shown}
   <ModalScrim {overlay} portal onclose={close}>
     <div class="dialog" class:closing={overlay.closing} role="alertdialog" aria-modal="true" aria-labelledby="{id}-title"
       aria-describedby="{id}-warning" tabindex="-1" bind:this={dialog} data-testid="paste-key">
       <header>
         <ShieldAlert size={20} aria-hidden="true" />
-        <h2 id="{id}-title">{s.detected}</h2>
+        <h2 id="{id}-title">{many ? fill(s.detectedMany, { count: String(count) }) : s.detected}</h2>
         <button class="ghost icon small" type="button" aria-label={strings.common.close} onclick={close}><X size={16} /></button>
       </header>
-      <p id="{id}-warning" class="muted">{#each s.warning.split('*') as part, index}{#if index % 2}<strong>{part}</strong>{:else}{part}{/if}{/each}</p>
+      <p id="{id}-warning" class="muted">{#each (many ? s.warningMany : s.warning).split('*') as part, index}{#if index % 2}<strong>{part}</strong>{:else}{part}{/if}{/each}</p>
+      <ol>
+        {#each previews as key, i (i)}
+          {@const visible = revealed === i}
+          <li>
+            <code dir="ltr">{visible ? reveal?.(i) : key}</code>
+            <button type="button" class="ghost icon" disabled={busy}
+              aria-label={fill(visible ? s.hideKey : s.showKey, { number: String(i + 1) })}
+              onfocus={event => event.currentTarget.scrollIntoView?.({ block: 'nearest' })}
+              onclick={() => revealed = visible ? null : i}>
+              {#if visible}<EyeOff size={16} />{:else}<Eye size={16} />{/if}
+            </button>
+          </li>
+        {/each}
+      </ol>
       <div class="segmented lifetime" role="radiogroup" aria-label={s.lifetimeLabel}>
         {#each SECRET_LIFETIMES as step (step)}
           <button type="button" role="radio" class:on={lifetime === step} aria-checked={lifetime === step}
@@ -113,9 +144,10 @@
             title={s.lifetimeNotes[step]}>{s.lifetimes[step]}</button>
         {/each}
       </div>
-      {#if error}<p role="alert">{error}</p>{/if}
+      {#if tooMany}<p role="alert">{fill(s.tooMany, { max: String(SECRET_PASTE_BATCH_LIMIT) })}</p>
+      {:else if error}<p role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" class="primary" data-testid="protect-key" disabled={busy} bind:this={protect} onclick={() => choose?.(true)}>{s.protect}</button>
+        <button type="button" class="primary" data-testid="protect-key" disabled={busy || tooMany} bind:this={protect} onclick={() => choose?.(true)}>{many ? s.protectMany : s.protect}</button>
         <button type="button" class="ghost" data-testid="paste-anyway" disabled={busy} onclick={() => choose?.(false)}>{s.pasteAnyway}</button>
       </div>
     </div>
@@ -128,6 +160,7 @@
     max-height: calc(100dvh - 32px);
     overflow: auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     padding: var(--space-5);
     background: var(--overlay-surface);
@@ -141,6 +174,21 @@
   h2 { flex: 1; font-size: var(--text-md); font-weight: 600; color: var(--color-foreground); }
   p { line-height: 1.55; }
   strong { color: var(--color-foreground); }
+  ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: min(28dvh, 12rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+  li { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
+  li + li { border-top: 1px solid var(--color-border); }
+  code { flex: 1; align-self: center; font: var(--text-sm)/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-all; }
+  li button { flex: none; position: sticky; top: var(--space-1); }
   [role=alert] { color: var(--color-danger); }
   .lifetime { display: flex; min-width: 0; }
   .lifetime button { flex: 1 1 auto; padding: 0 6px; white-space: nowrap; }
@@ -149,5 +197,9 @@
     .dialog { padding: var(--space-4); }
     .lifetime { display: grid; grid-template-columns: repeat(2, 1fr); }
     .actions { flex-direction: column; }
+  }
+  @media (max-height: 640px) {
+    .dialog { gap: var(--space-2); }
+    ol { max-height: max(4rem, 18dvh); }
   }
 </style>
