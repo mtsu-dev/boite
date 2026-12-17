@@ -423,6 +423,22 @@ After a Go ahead, the mochi may propose once to move that kind of action to
 Alone, on a settings card. Refuse it and the mochi never proposes that line
 again. No card touches the Never list.
 
+### Access to this machine
+
+On BoiteOS, a mochi can ask for administrator access to the machine, to fix a
+full disk or a stuck service. It asks only when **May ask for access to this
+machine** is on in its settings; only you turn it on or off.
+
+- The request waits over the message box: why it asks, the project, how full
+  the disk is and the machine's alerts. The duration starts on what the mochi
+  suggested; pick 15, 30 or 60 minutes, then **Allow**, or **Refuse**.
+- While it is open, the card shows the time left and every command, with its
+  exit code and the end of its output. **Close now** ends the access at once.
+- Once closed, the conversation keeps a line with why it closed, how many
+  commands ran and failed, and the watched files that changed while it was
+  open.
+- A request nobody answers expires after 30 minutes.
+
 ## Connectors
 
 Connectors, in its settings, lists the [MCP servers](mcp.md) installed on its

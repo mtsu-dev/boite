@@ -68,6 +68,26 @@ commands and failures Boite saw.
 Push: a pending card asks for an answer (`questions`), without its reason; a
 closed grant that changed a watched file says which.
 
+## The app
+
+`HostAccessCard.svelte` draws the part. A pending request or an open grant
+stands over the composer (`ThreadDecision`, counted by `questionsWaiting`),
+with a line in the timeline that brings it up; once it is denied, expired,
+withdrawn or closed the timeline keeps its receipt with the reason, the
+counts and the changed entries. The store (`lib/store/requests.svelte.ts`)
+reads `host.list` on connect, merges `host.updated` (a request it has not
+seen is read whole with `host.status`, since the event carries no reason or
+facts), and answers with `host.answer` and `host.close`. Allow is never the
+focused button and the duration starts on the agent's suggestion. The switch
+is `AgentHostAccess.svelte` in the mochi's settings, saved at once.
+
+The fake client has no agents socket. On `?fake=1&host=1` it seeds Keeper,
+a mochi with the switch on, and its pending request, and answers
+`host.answer` and `host.close` with three scripted commands
+(`lib/fake-client/host-access.ts`); `host.request` stays refused there.
+`tests/e2e/host-access.test.ts` walks the three states on a desktop and a
+small phone.
+
 ## CLI
 
 ```sh
