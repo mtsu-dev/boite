@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { stateInbox, workingChildren, type PermissionRequest, type QuestionRequest, type ThreadSummary } from '@boite/contracts';
+import { stateInbox, threadState, workingChildren, type PermissionRequest, type QuestionRequest, type ThreadSummary } from '@boite/contracts';
 import { activityFeed, feedOperation, readableThreads, storeNeeds } from './activity-feed';
 
 const NOW = Date.UTC(2026, 10, 7, 12);
@@ -82,6 +82,24 @@ test('a sub-agent that failed under a parent still at work, or put away, is the 
   // A project's head counts the same row, and knows it is a failure, so it wears the failure's mark.
   expect(storeNeeds(machine.store, threads)).toEqual({ count: 1, failed: 1 });
   expect(stateInbox(threads, [], [], () => null).map(row => row.threadId)).toEqual(['bot']);
+});
+
+test('a PR wait keeps the parent delegating without hiding a failed sibling or a Done reply', () => {
+  const parent = thread('parent', { unread: true, agentDoneAt: NOW });
+  const failed = thread('failed', { parentThreadId: parent.id, status: 'error', unread: true });
+  const watching = thread('watching', { parentThreadId: parent.id, pullRequestWatches: [
+    { url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: NOW, paused: null, seen: null }
+  ] });
+  const threads = [parent, failed, watching];
+  const children = workingChildren(threads);
+  const store = { pendingQuestions: [], pendingPermissions: [], subagents: (id: string) => children.get(id as ThreadSummary['id']) ?? null };
+  expect(threadState(parent, store.subagents(parent.id))).toBe('delegating');
+  const feed = activityFeed(threads.map(thread => ({ machine: { id: 'local', store }, thread, project: undefined })));
+  expect(feed.map(row => [row.thread.id, row.section])).toContainEqual(['failed', 'needs']);
+  expect(feed.map(row => [row.thread.id, row.section])).toContainEqual(['parent', 'updates']);
+  const inbox = (rows: ThreadSummary[]) => stateInbox(rows, [], [], () => null);
+  expect(inbox(threads)).toEqual(inbox([parent, failed]));
+  expect(inbox([{ ...parent, remoteSubagents: store.subagents(parent.id) }, failed])).toEqual(inbox([parent, failed]));
 });
 
 test('a remote permission appears in Activity on the subagent that can answer it', () => {

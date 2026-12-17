@@ -2,11 +2,11 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
 import { mobileAction } from './lib/mobile.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 
 let server: { close(): Promise<void> };
 let page: BrowserPage;
-const onStore = (code: string) => page.evaluate(`import('/src/lib/store.svelte.ts').then(async ({ store }) => { ${code} })`);
+const onStore = (code: string) => page.evaluate(`(async () => { const { store } = globalThis.__boiteTest; ${code} })()`);
 async function capture(name: string) {
   await page.evaluate('document.querySelector("[data-testid=delegation-surface]")?.scrollTo(0, 0)');
   await page.settleAnimations();
@@ -27,7 +27,7 @@ async function unfoldFor(row: string): Promise<void> {
 }
 beforeAll(async () => {
   const port = await freePort();
-  server = await startDevUi(port);
+  server = await startUi(port);
   page = await BrowserPage.launch({ url: `http://127.0.0.1:${port}/?fake=1&team=1`, windowSize: { width: 1310, height: 820 } });
   await unfoldFor('[data-testid="thread-row"][data-thread-id="t-native"]');
   await page.click('[data-testid="thread-row"][data-thread-id="t-native"]');

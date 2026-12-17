@@ -204,6 +204,14 @@ test('the open conversation works while its turn runs or queues, its wake is due
   const asksWhileRunning = workingChildren([child('running', 1)]).get('parent' as ThreadId)!;
   expect(asksWhileRunning).toMatchObject({ count: 1, asking: 1, blocked: 0 });
   expect(conversationWorks({ status: 'idle' }, asksWhileRunning)).toBe(true);
+  // A PR wait stays visible but does not keep the screen lit, even across machines.
+  const watching = child('idle');
+  watching.pullRequestWatches = [{ url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: 1, paused: null, seen: null }];
+  const waits = workingChildren([watching]).get('parent' as ThreadId)!;
+  expect(waits.count).toBe(1);
+  expect(conversationWorks({ status: 'idle' }, waits)).toBe(false);
+  expect(conversationWorks({ status: 'idle' }, mergeWorkingChildren(stopped, waits))).toBe(false);
+  expect(conversationWorks({ status: 'idle' }, mergeWorkingChildren(asksWhileRunning, waits))).toBe(true);
   // One working beside one stopped, across machines: still work.
   expect(conversationWorks({ status: 'idle' }, mergeWorkingChildren(stopped, workingChildren([child('running')]).get('parent' as ThreadId)!))).toBe(true);
   // An older core's report has no `blocked`: its children count as working.

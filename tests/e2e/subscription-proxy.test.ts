@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { BrowserPage, freePort } from './lib/cdp.ts';
-import { startDevUi } from './lib/ui.ts';
+import { startUi } from './lib/ui.ts';
 import { mobileAction, openLimitsTab } from './lib/mobile.ts';
 import { pairingUrlOf, startCore } from './lib/core.ts';
 import { connect } from '../../packages/core/src/client.ts';
@@ -18,7 +18,7 @@ beforeAll(async () => {
     return new Response(`<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px system-ui;background:rgb(24,24,28);color:white;padding:20px}article{border:1px solid rgb(90,90,95);padding:20px;max-width:480px;border-radius:10px}progress{width:100%}</style><h1>Subscription quotas</h1><article><h2>Codex subscription</h2><p>Weekly allowance: 72% remaining</p><progress value="72" max="100"></progress></article><p id="route">${new URL(request.url).pathname}</p></html>`, { headers: { 'content-type': 'text/html' } });
   } });
   dashboard = `http://127.0.0.1:${gateway.port}`;
-  const port = await freePort(); server = await startDevUi(port); origin = `http://127.0.0.1:${port}`;
+  const port = await freePort(); server = await startUi(port); origin = `http://127.0.0.1:${port}`;
   page = await BrowserPage.launch({ url: `${origin}/?fake=1&open=recent`, windowSize: { width: 1280, height: 900 } });
 }, 60_000);
 afterAll(async () => { await page?.close(); await server?.close(); gateway?.stop(true); }, 30_000);

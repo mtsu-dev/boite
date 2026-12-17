@@ -10,7 +10,8 @@ import { nativeCommandPrompt } from './operations.ts';
 
 const KEY = 'background-loss:';
 const HOLD_KEY = 'background-loss-hold:';
-const WAKE_DELAY_MS = 250;
+/** How long after a loss the automatic recovery starts, unless a prompt took the notice first. Tests change it. */
+export const BACKGROUND_RECOVERY = { delayMs: 250 };
 /** A raw prompt can stand in for a task's name: masked whole first, then cut. */
 const NAME_MAX = 1200;
 
@@ -100,7 +101,7 @@ export class BackgroundLosses {
       } catch (error) {
         core.log('warn', `thread ${threadId}: background work recovery waits for the next prompt: ${messageOf(error)}`);
       }
-    }, WAKE_DELAY_MS);
+    }, BACKGROUND_RECOVERY.delayMs);
     timer.unref?.();
     this.#wakes.set(threadId, timer);
   }

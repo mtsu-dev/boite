@@ -11,6 +11,11 @@ beforeEach(async () => { h = await startTestCore(); });
 afterEach(async () => { await h.stop(); });
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/**
+ * Long beside the 100 ms settle, so the switch going off can be told apart from the rest delay on a loaded runner,
+ * and two turns that follow each other keep one hold however late the second one starts.
+ */
+const RELEASE_AFTER_MS = 1_000;
 
 test('the machine is held awake while a turn runs or is queued, not for a thread waiting for the user, and given back when work ends, the setting goes off or the core closes', async () => {
   // The harness core holds nothing (`BOITE_KEEP_AWAKE=0` in the preload): this one counts.
@@ -25,7 +30,7 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
     holds += 1;
     lose = onLost;
     return () => { releases += 1; };
-  }, 150);
+  }, RELEASE_AFTER_MS);
   expect(keeper.status()).toEqual({ held: false, available: true });
   const warnings: string[] = [];
   const warn = h.core.logs.warn.bind(h.core.logs);
@@ -40,7 +45,7 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
       h.core.journal.putThread(thread);
       h.core.bus.emit('thread.updated', thread);
     };
-    // A real turn: held from its start, through a second one that follows, until 150 ms after the last.
+    // A real turn: held from its start, through a second one that follows, until the rest delay after the last.
     const done = async (prompt: string) => {
       const turn = await owner.call('turns.start', { threadId, prompt });
       await waitFor(() => keeper.held);
@@ -60,14 +65,15 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
     expect([holds, releases]).toEqual([2, 2]);
     await pause(250);
     expect(holds).toBe(2);
-    // The setting off gives it back once the 100 ms settle ends, without the 150 ms after it, and work no longer holds.
+    // The setting off gives it back once the 100 ms settle ends, without the rest delay after it, and work no longer holds.
     status('running');
     await waitFor(() => keeper.held);
     const before = performance.now();
     h.core.settings.set({ keepAwake: false });
     await waitFor(() => !keeper.held);
-    // Under 250 ms (settle and release delay together): a loaded Windows runner took 156 ms for the settle alone.
-    expect(performance.now() - before).toBeLessThan(250);
+    // Under the rest delay alone, which settle and rest delay together exceed: a loaded Windows runner took 156 ms
+    // for the settle alone, a loaded Intel Mac 271 ms.
+    expect(performance.now() - before).toBeLessThan(RELEASE_AFTER_MS);
     expect([holds, releases]).toEqual([3, 3]);
     status('idle');
     status('running');
@@ -85,17 +91,18 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
     await pause(250);
     expect(holds).toBe(4);
     expect(warnings).toEqual(['The machine is not kept awake while agents work: the helper ended']);
-    // A machine without one: said once too, after the setting is toggled.
+    // A machine without one: said once too, after the setting is toggled. The keeper sees it off (a lost
+    // inhibitor counts as available again) before it goes back on: a toggle inside one settle is no toggle.
     refuse = true;
     h.core.settings.set({ keepAwake: false });
-    await pause(150);
+    await waitFor(() => keeper.status().available);
     h.core.settings.set({ keepAwake: true });
     await waitFor(() => warnings.length === 2);
     expect(warnings[1]).toContain('no sleep inhibitor');
     expect(keeper.status()).toEqual({ held: false, available: false });
     refuse = false;
     h.core.settings.set({ keepAwake: false });
-    await pause(150);
+    await waitFor(() => keeper.status().available);
     h.core.settings.set({ keepAwake: true });
     await waitFor(() => keeper.held);
     expect([holds, releases]).toEqual([5, 3]);
@@ -105,7 +112,8 @@ test('the machine is held awake while a turn runs or is queued, not for a thread
     expect([keeper.held, releases]).toEqual([false, 4]);
     status('idle');
   } finally { h.core.logs.warn = warn; keeper.close(); }
-});
+  // Three rest delays, two turns and a dozen settles: past bun's own 5 s default on a loaded machine.
+}, 20_000);
 
 test.skipIf(process.platform === 'win32')('a helper that cannot start is reported once and the turn goes on', async () => {
   const warnings: string[] = [];

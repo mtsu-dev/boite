@@ -1,11 +1,13 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { workingChildren } from '@boite/contracts';
 import { FakeClient } from '../lib/fake-client';
 import { Store } from '../lib/store.svelte';
 import AgentDock from './AgentDock.svelte';
 import { confirm } from '../lib/confirm.svelte';
 import { AgentsView } from '../lib/agents.svelte';
 import { FakeAgents } from '../lib/fake-agents';
+import { agentProgress } from '../lib/delegation-progress';
 
 let component: ReturnType<typeof mount> | undefined;
 let store: Store;
@@ -22,6 +24,45 @@ const label = () => document.querySelector('[data-testid=agent-dock-label]')?.te
 /** The names the line lists, in muted ink after the counts (whole here: tests have no ResizeObserver, so word-fit never cuts). */
 const names = () => (document.querySelector('[data-testid=agent-dock-names]')?.textContent ?? '').split(', ').filter(Boolean);
 const stop = () => document.querySelector<HTMLButtonElement>('[data-testid=agent-dock-stop]');
+
+test('a subagent between turns stays visible through PR checks and the merge queue, then leaves', async () => {
+  client = new FakeClient({ delayMs: 0, delegationDemo: true });
+  store = new Store();
+  store.attach(client);
+  await store.connect();
+  await store.open('t-trace');
+  component = mount(AgentDock, { target: document.body, props: { store, threadId: 't-trace' } });
+  await vi.waitFor(() => expect(line()?.dataset.count).toBe('2'));
+  const child = store.delegation!.agents.find(agent => agent.thread.id === 't-team-done')!;
+  const counted = () => workingChildren([child.thread]).get('t-trace');
+  child.thread.requestSince = Date.now() - 10_000;
+  const seen = { checkedAt: Date.now(), head: 'abc1234', base: 'main', checks: { total: 1, running: 1, failed: 0 }, conflicting: false };
+  child.thread.pullRequestWatches = [{ url: 'https://github.com/example/app/pull/7', repository: 'example/app', number: 7, since: Date.now(), paused: null, seen }];
+  await tick();
+  expect(names()).toContain(child.thread.title);
+  expect(counted()).toMatchObject({ count: 1, since: child.thread.requestSince });
+  expect(agentProgress(child)).toMatchObject({ active: true, status: 'background', finishedAt: null });
+  const watch = child.thread.pullRequestWatches[0]!;
+  watch.paused = { reason: 'unreachable', until: Date.now() + 60_000, message: 'Offline' };
+  await tick();
+  expect(names()).toContain(child.thread.title);
+  expect(counted()?.count).toBe(1);
+  child.thread.backgroundWait = { state: 'interrupted', for: 'tests', reason: 'core-restarted', at: Date.now() };
+  await tick();
+  expect(names()).not.toContain(child.thread.title);
+  expect(counted()).toBeUndefined();
+  expect(agentProgress(child).status).toBe('interrupted');
+  child.thread.backgroundWait = null;
+  watch.paused = null;
+  watch.seen = { ...seen, checks: { ...seen.checks, running: 0 }, queue: { position: 1 } };
+  await tick();
+  expect(names()).toContain(child.thread.title);
+  watch.seen.queue = null;
+  await tick();
+  expect(names()).not.toContain(child.thread.title);
+  expect(counted()).toBeUndefined();
+  expect(agentProgress(child).status).toBe('done');
+});
 
 test('a running workflow puts the waiting line up by name, and Stop stops it', async () => {
   client = new FakeClient({ delayMs: 0, delegationDemo: true });

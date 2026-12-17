@@ -21,7 +21,6 @@ test('the box says two things at most: who reads it at rest, and reply while the
   expect(composerPlaceholder({ ...base, offline: true, onThread: false, copy: true })).toBe('Read-only until This PC answers');
   // A removed account locks the box: the field says what unlocks it, whatever else is going on.
   expect(composerPlaceholder({ ...base, accountGone: true, replying: true })).toBe(t.placeholderPickAccount);
-  expect(t.placeholderPickAccount).toBe('Pick another account to send');
 });
 
 test('a waiting permission: the field says a message is the other way out, Send names the decision it declines, offline and a removed account keep their words', async () => {

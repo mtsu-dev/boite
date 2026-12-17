@@ -11,22 +11,25 @@ export const USAGE = `usage: boite <command> [args] [--json]
 
   mcp                            serve bounded thread-scoped tools over MCP stdio
   where                          this thread, project, cwd, branch
-  thread move <project>          move this thread after the turn (name, id or folder)
-  thread propose-move <reason>   ask the owner to move this thread to another machine
-  thread new <project> <brief>   start a thread and receive its first answer
-                                 Terminal options: --worktree, --title <title>, --core <url>.
-                                 Agents need permission for --machine <name>.
-                                 Mochis use <machine>/<project> for entrusted projects.
-                                 Get --model, --effort and --speed from delegate models.
-  projects                       the projects added to Boite
+  thread model [provider/model] [--effort <level>] [--thread <local-id>]
+                                 read or request a change after this turn, same account
+  thread move <project>          move after this turn (name, id or folder)
+  thread propose-move <reason>   ask to move to another machine
+  thread new <project> <brief>   start and get its first answer
+                                 Terminal: --worktree, --title <title>, --core <url>.
+                                 --machine <name> needs permission.
+                                 Mochis: <machine>/<project> for entrusted projects.
+                                 delegate models lists --model, --effort, --speed.
+  projects                       registered projects
   projects add <folder>          add an existing folder (--name <name>).
                                  Agents can use --machine <name> and an absolute
                                  path there with that owner's permission. Mochis
                                  with addProjects can add and hold a local folder.
   projects archive|unarchive|remove <p>
-                                 the owner's; removing leaves the folder on disk
-  projects recoveries            list files kept after worktree removal, owner only
-  projects cleanup [apply]       list, then remove, settled worktrees and old scratch folders, owner only
+                                 owner only; remove keeps the folder
+  projects recoveries            files kept on worktree removal, owner only
+  projects cleanup [apply]       list, then remove, settled worktrees and old
+                                 scratch folders; owner only
 ${CONTROL_HELP}
   attach <file>                  publish a file in chat, up to 512 MB
   proof <output-line> <unchecked> [capture]

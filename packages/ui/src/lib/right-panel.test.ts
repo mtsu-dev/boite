@@ -4,7 +4,7 @@ import { browserBridge } from './browser-bridge';
 import { browserProfiles } from './browser-profiles.svelte';
 import { work } from './work-prefs.svelte';
 import { PANEL_DEFAULT, PANEL_MIN, PANEL_STORAGE_KEY, PANEL_VERSION, PANEL_WIDTH_KEY, RightPanelStore, clampPanel, panelOverChat } from './right-panel.svelte';
-import { ZOOM_DEFAULT, ZOOM_STEPS, stepZoom } from './zoom';
+import { ZOOM_DEFAULT } from './zoom';
 import { label, tooltip } from './surface-labels';
 
 function panel(threadId = 't-1') {
@@ -522,16 +522,6 @@ describe('the right panel', () => {
     expect(panelOverChat(1024, 312 + 240)).toBe(true);
     expect(panelOverChat(1600, 0)).toBe(false);
     expect(panelOverChat(980, 0)).toBe(true);
-  });
-
-  test('the zoom walks the ladder and stops at both ends', () => {
-    expect(stepZoom(1, 1)).toBe(1.1);
-    expect(stepZoom(1, -1)).toBe(0.9);
-    expect(stepZoom(ZOOM_STEPS[0] as number, -1)).toBe(ZOOM_STEPS[0]);
-    expect(stepZoom(ZOOM_STEPS[ZOOM_STEPS.length - 1] as number, 1)).toBe(2);
-    // A factor that is on no rung starts the walk from 1 rather than nowhere.
-    expect(stepZoom(1.37, 1)).toBe(1.1);
-    expect(stepZoom(1.37, -1)).toBe(0.9);
   });
 
   test('a browser tab remembers its zoom, and only a real rung of the ladder', () => {

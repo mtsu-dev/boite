@@ -379,6 +379,27 @@ export const SCENARIOS: Record<string, Scenario> = {
       agent.disconnect();
     }
   },
+  'agent.model holds the selection until the owner approves and never starts another turn': async env => {
+    const setup = await echo(env);
+    const { id: threadId } = await thread(env, setup);
+    const before = await env.call('agent.model', { threadId });
+    const effort = setup.levels.find(level => level !== before.effort);
+    check(effort !== undefined, 'echo has no other effort level');
+    await refusedWith(env.call('agent.model', { threadId, effort }), RpcErrorCode.Refused);
+    const turn = await env.call('turns.start', { threadId, prompt: '[question]' });
+    const questions = () => env.call('questions.list', { threadId });
+    await until('the echo question', async () => (await questions()).length === 1);
+    const question = (await questions())[0]!;
+    same((await env.call('agent.model', { threadId, effort })).when, 'turn-end', 'request held');
+    same(await env.call('agent.model', { threadId }), before, 'running selection');
+    await env.call('questions.answer', { threadId, questionId: question.id, optionIds: [question.options[0]!.id] });
+    await until('the model approval', async () => (await questions()).some(q => q.modelSwitch));
+    const approval = (await questions()).find(q => q.modelSwitch)!;
+    same(await env.call('agent.model', { threadId }), before, 'selection before approval');
+    await env.call('questions.answer', { threadId, questionId: approval.id, optionIds: ['once'] });
+    same(await env.call('agent.model', { threadId }), { ...before, effort }, 'approved selection');
+    same((await env.call('threads.get', { threadId })).turns.map(t => t.id), [turn.id], 'approval starts no turn');
+  },
   'agent.done refuses another thread, puts an idle one in Done and refuses it there': async (env) => {
     const setup = await echo(env);
     const own = await thread(env, setup, 'own');
