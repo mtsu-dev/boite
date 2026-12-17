@@ -160,7 +160,8 @@
     {
       "variable": "DSH_HOME",
       "paths": [
-        "hooks"
+        "hooks/claude.json",
+        "hooks/codex.json"
       ]
     }
   ],

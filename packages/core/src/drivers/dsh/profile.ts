@@ -114,7 +114,7 @@ export function profile(ctx: LaunchContext, executable: string, refuse: (message
         displayName: 'OpenCode Go via Douane', apiKeyEnv: 'DSH_RELAY_KEY', api: 'openai-completions',
         baseURL: server.baseURL, reasoning: 'max', defaultContextWindow: DSH_CONTEXT_WINDOW, defaultMaxTokens: 128000,
         models: [{ id: DSH_GATEWAY_ROUTE, name: DSH_MODEL.name, input: ['text', 'image'],
-          compat: { thinkingFormat: 'deepseek' }, reasoningEfforts: { low: 'low', high: 'high', max: 'max' } }],
+          compat: { thinkingFormat: 'deepseek' }, reasoningEfforts: { off: null, low: 'low', high: 'high', max: 'max' } }],
       } } } },
       { id: 'agent-default-model', config: { provider: 'douane', model: DSH_GATEWAY_ROUTE } },
       { id: 'mcp-manager', config: { servers } },

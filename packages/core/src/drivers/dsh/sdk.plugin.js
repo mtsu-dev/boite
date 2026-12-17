@@ -16,10 +16,12 @@ export const name = 'boite-sdk';
 export const inject = ['agents', 'sessionData', 'sessionPersistence', 'tokenMeter', 'attachments', 'compaction'];
 
 async function steer(ctx, agent, blocks) {
+  if (agent.status !== 'running') return { accepted: false };
   const images = blocks.filter(b => b.type === 'image');
   const refs = images.length ? await admitEncodedImages(ctx.attachments,
     images.map(b => ({ data: b.data, mediaType: b.mimeType, name: b.name }))) : [];
-  if (agent.status !== 'running') return { accepted: false };
+  // Admission can yield long enough for the turn to finish.
+  if (refs.length && agent.status !== 'running') return { accepted: false };
   let next = 0;
   agent.steer(createUserMessage({
     source: { kind: 'user' },

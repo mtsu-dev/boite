@@ -57,8 +57,7 @@ function paths(input: IsolatedAgent) {
     if (!contains(target, data) && !contains(data, target)) read.add(target);
   }
   for (const path of ['/usr', '/bin', '/lib', '/lib64', '/sbin', '/etc/ld.so.cache', '/etc/localtime', '/etc/ssl/certs',
-    '/etc/hosts', '/etc/nsswitch.conf', '/etc/resolv.conf', '/etc/passwd', '/dev/urandom', '/dev/random', '/dev/zero',
-    join(homedir(), '.dsh', 'hooks')]) {
+    '/etc/hosts', '/etc/nsswitch.conf', '/etc/resolv.conf', '/etc/passwd', '/dev/urandom', '/dev/random', '/dev/zero']) {
     if (existsSync(path) && !contains(realpathSync(path), data) && !contains(data, realpathSync(path))) read.add(realpathSync(path));
   }
   return { read: [...read], write };

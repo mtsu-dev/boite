@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { shareProfile } from '../src/profile-share.ts';
 import type { SubscriptionProxy } from '@boite/contracts';
 import { contextAbility, DSH_GATEWAY_ROUTE, dshModels, limitQuotaRoute, matchGatewayProvider, subscriptionProxyOnly, subscriptionProxyServes } from '@boite/contracts';
 import { getDriver, setDriver } from '../src/drivers/index.ts';
@@ -50,6 +53,13 @@ test('the shipped descriptor runs one fixed model, behind Douane alone, in a hom
   for (const name of ['DEEPSEEK_API_KEY', 'DEEPSEEK_BASE_URL', 'OPENAI_API_KEY', PROXY_URL_ENV, PROXY_KEY_ENV]) expect(linux.unsetEnv).toContain(name);
   expect(linux.isolation).toEqual({ DSH_HOME: '{isolationDir}' });
   expect(provider.hookSources?.map(source => source.path)).toEqual(['hooks/claude.json', 'hooks/codex.json']);
+  const source = join(harness.dataDir, 'owner'), account = join(harness.dataDir, 'account');
+  mkdirSync(join(source, 'hooks'), { recursive: true });
+  mkdirSync(account);
+  for (const file of ['claude.json', 'codex.json', 'private']) writeFileSync(join(source, 'hooks', file), '{}');
+  expect(shareProfile(account, { ...linux, env: { DSH_HOME: source } }, provider.shared!)).toEqual([]);
+  expect(existsSync(join(account, 'hooks', 'private'))).toBe(false);
+  for (const file of ['claude.json', 'codex.json']) expect(existsSync(join(account, 'hooks', file))).toBe(true);
   expect(contextAbility(provider)).toMatchObject({ instructions: 'all', mcp: 'all', hooks: 'all', tools: 'subset' });
 });
 

@@ -34,7 +34,10 @@ from an inherited `XDG_CONFIG_HOME`.
 For DeepSeek Harness install `@deepseek-ai/dsh-hooks-claude-code` or
 `@deepseek-ai/dsh-hooks-codex` beside the CLI, at the same version. Each
 configured file needs its corresponding package. The driver reports a missing
-bridge at launch. A context that excludes hooks loads neither bridge.
+bridge at launch. Boite copies only the two JSON files into the account.
+Hook commands run under the agent's file access rules. Keep any scripts they
+call in the project or isolated account. A context that excludes hooks loads
+neither bridge.
 
 ## Isolated accounts
 

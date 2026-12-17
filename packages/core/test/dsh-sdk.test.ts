@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DSH_GATEWAY_ROUTE } from '@boite/contracts';
 import { png } from './fixtures/fake-sdk.ts';
 import { tmpdir } from 'node:os';
+import { DshPeer } from '../src/drivers/dsh/rpc.ts';
 import { processPlatform } from '../src/platform/index.ts';
 import { removeDir, startTurn } from './harness.ts';
 import { dshHarness, gatewayFixture } from './dsh-harness.ts';
@@ -15,13 +16,15 @@ test.skipIf(!bin)('dsh summarizes concurrently and replaces the same prefix at t
   let imagePath = '';
   let step = 0, summaries = 0, concurrent = false;
   const secondRequest = Promise.withResolvers<void>();
-  const efforts: string[] = [];
+  const efforts: (string | undefined)[] = [];
+  let thinking: unknown;
   const go = gatewayFixture(async req => {
-    const body = await req.json() as { tools?: { function: { name: string } }[]; messages: unknown[]; model: string; stream: boolean; reasoning_effort: string };
+    const body = await req.json() as { tools?: { function: { name: string } }[]; messages: unknown[]; model: string; stream: boolean; reasoning_effort?: string; thinking?: unknown };
     if (body.model !== DSH_GATEWAY_ROUTE || !req.headers.get('x-opencode-session')) return new Response(null, { status: 400 });
     if (body.tools) tools = body.tools.map(t => t.function.name);
     efforts.push(body.reasoning_effort);
     if (!body.stream) return Response.json({ usage: { opencode: { billing_source: 'go' } }, choices: [{ message: { content: 'Test' } }] });
+    thinking = body.thinking;
     const summary = JSON.stringify(body.messages.at(-1)).includes('CONTEXT CHECKPOINT');
     if (summary) {
       summaries++;
@@ -47,6 +50,7 @@ test.skipIf(!bin)('dsh summarizes concurrently and replaces the same prefix at t
   });
   const driver = await dshHarness(go.url.origin + '/v1', bin);
   const { dir, threadId, client, last } = driver;
+  const initialize = spyOn(DshPeer.prototype, 'initialize');
   const ledger = spyOn(driver.h.core.hooks, 'record');
   try {
     await client.call('threads.update', { threadId, permissionMode: 'yolo' });
@@ -92,15 +96,27 @@ test.skipIf(!bin)('dsh summarizes concurrently and replaces the same prefix at t
     expect(summaries).toBe(1);
     expect(concurrent).toBe(true);
     expect(new Set(efforts)).toEqual(new Set(['max']));
+    const peer = initialize.mock.contexts.at(-1) as DshPeer;
+    const objects = () => [...new Bun.Glob('**/objects/*/*').scanSync(driver.account.isolationDir!)].sort();
+    const before = objects();
+    expect(before.length).toBeGreaterThan(0);
+    const late = Buffer.from(png(192, 192, [255, 0, 0])).toString('base64');
+    expect(await peer.call('boite/steer', { sessionId: done.checkpoint!.sessionId,
+      contentBlocks: [{ type: 'image', data: late, mimeType: 'image/png' }] })).toEqual({ accepted: false });
+    expect(objects()).toEqual(before);
     const fork = await client.call('threads.fork', { threadId, messageId: reply.id });
     await client.call('threads.subscribe', { threadId: fork.id });
+    await client.call('threads.update', { threadId: fork.id, effort: 'off' });
     const next = await startTurn(client, fork.id, 'continue', 30000);
     expect((await next.finished).error).toBeNull();
+    expect(thinking).toEqual({ type: 'disabled' });
+    expect(efforts.at(-1)).toBeUndefined();
     const manual = client.next('turn.finished', t => t.threadId === fork.id, 30000);
     await client.call('threads.compact', { threadId: fork.id });
     expect((await manual).error).toBeNull();
     console.log('SDK in-turn copy', JSON.stringify(compact), 'concurrent=' + concurrent, 'fork resumed');
   } finally {
+    initialize.mockRestore();
     ledger.mockRestore();
     await driver.close();
     await go.stop(true);
