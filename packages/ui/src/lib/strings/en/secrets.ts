@@ -1,6 +1,11 @@
 export const strings = {
   /** Temporary secret cards: metadata only, never the value. */
   secrets: {
+    detected: 'API key detected',
+    warning: "Agent conversations are saved in *PLAIN TEXT* on disk, and this key will be sent to the agent in *PLAIN TEXT*. You’d better protect it.",
+    protect: 'Protect the key',
+    pasteAnyway: 'Paste anyway (not good)',
+    failed: 'Couldn’t protect the key. Nothing was pasted. Check your connection and update Boite on the host.',
     cardLabel: 'Secret requested by the agent',
     fieldLabel: 'Value of {name}',
     save: 'Send',
@@ -10,6 +15,7 @@ export const strings = {
     neverShown: 'Never shown to the agent',
     fieldPlaceholder: 'Paste the value. Never shown to the agent.',
     decline: 'Decline',
+    plainLinkPaste: 'Protect the key from the PC or over HTTPS.',
     plainLink: 'Answer from the PC or over HTTPS',
     saved: '{name} sent for one use',
     keptUntil: '{name} kept until {time}',

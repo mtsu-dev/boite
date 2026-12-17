@@ -80,6 +80,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
       ? { type: 'file', mimeType: attachment.mimeType, data: attachment.data, name: attachment.name }
       : { type: 'image', mimeType: attachment.mimeType, data: attachment.data, alt: attachment.name }),
   ] };
+  const acceptPaste = plugin ? undefined : core.secrets.preparePaste(threadId, turnId, prompt);
   const steering = runner.beginSteering(threadId, handle);
   if (!steering) return { accepted: false };
   threads.machineMoves.cancelForInput(threadId);
@@ -96,6 +97,7 @@ export async function steerUser(core: Core, threads: ThreadStore, params: RpcPar
       runner.answerAfter.set(turnId, message.createdAt);
       saveThread(core, threads.require(threadId), 'thread.userInput');
     })());
+    acceptPaste?.();
     // A `/goal2`'s checklist reads what the user adds, drops or changes.
     core.activity.userMessage(threadId, expanded);
     published = true;

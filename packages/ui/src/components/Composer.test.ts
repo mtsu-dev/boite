@@ -1717,6 +1717,67 @@ function paste(file: File): void {
   input().dispatchEvent(event);
 }
 
+function pasteText(text: string): boolean {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { items: [], getData: () => text } });
+  return input().dispatchEvent(event);
+}
+
+test('pasting a key waits outside the draft and undo history, then replaces just the selection with safe text', async ({ app: _app }) => {
+  await openIdle('t-trace');
+  await type('Keep this sentence');
+  input().setSelectionRange(5, 9);
+  const key = 'sk-' + 'sample'.repeat(7);
+  expect(pasteText('normal text')).toBe(true);
+  expect(pasteText(`using ${key}`)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  const dialog = query('[data-testid=paste-key]');
+  expect(dialog.textContent).not.toContain(key);
+  expect(dialog.querySelector('[aria-checked=true]')?.textContent).toBe(strings.secrets.lifetimes.hour);
+  expect(input().value).toBe('Keep this sentence');
+  expect(JSON.stringify(store.composerStates)).not.toContain(key);
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => input().value.includes('secret:sec_'));
+  expect(input().value).toMatch(/^Keep using secret:sec_\w+ sentence$/);
+  expect(JSON.stringify(store.composerStates)).not.toContain(key);
+  input().focus();
+  press('z', { ctrlKey: true });
+  await waitFor(() => input().value === 'Keep this sentence');
+});
+
+test('Escape discards the paste and only Paste anyway inserts the original text', async ({ app: _app }) => {
+  await type('Start ');
+  const raw = 'API_KEY=synthetic-value';
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  press('Escape');
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') === null);
+  expect(input().value).toBe('Start ');
+  expect(pasteText(raw)).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=paste-key]') !== null);
+  query('[data-testid=paste-anyway]').click();
+  expect(input().value).toBe('Start ' + raw);
+});
+
+test('a plain link never receives the pasted value even when Protect is clicked', async () => {
+  await mountOnFake(0);
+  const client = store.client!;
+  const call = client.call.bind(client);
+  const sent: string[] = [];
+  client.call = ((method: Parameters<typeof call>[0], params: never) => {
+    sent.push(JSON.stringify(params));
+    if (method === 'secrets.list') return Promise.resolve({ encrypted: false, protectPaste: true });
+    return call(method, params);
+  }) as typeof client.call;
+  await type('Unchanged');
+  expect(pasteText('API_KEY=synthetic-value')).toBe(false);
+  await waitFor(() => document.querySelector('[data-testid=protect-key]') !== null);
+  query('[data-testid=protect-key]').click();
+  await waitFor(() => document.querySelector('[data-testid=paste-key] [role=alert]')?.textContent === strings.secrets.plainLinkPaste);
+  expect(sent.join('')).not.toContain('synthetic-value');
+  expect(input().value).toBe('Unchanged');
+});
+
 function chips(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-testid=composer-attachment]'));
 }

@@ -233,6 +233,16 @@ export const SCENARIOS: Record<string, Scenario> = {
     same([part.status, part.exitCode, part.input], ['done', 0, { command: 'echo contract' }], 'the run part');
     same(await env.call('terminals.runStop', { threadId, runId: 'run-contract-gone' }), { stopped: false }, 'stopping a run that ended');
   },
+  'secrets.protect grants access only when a user sends the reference': async env => {
+    const { id: threadId } = await thread(env, await echo(env));
+    await refusedWith(env.call('secrets.protect', { threadId, lifetime: 'hour', values: Array(65).fill('synthetic') }), RpcErrorCode.Refused);
+    const { refs } = await env.call('secrets.protect', { threadId, lifetime: 'hour', values: ['synthetic key for this contract'] });
+    same(await env.call('secrets.held', { threadId }), { held: [] }, 'no grant before sending');
+    await env.call('turns.start', { threadId, prompt: `Use ${refs[0]}` });
+    const { held } = await env.call('secrets.held', { threadId });
+    same(held.map(entry => entry.ref), refs, 'only the sent key');
+    same(await env.call('secrets.revoke', { threadId, ref: refs[0]! }), { revoked: true }, 'take it back');
+  },
   'secrets.held and secrets.revoke answer for a conversation, refuse an unknown one and a malformed ref': async env => {
     const { id: threadId } = await thread(env, await echo(env));
     same(await env.call('secrets.held', { threadId }), { held: [] }, 'keys a new conversation holds');

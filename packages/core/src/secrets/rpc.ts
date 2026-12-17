@@ -7,6 +7,7 @@ import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 
 export function registerSecretMethods(core: Core): void {
+  core.router.register('secrets.protect', (params, ctx) => core.secrets.protect(params, ctx.connection.encrypted === true));
   core.router.register('secrets.pending', (params) => {
     if ('threadId' in params) {
       if (typeof params.threadId !== 'string') throw refused('secrets.pending: threadId must be a string', { field: 'threadId', expected: 'a thread id' });
@@ -36,6 +37,6 @@ export function registerSecretMethods(core: Core): void {
       ? core.threads.require(params.threadId).projectId
       : 'projectId' in params && typeof params.projectId === 'string' ? core.projects.require(params.projectId).id : null;
     if (projectId === null && !('threadId' in params)) throw refused('secrets.list: expected threadId or projectId', { field: 'projectId', expected: 'a project id' });
-    return { ...(await core.secrets.list(projectId)), encrypted: ctx.connection.encrypted === true };
+    return { ...(await core.secrets.list(projectId)), encrypted: ctx.connection.encrypted === true, protectPaste: true };
   });
 }

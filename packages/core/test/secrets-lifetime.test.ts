@@ -23,6 +23,58 @@ async function thread() {
   return { owner, threadId, accountId, cwd: h.core.threads.require(threadId).cwd };
 }
 
+test('a protected paste stays private until its own prompt and grants the turn only the keys it names', async () => {
+  const { owner, threadId, cwd, accountId } = await thread();
+  const projectId = h.core.threads.require(threadId).projectId!;
+  const value = secretValue();
+  const { refs } = await owner.call('secrets.protect', { threadId, values: [value, secretValue()], lifetime: 'turn' });
+  const ref = refs[0]!;
+  expect(h.core.secrets.held()).toEqual([]);
+  await stopTurn(h, owner, threadId);
+  const draft = await owner.call('secrets.protect', { projectId, values: [secretValue()], lifetime: 'hour' });
+  const other = await owner.call('threads.create', { projectId, providerId: 'echo', accountId });
+  expect(await thrown(owner.call('turns.start', { threadId: other.id, prompt: `Use ${ref} ${draft.refs[0]}` }))).toThrow('Paste it again');
+  expect(h.core.secrets.held()).toEqual([]);
+  await owner.call('turns.start', { threadId: other.id, prompt: `Use ${draft.refs[0]}` });
+  expect(h.core.secrets.held().map(row => row.ref)).toEqual(draft.refs);
+  await owner.call('turns.start', { threadId, prompt: `[sleep:600000] Use ${ref}` });
+  await waitFor(() => h.core.journal.runningTurn(threadId) !== null);
+  expect(h.core.secrets.held(threadId).map(row => row.ref)).toEqual([ref]);
+  expect(await owner.call('secrets.use', { threadId, ref, use: { ...counted, cwd } })).toMatchObject({ exitCode: 0, stdout: `${value.length}\n` });
+  await stopTurn(h, owner, threadId);
+  expect(h.core.secrets.held(threadId)).toEqual([]);
+  expect(await leaks(h, value)).toEqual([]);
+});
+
+test('a queued key outlives the draft timeout without granting access to the running turn', async () => {
+  const { owner, threadId } = await thread();
+  const since = Date.now();
+  h.core.secrets.now = () => since;
+  const { refs } = await owner.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' });
+  const queued = [{ id: 'pasted-key-queued', text: refs[0]!, attachments: [] }];
+  const put = (expectedRevision: number, paused: boolean) => owner.call('composer.put', {
+    section: 'inputs', id: threadId, expectedRevision, value: { input: { text: '', attachments: [], paused, queued } }
+  });
+  const first = await put(0, true);
+  expect(first.accepted).toBe(true);
+  h.core.secrets.now = () => since + 11 * 60_000;
+  await h.core.secrets.sweep(false);
+  expect(h.core.secrets.held()).toEqual([]);
+  await stopTurn(h, owner, threadId);
+  expect((await put(first.record.revision, false)).accepted).toBe(true);
+  await waitFor(() => h.core.composer.storage.get('inputs', threadId).value?.input.queued.length === 0);
+  expect(h.core.secrets.held(threadId)).toEqual([expect.objectContaining({ ref: refs[0], expiresAt: since + 11 * 60_000 + SECRET_HOUR_TTL_MS })]);
+});
+
+test('an expired protected draft blocks delivery instead of sending a dead reference', async () => {
+  const { owner, threadId } = await thread();
+  await stopTurn(h, owner, threadId);
+  const { refs } = await owner.call('secrets.protect', { threadId, values: [secretValue()], lifetime: 'hour' });
+  h.core.secrets.now = () => Date.now() + 11 * 60_000;
+  await h.core.secrets.sweep(false);
+  expect(await thrown(owner.call('turns.start', { threadId, prompt: refs[0]! }))).toThrow('Paste it again');
+});
+
 test('an hour ref is reused across turns, counted, listed for the conversation and erased at its deadline', async () => {
   const { owner, threadId, cwd } = await thread();
   const held: { threadId: string; held: SecretHeld[] }[] = [];

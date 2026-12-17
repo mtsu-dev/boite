@@ -5,9 +5,11 @@ import {
   SECRET_HOUR_TTL_MS,
   SECRET_LIFETIMES,
   SECRET_MAX_BYTES,
+  SECRET_PASTE_BATCH_LIMIT, SECRET_PASTE_PENDING_LIMIT, PASTE_UNAVAILABLE,
   SECRET_NAME_PATTERN,
   SECRET_TRANSIT_TTL_MS,
   parseSecretRef,
+  pasteBelongsTo, pastedRefs, type StagedPaste,
   type Message,
   type MessagePart,
   type RpcResult,
@@ -59,6 +61,41 @@ function encrypted(ctx: FakeContext): boolean {
 
 const turnBound = (copy: FakeSecretTransit): boolean => copy.lifetime === 'once' || copy.lifetime === 'turn';
 
+export type FakePaste = StagedPaste & { timer: ReturnType<typeof setTimeout> };
+
+export function checkPaste(ctx: FakeContext, thread: Thread, prompt: string): void {
+  for (const ref of pastedRefs(prompt)) {
+    const active = ctx.secretTransits.get(ref);
+    if (active?.threadId === thread.id && active.expiresAt > Date.now()) continue;
+    const paste = ctx.secretPastes.get(ref);
+    if (!paste || !pasteBelongsTo(paste, thread, Date.now())) throw refused(PASTE_UNAVAILABLE, { field: 'prompt', expected: 'a live key in this conversation' });
+  }
+}
+
+export function sentPaste(ctx: FakeContext, message: Message): void {
+  const part = message.parts[0];
+  if (!ctx.secretPastes.size || message.role !== 'user' || part?.type !== 'text' || part.byPlugin || part.startedBy) return;
+  const thread = ctx.threads.get(message.threadId);
+  if (!thread) return;
+  for (const ref of pastedRefs(part.displayText ?? part.text)) {
+    const paste = ctx.secretPastes.get(ref);
+    if (!paste || !pasteBelongsTo(paste, thread, Date.now())) continue;
+    clearTimeout(paste.timer);
+    ctx.secretPastes.delete(ref);
+    hold(ctx, ref, thread.id, message.turnId, `sreq_${++ctx.seq}`, 'API_KEY', paste.lifetime);
+    ctx.emit('secret.held', { threadId: thread.id, held: heldOf(ctx, thread.id) });
+  }
+}
+
+function hold(ctx: FakeContext, ref: string, threadId: string, turnId: string, requestId: string, name: string, lifetime: SecretLifetime) {
+  const ttl = lifetime === 'once' ? SECRET_TRANSIT_TTL_MS : lifetime === 'hour' ? SECRET_HOUR_TTL_MS : Infinity;
+  const timer = Number.isFinite(ttl) ? setTimeout(() => forget(ctx, ref), ttl) : undefined;
+  const createdAt = Date.now();
+  const expiresAt = createdAt + ttl;
+  ctx.secretTransits.set(ref, { threadId, turnId, requestId, name, lifetime, createdAt, expiresAt, uses: 0, timer });
+  return { lifetime, expiresAt };
+}
+
 function heldOf(ctx: FakeContext, threadId?: string): SecretHeld[] {
   const now = Date.now();
   return [...ctx.secretTransits].filter(([, copy]) => (threadId === undefined || copy.threadId === threadId) && copy.expiresAt > now).map(([ref, copy]) => ({
@@ -78,6 +115,8 @@ function forget(ctx: FakeContext, ref: string): void {
 
 /** Closing the synthetic core clears pending cards and all transit metadata. */
 export function closeSecrets(ctx: FakeContext): void {
+  for (const paste of ctx.secretPastes.values()) clearTimeout(paste.timer);
+  ctx.secretPastes.clear();
   for (const threadId of new Set([...ctx.pendingSecrets.values()].map(card => card.request.threadId))) cancelSecretCards(ctx, threadId);
   for (const ref of ctx.secretTransits.keys()) forget(ctx, ref);
   ctx.settledSecrets.clear();
@@ -106,6 +145,10 @@ function settle(ctx: FakeContext, thread: Thread | undefined, card: FakeSecretCa
 
 /** Lifecycle events close cards even when no client is subscribed to their history. */
 export function cancelSecretCards(ctx: FakeContext, threadId: string, turnId?: string): void {
+  if (turnId === undefined) for (const [ref, paste] of ctx.secretPastes) if (paste.threadId === threadId) {
+    clearTimeout(paste.timer);
+    ctx.secretPastes.delete(ref);
+  }
   for (const [ref, copy] of ctx.secretTransits) {
     if (copy.threadId === threadId && (turnId === undefined || (copy.turnId === turnId && turnBound(copy)))) forget(ctx, ref);
   }
@@ -120,6 +163,26 @@ export function secretMethods(ctx: FakeContext) {
   // What a closed card answered, so a retry with its id gets it again, as the core's `#settled`.
   const settled = ctx.settledSecrets;
   return {
+    'secrets.protect': async params => {
+      if (!encrypted(ctx)) throw refused('secrets.protect: expected an encrypted link');
+      const thread = 'threadId' in params ? ctx.thread(params.threadId) : null;
+      const projectId = 'threadId' in params ? thread!.projectId : params.projectId;
+      if (thread?.archived || (!thread && !ctx.projects.some(p => p.id === projectId))) throw refused('expected an active conversation or project');
+      const { values, lifetime } = params;
+      if (!SECRET_LIFETIMES.includes(lifetime)) throw refused('lifetime: expected a Secret Drop lifetime');
+      if (!Array.isArray(values) || !values.length || values.length > SECRET_PASTE_BATCH_LIMIT || ctx.secretPastes.size + values.length > SECRET_PASTE_PENDING_LIMIT) {
+        throw refused(`values: expected 1 to ${SECRET_PASTE_BATCH_LIMIT} keys and at most ${SECRET_PASTE_PENDING_LIMIT} pending`, { field: 'values', expected: 'a bounded batch' });
+      }
+      if (values.some(value => typeof value !== 'string' || !value || encoder.encode(value).length > SECRET_MAX_BYTES)) throw refused('values: expected nonempty keys');
+      return { refs: values.map(() => {
+        const ref = `secret:sec_paste_${String(++ctx.seq).padStart(20, '0')}`;
+        const timer = setTimeout(() => {
+          if (!ctx.secretPastes.get(ref)?.queuedIn) ctx.secretPastes.delete(ref);
+        }, SECRET_TRANSIT_TTL_MS);
+        ctx.secretPastes.set(ref, { threadId: thread?.id ?? null, projectId, lifetime, stagedAt: ctx.now(), expiresAt: Date.now() + SECRET_TRANSIT_TTL_MS, timer });
+        return ref;
+      }) };
+    },
     'secrets.pending': async (params) => {
       if ('threadId' in params) {
         if (typeof params.threadId !== 'string') throw refused('secrets.pending: threadId must be a string', { field: 'threadId', expected: 'a thread id' });
@@ -210,11 +273,8 @@ export function secretMethods(ctx: FakeContext) {
         throw new RpcFailure({ code: RpcErrorCode.NotFound, message: 'this secret card has expired', data: { field: 'requestId', expected: 'an open card' } });
       }
       const ref = `secret:sec_${String(++ctx.seq).padStart(8, '0')}`;
-      const ttl = lifetime === 'once' ? SECRET_TRANSIT_TTL_MS : lifetime === 'hour' ? SECRET_HOUR_TTL_MS : Infinity;
-      const timer = Number.isFinite(ttl) ? setTimeout(() => forget(ctx, ref), ttl) : undefined;
-      const createdAt = Date.now();
-      ctx.secretTransits.set(ref, { threadId: thread.id, turnId: card.request.turnId, requestId: card.request.id, name: card.request.name, lifetime, createdAt, expiresAt: createdAt + ttl, uses: 0, timer });
-      settle(ctx, thread, card, 'saved', ref, { lifetime, expiresAt: createdAt + ttl });
+      const kept = hold(ctx, ref, thread.id, card.request.turnId, card.request.id, card.request.name, lifetime);
+      settle(ctx, thread, card, 'saved', ref, kept);
       ctx.emit('secret.held', { threadId: thread.id, held: heldOf(ctx, thread.id) });
       return { ok: true };
     },
@@ -248,7 +308,7 @@ export function secretMethods(ctx: FakeContext) {
       if ('projectId' in params) {
         if (!ctx.projects.some((project) => project.id === params.projectId)) throw ctx.notFound('project', params.projectId);
       } else ctx.thread(params.threadId);
-      return { secrets: [], storage: STORAGE, encrypted: encrypted(ctx) };
+      return { secrets: [], storage: STORAGE, encrypted: encrypted(ctx), protectPaste: true };
     }
   } satisfies Partial<FakeMethods>;
 }

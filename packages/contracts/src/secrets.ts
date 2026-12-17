@@ -1,3 +1,4 @@
+import { composerInputThreadId, type ComposerRecord } from './composer';
 import type { ProjectId, RequestId, ThreadId, Timestamp, TurnId } from './ids';
 
 // ---------------------------------------------------------------------------
@@ -18,6 +19,51 @@ export const SECRET_MAX_BYTES = 16 * 1024;
 
 /** A single-use transit copy lives in memory for at most ten minutes. */
 export const SECRET_TRANSIT_TTL_MS = 10 * 60 * 1000;
+
+export const SECRET_PASTE_BATCH_LIMIT = 64;
+export const SECRET_PASTE_PENDING_LIMIT = 256;
+export const PASTE_UNAVAILABLE = 'This protected key expired or belongs to another conversation. Paste it again here.';
+
+/** Before Send a paste has no turn and a new conversation has no thread yet. */
+export interface StagedPaste {
+  threadId: ThreadId | null;
+  projectId: ProjectId | null;
+  stagedAt: Timestamp;
+  expiresAt: Timestamp;
+  queuedIn?: string;
+  lifetime: SecretLifetime;
+}
+
+export function pasteBelongsTo(paste: StagedPaste, thread: { id: ThreadId; projectId: ProjectId | null; createdAt: Timestamp; archived: boolean }, now: number): boolean {
+  return !thread.archived && thread.projectId === paste.projectId && (paste.queuedIn !== undefined || now < paste.expiresAt) &&
+    (paste.threadId === null ? thread.createdAt >= paste.stagedAt : thread.id === paste.threadId);
+}
+
+/** Match only whole references, never a prefix of another key. */
+export function pastedRefs(text: string): string[] {
+  return text.match(/secret:sec_paste_[0-9a-z]{20}(?![A-Za-z0-9_-])/g) ?? [];
+}
+
+/** A queued Send keeps its keys until admission. Removing it restores the original draft deadline. */
+export function trackQueuedPastes(pastes: ReadonlyMap<string, StagedPaste>, record: Pick<ComposerRecord, 'section' | 'id' | 'value'>, now: number): void {
+  if (!pastes.size) return;
+  const { section, id, value } = record;
+  const queue = section + ':' + id;
+  const kept = new Set<string>();
+  for (const item of value?.input.queued ?? []) {
+    if (item.request?.failed) continue;
+    for (const ref of pastedRefs(item.text)) {
+      const paste = pastes.get(ref);
+      if (!paste || (!paste.queuedIn && paste.expiresAt <= now)) continue;
+      if (section === 'inputs') {
+        if (paste.threadId !== null && paste.threadId !== composerInputThreadId(id)) continue;
+      } else if (paste.threadId !== null || paste.projectId !== (item.request?.start?.projectId ?? value?.draft?.projectId)) continue;
+      paste.queuedIn = queue;
+      kept.add(ref);
+    }
+  }
+  for (const [ref, paste] of pastes) if (paste.queuedIn === queue && !kept.has(ref)) delete paste.queuedIn;
+}
 
 /**
  * How long the user lets the agent reuse a key, chosen on the card. `once`:
@@ -129,6 +175,11 @@ export type SecretUseResult =
   | { action: 'run' | 'pipe'; exitCode: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean };
 
 export interface SecretsRpcMethods {
+  /** Stage a paste in memory. Only the refs belong in the draft and the subsequent user message. */
+  'secrets.protect': {
+    params: ({ threadId: ThreadId } | { projectId: ProjectId }) & { values: string[]; lifetime: SecretLifetime };
+    result: { refs: string[] };
+  };
   /** Open cards, independent of history paging. Owner and paired devices read metadata only. */
   'secrets.pending': {
     params: { threadId?: ThreadId };
@@ -175,7 +226,7 @@ export interface SecretsRpcMethods {
    */
   'secrets.list': {
     params: { threadId: ThreadId } | { projectId: ProjectId };
-    result: { secrets: SecretKeyInfo[]; storage: SecretStorage; encrypted: boolean };
+    result: { secrets: SecretKeyInfo[]; storage: SecretStorage; encrypted: boolean; protectPaste?: boolean };
   };
   /** The keys conversations hold now, one conversation's or every one's. Metadata only. */
   'secrets.held': {

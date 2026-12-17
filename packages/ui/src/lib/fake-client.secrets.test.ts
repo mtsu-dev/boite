@@ -33,7 +33,7 @@ test('legacy keep is refused without answering the card or keeping a project key
   await vi.waitFor(async () => expect(await client.call('secrets.pending', {})).toHaveLength(1));
   await expect(client.call('secrets.answer', { threadId: request.threadId, requestId, value: 'synthetic-value', keep: true } as never)).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'keep', expected: false } });
   expect(await client.call('secrets.pending', {})).toHaveLength(1);
-  expect(await client.call('secrets.list', { projectId: 'p-boite' })).toEqual({ secrets: [], storage: 'memory', encrypted: true });
+  expect(await client.call('secrets.list', { projectId: 'p-boite' })).toEqual({ secrets: [], storage: 'memory', encrypted: true, protectPaste: true });
   await client.call('secrets.answer', { threadId: request.threadId, requestId, value: 'synthetic-value', keep: false });
   expect(await asked).toMatchObject({ outcome: 'saved', storage: 'memory' });
   expect((await client.call('secrets.list', { projectId: 'p-boite' })).secrets).toEqual([]);
@@ -48,7 +48,7 @@ test('an unencrypted session refuses values even when bypassing the field', asyn
   await vi.waitFor(async () => expect(await client.call('secrets.pending', {})).toHaveLength(1));
   client.becomes('session');
   await expect(client.call('secrets.answer', { threadId: request.threadId, requestId: 'plain-answer', value: 'synthetic-value' })).rejects.toMatchObject({ code: RpcErrorCode.Refused, data: { field: 'connection' } });
-  expect(await client.call('secrets.list', { threadId: request.threadId })).toEqual({ secrets: [], storage: 'memory', encrypted: false });
+  expect(await client.call('secrets.list', { threadId: request.threadId })).toEqual({ secrets: [], storage: 'memory', encrypted: false, protectPaste: true });
   await client.call('secrets.answer', { threadId: request.threadId, requestId: 'plain-answer', declined: true });
   expect((await asked).outcome).toBe('declined');
 });
