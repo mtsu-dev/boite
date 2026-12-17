@@ -70,6 +70,7 @@ import { RELEASES } from './fake-client/providers';
 import { clearRequestsOf, requestMethods } from './fake-client/requests';
 import { stateMethods } from './fake-client/state';
 import { closeSecrets, secretMethods, seedSecretDemo } from './fake-client/secrets';
+import { hostAccessMethods } from './fake-client/host-access';
 import { refuseTeamChats, teamMethods } from './fake-client/teams';
 import { councilMethods, seedCouncilDemo } from './fake-client/council';
 import { resourceMethods } from './fake-client/resources';
@@ -721,6 +722,7 @@ export class FakeClient implements ObservableClient {
       ...serverUpdateMethods(ctx),
       ...retryMethods(ctx),
       ...hookMethods(ctx),
+      ...hostAccessMethods(ctx),
       ...pairingMethods(ctx),
       ...projects,
       ...projectIconMethods(ctx),
