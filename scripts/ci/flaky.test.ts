@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { failedTests, namePattern, QUARANTINE, quarantined } from './flaky.ts';
+import { join, relative, resolve } from 'node:path';
+import { failedIn, failedTests, namePattern, QUARANTINE, quarantined, retries, RETRY_LIMIT } from './flaky.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const entry = (file: string, name: string) => ({ file, test: name, reason: 'seen' });
@@ -42,6 +42,59 @@ test('a retry needs every failure quarantined in a file that ran', () => {
   expect(quarantined(['(unnamed)'], [absolute], list)).toBeUndefined();
   expect(quarantined(undefined, [absolute], list)).toBeUndefined();
   expect(quarantined([], [absolute], list)).toBeUndefined();
+});
+
+test('each failure of a run of several files is found in the file bun printed before it', () => {
+  const output = [
+    'tests/e2e/a.test.ts:', '(pass) fine [1.00ms]', '(fail) group > one [2.00ms]', '',
+    'tests/e2e/b.test.ts:', '(fail) two [3.00ms]', '',
+    '2 tests failed:', '(fail) group > one [2.00ms]', '(fail) two [3.00ms]', '', ' 1 pass', ' 2 fail', '',
+  ].join('\n');
+  const files = [join(ROOT, 'tests', 'e2e', 'a.test.ts'), 'tests/e2e/b.test.ts'];
+  expect(failedIn(output, files, ROOT)).toEqual([
+    { file: 'tests/e2e/a.test.ts', test: 'group > one' }, { file: 'tests/e2e/b.test.ts', test: 'two' },
+  ]);
+  // One file: bun prints its path relative to the runner's directory, and it needs no header.
+  expect(failedIn('(fail) one [1ms]\n 1 fail\n', [files[0]!])).toEqual([{ file: 'tests/e2e/a.test.ts', test: 'one' }]);
+  // A failure under a file that did not run, or under no file, has no place to run again.
+  expect(failedIn(output.replace('tests/e2e/b', 'tests/e2e/other'), files, ROOT)).toBeUndefined();
+  expect(failedIn('(fail) one [1ms]\n 1 fail\n', files, ROOT)).toBeUndefined();
+  expect(failedIn('Segmentation fault\n', files, ROOT)).toBeUndefined();
+});
+
+test('a failure is found under the header bun prints on GitHub Actions and off it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'boite-flaky-'));
+  try {
+    const files = ['a.test.ts', 'b.test.ts'].map(name => join(dir, name));
+    writeFileSync(files[0]!, "import { test } from 'bun:test';\ntest('one', () => {});\n");
+    writeFileSync(files[1]!, "import { test } from 'bun:test';\ntest('two', () => { throw new Error('fixture'); });\n");
+    // bun prints no header at all to an agent, and wraps it in a group on Actions.
+    const { AI_AGENT: _agent, CLAUDECODE: _claude, GITHUB_ACTIONS: _actions, ...plain } = process.env;
+    for (const env of [plain, { ...plain, GITHUB_ACTIONS: 'true' }]) {
+      const run = Bun.spawnSync([process.execPath, 'test', ...files], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+      const output = run.stdout.toString() + run.stderr.toString();
+      expect(run.exitCode).toBe(1);
+      expect(failedIn(output, files, dir)).toEqual([{ file: relative(ROOT, files[1]!).replaceAll('\\', '/'), test: 'two' }]);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the merge queue retries any named failure, other runs only the quarantined ones', () => {
+  const file = 'packages/core/test/a.test.ts';
+  const list = [entry(file, 'known')];
+  const output = (names: string[]) => `${names.map(name => `(fail) ${name} [1ms]`).join('\n')}\n ${names.length} fail\n`;
+  expect(retries(output(['known']), [file], false, list)).toEqual(list);
+  expect(retries(output(['known', 'new']), [file], false, list)).toBeUndefined();
+  // Listed or not, each runs again once; the listed one keeps its reason.
+  expect(retries(output(['known', 'new', 'new']), [file], true, list)).toEqual([list[0]!, { file, test: 'new' }]);
+  const many = Array.from({ length: RETRY_LIMIT + 1 }, (_, index) => `broken ${index}`);
+  expect(retries(output(many.slice(1)), [file], true, list)).toHaveLength(RETRY_LIMIT);
+  expect(retries(output(many), [file], true, list)).toBeUndefined();
+  // A crash, or an error no test owns, still fails at once.
+  expect(retries('Segmentation fault\n', [file], true, list)).toBeUndefined();
+  expect(retries('(fail) new [1ms]\n 2 fail\n', [file], true, list)).toBeUndefined();
 });
 
 test('the retry pattern selects exactly the quarantined tests in bun', () => {
