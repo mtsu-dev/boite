@@ -74,7 +74,8 @@ describe('pi driver', () => {
   test('a reopen waits for the old pi to exit, and a stop meanwhile opens no new one', async () => {
     process.env['PI_FAKE_LITERAL'] = '1';
     process.env['PI_FAKE_NO_TEAM'] = '1';
-    process.env['PI_FAKE_SLOW_EXIT'] = '1500';
+    // Long enough that the old pi is still shutting down at the last negative check on a busy runner.
+    process.env['PI_FAKE_SLOW_EXIT'] = '3000';
     const client = await startCore({ warmProcessMinutes: 5 });
     const { projectId, accountId } = await piAccount(client);
     await client.call('providers.probe', { providerId: 'pi-fake', accountId });

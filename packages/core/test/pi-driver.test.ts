@@ -556,12 +556,15 @@ describe('pi driver', () => {
 
   test.each(['noclear', 'hang-clear'])('Stop closes a steered pi when clear_queue is uncertain (%s)', async condition => {
     const { client, threadId } = await startThread();
-    const { finished } = await startTurn(client, threadId, `[slow][${condition}] Deploy`, 2000);
+    const { finished } = await startTurn(client, threadId, `[slow][${condition}] Deploy`, 20000);
     await waitFor(() => fakeLog().includes('waiting for abort'));
     await waitFor(() => harness!.core.journal.listMessages(threadId).some((m) => m.role === 'assistant'));
     expect(await harness!.core.threads.steer(threadId, 'Boite agent coordination. Wait.')).toBe(true);
+    // The turn ends well before the stop deadline, counted from the stop, not from a launch a busy runner slows.
+    const stoppedAt = Date.now();
     await client.call('turns.stop', { threadId });
     expect((await finished).status).toBe('stopped');
+    expect(Date.now() - stoppedAt).toBeLessThan(2000);
     expect(fakeLog()).toContain('clear_queue\n');
     expect(fakeLog()).not.toMatch(/^abort$/m);
     await waitFor(() => harness?.core.procs.liveCount(threadId) === 0);
@@ -569,10 +572,12 @@ describe('pi driver', () => {
 
   test('a stopped pi turn settles while the context read is still unanswered', async () => {
     const { client, threadId } = await startThread();
-    const { finished } = await startTurn(client, threadId, '[hang-stats] Deploy', 2000);
+    const { finished } = await startTurn(client, threadId, '[hang-stats] Deploy', 20000);
     await waitFor(() => fakeLog().includes('get_session_stats'));
+    const stoppedAt = Date.now();
     expect(await client.call('turns.stop', { threadId })).toEqual({ stopped: true });
     expect((await finished).status).toBe('stopped');
+    expect(Date.now() - stoppedAt).toBeLessThan(2000);
     await waitFor(() => harness?.core.procs.liveCount(threadId) === 0);
   });
 

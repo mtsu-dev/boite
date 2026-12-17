@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Settings } from '@boite/contracts';
 import type { CoreClient } from '../src/client.ts';
+import { setPiReadDeadlineForTests, setPiStopDeadlineForTests } from '../src/drivers/pi/session.ts';
 import { startTestCore, startTurn, waitFor } from './harness.ts';
 import type { TestCore } from './harness.ts';
 import { countLogLines, readScriptedLog, writeScriptedProvider } from './scripted-provider.ts';
@@ -48,6 +49,14 @@ export async function closePiCore(): Promise<void> {
   delete process.env['PI_FAKE_INHERIT_EFFORT'];
   delete process.env['PI_FAKE_SILENT'];
   delete process.env['PI_FAKE_END_ON_STATE'];
+  delete process.env['PI_FAKE_CASE'];
+  delete process.env['PI_FAKE_SPARE'];
+  delete process.env['PI_FAKE_SILENT_MODEL_STATE'];
+  delete process.env['PI_FAKE_EXTENSION_PROVIDER'];
+  delete process.env['PI_FAKE_ONE_SHOT_REFUSAL'];
+  // A timed-out test skips its own `finally`: its deadlines must not reach the next test.
+  setPiReadDeadlineForTests(null);
+  setPiStopDeadlineForTests(null);
   if (open !== null) await open.stop();
 }
 
@@ -59,7 +68,7 @@ export async function startCore(settings?: Partial<Settings>, dataDir?: string):
   // what reaches the fake agent.
   process.env['PI_FAKE_LOG'] = logFile;
   // pi's settings live in its agent folder: one of this core's own, never the machine's `~/.pi/agent`.
-  process.env['PI_CODING_AGENT_DIR'] ??= join(started.dataDir, 'pi-agent');
+  process.env['PI_CODING_AGENT_DIR'] = join(started.dataDir, 'pi-agent');
   return started.connect();
 }
 
