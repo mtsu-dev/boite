@@ -43,6 +43,8 @@ export interface HostFacts {
   diskFreeBytes: number | null;
   /** The alerts BoiteOS held when the request opened, one line each. */
   alerts: string[];
+  /** How many more alerts BoiteOS held than it sent in `alerts`. */
+  alertsMore?: number;
   /** The agent session BoiteOS launched. */
   session: string | null;
 }

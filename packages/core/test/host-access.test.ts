@@ -98,7 +98,7 @@ test('a request draws the card with osd\'s facts; the grant follows the stream, 
   const asked = await cli(['host', 'request', 'The data disk is full; clear old journals', '--for', '30'], threadId);
   expect(asked.out).toContain('the answer arrives as a message');
   const pending = await cardPart(threadId);
-  expect(pending).toMatchObject({ status: 'pending', hostId: 'h1', suggestedMinutes: 30, reason: 'The data disk is full; clear old journals', facts: { project: 'ops', uid: 1000, diskUsedPercent: 97, diskFreeBytes: 1_048_576, alerts: ['disk almost full'], session: 'a12' }, grant: null });
+  expect(pending).toMatchObject({ status: 'pending', hostId: 'h1', suggestedMinutes: 30, reason: 'The data disk is full; clear old journals', facts: { project: 'ops', uid: 1000, diskUsedPercent: 97, diskFreeBytes: 1_048_576, alerts: ['disk almost full'], alertsMore: 3, session: 'a12' }, grant: null });
   expect(fake.received[0]).toEqual({ do: 'open-request', boite_thread: threadId, minutes: 30, reason: 'The data disk is full; clear old journals' });
   expect((await cli(['host', 'status'], threadId)).out).toContain('h1 pending until');
 

@@ -82,7 +82,7 @@ export async function fakeAgentsSocket(): Promise<FakeAgentsSocket> {
         next += 1;
         write(socket, { host: {
           id: `h${next}`, thread: 'osd-thread-1', project: 'ops', minutes: host.minutes, reason: host.reason,
-          facts: { thread: 'osd-thread-1', project: 'ops', uid: 1000, disk_used_pct: 97, disk_free_bytes: 1_048_576, alerts: ['disk almost full'], alerts_more: 0, agent: 'a12' },
+          facts: { thread: 'osd-thread-1', project: 'ops', uid: 1000, disk_used_pct: 97, disk_free_bytes: 1_048_576, alerts: ['disk almost full'], alerts_more: 3, agent: 'a12' },
         } });
         socket.end();
       } else if (op === 'grant') {

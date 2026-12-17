@@ -22,6 +22,7 @@ const CLOSE_REASONS: readonly HostCloseReason[] = ['expired', 'revoked', 'idle',
 const ARGV_MAX = 200;
 const ARG_MAX = 4000;
 const CHANGED_MAX = 100;
+const ALERTS_MAX = 50;
 
 interface Held {
   card: HostAccessCard;
@@ -37,16 +38,18 @@ type Line = Record<string, unknown>;
 const str = (value: unknown, max = ARG_MAX): string | null => (typeof value === 'string' ? value.slice(0, max) : null);
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
-/** osd's measured facts, as the card shows them. */
+/** osd's measured facts, as the card shows them. Alerts osd or this side left out are counted in `alertsMore`. */
 function factsOf(raw: unknown, reply: Line): HostFacts {
   const facts = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw as Line : {};
+  const alerts = Array.isArray(facts.alerts) ? facts.alerts.flatMap(alert => (typeof alert === 'string' ? [alert.slice(0, 500)] : [])) : [];
   return {
     thread: str(facts.thread, 200) ?? str(reply.thread, 200) ?? '',
     project: str(facts.project, 200) ?? str(reply.project, 200) ?? '',
     uid: num(facts.uid),
     diskUsedPercent: num(facts.disk_used_pct),
     diskFreeBytes: num(facts.disk_free_bytes),
-    alerts: Array.isArray(facts.alerts) ? facts.alerts.flatMap(alert => (typeof alert === 'string' ? [alert.slice(0, 500)] : [])).slice(0, 50) : [],
+    alerts: alerts.slice(0, ALERTS_MAX),
+    alertsMore: Math.max(0, Math.floor(num(facts.alerts_more) ?? 0)) + Math.max(0, alerts.length - ALERTS_MAX),
     session: str(facts.agent, 200) ?? str(facts.session, 200),
   };
 }
