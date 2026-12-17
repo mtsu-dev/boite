@@ -1,13 +1,9 @@
 # Install Boite
 
-Boite is a desktop app for Windows, macOS and Linux. This page covers where
-to download it, how to install it on each system and which channel to follow.
-
-> [!WARNING]
-> Boite is in beta. The download page has stable releases and daily nightly
-> prereleases; nightly builds are unstable and may contain bugs or unfinished
-> changes. Back up your Boite data before you install a build or switch
-> channels.
+Boite is in beta. For everyday use, choose the [latest stable release](https://github.com/mtsu-dev/boite/releases/latest).
+Choose [Nightly](https://github.com/mtsu-dev/boite/releases) if you need an
+[experiment](experiments.md) or want to test upcoming changes. Nightly builds
+can contain unfinished work. Back up your data before switching channels.
 
 ## Install with one command
 
@@ -61,11 +57,9 @@ warns when the AppImage would lack FUSE 3 (see
 
 ## Download
 
-1. Open the [download page](https://github.com/mtsu-dev/boite/releases).
-2. Pick the release marked Latest for the stable channel, or the newest one
-   marked Pre-release for a nightly. Its notes list the downloads by platform
-   at the top, above the changelog.
-3. Choose the file for your system and processor:
+Find your operating system and processor in the release notes. The desktop
+app runs agents on your computer. The Android app connects to a computer or
+[server](server.md) that runs them for you.
 
 | System | File |
 | --- | --- |
@@ -129,13 +123,13 @@ local engine running.
 
 ## Stable and nightly channels
 
-Boite has two channels, chosen in Settings, Machines and updates, under
-Release channel:
+Open Settings, Machines and updates. Choose the Updates tab to check
+your channel or switch to another one.
 
 | Channel | What you get |
 | --- | --- |
-| Release | Regular releases. You can select it before a stable build exists; it then finds nothing to install. |
-| Nightly | Checked daily builds. They may contain unfinished changes. Boite asks you to confirm before it switches. |
+| Release | Stable versions. Choose this channel for everyday work. |
+| Nightly | Preview builds with the latest changes. Boite asks before switching to Nightly. |
 
 Both channels share one installation, your conversations and your settings.
 A nightly build calls itself boite (de nuit) in the window title and the tray
@@ -157,8 +151,9 @@ pair the phone again, then uninstall the old app.
 
 ## After installing
 
-1. Install and sign in to your agents, then connect them in Settings,
-   Providers ([supported agents](supported-agents.md)).
+[See the first-run tour](images/tour.png).
+
+1. Open Settings, Providers to install or connect a [supported agent](supported-agents.md).
 2. Open a project, choose a model and start a conversation
    ([first steps](first-steps.md)).
 
@@ -171,6 +166,6 @@ pair the phone again, then uninstall the old app.
   without a screen.
 - [Build from source](internals/building.md): build Boite yourself on Linux,
   macOS or Windows.
-- Technical reference: [desktop updates](internals/updates.md),
+- See the technical reference on [desktop updates](internals/updates.md),
   [platform readiness](internals/portability.md),
   [Android app](internals/android-native.md).

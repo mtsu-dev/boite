@@ -1,10 +1,12 @@
 # The agent's browser
 
-When an agent needs a web page, it opens it in a browser on the machine that
-runs its conversation. You watch the same tabs from the panel, on the desktop
-or a phone, and you can click, type and sign in there yourself.
+Ask the agent to open a page. Its browser runs on the machine that hosts the
+conversation. Open Browser in the [panel](panel.md) to watch the same tab,
+click a control or finish a sign-in.
 
-![The agent's browser shown live in the panel](images/agent-browser-live-desktop.png)
+![The agent browser showing an example page beside a conversation](images/agent-browser-live-desktop.png)
+
+[See the browser on a phone](images/agent-browser-return-phone.png).
 
 ## What the agent can do
 
@@ -60,7 +62,7 @@ Engine is Chrome.
 
 ## Watch the agent's pages
 
-For the conversation you're viewing, **Boite browser in the background**
+For the conversation you're viewing, Boite browser in the background
 appears above the conversation list while the agent has tabs open. Select it
 to see the active tab. The agent can also show a tab when it has something
 to share or needs you to act on the page.
@@ -83,13 +85,13 @@ conversation and leaves the tabs open.
 - On a touch screen, tap to click and drag to scroll. Use the keyboard button
   to show or hide the typing controls. Double-tap a word, then press Copy.
 - A list opens on your screen, and your pick reaches the page.
-- Press **+** to open a tab of your own, then enter an address. The agent sees
+- Press + to open a tab of your own, then enter an address. The agent sees
   it and can use it. While the browser starts, the new tab says the page is
   loading; if the page goes at once, its address stays to try again. A tab's close button closes it, the agent's tabs
   included. A page that cannot be reached shows the browser's error page,
   and the address bar keeps the address you entered to correct it.
 - Tabs narrow to share the bar; past that, the tabs scroll with the wheel
-  while **+** and the cookies pill stay in place. The left and right arrows,
+  while + and the cookies pill stay in place. The left and right arrows,
   Home and End move between tabs.
 - The page takes the size of the panel that shows it and follows it when you
   resize the panel. Use Display to give the shared page a size of its own:
@@ -112,6 +114,8 @@ the page as you make them. The panel reports when the page is still loading,
 the server returns an HTTP error or a script fails to load.
 
 ## Sign-ins and profiles
+
+![Browser profiles and the choice of where to open new tabs](images/settings-browser.png)
 
 The agent's sign-ins live on the machine that runs the agent, not on the
 device you watch from. Each browser profile keeps its own cookies and
@@ -204,4 +208,4 @@ tabs: the agent uses the browser described in
 - [Devices](devices.md): simulators, emulators and desktop windows.
 - [Phone](phone.md): the agent's browser on a paired phone.
 - [Accounts](accounts.md): signing in to the agents themselves.
-- Technical reference: [the agent's browser](internals/browser.md)
+- See the technical reference on [the agent's browser](internals/browser.md)

@@ -8,7 +8,7 @@ import type { FakeArchiveState, MergedPrFixture } from './merged-pr-archive';
 import { observeProgress } from './progress';
 import { observeSuggestion } from './prompt-suggestions';
 import type { FakeRoster } from './group';
-import { cancelSecretCards, type FakeSecretCard, type FakeSecretTransit } from './secrets';
+import { cancelSecretCards, sentPaste, type FakeSecretCard, type FakeSecretTransit, type FakePaste } from './secrets';
 import {
   type ClientPreferences,
   type ExperimentId,
@@ -457,6 +457,7 @@ export class FakeContext {
   /** The sockets of browser frames `browser.remoteStream` answers paths for (`browser.ts`). */
   browserFrames: { open(path: string): import('../client').FrameSocket; close(): void } | null = null;
   readonly secretTransits = new Map<string, FakeSecretTransit>();
+  readonly secretPastes = new Map<string, FakePaste>();
   readonly settledSecrets = new Map<string, { threadId: Thread['id']; result: RpcResult<'secrets.ask'> }>();
   readonly inFlight = new Map<ThreadId, { cancelled: boolean; done: Promise<void>; steered?: { prompt: string; attachments: Attachment[] }[] }>();
   private readonly toolBoundaries = new Set<string>();
@@ -792,6 +793,7 @@ export class FakeContext {
   }
 
   emitToThread<E extends RpcEventName>(threadId: ThreadId, event: E, payload: RpcEvents[E]): void {
+    if (event === 'message.started') sentPaste(this, payload as RpcEvents['message.started']);
     observeProgress(this, threadId, event, payload);
     if (this.bus.subscribed.has(threadId)) this.emit(event, payload);
     else observeLog(this, event, payload);

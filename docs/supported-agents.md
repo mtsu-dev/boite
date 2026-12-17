@@ -1,7 +1,8 @@
 # Supported agents
 
-Boite does not replace your coding agent. It runs the agent you already use,
-with the account you already pay for, and shows its work in one app.
+Find your agent in the table before installing it. Open Settings, Providers
+to check what Boite found on this machine. If your agent already says Ready,
+you can [choose a model](models.md) and start a conversation.
 
 ## The list
 
@@ -21,6 +22,14 @@ with the account you already pay for, and shows its work in one app.
 
 ## Connect an agent
 
+In Settings, Providers, look under **Add an agent** for agents you can
+install. For example, open Antigravity to choose between a personal Google
+account and [Gemini Enterprise](accounts.md#gemini-enterprise).
+
+![Antigravity sign-in options in Settings](images/provider-connect.png)
+
+[See Providers on a phone](images/provider-connect-phone.png).
+
 1. With no agent connected, press Connect an agent under the message box and
    pick your agent. In Settings, Providers, each agent's row shows its next
    step, such as Set up or Sign in. Until the agent is ready, the
@@ -32,12 +41,14 @@ with the account you already pay for, and shows its work in one app.
    Hermes Agent, choose a model and enter its key in Boite.
 4. Start a conversation and pick the agent and model under the message box.
 
-An agent you already use in a terminal shows up as ready, with your existing
-sign-in. OpenCode needs no account at all for its free models: once it is
-installed, its row reads Ready · free models and a new conversation can start
-on it right away. Its Sign in button stays beside the row to add the models of
-your own plan or key. [Accounts](accounts.md) explains how to add a second account for the
-same agent.
+Most agents you already use in a terminal show up as ready with your existing
+sign-in. For Antigravity, choose **Already signed in? Use terminal login**
+to link that account.
+
+OpenCode needs no account for its free models. Once its row reads
+**Ready · free models**, you can start a conversation. Press **Sign in**
+to add the models of your own plan or key. [Accounts](accounts.md) explains
+how to add a second account for the same agent.
 
 OpenCode 2 is on by default when you have made no choice in Providers. OpenCode
 1 still runs. In Providers, open the OpenCode row to see both versions and their
@@ -104,5 +115,5 @@ model in the agent chip to continue.
 - [Models](models.md): change agent or model inside a conversation.
 - [Usage](usage.md): tokens, cost and subscription limits per agent.
 - [Updates](updates.md): how Boite keeps the agents up to date.
-- Technical reference: [providers](internals/providers.md), for contributors
+- See the technical reference on [providers](internals/providers.md), for contributors
   and for adding an agent to Boite.

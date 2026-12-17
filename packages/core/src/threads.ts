@@ -622,8 +622,7 @@ export class ThreadStore {
     let { prompt, attachments = [], previews: previewReferences = [], display: displayText, council } = typeof input === 'string' ? { prompt: input } : input;
     const { expectedSelectionVersion, persistAdmission, choice: executionChoice, autoGoal } = options;
     const operation = originOperation(origin), automatic = originAutomatic(origin);
-    const clientRequestId = origin.requestId;
-    const activity = origin.kind === 'goal' ? origin.activity : undefined;
+    const clientRequestId = origin.requestId, activity = origin.kind === 'goal' ? origin.activity : undefined;
     const startedBy = origin.kind === 'spawned' ? origin.startedBy : undefined;
     const sentFrom = origin.kind === 'user' ? origin.sentFrom : undefined;
     const byPlugin = 'plugin' in origin ? origin.plugin : undefined;
@@ -716,6 +715,7 @@ export class ThreadStore {
     // Accept the prompt and its queued status in one commit before starting the driver, immediate since
     // its first statement reads and SQLite gives a transaction that already reads no busy wait to write.
     this.#core.bus.afterCommit(() => {
+      if (origin.kind === 'user' && !byPlugin) this.#core.secrets.preparePaste(threadId, turn.id, typeof input === 'string' ? input : input.prompt)?.();
       const accepted = this.#core.journal.db.transaction(() => {
         if (origin.kind === 'user') this.machineMoves.cancelForInput(threadId);
         let reservation: (() => void) | undefined, admitted: (() => void) | undefined;

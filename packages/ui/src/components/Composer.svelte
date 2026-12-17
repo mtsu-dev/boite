@@ -8,7 +8,7 @@
   import { AgentsView, agentOfThread } from '../lib/agents.svelte';
   import { routeGone, saveDefaultRoute } from '../lib/agent-route';
   import { composerPlaceholder } from '../lib/composer-placeholder';
-  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles } from '../lib/composer-attachments';
+  import { allowFileDrop, readyToSend, receiveDroppedFiles, takeDroppedFiles, takeFiles, takePastedFiles } from '../lib/composer-attachments';
   import { rewindComposerEdit } from '../lib/composer-edit';
   import { editWhole } from '../lib/reading-window';
   import { addedOnly, fitHeight, growHeight, selfSizing } from '../lib/composer-size';
@@ -38,6 +38,7 @@
   import { designEntry } from '../lib/design-entry';
   import { experimentOn } from '../lib/experiments.svelte';
   import ComposerAttachments from './ComposerAttachments.svelte';
+  import PasteKeyDialog from './PasteKeyDialog.svelte';
   import AccountGoneNotice from './AccountGoneNotice.svelte';
   import ComposerBar from './ComposerBar.svelte';
   import ComposerIntent from './ComposerIntent.svelte';
@@ -501,15 +502,12 @@
     void takeFiles(store, into, files, imageRefusal, () => { if (sendWhenLoaded?.state === into) sendWhenLoaded = null; });
   }
 
+  let pasteDialog: ReturnType<typeof PasteKeyDialog>;
   function onpaste(event: ClipboardEvent) {
-    const files = Array.from(event.clipboardData?.items ?? [])
-      .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (files.length === 0) { resumed.refresh(bringsPictures([], event.clipboardData)); pasteImages(editing(), event); return; }
-    // The text of a clipboard that also carries an image stays out of the box.
-    event.preventDefault();
-    void take(files);
+    if (takePastedFiles(event, take)) return;
+    if (box && pasteDialog.intercept(event, box)) { keys.cancel(); sendWhenLoaded = null; return; }
+    resumed.refresh(bringsPictures([], event.clipboardData));
+    pasteImages(editing(), event);
   }
 
   $effect(() => receiveDroppedFiles(take)); // File drops belong to the composer, in the shell too (`lib/native-drop.ts`).
@@ -771,6 +769,7 @@
 </script>
 
 <svelte:window onkeydowncapture={() => { viaKeys = true; }} onpointerdowncapture={(event) => { viaKeys = false; pointedAt = event.timeStamp; }} />
+<PasteKeyDialog bind:this={pasteDialog} {store} />
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="composer-wrap" class:centered class:stopped onkeydowncapture={(event) => {
   if (!event.isComposing && event.key === 'Escape' && !mentionOpen && !slashOpen && (attachmentStrip?.closePreview() || pinStrip?.closePreview())) {

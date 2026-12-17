@@ -6,10 +6,11 @@
  */
 import {
   parseSecretRef, SECRET_ASK_MAX_TIMEOUT_MINUTES, SECRET_ASK_TIMEOUT_MINUTES, SECRET_HOUR_TTL_MS, SECRET_LIFETIMES, SECRET_MAX_BYTES,
-  SECRET_NAME_PATTERN, SECRET_TRANSIT_TTL_MS,
+  SECRET_PASTE_BATCH_LIMIT, SECRET_PASTE_PENDING_LIMIT, PASTE_UNAVAILABLE, trackQueuedPastes,
+  SECRET_NAME_PATTERN, SECRET_TRANSIT_TTL_MS, pasteBelongsTo, pastedRefs, type StagedPaste,
 } from '@boite/contracts';
 import type {
-  Message, MessagePart, ProjectId, RequestId, RpcEvents, RpcMethods, SecretAskOutcome, SecretHeld, SecretKeyInfo, SecretLifetime, SecretRequest,
+  ComposerRecord, Message, MessagePart, ProjectId, RequestId, RpcEvents, RpcMethods, SecretAskOutcome, SecretHeld, SecretKeyInfo, SecretLifetime, SecretRequest,
   SecretUseResult, ThreadId, TurnId,
 } from '@boite/contracts';
 import { join } from 'node:path';
@@ -81,6 +82,7 @@ export class SecretStore {
   now: () => number = () => Date.now();
   #vault: Promise<SecretVault> | null = null;
   readonly #transit = new Map<string, Transit>();
+  readonly #pastes = new Map<string, StagedPaste & { value: Uint8Array }>();
   readonly #pending = new Map<string, Pending>();
   /** Answers already given, so a retried `ask` with the same request id gets the same card's outcome. */
   readonly #settled = new Map<string, { threadId: ThreadId; result: AskResult }>();
@@ -117,6 +119,7 @@ export class SecretStore {
     this.#sweeper = null;
     for (const entry of this.#transit.values()) if (entry.inUse === 0) entry.value.fill(0);
     this.#transit.clear();
+    this.#discardPastes(() => true);
     if (this.core.journal.isClosed()) return;
     for (const pending of [...this.#pending.values()]) this.#settle(pending, 'cancelled', null, false);
   }
@@ -128,8 +131,9 @@ export class SecretStore {
     if (this.#stopBus === null) return;
     const legacy = this.index.exists() && this.index.data.version === 1;
     const deadlines = [...this.#transit.values()].map(entry => entry.expiresAt).filter(Number.isFinite);
+    for (const paste of this.#pastes.values()) if (!paste.queuedIn) deadlines.push(paste.expiresAt);
     if (deadlines.length === 0 && !legacy) return;
-    const next = Math.min(...deadlines, this.now() + SWEEP_EVERY_MS);
+    const next = deadlines.reduce((soonest, time) => Math.min(soonest, time), this.now() + SWEEP_EVERY_MS);
     this.#sweeper = setTimeout(() => {
       this.#sweeper = null;
       void this.sweep(false).catch(error => this.#warn('sweep failed', error)).finally(() => this.#arm());
@@ -322,6 +326,79 @@ export class SecretStore {
     }
   }
 
+  protect(params: RpcMethods['secrets.protect']['params'], encrypted: boolean): { refs: string[] } {
+    if (!encrypted) throw refused('secrets.protect: expected an encrypted link', { field: 'connection', expected: 'loopback, Tailscale or HTTPS' });
+    const thread = 'threadId' in params ? this.core.threads.require(params.threadId) : null;
+    if (thread?.archived) throw refused('cannot protect a key in an archived conversation', { field: 'archived', expected: false });
+    const projectId = 'threadId' in params ? thread!.projectId : this.core.projects.require(params.projectId).id;
+    const { values, lifetime } = params;
+    if (!SECRET_LIFETIMES.includes(lifetime)) throw refused('lifetime: expected a Secret Drop lifetime', { field: 'lifetime', expected: SECRET_LIFETIMES.join(' | ') });
+    if (!Array.isArray(values) || !values.length || values.length > SECRET_PASTE_BATCH_LIMIT || this.#pastes.size + values.length > SECRET_PASTE_PENDING_LIMIT) {
+      throw refused(`values: expected 1 to ${SECRET_PASTE_BATCH_LIMIT} keys and at most ${SECRET_PASTE_PENDING_LIMIT} pending`, { field: 'values', expected: 'a bounded batch' });
+    }
+    if (values.some(value => typeof value !== 'string' || !value || Buffer.byteLength(value) > SECRET_MAX_BYTES)) {
+      throw refused(`values: expected keys of 1 to ${SECRET_MAX_BYTES} bytes`, { field: 'values', expected: 'nonempty keys' });
+    }
+    const stagedAt = this.now();
+    const refs = values.map(value => {
+      const ref = `secret:${newId('sec_paste_')}`;
+      this.#pastes.set(ref, { threadId: thread?.id ?? null, projectId, lifetime, stagedAt, expiresAt: stagedAt + SECRET_TRANSIT_TTL_MS, value: encoder.encode(value) });
+      return ref;
+    });
+    this.#arm();
+    return { refs };
+  }
+
+  trackQueue(record: Pick<ComposerRecord, 'section' | 'id' | 'value'>): void {
+    if (!this.#pastes.size) return;
+    this.core.bus.whenCommitted(() => {
+      trackQueuedPastes(this.#pastes, record, this.now());
+      this.#arm();
+    });
+  }
+
+  #discardPastes(matches: (paste: StagedPaste) => boolean): void {
+    for (const [ref, paste] of this.#pastes) if (matches(paste)) {
+      paste.value.fill(0);
+      this.#pastes.delete(ref);
+    }
+  }
+
+  /** Validate before delivery. Only the committed user prompt starts the lifetime. */
+  preparePaste(threadId: ThreadId, turnId: TurnId, prompt: string): (() => void) | undefined {
+    const refs = pastedRefs(prompt);
+    if (!refs.length) return;
+    const thread = this.core.threads.require(threadId);
+    const now = this.now();
+    for (const ref of refs) {
+      const paste = this.#pastes.get(ref);
+      const active = this.#transit.get(ref.slice('secret:'.length));
+      if (active?.threadId === threadId && active.expiresAt > now) continue;
+      if (!paste || !pasteBelongsTo(paste, thread, now)) throw refused(PASTE_UNAVAILABLE, { field: 'prompt', expected: 'a live key in this conversation' });
+    }
+    return () => this.core.bus.whenCommitted(() => this.#activate(threadId, turnId, refs));
+  }
+
+  #activate(threadId: ThreadId, turnId: TurnId, refs: string[]): void {
+    const thread = this.core.journal.getThread(threadId);
+    if (!thread) return;
+    const createdAt = this.now();
+    let changed = false;
+    for (const ref of refs) {
+      const paste = this.#pastes.get(ref);
+      if (!paste || !pasteBelongsTo(paste, thread, createdAt)) continue;
+      this.#pastes.delete(ref);
+      const { projectId, value, lifetime } = paste;
+      const id = ref.slice('secret:'.length);
+      const name = 'API_KEY';
+      this.#transit.set(id, { id, threadId, turnId, requestId: newId('sreq_'), projectId, name,
+        lifetime, createdAt, expiresAt: deadline(lifetime, createdAt), uses: 0, lastUsedAt: null, inUse: 0, value });
+      this.masks.add(threadScope(thread.id), `transit:${id}`, name, value);
+      changed = true;
+    }
+    if (changed) { this.#arm(); this.#emitHeld(thread.id); }
+  }
+
   /** Every open card of the thread closes, as `cancelled`. */
   #closeCards(match: (request: SecretRequest) => boolean, touchStatus: boolean): void {
     for (const pending of [...this.#pending.values()]) if (match(pending.request)) this.#settle(pending, 'cancelled', null, touchStatus);
@@ -440,6 +517,7 @@ export class SecretStore {
   }
 
   #forgetThread(threadId: ThreadId): void {
+    this.#discardPastes(paste => paste.threadId === threadId);
     this.#closeCards(request => request.threadId === threadId, false);
     for (const entry of this.#transit.values()) if (entry.threadId === threadId) this.#eraseTransit(entry);
     this.#arm();
@@ -458,6 +536,7 @@ export class SecretStore {
       this.#forgetThread((payload as RpcEvents['thread.removed']).threadId);
     } else if (name === 'project.removed') {
       const { projectId } = payload as RpcEvents['project.removed'];
+      this.#discardPastes(paste => paste.projectId === projectId);
       for (const entry of this.#transit.values()) if (entry.projectId === projectId) this.#eraseTransit(entry);
       this.#arm();
     }
@@ -465,9 +544,11 @@ export class SecretStore {
 
   /** Erase legacy values without reading them; retain failed entries so cleanup can retry. */
   async sweep(startup: boolean): Promise<void> {
+    this.#discardPastes(paste => !paste.queuedIn && paste.expiresAt <= this.now());
     for (const entry of this.#transit.values()) {
       const thread = this.core.journal.getThread(entry.threadId);
-      const turnEnded = turnBound(entry) && this.core.journal.runningTurn(entry.threadId)?.id !== entry.turnId;
+      const status = turnBound(entry) ? this.core.journal.getTurn(entry.turnId)?.status : 'running';
+      const turnEnded = status !== 'running' && status !== 'queued';
       if (entry.expiresAt <= this.now() || !thread || thread.archived || thread.projectId !== entry.projectId || turnEnded) this.#eraseTransit(entry);
     }
     if (!this.index.exists()) return;

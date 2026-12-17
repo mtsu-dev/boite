@@ -1,19 +1,22 @@
 # Accounts
 
-An agent is the AI program that works in your conversations, such as Claude
-Code or Codex. Settings, Providers lists them, those to add under Add an agent.
-Boite runs each agent with your own sign-in. You can use the login you already
-have in a terminal, add a second account for the same agent, or send several
-agents through a subscription gateway.
+Open Settings, Providers on the machine that runs the agent. Expand the
+agent's row to check its accounts. You can reuse [a command-line
+login](#your-command-line-login), [add another
+account](#add-a-second-account-for-the-same-agent) or use [a subscription
+proxy](#the-subscription-proxy).
 
 ## Sign in to an agent
 
-1. In Settings, Providers, press **Sign in** beside the agent. If you see
-   **Set up**, open the install guide or repair the installation first.
-2. Choose a sign-in method. **Use terminal login** links an existing login
-   on this computer when supported. **Install and sign in** downloads the
+[See Providers on desktop](images/provider-connect.png) or [on a phone with owner access](images/provider-connect-phone.png).
+
+1. Find the agent in Providers. If it is missing, look under **Add an agent**.
+2. Press **Sign in** beside the agent. If you see **Set up**, follow the
+   [installation steps](supported-agents.md#connect-an-agent) first.
+3. Choose a sign-in method. **Use terminal login** links an existing login
+   on this computer when available. **Install and sign in** downloads the
    agent before starting sign-in.
-3. For a browser sign-in, press **Open the sign-in page**. If the page gives
+4. For a browser sign-in, press **Open the sign-in page**. If the page gives
    you a code, paste it in Boite and press **Send**. For Codex, enter the
    code Boite shows you on the ChatGPT sign-in page instead.
 
@@ -198,7 +201,7 @@ Connect a Douane gateway with an OpenCode Go subscription and enable it.
 The agent uses that subscription for DeepSeek V4.1 Flash 1214. There is no
 separate DeepSeek sign-in. Turning off Douane makes this agent unavailable.
 
-![The DeepSeek Harness account before and after connecting Douane on a phone](images/dsh-account.png)
+![Set up Douane beside DeepSeek Harness on a phone](images/dsh-account.png)
 
 Pick DeepSeek Harness in the composer. Effort starts at Max. You can attach
 images or ask the agent to read an image file in the project. If you need
@@ -213,5 +216,5 @@ path. Go accepts images in the current request only.
 - [Usage](usage.md): limits and quotas per account.
 - [Models](models.md): picking an agent, model and account.
 - [Plugins](plugins.md): the Douane plugin and account pools.
-- Technical reference: [accounts](internals/accounts.md),
+- See the technical reference on [accounts](internals/accounts.md),
   [providers](internals/providers.md#subscription-proxy).

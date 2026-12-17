@@ -3,10 +3,16 @@
  * (`AGENT_METHODS`); answering with a value from a paired device needs a link
  * nobody reads on the way (`Connection.encrypted`).
  */
+import { secretScopeError } from '@boite/contracts';
 import type { Core } from '../core.ts';
 import { refused } from '../errors.ts';
 
 export function registerSecretMethods(core: Core): void {
+  core.router.register('secrets.protect', (params, ctx) => {
+    const error = secretScopeError(params);
+    if (error) throw refused(`secrets.protect: ${error.field} expected ${error.expected}`, error);
+    return core.secrets.protect(params, ctx.connection.encrypted === true);
+  });
   core.router.register('secrets.pending', (params) => {
     if ('threadId' in params) {
       if (typeof params.threadId !== 'string') throw refused('secrets.pending: threadId must be a string', { field: 'threadId', expected: 'a thread id' });
@@ -29,13 +35,9 @@ export function registerSecretMethods(core: Core): void {
     return core.secrets.revoke(params.threadId, params.ref);
   });
   core.router.register('secrets.list', async (params, ctx) => {
-    for (const field of ['threadId', 'projectId'] as const) {
-      if (field in params && typeof (params as Record<string, unknown>)[field] !== 'string') throw refused(`secrets.list: ${field} must be a string`, { field, expected: field === 'threadId' ? 'a thread id' : 'a project id' });
-    }
-    const projectId = 'threadId' in params && typeof params.threadId === 'string'
-      ? core.threads.require(params.threadId).projectId
-      : 'projectId' in params && typeof params.projectId === 'string' ? core.projects.require(params.projectId).id : null;
-    if (projectId === null && !('threadId' in params)) throw refused('secrets.list: expected threadId or projectId', { field: 'projectId', expected: 'a project id' });
-    return { ...(await core.secrets.list(projectId)), encrypted: ctx.connection.encrypted === true };
+    const error = secretScopeError(params);
+    if (error) throw refused(`secrets.list: ${error.field} expected ${error.expected}`, error);
+    const projectId = 'threadId' in params ? core.threads.require(params.threadId).projectId : core.projects.require(params.projectId).id;
+    return { ...(await core.secrets.list(projectId)), encrypted: ctx.connection.encrypted === true, protectPaste: true };
   });
 }

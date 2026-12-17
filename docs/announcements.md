@@ -1,30 +1,27 @@
 # News from Boite
 
-The Boite team sometimes has something to tell everyone who uses the app: a
-new release, a known problem, a change worth knowing about. These messages
-show up at the bottom of Activity, so nothing interrupts your work.
+Open Activity and scroll to News from Boite, below requests and updates. You
+can read team announcements here and use History to look up changes from
+earlier versions.
 
 ## Reading the messages
 
-Open Activity: the sidebar's Activity button on the desktop, the Activity tab
-at the bottom of a phone. News from Boite is its last section, under what
-needs you and the updates. Before your first project and mochi, with the sidebar folded, or
-in a desktop window narrower than a phone, the Activity button sits in the
-title bar, beside Settings.
+On desktop, use Activity in the sidebar. Look beside Settings in the title
+bar if you have no projects or mochis yet, the sidebar is folded or the
+window is very narrow. On a phone, tap Activity in the bottom bar.
 
-- A dot on the Activity button or tab means a message you have not read yet.
-  It is a dot, never a number: news does not add to the count of what waits
-  on you, and while that count shows, the dot keeps out of its way.
-- Each message is a card with its date, its title and the first line of its
-  text.
-- Press a card to read the whole message, and Read more when it has a link.
-  The link opens in your browser. Press it again to fold it.
-- A message stays until you dismiss it, as an update stays until you read it:
-  the cross at the end of its first line (it shows when you point at the card,
-  always on a phone), or Mark news as read for all the news at once.
-  A dismissed message leaves Activity on every device paired with the
-  same Boite, and the dot goes away once none is left.
-- With no messages or version history left, the section disappears.
+![News from Boite with version notes, Mark news as read and History](images/activity.png)
+
+[See Activity on a phone](images/phone/activity.png).
+
+- A dot signals unread news. When something needs your attention, the
+  request count takes its place. News never increases that count.
+- Press a card to expand or collapse it. Read more opens the linked page
+  in your browser.
+- To dismiss one card, hover over it and press the cross. On a phone the
+  cross stays visible. To clear all the cards, choose Mark news as read.
+  Dismissals apply across devices paired with the same Boite.
+- Boite hides this section when no messages or version history remain.
 
 ### Version notes
 
