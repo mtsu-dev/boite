@@ -35,7 +35,7 @@ test('TCP attribution requires an owned FD, stable PID birth and socket cookie; 
   const links = new Map([['/proc/self/ns/net', 'net:[1]'], ['/proc/10/ns/net', 'net:[1]'], ['/proc/20/ns/net', 'net:[1]'], ['/proc/10/fd/3', 'socket:[700]']]);
   let now = 1000;
   // Keep the /proc walk budget on the same clock as the synthetic samples.
-  using clock = spyOn(performance, 'now').mockImplementation(() => now);
+  using _clock = spyOn(performance, 'now').mockImplementation(() => now);
   let loads = 0;
   let dumps = 0;
   let closes = 0;
